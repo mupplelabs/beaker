@@ -10,7 +10,7 @@ from app.services.footprint_service import FootprintService, get_footprint_servi
 from app.services.i18n_service import I18nService, get_i18n_service
 from app.services.image_service import ImageService, ProcessedCaptureImage
 from app.services.inventory_service import CategoryStatView, InventoryService
-from app.services.llm_service import LLMConnectionTestOutcome, LLMService
+from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
 from app.services.partlens_sync_service import PartLensSyncService
 from app.services.project_service import ProjectService
 from app.services.qr_service import QrService
@@ -32,6 +32,7 @@ __all__ = [
     "PartLensSyncService",
     "ProcessedCaptureImage",
     "ProjectService",
+    "ProviderModelsOutcome",
     "QrService",
     "RestockService",
     "SECRET_MASK",

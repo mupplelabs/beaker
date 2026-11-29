@@ -4,6 +4,7 @@ from app.schemas.admin import (
     GenericSettingsUpdateRequest,
     KioskSettingsUpdateRequest,
     LLMConnectionTestRequest,
+    LLMModelsQueryRequest,
     LLMSettingsUpdateRequest,
 )
 from app.schemas.inventory import (
@@ -28,6 +29,7 @@ __all__ = [
     "KioskSettingsUpdateRequest",
     "LLMCaptureResult",
     "LLMConnectionTestRequest",
+    "LLMModelsQueryRequest",
     "LLMSettingsUpdateRequest",
     "LocationCreate",
     "RestockReceiveRequest",

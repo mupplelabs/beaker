@@ -1067,7 +1067,6 @@ dialog.kiosk-dialog::backdrop {
   gap: 6px;
   border-bottom: 1px solid var(--border);
   margin-bottom: 20px;
-  scrollbar-width: thin;
 }
 
 .admin-tab-btn {

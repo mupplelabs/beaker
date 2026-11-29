@@ -21,6 +21,30 @@ DEFAULT_VISION_PROMPT = (
     "into ocr_text, determine its package/footprint and electrical ratings, and return the JSON record."
 )
 
+FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
+    "openai_compatible": [
+        "qwen2.5-vl-7b-instruct",
+        "qwen2.5-14b-instruct",
+        "llama3.2-vision:11b",
+        "gemma3:12b",
+        "smolvlm2-2.2b-instruct",
+        "gpt-4o-mini",
+        "gpt-4o",
+    ],
+    "gemini": [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ],
+    "anthropic": [
+        "claude-sonnet-4-20250514",
+        "claude-3-7-sonnet-latest",
+        "claude-3-5-sonnet-latest",
+        "claude-3-5-haiku-latest",
+    ],
+}
+
 
 @dataclass
 class CaptureInferenceOutcome:
@@ -38,6 +62,15 @@ class LLMConnectionTestOutcome:
     latency_ms: int
     message: str
     sample_name: str | None = None
+
+
+@dataclass
+class ProviderModelsOutcome:
+    provider: Literal["openai_compatible", "gemini", "anthropic"]
+    models: list[str]
+    selected_model: str
+    source: Literal["live", "fallback"]
+    message: str | None = None
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -186,6 +219,208 @@ class LLMService:
             warning=warning_msg,
         )
 
+    @staticmethod
+    def get_initial_model_options(
+        provider: str,
+        current_model: str | None = None,
+    ) -> list[str]:
+        prov = provider if provider in FALLBACK_MODELS_BY_PROVIDER else "openai_compatible"
+        options = list(FALLBACK_MODELS_BY_PROVIDER[prov])
+        clean_curr = (current_model or "").strip()
+        if clean_curr and clean_curr not in options:
+            options.insert(0, clean_curr)
+        return options
+
+    @classmethod
+    async def list_provider_models(
+        cls,
+        session: AsyncSession,
+        *,
+        provider: Literal["openai_compatible", "gemini", "anthropic"] | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        preferred_model: str | None = None,
+    ) -> ProviderModelsOutcome:
+        """Fetch selectable models dynamically from the configured provider with safe fallback."""
+        stored = await SettingsService.get_effective_llm_config(session)
+        eff_provider: Literal["openai_compatible", "gemini", "anthropic"] = (
+            provider if provider in ("openai_compatible", "gemini", "anthropic") else stored.provider
+        )
+        profile = await SettingsService.get_provider_profile(session, eff_provider)
+
+        eff_base_url = (
+            base_url.strip() if (base_url and base_url.strip()) else profile.base_url
+        )
+        if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
+            eff_api_key = profile.api_key
+        else:
+            eff_api_key = api_key.strip()
+
+        source: Literal["live", "fallback"] = "live"
+        message: str | None = None
+        models: list[str] = []
+
+        try:
+            if eff_provider == "openai_compatible":
+                models = await cls._fetch_openai_models(eff_base_url, eff_api_key)
+            elif eff_provider == "gemini":
+                models = await cls._fetch_gemini_models(eff_api_key)
+            elif eff_provider == "anthropic":
+                models = await cls._fetch_anthropic_models(eff_api_key)
+        except Exception as exc:
+            source = "fallback"
+            message = str(exc)
+
+        if not models:
+            source = "fallback"
+            models = list(FALLBACK_MODELS_BY_PROVIDER[eff_provider])
+
+        # Deduplicate while preserving order
+        seen: set[str] = set()
+        deduped: list[str] = []
+        for m in models:
+            clean_m = m.strip()
+            if clean_m and clean_m not in seen:
+                seen.add(clean_m)
+                deduped.append(clean_m)
+        models = deduped
+
+        explicit_pref = (preferred_model or "").strip()
+        target_model = explicit_pref or profile.model
+
+        if explicit_pref or profile.has_saved_model:
+            selected_model = target_model
+            if selected_model and selected_model not in models:
+                models.insert(0, selected_model)
+        else:
+            selected_model = target_model if target_model in models else models[0]
+
+        return ProviderModelsOutcome(
+            provider=eff_provider,
+            models=models,
+            selected_model=selected_model,
+            source=source,
+            message=message,
+        )
+
+    @staticmethod
+    async def _fetch_openai_models(
+        base_url: str,
+        api_key: str | None = None,
+        timeout_seconds: float = 4.0,
+    ) -> list[str]:
+        eff_url = base_url.rstrip("/")
+        headers: dict[str, str] = {}
+        if api_key and api_key.strip() and api_key.strip() != "not-needed":
+            headers["Authorization"] = f"Bearer {api_key.strip()}"
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=2.5)) as client:
+            resp = await client.get(f"{eff_url}/models", headers=headers)
+            resp.raise_for_status()
+            payload = resp.json()
+
+        raw_items = payload.get("data") or payload.get("models") or []
+        all_ids: list[str] = []
+        for item in raw_items:
+            if isinstance(item, dict):
+                mid = str(item.get("id") or item.get("name") or "").strip()
+                if mid:
+                    all_ids.append(mid)
+            elif isinstance(item, str) and item.strip():
+                all_ids.append(item.strip())
+
+        if not all_ids:
+            raise RuntimeError(f"No models reported by {eff_url}/models.")
+
+        filtered = [
+            m
+            for m in all_ids
+            if not any(
+                skip in m.lower()
+                for skip in ("embedding", "embed-", "text-embedding", "whisper", "tts-", "dall-e")
+            )
+        ]
+        return filtered or all_ids
+
+    @staticmethod
+    async def _fetch_gemini_models(
+        api_key: str | None = None,
+        timeout_seconds: float = 4.5,
+    ) -> list[str]:
+        clean_key = (api_key or "").strip()
+        if not clean_key or clean_key == "not-needed":
+            raise RuntimeError("Gemini API key is not configured yet.")
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=3.0)) as client:
+            resp = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"pageSize": 100},
+                headers={"x-goog-api-key": clean_key},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+
+        raw_models = payload.get("models") or []
+        discovered: list[str] = []
+        for entry in raw_models:
+            if not isinstance(entry, dict):
+                continue
+            methods = entry.get("supportedGenerationMethods") or []
+            if methods and "generateContent" not in methods:
+                continue
+            name = str(entry.get("name") or "").removeprefix("models/").strip()
+            low = name.lower()
+            if not name or any(skip in low for skip in ("embedding", "aqa", "-tts", "imagen", "veo")):
+                continue
+            discovered.append(name)
+
+        if not discovered:
+            raise RuntimeError("No generative Gemini models returned by API.")
+
+        def _gemini_rank(model_id: str) -> tuple[int, str]:
+            low = model_id.lower()
+            if low.startswith("gemini-2.5"):
+                return (0, model_id)
+            if low.startswith("gemini-2.0"):
+                return (1, model_id)
+            if low.startswith("gemini-"):
+                return (2, model_id)
+            return (3, model_id)
+
+        discovered.sort(key=_gemini_rank)
+        return discovered
+
+    @staticmethod
+    async def _fetch_anthropic_models(
+        api_key: str | None = None,
+        timeout_seconds: float = 4.5,
+    ) -> list[str]:
+        clean_key = (api_key or "").strip()
+        if not clean_key or clean_key == "not-needed":
+            raise RuntimeError("Anthropic API key is not configured yet.")
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=3.0)) as client:
+            resp = await client.get(
+                "https://api.anthropic.com/v1/models",
+                params={"limit": 100},
+                headers={
+                    "x-api-key": clean_key,
+                    "anthropic-version": "2023-06-01",
+                },
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+
+        raw_data = payload.get("data") or []
+        discovered = [
+            str(entry.get("id")).strip()
+            for entry in raw_data
+            if isinstance(entry, dict) and entry.get("id")
+        ]
+        if not discovered:
+            raise RuntimeError("No Anthropic models returned by API.")
+        return discovered
+
     @classmethod
     async def test_connection(
         cls,
@@ -201,11 +436,12 @@ class LLMService:
         eff_provider: Literal["openai_compatible", "gemini", "anthropic"] = (
             provider if provider in ("openai_compatible", "gemini", "anthropic") else stored.provider
         )
-        eff_base_url = base_url.strip() if base_url and base_url.strip() else stored.base_url
-        eff_model = model.strip() if model and model.strip() else stored.model
+        profile = await SettingsService.get_provider_profile(session, eff_provider)
+        eff_base_url = base_url.strip() if base_url and base_url.strip() else profile.base_url
+        eff_model = model.strip() if model and model.strip() else profile.model
 
         if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
-            eff_api_key = stored.api_key
+            eff_api_key = profile.api_key
         else:
             eff_api_key = api_key.strip()
 

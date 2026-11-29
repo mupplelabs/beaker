@@ -356,6 +356,111 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
+  // Dynamic Per-Provider LLM Model Selector & Credential Memory (/admin)
+  // -----------------------------------------------------------------------
+  Alpine.data("llmProviderConfig", () => ({
+    provider: "openai_compatible",
+    profiles: {},
+    baseUrl: "http://localhost:1234/v1",
+    selectedModel: "",
+    models: [],
+    apiKey: "",
+    hasSecretKey: false,
+    clearApiKey: false,
+    loadingModels: false,
+    modelsSource: "",
+    modelsMessage: "",
+    reqCounter: 0,
+
+    init() {
+      try {
+        const raw = this.$el.dataset.llmInit;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          this.provider = parsed.provider || "openai_compatible";
+          this.profiles = parsed.profiles || {};
+          const activeProf = this.profiles[this.provider] || {};
+          this.baseUrl = activeProf.base_url || "http://localhost:1234/v1";
+          this.selectedModel = activeProf.model || "";
+          const initList = Array.isArray(parsed.initialModels) ? parsed.initialModels : [];
+          this.models = initList.length
+            ? initList
+            : this.selectedModel
+              ? [this.selectedModel]
+              : [];
+          this.apiKey = activeProf.masked_api_key || "";
+          this.hasSecretKey = Boolean(activeProf.has_secret_key);
+        }
+      } catch (_err) {}
+      this.fetchModels(false);
+    },
+
+    async onProviderChange() {
+      const prof = this.profiles[this.provider] || {};
+      const restoredModel = prof.model || "";
+      this.baseUrl = prof.base_url || this.baseUrl || "http://localhost:1234/v1";
+      this.apiKey = prof.masked_api_key || "";
+      this.hasSecretKey = Boolean(prof.has_secret_key);
+      this.clearApiKey = false;
+      this.modelsSource = "";
+      this.modelsMessage = "";
+      this.models = restoredModel ? [restoredModel] : [];
+      this.selectedModel = restoredModel;
+      await this.fetchModels(false);
+    },
+
+    async fetchModels(preserveCurrentSelection = false) {
+      const seq = ++this.reqCounter;
+      this.loadingModels = true;
+      try {
+        const body = {
+          provider: this.provider,
+          base_url: this.baseUrl,
+          api_key: this.apiKey,
+        };
+        if (preserveCurrentSelection && this.selectedModel) {
+          body.preferred_model = this.selectedModel;
+        }
+        const resp = await fetch("/api/admin/llm/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok || seq !== this.reqCounter) return;
+        const data = await resp.json();
+        if (seq !== this.reqCounter) return;
+
+        if (data.profile && typeof data.profile === "object") {
+          this.profiles[this.provider] = data.profile;
+        }
+        const target = data.selected_model || this.selectedModel;
+        const nextModels =
+          Array.isArray(data.models) && data.models.length
+            ? data.models
+            : target
+              ? [target]
+              : [];
+        if (target && !nextModels.includes(target)) {
+          nextModels.unshift(target);
+        }
+        this.models = nextModels;
+        this.modelsSource = data.source || "";
+        this.modelsMessage = data.message || "";
+        this.selectedModel = target;
+        this.$nextTick(() => {
+          this.selectedModel = target;
+        });
+      } catch (_err) {
+        // Keep current options available offline
+      } finally {
+        if (seq === this.reqCounter) {
+          this.loadingModels = false;
+        }
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
   // Accessible Reactive Single-Row Admin Tablist Controller (Zero Reload)
   // -----------------------------------------------------------------------
   Alpine.data("adminTabs", (initialTab = "llm", allowedTabs = []) => ({

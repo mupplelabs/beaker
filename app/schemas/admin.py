@@ -20,6 +20,13 @@ class LLMConnectionTestRequest(BaseModel):
     api_key: str | None = None
 
 
+class LLMModelsQueryRequest(BaseModel):
+    provider: Literal["openai_compatible", "gemini", "anthropic"]
+    base_url: str | None = None
+    api_key: str | None = None
+    preferred_model: str | None = None
+
+
 class KioskSettingsUpdateRequest(BaseModel):
     label_default_format: Literal["62x29mm", "a4"] = "62x29mm"
     kiosk_default_theme: Literal["dark", "light"] = "dark"

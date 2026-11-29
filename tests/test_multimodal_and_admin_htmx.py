@@ -459,3 +459,99 @@ async def test_admin_reactive_tabs_and_htmx_in_place_updates(client: AsyncClient
     )
     assert backup_htmx.status_code == 200
     assert "beaker_backup_" in backup_htmx.text
+
+
+async def test_per_provider_model_discovery_and_saved_model_restoration(client: AsyncClient) -> None:
+    # 1. Save Google Gemini with a specific model + secret API key
+    save_gemini = await client.post(
+        "/api/admin/settings/llm",
+        json={
+            "provider": "gemini",
+            "base_url": "http://localhost:1234/v1",
+            "model": "gemini-2.5-pro",
+            "api_key": "AIzaSyGeminiSavedSecret",
+        },
+    )
+    assert save_gemini.status_code == 200
+    snap1 = save_gemini.json()
+    assert snap1["runtime"]["llm.provider"] == "gemini"
+    assert snap1["runtime"]["llm.model"] == "gemini-2.5-pro"
+
+    # 2. Switch to OpenAI-Compatible local provider and save a local VLM model
+    save_local = await client.post(
+        "/api/admin/settings/llm",
+        json={
+            "provider": "openai_compatible",
+            "base_url": "http://localhost:1234/v1",
+            "model": "smolvlm2-2.2b-instruct",
+            "api_key": "",
+        },
+    )
+    assert save_local.status_code == 200
+    snap2 = save_local.json()
+    assert snap2["runtime"]["llm.provider"] == "openai_compatible"
+    assert snap2["runtime"]["llm.model"] == "smolvlm2-2.2b-instruct"
+
+    # Gemini profile MUST retain its previously saved model & masked secret
+    profiles = snap2["llm_profiles"]
+    assert profiles["gemini"]["model"] == "gemini-2.5-pro"
+    assert profiles["gemini"]["has_saved_model"] is True
+    assert profiles["gemini"]["has_secret_key"] is True
+    assert profiles["gemini"]["masked_api_key"] == SECRET_MASK
+    assert profiles["openai_compatible"]["model"] == "smolvlm2-2.2b-instruct"
+
+    # 3. Switching back to Gemini fetches live Gemini models using stored secret
+    #    and re-activates gemini-2.5-pro while listing all selectable models
+    seen_gemini_key: dict[str, str | None] = {"key": None}
+
+    async def _fake_gemini_models(api_key: str | None = None, timeout_seconds: float = 4.5) -> list[str]:
+        seen_gemini_key["key"] = api_key
+        return ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+
+    with patch("app.services.llm_service.LLMService._fetch_gemini_models", side_effect=_fake_gemini_models):
+        gem_models_resp = await client.post(
+            "/api/admin/llm/models",
+            json={"provider": "gemini", "api_key": SECRET_MASK},
+        )
+    assert gem_models_resp.status_code == 200
+    gem_data = gem_models_resp.json()
+    assert seen_gemini_key["key"] == "AIzaSyGeminiSavedSecret"
+    assert gem_data["source"] == "live"
+    assert gem_data["selected_model"] == "gemini-2.5-pro"
+    assert "gemini-2.5-flash" in gem_data["models"]
+    assert "gemini-2.5-pro" in gem_data["models"]
+
+    # 4. Switching to OpenAI-compatible fetches live /v1/models and re-activates smolvlm2-2.2b-instruct
+    async def _fake_openai_models(
+        base_url: str,
+        api_key: str | None = None,
+        timeout_seconds: float = 4.0,
+    ) -> list[str]:
+        assert base_url == "http://localhost:1234/v1"
+        return ["qwen2.5-vl-7b-instruct", "smolvlm2-2.2b-instruct"]
+
+    with patch("app.services.llm_service.LLMService._fetch_openai_models", side_effect=_fake_openai_models):
+        local_models_resp = await client.post(
+            "/api/admin/llm/models",
+            json={"provider": "openai_compatible"},
+        )
+    assert local_models_resp.status_code == 200
+    local_data = local_models_resp.json()
+    assert local_data["source"] == "live"
+    assert local_data["selected_model"] == "smolvlm2-2.2b-instruct"
+    assert "qwen2.5-vl-7b-instruct" in local_data["models"]
+
+    # 5. Unconfigured Anthropic returns fallback list cleanly without error
+    ant_models_resp = await client.post(
+        "/api/admin/llm/models",
+        json={"provider": "anthropic"},
+    )
+    assert ant_models_resp.status_code == 200
+    ant_data = ant_models_resp.json()
+    assert ant_data["source"] == "fallback"
+    assert "claude-3-5-sonnet-latest" in ant_data["models"]
+
+    # 6. Verify /admin renders selectable #llm-model-select dropdown + llmProviderConfig
+    admin_html = (await client.get("/admin")).text
+    assert 'id="llm-model-select"' in admin_html
+    assert 'x-data="llmProviderConfig()"' in admin_html

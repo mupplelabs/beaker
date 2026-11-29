@@ -26,6 +26,7 @@ from app.schemas import (
     ItemCreateRequest,
     KioskSettingsUpdateRequest,
     LLMConnectionTestRequest,
+    LLMModelsQueryRequest,
     LLMSettingsUpdateRequest,
     LocationCreate,
     RestockReceiveRequest,
@@ -646,17 +647,40 @@ async def update_llm_settings_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
-    updates: dict[str, object] = {
-        "llm.provider": body.provider,
-        "llm.base_url": body.base_url.strip(),
-        "llm.model": body.model.strip(),
-    }
-    if body.clear_api_key:
-        updates["llm.api_key"] = ""
-    elif body.api_key is not None and body.api_key.strip() != "":
-        updates["llm.api_key"] = body.api_key.strip()
-    await SettingsService.update_many(session, updates, user_id=current_user.id)
+    await SettingsService.save_llm_provider_settings(
+        session,
+        provider=body.provider,
+        base_url=body.base_url.strip(),
+        model=body.model.strip(),
+        api_key=body.api_key,
+        clear_api_key=body.clear_api_key,
+        user_id=current_user.id,
+    )
     return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/llm/models")
+async def list_llm_provider_models_api(
+    body: LLMModelsQueryRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    outcome = await LLMService.list_provider_models(
+        session,
+        provider=body.provider,
+        base_url=body.base_url,
+        api_key=body.api_key,
+        preferred_model=body.preferred_model,
+    )
+    profiles = await SettingsService.get_all_llm_profiles_public(session)
+    return {
+        "provider": outcome.provider,
+        "models": outcome.models,
+        "selected_model": outcome.selected_model,
+        "source": outcome.source,
+        "message": outcome.message,
+        "profile": profiles.get(outcome.provider, {}),
+    }
 
 
 @router.post("/admin/settings/kiosk")

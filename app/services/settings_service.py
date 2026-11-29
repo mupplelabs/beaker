@@ -13,6 +13,15 @@ from app.services.footprint_service import get_footprint_service
 
 SECRET_MASK = "••••••••"
 
+LLMProviderName = Literal["openai_compatible", "gemini", "anthropic"]
+LLM_PROVIDERS: tuple[LLMProviderName, ...] = ("openai_compatible", "gemini", "anthropic")
+
+DEFAULT_PROVIDER_MODELS: dict[LLMProviderName, str] = {
+    "openai_compatible": "qwen2.5-14b-instruct",
+    "gemini": "gemini-2.5-flash",
+    "anthropic": "claude-3-5-sonnet-latest",
+}
+
 IMMUTABLE_ENV_KEYS = frozenset(
     {
         "AUTH_MODE",
@@ -32,7 +41,15 @@ IMMUTABLE_ENV_KEYS = frozenset(
     }
 )
 
-SECRET_SETTING_KEYS = frozenset({"llm.api_key", "partlens.api_key"})
+SECRET_SETTING_KEYS = frozenset(
+    {
+        "llm.api_key",
+        "llm.openai_compatible.api_key",
+        "llm.gemini.api_key",
+        "llm.anthropic.api_key",
+        "partlens.api_key",
+    }
+)
 
 ALLOWED_RUNTIME_KEYS = frozenset(
     {
@@ -40,6 +57,13 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "llm.base_url",
         "llm.model",
         "llm.api_key",
+        "llm.openai_compatible.base_url",
+        "llm.openai_compatible.model",
+        "llm.openai_compatible.api_key",
+        "llm.gemini.model",
+        "llm.gemini.api_key",
+        "llm.anthropic.model",
+        "llm.anthropic.api_key",
         "label.default_format",
         "kiosk.default_theme",
         "kiosk.default_locale",
@@ -53,8 +77,19 @@ class ImmutableSettingError(ValueError):
 
 
 @dataclass
+class ProviderLLMProfile:
+    provider: LLMProviderName
+    base_url: str
+    model: str
+    has_saved_model: bool
+    api_key: str
+    has_secret_key: bool
+    masked_api_key: str
+
+
+@dataclass
 class EffectiveLLMConfig:
-    provider: Literal["openai_compatible", "gemini", "anthropic"]
+    provider: LLMProviderName
     base_url: str
     model: str
     api_key: str
@@ -74,8 +109,18 @@ class EffectiveKioskConfig:
 def _sanitize_database_url(url: str | None) -> str:
     if not url:
         return ""
-    # Mask credentials in postgresql://user:password@host/db URLs
     return re.sub(r"(://[^:/@]+:)([^@]+)(@)", rf"\1{SECRET_MASK}\3", url)
+
+
+def _is_legacy_model_compatible(provider: LLMProviderName, model_id: str) -> bool:
+    low = (model_id or "").strip().lower()
+    if not low:
+        return False
+    if provider == "gemini":
+        return low.startswith("gemini") or low.startswith("gemma") or "gemini" in low
+    if provider == "anthropic":
+        return low.startswith("claude") or "claude" in low
+    return True
 
 
 class SettingsService:
@@ -153,39 +198,169 @@ class SettingsService:
         await session.commit()
 
     @classmethod
-    async def get_effective_llm_config(cls, session: AsyncSession) -> EffectiveLLMConfig:
+    def _resolve_active_provider(cls, rows: dict[str, SystemSetting]) -> LLMProviderName:
         env = get_settings()
-        rows = await cls.get_all_db_rows(session)
-
         raw_provider = str(
             rows["llm.provider"].value_json if "llm.provider" in rows else env.llm_provider
         ).strip()
-        provider: Literal["openai_compatible", "gemini", "anthropic"] = (
-            raw_provider  # type: ignore[assignment]
-            if raw_provider in ("openai_compatible", "gemini", "anthropic")
-            else "openai_compatible"
-        )
+        if raw_provider in LLM_PROVIDERS:
+            return raw_provider  # type: ignore[return-value]
+        return "openai_compatible"
 
-        base_url = str(
-            rows["llm.base_url"].value_json if "llm.base_url" in rows else env.llm_base_url
-        ).strip()
-        model = str(
-            rows["llm.model"].value_json if "llm.model" in rows else env.llm_model
-        ).strip()
+    @classmethod
+    def _build_profile_from_rows(
+        cls,
+        rows: dict[str, SystemSetting],
+        provider: LLMProviderName,
+    ) -> ProviderLLMProfile:
+        env = get_settings()
+        active_prov = cls._resolve_active_provider(rows)
 
-        if "llm.api_key" in rows and rows["llm.api_key"].value_json is not None:
-            api_key = str(rows["llm.api_key"].value_json)
+        # Base URL (relevant for openai_compatible, preserved cleanly across switches)
+        if "llm.openai_compatible.base_url" in rows and rows["llm.openai_compatible.base_url"].value_json:
+            base_url = str(rows["llm.openai_compatible.base_url"].value_json).strip()
+        elif "llm.base_url" in rows and rows["llm.base_url"].value_json:
+            base_url = str(rows["llm.base_url"].value_json).strip()
         else:
+            base_url = env.llm_base_url.strip()
+        base_url = base_url or "http://localhost:1234/v1"
+
+        # Per-provider saved model with clean migration fallback
+        prov_model_key = f"llm.{provider}.model"
+        has_saved_model = False
+        model = ""
+        if prov_model_key in rows and str(rows[prov_model_key].value_json or "").strip():
+            model = str(rows[prov_model_key].value_json).strip()
+            has_saved_model = True
+        elif active_prov == provider and "llm.model" in rows and str(rows["llm.model"].value_json or "").strip():
+            legacy_model = str(rows["llm.model"].value_json).strip()
+            if _is_legacy_model_compatible(provider, legacy_model):
+                model = legacy_model
+                has_saved_model = True
+
+        if not model:
+            if provider == "openai_compatible":
+                model = (env.llm_model or DEFAULT_PROVIDER_MODELS["openai_compatible"]).strip()
+            else:
+                model = DEFAULT_PROVIDER_MODELS[provider]
+
+        # Per-provider API key (with seamless fallback to legacy llm.api_key if active_prov matches)
+        prov_secret_key = f"llm.{provider}.api_key"
+        if prov_secret_key in rows and rows[prov_secret_key].value_json is not None:
+            api_key = str(rows[prov_secret_key].value_json)
+        elif active_prov == provider and "llm.api_key" in rows and rows["llm.api_key"].value_json is not None:
+            api_key = str(rows["llm.api_key"].value_json)
+        elif env.llm_provider == provider:
             api_key = env.llm_api_key
+        else:
+            api_key = ""
 
         has_real_secret = bool(api_key and api_key.strip() and api_key.strip() != "not-needed")
-        return EffectiveLLMConfig(
+        return ProviderLLMProfile(
             provider=provider,
-            base_url=base_url or "http://localhost:1234/v1",
-            model=model or "qwen2.5-14b-instruct",
+            base_url=base_url,
+            model=model,
+            has_saved_model=has_saved_model,
             api_key=api_key,
             has_secret_key=has_real_secret,
             masked_api_key=SECRET_MASK if has_real_secret else "",
+        )
+
+    @classmethod
+    async def get_provider_profile(
+        cls,
+        session: AsyncSession,
+        provider: LLMProviderName,
+    ) -> ProviderLLMProfile:
+        rows = await cls.get_all_db_rows(session)
+        prov: LLMProviderName = provider if provider in LLM_PROVIDERS else "openai_compatible"
+        return cls._build_profile_from_rows(rows, prov)
+
+    @classmethod
+    async def get_all_llm_profiles_public(cls, session: AsyncSession) -> dict[str, dict[str, Any]]:
+        rows = await cls.get_all_db_rows(session)
+        out: dict[str, dict[str, Any]] = {}
+        for prov in LLM_PROVIDERS:
+            prof = cls._build_profile_from_rows(rows, prov)
+            out[prov] = {
+                "provider": prof.provider,
+                "base_url": prof.base_url,
+                "model": prof.model,
+                "has_saved_model": prof.has_saved_model,
+                "has_secret_key": prof.has_secret_key,
+                "masked_api_key": prof.masked_api_key,
+            }
+        return out
+
+    @classmethod
+    async def save_llm_provider_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        provider: str,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        user_id: int | None = None,
+    ) -> EffectiveLLMConfig:
+        prov: LLMProviderName = (
+            provider  # type: ignore[assignment]
+            if provider in LLM_PROVIDERS
+            else "openai_compatible"
+        )
+        rows = await cls.get_all_db_rows(session)
+        existing_prof = cls._build_profile_from_rows(rows, prov)
+
+        clean_model = (model or "").strip() or existing_prof.model or DEFAULT_PROVIDER_MODELS[prov]
+        clean_base_url = (base_url or "").strip() or existing_prof.base_url or "http://localhost:1234/v1"
+
+        updates: dict[str, Any] = {
+            "llm.provider": prov,
+            f"llm.{prov}.model": clean_model,
+            "llm.model": clean_model,
+        }
+        if prov == "openai_compatible":
+            updates["llm.openai_compatible.base_url"] = clean_base_url
+            updates["llm.base_url"] = clean_base_url
+
+        if clear_api_key:
+            updates[f"llm.{prov}.api_key"] = ""
+            updates["llm.api_key"] = ""
+        elif api_key is not None and api_key.strip() != "":
+            submitted = api_key.strip()
+            if submitted == SECRET_MASK:
+                # Preserve existing secret for this provider and sync active llm.api_key
+                if existing_prof.has_secret_key:
+                    updates[f"llm.{prov}.api_key"] = existing_prof.api_key
+                    updates["llm.api_key"] = existing_prof.api_key
+            else:
+                updates[f"llm.{prov}.api_key"] = submitted
+                updates["llm.api_key"] = submitted
+        else:
+            # Keep provider's stored secret if any, and sync active llm.api_key
+            if existing_prof.has_secret_key:
+                updates[f"llm.{prov}.api_key"] = existing_prof.api_key
+                updates["llm.api_key"] = existing_prof.api_key
+            else:
+                updates["llm.api_key"] = "not-needed" if prov == "openai_compatible" else ""
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_llm_config(session)
+
+    @classmethod
+    async def get_effective_llm_config(cls, session: AsyncSession) -> EffectiveLLMConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        provider = cls._resolve_active_provider(rows)
+        prof = cls._build_profile_from_rows(rows, provider)
+        return EffectiveLLMConfig(
+            provider=provider,
+            base_url=prof.base_url,
+            model=prof.model,
+            api_key=prof.api_key,
+            has_secret_key=prof.has_secret_key,
+            masked_api_key=prof.masked_api_key,
             timeout_seconds=env.llm_timeout_seconds,
         )
 
@@ -235,6 +410,7 @@ class SettingsService:
     async def get_public_admin_snapshot(cls, session: AsyncSession) -> dict[str, Any]:
         llm = await cls.get_effective_llm_config(session)
         kiosk = await cls.get_effective_kiosk_config(session)
+        profiles = await cls.get_all_llm_profiles_public(session)
         return {
             "runtime": {
                 "llm.provider": llm.provider,
@@ -247,6 +423,7 @@ class SettingsService:
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
             },
+            "llm_profiles": profiles,
             "readonly_env": cls.get_readonly_env_info(),
         }
 

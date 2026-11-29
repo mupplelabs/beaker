@@ -739,6 +739,8 @@ async def _admin_context(
     active_tab = tab if tab in allowed_tabs else allowed_tabs[0]
 
     llm_cfg = await SettingsService.get_effective_llm_config(session)
+    llm_profiles = await SettingsService.get_all_llm_profiles_public(session)
+    llm_initial_models = LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     readonly_env = SettingsService.get_readonly_env_info()
     category_stats = await InventoryService.list_categories_with_stats(session)
@@ -756,6 +758,8 @@ async def _admin_context(
         is_sys_admin=is_sys_admin,
         can_manage_cats=can_manage_cats,
         llm_cfg=llm_cfg,
+        llm_profiles=llm_profiles,
+        llm_initial_models=llm_initial_models,
         kiosk_cfg=kiosk_cfg,
         readonly_env=readonly_env,
         category_stats=category_stats,
@@ -830,16 +834,15 @@ async def save_llm_settings_form(
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     prov = provider if provider in ("openai_compatible", "gemini", "anthropic") else "openai_compatible"
-    updates: dict[str, Any] = {
-        "llm.provider": prov,
-        "llm.base_url": base_url.strip(),
-        "llm.model": model.strip(),
-    }
-    if clear_api_key.lower() in ("true", "1", "on", "yes"):
-        updates["llm.api_key"] = ""
-    elif api_key.strip() != "":
-        updates["llm.api_key"] = api_key.strip()
-    await SettingsService.update_many(session, updates, user_id=current_user.id)
+    await SettingsService.save_llm_provider_settings(
+        session,
+        provider=prov,
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        clear_api_key=clear_api_key.lower() in ("true", "1", "on", "yes"),
+        user_id=current_user.id,
+    )
 
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(request, session, current_user, tab="llm", saved="llm")
