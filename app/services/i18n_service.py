@@ -38,12 +38,17 @@ class I18nService:
         clean = candidate.strip().lower()[:2]
         return clean if clean in SUPPORTED_LOCALES else None
 
-    def resolve_locale(self, request: Request | None = None, user: User | None = None) -> str:
+    def resolve_locale(
+        self,
+        request: Request | None = None,
+        user: User | None = None,
+        default_locale_override: str | None = None,
+    ) -> str:
         """
         Locale Resolution Priority (SPEC.md Section 3.2):
         1. Authenticated user's preferred locale (`User.locale`, when set).
         2. Kiosk terminal session / cookie override (`beaker_locale`).
-        3. Global fallback defined in `.env` (`DEFAULT_LOCALE=en`).
+        3. Runtime default (`kiosk.default_locale` in SystemSetting) or `.env` (`DEFAULT_LOCALE=en`).
         """
         if user and user.locale:
             resolved = self.normalize_locale(user.locale)
@@ -54,6 +59,11 @@ class I18nService:
             cookie_val = self.normalize_locale(request.cookies.get(LOCALE_COOKIE_NAME))
             if cookie_val:
                 return cookie_val
+
+        if default_locale_override:
+            override_val = self.normalize_locale(default_locale_override)
+            if override_val:
+                return override_val
 
         return self.normalize_locale(self.settings.default_locale) or "en"
 

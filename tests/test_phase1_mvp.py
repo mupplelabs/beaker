@@ -98,7 +98,7 @@ async def test_bilingual_kiosk_ui_and_offline_assets(client: AsyncClient) -> Non
         "/locations",
         "/items/capture",
         "/restock",
-        "/admin/data",
+        "/admin",
     ):
         asset_resp = await client.get(asset)
         assert asset_resp.status_code == 200, f"Failed to load {asset}"

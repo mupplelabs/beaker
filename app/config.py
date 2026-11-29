@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     # Auth & Kiosk (disabled | local | oidc)
     auth_mode: Literal["disabled", "local", "oidc"] = Field(default="disabled", alias="AUTH_MODE")
+    secret_key: str = Field(default="beaker-dev-secret-change-me", alias="SECRET_KEY")
     admin_initial_user: str = Field(default="admin", alias="ADMIN_INITIAL_USER")
     admin_initial_password: str = Field(default="changeme", alias="ADMIN_INITIAL_PASSWORD")
     kiosk_auto_logout_seconds: int = Field(default=60, alias="KIOSK_AUTO_LOGOUT_SECONDS")

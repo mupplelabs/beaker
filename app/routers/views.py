@@ -20,9 +20,11 @@ from app.services import (
     LLMService,
     QrService,
     RestockService,
+    SettingsService,
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    require_any_permission,
     require_permission,
 )
 from app.services.backup_service import IMPORTABLE_FIELDS
@@ -54,10 +56,20 @@ async def _base_context(
     **extra: Any,
 ) -> dict[str, Any]:
     settings = get_settings()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     i18n = get_i18n_service()
-    locale = i18n.resolve_locale(request=request, user=current_user.user)
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
     t_fn = i18n.make_translator(locale)
     restock_entries = await RestockService.list_restock_items(session)
+    can_access_admin = current_user.has_any_permission(
+        "system:admin",
+        "location:manage",
+        "ai:approve_category",
+    )
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
@@ -65,6 +77,8 @@ async def _base_context(
         "t": t_fn,
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
+        "kiosk_cfg": kiosk_cfg,
+        "can_access_admin": can_access_admin,
         "active_nav": active_nav,
         "restock_count": len(restock_entries),
     }
@@ -468,9 +482,16 @@ async def print_label_view(
     request: Request,
     entity_type: str = Query(..., alias="type"),
     entity_id: int = Query(..., alias="id"),
+    label_format: str = Query(default="", alias="format"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    effective_format = (
+        label_format.lower()
+        if label_format.lower() in ("62x29mm", "a4")
+        else kiosk_cfg.label_default_format
+    )
     if entity_type == "location":
         loc = await InventoryService.get_location(session, entity_id)
         if loc is None:
@@ -501,6 +522,9 @@ async def print_label_view(
         session,
         current_user,
         active_nav="locations",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        label_format=effective_format,
         label_code=code,
         label_title=title,
         label_subtitle=subtitle,
@@ -571,31 +595,227 @@ async def receive_restock_form(
     return RedirectResponse(url="/restock", status_code=303)
 
 
-@router.get("/admin/data", response_class=HTMLResponse)
-async def data_portability_view(
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dialog_view(
     request: Request,
+    tab: str = Query(default=""),
+    saved: str = Query(default=""),
+    error: str = Query(default=""),
+    merged: int | None = Query(default=None),
     imported: int | None = Query(default=None),
     skipped: int | None = Query(default=None),
     backup_created: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("system:admin", "location:manage", "ai:approve_category")
+    ),
 ) -> HTMLResponse:
-    backups = BackupService.list_backups()
+    is_sys_admin = current_user.has_permission("system:admin")
+    can_manage_cats = current_user.has_any_permission(
+        "location:manage",
+        "ai:approve_category",
+        "system:admin",
+    )
+
+    allowed_tabs: list[str] = []
+    if is_sys_admin:
+        allowed_tabs.extend(["llm", "kiosk"])
+    if can_manage_cats:
+        allowed_tabs.append("categories")
+    if is_sys_admin:
+        allowed_tabs.append("backup")
+
+    active_tab = tab if tab in allowed_tabs else allowed_tabs[0]
+
+    llm_cfg = await SettingsService.get_effective_llm_config(session)
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    readonly_env = SettingsService.get_readonly_env_info()
+    category_stats = await InventoryService.list_categories_with_stats(session)
+    backups = BackupService.list_backups() if is_sys_admin else []
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+
     ctx = await _base_context(
         request,
         session,
         current_user,
-        active_nav="data",
+        active_nav="admin",
+        allowed_tabs=allowed_tabs,
+        active_tab=active_tab,
+        is_sys_admin=is_sys_admin,
+        can_manage_cats=can_manage_cats,
+        llm_cfg=llm_cfg,
+        kiosk_cfg=kiosk_cfg,
+        readonly_env=readonly_env,
+        category_stats=category_stats,
         backups=backups,
         locations=locations,
         loc_crumbs=loc_crumbs,
+        saved=saved,
+        error_msg=error,
+        merged_count=merged,
         imported_count=imported,
         skipped_count=skipped,
         backup_created=backup_created,
     )
-    return templates.TemplateResponse(request, "data_admin.html", ctx)
+    return templates.TemplateResponse(request, "admin.html", ctx)
+
+
+@router.get("/admin/data")
+async def legacy_data_portability_redirect(
+    imported: int | None = Query(default=None),
+    skipped: int | None = Query(default=None),
+    backup_created: str = Query(default=""),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> RedirectResponse:
+    params = ["tab=backup"]
+    if imported is not None:
+        params.append(f"imported={imported}")
+    if skipped is not None:
+        params.append(f"skipped={skipped}")
+    if backup_created:
+        params.append(f"backup_created={backup_created}")
+    return RedirectResponse(url=f"/admin?{'&'.join(params)}", status_code=303)
+
+
+@router.post("/admin/settings/llm")
+async def save_llm_settings_form(
+    provider: str = Form(...),
+    base_url: str = Form(default="http://localhost:1234/v1"),
+    model: str = Form(...),
+    api_key: str = Form(default=""),
+    clear_api_key: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> RedirectResponse:
+    prov = provider if provider in ("openai_compatible", "gemini", "anthropic") else "openai_compatible"
+    updates: dict[str, Any] = {
+        "llm.provider": prov,
+        "llm.base_url": base_url.strip(),
+        "llm.model": model.strip(),
+    }
+    if clear_api_key.lower() in ("true", "1", "on", "yes"):
+        updates["llm.api_key"] = ""
+    elif api_key.strip() != "":
+        updates["llm.api_key"] = api_key.strip()
+    await SettingsService.update_many(session, updates, user_id=current_user.id)
+    return RedirectResponse(url="/admin?tab=llm&saved=llm", status_code=303)
+
+
+@router.post("/admin/llm/test", response_class=HTMLResponse)
+async def test_llm_connection_htmx(
+    request: Request,
+    provider: str = Form(default=""),
+    base_url: str = Form(default=""),
+    model: str = Form(default=""),
+    api_key: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> HTMLResponse:
+    prov = (
+        provider  # type: ignore[assignment]
+        if provider in ("openai_compatible", "gemini", "anthropic")
+        else None
+    )
+    outcome = await LLMService.test_connection(
+        session,
+        provider=prov,  # type: ignore[arg-type]
+        base_url=base_url or None,
+        model=model or None,
+        api_key=api_key or None,
+    )
+    ctx = await _base_context(request, session, current_user, active_nav="admin", test_outcome=outcome)
+    return templates.TemplateResponse(request, "partials/llm_test_result.html", ctx)
+
+
+@router.post("/admin/settings/kiosk")
+async def save_kiosk_settings_form(
+    label_default_format: str = Form(default="62x29mm"),
+    kiosk_default_theme: str = Form(default="dark"),
+    kiosk_default_locale: str = Form(default="en"),
+    kiosk_auto_logout_seconds: int = Form(default=60),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> RedirectResponse:
+    await SettingsService.update_many(
+        session,
+        {
+            "label.default_format": "a4" if label_default_format.lower() == "a4" else "62x29mm",
+            "kiosk.default_theme": "light" if kiosk_default_theme.lower() == "light" else "dark",
+            "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
+            "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
+        },
+        user_id=current_user.id,
+    )
+    return RedirectResponse(url="/admin?tab=kiosk&saved=kiosk", status_code=303)
+
+
+@router.post("/admin/categories/create")
+async def create_category_admin_form(
+    category_path_str: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> RedirectResponse:
+    parts = [
+        p.strip()
+        for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
+        if p.strip()
+    ]
+    if parts:
+        await InventoryService.ensure_category_path(session, parts, plugin_type="electronics")
+        await session.commit()
+    return RedirectResponse(url="/admin?tab=categories&saved=category_created", status_code=303)
+
+
+@router.post("/admin/categories/{category_id}/rename")
+async def rename_category_admin_form(
+    category_id: int,
+    name: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> RedirectResponse:
+    try:
+        await InventoryService.rename_category(session, category_id=category_id, new_name=name)
+    except ValueError as exc:
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=categories&error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
+
+
+@router.post("/admin/categories/merge")
+async def merge_categories_admin_form(
+    source_category_id: int = Form(...),
+    target_category_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> RedirectResponse:
+    try:
+        stats = await InventoryService.merge_categories(
+            session,
+            source_category_id=source_category_id,
+            target_category_id=target_category_id,
+        )
+    except ValueError as exc:
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=categories&error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url=f"/admin?tab=categories&merged={stats['moved_items']}",
+        status_code=303,
+    )
 
 
 @router.post("/admin/backups/create")
@@ -603,7 +823,7 @@ async def create_backup_form(
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> RedirectResponse:
     archive = BackupService.create_backup_archive()
-    return RedirectResponse(url=f"/admin/data?backup_created={archive.name}", status_code=303)
+    return RedirectResponse(url=f"/admin?tab=backup&backup_created={archive.name}", status_code=303)
 
 
 @router.post("/admin/import/preview", response_class=HTMLResponse)
@@ -611,7 +831,7 @@ async def preview_csv_htmx(
     request: Request,
     csv_file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> HTMLResponse:
     raw = await csv_file.read()
     staged = BackupService.stage_csv_preview(raw, filename=csv_file.filename or "import.csv")
@@ -621,7 +841,7 @@ async def preview_csv_htmx(
         request,
         session,
         current_user,
-        active_nav="data",
+        active_nav="admin",
         staged=staged,
         importable_fields=IMPORTABLE_FIELDS,
         locations=locations,
@@ -634,7 +854,7 @@ async def preview_csv_htmx(
 async def confirm_csv_form(
     request: Request,
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> RedirectResponse:
     form = await request.form()
     token = str(form.get("token") or "")
@@ -655,6 +875,6 @@ async def confirm_csv_form(
         default_location_id=default_loc,
     )
     return RedirectResponse(
-        url=f"/admin/data?imported={stats['imported']}&skipped={stats['skipped']}",
+        url=f"/admin?tab=backup&imported={stats['imported']}&skipped={stats['skipped']}",
         status_code=303,
     )

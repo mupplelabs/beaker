@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -12,6 +13,7 @@ from app.config import get_settings
 from app.schemas.llm import ElectronicsAttributes, LLMCaptureResult
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
+from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
 
 
 @dataclass
@@ -20,6 +22,16 @@ class CaptureInferenceOutcome:
     provider_used: str
     used_fallback: bool = False
     warning: str | None = None
+
+
+@dataclass
+class LLMConnectionTestOutcome:
+    ok: bool
+    provider: str
+    model: str
+    latency_ms: int
+    message: str
+    sample_name: str | None = None
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
@@ -108,25 +120,18 @@ class LLMService:
         prompt_text: str,
         target_language: Literal["en", "de"] = "en",
     ) -> CaptureInferenceOutcome:
-        settings = get_settings()
+        llm_cfg = await SettingsService.get_effective_llm_config(session)
         cat_paths_map = await InventoryService.build_category_paths(session)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
         system_prompt = cls._build_system_prompt(target_language, existing_paths)
 
-        provider = settings.llm_provider
+        provider = llm_cfg.provider
         raw_payload: dict[str, Any] | None = None
         warning_msg: str | None = None
         used_fallback = False
 
         try:
-            if provider == "openai_compatible":
-                raw_payload = await cls._call_openai_compatible(system_prompt, prompt_text)
-            elif provider == "gemini":
-                raw_payload = await cls._call_gemini(system_prompt, prompt_text)
-            elif provider == "anthropic":
-                raw_payload = await cls._call_anthropic(system_prompt, prompt_text)
-            else:
-                raise ValueError(f"Unsupported LLM_PROVIDER: {provider}")
+            raw_payload = await cls._dispatch_provider(llm_cfg, system_prompt, prompt_text)
         except Exception as exc:
             used_fallback = True
             warning_msg = str(exc)
@@ -135,10 +140,101 @@ class LLMService:
         validated = cls._postprocess_result(raw_payload or {}, prompt_text, target_language, existing_paths)
         return CaptureInferenceOutcome(
             result=validated,
-            provider_used="heuristic_fallback" if used_fallback else f"{provider}:{settings.llm_model}",
+            provider_used="heuristic_fallback" if used_fallback else f"{provider}:{llm_cfg.model}",
             used_fallback=used_fallback,
             warning=warning_msg,
         )
+
+    @classmethod
+    async def test_connection(
+        cls,
+        session: AsyncSession,
+        *,
+        provider: Literal["openai_compatible", "gemini", "anthropic"] | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        api_key: str | None = None,
+    ) -> LLMConnectionTestOutcome:
+        """Execute a live structured-output health check against the configured/draft LLM endpoint."""
+        stored = await SettingsService.get_effective_llm_config(session)
+        eff_provider: Literal["openai_compatible", "gemini", "anthropic"] = (
+            provider if provider in ("openai_compatible", "gemini", "anthropic") else stored.provider
+        )
+        eff_base_url = (base_url.strip() if base_url and base_url.strip() else stored.base_url)
+        eff_model = (model.strip() if model and model.strip() else stored.model)
+
+        if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
+            eff_api_key = stored.api_key
+        else:
+            eff_api_key = api_key.strip()
+
+        probe_cfg = EffectiveLLMConfig(
+            provider=eff_provider,
+            base_url=eff_base_url,
+            model=eff_model,
+            api_key=eff_api_key,
+            has_secret_key=bool(eff_api_key and eff_api_key != "not-needed"),
+            masked_api_key=SECRET_MASK if eff_api_key else "",
+            timeout_seconds=10.0,
+        )
+
+        system_prompt = cls._build_system_prompt("en", [["Electronics", "Resistors"]])
+        probe_input = "10k 0805 1% SMD resistor"
+        t0 = time.perf_counter()
+        try:
+            raw_payload = await cls._dispatch_provider(probe_cfg, system_prompt, probe_input)
+            validated = LLMCaptureResult.model_validate(raw_payload)
+            elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            return LLMConnectionTestOutcome(
+                ok=True,
+                provider=eff_provider,
+                model=eff_model,
+                latency_ms=elapsed_ms,
+                message=f"Connected to {eff_provider} ({eff_model}) in {elapsed_ms} ms.",
+                sample_name=validated.suggested_name,
+            )
+        except Exception as exc:
+            elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            return LLMConnectionTestOutcome(
+                ok=False,
+                provider=eff_provider,
+                model=eff_model,
+                latency_ms=elapsed_ms,
+                message=str(exc),
+                sample_name=None,
+            )
+
+    @classmethod
+    async def _dispatch_provider(
+        cls,
+        cfg: EffectiveLLMConfig,
+        system_prompt: str,
+        user_text: str,
+    ) -> dict[str, Any]:
+        if cfg.provider == "openai_compatible":
+            return await cls._call_openai_compatible(
+                system_prompt,
+                user_text,
+                base_url=cfg.base_url,
+                model=cfg.model,
+                api_key=cfg.api_key,
+                timeout_seconds=cfg.timeout_seconds,
+            )
+        if cfg.provider == "gemini":
+            return await cls._call_gemini(
+                system_prompt,
+                user_text,
+                model=cfg.model,
+                api_key=cfg.api_key,
+            )
+        if cfg.provider == "anthropic":
+            return await cls._call_anthropic(
+                system_prompt,
+                user_text,
+                model=cfg.model,
+                api_key=cfg.api_key,
+            )
+        raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.provider}")
 
     @classmethod
     def _postprocess_result(
@@ -153,7 +249,6 @@ class LLMService:
 
         result = LLMCaptureResult.model_validate(raw)
 
-        # Normalize electronics attributes & enrich footprint ID from offline catalog if matched
         attrs = ElectronicsAttributes.model_validate(result.attributes or {}).to_clean_dict()
         fp_query = attrs.get("footprint") or attrs.get("package")
         if fp_query:
@@ -164,24 +259,34 @@ class LLMService:
                 attrs["footprint"] = matched_fp["id"]
         result.attributes = attrs
 
-        # Authoritatively verify whether category_path already exists in the DB
-        existing_lower = {[p.lower() for p in path] for path in []}  # placeholder avoided
         existing_tuples = {tuple(p.lower() for p in path) for path in existing_paths}
         target_tuple = tuple(p.lower() for p in result.category_path)
         result.is_new_category = target_tuple not in existing_tuples
         return result
 
     @staticmethod
-    async def _call_openai_compatible(system_prompt: str, user_text: str) -> dict[str, Any]:
+    async def _call_openai_compatible(
+        system_prompt: str,
+        user_text: str,
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+        api_key: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> dict[str, Any]:
         settings = get_settings()
-        base_url = settings.llm_base_url.rstrip("/")
+        eff_url = (base_url or settings.llm_base_url).rstrip("/")
+        eff_model = model or settings.llm_model
+        eff_key = api_key if api_key is not None else settings.llm_api_key
+        eff_timeout = timeout_seconds or settings.llm_timeout_seconds
+
         headers = {"Content-Type": "application/json"}
-        if settings.llm_api_key and settings.llm_api_key != "not-needed":
-            headers["Authorization"] = f"Bearer {settings.llm_api_key}"
+        if eff_key and eff_key != "not-needed":
+            headers["Authorization"] = f"Bearer {eff_key}"
 
         json_schema = LLMCaptureResult.model_json_schema()
         payload: dict[str, Any] = {
-            "model": settings.llm_model,
+            "model": eff_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_text},
@@ -193,15 +298,15 @@ class LLMService:
             },
         }
 
-        timeout = httpx.Timeout(settings.llm_timeout_seconds, connect=4.0)
+        timeout = httpx.Timeout(eff_timeout, connect=3.5)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
             if resp.status_code == 400:
                 payload["response_format"] = {"type": "json_object"}
-                resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+                resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
             if resp.status_code == 400:
                 payload.pop("response_format", None)
-                resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+                resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
             choices = data.get("choices") or []
@@ -212,17 +317,25 @@ class LLMService:
             return parsed
 
     @staticmethod
-    async def _call_gemini(system_prompt: str, user_text: str) -> dict[str, Any]:
+    async def _call_gemini(
+        system_prompt: str,
+        user_text: str,
+        *,
+        model: str | None = None,
+        api_key: str | None = None,
+    ) -> dict[str, Any]:
         settings = get_settings()
-        if not settings.llm_api_key or settings.llm_api_key == "not-needed":
-            raise RuntimeError("GEMINI API key is not configured in LLM_API_KEY.")
+        eff_key = api_key if api_key is not None else settings.llm_api_key
+        eff_model = model or settings.llm_model or "gemini-2.5-flash"
+        if not eff_key or eff_key == "not-needed":
+            raise RuntimeError("Gemini API key is not configured.")
 
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=settings.llm_api_key)
+        client = genai.Client(api_key=eff_key)
         response = await client.aio.models.generate_content(
-            model=settings.llm_model or "gemini-2.5-flash",
+            model=eff_model,
             contents=f"{system_prompt}\n\nUser input:\n{user_text}",
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
@@ -236,16 +349,24 @@ class LLMService:
         return parsed
 
     @staticmethod
-    async def _call_anthropic(system_prompt: str, user_text: str) -> dict[str, Any]:
+    async def _call_anthropic(
+        system_prompt: str,
+        user_text: str,
+        *,
+        model: str | None = None,
+        api_key: str | None = None,
+    ) -> dict[str, Any]:
         settings = get_settings()
-        if not settings.llm_api_key or settings.llm_api_key == "not-needed":
-            raise RuntimeError("Anthropic API key is not configured in LLM_API_KEY.")
+        eff_key = api_key if api_key is not None else settings.llm_api_key
+        eff_model = model or settings.llm_model or "claude-3-5-haiku-latest"
+        if not eff_key or eff_key == "not-needed":
+            raise RuntimeError("Anthropic API key is not configured.")
 
         from anthropic import AsyncAnthropic
 
-        client = AsyncAnthropic(api_key=settings.llm_api_key)
+        client = AsyncAnthropic(api_key=eff_key)
         msg = await client.messages.create(
-            model=settings.llm_model or "claude-3-5-haiku-latest",
+            model=eff_model,
             max_tokens=1024,
             temperature=0.1,
             system=system_prompt,

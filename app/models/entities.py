@@ -187,3 +187,13 @@ class PartLensExportQueue(SQLModel, table=True):
     status: ExportStatus = Field(default=ExportStatus.PENDING, index=True)
     retry_count: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class SystemSetting(SQLModel, table=True):
+    __tablename__ = "system_settings"
+
+    key: str = Field(primary_key=True, max_length=120)
+    value_json: Any = Field(sa_column=Column(JSON, nullable=False))
+    is_secret: bool = Field(default=False)
+    updated_by_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    updated_at: datetime = Field(default_factory=utcnow)

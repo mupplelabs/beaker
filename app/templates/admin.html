@@ -1,0 +1,593 @@
+{% extends "base.html" %}
+{% block title %}{{ t("admin.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("admin.heading") }}</h1>
+    <p class="page-subtitle">{{ t("admin.subheading") }}</p>
+  </div>
+  <div style="display: flex; gap: 8px; align-items: center;">
+    <span class="badge badge-info mono">Role: {{ current_user.role.name }}</span>
+  </div>
+</div>
+
+{% if saved == "llm" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_llm") }}</strong>
+  </div>
+{% elif saved == "kiosk" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_kiosk") }}</strong>
+  </div>
+{% elif saved == "category_renamed" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_renamed") }}</strong>
+  </div>
+{% elif saved == "category_created" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_created") }}</strong>
+  </div>
+{% endif %}
+
+{% if merged_count is not none %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_merged", count=merged_count) }}</strong>
+  </div>
+{% endif %}
+
+{% if backup_created %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("data.backup_created_msg", name=backup_created) }}</strong>
+  </div>
+{% endif %}
+
+{% if imported_count is not none %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("data.import_success", imported=imported_count, skipped=skipped_count or 0) }}</strong>
+  </div>
+{% endif %}
+
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong>▲ {{ error_msg }}</strong>
+  </div>
+{% endif %}
+
+<div x-data="adminTabs('{{ active_tab }}')">
+  <!-- Single-Row Accessible Tablist (RBAC-Filtered) -->
+  <div
+    role="tablist"
+    aria-label="{{ t('admin.tablist_label') }}"
+    class="admin-tablist"
+    @keydown="onTabKeydown($event)"
+  >
+    {% if "llm" in allowed_tabs %}
+      <button
+        type="button"
+        role="tab"
+        id="admin-tab-llm"
+        data-tab-key="llm"
+        class="admin-tab-btn"
+        aria-selected="{{ 'true' if active_tab == 'llm' else 'false' }}"
+        tabindex="{{ '0' if active_tab == 'llm' else '-1' }}"
+        @click="selectTab('llm', false)"
+      >
+        <span>✨ {{ t("admin.tab_llm") }}</span>
+      </button>
+    {% endif %}
+
+    {% if "kiosk" in allowed_tabs %}
+      <button
+        type="button"
+        role="tab"
+        id="admin-tab-kiosk"
+        data-tab-key="kiosk"
+        class="admin-tab-btn"
+        aria-selected="{{ 'true' if active_tab == 'kiosk' else 'false' }}"
+        tabindex="{{ '0' if active_tab == 'kiosk' else '-1' }}"
+        @click="selectTab('kiosk', false)"
+      >
+        <span>🏷 {{ t("admin.tab_kiosk") }}</span>
+      </button>
+    {% endif %}
+
+    {% if "categories" in allowed_tabs %}
+      <button
+        type="button"
+        role="tab"
+        id="admin-tab-categories"
+        data-tab-key="categories"
+        class="admin-tab-btn"
+        aria-selected="{{ 'true' if active_tab == 'categories' else 'false' }}"
+        tabindex="{{ '0' if active_tab == 'categories' else '-1' }}"
+        @click="selectTab('categories', false)"
+      >
+        <span>🗂 {{ t("admin.tab_categories") }}</span>
+      </button>
+    {% endif %}
+
+    {% if "backup" in allowed_tabs %}
+      <button
+        type="button"
+        role="tab"
+        id="admin-tab-backup"
+        data-tab-key="backup"
+        class="admin-tab-btn"
+        aria-selected="{{ 'true' if active_tab == 'backup' else 'false' }}"
+        tabindex="{{ '0' if active_tab == 'backup' else '-1' }}"
+        @click="selectTab('backup', false)"
+      >
+        <span>💾 {{ t("admin.tab_backup") }}</span>
+      </button>
+    {% endif %}
+  </div>
+
+  <!-- =====================================================================
+       TAB 1: AI & LLM Provider Configuration + Live Connection Test
+       ===================================================================== -->
+  {% if "llm" in allowed_tabs %}
+    <div
+      role="tabpanel"
+      aria-labelledby="admin-tab-llm"
+      data-tab-key="llm"
+      {% if active_tab != "llm" %}hidden{% endif %}
+    >
+      <div class="panel" style="max-width: 820px;">
+        <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+          {{ t("admin.llm_heading") }}
+        </h2>
+        <p style="color: var(--text-secondary); font-size: 0.9rem; margin-top: 4px;">
+          {{ t("admin.llm_desc") }}
+        </p>
+
+        <form id="llm-settings-form" action="/admin/settings/llm" method="POST">
+          <div class="field-group">
+            <label for="llm-provider-select">{{ t("admin.provider_label") }}</label>
+            <select id="llm-provider-select" name="provider">
+              <option value="openai_compatible" {% if llm_cfg.provider == "openai_compatible" %}selected{% endif %}>
+                {{ t("admin.provider_openai") }}
+              </option>
+              <option value="gemini" {% if llm_cfg.provider == "gemini" %}selected{% endif %}>
+                {{ t("admin.provider_gemini") }}
+              </option>
+              <option value="anthropic" {% if llm_cfg.provider == "anthropic" %}selected{% endif %}>
+                {{ t("admin.provider_anthropic") }}
+              </option>
+            </select>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="llm-base-url">{{ t("admin.base_url_label") }}</label>
+              <input
+                type="url"
+                id="llm-base-url"
+                name="base_url"
+                class="mono"
+                value="{{ llm_cfg.base_url }}"
+                placeholder="http://localhost:1234/v1"
+                autocorrect="off"
+                spellcheck="false"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="llm-model-input">{{ t("admin.model_label") }} *</label>
+              <input
+                type="text"
+                id="llm-model-input"
+                name="model"
+                class="mono"
+                required
+                value="{{ llm_cfg.model }}"
+                placeholder="qwen2.5-14b-instruct / gemini-2.5-flash"
+                autocorrect="off"
+                spellcheck="false"
+              >
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="llm-api-key-input">{{ t("admin.api_key_label") }}</label>
+            <span id="llm-api-key-hint" class="field-hint">{{ t("admin.api_key_hint") }}</span>
+            <input
+              type="password"
+              id="llm-api-key-input"
+              name="api_key"
+              class="mono"
+              aria-describedby="llm-api-key-hint"
+              value="{{ llm_cfg.masked_api_key }}"
+              placeholder="sk-... / AIza..."
+              autocomplete="off"
+            >
+          </div>
+
+          {% if llm_cfg.has_secret_key %}
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
+              <input
+                type="checkbox"
+                id="clear-llm-api-key"
+                name="clear_api_key"
+                value="true"
+                style="width: 22px; height: 22px;"
+              >
+              <label for="clear-llm-api-key" style="font-size: 0.88rem;">
+                {{ t("admin.clear_api_key") }}
+              </label>
+            </div>
+          {% endif %}
+
+          <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+            <button type="submit" class="btn btn-accent">
+              ✓ {{ t("admin.save_llm_btn") }}
+            </button>
+
+            <button
+              type="button"
+              class="btn btn-scan"
+              hx-post="/admin/llm/test"
+              hx-include="#llm-settings-form"
+              hx-target="#llm-test-feedback"
+              hx-swap="innerHTML"
+              hx-indicator="#llm-test-spinner"
+            >
+              <span id="llm-test-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+              <span>⚡ {{ t("admin.test_llm_btn") }}</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="llm-test-feedback"></div>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- =====================================================================
+       TAB 2: Kiosk & Labels + Read-Only .env Security Boundary
+       ===================================================================== -->
+  {% if "kiosk" in allowed_tabs %}
+    <div
+      role="tabpanel"
+      aria-labelledby="admin-tab-kiosk"
+      data-tab-key="kiosk"
+      {% if active_tab != "kiosk" %}hidden{% endif %}
+    >
+      <div class="split-layout">
+        <div class="panel">
+          <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+            {{ t("admin.kiosk_heading") }}
+          </h2>
+
+          <form action="/admin/settings/kiosk" method="POST">
+            <div class="field-group">
+              <label for="kiosk-label-format">{{ t("admin.label_format_label") }}</label>
+              <select id="kiosk-label-format" name="label_default_format">
+                <option value="62x29mm" {% if kiosk_cfg.label_default_format == "62x29mm" %}selected{% endif %}>
+                  {{ t("labels.format_62x29") }}
+                </option>
+                <option value="a4" {% if kiosk_cfg.label_default_format == "a4" %}selected{% endif %}>
+                  {{ t("labels.format_a4") }}
+                </option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="kiosk-default-theme">{{ t("admin.theme_default_label") }}</label>
+              <select id="kiosk-default-theme" name="kiosk_default_theme">
+                <option value="dark" {% if kiosk_cfg.kiosk_default_theme == "dark" %}selected{% endif %}>
+                  {{ t("admin.theme_dark") }}
+                </option>
+                <option value="light" {% if kiosk_cfg.kiosk_default_theme == "light" %}selected{% endif %}>
+                  {{ t("admin.theme_light") }}
+                </option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="kiosk-default-locale">{{ t("admin.locale_default_label") }}</label>
+              <select id="kiosk-default-locale" name="kiosk_default_locale">
+                <option value="en" {% if kiosk_cfg.kiosk_default_locale == "en" %}selected{% endif %}>
+                  English (en)
+                </option>
+                <option value="de" {% if kiosk_cfg.kiosk_default_locale == "de" %}selected{% endif %}>
+                  Deutsch (de)
+                </option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="kiosk-logout-sec">{{ t("admin.auto_logout_label") }}</label>
+              <input
+                type="number"
+                min="10"
+                max="86400"
+                id="kiosk-logout-sec"
+                name="kiosk_auto_logout_seconds"
+                class="mono"
+                value="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
+              >
+            </div>
+
+            <button type="submit" class="btn btn-accent" style="width: 100%;">
+              ✓ {{ t("admin.save_kiosk_btn") }}
+            </button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <h2 style="margin-top: 0; font-size: 1.1rem; color: var(--text-bright);">
+            🔒 {{ t("admin.env_readonly_heading") }}
+          </h2>
+          <p style="color: var(--text-secondary); font-size: 0.88rem;">
+            {{ t("admin.env_readonly_desc") }}
+          </p>
+
+          <div class="readonly-env-grid">
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>AUTH_MODE</span>
+                <span class="badge">.env</span>
+              </div>
+              <div class="readonly-env-val">{{ readonly_env.AUTH_MODE }}</div>
+            </div>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>DATABASE_URL</span>
+                <span class="badge">.env</span>
+              </div>
+              <div class="readonly-env-val">{{ readonly_env.DATABASE_URL }}</div>
+            </div>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>DATA_DIR</span>
+                <span class="badge">.env</span>
+              </div>
+              <div class="readonly-env-val">{{ readonly_env.DATA_DIR }}</div>
+            </div>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>SECRET_KEY</span>
+                <span class="badge">.env</span>
+              </div>
+              <div class="readonly-env-val">{{ readonly_env.SECRET_KEY }}</div>
+            </div>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>PARTLENS_ENABLED</span>
+                <span class="badge">.env</span>
+              </div>
+              <div class="readonly-env-val">{{ readonly_env.PARTLENS_ENABLED | lower }}</div>
+            </div>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>{{ t("admin.footprints_status_label") }}</span>
+                <span class="badge badge-ok">Offline</span>
+              </div>
+              <div class="readonly-env-val">
+                {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- =====================================================================
+       TAB 3: Categories & Master Data (Rename, Merge, Footprint Status)
+       ===================================================================== -->
+  {% if "categories" in allowed_tabs %}
+    <div
+      role="tabpanel"
+      aria-labelledby="admin-tab-categories"
+      data-tab-key="categories"
+      {% if active_tab != "categories" %}hidden{% endif %}
+    >
+      <div class="split-layout">
+        <div style="display: flex; flex-direction: column; gap: 20px;">
+          <!-- Merge Duplicate Categories -->
+          <div class="panel">
+            <h2 style="margin-top: 0; font-size: 1.08rem; color: var(--amber);">
+              ⇄ {{ t("admin.merge_heading") }}
+            </h2>
+            <p style="font-size: 0.86rem; color: var(--text-secondary);">
+              {{ t("admin.merge_desc") }}
+            </p>
+
+            <form action="/admin/categories/merge" method="POST">
+              <div class="field-group">
+                <label for="merge-source-cat">{{ t("admin.merge_source_label") }}</label>
+                <select id="merge-source-cat" name="source_category_id" required>
+                  {% for v in category_stats %}
+                    <option value="{{ v.category.id }}">
+                      {{ v.path_str }} ({{ v.item_count }} pcs)
+                    </option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <div class="field-group">
+                <label for="merge-target-cat">{{ t("admin.merge_target_label") }}</label>
+                <select id="merge-target-cat" name="target_category_id" required>
+                  {% for v in category_stats %}
+                    <option value="{{ v.category.id }}" {% if loop.index == 2 %}selected{% endif %}>
+                      {{ v.path_str }} ({{ v.item_count }} pcs)
+                    </option>
+                  {% endfor %}
+                </select>
+              </div>
+
+              <button type="submit" class="btn btn-merge-warn" style="width: 100%;">
+                ⇄ {{ t("admin.merge_btn") }}
+              </button>
+            </form>
+          </div>
+
+          <!-- Create Category + Read-Only Offline Footprint Catalog Status -->
+          <div class="panel">
+            <form action="/admin/categories/create" method="POST" style="margin-bottom: 18px;">
+              <div class="field-group">
+                <label for="new-cat-path">{{ t("admin.cat_add_label") }}</label>
+                <input
+                  type="text"
+                  id="new-cat-path"
+                  name="category_path_str"
+                  required
+                  placeholder="Electronics > Sensors > Environmental"
+                >
+              </div>
+              <button type="submit" class="btn btn-primary" style="width: 100%;">
+                + {{ t("admin.cat_add_btn") }}
+              </button>
+            </form>
+
+            <div class="readonly-env-card">
+              <div class="readonly-env-key">
+                <span>{{ t("admin.footprints_status_label") }}</span>
+                <span class="badge badge-ok">Offline</span>
+              </div>
+              <div class="readonly-env-val">
+                {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Category Tree Table with Inline Leaf Rename -->
+        <div class="panel">
+          <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+            {{ t("admin.cat_heading") }}
+          </h2>
+          <p style="font-size: 0.88rem; color: var(--text-secondary);">
+            {{ t("admin.cat_desc") }}
+          </p>
+
+          <div class="data-table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t("admin.cat_col_path") }}</th>
+                  <th scope="col" class="num-col">{{ t("admin.cat_col_items") }}</th>
+                  <th scope="col">{{ t("admin.cat_col_rename") }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for v in category_stats %}
+                  <tr>
+                    <td>
+                      <span class="mono" style="font-size: 0.88rem;">{{ v.path_str }}</span>
+                    </td>
+                    <td class="num-col">{{ v.item_count }}</td>
+                    <td>
+                      <form
+                        action="/admin/categories/{{ v.category.id }}/rename"
+                        method="POST"
+                        style="display: flex; gap: 8px; align-items: center;"
+                      >
+                        <label for="rename-cat-{{ v.category.id }}" class="visually-hidden">
+                          {{ t("admin.cat_col_rename") }} {{ v.category.name }}
+                        </label>
+                        <input
+                          type="text"
+                          id="rename-cat-{{ v.category.id }}"
+                          name="name"
+                          value="{{ v.category.name }}"
+                          required
+                          style="max-width: 210px;"
+                        >
+                        <button type="submit" class="btn">{{ t("admin.cat_rename_btn") }}</button>
+                      </form>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- =====================================================================
+       TAB 4: Backup, Restore & CSV/JSON Portability
+       ===================================================================== -->
+  {% if "backup" in allowed_tabs %}
+    <div
+      role="tabpanel"
+      aria-labelledby="admin-tab-backup"
+      data-tab-key="backup"
+      {% if active_tab != "backup" %}hidden{% endif %}
+    >
+      <div class="split-layout">
+        <div class="panel">
+          <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("data.backup_title") }}</h2>
+          <p style="color: var(--text-secondary); font-size: 0.9rem;">{{ t("data.backup_desc") }}</p>
+
+          <form action="/admin/backups/create" method="POST" style="margin-bottom: 18px;">
+            <button type="submit" class="btn btn-primary" style="width: 100%;">
+              {{ t("data.create_backup_btn") }}
+            </button>
+          </form>
+
+          <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("data.existing_backups") }}</h3>
+          {% if backups %}
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              {% for b in backups %}
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-sm);">
+                  <div>
+                    <div class="mono" style="font-size: 0.82rem; font-weight: 700;">{{ b.filename }}</div>
+                    <div style="font-size: 0.75rem; color: var(--text-secondary);">{{ b.size_kb }} KB · {{ b.modified_at }}</div>
+                  </div>
+                  <a href="/api/backups/{{ b.filename }}" class="btn">{{ t("data.download_btn") }}</a>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0;">{{ t("data.no_backups") }}</p>
+          {% endif %}
+
+          <hr style="border: none; border-top: 1px solid var(--border); margin: 20px 0;">
+          <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("data.export_title") }}</h3>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+            <a href="/api/export/inventory.csv" class="btn">↓ {{ t("data.export_csv_btn") }}</a>
+            <a href="/api/export/inventory.json" class="btn">↓ {{ t("data.export_json_btn") }}</a>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("data.import_title") }}</h2>
+          <p style="color: var(--text-secondary); font-size: 0.9rem;">{{ t("data.import_desc") }}</p>
+
+          <form
+            action="/admin/import/preview"
+            method="POST"
+            enctype="multipart/form-data"
+            hx-post="/admin/import/preview"
+            hx-target="#csv-mapping-stage"
+            hx-swap="innerHTML"
+            hx-encoding="multipart/form-data"
+            hx-indicator="#csv-preview-spinner"
+          >
+            <div class="field-group">
+              <label for="csv-upload-file">{{ t("data.csv_file_label") }} *</label>
+              <input type="file" id="csv-upload-file" name="csv_file" accept=".csv,text/csv" required>
+            </div>
+            <button type="submit" class="btn btn-primary">
+              <span id="csv-preview-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+              <span>{{ t("data.preview_btn") }}</span>
+            </button>
+          </form>
+
+          <div id="csv-mapping-stage" style="margin-top: 18px;"></div>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

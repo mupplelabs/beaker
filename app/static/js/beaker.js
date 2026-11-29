@@ -217,4 +217,80 @@ document.addEventListener("alpine:init", () => {
       this.closeCatalog();
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Accessible Single-Row Admin Tablist Controller (Roving Tabindex + URL Sync)
+  // -----------------------------------------------------------------------
+  Alpine.data("adminTabs", (initialTab = "llm") => ({
+    activeTab: initialTab,
+
+    init() {
+      this.$nextTick(() => {
+        this.syncDomPanels(false);
+        const panels = this.$el.querySelectorAll('[role="tabpanel"]');
+        panels.forEach((panel) => {
+          panel.addEventListener("beforematch", () => {
+            const tabId = panel.getAttribute("data-tab-key");
+            if (tabId) this.selectTab(tabId, false);
+          });
+        });
+      });
+    },
+
+    selectTab(tabKey, focusTab = false) {
+      this.activeTab = tabKey;
+      this.syncDomPanels(focusTab);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", tabKey);
+        window.history.replaceState({}, "", url.toString());
+      } catch (_err) {}
+    },
+
+    syncDomPanels(focusTab = false) {
+      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
+      tabs.forEach((btn) => {
+        const isSelected = btn.getAttribute("data-tab-key") === this.activeTab;
+        btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+        btn.setAttribute("tabindex", isSelected ? "0" : "-1");
+        if (isSelected) {
+          btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+          if (focusTab) btn.focus();
+        }
+      });
+
+      const panels = Array.from(this.$el.querySelectorAll('[role="tabpanel"]'));
+      panels.forEach((panel) => {
+        const isSelected = panel.getAttribute("data-tab-key") === this.activeTab;
+        if (isSelected) {
+          panel.removeAttribute("hidden");
+        } else {
+          panel.setAttribute("hidden", "until-found");
+        }
+      });
+    },
+
+    onTabKeydown(event) {
+      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
+      if (!tabs.length) return;
+      const currentIdx = tabs.findIndex(
+        (b) => b.getAttribute("data-tab-key") === this.activeTab
+      );
+      let nextIdx = -1;
+      if (event.key === "ArrowRight") {
+        nextIdx = (currentIdx + 1) % tabs.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIdx = 0;
+      } else if (event.key === "End") {
+        nextIdx = tabs.length - 1;
+      }
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        const targetKey = tabs[nextIdx].getAttribute("data-tab-key");
+        if (targetKey) this.selectTab(targetKey, true);
+      }
+    },
+  }));
 });

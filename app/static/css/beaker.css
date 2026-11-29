@@ -954,7 +954,104 @@ dialog.kiosk-dialog::backdrop {
 }
 
 /* =========================================================================
-   Print-CSS for Thermal Labels (Brother QL 62x29mm)
+   Accessible Single-Row Admin Tabs & Read-Only .env Grid
+   ========================================================================= */
+.admin-tablist {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scroll-snap-type: inline proximity;
+  gap: 6px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 20px;
+  scrollbar-width: thin;
+}
+
+.admin-tab-btn {
+  position: relative;
+  flex: none;
+  scroll-snap-align: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
+  padding: 10px 18px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.admin-tab-btn:hover {
+  color: var(--text-bright);
+  background: var(--surface-hover);
+}
+
+.admin-tab-btn[aria-selected="true"] {
+  color: var(--cyan);
+}
+
+.admin-tab-btn[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid var(--cyan);
+}
+
+.btn-merge-warn {
+  background: var(--amber-muted);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fbbf24;
+}
+
+[data-theme="light"] .btn-merge-warn,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .btn-merge-warn {
+  color: #92400e;
+}
+
+.btn-merge-warn:hover:not(:disabled) {
+  background: rgba(245, 158, 11, 0.28);
+}
+
+.readonly-env-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.readonly-env-card {
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.readonly-env-key {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.readonly-env-val {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-bright);
+  word-break: break-all;
+}
+
+/* =========================================================================
+   Print-CSS for Thermal Labels (Brother QL 62x29mm) & A4 Sheet
    ========================================================================= */
 .thermal-label-sheet {
   width: 62mm;
@@ -968,6 +1065,19 @@ dialog.kiosk-dialog::backdrop {
   grid-template-columns: 23mm 1fr;
   gap: 2.5mm;
   align-items: center;
+}
+
+.thermal-label-sheet.format-a4 {
+  width: 96mm;
+  min-height: 44mm;
+  padding: 4mm 5mm;
+  grid-template-columns: 34mm 1fr;
+  gap: 4mm;
+}
+
+.thermal-label-sheet.format-a4 .thermal-label-qr svg {
+  width: 34mm;
+  height: 34mm;
 }
 
 .thermal-label-qr svg {

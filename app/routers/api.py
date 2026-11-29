@@ -8,8 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.schemas import (
+    CategoryMergeRequest,
+    CategoryRenameRequest,
     CsvMappingConfirmRequest,
+    GenericSettingsUpdateRequest,
     ItemCreateRequest,
+    KioskSettingsUpdateRequest,
+    LLMConnectionTestRequest,
+    LLMSettingsUpdateRequest,
     LocationCreate,
     RestockReceiveRequest,
     RestockUpdateRequest,
@@ -19,13 +25,16 @@ from app.schemas import (
 from app.services import (
     BackupService,
     CurrentUserContext,
+    ImmutableSettingError,
     InventoryService,
     LLMService,
     QrService,
     RestockService,
+    SettingsService,
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    require_any_permission,
     require_permission,
 )
 from app.services.i18n_service import LOCALE_COOKIE_NAME
@@ -485,3 +494,149 @@ async def confirm_csv_import_api(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --------------------------------------------------------------------------
+# Admin & Runtime Configuration Endpoints (Module H)
+# --------------------------------------------------------------------------
+@router.get("/admin/settings")
+async def get_admin_settings_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/settings")
+async def update_admin_settings_api(
+    body: GenericSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    try:
+        await SettingsService.update_many(session, body.settings, user_id=current_user.id)
+    except ImmutableSettingError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/settings/llm")
+async def update_llm_settings_api(
+    body: LLMSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    updates: dict[str, object] = {
+        "llm.provider": body.provider,
+        "llm.base_url": body.base_url.strip(),
+        "llm.model": body.model.strip(),
+    }
+    if body.clear_api_key:
+        updates["llm.api_key"] = ""
+    elif body.api_key is not None and body.api_key.strip() != "":
+        updates["llm.api_key"] = body.api_key.strip()
+    await SettingsService.update_many(session, updates, user_id=current_user.id)
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/settings/kiosk")
+async def update_kiosk_settings_api(
+    body: KioskSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    await SettingsService.update_many(
+        session,
+        {
+            "label.default_format": body.label_default_format,
+            "kiosk.default_theme": body.kiosk_default_theme,
+            "kiosk.default_locale": body.kiosk_default_locale,
+            "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
+        },
+        user_id=current_user.id,
+    )
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/llm/test")
+async def test_llm_connection_api(
+    body: LLMConnectionTestRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    outcome = await LLMService.test_connection(
+        session,
+        provider=body.provider,
+        base_url=body.base_url,
+        model=body.model,
+        api_key=body.api_key,
+    )
+    return {
+        "ok": outcome.ok,
+        "provider": outcome.provider,
+        "model": outcome.model,
+        "latency_ms": outcome.latency_ms,
+        "message": outcome.message,
+        "sample_name": outcome.sample_name,
+    }
+
+
+@router.get("/admin/categories")
+async def list_admin_categories_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> list[dict[str, object]]:
+    stats = await InventoryService.list_categories_with_stats(session)
+    return [
+        {
+            "id": v.category.id,
+            "name": v.category.name,
+            "parent_id": v.category.parent_id,
+            "path": v.path_str,
+            "item_count": v.item_count,
+            "child_count": v.child_count,
+        }
+        for v in stats
+    ]
+
+
+@router.post("/admin/categories/{category_id}/rename")
+async def rename_category_api(
+    category_id: int,
+    body: CategoryRenameRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> dict[str, object]:
+    try:
+        cat = await InventoryService.rename_category(
+            session,
+            category_id=category_id,
+            new_name=body.name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"id": cat.id, "name": cat.name, "parent_id": cat.parent_id}
+
+
+@router.post("/admin/categories/merge")
+async def merge_categories_api(
+    body: CategoryMergeRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> dict[str, int]:
+    try:
+        return await InventoryService.merge_categories(
+            session,
+            source_category_id=body.source_category_id,
+            target_category_id=body.target_category_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

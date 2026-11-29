@@ -41,6 +41,14 @@ class ItemSummaryView:
     is_low_stock: bool
 
 
+@dataclass
+class CategoryStatView:
+    category: Category
+    path_str: str
+    item_count: int
+    child_count: int
+
+
 class InventoryService:
     """Core repository/service layer for locations, categories, items, and stock."""
 
@@ -200,6 +208,148 @@ class InventoryService:
             current = found
             parent_id = found.id
         return current
+
+    @classmethod
+    async def list_categories_with_stats(cls, session: AsyncSession) -> list[CategoryStatView]:
+        cats = await cls.list_categories(session)
+        paths = await cls.build_category_paths(session)
+        item_counts_rows = (
+            await session.execute(
+                select(Item.category_id, func.count(Item.id))
+                .where(Item.category_id.is_not(None))
+                .group_by(Item.category_id)
+            )
+        ).all()
+        item_counts = {int(cid): int(cnt) for cid, cnt in item_counts_rows if cid is not None}
+
+        child_counts: dict[int, int] = {}
+        for c in cats:
+            if c.parent_id is not None:
+                child_counts[c.parent_id] = child_counts.get(c.parent_id, 0) + 1
+
+        views = [
+            CategoryStatView(
+                category=c,
+                path_str=" › ".join(paths.get(c.id or 0, [c.name])),
+                item_count=item_counts.get(c.id or 0, 0),
+                child_count=child_counts.get(c.id or 0, 0),
+            )
+            for c in cats
+            if c.id is not None
+        ]
+        views.sort(key=lambda v: v.path_str.lower())
+        return views
+
+    @classmethod
+    async def rename_category(
+        cls,
+        session: AsyncSession,
+        *,
+        category_id: int,
+        new_name: str,
+    ) -> Category:
+        clean_name = (new_name or "").strip()
+        if not clean_name:
+            raise ValueError("Category name must not be empty.")
+        cat = await session.get(Category, category_id)
+        if cat is None:
+            raise ValueError(f"Category {category_id} not found.")
+
+        sibling_stmt = select(Category).where(
+            Category.id != category_id,
+            func.lower(Category.name) == clean_name.lower(),
+            Category.parent_id == cat.parent_id
+            if cat.parent_id is not None
+            else Category.parent_id.is_(None),
+        )
+        duplicate = (await session.execute(sibling_stmt)).scalar_one_or_none()
+        if duplicate is not None:
+            raise ValueError(
+                f"Another sibling category named '{clean_name}' already exists; use Merge instead."
+            )
+
+        cat.name = clean_name
+        await session.commit()
+        await session.refresh(cat)
+        return cat
+
+    @classmethod
+    async def merge_categories(
+        cls,
+        session: AsyncSession,
+        *,
+        source_category_id: int,
+        target_category_id: int,
+    ) -> dict[str, int]:
+        if source_category_id == target_category_id:
+            raise ValueError("Source and target categories must be different.")
+
+        source = await session.get(Category, source_category_id)
+        target = await session.get(Category, target_category_id)
+        if source is None or target is None:
+            raise ValueError("Source or target category not found.")
+
+        # Prevent cycle: target cannot be a descendant of source
+        curr: Category | None = target
+        visited: set[int] = set()
+        while curr is not None and curr.parent_id is not None and curr.id not in visited:
+            if curr.id is not None:
+                visited.add(curr.id)
+            if curr.parent_id == source_category_id:
+                raise ValueError("Cannot merge a parent category into one of its own descendants.")
+            curr = await session.get(Category, curr.parent_id)
+
+        return await cls._merge_category_nodes(session, source, target, commit=True)
+
+    @classmethod
+    async def _merge_category_nodes(
+        cls,
+        session: AsyncSession,
+        source: Category,
+        target: Category,
+        *,
+        commit: bool = True,
+    ) -> dict[str, int]:
+        assert source.id is not None and target.id is not None
+
+        items = list(
+            (await session.execute(select(Item).where(Item.category_id == source.id))).scalars().all()
+        )
+        for it in items:
+            it.category_id = target.id
+            it.updated_at = utcnow()
+        moved_items = len(items)
+
+        children = list(
+            (await session.execute(select(Category).where(Category.parent_id == source.id)))
+            .scalars()
+            .all()
+        )
+        reparented = 0
+        for child in children:
+            clash_stmt = select(Category).where(
+                Category.parent_id == target.id,
+                func.lower(Category.name) == child.name.lower(),
+                Category.id != child.id,
+            )
+            clash = (await session.execute(clash_stmt)).scalar_one_or_none()
+            if clash is not None:
+                sub = await cls._merge_category_nodes(session, child, clash, commit=False)
+                moved_items += sub["moved_items"]
+                reparented += sub["reparented_children"]
+            else:
+                child.parent_id = target.id
+                reparented += 1
+
+        await session.flush()
+        await session.delete(source)
+        if commit:
+            await session.commit()
+        return {
+            "moved_items": moved_items,
+            "reparented_children": reparented,
+            "target_category_id": target.id,
+        }
 
     # ------------------------------------------------------------------
     # Items & Multi-Location Stock

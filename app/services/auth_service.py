@@ -31,7 +31,7 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
         ],
     },
     "maintainer": {
-        "description": "Area maintainer (locations, categories, restock, dataset contribution)",
+        "description": "Area maintainer (locations, categories, restock, LED config, dataset contribution)",
         "permissions": [
             "item:read",
             "hardware:trigger",
@@ -42,6 +42,7 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
             "location:manage",
             "ai:approve_category",
             "restock:manage",
+            "hardware:configure",
             "dataset:contribute",
         ],
     },
@@ -57,8 +58,10 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
             "location:manage",
             "ai:approve_category",
             "restock:manage",
+            "hardware:configure",
             "dataset:contribute",
             "user:manage",
+            "role:manage",
             "system:admin",
         ],
     },
@@ -91,6 +94,9 @@ class CurrentUserContext:
         perms = set(self.role.permissions or [])
         return "system:admin" in perms or permission in perms
 
+    def has_any_permission(self, *permissions: str) -> bool:
+        return any(self.has_permission(p) for p in permissions)
+
 
 class AuthService:
     """Authentication, Argon2id hashing, and role/user bootstrap service."""
@@ -118,15 +124,22 @@ class AuthService:
 
         changed = False
         for name, meta in DEFAULT_ROLES.items():
+            expected_perms = list(meta["permissions"])  # type: ignore[arg-type]
             if name not in roles_by_name:
                 role = Role(
                     name=name,
                     description=str(meta["description"]),
-                    permissions=list(meta["permissions"]),  # type: ignore[arg-type]
+                    permissions=expected_perms,
                 )
                 session.add(role)
                 roles_by_name[name] = role
                 changed = True
+            else:
+                existing_role = roles_by_name[name]
+                merged_perms = list(dict.fromkeys([*(existing_role.permissions or []), *expected_perms]))
+                if merged_perms != (existing_role.permissions or []):
+                    existing_role.permissions = merged_perms
+                    changed = True
 
         if changed:
             await session.flush()
@@ -213,6 +226,19 @@ def require_permission(permission: str):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Missing required permission: {permission}",
+            )
+        return current_user
+
+    return _guard
+
+
+def require_any_permission(*permissions: str):
+    async def _guard(current_user: CurrentUserContext = Depends(get_current_user)) -> CurrentUserContext:
+        if not current_user.has_any_permission(*permissions):
+            joined = ", ".join(permissions)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required permission (one of: {joined})",
             )
         return current_user
 

@@ -1,26 +1,39 @@
-from app.services.auth_service import AuthService, CurrentUserContext, get_current_user, require_permission
+from app.services.auth_service import (
+    AuthService,
+    CurrentUserContext,
+    get_current_user,
+    require_any_permission,
+    require_permission,
+)
 from app.services.backup_service import BackupService
 from app.services.footprint_service import FootprintService, get_footprint_service
 from app.services.i18n_service import I18nService, get_i18n_service
-from app.services.inventory_service import InventoryService
-from app.services.llm_service import LLMService
+from app.services.inventory_service import CategoryStatView, InventoryService
+from app.services.llm_service import LLMConnectionTestOutcome, LLMService
 from app.services.project_service import ProjectService
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
+from app.services.settings_service import SECRET_MASK, ImmutableSettingError, SettingsService
 
 __all__ = [
     "AuthService",
     "BackupService",
+    "CategoryStatView",
     "CurrentUserContext",
     "FootprintService",
     "I18nService",
+    "ImmutableSettingError",
     "InventoryService",
+    "LLMConnectionTestOutcome",
     "LLMService",
     "ProjectService",
     "QrService",
     "RestockService",
+    "SECRET_MASK",
+    "SettingsService",
     "get_current_user",
     "get_footprint_service",
     "get_i18n_service",
+    "require_any_permission",
     "require_permission",
 ]
