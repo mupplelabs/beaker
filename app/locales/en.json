@@ -39,7 +39,8 @@
     "unassigned_bin": "Unassigned",
     "low_stock_badge": "Low Stock",
     "ordered_badge": "Ordered",
-    "in_stock_badge": "In Stock"
+    "in_stock_badge": "In Stock",
+    "batch_created_msg": "Stored {count} components from capture into workshop inventory."
   },
   "scanner": {
     "modal_title": "Scan Bin or Component QR",
@@ -134,7 +135,11 @@
     "partlens_contribute_label": "Contribute verified photo & labels to PartLens dataset (Active Learning)",
     "partlens_contribute_hint": "Sends the verified sample asynchronously to PartLens; queued locally if PartLens is offline.",
     "browse_footprints": "Catalog",
-    "save_item_btn": "Confirm & Store Component"
+    "save_item_btn": "Confirm & Store Component",
+    "multi_detected_banner": "{count} distinct component types detected ({boxes} physical part(s) located in photo)",
+    "detected_qty_badge": "{qty}× counted in photo",
+    "batch_include_label": "Import #{num}",
+    "save_batch_btn": "Confirm & Store Selected Components"
   },
   "resistor": {
     "title": "Bidirectional Resistor Color-Code & E-Series Tool",

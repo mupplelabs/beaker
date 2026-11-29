@@ -39,7 +39,8 @@
     "unassigned_bin": "Kein Lagerfach",
     "low_stock_badge": "Knapp",
     "ordered_badge": "Bestellt",
-    "in_stock_badge": "Auf Lager"
+    "in_stock_badge": "Auf Lager",
+    "batch_created_msg": "{count} Bauteile aus der Erfassung erfolgreich eingelagert."
   },
   "scanner": {
     "modal_title": "Lagerfach- oder Bauteil-QR scannen",
@@ -134,7 +135,11 @@
     "partlens_contribute_label": "Verifiziertes Foto & Metadaten an PartLens-Trainingsdatensatz übergeben",
     "partlens_contribute_hint": "Überträgt den geprüften Datensatz asynchron an PartLens (mit lokalem Offline-Queue-Fallback).",
     "browse_footprints": "Katalog",
-    "save_item_btn": "Bestätigen & Einlagern"
+    "save_item_btn": "Bestätigen & Einlagern",
+    "multi_detected_banner": "{count} unterschiedliche Bauteiltypen erkannt ({boxes} Einzelbauteil(e) auf dem Foto markiert)",
+    "detected_qty_badge": "{qty}× auf Foto gezählt",
+    "batch_include_label": "Übernehmen #{num}",
+    "save_batch_btn": "Ausgewählte Bauteile bestätigen & einlagern"
   },
   "resistor": {
     "title": "Bidirektionaler Widerstands-Farbcode- & E-Reihen-Rechner",

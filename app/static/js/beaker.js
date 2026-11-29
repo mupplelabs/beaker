@@ -132,12 +132,14 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Offline Part-DB / KiCad Footprint Picker & Live Preview
+  // Offline Part-DB / KiCad Footprint Picker & Multi-Component Box Linker
   // -----------------------------------------------------------------------
   Alpine.data("footprintPicker", (initialId = "", initialImg = "") => ({
     footprintValue: initialId || "",
     previewImageUrl: initialImg || "",
     previewLibrary: "",
+    activeGroup: 1,
+    targetBatchIdx: null,
     query: "",
     group: "all",
     results: [],
@@ -152,6 +154,14 @@ document.addEventListener("alpine:init", () => {
           this.$refs.valueInput.value = ev.detail.value;
         }
       });
+    },
+
+    focusGroup(groupIdx) {
+      this.activeGroup = groupIdx;
+      const card = document.getElementById(`batch-card-${groupIdx}`);
+      if (card) {
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     },
 
     async lookupSingle(val) {
@@ -174,6 +184,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     async openCatalog() {
+      this.targetBatchIdx = null;
       const dlg = this.$refs.fpDialog;
       if (dlg && !dlg.open) {
         dlg.showModal();
@@ -181,6 +192,19 @@ document.addEventListener("alpine:init", () => {
       this.query = this.footprintValue.includes(":")
         ? this.footprintValue.split(":")[1]
         : this.footprintValue;
+      await this.searchCatalog();
+    },
+
+    async openCatalogForBatch(idx) {
+      this.targetBatchIdx = idx;
+      this.activeGroup = idx + 1;
+      const inputEl = document.getElementById(`batch-fp-${idx}`);
+      const currVal = inputEl ? inputEl.value.trim() : "";
+      const dlg = this.$refs.fpDialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      this.query = currVal.includes(":") ? currVal.split(":")[1] : currVal;
       await this.searchCatalog();
     },
 
@@ -211,6 +235,12 @@ document.addEventListener("alpine:init", () => {
     },
 
     selectFootprint(fp) {
+      if (this.targetBatchIdx !== null) {
+        const inputEl = document.getElementById(`batch-fp-${this.targetBatchIdx}`);
+        if (inputEl) {
+          inputEl.value = fp.id;
+        }
+      }
       this.footprintValue = fp.id;
       this.previewImageUrl = fp.image_url || "";
       this.previewLibrary = fp.library || "";

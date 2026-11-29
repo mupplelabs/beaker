@@ -142,6 +142,7 @@ async def kiosk_dashboard(
     q: str = Query(default=""),
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
+    batch_created: int | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
@@ -178,6 +179,7 @@ async def kiosk_dashboard(
         q=q,
         selected_category_id=cat_int,
         selected_location_id=loc_int,
+        batch_created=batch_created,
         total_items_count=len(items),
         total_locations_count=len(locations),
     )
@@ -371,7 +373,10 @@ async def analyze_capture_htmx(
 
     outcome = None
     draft = None
+    draft_items: list[Any] = []
+    detections: list[Any] = []
     fp_resolved = None
+    fp_map: dict[int, dict[str, Any] | None] = {}
 
     if not capture_error or prompt_text.strip():
         outcome = await LLMService.capture_multimodal(
@@ -382,9 +387,16 @@ async def analyze_capture_htmx(
             target_language=target_lang,  # type: ignore[arg-type]
         )
         draft = outcome.result
-        fp_resolved = get_footprint_service().resolve_one(
+        draft_items = outcome.items
+        detections = outcome.detections
+        fp_srv = get_footprint_service()
+        fp_resolved = fp_srv.resolve_one(
             draft.attributes.get("footprint") or draft.attributes.get("package")
         )
+        for idx, ditem in enumerate(draft_items):
+            fp_map[idx] = fp_srv.resolve_one(
+                ditem.attributes.get("footprint") or ditem.attributes.get("package")
+            )
 
     ctx = await _base_context(
         request,
@@ -394,7 +406,10 @@ async def analyze_capture_htmx(
         prompt_text=prompt_text,
         outcome=outcome,
         draft=draft,
+        draft_items=draft_items,
+        detections=detections,
         fp_resolved=fp_resolved,
+        fp_map=fp_map,
         staged_image_url=staged_image_url,
         image_meta=processed_img,
         capture_error=capture_error,
@@ -427,6 +442,7 @@ async def create_item_form(
     attr_datasheet_url: str = Form(default=""),
     staged_image_url: str = Form(default=""),
     ocr_text: str = Form(default=""),
+    bbox_json: str = Form(default=""),
     contribute_to_partlens: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
@@ -500,6 +516,14 @@ async def create_item_form(
             if summary and summary.category_path
             else (cat_parts or ["Electronics"])
         )
+        parsed_bbox: list[float] | None = None
+        if bbox_json.strip():
+            try:
+                raw_b = json.loads(bbox_json)
+                if isinstance(raw_b, list) and len(raw_b) == 4:
+                    parsed_bbox = [float(x) for x in raw_b]
+            except Exception:
+                parsed_bbox = None
         payload = PartLensSyncService.build_ingest_payload(
             plugin_type=item.plugin_type,
             verified_by_user=current_user.username,
@@ -507,6 +531,7 @@ async def create_item_form(
             category_path=resolved_cats,
             ocr_text=ocr_text.strip() or None,
             attributes=item.attributes or {},
+            bbox=parsed_bbox,
         )
         background_tasks.add_task(
             PartLensSyncService.export_verified_sample,
@@ -516,6 +541,149 @@ async def create_item_form(
         )
 
     return RedirectResponse(url=f"/items/{item.id}", status_code=303)
+
+
+@router.post("/items/create-batch")
+async def create_items_batch_form(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> RedirectResponse:
+    form = await request.form()
+    staged_image_url = str(form.get("staged_image_url") or "").strip()
+    contribute_raw = str(form.get("contribute_to_partlens") or "").strip()
+    should_contribute = contribute_raw.lower() in ("true", "1", "on", "yes")
+
+    try:
+        item_count = max(0, min(50, int(str(form.get("item_count") or "0"))))
+    except ValueError:
+        item_count = 0
+
+    override_bytes: bytes | None = None
+    if photo is not None and photo.filename:
+        raw_override = await photo.read()
+        if raw_override:
+            override_bytes = raw_override
+
+    try:
+        shared_img_path = ImageService.finalize_item_image(
+            staged_url=staged_image_url or None,
+            new_upload_bytes=override_bytes,
+        )
+    except Exception:
+        shared_img_path = ImageService.finalize_item_image(staged_url=staged_image_url or None)
+
+    settings = get_settings()
+    created_ids: list[int] = []
+
+    for idx in range(item_count):
+        inc = str(form.get(f"include__{idx}") or "").lower()
+        if inc not in ("true", "1", "on", "yes"):
+            continue
+        name = str(form.get(f"name__{idx}") or "").strip()
+        if not name:
+            continue
+
+        description = str(form.get(f"description__{idx}") or "").strip()
+        cat_str = str(form.get(f"category_path_str__{idx}") or "")
+        cat_parts = [
+            p.strip()
+            for p in cat_str.replace("›", ">").replace("/", ">").split(">")
+            if p.strip()
+        ]
+        approve_raw = str(form.get(f"approve_new_category__{idx}") or "true")
+        can_approve = (
+            approve_raw.lower() in ("true", "1", "on", "yes")
+            and current_user.has_permission("ai:approve_category")
+        )
+
+        loc_str = str(form.get(f"storage_location_id__{idx}") or "").strip()
+        loc_int = int(loc_str) if loc_str.isdigit() else None
+
+        try:
+            init_qty = max(0.0, float(str(form.get(f"initial_quantity__{idx}") or "1")))
+        except ValueError:
+            init_qty = 1.0
+        try:
+            min_qty = max(0.0, float(str(form.get(f"min_quantity__{idx}") or "0")))
+        except ValueError:
+            min_qty = 0.0
+
+        unit = str(form.get(f"unit__{idx}") or "pcs").strip() or "pcs"
+        attrs = {
+            "value": str(form.get(f"attr_value__{idx}") or "").strip(),
+            "footprint": str(form.get(f"attr_footprint__{idx}") or "").strip(),
+            "package": str(form.get(f"attr_package__{idx}") or "").strip(),
+            "mpn": str(form.get(f"attr_mpn__{idx}") or "").strip(),
+            "manufacturer": str(form.get(f"attr_manufacturer__{idx}") or "").strip(),
+            "voltage": str(form.get(f"attr_voltage__{idx}") or "").strip(),
+            "datasheet_url": str(form.get(f"attr_datasheet_url__{idx}") or "").strip(),
+        }
+        ocr_val = str(form.get(f"ocr_text__{idx}") or "").strip()
+        bbox_raw_str = str(form.get(f"bbox_json__{idx}") or "").strip()
+
+        item = await InventoryService.create_item(
+            session,
+            name=name,
+            user_id=current_user.id,
+            plugin_type="electronics",
+            description=description,
+            category_path=cat_parts or None,
+            allow_create_category=can_approve,
+            unit=unit,
+            min_quantity=min_qty,
+            storage_location_id=loc_int,
+            initial_quantity=init_qty,
+            attributes=attrs,
+            image_path=shared_img_path,
+        )
+        if item.id is not None:
+            created_ids.append(item.id)
+
+        if (
+            settings.partlens_enabled
+            and current_user.has_permission("dataset:contribute")
+            and should_contribute
+            and item.image_path
+            and item.id is not None
+        ):
+            parsed_bbox: list[float] | None = None
+            if bbox_raw_str:
+                try:
+                    b_arr = json.loads(bbox_raw_str)
+                    if isinstance(b_arr, list) and len(b_arr) == 4:
+                        parsed_bbox = [float(x) for x in b_arr]
+                except Exception:
+                    parsed_bbox = None
+            summary = await InventoryService.get_item_summary(session, item.id)
+            resolved_cats = (
+                [p.strip() for p in summary.category_path.split("›") if p.strip()]
+                if summary and summary.category_path
+                else (cat_parts or ["Electronics"])
+            )
+            payload = PartLensSyncService.build_ingest_payload(
+                plugin_type=item.plugin_type,
+                verified_by_user=current_user.username,
+                item_name=item.name,
+                category_path=resolved_cats,
+                ocr_text=ocr_val or None,
+                attributes=item.attributes or {},
+                bbox=parsed_bbox,
+            )
+            background_tasks.add_task(
+                PartLensSyncService.export_verified_sample,
+                item_id=item.id,
+                image_url=item.image_path,
+                payload=payload,
+            )
+
+    if len(created_ids) == 1:
+        return RedirectResponse(url=f"/items/{created_ids[0]}", status_code=303)
+    if len(created_ids) > 1:
+        return RedirectResponse(url=f"/?batch_created={len(created_ids)}", status_code=303)
+    return RedirectResponse(url="/items/capture", status_code=303)
 
 
 @router.get("/items/{item_id}", response_class=HTMLResponse)

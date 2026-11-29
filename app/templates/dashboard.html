@@ -2,6 +2,12 @@
 {% block title %}{{ t("dashboard.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
+{% if batch_created %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("dashboard.batch_created_msg", count=batch_created) }}</strong>
+  </div>
+{% endif %}
+
 <div class="page-header">
   <div>
     <h1>{{ t("dashboard.heading") }}</h1>

@@ -27,6 +27,7 @@ class PartLensSyncService:
         category_path: list[str],
         ocr_text: str | None,
         attributes: dict[str, Any],
+        bbox: list[float] | None = None,
     ) -> dict[str, Any]:
         settings = get_settings()
         clean_cat = [c for c in category_path if c]
@@ -34,6 +35,11 @@ class PartLensSyncService:
         safe_class = "_".join(
             part for part in f"{leaf}_{item_name}".replace("-", "_").split() if part
         )[:64]
+        valid_bbox = (
+            [round(float(v), 4) for v in bbox[:4]]
+            if isinstance(bbox, list) and len(bbox) == 4
+            else None
+        )
         return {
             "source": "beaker",
             "source_version": settings.app_version,
@@ -46,7 +52,7 @@ class PartLensSyncService:
                 "ocr_text": ocr_text,
                 "attributes": attributes,
             },
-            "bbox": None,
+            "bbox": valid_bbox,
         }
 
     @classmethod

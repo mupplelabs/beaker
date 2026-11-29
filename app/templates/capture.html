@@ -145,8 +145,11 @@
 <!-- Human-in-the-Loop Split-Screen Review Target (populated via HTMX or ready for direct manual entry) -->
 <div id="capture-review-stage">
   {% set draft = None %}
+  {% set draft_items = [] %}
+  {% set detections = [] %}
   {% set outcome = None %}
   {% set fp_resolved = None %}
+  {% set fp_map = {} %}
   {% set prompt_text = "" %}
   {% set staged_image_url = None %}
   {% set image_meta = None %}

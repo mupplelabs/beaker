@@ -191,6 +191,9 @@ async def capture_text_api(
     )
     return {
         "result": outcome.result.model_dump(),
+        "items": [item.model_dump() for item in outcome.items],
+        "detections": [det.model_dump() for det in outcome.detections],
+        "latency_ms": outcome.latency_ms,
         "provider_used": outcome.provider_used,
         "used_fallback": outcome.used_fallback,
         "warning": outcome.warning,
@@ -257,6 +260,9 @@ async def capture_multimodal_api(
     )
     return {
         "result": outcome.result.model_dump(),
+        "items": [item.model_dump() for item in outcome.items],
+        "detections": [det.model_dump() for det in outcome.detections],
+        "latency_ms": outcome.latency_ms,
         "provider_used": outcome.provider_used,
         "used_fallback": outcome.used_fallback,
         "warning": outcome.warning,

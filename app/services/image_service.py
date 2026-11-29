@@ -131,4 +131,11 @@ class ImageService:
                 return f"/uploads/{final_name}"
             return f"/uploads/{staged_file.name}"
 
+        # Support batch item creation sharing the same staged capture URL after item #1 promoted it
+        if staged_url and staged_url.startswith("/uploads/staged_"):
+            promoted_name = f"item_{staged_url.removeprefix('/uploads/staged_').strip()}"
+            promoted_file = cls.resolve_upload_url(f"/uploads/{promoted_name}")
+            if promoted_file is not None:
+                return f"/uploads/{promoted_file.name}"
+
         return None

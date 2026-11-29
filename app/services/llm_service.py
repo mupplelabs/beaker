@@ -4,21 +4,40 @@ import base64
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.schemas.llm import ElectronicsAttributes, LLMCaptureResult
+from app.schemas.llm import DetectedBox, ElectronicsAttributes, LLMCaptureResult
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
 
+COMPONENT_CLASS_NAMES: list[str] = [
+    "resistor",
+    "capacitor",
+    "inductor",
+    "diode",
+    "led",
+    "transistor",
+    "ic",
+    "potentiometer",
+    "switch_button",
+    "relay",
+    "connector",
+    "display",
+    "board",
+    "other",
+]
+
 DEFAULT_VISION_PROMPT = (
-    "Identify the electronic component shown in this image, transcribe any printed part markings "
-    "into ocr_text, determine its package/footprint and electrical ratings, and return the JSON record."
+    "Locate every single electronic component visible in this photo (including components on dark ESD foam, "
+    "rotated, or partially in shadow). Count pins carefully to identify each package/footprint, transcribe "
+    "all printed markings into ocr_text, extract clean MPNs, bounding boxes [ymin, xmin, ymax, xmax], "
+    "and return the JSON components array."
 )
 
 FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
@@ -50,6 +69,9 @@ FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
 class CaptureInferenceOutcome:
     result: LLMCaptureResult
     provider_used: str
+    items: list[LLMCaptureResult] = field(default_factory=list)
+    detections: list[DetectedBox] = field(default_factory=list)
+    latency_ms: int = 0
     used_fallback: bool = False
     warning: str | None = None
 
@@ -73,30 +95,190 @@ class ProviderModelsOutcome:
     message: str | None = None
 
 
-def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    text = (raw_text or "").strip()
-    if not text:
+def _extract_json_data(raw_text: str) -> Any:
+    if not raw_text or not str(raw_text).strip():
         return {}
-    fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
-    if fence:
-        text = fence.group(1).strip()
+    clean = str(raw_text).strip()
+    if "```" in clean:
+        fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean)
+        if fence:
+            clean = fence.group(1).strip()
     try:
-        parsed = json.loads(text)
-        return parsed if isinstance(parsed, dict) else {}
-    except json.JSONDecodeError:
+        return json.loads(clean)
+    except Exception:
         pass
-    idx = text.find("{")
+    b_idx = clean.find("{")
+    k_idx = clean.find("[")
+    idx = -1
+    if b_idx != -1 and k_idx != -1:
+        idx = min(b_idx, k_idx)
+    elif b_idx != -1:
+        idx = b_idx
+    elif k_idx != -1:
+        idx = k_idx
     if idx != -1:
         try:
-            obj, _ = json.JSONDecoder().raw_decode(text[idx:])
-            return obj if isinstance(obj, dict) else {}
-        except json.JSONDecodeError:
+            obj, _ = json.JSONDecoder().raw_decode(clean[idx:])
+            return obj if isinstance(obj, (dict, list)) else {}
+        except Exception:
             pass
     return {}
 
 
+def _build_gemini_multi_schema() -> dict[str, Any]:
+    """Strictly typed Gemini OpenAPI schema without additionalProperties (PartLens-proven)."""
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "components": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "component_class": {
+                            "type": "STRING",
+                            "enum": COMPONENT_CLASS_NAMES,
+                            "description": "Broad electronic component class",
+                        },
+                        "suggested_name": {
+                            "type": "STRING",
+                            "description": "Concise part name (e.g. 'CD4011BE Quad NAND', 'NE555P', '4.7kΩ 0805')",
+                        },
+                        "description": {
+                            "type": "STRING",
+                            "description": "Localized short technical description",
+                        },
+                        "category_path": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                            "description": "Category hierarchy path segments",
+                        },
+                        "quantity": {
+                            "type": "INTEGER",
+                            "description": "1 per boxed component in photos, or parsed quantity from text",
+                        },
+                        "ymin": {"type": "NUMBER", "description": "Normalized top edge [0.0 - 1.0]"},
+                        "xmin": {"type": "NUMBER", "description": "Normalized left edge [0.0 - 1.0]"},
+                        "ymax": {"type": "NUMBER", "description": "Normalized bottom edge [0.0 - 1.0]"},
+                        "xmax": {"type": "NUMBER", "description": "Normalized right edge [0.0 - 1.0]"},
+                        "ocr_text": {
+                            "type": "STRING",
+                            "description": "Transcribed marking/code printed on the component",
+                        },
+                        "package": {
+                            "type": "STRING",
+                            "description": "Physical package (e.g. DIP-14, DIP-8, SOIC-8, TO-220, 0805)",
+                        },
+                        "footprint": {
+                            "type": "STRING",
+                            "description": "KiCad Library:Footprint identifier if known",
+                        },
+                        "manufacturer": {"type": "STRING", "description": "Manufacturer name"},
+                        "mpn": {"type": "STRING", "description": "Clean Manufacturer Part Number without lot code"},
+                        "value": {"type": "STRING", "description": "Electrical value (e.g. 4.7kΩ ±5%, 100nF)"},
+                        "voltage": {"type": "STRING", "description": "Voltage rating (e.g. 3.3V, 50V)"},
+                        "ic_subgroup": {
+                            "type": "STRING",
+                            "description": "For ICs: analog, logic, mcu, special, or empty",
+                        },
+                        "confidence": {"type": "NUMBER", "description": "Confidence score [0.0 - 1.0]"},
+                    },
+                    "required": [
+                        "component_class",
+                        "suggested_name",
+                        "category_path",
+                        "ymin",
+                        "xmin",
+                        "ymax",
+                        "xmax",
+                        "confidence",
+                    ],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
+def _build_openai_multi_schema() -> dict[str, Any]:
+    """Strictly typed JSON Schema for OpenAI-compatible servers (LM Studio, Ollama, vLLM, OpenAI)."""
+    return {
+        "type": "object",
+        "properties": {
+            "components": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "component_class": {"type": "string", "enum": COMPONENT_CLASS_NAMES},
+                        "suggested_name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "category_path": {"type": "array", "items": {"type": "string"}},
+                        "quantity": {"type": "integer"},
+                        "ymin": {"type": "number"},
+                        "xmin": {"type": "number"},
+                        "ymax": {"type": "number"},
+                        "xmax": {"type": "number"},
+                        "ocr_text": {"type": ["string", "null"]},
+                        "package": {"type": ["string", "null"]},
+                        "footprint": {"type": ["string", "null"]},
+                        "manufacturer": {"type": ["string", "null"]},
+                        "mpn": {"type": ["string", "null"]},
+                        "value": {"type": ["string", "null"]},
+                        "voltage": {"type": ["string", "null"]},
+                        "ic_subgroup": {"type": ["string", "null"]},
+                        "confidence": {"type": "number"},
+                    },
+                    "required": ["suggested_name", "category_path", "ymin", "xmin", "ymax", "xmax"],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
+def _parse_normalized_box(raw_comp: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    b2d = raw_comp.get("box_2d") or raw_comp.get("bbox") or raw_comp.get("box")
+    try:
+        if isinstance(b2d, (list, tuple)) and len(b2d) == 4:
+            y1, x1, y2, x2 = [float(v) for v in b2d]
+        else:
+            if all(raw_comp.get(k) is None for k in ("ymin", "xmin", "ymax", "xmax")):
+                return None
+            y1 = float(raw_comp.get("ymin") or 0.0)
+            x1 = float(raw_comp.get("xmin") or 0.0)
+            y2 = float(raw_comp.get("ymax") or 0.0)
+            x2 = float(raw_comp.get("xmax") or 0.0)
+
+        if y1 > 1.0 or x1 > 1.0 or y2 > 1.0 or x2 > 1.0:
+            y1, x1, y2, x2 = y1 / 1000.0, x1 / 1000.0, y2 / 1000.0, x2 / 1000.0
+
+        ymin, ymax = max(0.0, min(1.0, min(y1, y2))), max(0.0, min(1.0, max(y1, y2)))
+        xmin, xmax = max(0.0, min(1.0, min(x1, x2))), max(0.0, min(1.0, max(x1, x2)))
+        if (ymax - ymin) <= 0.005 or (xmax - xmin) <= 0.005:
+            return None
+        return (round(ymin, 4), round(xmin, 4), round(ymax, 4), round(xmax, 4))
+    except Exception:
+        return None
+
+
+def _candidate_local_urls(configured_url: str) -> list[str]:
+    clean = (configured_url or "http://localhost:1234/v1").rstrip("/")
+    candidates = [clean]
+    if "127.0.0.1" in clean:
+        candidates.append(clean.replace("127.0.0.1", "localhost"))
+        candidates.append(clean.replace("127.0.0.1", "host.docker.internal"))
+    elif "localhost" in clean:
+        candidates.append(clean.replace("localhost", "127.0.0.1"))
+        candidates.append(clean.replace("localhost", "host.docker.internal"))
+    elif "host.docker.internal" in clean:
+        candidates.append(clean.replace("host.docker.internal", "127.0.0.1"))
+        candidates.append(clean.replace("host.docker.internal", "localhost"))
+    return list(dict.fromkeys(candidates))
+
+
 class LLMService:
-    """Dual-mode Multimodal Vision-LLM & Text-LLM inference service."""
+    """Dual-mode Multimodal Multi-Component Vision-LLM & Text-LLM service."""
 
     @classmethod
     def _build_system_prompt(
@@ -117,30 +299,33 @@ class LLMService:
             if existing_paths
             else "- (None yet)"
         )
-        schema_example = {
-            "suggested_name": "ESP32-WROOM-32D",
+        example_item = {
+            "component_class": "ic",
+            "suggested_name": "CD4011BE",
             "description": (
-                "Wi-Fi + Bluetooth MCU-Modul, 4MB Flash"
+                "Vierfach-NAND-Gatter mit 2 Eingängen, CMOS DIP-14"
                 if target_language == "de"
-                else "Wi-Fi + Bluetooth + BLE MCU module, 4MB Flash"
+                else "Quad 2-Input CMOS NAND Gate, DIP-14"
             ),
             "category_path": (
-                ["Elektronik", "Mikrocontroller", "ESP32"]
+                ["Elektronik", "Integrierte Schaltkreise (ICs)", "Logik-ICs"]
                 if target_language == "de"
-                else ["Electronics", "Microcontrollers", "ESP32"]
+                else ["Electronics", "Integrated Circuits (ICs)", "Logic ICs"]
             ),
-            "is_new_category": True,
-            "suggested_unit": "pcs",
-            "attributes": {
-                "manufacturer": "Espressif",
-                "mpn": "ESP32-WROOM-32D",
-                "package": "SMD-38",
-                "footprint": "RF_Module:ESP32-WROOM-32",
-                "voltage": "3.3V",
-                "value": "",
-            },
-            "ocr_text": "ESP32-WROOM-32D",
-            "confidence": 0.94,
+            "quantity": 1,
+            "ymin": 0.12,
+            "xmin": 0.28,
+            "ymax": 0.27,
+            "xmax": 0.72,
+            "ocr_text": "TI CD4011BE",
+            "package": "DIP-14",
+            "footprint": "Package_DIP:DIP-14_W7.62mm",
+            "manufacturer": "Texas Instruments",
+            "mpn": "CD4011BE",
+            "value": "",
+            "voltage": "3V - 18V",
+            "ic_subgroup": "logic",
+            "confidence": 0.96,
         }
         return (
             template.format(
@@ -148,8 +333,8 @@ class LLMService:
                 language_label=language_label,
                 existing_categories=formatted_paths,
             )
-            + "\n\nRequired JSON output contract:\n"
-            + json.dumps(schema_example, ensure_ascii=False, indent=2)
+            + "\n\nExample JSON format:\n"
+            + json.dumps({"components": [example_item]}, ensure_ascii=False, indent=2)
         )
 
     @classmethod
@@ -181,12 +366,18 @@ class LLMService:
         system_prompt = cls._build_system_prompt(target_language, existing_paths)
 
         clean_prompt = (prompt_text or "").strip()
-        effective_user_text = clean_prompt or DEFAULT_VISION_PROMPT
+        if image_bytes and clean_prompt:
+            effective_user_text = f"{DEFAULT_VISION_PROMPT}\nAdditional user hint: {clean_prompt}"
+        elif image_bytes:
+            effective_user_text = DEFAULT_VISION_PROMPT
+        else:
+            effective_user_text = clean_prompt
 
         provider = llm_cfg.provider
-        raw_payload: dict[str, Any] | None = None
+        raw_payload: Any = None
         warning_msg: str | None = None
         used_fallback = False
+        t0 = time.perf_counter()
 
         try:
             raw_payload = await cls._dispatch_provider(
@@ -205,16 +396,20 @@ class LLMService:
                 has_image=bool(image_bytes),
             )
 
-        validated = cls._postprocess_result(
-            raw_payload or {},
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        items, detections = cls._group_and_postprocess_components(
+            raw_payload,
             clean_prompt,
             target_language,
             existing_paths,
             has_image=bool(image_bytes),
         )
         return CaptureInferenceOutcome(
-            result=validated,
+            result=items[0],
+            items=items,
+            detections=detections,
             provider_used="heuristic_fallback" if used_fallback else f"{provider}:{llm_cfg.model}",
+            latency_ms=elapsed_ms,
             used_fallback=used_fallback,
             warning=warning_msg,
         )
@@ -275,7 +470,6 @@ class LLMService:
             source = "fallback"
             models = list(FALLBACK_MODELS_BY_PROVIDER[eff_provider])
 
-        # Deduplicate while preserving order
         seen: set[str] = set()
         deduped: list[str] = []
         for m in models:
@@ -309,38 +503,44 @@ class LLMService:
         api_key: str | None = None,
         timeout_seconds: float = 4.0,
     ) -> list[str]:
-        eff_url = base_url.rstrip("/")
         headers: dict[str, str] = {}
         if api_key and api_key.strip() and api_key.strip() != "not-needed":
             headers["Authorization"] = f"Bearer {api_key.strip()}"
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=2.5)) as client:
-            resp = await client.get(f"{eff_url}/models", headers=headers)
-            resp.raise_for_status()
-            payload = resp.json()
+        last_err = ""
+        for cand_url in _candidate_local_urls(base_url):
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=2.5)) as client:
+                    resp = await client.get(f"{cand_url}/models", headers=headers)
+                    resp.raise_for_status()
+                    payload = resp.json()
 
-        raw_items = payload.get("data") or payload.get("models") or []
-        all_ids: list[str] = []
-        for item in raw_items:
-            if isinstance(item, dict):
-                mid = str(item.get("id") or item.get("name") or "").strip()
-                if mid:
-                    all_ids.append(mid)
-            elif isinstance(item, str) and item.strip():
-                all_ids.append(item.strip())
+                raw_items = payload.get("data") or payload.get("models") or []
+                all_ids: list[str] = []
+                for item in raw_items:
+                    if isinstance(item, dict):
+                        mid = str(item.get("id") or item.get("name") or "").strip()
+                        if mid:
+                            all_ids.append(mid)
+                    elif isinstance(item, str) and item.strip():
+                        all_ids.append(item.strip())
 
-        if not all_ids:
-            raise RuntimeError(f"No models reported by {eff_url}/models.")
+                if not all_ids:
+                    continue
 
-        filtered = [
-            m
-            for m in all_ids
-            if not any(
-                skip in m.lower()
-                for skip in ("embedding", "embed-", "text-embedding", "whisper", "tts-", "dall-e")
-            )
-        ]
-        return filtered or all_ids
+                filtered = [
+                    m
+                    for m in all_ids
+                    if not any(
+                        skip in m.lower()
+                        for skip in ("embedding", "embed-", "text-embedding", "whisper", "tts-", "dall-e")
+                    )
+                ]
+                return filtered or all_ids
+            except Exception as exc:
+                last_err = str(exc)
+
+        raise RuntimeError(last_err or f"No models reported by {base_url}/models.")
 
     @staticmethod
     async def _fetch_gemini_models(
@@ -370,7 +570,7 @@ class LLMService:
                 continue
             name = str(entry.get("name") or "").removeprefix("models/").strip()
             low = name.lower()
-            if not name or any(skip in low for skip in ("embedding", "aqa", "-tts", "imagen", "veo")):
+            if not name or any(skip in low for skip in ("embedding", "aqa", "-tts", "imagen", "veo", "lyria")):
                 continue
             discovered.append(name)
 
@@ -452,7 +652,7 @@ class LLMService:
             api_key=eff_api_key,
             has_secret_key=bool(eff_api_key and eff_api_key != "not-needed"),
             masked_api_key=SECRET_MASK if eff_api_key else "",
-            timeout_seconds=10.0,
+            timeout_seconds=15.0,
         )
 
         system_prompt = cls._build_system_prompt("en", [["Electronics", "Resistors"]])
@@ -460,7 +660,13 @@ class LLMService:
         t0 = time.perf_counter()
         try:
             raw_payload = await cls._dispatch_provider(probe_cfg, system_prompt, probe_input)
-            validated = LLMCaptureResult.model_validate(raw_payload)
+            items, _ = cls._group_and_postprocess_components(
+                raw_payload,
+                probe_input,
+                "en",
+                [["Electronics", "Resistors"]],
+                has_image=False,
+            )
             elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
             return LLMConnectionTestOutcome(
                 ok=True,
@@ -468,7 +674,7 @@ class LLMService:
                 model=eff_model,
                 latency_ms=elapsed_ms,
                 message=f"Connected to {eff_provider} ({eff_model}) in {elapsed_ms} ms.",
-                sample_name=validated.suggested_name,
+                sample_name=items[0].suggested_name,
             )
         except Exception as exc:
             elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
@@ -490,7 +696,7 @@ class LLMService:
         *,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
-    ) -> dict[str, Any]:
+    ) -> Any:
         media_kwargs: dict[str, Any] = (
             {"image_bytes": image_bytes, "mime_type": mime_type}
             if image_bytes is not None
@@ -525,34 +731,172 @@ class LLMService:
         raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.provider}")
 
     @classmethod
-    def _postprocess_result(
+    def _normalize_raw_components(cls, raw: Any) -> list[dict[str, Any]]:
+        if isinstance(raw, list):
+            return [c for c in raw if isinstance(c, dict)]
+        if isinstance(raw, dict):
+            comps = raw.get("components")
+            if isinstance(comps, list):
+                return [c for c in comps if isinstance(c, dict)]
+            if raw.get("suggested_name") or raw.get("mpn") or raw.get("ocr_text"):
+                return [raw]
+        return []
+
+    @classmethod
+    def _group_and_postprocess_components(
         cls,
-        raw: dict[str, Any],
+        raw: Any,
         prompt_text: str,
         target_language: Literal["en", "de"],
         existing_paths: list[list[str]],
         *,
         has_image: bool = False,
-    ) -> LLMCaptureResult:
-        if not raw.get("suggested_name"):
-            raw = cls._heuristic_fallback(prompt_text, target_language, has_image=has_image)
-
-        result = LLMCaptureResult.model_validate(raw)
-
-        attrs = ElectronicsAttributes.model_validate(result.attributes or {}).to_clean_dict()
-        fp_query = attrs.get("footprint") or attrs.get("package")
-        if fp_query:
-            matched_fp = get_footprint_service().resolve_one(str(fp_query))
-            if matched_fp and not attrs.get("footprint"):
-                attrs["footprint"] = matched_fp["id"]
-            elif matched_fp and ":" not in str(attrs.get("footprint", "")):
-                attrs["footprint"] = matched_fp["id"]
-        result.attributes = attrs
+    ) -> tuple[list[LLMCaptureResult], list[DetectedBox]]:
+        raw_list = cls._normalize_raw_components(raw)
+        if not raw_list:
+            fallback_obj = cls._heuristic_fallback(prompt_text, target_language, has_image=has_image)
+            raw_list = cls._normalize_raw_components(fallback_obj)
 
         existing_tuples = {tuple(p.lower() for p in path) for path in existing_paths}
-        target_tuple = tuple(p.lower() for p in result.category_path)
-        result.is_new_category = target_tuple not in existing_tuples
-        return result
+        fp_service = get_footprint_service()
+
+        groups: dict[tuple[str, str, str], dict[str, Any]] = {}
+        ordered_keys: list[tuple[str, str, str]] = []
+
+        for idx, c in enumerate(raw_list):
+            nested_attrs = c.get("attributes") if isinstance(c.get("attributes"), dict) else {}
+            merged_attrs = {
+                "footprint": c.get("footprint") or nested_attrs.get("footprint"),
+                "package": c.get("package") or nested_attrs.get("package"),
+                "manufacturer": c.get("manufacturer") or nested_attrs.get("manufacturer"),
+                "mpn": c.get("mpn") or nested_attrs.get("mpn"),
+                "voltage": c.get("voltage") or nested_attrs.get("voltage"),
+                "value": c.get("value") or nested_attrs.get("value"),
+                "ic_subgroup": c.get("ic_subgroup") or nested_attrs.get("ic_subgroup"),
+                "datasheet_url": c.get("datasheet_url") or nested_attrs.get("datasheet_url"),
+            }
+            attrs = ElectronicsAttributes.model_validate(merged_attrs).to_clean_dict()
+
+            fp_query = attrs.get("footprint") or attrs.get("package")
+            if fp_query:
+                matched_fp = fp_service.resolve_one(str(fp_query))
+                if matched_fp and (
+                    not attrs.get("footprint") or ":" not in str(attrs.get("footprint", ""))
+                ):
+                    attrs["footprint"] = matched_fp["id"]
+
+            ocr_raw = str(c.get("ocr_text") or c.get("part_marking") or "").strip() or None
+            mpn_val = str(attrs.get("mpn") or "").strip()
+            pkg_val = str(attrs.get("package") or "").strip()
+            val_str = str(attrs.get("value") or "").strip()
+
+            sugg_name = str(c.get("suggested_name") or mpn_val or "").strip()
+            if not sugg_name:
+                cls_lbl = str(c.get("component_class") or c.get("label") or "Component").strip()
+                sugg_name = f"{pkg_val} {cls_lbl}".strip() if pkg_val else cls_lbl.title()
+
+            raw_qty = c.get("quantity") or c.get("detected_quantity") or 1
+            try:
+                qty_int = max(1, int(raw_qty))
+            except (TypeError, ValueError):
+                qty_int = 1
+
+            conf_raw = c.get("confidence", 0.88)
+            try:
+                conf = max(0.0, min(1.0, float(conf_raw)))
+            except (TypeError, ValueError):
+                conf = 0.88
+
+            box_coords = _parse_normalized_box(c) if has_image else None
+
+            # Group identical components (same clean MPN or same specific name+package+value);
+            # keep unreadable/generic components separate if others have distinct MPNs.
+            identity_token = (mpn_val or sugg_name).lower().strip()
+            if not mpn_val and not val_str and not ocr_raw and has_image and len(raw_list) > 1:
+                group_key = (f"__unmarked_{idx}_{identity_token}", pkg_val.upper(), "")
+            else:
+                group_key = (identity_token, pkg_val.upper(), val_str.lower())
+
+            if group_key not in groups:
+                cat_path_raw = c.get("category_path") or ["Electronics"]
+                norm_model = LLMCaptureResult(
+                    suggested_name=sugg_name,
+                    description=str(c.get("description") or "").strip(),
+                    category_path=cat_path_raw,
+                    suggested_unit=str(c.get("suggested_unit") or "pcs").strip() or "pcs",
+                    detected_quantity=qty_int,
+                    attributes=attrs,
+                    ocr_text=ocr_raw,
+                    confidence=conf,
+                )
+                target_tuple = tuple(p.lower() for p in norm_model.category_path)
+                norm_model.is_new_category = target_tuple not in existing_tuples
+                groups[group_key] = {
+                    "item": norm_model,
+                    "raw_boxes": [
+                        {
+                            "coords": box_coords,
+                            "label": mpn_val or sugg_name,
+                            "ocr_text": ocr_raw,
+                            "package": pkg_val or None,
+                            "confidence": conf,
+                        }
+                    ]
+                    if box_coords
+                    else [],
+                }
+                ordered_keys.append(group_key)
+            else:
+                grp = groups[group_key]
+                existing_item: LLMCaptureResult = grp["item"]
+                existing_item.detected_quantity += qty_int
+                existing_item.confidence = round(max(existing_item.confidence, conf), 3)
+                if ocr_raw and not existing_item.ocr_text:
+                    existing_item.ocr_text = ocr_raw
+                for k_attr, v_attr in attrs.items():
+                    if v_attr and not existing_item.attributes.get(k_attr):
+                        existing_item.attributes[k_attr] = v_attr
+                if box_coords:
+                    grp["raw_boxes"].append(
+                        {
+                            "coords": box_coords,
+                            "label": mpn_val or existing_item.suggested_name,
+                            "ocr_text": ocr_raw,
+                            "package": pkg_val or None,
+                            "confidence": conf,
+                        }
+                    )
+
+        final_items: list[LLMCaptureResult] = []
+        all_detections: list[DetectedBox] = []
+
+        for g_idx, g_key in enumerate(ordered_keys, start=1):
+            grp = groups[g_key]
+            item_obj: LLMCaptureResult = grp["item"]
+            item_boxes: list[DetectedBox] = []
+            for rb in grp["raw_boxes"]:
+                ymin, xmin, ymax, xmax = rb["coords"]
+                dbox = DetectedBox(
+                    group_index=g_idx,
+                    label=rb["label"],
+                    ymin=ymin,
+                    xmin=xmin,
+                    ymax=ymax,
+                    xmax=xmax,
+                    ocr_text=rb["ocr_text"],
+                    package=rb["package"],
+                    confidence=rb["confidence"],
+                )
+                item_boxes.append(dbox)
+                all_detections.append(dbox)
+
+            item_obj.boxes = item_boxes
+            if item_boxes:
+                b0 = item_boxes[0]
+                item_obj.bbox = [b0.ymin, b0.xmin, b0.ymax, b0.xmax]
+            final_items.append(item_obj)
+
+        return final_items, all_detections
 
     @staticmethod
     async def _call_openai_compatible(
@@ -565,16 +909,17 @@ class LLMService:
         timeout_seconds: float | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
-    ) -> dict[str, Any]:
+    ) -> Any:
         settings = get_settings()
-        eff_url = (base_url or settings.llm_base_url).rstrip("/")
+        configured_url = (base_url or settings.llm_base_url).rstrip("/")
         eff_model = model or settings.llm_model
         eff_key = api_key if api_key is not None else settings.llm_api_key
-        eff_timeout = timeout_seconds or settings.llm_timeout_seconds
+        base_timeout = timeout_seconds or settings.llm_timeout_seconds
+        eff_timeout = max(float(base_timeout), 90.0 if image_bytes else 25.0)
 
         headers = {"Content-Type": "application/json"}
-        if eff_key and eff_key != "not-needed":
-            headers["Authorization"] = f"Bearer {eff_key}"
+        if eff_key and eff_key.strip() and eff_key.strip() != "not-needed":
+            headers["Authorization"] = f"Bearer {eff_key.strip()}"
 
         user_content: str | list[dict[str, Any]]
         if image_bytes:
@@ -589,7 +934,7 @@ class LLMService:
         else:
             user_content = user_text
 
-        json_schema = LLMCaptureResult.model_json_schema()
+        schema_dict = _build_openai_multi_schema()
         payload: dict[str, Any] = {
             "model": eff_model,
             "messages": [
@@ -599,27 +944,47 @@ class LLMService:
             "temperature": 0.1,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "LLMCaptureResult", "schema": json_schema},
+                "json_schema": {"name": "BeakerComponentCapture", "schema": schema_dict},
             },
         }
 
-        timeout = httpx.Timeout(eff_timeout, connect=3.5)
+        candidates = _candidate_local_urls(configured_url)
+        last_err = ""
+        resp: httpx.Response | None = None
+
+        timeout = httpx.Timeout(eff_timeout, connect=6.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
-            if resp.status_code == 400:
-                payload["response_format"] = {"type": "json_object"}
-                resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
-            if resp.status_code == 400:
-                payload.pop("response_format", None)
-                resp = await client.post(f"{eff_url}/chat/completions", headers=headers, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            choices = data.get("choices") or []
-            content = choices[0].get("message", {}).get("content", "") if choices else ""
-            parsed = _extract_json_object(content)
-            if not parsed:
-                raise RuntimeError("LLM returned empty or non-JSON content.")
-            return parsed
+            for cand_base in candidates:
+                endpoint = f"{cand_base}/chat/completions"
+                try:
+                    resp = await client.post(endpoint, headers=headers, json=payload)
+                    if resp.status_code == 200:
+                        break
+                    if resp.status_code == 400:
+                        fb_payload = dict(payload)
+                        fb_payload["response_format"] = {"type": "json_object"}
+                        resp = await client.post(endpoint, headers=headers, json=fb_payload)
+                        if resp.status_code == 200:
+                            break
+                        fb_payload.pop("response_format", None)
+                        resp = await client.post(endpoint, headers=headers, json=fb_payload)
+                        if resp.status_code == 200:
+                            break
+                    last_err = f"HTTP {resp.status_code}: {resp.text[:240]}"
+                except Exception as exc:
+                    last_err = str(exc)
+                    continue
+
+        if resp is None or resp.status_code != 200:
+            raise RuntimeError(f"OpenAI-compatible endpoint error ({configured_url}): {last_err}")
+
+        data = resp.json()
+        choices = data.get("choices") or []
+        content = choices[0].get("message", {}).get("content", "") if choices else ""
+        parsed = _extract_json_data(content)
+        if not parsed:
+            raise RuntimeError("LLM returned empty or non-JSON content.")
+        return parsed
 
     @staticmethod
     async def _call_gemini(
@@ -630,40 +995,115 @@ class LLMService:
         api_key: str | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
-    ) -> dict[str, Any]:
+    ) -> Any:
         settings = get_settings()
-        eff_key = api_key if api_key is not None else settings.llm_api_key
-        eff_model = model or settings.llm_model or "gemini-2.5-flash"
+        eff_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
         if not eff_key or eff_key == "not-needed":
             raise RuntimeError("Gemini API key is not configured.")
 
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=eff_key)
-        prompt_combined = f"{system_prompt}\n\nUser input:\n{user_text}"
-        contents: Any
-        if image_bytes:
-            contents = [
-                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-                prompt_combined,
-            ]
+        raw_model = (model or settings.llm_model or "gemini-2.5-flash").strip().removeprefix("models/")
+        if any(bad in raw_model.lower() for bad in ("qwen", "llama", "deepseek", "mistral", "claude", "smolvlm")):
+            eff_model = "gemini-2.5-flash"
         else:
-            contents = prompt_combined
+            eff_model = raw_model or "gemini-2.5-flash"
 
-        response = await client.aio.models.generate_content(
-            model=eff_model,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=LLMCaptureResult,
-                temperature=0.1,
-            ),
+        combined_prompt = (
+            f"{system_prompt}\n\nUser input:\n{user_text}\n"
+            "Output strictly valid raw JSON with a single root object containing the 'components' array. "
+            "Do not include markdown code fences or extra text."
         )
-        parsed = _extract_json_object(response.text or "")
-        if not parsed:
-            raise RuntimeError("Gemini returned empty JSON output.")
-        return parsed
+        gemini_schema = _build_gemini_multi_schema()
+        b64_img = base64.b64encode(image_bytes).decode("ascii") if image_bytes else None
+
+        async def _generate_content_rest(m_name: str) -> Any:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m_name}:generateContent"
+            parts: list[dict[str, Any]] = [{"text": combined_prompt}]
+            if b64_img:
+                parts.append(
+                    {
+                        "inline_data": {
+                            "mime_type": mime_type,
+                            "data": b64_img,
+                        }
+                    }
+                )
+            req_body = {
+                "contents": [{"parts": parts}],
+                "generationConfig": {
+                    "response_mime_type": "application/json",
+                    "response_schema": gemini_schema,
+                    "temperature": 0.1,
+                },
+            }
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": eff_key, "Content-Type": "application/json"},
+                    json=req_body,
+                )
+                if resp.status_code != 200:
+                    raise RuntimeError(f"Gemini API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}")
+                result_json = resp.json()
+
+            candidates = result_json.get("candidates") or []
+            if not candidates:
+                raise RuntimeError(f"Gemini ({m_name}) returned no candidates.")
+            part_list = candidates[0].get("content", {}).get("parts") or []
+            text_out = "".join(
+                p.get("text", "") for p in part_list if isinstance(p, dict) and "text" in p
+            )
+            parsed = _extract_json_data(text_out)
+            if not parsed:
+                raise RuntimeError(f"Gemini ({m_name}) returned non-JSON text: {text_out[:180]}")
+            return parsed
+
+        async def _interactions_rest(m_name: str) -> Any:
+            url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+            inputs: list[dict[str, Any]] = [{"type": "text", "text": combined_prompt}]
+            if b64_img:
+                inputs.append({"type": "image", "mime_type": mime_type, "data": b64_img})
+            async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=8.0)) as client:
+                resp = await client.post(
+                    url,
+                    headers={"x-goog-api-key": eff_key, "Content-Type": "application/json"},
+                    json={"model": m_name, "input": inputs},
+                )
+                if resp.status_code != 200:
+                    raise RuntimeError(
+                        f"Gemini Interactions API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}"
+                    )
+                result_json = resp.json()
+
+            raw_text = ""
+            for step in result_json.get("steps") or []:
+                if isinstance(step, dict) and step.get("type") == "model_output":
+                    for part in step.get("content") or []:
+                        if isinstance(part, dict) and "text" in part:
+                            raw_text += part["text"]
+            parsed = _extract_json_data(raw_text)
+            if not parsed:
+                raise RuntimeError(f"Gemini Interactions API ({m_name}) returned empty JSON.")
+            return parsed
+
+        is_interactions_only = any(
+            tok in eff_model.lower()
+            for tok in ("gemini-3.", "gemini-4", "argon", "carbon", "hydrogen", "neon", "deep-research")
+        )
+        if is_interactions_only:
+            try:
+                return await _interactions_rest(eff_model)
+            except Exception as inter_exc:
+                try:
+                    return await _generate_content_rest("gemini-2.5-flash")
+                except Exception:
+                    raise inter_exc
+
+        try:
+            return await _generate_content_rest(eff_model)
+        except Exception as gen_exc:
+            if "interactions" in str(gen_exc).lower():
+                return await _interactions_rest(eff_model)
+            raise gen_exc
 
     @staticmethod
     async def _call_anthropic(
@@ -674,16 +1114,15 @@ class LLMService:
         api_key: str | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
-    ) -> dict[str, Any]:
+    ) -> Any:
         settings = get_settings()
-        eff_key = api_key if api_key is not None else settings.llm_api_key
-        eff_model = model or settings.llm_model or "claude-3-5-haiku-latest"
+        eff_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
+        eff_model = (model or settings.llm_model or "claude-3-5-sonnet-latest").strip()
+        if any(bad in eff_model.lower() for bad in ("gemini", "qwen", "llama", "smolvlm")):
+            eff_model = "claude-3-5-sonnet-latest"
         if not eff_key or eff_key == "not-needed":
             raise RuntimeError("Anthropic API key is not configured.")
 
-        from anthropic import AsyncAnthropic
-
-        client = AsyncAnthropic(api_key=eff_key)
         msg_content: list[dict[str, Any]] = []
         if image_bytes:
             b64_str = base64.b64encode(image_bytes).decode("ascii")
@@ -697,17 +1136,42 @@ class LLMService:
                     },
                 }
             )
-        msg_content.append({"type": "text", "text": user_text})
-
-        msg = await client.messages.create(
-            model=eff_model,
-            max_tokens=1024,
-            temperature=0.1,
-            system=system_prompt,
-            messages=[{"role": "user", "content": msg_content}],
+        msg_content.append(
+            {
+                "type": "text",
+                "text": (
+                    f"{user_text}\n"
+                    "Output strictly raw JSON with a root 'components' array and no markdown fences."
+                ),
+            }
         )
-        text_blocks = [b.text for b in msg.content if hasattr(b, "text")]
-        parsed = _extract_json_object("\n".join(text_blocks))
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": eff_key,
+                    "anthropic-version": "2023-06-01",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": eff_model,
+                    "max_tokens": 2048,
+                    "temperature": 0.1,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": msg_content}],
+                },
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"Anthropic API HTTP {resp.status_code}: {resp.text[:260]}")
+            data = resp.json()
+
+        text_blocks = [
+            b.get("text", "")
+            for b in (data.get("content") or [])
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        parsed = _extract_json_data("\n".join(text_blocks))
         if not parsed:
             raise RuntimeError("Anthropic returned empty JSON output.")
         return parsed
@@ -725,95 +1189,114 @@ class LLMService:
 
         if not clean and has_image:
             return {
-                "suggested_name": "Erfasstes Bauteil" if de else "Captured Component",
-                "description": (
-                    "Aus Foto erfasst (Offline-Entwurf — bitte Felder ergänzen)"
-                    if de
-                    else "Captured from photo (offline draft — please review fields)"
-                ),
-                "category_path": ["Elektronik", "Integrierte Schaltkreise"]
-                if de
-                else ["Electronics", "Integrated Circuits"],
-                "is_new_category": False,
-                "suggested_unit": "pcs",
-                "attributes": {},
-                "ocr_text": None,
-                "confidence": 0.5,
+                "components": [
+                    {
+                        "component_class": "other",
+                        "suggested_name": "Erfasstes Bauteil" if de else "Captured Component",
+                        "description": (
+                            "Aus Foto erfasst (Offline-Entwurf — bitte Felder ergänzen)"
+                            if de
+                            else "Captured from photo (offline draft — please review fields)"
+                        ),
+                        "category_path": ["Elektronik", "Integrierte Schaltkreise"]
+                        if de
+                        else ["Electronics", "Integrated Circuits"],
+                        "quantity": 1,
+                        "confidence": 0.5,
+                    }
+                ]
             }
 
-        upper = clean.upper()
+        # Support multi-line / comma-separated / semicolon-separated batch text fallback too
+        segments = [s.strip() for s in re.split(r"[\n;]+", clean) if s.strip()] or [clean]
+        comp_entries: list[dict[str, Any]] = []
 
-        package_match = re.search(
-            r"\b(0201|0402|0603|0805|1206|1210|DIP-\d+|SOIC-\d+|SOT-\d+|TO-\d+|QFP-\d+|QFN-\d+|SMD-\d+)\b",
-            upper,
-        )
-        package = package_match.group(1) if package_match else None
+        for seg in segments:
+            upper = seg.upper()
+            qty_match = re.match(r"^\s*(\d+)\s*[xX×]\s+(.+)$", seg)
+            qty = int(qty_match.group(1)) if qty_match else 1
+            seg_body = qty_match.group(2).strip() if qty_match else seg
+            upper_body = seg_body.upper()
 
-        voltage_match = re.search(r"\b(\d+(?:[.,]\d+)?\s*V(?:DC|AC)?)\b", clean, re.IGNORECASE)
-        voltage = voltage_match.group(1).replace(",", ".").replace(" ", "") if voltage_match else None
-
-        val_match = re.search(
-            r"\b(\d+(?:[.,]\d+)?\s*(?:pF|nF|uF|µF|mF|mΩ|Ω|Ohm|kΩ|kOhm|MΩ|MOhm|nH|uH|µH|mH))\b",
-            clean,
-            re.IGNORECASE,
-        )
-        if not val_match:
-            val_match = re.search(r"\b(\d+[kKmMrR]\d+|\d+(?:\.\d+)?[kKmM])\b", clean)
-        value = val_match.group(1) if val_match else None
-
-        mpn_match = re.search(
-            r"\b(ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|NE555[A-Z]*|LM\d{3,4}[A-Z]*|1N\d{4}|2N\d{4}[A-Z]*|BC\d{3}[A-Z]*|IRF[A-Z0-9]+|CD40\d{2}[A-Z]*|74HC\d{2,4}[A-Z]*)\b",
-            upper,
-        )
-        mpn = mpn_match.group(1) if mpn_match else None
-
-        lower = clean.lower()
-        if any(k in lower for k in ("resistor", "widerstand", "ohm", "kω", "kohm")) or (
-            value and any(u in value.lower() for u in ("ohm", "ω", "k")) and "uf" not in lower and "nf" not in lower
-        ):
-            cat_path = ["Elektronik", "Widerstände"] if de else ["Electronics", "Resistors"]
-            desc = "Widerstand (Offline-Entwurf)" if de else "Resistor component (offline draft)"
-        elif any(k in lower for k in ("capacitor", "kondensator", "elko", "mlcc", "nf", "uf", "µf", "pf")):
-            cat_path = ["Elektronik", "Kondensatoren"] if de else ["Electronics", "Capacitors"]
-            desc = "Kondensator (Offline-Entwurf)" if de else "Capacitor component (offline draft)"
-        elif any(k in lower for k in ("esp32", "stm32", "atmega", "rp2040", "mcu", "arduino")):
-            cat_path = ["Elektronik", "Mikrocontroller"] if de else ["Electronics", "Microcontrollers"]
-            desc = "Mikrocontroller / Modul (Offline-Entwurf)" if de else "Microcontroller / module (offline draft)"
-        elif any(k in lower for k in ("mosfet", "transistor", "bjt", "2n", "bc5", "irfz")):
-            cat_path = (
-                ["Elektronik", "Halbleiter", "Transistoren"]
-                if de
-                else ["Electronics", "Semiconductors", "Transistors"]
+            package_match = re.search(
+                r"\b(0201|0402|0603|0805|1206|1210|DIP-\d+|SOIC-\d+|SOT-\d+|TO-\d+|QFP-\d+|QFN-\d+|SMD-\d+)\b",
+                upper_body,
             )
-            desc = "Transistor / Halbleiter (Offline-Entwurf)" if de else "Transistor / semiconductor (offline draft)"
-        elif any(k in lower for k in ("led", "diode", "1n4")):
-            cat_path = (
-                ["Elektronik", "Halbleiter", "Dioden & LEDs"]
-                if de
-                else ["Electronics", "Semiconductors", "Diodes & LEDs"]
+            package = package_match.group(1) if package_match else None
+
+            voltage_match = re.search(r"\b(\d+(?:[.,]\d+)?\s*V(?:DC|AC)?)\b", seg_body, re.IGNORECASE)
+            voltage = voltage_match.group(1).replace(",", ".").replace(" ", "") if voltage_match else None
+
+            val_match = re.search(
+                r"\b(\d+(?:[.,]\d+)?\s*(?:pF|nF|uF|µF|mF|mΩ|Ω|Ohm|kΩ|kOhm|MΩ|MOhm|nH|uH|µH|mH))\b",
+                seg_body,
+                re.IGNORECASE,
             )
-            desc = "Diode / LED (Offline-Entwurf)" if de else "Diode / LED (offline draft)"
-        else:
-            cat_path = ["Elektronik", "Integrierte Schaltkreise"] if de else ["Electronics", "Integrated Circuits"]
-            desc = clean or ("Erfasstes Bauteil" if de else "Captured component")
+            if not val_match:
+                val_match = re.search(r"\b(\d+[kKmMrR]\d+|\d+(?:\.\d+)?[kKmM])\b", seg_body)
+            value = val_match.group(1) if val_match else None
 
-        suggested_name = mpn or clean[:80] or ("Erfasstes Bauteil" if de else "Captured Component")
-        if value and package and not mpn:
-            suggested_name = f"{value} {package}"
+            mpn_match = re.search(
+                r"\b(ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|NE555[A-Z]*|LM\d{3,4}[A-Z]*|TL\d{3}[A-Z]*|SN74[A-Z0-9]+|CD40\d{2}[A-Z]*|MC14\d{3}[A-Z]*|74HC\d{2,4}[A-Z]*|1N\d{4}|2N\d{4}[A-Z]*|BC\d{3}[A-Z]*|IRF[A-Z0-9]+)\b",
+                upper,
+            )
+            mpn = mpn_match.group(1) if mpn_match else None
 
-        return {
-            "suggested_name": suggested_name,
-            "description": desc,
-            "category_path": cat_path,
-            "is_new_category": False,
-            "suggested_unit": "pcs",
-            "attributes": {
-                "mpn": mpn,
-                "package": package,
-                "footprint": package,
-                "voltage": voltage,
-                "value": value,
-            },
-            "ocr_text": mpn,
-            "confidence": 0.62,
-        }
+            lower = seg_body.lower()
+            if any(k in lower for k in ("resistor", "widerstand", "ohm", "kω", "kohm")) or (
+                value and any(u in value.lower() for u in ("ohm", "ω", "k")) and "uf" not in lower and "nf" not in lower
+            ):
+                cat_path = ["Elektronik", "Widerstände"] if de else ["Electronics", "Resistors"]
+                desc = "Widerstand (Offline-Entwurf)" if de else "Resistor component (offline draft)"
+                cls_name = "resistor"
+            elif any(k in lower for k in ("capacitor", "kondensator", "elko", "mlcc", "nf", "uf", "µf", "pf")):
+                cat_path = ["Elektronik", "Kondensatoren"] if de else ["Electronics", "Capacitors"]
+                desc = "Kondensator (Offline-Entwurf)" if de else "Capacitor component (offline draft)"
+                cls_name = "capacitor"
+            elif any(k in lower for k in ("esp32", "stm32", "atmega", "rp2040", "mcu", "arduino")):
+                cat_path = ["Elektronik", "Mikrocontroller"] if de else ["Electronics", "Microcontrollers"]
+                desc = "Mikrocontroller / Modul (Offline-Entwurf)" if de else "Microcontroller / module (offline draft)"
+                cls_name = "ic"
+            elif any(k in lower for k in ("mosfet", "transistor", "bjt", "2n", "bc5", "irfz")):
+                cat_path = (
+                    ["Elektronik", "Halbleiter", "Transistoren"]
+                    if de
+                    else ["Electronics", "Semiconductors", "Transistors"]
+                )
+                desc = "Transistor / Halbleiter (Offline-Entwurf)" if de else "Transistor / semiconductor (offline draft)"
+                cls_name = "transistor"
+            elif any(k in lower for k in ("led", "diode", "1n4")):
+                cat_path = (
+                    ["Elektronik", "Halbleiter", "Dioden & LEDs"]
+                    if de
+                    else ["Electronics", "Semiconductors", "Diodes & LEDs"]
+                )
+                desc = "Diode / LED (Offline-Entwurf)" if de else "Diode / LED (offline draft)"
+                cls_name = "diode"
+            else:
+                cat_path = ["Elektronik", "Integrierte Schaltkreise"] if de else ["Electronics", "Integrated Circuits"]
+                desc = seg_body or ("Erfasstes Bauteil" if de else "Captured component")
+                cls_name = "ic"
+
+            suggested_name = mpn or seg_body[:80] or ("Erfasstes Bauteil" if de else "Captured Component")
+            if value and package and not mpn:
+                suggested_name = f"{value} {package}"
+
+            comp_entries.append(
+                {
+                    "component_class": cls_name,
+                    "suggested_name": suggested_name,
+                    "description": desc,
+                    "category_path": cat_path,
+                    "quantity": qty,
+                    "mpn": mpn,
+                    "package": package,
+                    "footprint": package,
+                    "voltage": voltage,
+                    "value": value,
+                    "ocr_text": mpn,
+                    "confidence": 0.65,
+                }
+            )
+
+        return {"components": comp_entries}

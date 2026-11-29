@@ -16,13 +16,14 @@ from app.schemas.inventory import (
     RestockUpdateRequest,
     StockAdjustRequest,
 )
-from app.schemas.llm import ElectronicsAttributes, LLMCaptureResult, TextCaptureRequest
+from app.schemas.llm import DetectedBox, ElectronicsAttributes, LLMCaptureResult, TextCaptureRequest
 
 __all__ = [
     "CategoryCreate",
     "CategoryMergeRequest",
     "CategoryRenameRequest",
     "CsvMappingConfirmRequest",
+    "DetectedBox",
     "ElectronicsAttributes",
     "GenericSettingsUpdateRequest",
     "ItemCreateRequest",

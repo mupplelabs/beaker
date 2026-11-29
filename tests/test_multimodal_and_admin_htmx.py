@@ -555,3 +555,179 @@ async def test_per_provider_model_discovery_and_saved_model_restoration(client: 
     admin_html = (await client.get("/admin")).text
     assert 'id="llm-model-select"' in admin_html
     assert 'x-data="llmProviderConfig()"' in admin_html
+
+
+def test_strict_gemini_and_openai_schemas_omit_additional_properties() -> None:
+    import json
+    from app.services.llm_service import _build_gemini_multi_schema, _build_openai_multi_schema
+
+    gem_json = json.dumps(_build_gemini_multi_schema())
+    oai_json = json.dumps(_build_openai_multi_schema())
+    assert "additionalProperties" not in gem_json
+    assert "additional_properties" not in gem_json
+    assert "additionalProperties" not in oai_json
+
+
+async def test_multi_component_photo_grouping_and_batch_creation(client: AsyncClient) -> None:
+    png_bytes = _make_png_bytes(1200, 1600)
+
+    # Case A: 4 identical DIP-14 ICs on ESD foam -> grouped into 1 item with detected_quantity == 4 & 4 boxes
+    async def _fake_four_identical_dips(*_args, **_kwargs):
+        return {
+            "components": [
+                {
+                    "component_class": "ic",
+                    "suggested_name": "CD4011BE Quad NAND",
+                    "description": "Quad 2-input CMOS NAND gate",
+                    "category_path": ["Electronics", "Integrated Circuits (ICs)", "Logic ICs"],
+                    "quantity": 1,
+                    "ymin": 0.10 + i * 0.20,
+                    "xmin": 0.25,
+                    "ymax": 0.24 + i * 0.20,
+                    "xmax": 0.75,
+                    "ocr_text": f"TI CD4011BE 24A{i}",
+                    "package": "DIP-14",
+                    "manufacturer": "Texas Instruments",
+                    "mpn": "CD4011BE",
+                    "ic_subgroup": "logic",
+                    "confidence": 0.95,
+                }
+                for i in range(4)
+            ]
+        }
+
+    with patch("app.services.llm_service.LLMService._call_openai_compatible", side_effect=_fake_four_identical_dips):
+        same_resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": ""},
+            files={"camera_image": ("4xdip14.png", png_bytes, "image/png")},
+        )
+    assert same_resp.status_code == 200
+    same_html = same_resp.text
+    assert 'value="4"' in same_html
+    assert "4× counted in photo" in same_html
+    assert same_html.count('class="bbox-rect"') == 4
+
+    # Case B: Multiple distinct components in one photo -> renders /items/create-batch & saves all selected
+    async def _fake_mixed_components(*_args, **_kwargs):
+        return {
+            "components": [
+                {
+                    "component_class": "ic",
+                    "suggested_name": "SN74HC00N",
+                    "description": "Quad 2-Input NAND Gate",
+                    "category_path": ["Electronics", "Integrated Circuits (ICs)", "Logic ICs"],
+                    "quantity": 1,
+                    "ymin": 0.12,
+                    "xmin": 0.20,
+                    "ymax": 0.30,
+                    "xmax": 0.78,
+                    "ocr_text": "SN74HC00N",
+                    "package": "DIP-14",
+                    "manufacturer": "Texas Instruments",
+                    "mpn": "SN74HC00N",
+                    "confidence": 0.96,
+                },
+                {
+                    "component_class": "ic",
+                    "suggested_name": "SN74HC00N",
+                    "description": "Quad 2-Input NAND Gate",
+                    "category_path": ["Electronics", "Integrated Circuits (ICs)", "Logic ICs"],
+                    "quantity": 1,
+                    "ymin": 0.36,
+                    "xmin": 0.20,
+                    "ymax": 0.54,
+                    "xmax": 0.78,
+                    "ocr_text": "SN74HC00N",
+                    "package": "DIP-14",
+                    "manufacturer": "Texas Instruments",
+                    "mpn": "SN74HC00N",
+                    "confidence": 0.94,
+                },
+                {
+                    "component_class": "ic",
+                    "suggested_name": "LM358P Dual Op-Amp",
+                    "description": "Dual operational amplifier",
+                    "category_path": ["Electronics", "Integrated Circuits (ICs)", "Analog ICs"],
+                    "quantity": 1,
+                    "ymin": 0.62,
+                    "xmin": 0.24,
+                    "ymax": 0.80,
+                    "xmax": 0.74,
+                    "ocr_text": "LM358P",
+                    "package": "DIP-8",
+                    "manufacturer": "Texas Instruments",
+                    "mpn": "LM358P",
+                    "confidence": 0.92,
+                },
+            ]
+        }
+
+    with patch("app.services.llm_service.LLMService._call_openai_compatible", side_effect=_fake_mixed_components):
+        mixed_resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": ""},
+            files={"upload_image": ("mixed_ics.png", png_bytes, "image/png")},
+        )
+    assert mixed_resp.status_code == 200
+    mixed_html = mixed_resp.text
+    assert 'action="/items/create-batch"' in mixed_html
+    assert "2 distinct component types detected" in mixed_html
+    assert "SN74HC00N" in mixed_html
+    assert "LM358P Dual Op-Amp" in mixed_html
+
+    marker = 'name="staged_image_url" value="'
+    st_idx = mixed_html.index(marker) + len(marker)
+    staged_batch_url = mixed_html[st_idx : mixed_html.index('"', st_idx)]
+
+    batch_save = await client.post(
+        "/items/create-batch",
+        data={
+            "staged_image_url": staged_batch_url,
+            "item_count": "2",
+            "include__0": "true",
+            "name__0": "SN74HC00N",
+            "description__0": "Quad 2-Input NAND Gate",
+            "category_path_str__0": "Electronics > Integrated Circuits (ICs) > Logic ICs",
+            "approve_new_category__0": "true",
+            "initial_quantity__0": "2",
+            "min_quantity__0": "2",
+            "unit__0": "pcs",
+            "attr_package__0": "DIP-14",
+            "attr_footprint__0": "Package_DIP:DIP-14_W7.62mm",
+            "attr_mpn__0": "SN74HC00N",
+            "attr_manufacturer__0": "Texas Instruments",
+            "ocr_text__0": "SN74HC00N",
+            "bbox_json__0": "[0.12, 0.2, 0.3, 0.78]",
+            "include__1": "true",
+            "name__1": "LM358P Dual Op-Amp",
+            "description__1": "Dual operational amplifier",
+            "category_path_str__1": "Electronics > Integrated Circuits (ICs) > Analog ICs",
+            "approve_new_category__1": "true",
+            "initial_quantity__1": "1",
+            "min_quantity__1": "2",
+            "unit__1": "pcs",
+            "attr_package__1": "DIP-8",
+            "attr_footprint__1": "Package_DIP:DIP-8-N6_W7.62mm",
+            "attr_mpn__1": "LM358P",
+            "attr_manufacturer__1": "Texas Instruments",
+            "ocr_text__1": "LM358P",
+            "bbox_json__1": "[0.62, 0.24, 0.8, 0.74]",
+        },
+        follow_redirects=False,
+    )
+    assert batch_save.status_code == 303
+    assert batch_save.headers["location"] == "/?batch_created=2"
+
+    dash = await client.get("/?batch_created=2")
+    assert dash.status_code == 200
+    assert "Stored 2 components" in dash.text
+    assert "SN74HC00N" in dash.text
+    assert "LM358P Dual Op-Amp" in dash.text
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        i1 = (await session.execute(select(Item).where(Item.name == "SN74HC00N"))).scalar_one()
+        i2 = (await session.execute(select(Item).where(Item.name == "LM358P Dual Op-Amp"))).scalar_one()
+        assert i1.image_path is not None and i1.image_path.startswith("/uploads/item_")
+        assert i2.image_path == i1.image_path
