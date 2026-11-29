@@ -23,6 +23,14 @@
     {% endif %}
   </div>
 
+  {% if capture_error %}
+    <div class="alert-banner alert-banner-amber" role="alert">
+      <div>
+        <strong>▲ {{ capture_error }}</strong>
+      </div>
+    </div>
+  {% endif %}
+
   {% if outcome and outcome.used_fallback %}
     <div class="alert-banner alert-banner-amber" role="status">
       <div>
@@ -44,14 +52,41 @@
   {% endif %}
 
   <div class="review-split">
-    <!-- Left Pane: Captured Input / Telemetry & Footprint Live Preview -->
+    <!-- Left Pane: Captured Component Photo, OCR Readout & Footprint Live Preview -->
     <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px;">
       <h3 style="margin-top: 0; font-size: 0.95rem; color: var(--text-secondary);">
         {{ t("capture.review_source_title") }}
       </h3>
+
+      {% if staged_image_url %}
+        <img
+          src="{{ staged_image_url }}"
+          alt="{{ draft.suggested_name if draft else 'Captured component' }}"
+          class="review-photo-frame"
+        >
+        {% if image_meta %}
+          <div style="margin-bottom: 12px;">
+            <span class="badge badge-ok mono">
+              ✓ {{ t("capture.compressed_badge", w=image_meta.width, h=image_meta.height, kb=image_meta.size_kb) }}
+            </span>
+          </div>
+        {% endif %}
+      {% endif %}
+
+      {% if draft and draft.ocr_text %}
+        <div style="margin-bottom: 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 3px;">
+            {{ t("capture.ocr_detected_label") }}
+          </div>
+          <div class="mono" style="font-size: 0.88rem; font-weight: 700; color: var(--cyan); word-break: break-word;">
+            {{ draft.ocr_text }}
+          </div>
+        </div>
+      {% endif %}
+
       {% if prompt_text %}
         <pre class="mono" style="white-space: pre-wrap; margin: 0 0 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem;">{{ prompt_text }}</pre>
-      {% else %}
+      {% elif not staged_image_url %}
         <p style="font-size: 0.88rem; color: var(--text-secondary); margin-top: 0;">
           {{ t("capture.manual_toggle") }}
         </p>
@@ -77,6 +112,9 @@
 
     <!-- Right Pane: Editable Component Form (1-column logical groupings) -->
     <form action="/items/create" method="POST" enctype="multipart/form-data">
+      <input type="hidden" name="staged_image_url" value="{{ staged_image_url or '' }}">
+      <input type="hidden" name="ocr_text" value="{{ draft.ocr_text if (draft and draft.ocr_text) else '' }}">
+
       <div class="field-group">
         <label for="review-item-name">{{ t("capture.field_name") }} *</label>
         <input
@@ -264,11 +302,31 @@
       </div>
 
       <div class="field-group">
-        <label for="review-photo">{{ t("capture.field_photo") }}</label>
+        <label for="review-photo">
+          {{ t("capture.field_photo_replace") if staged_image_url else t("capture.field_photo") }}
+        </label>
         <input type="file" id="review-photo" name="photo" accept="image/*">
       </div>
 
-      {# Zero-Dependency Rule: PartLens export controls strictly omitted when PARTLENS_ENABLED=false #}
+      {# Zero-Dependency Rule: PartLens export controls strictly omitted unless PARTLENS_ENABLED=true & dataset:contribute & image present #}
+      {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") and staged_image_url %}
+        <div class="alert-banner" style="align-items: center; margin-bottom: 18px;">
+          <input
+            type="checkbox"
+            id="contribute-partlens-cb"
+            name="contribute_to_partlens"
+            value="true"
+            checked
+            style="width: 24px; height: 24px; flex-shrink: 0;"
+          >
+          <div>
+            <label for="contribute-partlens-cb" style="font-weight: 700; display: block; cursor: pointer;">
+              {{ t("capture.partlens_contribute_label") }}
+            </label>
+            <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
+          </div>
+        </div>
+      {% endif %}
 
       <button type="submit" class="btn btn-accent" style="width: 100%; font-size: 1rem;">
         ✓ {{ t("capture.save_item_btn") }}

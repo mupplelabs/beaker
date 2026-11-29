@@ -32,6 +32,9 @@ class ItemCreateRequest(BaseModel):
     initial_quantity: float = Field(default=1.0, ge=0.0)
     fill_level: FillLevel | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)
+    staged_image_url: str | None = None
+    ocr_text: str | None = None
+    contribute_to_partlens: bool = True
 
 
 class StockAdjustRequest(BaseModel):

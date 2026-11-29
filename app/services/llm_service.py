@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import re
 import time
@@ -14,6 +15,11 @@ from app.schemas.llm import ElectronicsAttributes, LLMCaptureResult
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
+
+DEFAULT_VISION_PROMPT = (
+    "Identify the electronic component shown in this image, transcribe any printed part markings "
+    "into ocr_text, determine its package/footprint and electrical ratings, and return the JSON record."
+)
 
 
 @dataclass
@@ -57,7 +63,7 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
 
 
 class LLMService:
-    """Dual-mode Text-LLM inference service (OpenAI-compatible, Gemini, Anthropic)."""
+    """Dual-mode Multimodal Vision-LLM & Text-LLM inference service."""
 
     @classmethod
     def _build_system_prompt(
@@ -120,10 +126,29 @@ class LLMService:
         prompt_text: str,
         target_language: Literal["en", "de"] = "en",
     ) -> CaptureInferenceOutcome:
+        return await cls.capture_multimodal(
+            session=session,
+            prompt_text=prompt_text,
+            image_bytes=None,
+            target_language=target_language,
+        )
+
+    @classmethod
+    async def capture_multimodal(
+        cls,
+        session: AsyncSession,
+        prompt_text: str = "",
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
+        target_language: Literal["en", "de"] = "en",
+    ) -> CaptureInferenceOutcome:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         cat_paths_map = await InventoryService.build_category_paths(session)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
         system_prompt = cls._build_system_prompt(target_language, existing_paths)
+
+        clean_prompt = (prompt_text or "").strip()
+        effective_user_text = clean_prompt or DEFAULT_VISION_PROMPT
 
         provider = llm_cfg.provider
         raw_payload: dict[str, Any] | None = None
@@ -131,13 +156,29 @@ class LLMService:
         used_fallback = False
 
         try:
-            raw_payload = await cls._dispatch_provider(llm_cfg, system_prompt, prompt_text)
+            raw_payload = await cls._dispatch_provider(
+                llm_cfg,
+                system_prompt,
+                effective_user_text,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+            )
         except Exception as exc:
             used_fallback = True
             warning_msg = str(exc)
-            raw_payload = cls._heuristic_fallback(prompt_text, target_language)
+            raw_payload = cls._heuristic_fallback(
+                clean_prompt,
+                target_language,
+                has_image=bool(image_bytes),
+            )
 
-        validated = cls._postprocess_result(raw_payload or {}, prompt_text, target_language, existing_paths)
+        validated = cls._postprocess_result(
+            raw_payload or {},
+            clean_prompt,
+            target_language,
+            existing_paths,
+            has_image=bool(image_bytes),
+        )
         return CaptureInferenceOutcome(
             result=validated,
             provider_used="heuristic_fallback" if used_fallback else f"{provider}:{llm_cfg.model}",
@@ -160,8 +201,8 @@ class LLMService:
         eff_provider: Literal["openai_compatible", "gemini", "anthropic"] = (
             provider if provider in ("openai_compatible", "gemini", "anthropic") else stored.provider
         )
-        eff_base_url = (base_url.strip() if base_url and base_url.strip() else stored.base_url)
-        eff_model = (model.strip() if model and model.strip() else stored.model)
+        eff_base_url = base_url.strip() if base_url and base_url.strip() else stored.base_url
+        eff_model = model.strip() if model and model.strip() else stored.model
 
         if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
             eff_api_key = stored.api_key
@@ -210,7 +251,15 @@ class LLMService:
         cfg: EffectiveLLMConfig,
         system_prompt: str,
         user_text: str,
+        *,
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
     ) -> dict[str, Any]:
+        media_kwargs: dict[str, Any] = (
+            {"image_bytes": image_bytes, "mime_type": mime_type}
+            if image_bytes is not None
+            else {}
+        )
         if cfg.provider == "openai_compatible":
             return await cls._call_openai_compatible(
                 system_prompt,
@@ -219,6 +268,7 @@ class LLMService:
                 model=cfg.model,
                 api_key=cfg.api_key,
                 timeout_seconds=cfg.timeout_seconds,
+                **media_kwargs,
             )
         if cfg.provider == "gemini":
             return await cls._call_gemini(
@@ -226,6 +276,7 @@ class LLMService:
                 user_text,
                 model=cfg.model,
                 api_key=cfg.api_key,
+                **media_kwargs,
             )
         if cfg.provider == "anthropic":
             return await cls._call_anthropic(
@@ -233,6 +284,7 @@ class LLMService:
                 user_text,
                 model=cfg.model,
                 api_key=cfg.api_key,
+                **media_kwargs,
             )
         raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.provider}")
 
@@ -243,9 +295,11 @@ class LLMService:
         prompt_text: str,
         target_language: Literal["en", "de"],
         existing_paths: list[list[str]],
+        *,
+        has_image: bool = False,
     ) -> LLMCaptureResult:
         if not raw.get("suggested_name"):
-            raw = cls._heuristic_fallback(prompt_text, target_language)
+            raw = cls._heuristic_fallback(prompt_text, target_language, has_image=has_image)
 
         result = LLMCaptureResult.model_validate(raw)
 
@@ -273,6 +327,8 @@ class LLMService:
         model: str | None = None,
         api_key: str | None = None,
         timeout_seconds: float | None = None,
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
     ) -> dict[str, Any]:
         settings = get_settings()
         eff_url = (base_url or settings.llm_base_url).rstrip("/")
@@ -284,12 +340,25 @@ class LLMService:
         if eff_key and eff_key != "not-needed":
             headers["Authorization"] = f"Bearer {eff_key}"
 
+        user_content: str | list[dict[str, Any]]
+        if image_bytes:
+            b64_str = base64.b64encode(image_bytes).decode("ascii")
+            user_content = [
+                {"type": "text", "text": user_text},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mime_type};base64,{b64_str}"},
+                },
+            ]
+        else:
+            user_content = user_text
+
         json_schema = LLMCaptureResult.model_json_schema()
         payload: dict[str, Any] = {
             "model": eff_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text},
+                {"role": "user", "content": user_content},
             ],
             "temperature": 0.1,
             "response_format": {
@@ -323,6 +392,8 @@ class LLMService:
         *,
         model: str | None = None,
         api_key: str | None = None,
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
     ) -> dict[str, Any]:
         settings = get_settings()
         eff_key = api_key if api_key is not None else settings.llm_api_key
@@ -334,9 +405,19 @@ class LLMService:
         from google.genai import types
 
         client = genai.Client(api_key=eff_key)
+        prompt_combined = f"{system_prompt}\n\nUser input:\n{user_text}"
+        contents: Any
+        if image_bytes:
+            contents = [
+                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                prompt_combined,
+            ]
+        else:
+            contents = prompt_combined
+
         response = await client.aio.models.generate_content(
             model=eff_model,
-            contents=f"{system_prompt}\n\nUser input:\n{user_text}",
+            contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=LLMCaptureResult,
@@ -355,6 +436,8 @@ class LLMService:
         *,
         model: str | None = None,
         api_key: str | None = None,
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
     ) -> dict[str, Any]:
         settings = get_settings()
         eff_key = api_key if api_key is not None else settings.llm_api_key
@@ -365,12 +448,27 @@ class LLMService:
         from anthropic import AsyncAnthropic
 
         client = AsyncAnthropic(api_key=eff_key)
+        msg_content: list[dict[str, Any]] = []
+        if image_bytes:
+            b64_str = base64.b64encode(image_bytes).decode("ascii")
+            msg_content.append(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": mime_type,
+                        "data": b64_str,
+                    },
+                }
+            )
+        msg_content.append({"type": "text", "text": user_text})
+
         msg = await client.messages.create(
             model=eff_model,
             max_tokens=1024,
             temperature=0.1,
             system=system_prompt,
-            messages=[{"role": "user", "content": user_text}],
+            messages=[{"role": "user", "content": msg_content}],
         )
         text_blocks = [b.text for b in msg.content if hasattr(b, "text")]
         parsed = _extract_json_object("\n".join(text_blocks))
@@ -379,9 +477,34 @@ class LLMService:
         return parsed
 
     @staticmethod
-    def _heuristic_fallback(text: str, target_language: Literal["en", "de"]) -> dict[str, Any]:
+    def _heuristic_fallback(
+        text: str,
+        target_language: Literal["en", "de"],
+        *,
+        has_image: bool = False,
+    ) -> dict[str, Any]:
         """Offline rule-based parser used when no local/cloud LLM endpoint is reachable."""
-        clean = text.strip()
+        clean = (text or "").strip()
+        de = target_language == "de"
+
+        if not clean and has_image:
+            return {
+                "suggested_name": "Erfasstes Bauteil" if de else "Captured Component",
+                "description": (
+                    "Aus Foto erfasst (Offline-Entwurf — bitte Felder ergänzen)"
+                    if de
+                    else "Captured from photo (offline draft — please review fields)"
+                ),
+                "category_path": ["Elektronik", "Integrierte Schaltkreise"]
+                if de
+                else ["Electronics", "Integrated Circuits"],
+                "is_new_category": False,
+                "suggested_unit": "pcs",
+                "attributes": {},
+                "ocr_text": None,
+                "confidence": 0.5,
+            }
+
         upper = clean.upper()
 
         package_match = re.search(
@@ -409,7 +532,6 @@ class LLMService:
         mpn = mpn_match.group(1) if mpn_match else None
 
         lower = clean.lower()
-        de = target_language == "de"
         if any(k in lower for k in ("resistor", "widerstand", "ohm", "kω", "kohm")) or (
             value and any(u in value.lower() for u in ("ohm", "ω", "k")) and "uf" not in lower and "nf" not in lower
         ):
@@ -437,9 +559,9 @@ class LLMService:
             desc = "Diode / LED (Offline-Entwurf)" if de else "Diode / LED (offline draft)"
         else:
             cat_path = ["Elektronik", "Integrierte Schaltkreise"] if de else ["Electronics", "Integrated Circuits"]
-            desc = clean
+            desc = clean or ("Erfasstes Bauteil" if de else "Captured component")
 
-        suggested_name = mpn or clean[:80]
+        suggested_name = mpn or clean[:80] or ("Erfasstes Bauteil" if de else "Captured Component")
         if value and package and not mpn:
             suggested_name = f"{value} {package}"
 

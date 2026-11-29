@@ -10,8 +10,8 @@
 </div>
 
 <div class="split-layout" style="margin-bottom: 24px;">
-  <!-- Left Column: AI Text-LLM Input -->
-  <section class="panel" aria-labelledby="ai-capture-heading">
+  <!-- Left Column: Multimodal AI Vision-LLM & Text-LLM Input -->
+  <section class="panel" aria-labelledby="ai-capture-heading" x-data="multimodalCapture()">
     <h2 id="ai-capture-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--cyan);">
       ✨ {{ t("capture.ai_card_title") }}
     </h2>
@@ -19,20 +19,101 @@
     <form
       action="/items/capture/analyze"
       method="POST"
+      enctype="multipart/form-data"
       hx-post="/items/capture/analyze"
+      hx-encoding="multipart/form-data"
       hx-target="#capture-review-stage"
       hx-swap="innerHTML"
       hx-indicator="#ai-analyze-spinner"
     >
+      <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
+
       <div class="field-group">
-        <label for="capture-prompt-input">{{ t("capture.prompt_label") }} *</label>
+        <span style="font-size: 0.88rem; font-weight: 600; color: var(--text-bright);">
+          {{ t("capture.photo_section_label") }}
+        </span>
+        <span class="field-hint">{{ t("capture.photo_section_hint") }}</span>
+
+        <div class="capture-media-grid">
+          <label class="file-btn-label" for="capture-camera-input">
+            <span aria-hidden="true">📷</span>
+            <span>{{ t("capture.btn_camera") }}</span>
+            <input
+              type="file"
+              id="capture-camera-input"
+              name="camera_image"
+              accept="image/*"
+              capture="environment"
+              x-ref="cameraInput"
+              @change="onCameraFile($event)"
+            >
+          </label>
+
+          <label class="file-btn-label" for="capture-file-input">
+            <span aria-hidden="true">🖼</span>
+            <span>{{ t("capture.btn_file_upload") }}</span>
+            <input
+              type="file"
+              id="capture-file-input"
+              name="upload_image"
+              accept="image/*"
+              x-ref="uploadInput"
+              @change="onUploadFile($event)"
+            >
+          </label>
+
+          <button
+            type="button"
+            class="btn btn-scan"
+            @click="webcamActive ? stopWebcam() : startWebcam()"
+          >
+            <span aria-hidden="true">🎥</span>
+            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
+              {{ t("capture.btn_webcam_open") }}
+            </span>
+          </button>
+        </div>
+
+        <!-- Live Browser Webcam Stream (getUserMedia) -->
+        <div class="webcam-stage" x-show="webcamActive" x-cloak>
+          <video x-ref="webcamVideo" autoplay playsinline muted></video>
+          <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
+              📸 {{ t("capture.btn_webcam_snap") }}
+            </button>
+            <button type="button" class="btn" @click="stopWebcam()">
+              {{ t("capture.btn_webcam_close") }}
+            </button>
+          </div>
+        </div>
+
+        <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
+          <strong x-text="webcamError"></strong>
+        </div>
+
+        <!-- Selected / Captured Photo Live Preview -->
+        <div class="capture-preview-card" x-show="previewUrl" x-cloak>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
+            <div style="min-width: 0;">
+              <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
+              <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; word-break: break-all;" x-text="previewLabel"></div>
+            </div>
+          </div>
+          <button type="button" class="btn" @click="clearPhoto()">
+            ✕ {{ t("capture.btn_clear_photo") }}
+          </button>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="capture-prompt-input">{{ t("capture.prompt_label") }}</label>
         <span id="capture-prompt-hint" class="field-hint">
           {{ t("capture.prompt_hint", lang=locale | upper) }}
         </span>
         <textarea
           id="capture-prompt-input"
           name="prompt_text"
-          required
           aria-describedby="capture-prompt-hint"
           placeholder="{{ t('capture.prompt_placeholder') }}"
         >{% if prefill_value %}Resistor {{ prefill_value }}{% endif %}</textarea>
@@ -67,6 +148,9 @@
   {% set outcome = None %}
   {% set fp_resolved = None %}
   {% set prompt_text = "" %}
+  {% set staged_image_url = None %}
+  {% set image_meta = None %}
+  {% set capture_error = None %}
   {% include "partials/capture_review.html" %}
 </div>
 {% endblock %}

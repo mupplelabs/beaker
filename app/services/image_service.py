@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import base64
+import io
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+from app.config import get_settings
+
+
+@dataclass
+class ProcessedCaptureImage:
+    jpeg_bytes: bytes
+    width: int
+    height: int
+    size_kb: float
+    mime_type: str = "image/jpeg"
+
+
+class ImageService:
+    """Image orientation, max-1600px scaling, JPEG compression, and safe upload staging."""
+
+    MAX_EDGE_PX = 1600
+    JPEG_QUALITY = 85
+
+    @classmethod
+    def decode_data_url(cls, data_url: str) -> bytes:
+        raw = (data_url or "").strip()
+        if not raw:
+            raise ValueError("Empty image data URL.")
+        if "," in raw and raw.startswith("data:"):
+            _, b64_part = raw.split(",", 1)
+        else:
+            b64_part = raw
+        return base64.b64decode(b64_part)
+
+    @classmethod
+    def normalize_and_compress(
+        cls,
+        raw_bytes: bytes,
+        *,
+        max_edge: int = MAX_EDGE_PX,
+        quality: int = JPEG_QUALITY,
+    ) -> ProcessedCaptureImage:
+        if not raw_bytes:
+            raise ValueError("Empty image payload.")
+
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            oriented = ImageOps.exif_transpose(img)
+            if oriented.mode in ("RGBA", "LA") or (
+                oriented.mode == "P" and "transparency" in oriented.info
+            ):
+                rgba = oriented.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                rgb = bg
+            elif oriented.mode != "RGB":
+                rgb = oriented.convert("RGB")
+            else:
+                rgb = oriented.copy()
+
+            w, h = rgb.size
+            longest = max(w, h)
+            if longest > max_edge:
+                scale = max_edge / float(longest)
+                new_w = max(1, round(w * scale))
+                new_h = max(1, round(h * scale))
+                rgb = rgb.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+            out_buf = io.BytesIO()
+            rgb.save(out_buf, format="JPEG", quality=quality, optimize=True)
+            jpeg_bytes = out_buf.getvalue()
+            final_w, final_h = rgb.size
+
+        return ProcessedCaptureImage(
+            jpeg_bytes=jpeg_bytes,
+            width=final_w,
+            height=final_h,
+            size_kb=round(len(jpeg_bytes) / 1024.0, 1),
+            mime_type="image/jpeg",
+        )
+
+    @classmethod
+    def save_staged_capture(cls, processed: ProcessedCaptureImage) -> str:
+        settings = get_settings()
+        settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"staged_{uuid.uuid4().hex[:14]}.jpg"
+        dest = settings.uploads_dir / filename
+        dest.write_bytes(processed.jpeg_bytes)
+        return f"/uploads/{filename}"
+
+    @classmethod
+    def resolve_upload_url(cls, upload_url: str | None) -> Path | None:
+        if not upload_url or not upload_url.startswith("/uploads/"):
+            return None
+        filename = upload_url.removeprefix("/uploads/").strip()
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            return None
+        settings = get_settings()
+        uploads_root = settings.uploads_dir.resolve()
+        candidate = (uploads_root / filename).resolve()
+        if candidate.parent != uploads_root or not candidate.is_file():
+            return None
+        return candidate
+
+    @classmethod
+    def finalize_item_image(
+        cls,
+        *,
+        staged_url: str | None = None,
+        new_upload_bytes: bytes | None = None,
+    ) -> str | None:
+        settings = get_settings()
+        settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+
+        if new_upload_bytes:
+            processed = cls.normalize_and_compress(new_upload_bytes)
+            filename = f"item_{uuid.uuid4().hex[:14]}.jpg"
+            (settings.uploads_dir / filename).write_bytes(processed.jpeg_bytes)
+            return f"/uploads/{filename}"
+
+        staged_file = cls.resolve_upload_url(staged_url)
+        if staged_file is not None:
+            if staged_file.name.startswith("staged_"):
+                final_name = f"item_{staged_file.name.removeprefix('staged_')}"
+                final_path = settings.uploads_dir / final_name
+                staged_file.replace(final_path)
+                return f"/uploads/{final_name}"
+            return f"/uploads/{staged_file.name}"
+
+        return None

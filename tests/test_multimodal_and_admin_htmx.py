@@ -1,0 +1,461 @@
+from __future__ import annotations
+
+import base64
+import io
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+import pytest
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.models import ExportStatus, Item, PartLensExportQueue, Role, User
+from app.services import SECRET_MASK, AuthService, ImageService, InventoryService
+
+
+def _make_png_bytes(width: int = 2200, height: int = 1100, color: tuple[int, int, int, int] = (20, 120, 200, 255)) -> bytes:
+    img = Image.new("RGBA", (width, height), color)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture()
+async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_multimodal_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "en")
+    monkeypatch.setenv("SECRET_KEY", "multimodal-test-secret")
+    get_settings.cache_clear()
+
+    await configure_engine(db_url)
+    await init_db()
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+def test_image_service_resizes_and_compresses_rgba_png_to_max_1600_jpeg() -> None:
+    oversized_png = _make_png_bytes(2400, 1800, (40, 180, 90, 180))
+    processed = ImageService.normalize_and_compress(oversized_png)
+
+    assert processed.width == 1600
+    assert processed.height == 1200
+    assert processed.mime_type == "image/jpeg"
+    assert processed.jpeg_bytes[:2] == b"\xff\xd8"
+    assert processed.size_kb > 0
+
+
+async def test_multimodal_capture_review_and_confirm_saves_image_without_partlens(
+    client: AsyncClient,
+) -> None:
+    # 1. Verify /items/capture renders mobile camera, file upload, and live webcam controls
+    cap_page = await client.get("/items/capture")
+    assert cap_page.status_code == 200
+    assert 'capture="environment"' in cap_page.text
+    assert 'name="camera_image"' in cap_page.text
+    assert 'name="upload_image"' in cap_page.text
+    assert 'name="webcam_image_base64"' in cap_page.text
+
+    # 2. Upload oversized PNG without text prompt -> Vision-LLM receives <=1600px JPEG bytes
+    received_media: dict[str, object] = {}
+
+    async def _fake_openai_vision(
+        _sys: str,
+        _usr: str,
+        *,
+        base_url: str | None = None,
+        model: str | None = None,
+        api_key: str | None = None,
+        timeout_seconds: float | None = None,
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
+    ):
+        received_media["bytes"] = image_bytes
+        received_media["mime"] = mime_type
+        return {
+            "suggested_name": "NE555P Precision Timer",
+            "description": "Single precision bipolar timer IC",
+            "category_path": ["Electronics", "Integrated Circuits (ICs)", "Timers"],
+            "is_new_category": True,
+            "suggested_unit": "pcs",
+            "attributes": {
+                "manufacturer": "Texas Instruments",
+                "mpn": "NE555P",
+                "package": "DIP-8",
+                "voltage": "4.5V - 16V",
+            },
+            "ocr_text": "TI NE555P 24A9",
+            "confidence": 0.93,
+        }
+
+    png_bytes = _make_png_bytes(2200, 1100)
+    with patch("app.services.llm_service.LLMService._call_openai_compatible", side_effect=_fake_openai_vision):
+        analyze_resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "", "storage_location_id": ""},
+            files={"camera_image": ("ne555_photo.png", png_bytes, "image/png")},
+        )
+
+    assert analyze_resp.status_code == 200
+    sent_bytes = received_media.get("bytes")
+    assert isinstance(sent_bytes, bytes)
+    with Image.open(io.BytesIO(sent_bytes)) as checked:
+        assert checked.format == "JPEG"
+        assert checked.size == (1600, 800)
+
+    review_html = analyze_resp.text
+    assert "NE555P Precision Timer" in review_html
+    assert "TI NE555P 24A9" in review_html
+    assert "1600×800 px" in review_html
+    assert "/uploads/staged_" in review_html
+    # Offline footprint resolver maps DIP-8 -> Package_DIP:DIP-8*
+    assert "Package_DIP:DIP-8" in review_html
+    # Zero-Dependency Rule: PartLens export checkbox strictly absent when PARTLENS_ENABLED=false
+    assert "contribute_to_partlens" not in review_html
+
+    # Extract staged_image_url from hidden input
+    marker = 'name="staged_image_url" value="'
+    start = review_html.index(marker) + len(marker)
+    end = review_html.index('"', start)
+    staged_url = review_html[start:end]
+    assert staged_url.startswith("/uploads/staged_")
+
+    # 3. Confirm & Save in Split-Screen Review -> promotes staged image to /uploads/item_*.jpg
+    create_resp = await client.post(
+        "/items/create",
+        data={
+            "name": "NE555P Precision Timer",
+            "description": "Single precision bipolar timer IC",
+            "category_path_str": "Electronics > Integrated Circuits (ICs) > Timers",
+            "approve_new_category": "true",
+            "unit": "pcs",
+            "min_quantity": "5",
+            "initial_quantity": "15",
+            "attr_package": "DIP-8",
+            "attr_footprint": "Package_DIP:DIP-8_W7.62mm",
+            "attr_mpn": "NE555P",
+            "attr_manufacturer": "Texas Instruments",
+            "attr_voltage": "4.5V - 16V",
+            "staged_image_url": staged_url,
+            "ocr_text": "TI NE555P 24A9",
+        },
+        follow_redirects=False,
+    )
+    assert create_resp.status_code == 303
+    item_url = create_resp.headers["location"]
+
+    detail_resp = await client.get(item_url)
+    assert detail_resp.status_code == 200
+    assert "/uploads/item_" in detail_resp.text
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        saved_item = (await session.execute(select(Item).where(Item.name == "NE555P Precision Timer"))).scalar_one()
+        assert saved_item.image_path is not None
+        assert saved_item.image_path.startswith("/uploads/item_")
+        resolved_disk_file = ImageService.resolve_upload_url(saved_item.image_path)
+        assert resolved_disk_file is not None and resolved_disk_file.is_file()
+
+        queue_rows = (await session.execute(select(PartLensExportQueue))).scalars().all()
+        assert len(queue_rows) == 0
+
+
+async def test_webcam_base64_api_and_standalone_text_capture(client: AsyncClient) -> None:
+    small_png = _make_png_bytes(640, 480)
+    data_url = "data:image/png;base64," + base64.b64encode(small_png).decode("ascii")
+
+    api_resp = await client.post(
+        "/api/ai/capture-multimodal",
+        data={
+            "webcam_image_base64": data_url,
+            "prompt_text": "LM358 dual op-amp SOIC-8",
+            "target_language": "en",
+        },
+    )
+    assert api_resp.status_code == 200
+    payload = api_resp.json()
+    assert payload["staged_image_url"].startswith("/uploads/staged_")
+    assert payload["image_meta"]["width"] == 640
+    assert payload["image_meta"]["height"] == 480
+    assert "LM358" in payload["result"]["suggested_name"].upper()
+
+    # Standalone text-only capture still works without any image
+    text_only_resp = await client.post(
+        "/items/capture/analyze",
+        data={"prompt_text": "100nF 50V 0805 X7R capacitor"},
+    )
+    assert text_only_resp.status_code == 200
+    assert "0805" in text_only_resp.text
+
+
+async def test_partlens_enabled_triggers_async_ingest_and_queue_fallback(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PARTLENS_ENABLED", "true")
+    monkeypatch.setenv("PARTLENS_API_URL", "http://partlens-local.test:8100")
+    monkeypatch.setenv("PARTLENS_API_KEY", "pl-test-token")
+    get_settings.cache_clear()
+
+    png_bytes = _make_png_bytes(800, 600)
+    analyze_resp = await client.post(
+        "/items/capture/analyze",
+        data={"prompt_text": "ESP32-WROOM-32D 3.3V"},
+        files={"upload_image": ("esp32.png", png_bytes, "image/png")},
+    )
+    assert analyze_resp.status_code == 200
+    # Opt-in PartLens checkbox is rendered when PARTLENS_ENABLED=true & dataset:contribute
+    assert "contribute_to_partlens" in analyze_resp.text
+
+    marker = 'name="staged_image_url" value="'
+    start = analyze_resp.text.index(marker) + len(marker)
+    staged_url = analyze_resp.text[start : analyze_resp.text.index('"', start)]
+
+    # Case A: PartLens is unreachable -> item saves cleanly and sample is queued as PENDING
+    with patch(
+        "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+        side_effect=httpx.ConnectError("offline"),
+    ):
+        api_create = await client.post(
+            "/api/items",
+            json={
+                "name": "ESP32-WROOM-32D",
+                "category_path": ["Electronics", "Microcontrollers"],
+                "attributes": {"mpn": "ESP32-WROOM-32D", "package": "SMD-38"},
+                "staged_image_url": staged_url,
+                "ocr_text": "ESP32-WROOM-32D",
+                "contribute_to_partlens": True,
+            },
+        )
+    assert api_create.status_code == 201
+    created_id = api_create.json()["id"]
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        q_entry = (
+            await session.execute(
+                select(PartLensExportQueue).where(PartLensExportQueue.item_id == created_id)
+            )
+        ).scalar_one()
+        assert q_entry.status == ExportStatus.PENDING
+        assert q_entry.retry_count == 1
+        assert q_entry.payload_json["source"] == "beaker"
+        assert q_entry.payload_json["label"]["ocr_text"] == "ESP32-WROOM-32D"
+        assert q_entry.payload_json["bbox"] is None
+
+    # Case B: PartLens responds 200 OK -> sample recorded as SENT
+    analyze_resp2 = await client.post(
+        "/items/capture/analyze",
+        data={"prompt_text": "AMS1117-3.3 SOT-223"},
+        files={"upload_image": ("ams1117.png", png_bytes, "image/png")},
+    )
+    start2 = analyze_resp2.text.index(marker) + len(marker)
+    staged_url2 = analyze_resp2.text[start2 : analyze_resp2.text.index('"', start2)]
+
+    async def _fake_ingest_ok(endpoint: str, *, headers: dict[str, str], files: dict[str, object]) -> httpx.Response:
+        assert endpoint.endswith("/api/v1/dataset/ingest-annotated")
+        assert headers.get("Authorization") == "Bearer pl-test-token"
+        assert "image" in files and "annotations.json" in files
+        return httpx.Response(200, json={"status": "ingested"})
+
+    with patch(
+        "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+        side_effect=_fake_ingest_ok,
+    ):
+        api_create_ok = await client.post(
+            "/api/items",
+            json={
+                "name": "AMS1117-3.3",
+                "category_path": ["Electronics", "Voltage Regulators"],
+                "attributes": {"mpn": "AMS1117-3.3", "package": "SOT-223"},
+                "staged_image_url": staged_url2,
+                "ocr_text": "AMS1117 3.3",
+                "contribute_to_partlens": True,
+            },
+        )
+    assert api_create_ok.status_code == 201
+    sent_item_id = api_create_ok.json()["id"]
+
+    async with session_factory() as session:
+        sent_entry = (
+            await session.execute(
+                select(PartLensExportQueue).where(PartLensExportQueue.item_id == sent_item_id)
+            )
+        ).scalar_one()
+        assert sent_entry.status == ExportStatus.SENT
+        assert sent_entry.retry_count == 0
+
+    # Case C: User lacks dataset:contribute permission -> checkbox hidden & no export triggered
+    monkeypatch.setenv("AUTH_MODE", "local")
+    get_settings.cache_clear()
+    async with session_factory() as session:
+        limited_role = Role(
+            name="creator_no_dataset",
+            description="Can create items but cannot contribute datasets",
+            permissions=["item:create", "stock:adjust"],
+        )
+        session.add(limited_role)
+        await session.flush()
+        member_user = User(
+            username="bench_member",
+            display_name="Bench Member",
+            role_id=limited_role.id or 0,
+            is_active=True,
+        )
+        session.add(member_user)
+        await session.commit()
+
+    client.cookies.set("beaker_user", "bench_member")
+    analyze_member = await client.post(
+        "/items/capture/analyze",
+        data={"prompt_text": "BC547 NPN TO-92"},
+        files={"upload_image": ("bc547.png", png_bytes, "image/png")},
+    )
+    assert analyze_member.status_code == 200
+    assert "contribute_to_partlens" not in analyze_member.text
+
+    start3 = analyze_member.text.index(marker) + len(marker)
+    staged_url3 = analyze_member.text[start3 : analyze_member.text.index('"', start3)]
+    no_sync_create = await client.post(
+        "/api/items",
+        json={
+            "name": "BC547B",
+            "attributes": {"package": "TO-92"},
+            "staged_image_url": staged_url3,
+            "contribute_to_partlens": True,
+        },
+    )
+    assert no_sync_create.status_code == 201
+    no_sync_id = no_sync_create.json()["id"]
+    client.cookies.clear()
+
+    async with session_factory() as session:
+        skipped_entry = (
+            await session.execute(
+                select(PartLensExportQueue).where(PartLensExportQueue.item_id == no_sync_id)
+            )
+        ).scalar_one_or_none()
+        assert skipped_entry is None
+
+
+async def test_admin_reactive_tabs_and_htmx_in_place_updates(client: AsyncClient) -> None:
+    # 1. Verify /admin renders reactive Alpine x-show + :aria-selected without hidden="until-found"
+    admin_resp = await client.get("/admin")
+    assert admin_resp.status_code == 200
+    html = admin_resp.text
+    assert "adminTabs(" in html
+    assert ':aria-selected="activeTab === \'llm\' ? \'true\' : \'false\'"' in html
+    assert 'x-show="activeTab === \'kiosk\'"' in html
+    assert 'x-show="activeTab === \'categories\'"' in html
+    assert 'x-show="activeTab === \'backup\'"' in html
+    assert 'hidden="until-found"' not in html
+
+    hx_headers = {"HX-Request": "true"}
+
+    # 2. Save LLM settings via HTMX -> returns 200 partial immediately (no 303 page reload)
+    llm_save = await client.post(
+        "/admin/settings/llm",
+        headers=hx_headers,
+        data={
+            "provider": "anthropic",
+            "base_url": "http://localhost:1234/v1",
+            "model": "claude-3-5-sonnet-latest",
+            "api_key": "sk-ant-live-key",
+        },
+        follow_redirects=False,
+    )
+    assert llm_save.status_code == 200
+    assert "LLM provider settings saved" in llm_save.text
+    assert "claude-3-5-sonnet-latest" in llm_save.text
+    assert SECRET_MASK in llm_save.text
+    assert "sk-ant-live-key" not in llm_save.text
+
+    # 3. Save Kiosk settings via HTMX -> returns 200 partial with updated selection immediately
+    kiosk_save = await client.post(
+        "/admin/settings/kiosk",
+        headers=hx_headers,
+        data={
+            "label_default_format": "a4",
+            "kiosk_default_theme": "light",
+            "kiosk_default_locale": "de",
+            "kiosk_auto_logout_seconds": "180",
+        },
+        follow_redirects=False,
+    )
+    assert kiosk_save.status_code == 200
+    assert 'value="180"' in kiosk_save.text
+    assert "<html" not in kiosk_save.text.lower()
+
+    # 4. Create, rename, and merge categories via HTMX -> returns 200 partial immediately
+    cat_create_a = await client.post(
+        "/admin/categories/create",
+        headers=hx_headers,
+        data={"category_path_str": "Electronics > OpAmps"},
+        follow_redirects=False,
+    )
+    assert cat_create_a.status_code == 200
+    assert "OpAmps" in cat_create_a.text
+
+    cat_create_b = await client.post(
+        "/admin/categories/create",
+        headers=hx_headers,
+        data={"category_path_str": "Electronics > Operational Amplifiers"},
+        follow_redirects=False,
+    )
+    assert cat_create_b.status_code == 200
+
+    cats_json = (await client.get("/api/admin/categories")).json()
+    src_cat = next(c for c in cats_json if c["name"] == "OpAmps")
+    dst_cat = next(c for c in cats_json if c["name"] == "Operational Amplifiers")
+
+    cat_rename = await client.post(
+        f"/admin/categories/{dst_cat['id']}/rename",
+        headers=hx_headers,
+        data={"name": "Precision Op-Amps"},
+        follow_redirects=False,
+    )
+    assert cat_rename.status_code == 200
+    assert "Precision Op-Amps" in cat_rename.text
+
+    cat_merge = await client.post(
+        "/admin/categories/merge",
+        headers=hx_headers,
+        data={
+            "source_category_id": str(src_cat["id"]),
+            "target_category_id": str(dst_cat["id"]),
+        },
+        follow_redirects=False,
+    )
+    assert cat_merge.status_code == 200
+    assert "OpAmps" not in cat_merge.text
+    assert "Precision Op-Amps" in cat_merge.text
+
+    # 5. Create backup via HTMX -> returns 200 partial with new archive listed immediately
+    backup_htmx = await client.post(
+        "/admin/backups/create",
+        headers=hx_headers,
+        follow_redirects=False,
+    )
+    assert backup_htmx.status_code == 200
+    assert "beaker_backup_" in backup_htmx.text

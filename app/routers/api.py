@@ -1,6 +1,17 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,9 +36,11 @@ from app.schemas import (
 from app.services import (
     BackupService,
     CurrentUserContext,
+    ImageService,
     ImmutableSettingError,
     InventoryService,
     LLMService,
+    PartLensSyncService,
     QrService,
     RestockService,
     SettingsService,
@@ -183,6 +196,74 @@ async def capture_text_api(
     }
 
 
+@router.post("/ai/capture-multimodal")
+async def capture_multimodal_api(
+    image: UploadFile | None = File(default=None),
+    webcam_image_base64: str = Form(default=""),
+    prompt_text: str = Form(default=""),
+    target_language: str = Form(default="en"),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, object]:
+    raw_bytes: bytes | None = None
+    if image is not None and image.filename:
+        data = await image.read()
+        if data:
+            raw_bytes = data
+    elif webcam_image_base64.strip():
+        try:
+            raw_bytes = ImageService.decode_data_url(webcam_image_base64)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid base64 image payload: {exc}",
+            ) from exc
+
+    if not raw_bytes and not prompt_text.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide an image, a text description, or both.",
+        )
+
+    staged_url: str | None = None
+    image_meta: dict[str, object] | None = None
+    llm_image_bytes: bytes | None = None
+
+    if raw_bytes:
+        try:
+            processed = ImageService.normalize_and_compress(raw_bytes)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported or corrupted image file: {exc}",
+            ) from exc
+        staged_url = ImageService.save_staged_capture(processed)
+        llm_image_bytes = processed.jpeg_bytes
+        image_meta = {
+            "width": processed.width,
+            "height": processed.height,
+            "size_kb": processed.size_kb,
+            "mime_type": processed.mime_type,
+        }
+
+    lang = "de" if target_language == "de" else "en"
+    outcome = await LLMService.capture_multimodal(
+        session=session,
+        prompt_text=prompt_text,
+        image_bytes=llm_image_bytes,
+        mime_type="image/jpeg",
+        target_language=lang,  # type: ignore[arg-type]
+    )
+    return {
+        "result": outcome.result.model_dump(),
+        "provider_used": outcome.provider_used,
+        "used_fallback": outcome.used_fallback,
+        "warning": outcome.warning,
+        "staged_image_url": staged_url,
+        "image_meta": image_meta,
+    }
+
+
 @router.get("/locations")
 async def list_locations_api(
     session: AsyncSession = Depends(get_session),
@@ -261,10 +342,16 @@ async def list_items_api(
 @router.post("/items", status_code=status.HTTP_201_CREATED)
 async def create_item_api(
     body: ItemCreateRequest,
+    background_tasks: BackgroundTasks,
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, object]:
     can_approve_cat = current_user.has_permission("ai:approve_category") and body.approve_new_category
+    final_image_path = (
+        ImageService.finalize_item_image(staged_url=body.staged_image_url)
+        if body.staged_image_url
+        else None
+    )
     item = await InventoryService.create_item(
         session,
         name=body.name,
@@ -280,13 +367,44 @@ async def create_item_api(
         initial_quantity=body.initial_quantity,
         fill_level=body.fill_level,
         attributes=body.attributes,
+        image_path=final_image_path,
     )
     summary = await InventoryService.get_item_summary(session, item.id or 0)
+
+    settings = get_settings()
+    if (
+        settings.partlens_enabled
+        and current_user.has_permission("dataset:contribute")
+        and body.contribute_to_partlens
+        and item.image_path
+        and item.id is not None
+    ):
+        cat_list = (
+            [p.strip() for p in summary.category_path.split("›") if p.strip()]
+            if summary and summary.category_path
+            else (body.category_path or ["Electronics"])
+        )
+        payload = PartLensSyncService.build_ingest_payload(
+            plugin_type=item.plugin_type,
+            verified_by_user=current_user.username,
+            item_name=item.name,
+            category_path=cat_list,
+            ocr_text=body.ocr_text,
+            attributes=item.attributes or {},
+        )
+        background_tasks.add_task(
+            PartLensSyncService.export_verified_sample,
+            item_id=item.id,
+            image_url=item.image_path,
+            payload=payload,
+        )
+
     return {
         "id": item.id,
         "code": item.code,
         "name": item.name,
         "category_id": item.category_id,
+        "image_path": item.image_path,
         "total_quantity": summary.total_quantity if summary else 0.0,
         "restock_status": item.restock_status.value,
         "attributes": item.attributes,

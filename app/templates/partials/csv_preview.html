@@ -1,4 +1,11 @@
-<form action="/admin/import/confirm" method="POST" style="border-top: 1px solid var(--border); padding-top: 16px;">
+<form
+  action="/admin/import/confirm"
+  method="POST"
+  hx-post="/admin/import/confirm"
+  hx-target="#admin-pane-backup"
+  hx-swap="innerHTML"
+  style="border-top: 1px solid var(--border); padding-top: 16px;"
+>
   <input type="hidden" name="token" value="{{ staged.token }}">
 
   <h3 style="margin-top: 0; font-size: 1rem; color: var(--cyan);">

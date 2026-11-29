@@ -219,53 +219,190 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Accessible Single-Row Admin Tablist Controller (Roving Tabindex + URL Sync)
+  // Multimodal Component Capture Controller (Camera, Upload & Live Webcam)
   // -----------------------------------------------------------------------
-  Alpine.data("adminTabs", (initialTab = "llm") => ({
-    activeTab: initialTab,
+  Alpine.data("multimodalCapture", () => ({
+    previewUrl: "",
+    previewLabel: "",
+    objectUrl: null,
+    webcamDataUrl: "",
+    webcamActive: false,
+    webcamError: "",
+    mediaStream: null,
 
-    init() {
-      this.$nextTick(() => {
-        this.syncDomPanels(false);
-        const panels = this.$el.querySelectorAll('[role="tabpanel"]');
-        panels.forEach((panel) => {
-          panel.addEventListener("beforematch", () => {
-            const tabId = panel.getAttribute("data-tab-key");
-            if (tabId) this.selectTab(tabId, false);
-          });
-        });
-      });
+    revokeObjectUrl() {
+      if (this.objectUrl) {
+        try {
+          URL.revokeObjectURL(this.objectUrl);
+        } catch (_err) {}
+        this.objectUrl = null;
+      }
     },
 
-    selectTab(tabKey, focusTab = false) {
-      this.activeTab = tabKey;
-      this.syncDomPanels(focusTab);
+    onCameraFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+      this.webcamDataUrl = "";
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.objectUrl = URL.createObjectURL(file);
+      this.previewUrl = this.objectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.previewLabel = `${file.name} (${kb} KB)`;
+      this.webcamError = "";
+    },
+
+    onUploadFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      this.webcamDataUrl = "";
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.objectUrl = URL.createObjectURL(file);
+      this.previewUrl = this.objectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.previewLabel = `${file.name} (${kb} KB)`;
+      this.webcamError = "";
+    },
+
+    async startWebcam() {
+      this.webcamError = "";
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        this.webcamError = window.beakerT("capture.webcam_unavailable");
+        return;
+      }
+      try {
+        this.stopWebcam();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1600 },
+            height: { ideal: 1200 },
+          },
+          audio: false,
+        });
+        this.mediaStream = stream;
+        this.webcamActive = true;
+        this.$nextTick(() => {
+          if (this.$refs.webcamVideo) {
+            this.$refs.webcamVideo.srcObject = stream;
+            this.$refs.webcamVideo.play().catch(() => {});
+          }
+        });
+      } catch (_err) {
+        this.webcamActive = false;
+        this.webcamError = window.beakerT("capture.webcam_unavailable");
+      }
+    },
+
+    takeSnapshot() {
+      const video = this.$refs.webcamVideo;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      const maxEdge = 1600;
+      let w = video.videoWidth;
+      let h = video.videoHeight;
+      const longest = Math.max(w, h);
+      if (longest > maxEdge) {
+        const scale = maxEdge / longest;
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+      this.revokeObjectUrl();
+      this.webcamDataUrl = dataUrl;
+      this.previewUrl = dataUrl;
+      this.previewLabel = `Webcam ${w}×${h} px JPEG`;
+      this.stopWebcam();
+    },
+
+    stopWebcam() {
+      if (this.mediaStream) {
+        try {
+          this.mediaStream.getTracks().forEach((track) => track.stop());
+        } catch (_err) {}
+        this.mediaStream = null;
+      }
+      if (this.$refs.webcamVideo) {
+        this.$refs.webcamVideo.srcObject = null;
+      }
+      this.webcamActive = false;
+    },
+
+    clearPhoto() {
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.previewUrl = "";
+      this.previewLabel = "";
+      this.webcamDataUrl = "";
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+    },
+
+    destroy() {
+      this.stopWebcam();
+      this.revokeObjectUrl();
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Accessible Reactive Single-Row Admin Tablist Controller (Zero Reload)
+  // -----------------------------------------------------------------------
+  Alpine.data("adminTabs", (initialTab = "llm", allowedTabs = []) => ({
+    activeTab: initialTab,
+    allowed: Array.isArray(allowedTabs) && allowedTabs.length
+      ? allowedTabs
+      : ["llm", "kiosk", "categories", "backup"],
+
+    init() {
+      this.syncFromUrl();
+      window.addEventListener("popstate", () => this.syncFromUrl());
+      window.addEventListener("hashchange", () => this.syncFromUrl());
+    },
+
+    syncFromUrl() {
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set("tab", tabKey);
-        window.history.replaceState({}, "", url.toString());
+        const hashTab = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+        const queryTab = (url.searchParams.get("tab") || "").trim();
+        const candidate = hashTab || queryTab;
+        if (candidate && this.allowed.includes(candidate)) {
+          this.activeTab = candidate;
+        }
       } catch (_err) {}
     },
 
-    syncDomPanels(focusTab = false) {
-      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
-      tabs.forEach((btn) => {
-        const isSelected = btn.getAttribute("data-tab-key") === this.activeTab;
-        btn.setAttribute("aria-selected", isSelected ? "true" : "false");
-        btn.setAttribute("tabindex", isSelected ? "0" : "-1");
-        if (isSelected) {
+    selectTab(tabKey, focusTab = false) {
+      if (!this.allowed.includes(tabKey)) return;
+      this.activeTab = tabKey;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", tabKey);
+        url.searchParams.delete("saved");
+        url.searchParams.delete("error");
+        url.searchParams.delete("merged");
+        url.searchParams.delete("backup_created");
+        url.searchParams.delete("imported");
+        url.searchParams.delete("skipped");
+        url.hash = tabKey;
+        window.history.replaceState({ tab: tabKey }, "", url.toString());
+      } catch (_err) {}
+
+      this.$nextTick(() => {
+        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${tabKey}"]`);
+        if (btn) {
           btn.scrollIntoView({ block: "nearest", inline: "nearest" });
           if (focusTab) btn.focus();
-        }
-      });
-
-      const panels = Array.from(this.$el.querySelectorAll('[role="tabpanel"]'));
-      panels.forEach((panel) => {
-        const isSelected = panel.getAttribute("data-tab-key") === this.activeTab;
-        if (isSelected) {
-          panel.removeAttribute("hidden");
-        } else {
-          panel.setAttribute("hidden", "until-found");
         }
       });
     },

@@ -5,7 +5,17 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,8 +26,11 @@ from app.models import RestockStatus, TransactionReason
 from app.services import (
     BackupService,
     CurrentUserContext,
+    ImageService,
     InventoryService,
     LLMService,
+    PartLensSyncService,
+    ProcessedCaptureImage,
     QrService,
     RestockService,
     SettingsService,
@@ -304,25 +317,74 @@ async def capture_item_view(
 @router.post("/items/capture/analyze", response_class=HTMLResponse)
 async def analyze_capture_htmx(
     request: Request,
-    prompt_text: str = Form(...),
+    prompt_text: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    camera_image: UploadFile | None = File(default=None),
+    upload_image: UploadFile | None = File(default=None),
+    webcam_image_base64: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> HTMLResponse:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     i18n = get_i18n_service()
-    locale = i18n.resolve_locale(request=request, user=current_user.user)
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
     target_lang = "de" if locale == "de" else "en"
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
 
-    outcome = await LLMService.capture_from_text(
-        session=session,
-        prompt_text=prompt_text,
-        target_language=target_lang,
-    )
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session)
-    fp_resolved = get_footprint_service().resolve_one(outcome.result.attributes.get("footprint"))
+
+    raw_bytes: bytes | None = None
+    capture_error: str | None = None
+
+    if camera_image is not None and camera_image.filename:
+        data = await camera_image.read()
+        if data:
+            raw_bytes = data
+    elif upload_image is not None and upload_image.filename:
+        data = await upload_image.read()
+        if data:
+            raw_bytes = data
+    elif webcam_image_base64.strip():
+        try:
+            raw_bytes = ImageService.decode_data_url(webcam_image_base64)
+        except Exception:
+            capture_error = t_fn("capture.error_invalid_image")
+
+    if not raw_bytes and not prompt_text.strip() and not capture_error:
+        capture_error = t_fn("capture.error_empty_input")
+
+    staged_image_url: str | None = None
+    processed_img: ProcessedCaptureImage | None = None
+    if raw_bytes and not capture_error:
+        try:
+            processed_img = ImageService.normalize_and_compress(raw_bytes)
+            staged_image_url = ImageService.save_staged_capture(processed_img)
+        except Exception:
+            capture_error = t_fn("capture.error_invalid_image")
+
+    outcome = None
+    draft = None
+    fp_resolved = None
+
+    if not capture_error or prompt_text.strip():
+        outcome = await LLMService.capture_multimodal(
+            session=session,
+            prompt_text=prompt_text,
+            image_bytes=processed_img.jpeg_bytes if processed_img else None,
+            mime_type="image/jpeg",
+            target_language=target_lang,  # type: ignore[arg-type]
+        )
+        draft = outcome.result
+        fp_resolved = get_footprint_service().resolve_one(
+            draft.attributes.get("footprint") or draft.attributes.get("package")
+        )
 
     ctx = await _base_context(
         request,
@@ -331,8 +393,11 @@ async def analyze_capture_htmx(
         active_nav="capture",
         prompt_text=prompt_text,
         outcome=outcome,
-        draft=outcome.result,
+        draft=draft,
         fp_resolved=fp_resolved,
+        staged_image_url=staged_image_url,
+        image_meta=processed_img,
+        capture_error=capture_error,
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
@@ -343,6 +408,7 @@ async def analyze_capture_htmx(
 
 @router.post("/items/create")
 async def create_item_form(
+    background_tasks: BackgroundTasks,
     name: str = Form(...),
     description: str = Form(default=""),
     category_id: str = Form(default=""),
@@ -359,6 +425,9 @@ async def create_item_form(
     attr_manufacturer: str = Form(default=""),
     attr_voltage: str = Form(default=""),
     attr_datasheet_url: str = Form(default=""),
+    staged_image_url: str = Form(default=""),
+    ocr_text: str = Form(default=""),
+    contribute_to_partlens: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
@@ -374,7 +443,20 @@ async def create_item_form(
         approve_new_category.lower() in ("true", "1", "on", "yes")
         and current_user.has_permission("ai:approve_category")
     )
-    img_path = await _save_upload(photo, prefix="item")
+
+    override_bytes: bytes | None = None
+    if photo is not None and photo.filename:
+        raw_override = await photo.read()
+        if raw_override:
+            override_bytes = raw_override
+
+    try:
+        img_path = ImageService.finalize_item_image(
+            staged_url=staged_image_url.strip() or None,
+            new_upload_bytes=override_bytes,
+        )
+    except Exception:
+        img_path = ImageService.finalize_item_image(staged_url=staged_image_url.strip() or None)
 
     attrs = {
         "value": attr_value.strip(),
@@ -402,6 +484,37 @@ async def create_item_form(
         attributes=attrs,
         image_path=img_path,
     )
+
+    settings = get_settings()
+    should_contribute = contribute_to_partlens.lower() in ("true", "1", "on", "yes")
+    if (
+        settings.partlens_enabled
+        and current_user.has_permission("dataset:contribute")
+        and should_contribute
+        and item.image_path
+        and item.id is not None
+    ):
+        summary = await InventoryService.get_item_summary(session, item.id)
+        resolved_cats = (
+            [p.strip() for p in summary.category_path.split("›") if p.strip()]
+            if summary and summary.category_path
+            else (cat_parts or ["Electronics"])
+        )
+        payload = PartLensSyncService.build_ingest_payload(
+            plugin_type=item.plugin_type,
+            verified_by_user=current_user.username,
+            item_name=item.name,
+            category_path=resolved_cats,
+            ocr_text=ocr_text.strip() or None,
+            attributes=item.attributes or {},
+        )
+        background_tasks.add_task(
+            PartLensSyncService.export_verified_sample,
+            item_id=item.id,
+            image_url=item.image_path,
+            payload=payload,
+        )
+
     return RedirectResponse(url=f"/items/{item.id}", status_code=303)
 
 
@@ -595,21 +708,19 @@ async def receive_restock_form(
     return RedirectResponse(url="/restock", status_code=303)
 
 
-@router.get("/admin", response_class=HTMLResponse)
-async def admin_dialog_view(
+async def _admin_context(
     request: Request,
-    tab: str = Query(default=""),
-    saved: str = Query(default=""),
-    error: str = Query(default=""),
-    merged: int | None = Query(default=None),
-    imported: int | None = Query(default=None),
-    skipped: int | None = Query(default=None),
-    backup_created: str = Query(default=""),
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(
-        require_any_permission("system:admin", "location:manage", "ai:approve_category")
-    ),
-) -> HTMLResponse:
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    tab: str = "",
+    saved: str = "",
+    error: str = "",
+    merged: int | None = None,
+    imported: int | None = None,
+    skipped: int | None = None,
+    backup_created: str = "",
+) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
         "location:manage",
@@ -635,7 +746,7 @@ async def admin_dialog_view(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
 
-    ctx = await _base_context(
+    return await _base_context(
         request,
         session,
         current_user,
@@ -656,6 +767,35 @@ async def admin_dialog_view(
         merged_count=merged,
         imported_count=imported,
         skipped_count=skipped,
+        backup_created=backup_created,
+    )
+
+
+@router.get("/admin", response_class=HTMLResponse)
+async def admin_dialog_view(
+    request: Request,
+    tab: str = Query(default=""),
+    saved: str = Query(default=""),
+    error: str = Query(default=""),
+    merged: int | None = Query(default=None),
+    imported: int | None = Query(default=None),
+    skipped: int | None = Query(default=None),
+    backup_created: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("system:admin", "location:manage", "ai:approve_category")
+    ),
+) -> HTMLResponse:
+    ctx = await _admin_context(
+        request,
+        session,
+        current_user,
+        tab=tab,
+        saved=saved,
+        error=error,
+        merged=merged,
+        imported=imported,
+        skipped=skipped,
         backup_created=backup_created,
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
@@ -680,6 +820,7 @@ async def legacy_data_portability_redirect(
 
 @router.post("/admin/settings/llm")
 async def save_llm_settings_form(
+    request: Request,
     provider: str = Form(...),
     base_url: str = Form(default="http://localhost:1234/v1"),
     model: str = Form(...),
@@ -687,7 +828,7 @@ async def save_llm_settings_form(
     clear_api_key: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
-) -> RedirectResponse:
+) -> Response:
     prov = provider if provider in ("openai_compatible", "gemini", "anthropic") else "openai_compatible"
     updates: dict[str, Any] = {
         "llm.provider": prov,
@@ -699,6 +840,10 @@ async def save_llm_settings_form(
     elif api_key.strip() != "":
         updates["llm.api_key"] = api_key.strip()
     await SettingsService.update_many(session, updates, user_id=current_user.id)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="llm", saved="llm")
+        return templates.TemplateResponse(request, "partials/admin_tab_llm.html", ctx)
     return RedirectResponse(url="/admin?tab=llm&saved=llm", status_code=303)
 
 
@@ -730,13 +875,14 @@ async def test_llm_connection_htmx(
 
 @router.post("/admin/settings/kiosk")
 async def save_kiosk_settings_form(
+    request: Request,
     label_default_format: str = Form(default="62x29mm"),
     kiosk_default_theme: str = Form(default="dark"),
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
-) -> RedirectResponse:
+) -> Response:
     await SettingsService.update_many(
         session,
         {
@@ -747,17 +893,21 @@ async def save_kiosk_settings_form(
         },
         user_id=current_user.id,
     )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="kiosk", saved="kiosk")
+        return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
     return RedirectResponse(url="/admin?tab=kiosk&saved=kiosk", status_code=303)
 
 
 @router.post("/admin/categories/create")
 async def create_category_admin_form(
+    request: Request,
     category_path_str: str = Form(...),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
-) -> RedirectResponse:
+) -> Response:
     parts = [
         p.strip()
         for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
@@ -766,39 +916,68 @@ async def create_category_admin_form(
     if parts:
         await InventoryService.ensure_category_path(session, parts, plugin_type="electronics")
         await session.commit()
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="category_created",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_created", status_code=303)
 
 
 @router.post("/admin/categories/{category_id}/rename")
 async def rename_category_admin_form(
+    request: Request,
     category_id: int,
     name: str = Form(...),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
-) -> RedirectResponse:
+) -> Response:
     try:
         await InventoryService.rename_category(session, category_id=category_id, new_name=name)
     except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
         from urllib.parse import quote
 
         return RedirectResponse(
             url=f"/admin?tab=categories&error={quote(str(exc))}",
             status_code=303,
         )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="category_renamed",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
 
 
 @router.post("/admin/categories/merge")
 async def merge_categories_admin_form(
+    request: Request,
     source_category_id: int = Form(...),
     target_category_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
-) -> RedirectResponse:
+) -> Response:
     try:
         stats = await InventoryService.merge_categories(
             session,
@@ -806,12 +985,30 @@ async def merge_categories_admin_form(
             target_category_id=target_category_id,
         )
     except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
         from urllib.parse import quote
 
         return RedirectResponse(
             url=f"/admin?tab=categories&error={quote(str(exc))}",
             status_code=303,
         )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            merged=stats["moved_items"],
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(
         url=f"/admin?tab=categories&merged={stats['moved_items']}",
         status_code=303,
@@ -820,9 +1017,20 @@ async def merge_categories_admin_form(
 
 @router.post("/admin/backups/create")
 async def create_backup_form(
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
-) -> RedirectResponse:
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
     archive = BackupService.create_backup_archive()
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="backup",
+            backup_created=archive.name,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_backup.html", ctx)
     return RedirectResponse(url=f"/admin?tab=backup&backup_created={archive.name}", status_code=303)
 
 
@@ -855,7 +1063,7 @@ async def confirm_csv_form(
     request: Request,
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
-) -> RedirectResponse:
+) -> Response:
     form = await request.form()
     token = str(form.get("token") or "")
     default_loc_raw = str(form.get("default_location_id") or "")
@@ -867,13 +1075,37 @@ async def confirm_csv_form(
             col_header = key.removeprefix("map__")
             mapping[col_header] = str(val)
 
-    stats = await BackupService.execute_staged_csv_import(
-        session,
-        token=token,
-        mapping=mapping,
-        user_id=current_user.id,
-        default_location_id=default_loc,
-    )
+    try:
+        stats = await BackupService.execute_staged_csv_import(
+            session,
+            token=token,
+            mapping=mapping,
+            user_id=current_user.id,
+            default_location_id=default_loc,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="backup",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_backup.html", ctx)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="backup",
+            imported=stats["imported"],
+            skipped=stats["skipped"],
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_backup.html", ctx)
+
     return RedirectResponse(
         url=f"/admin?tab=backup&imported={stats['imported']}&skipped={stats['skipped']}",
         status_code=303,

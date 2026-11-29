@@ -2,9 +2,19 @@
 <article id="item-card-{{ s.item.id }}" class="item-card {% if s.is_low_stock %}item-card-low{% endif %}">
   <div>
     <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 6px;">
-      <h2 class="item-card-title">
-        <a href="/items/{{ s.item.id }}">{{ s.item.name }}</a>
-      </h2>
+      <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+        {% if s.item.image_path %}
+          <img
+            src="{{ s.item.image_path }}"
+            alt="{{ s.item.name }}"
+            loading="lazy"
+            style="width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
+          >
+        {% endif %}
+        <h2 class="item-card-title" style="min-width: 0; word-break: break-word;">
+          <a href="/items/{{ s.item.id }}">{{ s.item.name }}</a>
+        </h2>
+      </div>
       {% if s.item.restock_status.value == "ORDERED" %}
         <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
       {% elif s.is_low_stock %}
