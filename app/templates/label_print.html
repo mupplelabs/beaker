@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ label_code }} — {{ t("labels.heading") }}{% endblock %}
+
+{% block content %}
+<div class="page-header no-print">
+  <div>
+    <h1>{{ t("labels.heading") }}</h1>
+    <p class="page-subtitle">{{ t("labels.subheading") }}</p>
+  </div>
+  <div style="display: flex; gap: 10px;">
+    <a href="{{ back_url }}" class="btn">← {{ t("labels.back_btn") }}</a>
+    <button type="button" class="btn btn-primary" onclick="window.print()">
+      🖨 {{ t("labels.print_now") }}
+    </button>
+  </div>
+</div>
+
+<div class="thermal-label-sheet">
+  <div class="thermal-label-qr">
+    {{ qr_svg | safe }}
+  </div>
+  <div>
+    <div class="thermal-label-title">{{ label_title }}</div>
+    <div class="thermal-label-code">{{ label_code }}</div>
+    <div class="thermal-label-path">{{ label_subtitle }}</div>
+    {% if label_meta %}
+      <div class="thermal-label-path">{{ label_meta }}</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

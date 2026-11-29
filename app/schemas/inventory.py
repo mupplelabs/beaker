@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.models import FillLevel, RestockStatus, TransactionReason
+
+
+class LocationCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    parent_id: int | None = None
+    description: str | None = None
+
+
+class CategoryCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    parent_id: int | None = None
+    plugin_type: str = "electronics"
+
+
+class ItemCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str | None = None
+    plugin_type: str = "electronics"
+    category_id: int | None = None
+    category_path: list[str] | None = None
+    approve_new_category: bool = True
+    unit: str = "pcs"
+    min_quantity: float = Field(default=0.0, ge=0.0)
+    storage_location_id: int | None = None
+    initial_quantity: float = Field(default=1.0, ge=0.0)
+    fill_level: FillLevel | None = None
+    attributes: dict[str, Any] = Field(default_factory=dict)
+
+
+class StockAdjustRequest(BaseModel):
+    storage_location_id: int
+    delta: float = 0.0
+    set_quantity: float | None = Field(default=None, ge=0.0)
+    fill_level: FillLevel | None = None
+    reason: TransactionReason = TransactionReason.USAGE
+    note: str | None = None
+
+
+class RestockUpdateRequest(BaseModel):
+    restock_status: RestockStatus
+    restock_note: str | None = None
+
+
+class RestockReceiveRequest(BaseModel):
+    quantity: float = Field(..., gt=0.0)
+    storage_location_id: int | None = None
+    note: str | None = None
+
+
+class CsvMappingConfirmRequest(BaseModel):
+    token: str
+    mapping: dict[str, str]
+    default_location_id: int | None = None

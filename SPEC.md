@@ -94,10 +94,10 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
 ### 4.2 Default Role Matrix (Makerspace Defaults)
 | Role | Target Audience | Scope & Key Permissions |
 | :--- | :--- | :--- |
-| **`guest` (Kiosk Base)** | Visitors / unauthenticated kiosk terminal | Search, QR scan, view locations & stock, optional Pick-by-Light LED trigger (`item:read`, `hardware:trigger`). No stock mutations, no PartLens export. |
-| **`member` (Member)** | Regular makerspace members | Adjust stock (`+1` / `-1`, fill levels), store new items, borrow books/tools, use project BOMs (`stock:adjust`, `item:create`, `item:lend`, `project:use`). No `dataset:contribute` by default. |
-| **`maintainer` (Area Lead)** | Electronics / 3D-printing leads | Manage locations & categories, approve new AI-suggested categories, manage restock orders, configure LED mappings, and **submit verified training data to PartLens** (`location:manage`, `ai:approve_category`, `restock:manage`, `dataset:contribute`). |
-| **`admin` (Administrator)** | Board / IT admins | Full access including user, PIN/RFID, and role management, backups/imports, and system/plugin configuration (`user:manage`, `system:admin`, `dataset:contribute`). |
+| **`guest` (Kiosk Base)** | Visitors / unauthenticated kiosk terminal | Search, QR scan, view locations & stock, optional Pick-by-Light LED trigger (`item:read`, `hardware:trigger`). No stock mutations, no admin access, no PartLens export[cite: 2]. |
+| **`member` (Member)** | Regular makerspace members | Adjust stock (`+1` / `-1`, fill levels), store new items, borrow books/tools, use project BOMs (`stock:adjust`, `item:create`, `item:lend`, `project:use`)[cite: 2]. No `dataset:contribute` by default[cite: 2]. |
+| **`maintainer` (Area Lead)** | Electronics / 3D-printing leads | Manage locations & categories, approve new AI-suggested categories, manage restock orders, configure LED mappings (`hardware:configure`), and **submit verified training data to PartLens** while viewing their own export queue (`location:manage`, `ai:approve_category`, `restock:manage`, `hardware:configure`, `dataset:contribute`)[cite: 2]. |
+| **`admin` (Administrator)** | Board / IT admins | Full access including user, PIN/RFID, and role management (`user:manage`, `role:manage`), backups/imports, and system, LLM, and plugin configuration (`system:admin`, `dataset:contribute`)[cite: 2]. |
 
 ---
 
@@ -133,6 +133,13 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
    * `ProjectBomItem`: `id`, `project_id` (FK `Project`), `item_id` (FK `Item`), `required_quantity` (Float/Int), `notes` (e.g., designators `R1, R2, R5`).
 9. **`PartLensExportQueue` (Offline Active-Learning Buffer):**
    * `id`, `item_id`, `image_path`, `payload_json`, `status` (`pending`, `sent`, `failed`), `retry_count`, `created_at`.
+10. **`SystemSetting` (Dynamic Runtime Configuration):**
+    * Stores operational configuration overrides in the database that take precedence over `.env` / `config.py` defaults at runtime without requiring a container restart.
+    * `key` (String, Primary Key, e.g., `"llm.provider"`, `"llm.model"`, `"kiosk.auto_logout_seconds"`, `"label.default_format"`, `"partlens.enabled"`).
+    * `value_json` (JSON-encoded typed value).
+    * `is_secret` (Boolean — when `true`, values are masked as `••••••••` in API/UI responses and only updated when a new non-masked value is submitted).
+    * `updated_by_user_id` (FK `User`, nullable for system defaults), `updated_at`.
+    * **Security Boundary (`.env`-Only Keys):** Infrastructure and bootstrapping settings (`DATABASE_URL`, `DATA_DIR`, `AUTH_MODE`, `SECRET_KEY`, `ADMIN_INITIAL_*`) remain strictly controlled by `.env` and are displayed **read-only** in the Admin UI to prevent accidental lockouts.
 
 ---
 
@@ -171,6 +178,28 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
 ### Module G: Backup, Restore & Data Portability (CSV / JSON)
 * **One-Click & Scheduled Backup:** Consistent SQLite online backup (`sqlite3.Connection.backup()`) + ZIP archive of `uploads/` (accessible via admin UI and optional daily background task to `/data/backups/`).
 * **CSV/JSON Import & Export:** Spreadsheet import with column-mapping preview for migrating existing Excel/Google Sheets or Part-DB inventories, plus full inventory export.
+
+### Module H: Admin & Configuration Dialog (`/admin`)
+* **Modular, RBAC-Driven Navigation:** The `/admin` route (and settings dialog) dynamically renders tabs based on the active user's permissions. When `AUTH_MODE=disabled`, the default `system` admin has full access to all Phase 1 tabs[cite: 2].
+* **Tabbed Configuration Scope by Role & Phase:**
+  1. **Master Data & Catalogs (`location:manage`, `ai:approve_category` — Phase 1):**
+     * Rename, reorganize, or merge duplicate categories created via AI suggestions.
+     * Read-only status overview of the offline footprint catalog (`plugins/electronics/data/footprints/`, count of loaded SVGs)[cite: 2].
+  2. **Kiosk, Labels & AI Provider (`system:admin` — Phase 1):**
+     * **LLM Configuration:** Select `openai_compatible` (LM Studio / Ollama), `gemini`, or `anthropic`, configure `LLM_BASE_URL`, `LLM_MODEL`, and masked `LLM_API_KEY`, plus a **"Test Connection"** button (executes a minimal structured-output health check)[cite: 2].
+     * **Kiosk & Label Printing:** Configure default label size (e.g., `62x29mm` Brother QL vs. `A4` sheet), default UI theme (`dark` / `light`), default locale (`en` / `de`)[cite: 1], and read-only system status (`AUTH_MODE`, `DATABASE_URL`)[cite: 2].
+  3. **Backup, Restore & Import/Export (`system:admin` — Phase 1):**
+     * One-click download of a consistent SQLite online backup + `uploads/` ZIP archive, plus a list of existing snapshots in `/data/backups/`[cite: 2].
+     * CSV/JSON import wizard (with column-mapping preview) and full inventory export[cite: 2].
+  4. **Hardware & Pick-by-Light (`hardware:configure` — Phase 2):**
+     * Global ESP32/MQTT defaults, standard LED highlight color, auto-off timeout, and a **"Test / Turn Off All LEDs"** action[cite: 2].
+  5. **PartLens Sync & Export Queue (`dataset:contribute` / `system:admin` — Phase 2):**
+     * `PARTLENS_ENABLED` toggle, `PARTLENS_API_URL`, masked `PARTLENS_API_KEY` + connection test[cite: 2].
+     * Monitor `PartLensExportQueue` (`pending` / `sent` / `failed` counts) with a **"Retry Failed Exports"** trigger (`maintainer` sees own contributions; `admin` sees all)[cite: 2].
+  6. **Users, Roles & Plugins (`user:manage`, `role:manage`, `system:admin` — Phases 2–4):**
+     * *Phase 2:* Create/deactivate users, set/reset passwords and 4-to-6-digit Kiosk PINs, edit roles, granular `Role.permissions`, and `allowed_plugin_types`, and enable/disable domain plugins[cite: 2].
+     * *Phase 3:* RFID/NFC badge enrollment mode (`User.rfid_uid`), OIDC group-to-role mapping, and API keys/rate limits for ISBN/filament external lookups[cite: 2].
+     * *Phase 4:* Manage local PartLens `.onnx` model files, confidence thresholds, and vision-LLM fallback rules[cite: 2].
 
 ---
 
@@ -240,7 +269,7 @@ Plugins reside declaratively under `plugins/<module_name>/` (`manifest.yaml`, `s
 ## 9. Development Roadmap (Phased Execution Plan)
 | Phase | Milestone | Deliverables & Scope |
 | :--- | :--- | :--- |
-| **Phase 1: Core & Electronics MVP** | Running app (local `.venv` & Docker/Caddy), SQLite WAL, PartLens-inspired bilingual kiosk UI, Auth-ready + Multi-Location schema, QR scanner, and Text-LLM | • FastAPI + SQLModel + Alembic setup (`User`, `Role`, `StorageLocation`, `Category`, `Item`, `ItemStock`, `StockTransaction`, `PartLensExportQueue`)<br>• `get_current_user` dependency with `AUTH_MODE=disabled` zero-friction default<br>• UI tokens & dark-mode theme adapted from `mupplelabs/PartLens` (`frontend/`)<br>• Multi-Language Support (`en` default + `de`) via `app/locales/{en,de}.json`, header switcher, and localized LLM prompts<br>• In-browser QR scanner (`BKR:LOC:<id>`) + Location Dashboard (`+/-` stock)<br>• QR generator & Print-CSS label printing<br>• Electronics capture via **Text-LLM** (contract 7.1) + Review screen + offline Part-DB footprint autocomplete + interactive resistor color-code calculator<br>• Restock List + SQLite/ZIP backup & CSV import |
-| **Phase 2: Plugin Engine, Hardware, Projects & RBAC** | Modular plugin loading + Pick-by-Light + Vision-LLM + Projects/BOM + Makerspace login | • Refactor electronics fields into `plugins/electronics/` (including `locales/{en,de}.json`)<br>• **Fasteners plugin** (`plugins/fasteners/`) with fill-level buttons<br>• Vision-LLM photo capture + RBAC-checked (`dataset:contribute`) pre-annotated API sync to PartLens with offline retry queue<br>• ESP32 Pick-by-Light HTTP integration<br>• **Project & BOM management** (availability check & checkout)<br>• Enable `AUTH_MODE=local` (first-run setup, web login, RBAC checks, rate-limited kiosk PIN pad & auto-logout) |
+| **Phase 1: Core & Electronics MVP** | Running app (local `.venv` & Docker/Caddy), SQLite WAL, PartLens-inspired bilingual kiosk UI, Auth-ready + Multi-Location schema, QR scanner, and Text-LLM | • FastAPI + SQLModel + Alembic setup (`User`, `Role`, `StorageLocation`, `Category`, `Item`, `ItemStock`, `StockTransaction`, `PartLensExportQueue`)<br>• `get_current_user` dependency with `AUTH_MODE=disabled` zero-friction default<br>• UI tokens & dark-mode theme adapted from `mupplelabs/PartLens` (`frontend/`)<br>• Multi-Language Support (`en` default + `de`) via `app/locales/{en,de}.json`, header switcher, and localized LLM prompts<br>• In-browser QR scanner (`BKR:LOC:<id>`) + Location Dashboard (`+/-` stock)<br>• QR generator & Print-CSS label printing<br>• Electronics capture via **Text-LLM** (contract 7.1) + Review screen + offline Part-DB footprint autocomplete + interactive resistor color-code calculator<br>• Restock List + SQLite/ZIP backup & CSV import<br>• Admin & Configuration Dialog (/admin) backed by SystemSetting (.env runtime override), LLM provider settings + live connection test, kiosk/label defaults, category quick-management, and Backup/CSV import UI |
+| **Phase 2: Plugin Engine, Hardware, Projects & RBAC** | Modular plugin loading + Pick-by-Light + Vision-LLM + Projects/BOM + Makerspace login | • Refactor electronics fields into `plugins/electronics/` (including `locales/{en,de}.json`)<br>• **Fasteners plugin** (`plugins/fasteners/`) with fill-level buttons<br>• Vision-LLM photo capture + RBAC-checked (`dataset:contribute`) pre-annotated API sync to PartLens with offline retry queue<br>• ESP32 Pick-by-Light HTTP integration<br>• **Project & BOM management** (availability check & checkout)<br>• Enable `AUTH_MODE=local` (first-run setup, web login, RBAC checks, rate-limited kiosk PIN pad & auto-logout)<br>• Extend /admin with User, Kiosk PIN & RBAC Role management, Pick-by-Light defaults, PartLens export queue monitor, and Plugin Manager |
 | **Phase 3: Filament, Literature & RFID Login** | Specialized scanner, API & badge hooks | • **Filament plugin** (weight tracking, EAN scanner, Web NFC / USB RFID for OpenSpool & Bambu Lab)<br>• Kiosk badge login via RFID/NFC UID + optional `AUTH_MODE=oidc`<br>• **Literature plugin** (ISBN scanner + OpenLibrary/Google Books API + lending status) |
 | **Phase 4: Local PartLens Pipeline** | Cloud-free recognition in electronics module | • Load trained ONNX models from `mupplelabs/PartLens` as a standalone local inference provider in Beaker |

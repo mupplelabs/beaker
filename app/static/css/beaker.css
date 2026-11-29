@@ -1,0 +1,1030 @@
+/* =========================================================================
+   BEAKER Design System — Adapted from mupplelabs/PartLens
+   Dark-Mode-First Workbench Kiosk UI + Accessible Light-Mode Override
+   ========================================================================= */
+
+:root {
+  color-scheme: light dark;
+
+  /* Dark palette tokens (PartLens Anthracite / Deep Slate) */
+  --bg-dark: #0e0e11;
+  --bg-editor-dark: #151518;
+  --surface-dark: #1a1a20;
+  --surface-elevated-dark: #22222a;
+  --surface-hover-dark: #2b2b36;
+  --surface-glass-dark: rgba(22, 22, 26, 0.9);
+  --border-dark: #2c2c38;
+  --border-subtle-dark: #1e1e26;
+  --border-hover-dark: #454556;
+  --text-dark: #e4e4e7;
+  --text-bright-dark: #fafafa;
+  --text-secondary-dark: #a1a1aa;
+  --muted-dark: #9ca3af;
+
+  /* Light palette tokens (PartLens Light) */
+  --bg-light: #f4f5f8;
+  --bg-editor-light: #f8fafc;
+  --surface-light: #ffffff;
+  --surface-elevated-light: #f1f5f9;
+  --surface-hover-light: #e2e8f0;
+  --surface-glass-light: rgba(255, 255, 255, 0.94);
+  --border-light: #cbd5e1;
+  --border-subtle-light: #e2e8f0;
+  --border-hover-light: #64748b;
+  --text-light: #1e293b;
+  --text-bright-light: #0f172a;
+  --text-secondary-light: #475569;
+  --muted-light: #475569;
+
+  /* Default to Dark-Mode-First for workbench glare reduction */
+  --bg: var(--bg-dark);
+  --bg-editor: var(--bg-editor-dark);
+  --surface: var(--surface-dark);
+  --surface-elevated: var(--surface-elevated-dark);
+  --surface-hover: var(--surface-hover-dark);
+  --surface-glass: var(--surface-glass-dark);
+  --border: var(--border-dark);
+  --border-subtle: var(--border-subtle-dark);
+  --border-hover: var(--border-hover-dark);
+  --text: var(--text-dark);
+  --text-bright: var(--text-bright-dark);
+  --text-secondary: var(--text-secondary-dark);
+  --muted: var(--muted-dark);
+
+  /* Semantic accents aligned with PartLens */
+  --primary: #007acc;
+  --primary-hover: #0098ff;
+  --primary-muted: rgba(0, 122, 204, 0.18);
+  --accent: #10b981;
+  --accent-muted: rgba(16, 185, 129, 0.16);
+  --cyan: #38bdf8;
+  --amber: #f59e0b;
+  --amber-muted: rgba(245, 158, 11, 0.16);
+  --rose: #f43f5e;
+  --rose-muted: rgba(244, 63, 94, 0.16);
+  --purple: #8b5cf6;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+  --touch-min: 48px;
+  --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-popover: 0 12px 36px rgba(0, 0, 0, 0.55);
+
+  accent-color: var(--primary);
+  scrollbar-color: #6b7280 var(--surface);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--bg-light);
+  --bg-editor: var(--bg-editor-light);
+  --surface: var(--surface-light);
+  --surface-elevated: var(--surface-elevated-light);
+  --surface-hover: var(--surface-hover-light);
+  --surface-glass: var(--surface-glass-light);
+  --border: var(--border-light);
+  --border-subtle: var(--border-subtle-light);
+  --border-hover: var(--border-hover-light);
+  --text: var(--text-light);
+  --text-bright: var(--text-bright-light);
+  --text-secondary: var(--text-secondary-light);
+  --muted: var(--muted-light);
+  --primary: #0066ad;
+  --primary-hover: #00508a;
+  --cyan: #0284c7;
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.06);
+  --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.16);
+  scrollbar-color: #64748b #e2e8f0;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visually hidden utility (accessible skip links & screen reader hints) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 9999;
+  padding: 12px 18px;
+  background: var(--primary);
+  color: #ffffff;
+  border-radius: var(--radius-md);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+/* =========================================================================
+   Top Navigation Header (PartLens Studio Style, >=48px Kiosk Touch Targets)
+   ========================================================================= */
+.kiosk-navbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: var(--surface-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--touch-min);
+  text-decoration: none;
+  color: var(--text-bright);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--primary-muted);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: var(--cyan);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--accent-muted);
+  color: var(--accent);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.nav-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  flex-wrap: wrap;
+}
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--touch-min);
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.nav-link:hover {
+  color: var(--text-bright);
+  background: var(--surface-hover);
+}
+
+.nav-link[aria-current="page"] {
+  background: var(--surface);
+  color: var(--text-bright);
+  border-color: var(--border-hover);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.nav-count-pill {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--amber-muted);
+  color: var(--amber);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.header-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* =========================================================================
+   Buttons & Touch Controls (Fitts' Law >= 48x48px)
+   ========================================================================= */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.btn-accent {
+  background: #047857;
+  border-color: #10b981;
+  color: #ffffff;
+}
+
+.btn-accent:hover:not(:disabled) {
+  background: #059669;
+}
+
+.btn-scan {
+  background: rgba(56, 189, 248, 0.15);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.btn-scan:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.25);
+}
+
+.btn-stepper {
+  min-inline-size: 52px;
+  min-block-size: var(--touch-min);
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+  font-weight: 800;
+  padding: 0 12px;
+}
+
+.btn-stepper-minus {
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+.btn-stepper-plus {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+/* HTMX request feedback within 400ms (Doherty Threshold) */
+.htmx-indicator {
+  display: none;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  display: inline-flex;
+}
+
+form.htmx-request button[type="submit"],
+button.htmx-request {
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.75s linear infinite;
+}
+
+/* =========================================================================
+   Layout Containers, Cards & Metrics
+   ========================================================================= */
+.app-main {
+  flex: 1;
+  width: 100%;
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 20px 18px 56px;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.page-header h1 {
+  margin: 0 0 4px;
+  font-size: 1.55rem;
+  color: var(--text-bright);
+  letter-spacing: -0.02em;
+}
+
+.page-subtitle {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+}
+
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.stat-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-decoration: none;
+  color: inherit;
+}
+
+.stat-tile-Highlight {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.08), var(--surface));
+}
+
+.stat-label {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: var(--text-bright);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.split-layout {
+  display: grid;
+  grid-template-columns: minmax(310px, 420px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.review-split {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .split-layout,
+  .review-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================================
+   Forms (Gestalt Proximity: tight label->field, generous group->group)
+   ========================================================================= */
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-block-end: 18px;
+}
+
+.field-row-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+
+.field-group label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.field-hint {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+input[type="text"],
+input[type="number"],
+input[type="search"],
+input[type="url"],
+input[type="file"],
+select,
+textarea {
+  width: 100%;
+  min-block-size: var(--touch-min);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: max(1rem, 1em);
+  transition: border-color 0.15s ease;
+}
+
+textarea {
+  min-block-size: 96px;
+  resize: vertical;
+}
+
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--border-hover);
+}
+
+input:user-invalid,
+select:user-invalid,
+textarea:user-invalid {
+  border-color: var(--rose);
+}
+
+.search-bar-grid {
+  display: grid;
+  grid-template-columns: 1fr minmax(170px, 220px) minmax(170px, 220px) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+@media (max-width: 900px) {
+  .search-bar-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* =========================================================================
+   Badges, Status Signals (Icon + Text + Color — Never Color Alone)
+   ========================================================================= */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  font-size: 0.76rem;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.badge-ok {
+  background: var(--accent-muted);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+[data-theme="light"] .badge-ok,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .badge-ok {
+  color: #047857;
+}
+
+.badge-warn {
+  background: var(--amber-muted);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+[data-theme="light"] .badge-warn,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .badge-warn {
+  color: #b45309;
+}
+
+.badge-danger {
+  background: var(--rose-muted);
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+
+[data-theme="light"] .badge-danger,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .badge-danger {
+  color: #be123c;
+}
+
+.badge-info {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--cyan);
+}
+
+.alert-banner {
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  margin-bottom: 16px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.alert-banner-amber {
+  background: var(--amber-muted);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.alert-banner-emerald {
+  background: var(--accent-muted);
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
+/* =========================================================================
+   Inventory Cards & Tables
+   ========================================================================= */
+.items-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
+}
+
+.item-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color 0.15s ease;
+}
+
+.item-card:hover {
+  border-color: var(--border-hover);
+}
+
+.item-card-low {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.item-card-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.item-card-title a {
+  color: var(--text-bright);
+  text-decoration: none;
+}
+
+.item-card-title a:hover {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+
+.tech-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tech-chip {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.stock-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.qty-readout {
+  font-family: var(--font-mono);
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-bright);
+}
+
+.data-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.data-table th {
+  padding: 12px 14px;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
+.data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.data-table tr:last-child td {
+  border-bottom: none;
+}
+
+.num-col {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 42px 20px;
+  background: var(--surface);
+  border: 1px dashed var(--border-hover);
+  border-radius: var(--radius-lg);
+}
+
+.empty-state h2,
+.empty-state h3 {
+  margin: 0 0 8px;
+  color: var(--text-bright);
+}
+
+.empty-state p {
+  margin: 0 auto 18px;
+  max-width: 520px;
+  color: var(--text-secondary);
+}
+
+/* =========================================================================
+   Bidirectional Resistor Color-Code Widget (Adapted from PartLens)
+   ========================================================================= */
+.resistor-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 10px;
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin: 12px 0;
+}
+
+.resistor-ohm-banner {
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--amber);
+}
+
+.band-slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.band-slot-btn {
+  min-block-size: var(--touch-min);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.band-slot-btn[aria-pressed="true"] {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.3);
+  background: var(--surface-elevated);
+}
+
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+}
+
+.swatch-tile {
+  min-block-size: var(--touch-min);
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-bright);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.swatch-tile:hover:not(:disabled) {
+  border-color: var(--cyan);
+  background: var(--surface-hover);
+}
+
+.swatch-tile:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.swatch-bar {
+  width: 85%;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+}
+
+/* =========================================================================
+   Native <dialog> Modals (QR Scanner & KiCad Footprint Picker)
+   ========================================================================= */
+dialog.kiosk-dialog {
+  width: min(820px, calc(100vw - 24px));
+  max-height: 88dvh;
+  padding: 0;
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-popover);
+}
+
+dialog.kiosk-dialog::backdrop {
+  background: rgba(3, 7, 18, 0.76);
+  backdrop-filter: blur(6px);
+}
+
+.dialog-header {
+  padding: 14px 18px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dialog-body {
+  padding: 18px;
+  overflow-y: auto;
+  max-height: calc(88dvh - 78px);
+}
+
+.footprint-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.footprint-tile {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  color: var(--text-bright);
+}
+
+.footprint-tile:hover {
+  border-color: var(--cyan);
+  background: var(--surface-hover);
+}
+
+.footprint-thumb {
+  width: 100%;
+  height: 84px;
+  border-radius: var(--radius-sm);
+  background: #111827;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+}
+
+.footprint-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.qr-box svg {
+  width: 128px;
+  height: 128px;
+  background: #ffffff;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+
+/* =========================================================================
+   Print-CSS for Thermal Labels (Brother QL 62x29mm)
+   ========================================================================= */
+.thermal-label-sheet {
+  width: 62mm;
+  min-height: 29mm;
+  background: #ffffff;
+  color: #000000;
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  padding: 2mm 2.5mm;
+  display: grid;
+  grid-template-columns: 23mm 1fr;
+  gap: 2.5mm;
+  align-items: center;
+}
+
+.thermal-label-qr svg {
+  width: 23mm;
+  height: 23mm;
+  display: block;
+}
+
+.thermal-label-title {
+  font-size: 10.5pt;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #000000;
+  word-break: break-word;
+}
+
+.thermal-label-code {
+  font-family: var(--font-mono);
+  font-size: 7.5pt;
+  font-weight: 700;
+  margin-top: 1mm;
+  color: #000000;
+}
+
+.thermal-label-path {
+  font-size: 7pt;
+  line-height: 1.2;
+  margin-top: 0.8mm;
+  color: #1e293b;
+}
+
+@media print {
+  @page {
+    size: 62mm 29mm;
+    margin: 0;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    min-height: auto !important;
+  }
+
+  .no-print,
+  .kiosk-navbar {
+    display: none !important;
+  }
+
+  .app-main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+
+  .thermal-label-sheet {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+}

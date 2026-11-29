@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.schemas.llm import ElectronicsAttributes, LLMCaptureResult
+from app.services.footprint_service import get_footprint_service
+from app.services.inventory_service import InventoryService
+
+
+@dataclass
+class CaptureInferenceOutcome:
+    result: LLMCaptureResult
+    provider_used: str
+    used_fallback: bool = False
+    warning: str | None = None
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any]:
+    text = (raw_text or "").strip()
+    if not text:
+        return {}
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        pass
+    idx = text.find("{")
+    if idx != -1:
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(text[idx:])
+            return obj if isinstance(obj, dict) else {}
+        except json.JSONDecodeError:
+            pass
+    return {}
+
+
+class LLMService:
+    """Dual-mode Text-LLM inference service (OpenAI-compatible, Gemini, Anthropic)."""
+
+    @classmethod
+    def _build_system_prompt(
+        cls,
+        target_language: Literal["en", "de"],
+        existing_paths: list[list[str]],
+    ) -> str:
+        settings = get_settings()
+        prompt_file = settings.repo_root / "plugins" / "electronics" / "prompt.txt"
+        template = (
+            prompt_file.read_text(encoding="utf-8")
+            if prompt_file.exists()
+            else "Extract structured electronics metadata as JSON in {language_label}."
+        )
+        language_label = "German (Deutsch)" if target_language == "de" else "English"
+        formatted_paths = (
+            "\n".join(f"- {' > '.join(p)}" for p in existing_paths)
+            if existing_paths
+            else "- (None yet)"
+        )
+        schema_example = {
+            "suggested_name": "ESP32-WROOM-32D",
+            "description": (
+                "Wi-Fi + Bluetooth MCU-Modul, 4MB Flash"
+                if target_language == "de"
+                else "Wi-Fi + Bluetooth + BLE MCU module, 4MB Flash"
+            ),
+            "category_path": (
+                ["Elektronik", "Mikrocontroller", "ESP32"]
+                if target_language == "de"
+                else ["Electronics", "Microcontrollers", "ESP32"]
+            ),
+            "is_new_category": True,
+            "suggested_unit": "pcs",
+            "attributes": {
+                "manufacturer": "Espressif",
+                "mpn": "ESP32-WROOM-32D",
+                "package": "SMD-38",
+                "footprint": "RF_Module:ESP32-WROOM-32",
+                "voltage": "3.3V",
+                "value": "",
+            },
+            "ocr_text": "ESP32-WROOM-32D",
+            "confidence": 0.94,
+        }
+        return (
+            template.format(
+                target_language=target_language,
+                language_label=language_label,
+                existing_categories=formatted_paths,
+            )
+            + "\n\nRequired JSON output contract:\n"
+            + json.dumps(schema_example, ensure_ascii=False, indent=2)
+        )
+
+    @classmethod
+    async def capture_from_text(
+        cls,
+        session: AsyncSession,
+        prompt_text: str,
+        target_language: Literal["en", "de"] = "en",
+    ) -> CaptureInferenceOutcome:
+        settings = get_settings()
+        cat_paths_map = await InventoryService.build_category_paths(session)
+        existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
+        system_prompt = cls._build_system_prompt(target_language, existing_paths)
+
+        provider = settings.llm_provider
+        raw_payload: dict[str, Any] | None = None
+        warning_msg: str | None = None
+        used_fallback = False
+
+        try:
+            if provider == "openai_compatible":
+                raw_payload = await cls._call_openai_compatible(system_prompt, prompt_text)
+            elif provider == "gemini":
+                raw_payload = await cls._call_gemini(system_prompt, prompt_text)
+            elif provider == "anthropic":
+                raw_payload = await cls._call_anthropic(system_prompt, prompt_text)
+            else:
+                raise ValueError(f"Unsupported LLM_PROVIDER: {provider}")
+        except Exception as exc:
+            used_fallback = True
+            warning_msg = str(exc)
+            raw_payload = cls._heuristic_fallback(prompt_text, target_language)
+
+        validated = cls._postprocess_result(raw_payload or {}, prompt_text, target_language, existing_paths)
+        return CaptureInferenceOutcome(
+            result=validated,
+            provider_used="heuristic_fallback" if used_fallback else f"{provider}:{settings.llm_model}",
+            used_fallback=used_fallback,
+            warning=warning_msg,
+        )
+
+    @classmethod
+    def _postprocess_result(
+        cls,
+        raw: dict[str, Any],
+        prompt_text: str,
+        target_language: Literal["en", "de"],
+        existing_paths: list[list[str]],
+    ) -> LLMCaptureResult:
+        if not raw.get("suggested_name"):
+            raw = cls._heuristic_fallback(prompt_text, target_language)
+
+        result = LLMCaptureResult.model_validate(raw)
+
+        # Normalize electronics attributes & enrich footprint ID from offline catalog if matched
+        attrs = ElectronicsAttributes.model_validate(result.attributes or {}).to_clean_dict()
+        fp_query = attrs.get("footprint") or attrs.get("package")
+        if fp_query:
+            matched_fp = get_footprint_service().resolve_one(str(fp_query))
+            if matched_fp and not attrs.get("footprint"):
+                attrs["footprint"] = matched_fp["id"]
+            elif matched_fp and ":" not in str(attrs.get("footprint", "")):
+                attrs["footprint"] = matched_fp["id"]
+        result.attributes = attrs
+
+        # Authoritatively verify whether category_path already exists in the DB
+        existing_lower = {[p.lower() for p in path] for path in []}  # placeholder avoided
+        existing_tuples = {tuple(p.lower() for p in path) for path in existing_paths}
+        target_tuple = tuple(p.lower() for p in result.category_path)
+        result.is_new_category = target_tuple not in existing_tuples
+        return result
+
+    @staticmethod
+    async def _call_openai_compatible(system_prompt: str, user_text: str) -> dict[str, Any]:
+        settings = get_settings()
+        base_url = settings.llm_base_url.rstrip("/")
+        headers = {"Content-Type": "application/json"}
+        if settings.llm_api_key and settings.llm_api_key != "not-needed":
+            headers["Authorization"] = f"Bearer {settings.llm_api_key}"
+
+        json_schema = LLMCaptureResult.model_json_schema()
+        payload: dict[str, Any] = {
+            "model": settings.llm_model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_text},
+            ],
+            "temperature": 0.1,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "LLMCaptureResult", "schema": json_schema},
+            },
+        }
+
+        timeout = httpx.Timeout(settings.llm_timeout_seconds, connect=4.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            if resp.status_code == 400:
+                payload["response_format"] = {"type": "json_object"}
+                resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            if resp.status_code == 400:
+                payload.pop("response_format", None)
+                resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            choices = data.get("choices") or []
+            content = choices[0].get("message", {}).get("content", "") if choices else ""
+            parsed = _extract_json_object(content)
+            if not parsed:
+                raise RuntimeError("LLM returned empty or non-JSON content.")
+            return parsed
+
+    @staticmethod
+    async def _call_gemini(system_prompt: str, user_text: str) -> dict[str, Any]:
+        settings = get_settings()
+        if not settings.llm_api_key or settings.llm_api_key == "not-needed":
+            raise RuntimeError("GEMINI API key is not configured in LLM_API_KEY.")
+
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=settings.llm_api_key)
+        response = await client.aio.models.generate_content(
+            model=settings.llm_model or "gemini-2.5-flash",
+            contents=f"{system_prompt}\n\nUser input:\n{user_text}",
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=LLMCaptureResult,
+                temperature=0.1,
+            ),
+        )
+        parsed = _extract_json_object(response.text or "")
+        if not parsed:
+            raise RuntimeError("Gemini returned empty JSON output.")
+        return parsed
+
+    @staticmethod
+    async def _call_anthropic(system_prompt: str, user_text: str) -> dict[str, Any]:
+        settings = get_settings()
+        if not settings.llm_api_key or settings.llm_api_key == "not-needed":
+            raise RuntimeError("Anthropic API key is not configured in LLM_API_KEY.")
+
+        from anthropic import AsyncAnthropic
+
+        client = AsyncAnthropic(api_key=settings.llm_api_key)
+        msg = await client.messages.create(
+            model=settings.llm_model or "claude-3-5-haiku-latest",
+            max_tokens=1024,
+            temperature=0.1,
+            system=system_prompt,
+            messages=[{"role": "user", "content": user_text}],
+        )
+        text_blocks = [b.text for b in msg.content if hasattr(b, "text")]
+        parsed = _extract_json_object("\n".join(text_blocks))
+        if not parsed:
+            raise RuntimeError("Anthropic returned empty JSON output.")
+        return parsed
+
+    @staticmethod
+    def _heuristic_fallback(text: str, target_language: Literal["en", "de"]) -> dict[str, Any]:
+        """Offline rule-based parser used when no local/cloud LLM endpoint is reachable."""
+        clean = text.strip()
+        upper = clean.upper()
+
+        package_match = re.search(
+            r"\b(0201|0402|0603|0805|1206|1210|DIP-\d+|SOIC-\d+|SOT-\d+|TO-\d+|QFP-\d+|QFN-\d+|SMD-\d+)\b",
+            upper,
+        )
+        package = package_match.group(1) if package_match else None
+
+        voltage_match = re.search(r"\b(\d+(?:[.,]\d+)?\s*V(?:DC|AC)?)\b", clean, re.IGNORECASE)
+        voltage = voltage_match.group(1).replace(",", ".").replace(" ", "") if voltage_match else None
+
+        val_match = re.search(
+            r"\b(\d+(?:[.,]\d+)?\s*(?:pF|nF|uF|µF|mF|mΩ|Ω|Ohm|kΩ|kOhm|MΩ|MOhm|nH|uH|µH|mH))\b",
+            clean,
+            re.IGNORECASE,
+        )
+        if not val_match:
+            val_match = re.search(r"\b(\d+[kKmMrR]\d+|\d+(?:\.\d+)?[kKmM])\b", clean)
+        value = val_match.group(1) if val_match else None
+
+        mpn_match = re.search(
+            r"\b(ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|NE555[A-Z]*|LM\d{3,4}[A-Z]*|1N\d{4}|2N\d{4}[A-Z]*|BC\d{3}[A-Z]*|IRF[A-Z0-9]+|CD40\d{2}[A-Z]*|74HC\d{2,4}[A-Z]*)\b",
+            upper,
+        )
+        mpn = mpn_match.group(1) if mpn_match else None
+
+        lower = clean.lower()
+        de = target_language == "de"
+        if any(k in lower for k in ("resistor", "widerstand", "ohm", "kω", "kohm")) or (
+            value and any(u in value.lower() for u in ("ohm", "ω", "k")) and "uf" not in lower and "nf" not in lower
+        ):
+            cat_path = ["Elektronik", "Widerstände"] if de else ["Electronics", "Resistors"]
+            desc = "Widerstand (Offline-Entwurf)" if de else "Resistor component (offline draft)"
+        elif any(k in lower for k in ("capacitor", "kondensator", "elko", "mlcc", "nf", "uf", "µf", "pf")):
+            cat_path = ["Elektronik", "Kondensatoren"] if de else ["Electronics", "Capacitors"]
+            desc = "Kondensator (Offline-Entwurf)" if de else "Capacitor component (offline draft)"
+        elif any(k in lower for k in ("esp32", "stm32", "atmega", "rp2040", "mcu", "arduino")):
+            cat_path = ["Elektronik", "Mikrocontroller"] if de else ["Electronics", "Microcontrollers"]
+            desc = "Mikrocontroller / Modul (Offline-Entwurf)" if de else "Microcontroller / module (offline draft)"
+        elif any(k in lower for k in ("mosfet", "transistor", "bjt", "2n", "bc5", "irfz")):
+            cat_path = (
+                ["Elektronik", "Halbleiter", "Transistoren"]
+                if de
+                else ["Electronics", "Semiconductors", "Transistors"]
+            )
+            desc = "Transistor / Halbleiter (Offline-Entwurf)" if de else "Transistor / semiconductor (offline draft)"
+        elif any(k in lower for k in ("led", "diode", "1n4")):
+            cat_path = (
+                ["Elektronik", "Halbleiter", "Dioden & LEDs"]
+                if de
+                else ["Electronics", "Semiconductors", "Diodes & LEDs"]
+            )
+            desc = "Diode / LED (Offline-Entwurf)" if de else "Diode / LED (offline draft)"
+        else:
+            cat_path = ["Elektronik", "Integrierte Schaltkreise"] if de else ["Electronics", "Integrated Circuits"]
+            desc = clean
+
+        suggested_name = mpn or clean[:80]
+        if value and package and not mpn:
+            suggested_name = f"{value} {package}"
+
+        return {
+            "suggested_name": suggested_name,
+            "description": desc,
+            "category_path": cat_path,
+            "is_new_category": False,
+            "suggested_unit": "pcs",
+            "attributes": {
+                "mpn": mpn,
+                "package": package,
+                "footprint": package,
+                "voltage": voltage,
+                "value": value,
+            },
+            "ocr_text": mpn,
+            "confidence": 0.62,
+        }

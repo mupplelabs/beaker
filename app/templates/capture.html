@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ t("capture.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("capture.heading") }}</h1>
+    <p class="page-subtitle">{{ t("capture.subheading") }}</p>
+  </div>
+</div>
+
+<div class="split-layout" style="margin-bottom: 24px;">
+  <!-- Left Column: AI Text-LLM Input -->
+  <section class="panel" aria-labelledby="ai-capture-heading">
+    <h2 id="ai-capture-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--cyan);">
+      ✨ {{ t("capture.ai_card_title") }}
+    </h2>
+
+    <form
+      action="/items/capture/analyze"
+      method="POST"
+      hx-post="/items/capture/analyze"
+      hx-target="#capture-review-stage"
+      hx-swap="innerHTML"
+      hx-indicator="#ai-analyze-spinner"
+    >
+      <div class="field-group">
+        <label for="capture-prompt-input">{{ t("capture.prompt_label") }} *</label>
+        <span id="capture-prompt-hint" class="field-hint">
+          {{ t("capture.prompt_hint", lang=locale | upper) }}
+        </span>
+        <textarea
+          id="capture-prompt-input"
+          name="prompt_text"
+          required
+          aria-describedby="capture-prompt-hint"
+          placeholder="{{ t('capture.prompt_placeholder') }}"
+        >{% if prefill_value %}Resistor {{ prefill_value }}{% endif %}</textarea>
+      </div>
+
+      <div class="field-group">
+        <label for="capture-target-bin">{{ t("capture.target_bin_label") }}</label>
+        <select id="capture-target-bin" name="storage_location_id">
+          <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+          {% for loc in locations %}
+            <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
+              {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width: 100%;">
+        <span id="ai-analyze-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        <span>{{ t("capture.analyze_btn") }}</span>
+      </button>
+    </form>
+  </section>
+
+  <!-- Right Column: Interactive Bidirectional Resistor Color-Code Tool -->
+  {% include "partials/resistor_widget.html" %}
+</div>
+
+<!-- Human-in-the-Loop Split-Screen Review Target (populated via HTMX or ready for direct manual entry) -->
+<div id="capture-review-stage">
+  {% set draft = None %}
+  {% set outcome = None %}
+  {% set fp_resolved = None %}
+  {% set prompt_text = "" %}
+  {% include "partials/capture_review.html" %}
+</div>
+{% endblock %}

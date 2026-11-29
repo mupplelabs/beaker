@@ -1,0 +1,349 @@
+{% set attrs = draft.attributes if draft else {} %}
+{% set init_fp = attrs.get("footprint", "") if draft else "" %}
+{% set init_fp_img = fp_resolved.get("image_url", "") if fp_resolved else "" %}
+
+<section
+  class="panel"
+  aria-labelledby="review-stage-heading"
+  x-data="footprintPicker('{{ init_fp | e }}', '{{ init_fp_img | e }}')"
+>
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
+    <h2 id="review-stage-heading" style="margin: 0; font-size: 1.2rem; color: var(--text-bright);">
+      {{ t("capture.review_title") }}
+    </h2>
+    {% if draft %}
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <span class="badge {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }}">
+          {{ t("capture.confidence_label") }}: {{ (draft.confidence * 100) | round | int }}%
+        </span>
+        {% if outcome %}
+          <span class="badge mono">{{ outcome.provider_used }}</span>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+
+  {% if outcome and outcome.used_fallback %}
+    <div class="alert-banner alert-banner-amber" role="status">
+      <div>
+        <strong>▲ {{ t("capture.fallback_notice") }}</strong>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if draft and draft.is_new_category %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <div>
+        <strong>★ {{ t("capture.new_category_alert") }}:</strong>
+        <span class="mono">{{ draft.category_path | join(" › ") }}</span>
+        <div style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 2px;">
+          {{ t("capture.new_category_desc") }}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="review-split">
+    <!-- Left Pane: Captured Input / Telemetry & Footprint Live Preview -->
+    <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 16px;">
+      <h3 style="margin-top: 0; font-size: 0.95rem; color: var(--text-secondary);">
+        {{ t("capture.review_source_title") }}
+      </h3>
+      {% if prompt_text %}
+        <pre class="mono" style="white-space: pre-wrap; margin: 0 0 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem;">{{ prompt_text }}</pre>
+      {% else %}
+        <p style="font-size: 0.88rem; color: var(--text-secondary); margin-top: 0;">
+          {{ t("capture.manual_toggle") }}
+        </p>
+      {% endif %}
+
+      <!-- Live KiCad Footprint Preview Card -->
+      <div x-show="footprintValue" x-cloak style="margin-top: 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);">
+        <div style="font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 6px;">
+          {{ t("capture.field_footprint") }}
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div style="width: 72px; height: 72px; background: #111827; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; padding: 6px; flex-shrink: 0;">
+            <img x-show="previewImageUrl" :src="previewImageUrl" :alt="footprintValue" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            <span x-show="!previewImageUrl" style="font-size: 0.7rem; color: #9ca3af;">KiCad</span>
+          </div>
+          <div style="min-width: 0;">
+            <div class="mono" style="font-size: 0.85rem; font-weight: 700; color: var(--cyan); word-break: break-word;" x-text="footprintValue"></div>
+            <div style="font-size: 0.76rem; color: var(--text-secondary);" x-text="previewLibrary"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Pane: Editable Component Form (1-column logical groupings) -->
+    <form action="/items/create" method="POST" enctype="multipart/form-data">
+      <div class="field-group">
+        <label for="review-item-name">{{ t("capture.field_name") }} *</label>
+        <input
+          type="text"
+          id="review-item-name"
+          name="name"
+          required
+          value="{{ draft.suggested_name if draft else ( 'Resistor ' ~ prefill_value if prefill_value else '' ) }}"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="review-item-desc">{{ t("capture.field_description") }}</label>
+        <input
+          type="text"
+          id="review-item-desc"
+          name="description"
+          value="{{ draft.description if draft else '' }}"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="review-cat-path">{{ t("capture.field_category_path") }}</label>
+        <input
+          type="text"
+          id="review-cat-path"
+          name="category_path_str"
+          list="existing-categories-datalist"
+          value="{{ draft.category_path | join(' > ') if draft else 'Electronics > Resistors' }}"
+        >
+        <datalist id="existing-categories-datalist">
+          {% for _cid, parts in cat_paths.items() %}
+            <option value="{{ parts | join(' > ') }}"></option>
+          {% endfor %}
+        </datalist>
+      </div>
+
+      {% if draft and draft.is_new_category %}
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
+          <input
+            type="checkbox"
+            id="approve-new-cat-cb"
+            name="approve_new_category"
+            value="true"
+            checked
+            style="width: 22px; height: 22px;"
+          >
+          <label for="approve-new-cat-cb" style="font-weight: 600;">
+            {{ t("capture.approve_new_category") }}
+          </label>
+        </div>
+      {% else %}
+        <input type="hidden" name="approve_new_category" value="true">
+      {% endif %}
+
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="review-loc-select">{{ t("capture.field_location") }}</label>
+          <select id="review-loc-select" name="storage_location_id">
+            <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+            {% for loc in locations %}
+              <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
+                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="review-init-qty">{{ t("capture.field_initial_qty") }}</label>
+          <input type="number" step="any" min="0" id="review-init-qty" name="initial_quantity" value="10" class="mono">
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="review-min-qty">{{ t("capture.field_min_qty") }}</label>
+          <input type="number" step="any" min="0" id="review-min-qty" name="min_quantity" value="5" class="mono">
+        </div>
+
+        <div class="field-group">
+          <label for="review-unit">{{ t("capture.field_unit") }}</label>
+          <input type="text" id="review-unit" name="unit" value="{{ draft.suggested_unit if draft else 'pcs' }}" class="mono">
+        </div>
+      </div>
+
+      <!-- Electronics Domain Attributes -->
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="review-attr-value">{{ t("capture.field_value") }}</label>
+          <input
+            type="text"
+            id="review-attr-value"
+            name="attr_value"
+            x-ref="valueInput"
+            class="mono"
+            value="{{ attrs.get('value', '') if draft else prefill_value }}"
+            placeholder="e.g. 4.7 kΩ ±5%, 100nF"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="review-attr-package">{{ t("capture.field_package") }}</label>
+          <input
+            type="text"
+            id="review-attr-package"
+            name="attr_package"
+            class="mono"
+            value="{{ attrs.get('package', '') }}"
+            placeholder="e.g. 0805, DIP-8, TO-220"
+            autocorrect="off"
+            spellcheck="false"
+          >
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="review-attr-footprint">{{ t("capture.field_footprint") }}</label>
+        <div style="display: flex; gap: 8px;">
+          <input
+            type="text"
+            id="review-attr-footprint"
+            name="attr_footprint"
+            class="mono"
+            x-model="footprintValue"
+            @blur="lookupSingle(footprintValue)"
+            placeholder="e.g. Resistor_SMD:R_0805_2012Metric"
+            autocorrect="off"
+            spellcheck="false"
+          >
+          <button type="button" class="btn" @click="openCatalog()">
+            {{ t("capture.browse_footprints") }}
+          </button>
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="review-attr-mpn">{{ t("capture.field_mpn") }}</label>
+          <input
+            type="text"
+            id="review-attr-mpn"
+            name="attr_mpn"
+            class="mono"
+            value="{{ attrs.get('mpn', '') }}"
+            autocorrect="off"
+            spellcheck="false"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="review-attr-mfr">{{ t("capture.field_manufacturer") }}</label>
+          <input
+            type="text"
+            id="review-attr-mfr"
+            name="attr_manufacturer"
+            value="{{ attrs.get('manufacturer', '') }}"
+          >
+        </div>
+      </div>
+
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="review-attr-voltage">{{ t("capture.field_voltage") }}</label>
+          <input
+            type="text"
+            id="review-attr-voltage"
+            name="attr_voltage"
+            class="mono"
+            value="{{ attrs.get('voltage', '') }}"
+            placeholder="e.g. 3.3V, 50V"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="review-attr-datasheet">{{ t("capture.field_datasheet") }}</label>
+          <input
+            type="url"
+            id="review-attr-datasheet"
+            name="attr_datasheet_url"
+            value="{{ attrs.get('datasheet_url', '') }}"
+            placeholder="https://..."
+          >
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="review-photo">{{ t("capture.field_photo") }}</label>
+        <input type="file" id="review-photo" name="photo" accept="image/*">
+      </div>
+
+      {# Zero-Dependency Rule: PartLens export controls strictly omitted when PARTLENS_ENABLED=false #}
+
+      <button type="submit" class="btn btn-accent" style="width: 100%; font-size: 1rem;">
+        ✓ {{ t("capture.save_item_btn") }}
+      </button>
+    </form>
+  </div>
+
+  <!-- Native Modal Dialog: Offline Part-DB / KiCad Footprint Catalog -->
+  <dialog x-ref="fpDialog" class="kiosk-dialog" aria-labelledby="fp-modal-title">
+    <div class="dialog-header">
+      <div>
+        <h3 id="fp-modal-title" style="margin: 0; font-size: 1.1rem; color: var(--text-bright);">
+          {{ t("footprints.modal_title") }}
+        </h3>
+        <p style="margin: 2px 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+          {{ t("footprints.modal_subtitle") }}
+        </p>
+      </div>
+      <button type="button" class="btn" @click="closeCatalog()">{{ t("common.close") }}</button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="field-group" style="margin-block-end: 10px;">
+        <label for="fp-catalog-search">{{ t("footprints.search_label") }}</label>
+        <input
+          type="search"
+          id="fp-catalog-search"
+          x-model="query"
+          @input.debounce.220ms="searchCatalog()"
+          placeholder="{{ t('footprints.search_placeholder') }}"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+        {% for grp_key, grp_lbl in [
+          ("all", t("footprints.group_all")),
+          ("resistor", t("footprints.group_resistor")),
+          ("capacitor", t("footprints.group_capacitor")),
+          ("ic", t("footprints.group_ic")),
+          ("transistor", t("footprints.group_transistor")),
+          ("diode", t("footprints.group_diode")),
+          ("led", t("footprints.group_led")),
+          ("connector", t("footprints.group_connector")),
+          ("module", t("footprints.group_module"))
+        ] %}
+          <button
+            type="button"
+            class="btn"
+            style="padding: 6px 12px; font-size: 0.82rem;"
+            :class="group === '{{ grp_key }}' ? 'btn-primary' : ''"
+            @click="setGroup('{{ grp_key }}')"
+          >
+            {{ grp_lbl }}
+          </button>
+        {% endfor %}
+      </div>
+
+      <div class="footprint-grid">
+        <template x-for="fp in results" :key="fp.id">
+          <button type="button" class="footprint-tile" @click="selectFootprint(fp)">
+            <div class="footprint-thumb">
+              <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
+              <span x-show="!fp.image_url" style="font-size: 0.72rem; color: #9ca3af;">{{ t("footprints.preview_unavailable") }}</span>
+            </div>
+            <div class="mono" style="font-size: 0.76rem; font-weight: 700; word-break: break-word;" x-text="fp.name"></div>
+            <div style="font-size: 0.7rem; color: var(--text-secondary);" x-text="fp.library"></div>
+          </button>
+        </template>
+      </div>
+
+      <div class="empty-state" x-show="!loading && results.length === 0" x-cloak style="margin-top: 12px;">
+        <p style="margin: 0;">{{ t("footprints.no_results") }}</p>
+      </div>
+    </div>
+  </dialog>
+</section>

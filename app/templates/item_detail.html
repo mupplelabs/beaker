@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }} ({{ item.code }}) | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+{% set attrs = item.attributes or {} %}
+<div class="page-header">
+  <div>
+    <div class="mono" style="font-size: 0.85rem; color: var(--cyan); margin-bottom: 4px;">
+      {{ summary.category_path }} · {{ item.code }}
+    </div>
+    <h1>
+      {{ item.name }}
+      {% if summary.is_low_stock %}
+        <span class="badge badge-warn" style="vertical-align: middle;">▲ {{ t("dashboard.low_stock_badge") }}</span>
+      {% else %}
+        <span class="badge badge-ok" style="vertical-align: middle;">✓ {{ summary.total_quantity | qty }} {{ item.unit }}</span>
+      {% endif %}
+    </h1>
+    {% if item.description %}
+      <p class="page-subtitle">{{ item.description }}</p>
+    {% endif %}
+  </div>
+
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/labels/print?type=item&id={{ item.id }}" class="btn">
+      {{ t("item.print_label") }}
+    </a>
+    <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+  </div>
+</div>
+
+<div class="split-layout">
+  <aside class="panel">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
+
+    {% if item.image_path %}
+      <img
+        src="{{ item.image_path }}"
+        alt="{{ item.name }}"
+        style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+      >
+    {% endif %}
+
+    {% if fp_resolved and fp_resolved.get("image_url") %}
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
+        <div style="width: 68px; height: 68px; background: #111827; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; padding: 4px;">
+          <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+        </div>
+        <div>
+          <div class="mono" style="font-size: 0.85rem; font-weight: 700; color: var(--cyan);">{{ fp_resolved.get("id") }}</div>
+          <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ fp_resolved.get("library") }}</div>
+        </div>
+      </div>
+    {% endif %}
+
+    <dl style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 18px; font-size: 0.9rem;">
+      <dt style="color: var(--text-secondary);">{{ t("capture.field_min_qty") }}</dt>
+      <dd class="mono" style="margin: 0;">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
+
+      {% for k, label in [
+        ("value", t("capture.field_value")),
+        ("package", t("capture.field_package")),
+        ("footprint", t("capture.field_footprint")),
+        ("mpn", t("capture.field_mpn")),
+        ("manufacturer", t("capture.field_manufacturer")),
+        ("voltage", t("capture.field_voltage"))
+      ] %}
+        {% if attrs.get(k) %}
+          <dt style="color: var(--text-secondary);">{{ label }}</dt>
+          <dd class="mono" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+        {% endif %}
+      {% endfor %}
+
+      {% if attrs.get("datasheet_url") %}
+        <dt style="color: var(--text-secondary);">Datasheet</dt>
+        <dd style="margin: 0;"><a href="{{ attrs.get('datasheet_url') }}" target="_blank" rel="noopener" style="color: var(--cyan);">PDF / URL ↗</a></dd>
+      {% endif %}
+    </dl>
+
+    <div style="display: flex; align-items: center; gap: 14px; padding-top: 12px; border-top: 1px solid var(--border);">
+      <div class="qr-box">{{ qr_svg | safe }}</div>
+      <div>
+        <div class="mono" style="font-weight: 800;">{{ item.code }}</div>
+        <a href="/labels/print?type=item&id={{ item.id }}" class="btn" style="margin-top: 8px;">{{ t("item.print_label") }}</a>
+      </div>
+    </div>
+  </aside>
+
+  <section>
+    <div class="panel" style="margin-bottom: 20px;">
+      <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
+
+      {% if summary.stocks %}
+        <div class="data-table-wrap" style="margin-bottom: 18px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">{{ t("capture.field_location") }}</th>
+                <th scope="col" class="num-col">{{ t("capture.field_initial_qty") }}</th>
+                <th scope="col" style="text-align: right;">+/−</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for st, loc, crumb in summary.stocks %}
+                <tr>
+                  <td>
+                    <a href="/locations/{{ loc.id }}" style="font-weight: 700; color: var(--cyan); text-decoration: none;">
+                      {{ crumb }}
+                    </a>
+                    <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ loc.code }}</div>
+                  </td>
+                  <td class="num-col">
+                    <span class="qty-readout">{{ st.quantity | qty }}</span> {{ item.unit }}
+                  </td>
+                  <td>
+                    <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                      <form action="/stocks/adjust" method="POST">
+                        <input type="hidden" name="item_id" value="{{ item.id }}">
+                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                        <input type="hidden" name="delta" value="-1">
+                        <button type="submit" class="btn btn-stepper btn-stepper-minus">−1</button>
+                      </form>
+                      <form action="/stocks/adjust" method="POST">
+                        <input type="hidden" name="item_id" value="{{ item.id }}">
+                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                        <input type="hidden" name="delta" value="1">
+                        <button type="submit" class="btn btn-stepper btn-stepper-plus">+1</button>
+                      </form>
+                    </div>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+      <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("item.add_location_stock") }}</h3>
+      <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
+        <input type="hidden" name="item_id" value="{{ item.id }}">
+        <div class="field-group" style="margin-block-end: 0;">
+          <label for="add-stock-loc">{{ t("capture.field_location") }}</label>
+          <select id="add-stock-loc" name="storage_location_id" required>
+            {% for loc in locations %}
+              <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: flex-end;">
+          <div class="field-group" style="margin-block-end: 0; flex: 1;">
+            <label for="add-stock-delta">Delta (+/−)</label>
+            <input type="number" step="any" id="add-stock-delta" name="delta" value="5" class="mono" required>
+          </div>
+          <button type="submit" class="btn btn-primary">{{ t("locations.apply_delta") }}</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.history_title") }}</h2>
+      {% if recent_transactions %}
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          {% for tx, _it, loc, usr in recent_transactions %}
+            <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px;">
+              <div>
+                <strong>{{ loc.name }}</strong> ({{ loc.code }}) ·
+                <span style="color: var(--text-secondary);">{{ tx.reason.value }} · {{ usr.display_name }}</span>
+              </div>
+              <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
+                {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ item.unit }}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
+      {% endif %}
+    </div>
+  </section>
+</div>
+{% endblock %}

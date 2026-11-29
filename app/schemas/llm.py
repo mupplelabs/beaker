@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class ElectronicsAttributes(BaseModel):
+    """Domain attributes for the electronics module (SPEC.md Section 8.1)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    footprint: str | None = None
+    manufacturer: str | None = None
+    mpn: str | None = None
+    package: str | None = None
+    voltage: str | None = None
+    value: str | None = None
+    datasheet_url: str | None = None
+
+    def to_clean_dict(self) -> dict[str, Any]:
+        raw = self.model_dump(exclude_none=True)
+        return {k: v.strip() if isinstance(v, str) else v for k, v in raw.items() if v != ""}
+
+
+class LLMCaptureResult(BaseModel):
+    """Binding Pydantic contract for AI inference output (SPEC.md Section 7.1)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    suggested_name: str = Field(..., min_length=1)
+    description: str = Field(default="")
+    category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
+    is_new_category: bool = Field(default=False)
+    suggested_unit: str = Field(default="pcs")
+    attributes: dict[str, Any] = Field(default_factory=dict)
+    ocr_text: str | None = Field(default=None)
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+
+    @field_validator("category_path", mode="before")
+    @classmethod
+    def _normalize_category_path(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            parts = [p.strip() for p in value.replace(">", "/").split("/") if p.strip()]
+            return parts or ["Electronics"]
+        if isinstance(value, list):
+            parts = [str(p).strip() for p in value if str(p).strip()]
+            return parts or ["Electronics"]
+        return ["Electronics"]
+
+
+class TextCaptureRequest(BaseModel):
+    """Input payload for Phase 1 Text-LLM electronics capture."""
+
+    prompt_text: str = Field(..., min_length=1, max_length=2000)
+    target_language: Literal["en", "de"] = Field(default="en")
+    storage_location_id: int | None = None

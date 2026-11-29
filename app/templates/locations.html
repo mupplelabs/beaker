@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}{{ t("locations.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("locations.heading") }}</h1>
+    <p class="page-subtitle">{{ t("locations.subheading") }}</p>
+  </div>
+</div>
+
+<div class="split-layout">
+  <section class="panel" aria-labelledby="create-loc-heading">
+    <h2 id="create-loc-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+      {{ t("locations.create_title") }}
+    </h2>
+
+    <form action="/locations/create" method="POST" enctype="multipart/form-data">
+      <div class="field-group">
+        <label for="loc-name">{{ t("locations.name_label") }} *</label>
+        <input
+          type="text"
+          id="loc-name"
+          name="name"
+          required
+          placeholder="{{ t('locations.name_placeholder') }}"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="loc-parent">{{ t("locations.parent_label") }}</label>
+        <select id="loc-parent" name="parent_id">
+          <option value="">{{ t("locations.parent_none") }}</option>
+          {% for loc in locations %}
+            <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="loc-desc">{{ t("locations.desc_label") }}</label>
+        <input
+          type="text"
+          id="loc-desc"
+          name="description"
+          placeholder="{{ t('locations.desc_placeholder') }}"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="loc-photo">{{ t("locations.photo_label") }}</label>
+        <input type="file" id="loc-photo" name="photo" accept="image/*">
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width: 100%;">
+        + {{ t("locations.create_btn") }}
+      </button>
+    </form>
+  </section>
+
+  <section aria-label="{{ t('locations.heading') }}">
+    {% if locations %}
+      <div class="items-grid">
+        {% for loc in locations %}
+          <article class="item-card">
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                <h3 class="item-card-title">
+                  <a href="/locations/{{ loc.id }}">{{ loc.name }}</a>
+                </h3>
+                <span class="badge mono">{{ loc.code }}</span>
+              </div>
+              <div class="mono" style="font-size: 0.8rem; color: var(--cyan); margin-top: 4px;">
+                {{ loc_crumbs.get(loc.id, loc.name) }}
+              </div>
+              {% if loc.description %}
+                <p style="margin: 8px 0 0; font-size: 0.85rem; color: var(--text-secondary);">
+                  {{ loc.description }}
+                </p>
+              {% endif %}
+            </div>
+
+            <div class="stock-action-bar">
+              <span class="badge badge-info">
+                {{ t("locations.items_stored", count=counts_by_loc.get(loc.id, 0)) }}
+              </span>
+              <div style="display: flex; gap: 8px;">
+                <a href="/labels/print?type=location&id={{ loc.id }}" class="btn" aria-label="{{ t('locations.print_label_btn') }} {{ loc.name }}">
+                  QR
+                </a>
+                <a href="/locations/{{ loc.id }}" class="btn btn-primary">→</a>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="empty-state">
+        <h2>{{ t("locations.empty_title") }}</h2>
+        <p>{{ t("locations.empty_body") }}</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

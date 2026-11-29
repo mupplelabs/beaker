@@ -1,0 +1,89 @@
+{% set attrs = s.item.attributes or {} %}
+<article id="item-card-{{ s.item.id }}" class="item-card {% if s.is_low_stock %}item-card-low{% endif %}">
+  <div>
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 6px;">
+      <h2 class="item-card-title">
+        <a href="/items/{{ s.item.id }}">{{ s.item.name }}</a>
+      </h2>
+      {% if s.item.restock_status.value == "ORDERED" %}
+        <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+      {% elif s.is_low_stock %}
+        <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+      {% else %}
+        <span class="badge badge-ok">✓ {{ t("dashboard.in_stock_badge") }}</span>
+      {% endif %}
+    </div>
+
+    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 10px;">
+      <span class="mono">{{ s.item.code }}</span> · {{ s.category_path }}
+    </div>
+
+    <div class="tech-chips">
+      {% if attrs.get("value") %}
+        <span class="tech-chip">{{ attrs.get("value") }}</span>
+      {% endif %}
+      {% if attrs.get("package") %}
+        <span class="tech-chip">{{ attrs.get("package") }}</span>
+      {% endif %}
+      {% if attrs.get("mpn") %}
+        <span class="tech-chip">{{ attrs.get("mpn") }}</span>
+      {% endif %}
+      {% if attrs.get("voltage") %}
+        <span class="tech-chip">{{ attrs.get("voltage") }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="stock-action-bar">
+    <div>
+      <div class="qty-readout">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+      <div style="font-size: 0.78rem; color: var(--text-secondary);">
+        {% if s.stocks %}
+          <a href="/locations/{{ s.stocks[0][1].id }}" style="color: var(--cyan); text-decoration: none;" class="mono">
+            {{ s.stocks[0][2] }}
+          </a>
+          {% if s.stocks | length > 1 %}
+            <span>(+{{ (s.stocks | length) - 1 }})</span>
+          {% endif %}
+        {% else %}
+          <span>{{ t("dashboard.unassigned_bin") }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if s.stocks %}
+      {% set primary_loc = s.stocks[0][1] %}
+      <div style="display: flex; gap: 6px;">
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#item-card-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="-1">
+          <input type="hidden" name="view_mode" value="dashboard_card">
+          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ s.item.name }}">−1</button>
+        </form>
+
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#item-card-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="1">
+          <input type="hidden" name="view_mode" value="dashboard_card">
+          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ s.item.name }}">+1</button>
+        </form>
+      </div>
+    {% else %}
+      <a href="/items/{{ s.item.id }}" class="btn">→</a>
+    {% endif %}
+  </div>
+</article>

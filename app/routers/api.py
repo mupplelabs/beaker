@@ -1,0 +1,487 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_session
+from app.schemas import (
+    CsvMappingConfirmRequest,
+    ItemCreateRequest,
+    LocationCreate,
+    RestockReceiveRequest,
+    RestockUpdateRequest,
+    StockAdjustRequest,
+    TextCaptureRequest,
+)
+from app.services import (
+    BackupService,
+    CurrentUserContext,
+    InventoryService,
+    LLMService,
+    QrService,
+    RestockService,
+    get_current_user,
+    get_footprint_service,
+    get_i18n_service,
+    require_permission,
+)
+from app.services.i18n_service import LOCALE_COOKIE_NAME
+
+router = APIRouter(prefix="/api", tags=["api"])
+
+
+@router.get("/health")
+async def health_check(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    settings = get_settings()
+    journal_mode = "unknown"
+    if settings.database_url and settings.database_url.startswith("sqlite"):
+        row = (await session.execute(text("PRAGMA journal_mode;"))).first()
+        if row:
+            journal_mode = str(row[0])
+    fp_service = get_footprint_service()
+    return {
+        "status": "ok",
+        "app": settings.app_name,
+        "version": settings.app_version,
+        "auth_mode": settings.auth_mode,
+        "partlens_enabled": settings.partlens_enabled,
+        "journal_mode": journal_mode,
+        "user": current_user.username,
+        "footprints_indexed": fp_service.total_count,
+    }
+
+
+@router.post("/locale/{locale}")
+async def switch_locale(
+    locale: str,
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    i18n = get_i18n_service()
+    normalized = i18n.normalize_locale(locale)
+    if not normalized:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported locale")
+    resp = JSONResponse({"status": "ok", "locale": normalized, "user": current_user.username})
+    resp.set_cookie(
+        key=LOCALE_COOKIE_NAME,
+        value=normalized,
+        max_age=60 * 60 * 24 * 365,
+        httponly=False,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.get("/qr/resolve")
+async def resolve_qr_code(
+    code: str = Query(..., min_length=1),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    parsed = QrService.parse_code(code)
+    if parsed.kind == "location" and parsed.entity_id is not None:
+        loc = await InventoryService.get_location(session, parsed.entity_id)
+        if loc is None:
+            raise HTTPException(status_code=404, detail=f"Location BKR:LOC:{parsed.entity_id} not found")
+        return {
+            "kind": "location",
+            "id": loc.id,
+            "code": loc.code,
+            "name": loc.name,
+            "redirect_url": f"/locations/{loc.id}",
+        }
+    if parsed.kind == "item" and parsed.entity_id is not None:
+        summary = await InventoryService.get_item_summary(session, parsed.entity_id)
+        if summary is None:
+            raise HTTPException(status_code=404, detail=f"Item BKR:ITEM:{parsed.entity_id} not found")
+        return {
+            "kind": "item",
+            "id": summary.item.id,
+            "code": summary.item.code,
+            "name": summary.item.name,
+            "redirect_url": f"/items/{summary.item.id}",
+        }
+    raise HTTPException(status_code=400, detail="Unrecognized QR code format. Expected BKR:LOC:<id> or BKR:ITEM:<id>.")
+
+
+@router.get("/qr/svg")
+async def render_qr_svg(
+    payload: str = Query(..., min_length=1, max_length=256),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    svg = QrService.generate_svg(payload)
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@router.get("/footprints/search")
+async def search_footprints(
+    q: str = Query(default="", max_length=120),
+    group: str = Query(default="all", max_length=40),
+    limit: int = Query(default=60, ge=1, le=250),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    fp_service = get_footprint_service()
+    results = fp_service.search(query=q, group=group, limit=limit)
+    return {
+        "count": len(results),
+        "total_indexed": fp_service.total_count,
+        "matched_images": fp_service.image_count,
+        "footprints": results,
+    }
+
+
+@router.get("/footprints/resolve")
+async def resolve_footprint(
+    identifier: str = Query(default="", alias="id"),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    found = get_footprint_service().resolve_one(identifier)
+    return {"found": bool(found), "footprint": found}
+
+
+@router.get("/footprints/image")
+async def get_footprint_image(
+    path: str = Query(..., min_length=1),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> FileResponse:
+    resolved = get_footprint_service().resolve_image_file(path)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Footprint image not found")
+    return FileResponse(resolved)
+
+
+@router.post("/ai/capture-text")
+async def capture_text_api(
+    body: TextCaptureRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, object]:
+    outcome = await LLMService.capture_from_text(
+        session=session,
+        prompt_text=body.prompt_text,
+        target_language=body.target_language,
+    )
+    return {
+        "result": outcome.result.model_dump(),
+        "provider_used": outcome.provider_used,
+        "used_fallback": outcome.used_fallback,
+        "warning": outcome.warning,
+    }
+
+
+@router.get("/locations")
+async def list_locations_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> list[dict[str, object]]:
+    locs = await InventoryService.list_locations(session)
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    return [
+        {
+            "id": loc.id,
+            "code": loc.code,
+            "name": loc.name,
+            "parent_id": loc.parent_id,
+            "breadcrumb": crumbs.get(loc.id or 0, loc.name),
+            "description": loc.description,
+            "image_path": loc.image_path,
+        }
+        for loc in locs
+    ]
+
+
+@router.post("/locations", status_code=status.HTTP_201_CREATED)
+async def create_location_api(
+    body: LocationCreate,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    loc = await InventoryService.create_location(
+        session,
+        name=body.name,
+        parent_id=body.parent_id,
+        description=body.description,
+    )
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    return {
+        "id": loc.id,
+        "code": loc.code,
+        "name": loc.name,
+        "parent_id": loc.parent_id,
+        "breadcrumb": crumbs.get(loc.id or 0, loc.name),
+    }
+
+
+@router.get("/items")
+async def list_items_api(
+    q: str = Query(default=""),
+    category_id: int | None = Query(default=None),
+    location_id: int | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> list[dict[str, object]]:
+    summaries = await InventoryService.search_items(
+        session,
+        query=q,
+        category_id=category_id,
+        location_id=location_id,
+    )
+    return [
+        {
+            "id": s.item.id,
+            "code": s.item.code,
+            "name": s.item.name,
+            "description": s.item.description,
+            "category_path": s.category_path,
+            "unit": s.item.unit,
+            "total_quantity": s.total_quantity,
+            "min_quantity": s.item.min_quantity,
+            "restock_status": s.item.restock_status.value,
+            "is_low_stock": s.is_low_stock,
+            "attributes": s.item.attributes,
+        }
+        for s in summaries
+    ]
+
+
+@router.post("/items", status_code=status.HTTP_201_CREATED)
+async def create_item_api(
+    body: ItemCreateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, object]:
+    can_approve_cat = current_user.has_permission("ai:approve_category") and body.approve_new_category
+    item = await InventoryService.create_item(
+        session,
+        name=body.name,
+        user_id=current_user.id,
+        plugin_type=body.plugin_type,
+        description=body.description,
+        category_id=body.category_id,
+        category_path=body.category_path,
+        allow_create_category=can_approve_cat,
+        unit=body.unit,
+        min_quantity=body.min_quantity,
+        storage_location_id=body.storage_location_id,
+        initial_quantity=body.initial_quantity,
+        fill_level=body.fill_level,
+        attributes=body.attributes,
+    )
+    summary = await InventoryService.get_item_summary(session, item.id or 0)
+    return {
+        "id": item.id,
+        "code": item.code,
+        "name": item.name,
+        "category_id": item.category_id,
+        "total_quantity": summary.total_quantity if summary else 0.0,
+        "restock_status": item.restock_status.value,
+        "attributes": item.attributes,
+    }
+
+
+@router.post("/items/{item_id}/stock")
+async def adjust_item_stock_api(
+    item_id: int,
+    body: StockAdjustRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> dict[str, object]:
+    try:
+        stock = await InventoryService.adjust_stock(
+            session,
+            item_id=item_id,
+            storage_location_id=body.storage_location_id,
+            user_id=current_user.id,
+            delta=body.delta,
+            set_quantity=body.set_quantity,
+            fill_level=body.fill_level,
+            reason=body.reason,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    summary = await InventoryService.get_item_summary(session, item_id)
+    return {
+        "item_id": item_id,
+        "storage_location_id": stock.storage_location_id,
+        "location_quantity": stock.quantity,
+        "total_quantity": summary.total_quantity if summary else stock.quantity,
+        "restock_status": summary.item.restock_status.value if summary else "OK",
+    }
+
+
+@router.get("/restock")
+async def list_restock_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> list[dict[str, object]]:
+    entries = await RestockService.list_restock_items(session)
+    return [
+        {
+            "item_id": e.summary.item.id,
+            "code": e.summary.item.code,
+            "name": e.summary.item.name,
+            "total_quantity": e.summary.total_quantity,
+            "min_quantity": e.summary.item.min_quantity,
+            "shortage": e.shortage,
+            "restock_status": e.summary.item.restock_status.value,
+            "restock_note": e.summary.item.restock_note,
+        }
+        for e in entries
+    ]
+
+
+@router.post("/restock/{item_id}/status")
+async def update_restock_status_api(
+    item_id: int,
+    body: RestockUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+) -> dict[str, object]:
+    try:
+        item = await RestockService.update_status(
+            session,
+            item_id=item_id,
+            restock_status=body.restock_status,
+            restock_note=body.restock_note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "item_id": item.id,
+        "restock_status": item.restock_status.value,
+        "restock_note": item.restock_note,
+    }
+
+
+@router.post("/restock/{item_id}/receive")
+async def receive_restock_api(
+    item_id: int,
+    body: RestockReceiveRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+) -> dict[str, object]:
+    try:
+        item = await RestockService.receive_stock(
+            session,
+            item_id=item_id,
+            quantity=body.quantity,
+            user_id=current_user.id,
+            storage_location_id=body.storage_location_id,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    summary = await InventoryService.get_item_summary(session, item_id)
+    return {
+        "item_id": item.id,
+        "total_quantity": summary.total_quantity if summary else 0.0,
+        "restock_status": item.restock_status.value,
+    }
+
+
+@router.get("/restock/export.csv")
+async def export_restock_csv_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    csv_text = await RestockService.export_csv(session)
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="beaker_restock_list.csv"'},
+    )
+
+
+@router.post("/backups/create")
+async def create_backup_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    archive = BackupService.create_backup_archive()
+    return {
+        "filename": archive.name,
+        "size_bytes": archive.stat().st_size,
+        "download_url": f"/api/backups/{archive.name}",
+    }
+
+
+@router.get("/backups/{filename}")
+async def download_backup_api(
+    filename: str,
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> FileResponse:
+    resolved = BackupService.resolve_backup_file(filename)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail="Backup archive not found")
+    return FileResponse(
+        resolved,
+        media_type="application/zip",
+        filename=resolved.name,
+    )
+
+
+@router.get("/export/inventory.csv")
+async def export_inventory_csv_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    csv_text = await BackupService.export_inventory_csv(session)
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="beaker_inventory.csv"'},
+    )
+
+
+@router.get("/export/inventory.json")
+async def export_inventory_json_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    json_text = await BackupService.export_inventory_json(session)
+    return Response(
+        content=json_text,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="beaker_inventory.json"'},
+    )
+
+
+@router.post("/import/csv/preview")
+async def preview_csv_import_api(
+    file: UploadFile = File(...),
+    _current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, object]:
+    raw = await file.read()
+    staged = BackupService.stage_csv_preview(raw, filename=file.filename or "import.csv")
+    return {
+        "token": staged.token,
+        "filename": staged.filename,
+        "headers": staged.headers,
+        "suggested_mapping": staged.suggested_mapping,
+        "sample_rows": staged.sample_rows,
+        "total_rows": len(staged.all_rows),
+    }
+
+
+@router.post("/import/csv/confirm")
+async def confirm_csv_import_api(
+    body: CsvMappingConfirmRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, int]:
+    try:
+        return await BackupService.execute_staged_csv_import(
+            session,
+            token=body.token,
+            mapping=body.mapping,
+            user_id=current_user.id,
+            default_location_id=body.default_location_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

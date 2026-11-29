@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application configuration loaded from environment variables and .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "BEAKER"
+    app_version: str = "0.1.0"
+
+    # Core & Database (local ./data/beaker.db default, /data/beaker.db in Docker)
+    data_dir: Path = Field(default=Path("./data"), alias="DATA_DIR")
+    database_url: str | None = Field(default=None, alias="DATABASE_URL")
+    default_locale: Literal["en", "de"] = Field(default="en", alias="DEFAULT_LOCALE")
+
+    # Auth & Kiosk (disabled | local | oidc)
+    auth_mode: Literal["disabled", "local", "oidc"] = Field(default="disabled", alias="AUTH_MODE")
+    admin_initial_user: str = Field(default="admin", alias="ADMIN_INITIAL_USER")
+    admin_initial_password: str = Field(default="changeme", alias="ADMIN_INITIAL_PASSWORD")
+    kiosk_auto_logout_seconds: int = Field(default=60, alias="KIOSK_AUTO_LOGOUT_SECONDS")
+
+    # Dual-Mode AI Inference (openai_compatible | gemini | anthropic)
+    llm_provider: Literal["openai_compatible", "gemini", "anthropic"] = Field(
+        default="openai_compatible",
+        alias="LLM_PROVIDER",
+    )
+    llm_base_url: str = Field(default="http://localhost:1234/v1", alias="LLM_BASE_URL")
+    llm_api_key: str = Field(default="not-needed", alias="LLM_API_KEY")
+    llm_model: str = Field(default="qwen2.5-14b-instruct", alias="LLM_MODEL")
+    llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS")
+
+    # Optional PartLens Coupling (Mandatory Zero-Dependency Default: false)
+    partlens_enabled: bool = Field(default=False, alias="PARTLENS_ENABLED")
+    partlens_api_url: str = Field(default="http://partlens:8000", alias="PARTLENS_API_URL")
+    partlens_api_key: str = Field(default="", alias="PARTLENS_API_KEY")
+
+    # Local plugin & asset paths
+    repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
+
+    @model_validator(mode="after")
+    def _resolve_database_url(self) -> "Settings":
+        if not self.database_url:
+            db_file = (self.data_dir / "beaker.db").resolve()
+            self.database_url = f"sqlite+aiosqlite:///{db_file}"
+        return self
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def locales_dir(self) -> Path:
+        return self.repo_root / "app" / "locales"
+
+    @property
+    def footprints_dir(self) -> Path:
+        return self.repo_root / "plugins" / "electronics" / "data" / "footprints"
+
+    @property
+    def sqlite_file_path(self) -> Path | None:
+        if self.database_url and self.database_url.startswith("sqlite"):
+            raw = self.database_url.split(":///", 1)[-1]
+            return Path(raw)
+        return None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

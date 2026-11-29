@@ -1,0 +1,660 @@
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_session
+from app.models import RestockStatus, TransactionReason
+from app.services import (
+    BackupService,
+    CurrentUserContext,
+    InventoryService,
+    LLMService,
+    QrService,
+    RestockService,
+    get_current_user,
+    get_footprint_service,
+    get_i18n_service,
+    require_permission,
+)
+from app.services.backup_service import IMPORTABLE_FIELDS
+from app.services.i18n_service import LOCALE_COOKIE_NAME
+
+router = APIRouter(tags=["views"])
+
+_settings = get_settings()
+templates = Jinja2Templates(directory=str(_settings.repo_root / "app" / "templates"))
+
+
+def _format_qty(val: float | int | None) -> str:
+    if val is None:
+        return "0"
+    f = float(val)
+    if f.is_integer():
+        return str(int(f))
+    return f"{f:.2f}".rstrip("0").rstrip(".")
+
+
+templates.env.filters["qty"] = _format_qty
+
+
+async def _base_context(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    active_nav: str = "dashboard",
+    **extra: Any,
+) -> dict[str, Any]:
+    settings = get_settings()
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(request=request, user=current_user.user)
+    t_fn = i18n.make_translator(locale)
+    restock_entries = await RestockService.list_restock_items(session)
+    ctx: dict[str, Any] = {
+        "request": request,
+        "current_user": current_user,
+        "locale": locale,
+        "t": t_fn,
+        "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
+        "settings": settings,
+        "active_nav": active_nav,
+        "restock_count": len(restock_entries),
+    }
+    ctx.update(extra)
+    return ctx
+
+
+async def _save_upload(upload: UploadFile | None, prefix: str = "img") -> str | None:
+    if upload is None or not upload.filename:
+        return None
+    raw = await upload.read()
+    if not raw:
+        return None
+    suffix = Path(upload.filename).suffix.lower()
+    if suffix not in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"):
+        suffix = ".jpg"
+    settings = get_settings()
+    settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = f"{prefix}_{uuid.uuid4().hex[:12]}{suffix}"
+    dest = settings.uploads_dir / safe_name
+    dest.write_bytes(raw)
+    return f"/uploads/{safe_name}"
+
+
+@router.get("/lang/{locale}")
+async def switch_language_redirect(
+    locale: str,
+    next_url: str = Query(default="/", alias="next"),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> RedirectResponse:
+    i18n = get_i18n_service()
+    normalized = i18n.normalize_locale(locale) or "en"
+    target = next_url if next_url.startswith("/") else "/"
+    resp = RedirectResponse(url=target, status_code=303)
+    resp.set_cookie(
+        key=LOCALE_COOKIE_NAME,
+        value=normalized,
+        max_age=60 * 60 * 24 * 365,
+        httponly=False,
+        samesite="lax",
+    )
+    return resp
+
+
+@router.get("/", response_class=HTMLResponse)
+async def kiosk_dashboard(
+    request: Request,
+    q: str = Query(default=""),
+    category_id: str = Query(default=""),
+    location_id: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
+    loc_int = int(location_id) if location_id.strip().isdigit() else None
+
+    # Allow scanning BKR:LOC:<id> or BKR:ITEM:<id> directly into the search bar
+    if q.strip().upper().startswith("BKR:"):
+        parsed = QrService.parse_code(q)
+        if parsed.kind == "location" and parsed.entity_id is not None:
+            return RedirectResponse(url=f"/locations/{parsed.entity_id}", status_code=303)
+        if parsed.kind == "item" and parsed.entity_id is not None:
+            return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
+
+    items = await InventoryService.search_items(
+        session,
+        query=q,
+        category_id=cat_int,
+        location_id=loc_int,
+    )
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="dashboard",
+        items=items,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
+        q=q,
+        selected_category_id=cat_int,
+        selected_location_id=loc_int,
+        total_items_count=len(items),
+        total_locations_count=len(locations),
+    )
+
+    if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-results":
+        return templates.TemplateResponse(request, "partials/item_list.html", ctx)
+    return templates.TemplateResponse(request, "dashboard.html", ctx)
+
+
+@router.get("/locations", response_class=HTMLResponse)
+async def locations_index(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    counts_by_loc: dict[int, int] = {}
+    for loc in locations:
+        if loc.id is not None:
+            rows = await InventoryService.get_location_stocks(session, loc.id)
+            counts_by_loc[loc.id] = len(rows)
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="locations",
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        counts_by_loc=counts_by_loc,
+    )
+    return templates.TemplateResponse(request, "locations.html", ctx)
+
+
+@router.post("/locations/create")
+async def create_location_form(
+    name: str = Form(...),
+    parent_id: str = Form(default=""),
+    description: str = Form(default=""),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    p_id = int(parent_id) if parent_id.strip().isdigit() else None
+    img_path = await _save_upload(photo, prefix="loc")
+    loc = await InventoryService.create_location(
+        session,
+        name=name,
+        parent_id=p_id,
+        description=description,
+        image_path=img_path,
+    )
+    return RedirectResponse(url=f"/locations/{loc.id}", status_code=303)
+
+
+@router.get("/locations/{location_id}", response_class=HTMLResponse)
+async def location_dashboard(
+    location_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    loc = await InventoryService.get_location(session, location_id)
+    if loc is None:
+        raise HTTPException(status_code=404, detail="Storage location not found")
+
+    all_locs = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    child_locs = [c for c in all_locs if c.parent_id == location_id]
+    stock_rows = await InventoryService.get_location_stocks(session, location_id)
+    qr_svg = QrService.generate_svg(loc.code or f"BKR:LOC:{loc.id}", box_size=6, border=2)
+    recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=location_id)
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="locations",
+        location=loc,
+        breadcrumb=loc_crumbs.get(location_id, loc.name),
+        child_locations=child_locs,
+        stock_rows=stock_rows,
+        qr_svg=qr_svg,
+        recent_transactions=recent_tx,
+        loc_crumbs=loc_crumbs,
+    )
+    return templates.TemplateResponse(request, "location_detail.html", ctx)
+
+
+@router.post("/locations/{location_id}/photo")
+async def update_location_photo(
+    location_id: int,
+    photo: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    loc = await InventoryService.get_location(session, location_id)
+    if loc is None:
+        raise HTTPException(status_code=404, detail="Storage location not found")
+    img_path = await _save_upload(photo, prefix=f"loc{location_id}")
+    if img_path:
+        loc.image_path = img_path
+        await session.commit()
+    return RedirectResponse(url=f"/locations/{location_id}", status_code=303)
+
+
+@router.get("/items/capture", response_class=HTMLResponse)
+async def capture_item_view(
+    request: Request,
+    location_id: int | None = Query(default=None),
+    prefill_value: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
+    fp_service = get_footprint_service()
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="capture",
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
+        preselected_location_id=location_id,
+        prefill_value=prefill_value,
+        footprint_total=fp_service.total_count,
+        footprint_images=fp_service.image_count,
+    )
+    return templates.TemplateResponse(request, "capture.html", ctx)
+
+
+@router.post("/items/capture/analyze", response_class=HTMLResponse)
+async def analyze_capture_htmx(
+    request: Request,
+    prompt_text: str = Form(...),
+    storage_location_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> HTMLResponse:
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(request=request, user=current_user.user)
+    target_lang = "de" if locale == "de" else "en"
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+
+    outcome = await LLMService.capture_from_text(
+        session=session,
+        prompt_text=prompt_text,
+        target_language=target_lang,
+    )
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
+    fp_resolved = get_footprint_service().resolve_one(outcome.result.attributes.get("footprint"))
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="capture",
+        prompt_text=prompt_text,
+        outcome=outcome,
+        draft=outcome.result,
+        fp_resolved=fp_resolved,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
+        preselected_location_id=loc_int,
+    )
+    return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+
+
+@router.post("/items/create")
+async def create_item_form(
+    name: str = Form(...),
+    description: str = Form(default=""),
+    category_id: str = Form(default=""),
+    category_path_str: str = Form(default=""),
+    approve_new_category: str = Form(default="true"),
+    unit: str = Form(default="pcs"),
+    min_quantity: float = Form(default=0.0),
+    storage_location_id: str = Form(default=""),
+    initial_quantity: float = Form(default=1.0),
+    attr_value: str = Form(default=""),
+    attr_footprint: str = Form(default=""),
+    attr_package: str = Form(default=""),
+    attr_mpn: str = Form(default=""),
+    attr_manufacturer: str = Form(default=""),
+    attr_voltage: str = Form(default=""),
+    attr_datasheet_url: str = Form(default=""),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> RedirectResponse:
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    cat_parts = [
+        p.strip()
+        for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
+        if p.strip()
+    ]
+    can_approve = (
+        approve_new_category.lower() in ("true", "1", "on", "yes")
+        and current_user.has_permission("ai:approve_category")
+    )
+    img_path = await _save_upload(photo, prefix="item")
+
+    attrs = {
+        "value": attr_value.strip(),
+        "footprint": attr_footprint.strip(),
+        "package": attr_package.strip(),
+        "mpn": attr_mpn.strip(),
+        "manufacturer": attr_manufacturer.strip(),
+        "voltage": attr_voltage.strip(),
+        "datasheet_url": attr_datasheet_url.strip(),
+    }
+
+    item = await InventoryService.create_item(
+        session,
+        name=name,
+        user_id=current_user.id,
+        plugin_type="electronics",
+        description=description,
+        category_id=cat_int,
+        category_path=cat_parts or None,
+        allow_create_category=can_approve,
+        unit=unit,
+        min_quantity=min_quantity,
+        storage_location_id=loc_int,
+        initial_quantity=initial_quantity,
+        attributes=attrs,
+        image_path=img_path,
+    )
+    return RedirectResponse(url=f"/items/{item.id}", status_code=303)
+
+
+@router.get("/items/{item_id}", response_class=HTMLResponse)
+async def item_detail_view(
+    item_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    summary = await InventoryService.get_item_summary(session, item_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    fp_resolved = get_footprint_service().resolve_one(
+        (summary.item.attributes or {}).get("footprint")
+        or (summary.item.attributes or {}).get("package")
+    )
+    qr_svg = QrService.generate_svg(summary.item.code or f"BKR:ITEM:{item_id}", box_size=6, border=2)
+    recent_tx = await InventoryService.list_recent_transactions(session, limit=10, item_id=item_id)
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="dashboard",
+        summary=summary,
+        item=summary.item,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        fp_resolved=fp_resolved,
+        qr_svg=qr_svg,
+        recent_transactions=recent_tx,
+    )
+    return templates.TemplateResponse(request, "item_detail.html", ctx)
+
+
+@router.post("/stocks/adjust", response_class=HTMLResponse)
+async def adjust_stock_htmx(
+    request: Request,
+    item_id: int = Form(...),
+    storage_location_id: int = Form(...),
+    delta: float = Form(default=0.0),
+    view_mode: str = Form(default="location_row"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> Response:
+    await InventoryService.adjust_stock(
+        session,
+        item_id=item_id,
+        storage_location_id=storage_location_id,
+        user_id=current_user.id,
+        delta=delta,
+        reason=TransactionReason.USAGE if delta < 0 else TransactionReason.INVENTORY,
+    )
+
+    if request.headers.get("HX-Request") != "true":
+        referer = request.headers.get("referer") or f"/items/{item_id}"
+        return RedirectResponse(url=referer, status_code=303)
+
+    if view_mode == "dashboard_card":
+        summary = await InventoryService.get_item_summary(session, item_id)
+        ctx = await _base_context(request, session, current_user, s=summary)
+        return templates.TemplateResponse(request, "partials/item_card.html", ctx)
+
+    rows = await InventoryService.get_location_stocks(session, storage_location_id)
+    matched = next((r for r in rows if r.item.id == item_id), None)
+    if matched is None:
+        return HTMLResponse("")
+    ctx = await _base_context(request, session, current_user, row=matched)
+    return templates.TemplateResponse(request, "partials/location_stock_row.html", ctx)
+
+
+@router.get("/labels/print", response_class=HTMLResponse)
+async def print_label_view(
+    request: Request,
+    entity_type: str = Query(..., alias="type"),
+    entity_id: int = Query(..., alias="id"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    if entity_type == "location":
+        loc = await InventoryService.get_location(session, entity_id)
+        if loc is None:
+            raise HTTPException(status_code=404, detail="Location not found")
+        crumbs = await InventoryService.build_location_breadcrumbs(session)
+        code = loc.code or f"BKR:LOC:{loc.id}"
+        title = loc.name
+        subtitle = crumbs.get(entity_id, loc.name)
+        meta_line = loc.description or ""
+        back_url = f"/locations/{entity_id}"
+    elif entity_type == "item":
+        summary = await InventoryService.get_item_summary(session, entity_id)
+        if summary is None:
+            raise HTTPException(status_code=404, detail="Item not found")
+        code = summary.item.code or f"BKR:ITEM:{summary.item.id}"
+        title = summary.item.name
+        subtitle = summary.category_path
+        attrs = summary.item.attributes or {}
+        meta_parts = [str(attrs[k]) for k in ("value", "package", "mpn") if attrs.get(k)]
+        meta_line = " · ".join(meta_parts)
+        back_url = f"/items/{entity_id}"
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported label type")
+
+    qr_svg = QrService.generate_svg(code, box_size=7, border=1)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="locations",
+        label_code=code,
+        label_title=title,
+        label_subtitle=subtitle,
+        label_meta=meta_line,
+        qr_svg=qr_svg,
+        back_url=back_url,
+    )
+    return templates.TemplateResponse(request, "label_print.html", ctx)
+
+
+@router.get("/restock", response_class=HTMLResponse)
+async def restock_view(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    entries = await RestockService.list_restock_items(session)
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="restock",
+        entries=entries,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+    )
+    return templates.TemplateResponse(request, "restock.html", ctx)
+
+
+@router.post("/restock/{item_id}/status")
+async def update_restock_status_form(
+    item_id: int,
+    restock_status: str = Form(...),
+    restock_note: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+) -> RedirectResponse:
+    status_enum = RestockStatus(restock_status)
+    await RestockService.update_status(
+        session,
+        item_id=item_id,
+        restock_status=status_enum,
+        restock_note=restock_note,
+    )
+    return RedirectResponse(url="/restock", status_code=303)
+
+
+@router.post("/restock/{item_id}/receive")
+async def receive_restock_form(
+    item_id: int,
+    quantity: float = Form(...),
+    storage_location_id: str = Form(default=""),
+    note: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+) -> RedirectResponse:
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    await RestockService.receive_stock(
+        session,
+        item_id=item_id,
+        quantity=quantity,
+        user_id=current_user.id,
+        storage_location_id=loc_int,
+        note=note,
+    )
+    return RedirectResponse(url="/restock", status_code=303)
+
+
+@router.get("/admin/data", response_class=HTMLResponse)
+async def data_portability_view(
+    request: Request,
+    imported: int | None = Query(default=None),
+    skipped: int | None = Query(default=None),
+    backup_created: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    backups = BackupService.list_backups()
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="data",
+        backups=backups,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        imported_count=imported,
+        skipped_count=skipped,
+        backup_created=backup_created,
+    )
+    return templates.TemplateResponse(request, "data_admin.html", ctx)
+
+
+@router.post("/admin/backups/create")
+async def create_backup_form(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> RedirectResponse:
+    archive = BackupService.create_backup_archive()
+    return RedirectResponse(url=f"/admin/data?backup_created={archive.name}", status_code=303)
+
+
+@router.post("/admin/import/preview", response_class=HTMLResponse)
+async def preview_csv_htmx(
+    request: Request,
+    csv_file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> HTMLResponse:
+    raw = await csv_file.read()
+    staged = BackupService.stage_csv_preview(raw, filename=csv_file.filename or "import.csv")
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="data",
+        staged=staged,
+        importable_fields=IMPORTABLE_FIELDS,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+    )
+    return templates.TemplateResponse(request, "partials/csv_preview.html", ctx)
+
+
+@router.post("/admin/import/confirm")
+async def confirm_csv_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> RedirectResponse:
+    form = await request.form()
+    token = str(form.get("token") or "")
+    default_loc_raw = str(form.get("default_location_id") or "")
+    default_loc = int(default_loc_raw) if default_loc_raw.isdigit() else None
+
+    mapping: dict[str, str] = {}
+    for key, val in form.items():
+        if key.startswith("map__"):
+            col_header = key.removeprefix("map__")
+            mapping[col_header] = str(val)
+
+    stats = await BackupService.execute_staged_csv_import(
+        session,
+        token=token,
+        mapping=mapping,
+        user_id=current_user.id,
+        default_location_id=default_loc,
+    )
+    return RedirectResponse(
+        url=f"/admin/data?imported={stats['imported']}&skipped={stats['skipped']}",
+        status_code=303,
+    )
