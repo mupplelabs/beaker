@@ -2,108 +2,251 @@
 {% block title %}{{ t("dashboard.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-{% if batch_created %}
-  <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("dashboard.batch_created_msg", count=batch_created) }}</strong>
-  </div>
-{% endif %}
-
 <div class="page-header">
   <div>
     <h1>{{ t("dashboard.heading") }}</h1>
     <p class="page-subtitle">{{ t("dashboard.subheading") }}</p>
   </div>
-  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-    <a href="/items/capture" class="btn btn-primary">
-      <span>+ {{ t("dashboard.cta_capture") }}</span>
-    </a>
-    <a href="/locations" class="btn">
-      <span>{{ t("dashboard.cta_create_bin") }}</span>
-    </a>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <button type="button" class="btn" @click="openToolsDrawer()">
+      ⚡ {{ t("capture.open_resistor_tool") }}
+    </button>
+    <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
   </div>
 </div>
 
-<div class="stats-strip">
-  <a href="/" class="stat-tile">
-    <span class="stat-label">{{ t("dashboard.stat_items") }}</span>
-    <span class="stat-value">{{ total_items_count }}</span>
-  </a>
-  <a href="/locations" class="stat-tile">
-    <span class="stat-label">{{ t("dashboard.stat_locations") }}</span>
-    <span class="stat-value">{{ total_locations_count }}</span>
-  </a>
-  <a href="/restock" class="stat-tile {% if restock_count > 0 %}stat-tile-Highlight{% endif %}">
-    <span class="stat-label">{{ t("dashboard.stat_restock") }}</span>
-    <span class="stat-value">{{ restock_count }}</span>
-  </a>
-</div>
-
-<search class="panel" style="margin-bottom: 20px;">
-  <form
-    action="/"
-    method="GET"
-    hx-get="/"
-    hx-target="#inventory-results"
-    hx-push-url="true"
-    hx-indicator="#search-spinner"
-  >
-    <div class="search-bar-grid">
-      <div class="field-group" style="margin-block-end: 0;">
-        <label for="kiosk-search-q">{{ t("dashboard.search_label") }}</label>
-        <input
-          type="search"
-          id="kiosk-search-q"
-          name="q"
-          value="{{ q }}"
-          placeholder="{{ t('dashboard.search_placeholder') }}"
-          autocorrect="off"
-          autocapitalize="none"
-          spellcheck="false"
-          hx-get="/"
-          hx-trigger="input changed delay:280ms, search"
-          hx-target="#inventory-results"
-          hx-include="closest form"
-        >
-      </div>
-
-      <div class="field-group" style="margin-block-end: 0;">
-        <label for="filter-location">{{ t("dashboard.filter_location") }}</label>
-        <select id="filter-location" name="location_id">
-          <option value="">{{ t("dashboard.filter_location") }}</option>
-          {% for loc in locations %}
-            <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
-              {{ loc_crumbs.get(loc.id, loc.name) }}
-            </option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <div class="field-group" style="margin-block-end: 0;">
-        <label for="filter-category">{{ t("dashboard.filter_category") }}</label>
-        <select id="filter-category" name="category_id">
-          <option value="">{{ t("dashboard.filter_category") }}</option>
-          {% for cat_id, parts in cat_paths.items() %}
-            <option value="{{ cat_id }}" {% if selected_category_id == cat_id %}selected{% endif %}>
-              {{ parts | join(" › ") }}
-            </option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <div style="display: flex; gap: 8px; align-items: center;">
-        <button type="submit" class="btn btn-primary">
-          <span id="search-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          <span>{{ t("dashboard.search_btn") }}</span>
-        </button>
-        {% if q or selected_location_id or selected_category_id %}
-          <a href="/" class="btn">{{ t("dashboard.clear_filters") }}</a>
-        {% endif %}
-      </div>
+{% if batch_created %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <div>
+      <strong>✓ {{ t("dashboard.batch_created_msg", count=batch_created) }}</strong>
     </div>
-  </form>
-</search>
+  </div>
+{% endif %}
 
-<div id="inventory-results">
-  {% include "partials/item_list.html" %}
+<!-- =========================================================================
+     4 Compact KPI Summary Cards (Tracked Parts, Storage Bins, Restock, Footprints)
+     ========================================================================= -->
+<section class="kpi-grid-4" aria-label="Workshop summary metrics">
+  <a href="/inventory" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_items") }}</span>
+      <span class="badge badge-info">📦</span>
+    </div>
+    <span class="kpi-value">{{ global_item_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_items_sub") }}</span>
+  </a>
+
+  <a href="/locations" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_locations") }}</span>
+      <span class="badge">🗄️</span>
+    </div>
+    <span class="kpi-value">{{ global_bin_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_locations_sub") }}</span>
+  </a>
+
+  <a href="/restock" class="kpi-card {% if restock_count > 0 %}kpi-card-alert{% endif %}">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_restock") }}</span>
+      <span class="badge {{ 'badge-warn' if restock_count > 0 else 'badge-ok' }}">
+        {{ '▲' if restock_count > 0 else '✓' }}
+      </span>
+    </div>
+    <span class="kpi-value" style="{{ 'color: var(--amber);' if restock_count > 0 else '' }}">{{ restock_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_restock_sub") }}</span>
+  </a>
+
+  <a href="/items/capture" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_footprints") }}</span>
+      <span class="badge badge-ok">🔌</span>
+    </div>
+    <span class="kpi-value">{{ footprint_total }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_footprints_sub") }}</span>
+  </a>
+</section>
+
+<!-- =========================================================================
+     50/50 Split Workspace: Left = Quick Multimodal Capture & Scan,
+     Right = Recent & Low Stock Items with Direct -1 / +1 HTMX Booking
+     ========================================================================= -->
+<div class="split-50-50">
+  <!-- Left 50%: Multimodal Quick Capture & Scan -->
+  <section class="panel" aria-labelledby="quick-capture-heading" x-data="multimodalCapture()">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+      <div>
+        <h2 id="quick-capture-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+          ✨ {{ t("dashboard.quick_capture_title") }}
+        </h2>
+        <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+          {{ t("dashboard.quick_capture_sub") }}
+        </p>
+      </div>
+
+      <button type="button" class="btn btn-scan" style="padding: 6px 12px;" @click="$dispatch('open-qr-modal')">
+        ⛶ {{ t("nav.scan_qr") }}
+      </button>
+    </div>
+
+    <div class="segmented-pills" style="margin-bottom: 14px;">
+      <button
+        type="button"
+        class="segmented-pill"
+        :class="inputMode === 'photo' ? 'is-active' : ''"
+        @click="inputMode = 'photo'"
+      >
+        📷 {{ t("dashboard.tab_photo") }}
+      </button>
+      <button
+        type="button"
+        class="segmented-pill"
+        :class="inputMode === 'text' ? 'is-active' : ''"
+        @click="inputMode = 'text'"
+      >
+        ⌨️ {{ t("dashboard.tab_text") }}
+      </button>
+    </div>
+
+    <form action="/items/capture/analyze" method="POST" enctype="multipart/form-data">
+      <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
+
+      <div class="field-group" x-show="inputMode === 'photo'">
+        <div class="capture-media-grid">
+          <label class="file-btn-label" for="dash-camera-input">
+            <span aria-hidden="true">📷</span>
+            <span>{{ t("capture.btn_camera") }}</span>
+            <input
+              type="file"
+              id="dash-camera-input"
+              name="camera_image"
+              accept="image/*"
+              capture="environment"
+              x-ref="cameraInput"
+              @change="onCameraFile($event)"
+            >
+          </label>
+
+          <label class="file-btn-label" for="dash-file-input">
+            <span aria-hidden="true">🖼</span>
+            <span>{{ t("capture.btn_file_upload") }}</span>
+            <input
+              type="file"
+              id="dash-file-input"
+              name="upload_image"
+              accept="image/*"
+              x-ref="uploadInput"
+              @change="onUploadFile($event)"
+            >
+          </label>
+
+          <button
+            type="button"
+            class="btn btn-scan"
+            @click="webcamActive ? stopWebcam() : startWebcam()"
+          >
+            <span aria-hidden="true">🎥</span>
+            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
+              {{ t("capture.btn_webcam_open") }}
+            </span>
+          </button>
+        </div>
+
+        <div class="webcam-stage" x-show="webcamActive" x-cloak>
+          <video x-ref="webcamVideo" autoplay playsinline muted></video>
+          <div style="display: flex; gap: 10px; margin-top: 10px;">
+            <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
+              📸 {{ t("capture.btn_webcam_snap") }}
+            </button>
+            <button type="button" class="btn" @click="stopWebcam()">
+              {{ t("capture.btn_webcam_close") }}
+            </button>
+          </div>
+        </div>
+
+        <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
+          <strong x-text="webcamError"></strong>
+        </div>
+
+        <div class="capture-preview-card" x-show="previewUrl" x-cloak>
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
+            <div style="min-width: 0;">
+              <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
+              <div class="mono" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 4px; word-break: break-all;" x-text="previewLabel"></div>
+            </div>
+          </div>
+          <button type="button" class="btn" @click="clearPhoto()">✕ {{ t("capture.btn_clear_photo") }}</button>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label for="quick-capture-prompt">{{ t("capture.prompt_label") }}</label>
+        <textarea
+          id="quick-capture-prompt"
+          name="prompt_text"
+          style="min-block-size: 78px;"
+          placeholder="{{ t('capture.prompt_placeholder') }}"
+        ></textarea>
+      </div>
+
+      <div class="field-row-2" style="align-items: end;">
+        <div class="field-group" style="margin-block-end: 0;">
+          <label for="quick-capture-bin">{{ t("capture.target_bin_label") }}</label>
+          <select id="quick-capture-bin" name="storage_location_id">
+            <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+            {% for loc in locations %}
+              <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%;">
+          <span>{{ t("capture.analyze_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Right 50%: Recent & Low Stock Items -->
+  <section class="panel" aria-labelledby="recent-low-heading">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;">
+      <div>
+        <h2 id="recent-low-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+          📦 {{ t("dashboard.recent_low_title") }}
+        </h2>
+        <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+          {{ t("dashboard.recent_low_sub") }}
+        </p>
+      </div>
+      <a href="/inventory" class="btn" style="padding: 6px 12px; font-size: 0.84rem;">
+        {{ t("dashboard.view_all_inventory") }}
+      </a>
+    </div>
+
+    <form
+      action="/"
+      method="GET"
+      hx-get="/"
+      hx-target="#inventory-results"
+      hx-trigger="submit, input changed delay:240ms from:#dashboard-filter-q"
+      style="display: flex; gap: 8px; margin-bottom: 12px;"
+    >
+      <label for="dashboard-filter-q" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
+      <input
+        type="search"
+        id="dashboard-filter-q"
+        name="q"
+        value="{{ q }}"
+        placeholder="{{ t('dashboard.search_placeholder') }}"
+        autocorrect="off"
+        spellcheck="false"
+      >
+      <button type="submit" class="btn">{{ t("dashboard.search_btn") }}</button>
+    </form>
+
+    <div id="inventory-results">
+      {% include "partials/dashboard_items_table.html" %}
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -46,6 +46,146 @@ window.addEventListener("storage", (event) => {
 
 document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
+  // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
+  // -----------------------------------------------------------------------
+  Alpine.data("appShell", () => ({
+    sidebarCollapsed: false,
+    kioskMode: false,
+    inventoryMenuOpen: true,
+    toolsDrawerOpen: false,
+    itemDrawerOpen: false,
+    itemDrawerLoading: false,
+    activeDrawerItemId: null,
+    omniOpen: false,
+    omniQuery: "",
+
+    init() {
+      try {
+        const storedKiosk = localStorage.getItem("beaker_kiosk_mode");
+        if (storedKiosk === "true") {
+          this.kioskMode = true;
+        }
+        const storedSidebar = localStorage.getItem("beaker_sidebar_collapsed");
+        if (storedSidebar !== null) {
+          this.sidebarCollapsed = storedSidebar === "true";
+        } else if (window.innerWidth <= 900) {
+          this.sidebarCollapsed = true;
+        }
+      } catch (_err) {}
+
+      this.applyKioskBodyClass();
+
+      window.addEventListener("beaker-close-drawers", () => {
+        this.toolsDrawerOpen = false;
+        this.itemDrawerOpen = false;
+        this.omniOpen = false;
+      });
+
+      window.addEventListener("beaker-open-item-drawer", (ev) => {
+        if (ev.detail && ev.detail.itemId) {
+          this.openItemDrawer(ev.detail.itemId);
+        }
+      });
+    },
+
+    applyKioskBodyClass() {
+      document.body.classList.toggle("kiosk-mode", Boolean(this.kioskMode));
+    },
+
+    toggleSidebar() {
+      this.sidebarCollapsed = !this.sidebarCollapsed;
+      try {
+        localStorage.setItem("beaker_sidebar_collapsed", String(this.sidebarCollapsed));
+      } catch (_err) {}
+    },
+
+    toggleKioskMode() {
+      this.setKioskMode(!this.kioskMode);
+    },
+
+    setKioskMode(enabled) {
+      this.kioskMode = Boolean(enabled);
+      this.applyKioskBodyClass();
+      try {
+        localStorage.setItem("beaker_kiosk_mode", String(this.kioskMode));
+      } catch (_err) {}
+    },
+
+    openToolsDrawer() {
+      this.itemDrawerOpen = false;
+      this.omniOpen = false;
+      this.toolsDrawerOpen = true;
+    },
+
+    closeToolsDrawer() {
+      this.toolsDrawerOpen = false;
+    },
+
+    async openItemDrawer(itemId) {
+      if (!itemId) return;
+      this.toolsDrawerOpen = false;
+      this.omniOpen = false;
+      this.activeDrawerItemId = itemId;
+      this.itemDrawerOpen = true;
+      this.itemDrawerLoading = true;
+
+      const container = document.getElementById("item-detail-drawer-body");
+      try {
+        if (typeof htmx !== "undefined" && container) {
+          await htmx.ajax("GET", `/items/${encodeURIComponent(itemId)}/drawer`, {
+            target: "#item-detail-drawer-body",
+            swap: "innerHTML",
+          });
+        } else if (container) {
+          const resp = await fetch(`/items/${encodeURIComponent(itemId)}/drawer`);
+          if (resp.ok) {
+            container.innerHTML = await resp.text();
+          }
+        }
+      } catch (_err) {
+        window.location.href = `/items/${encodeURIComponent(itemId)}`;
+      } finally {
+        this.itemDrawerLoading = false;
+      }
+    },
+
+    closeItemDrawer() {
+      this.itemDrawerOpen = false;
+    },
+
+    closeOmni() {
+      this.omniOpen = false;
+    },
+
+    onGlobalKeydown(event) {
+      if (event.key === "Escape") {
+        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen) {
+          this.toolsDrawerOpen = false;
+          this.itemDrawerOpen = false;
+          this.omniOpen = false;
+        }
+        return;
+      }
+      const isCmdK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+      const tag = (event.target && event.target.tagName) || "";
+      const inEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(event.target && event.target.isContentEditable);
+
+      if (isCmdK || (event.key === "/" && !inEditable && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          event.preventDefault();
+          input.focus();
+          input.select();
+        }
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
   // In-Browser QR & Barcode Scanner Modal Controller (html5-qrcode)
   // -----------------------------------------------------------------------
   Alpine.data("qrScannerModal", () => ({
@@ -54,6 +194,10 @@ document.addEventListener("alpine:init", () => {
     statusText: window.beakerT("scanner.status_idle"),
     errorText: "",
     qrInstance: null,
+
+    init() {
+      window.addEventListener("open-qr-modal", () => this.openModal());
+    },
 
     openModal() {
       const dlg = this.$refs.dialog;
@@ -252,6 +396,7 @@ document.addEventListener("alpine:init", () => {
   // Multimodal Component Capture Controller (Camera, Upload & Live Webcam)
   // -----------------------------------------------------------------------
   Alpine.data("multimodalCapture", () => ({
+    inputMode: "photo",
     previewUrl: "",
     previewLabel: "",
     objectUrl: null,

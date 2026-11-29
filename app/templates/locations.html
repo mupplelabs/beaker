@@ -1,105 +1,145 @@
 {% extends "base.html" %}
-{% block title %}{{ t("locations.heading") }} | {{ t("app.title") }}{% endblock %}
+{% block title %}{% if location %}{{ location.name }} ({{ location.code }}) | {% endif %}{{ t("locations.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>{{ t("locations.heading") }}</h1>
-    <p class="page-subtitle">{{ t("locations.subheading") }}</p>
-  </div>
-</div>
+<div x-data="{ showCreateForm: {{ 'true' if not tree_nodes else 'false' }}, activeLocId: {{ selected_location_id if selected_location_id else 'null' }} }">
+  <div class="page-header">
+    <div>
+      <h1>{{ t("locations.heading") }}</h1>
+      <p class="page-subtitle">{{ t("locations.subheading") }}</p>
+    </div>
 
-<div class="split-layout">
-  <section class="panel" aria-labelledby="create-loc-heading">
-    <h2 id="create-loc-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
-      {{ t("locations.create_title") }}
-    </h2>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      <button type="button" class="btn btn-scan" @click="$dispatch('open-qr-modal')">
+        ⛶ {{ t("nav.scan_qr") }}
+      </button>
+      <button type="button" class="btn btn-primary" @click="showCreateForm = !showCreateForm">
+        + {{ t("locations.new_bin_btn") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Collapsible Create Storage Location Form -->
+  <section
+    class="panel"
+    aria-labelledby="create-loc-heading"
+    x-show="showCreateForm"
+    {% if tree_nodes %}x-cloak{% endif %}
+    style="margin-bottom: 20px;"
+  >
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;">
+      <h2 id="create-loc-heading" style="margin: 0; font-size: 1.08rem; color: var(--text-bright);">
+        + {{ t("locations.create_title") }}
+      </h2>
+      {% if tree_nodes %}
+        <button type="button" class="btn btn-icon-compact" @click="showCreateForm = false" aria-label="{{ t('common.close') }}">✕</button>
+      {% endif %}
+    </div>
 
     <form action="/locations/create" method="POST" enctype="multipart/form-data">
-      <div class="field-group">
-        <label for="loc-name">{{ t("locations.name_label") }} *</label>
-        <input
-          type="text"
-          id="loc-name"
-          name="name"
-          required
-          placeholder="{{ t('locations.name_placeholder') }}"
-        >
+      <div class="field-row-2">
+        <div class="field-group">
+          <label for="loc-name">{{ t("locations.name_label") }} *</label>
+          <input
+            type="text"
+            id="loc-name"
+            name="name"
+            required
+            placeholder="{{ t('locations.name_placeholder') }}"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="loc-parent">{{ t("locations.parent_label") }}</label>
+          <select id="loc-parent" name="parent_id">
+            <option value="">{{ t("locations.parent_none") }}</option>
+            {% for loc in locations %}
+              <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
+                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
 
-      <div class="field-group">
-        <label for="loc-parent">{{ t("locations.parent_label") }}</label>
-        <select id="loc-parent" name="parent_id">
-          <option value="">{{ t("locations.parent_none") }}</option>
-          {% for loc in locations %}
-            <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-          {% endfor %}
-        </select>
-      </div>
+      <div class="field-row-2" style="align-items: end;">
+        <div class="field-group" style="margin-block-end: 0;">
+          <label for="loc-desc">{{ t("locations.desc_label") }}</label>
+          <input
+            type="text"
+            id="loc-desc"
+            name="description"
+            placeholder="{{ t('locations.desc_placeholder') }}"
+          >
+        </div>
 
-      <div class="field-group">
-        <label for="loc-desc">{{ t("locations.desc_label") }}</label>
-        <input
-          type="text"
-          id="loc-desc"
-          name="description"
-          placeholder="{{ t('locations.desc_placeholder') }}"
-        >
+        <div style="display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
+          <div class="field-group" style="margin-block-end: 0; flex: 1; min-width: 190px;">
+            <label for="loc-photo">{{ t("locations.photo_label") }}</label>
+            <input type="file" id="loc-photo" name="photo" accept="image/*" capture="environment">
+          </div>
+          <button type="submit" class="btn btn-accent">
+            + {{ t("locations.create_btn") }}
+          </button>
+        </div>
       </div>
-
-      <div class="field-group">
-        <label for="loc-photo">{{ t("locations.photo_label") }}</label>
-        <input type="file" id="loc-photo" name="photo" accept="image/*">
-      </div>
-
-      <button type="submit" class="btn btn-primary" style="width: 100%;">
-        + {{ t("locations.create_btn") }}
-      </button>
     </form>
   </section>
 
-  <section aria-label="{{ t('locations.heading') }}">
-    {% if locations %}
-      <div class="items-grid">
-        {% for loc in locations %}
-          <article class="item-card">
-            <div>
-              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
-                <h3 class="item-card-title">
-                  <a href="/locations/{{ loc.id }}">{{ loc.name }}</a>
-                </h3>
-                <span class="badge mono">{{ loc.code }}</span>
-              </div>
-              <div class="mono" style="font-size: 0.8rem; color: var(--cyan); margin-top: 4px;">
-                {{ loc_crumbs.get(loc.id, loc.name) }}
-              </div>
-              {% if loc.description %}
-                <p style="margin: 8px 0 0; font-size: 0.85rem; color: var(--text-secondary);">
-                  {{ loc.description }}
-                </p>
-              {% endif %}
-            </div>
+  <!-- Master-Detail Split: Left (5 cols) Location Tree, Right (7 cols) Selected Bin Detail -->
+  <div class="master-detail-locations">
+    <!-- Left Master Column: Indented Location Hierarchy Tree -->
+    <aside class="panel" aria-labelledby="loc-tree-heading">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px;">
+        <h2 id="loc-tree-heading" style="margin: 0; font-size: 1.02rem; color: var(--text-bright);">
+          🗄️ {{ t("locations.tree_title") }}
+        </h2>
+        <span class="badge mono">{{ tree_nodes | length }}</span>
+      </div>
 
-            <div class="stock-action-bar">
-              <span class="badge badge-info">
-                {{ t("locations.items_stored", count=counts_by_loc.get(loc.id, 0)) }}
-              </span>
-              <div style="display: flex; gap: 8px;">
-                <a href="/labels/print?type=location&id={{ loc.id }}" class="btn" aria-label="{{ t('locations.print_label_btn') }} {{ loc.name }}">
-                  QR
-                </a>
-                <a href="/locations/{{ loc.id }}" class="btn btn-primary">→</a>
+      {% if tree_nodes %}
+        <div class="loc-tree-list" role="tree" aria-label="{{ t('locations.tree_title') }}">
+          {% for node in tree_nodes %}
+            {% set loc = node.loc %}
+            <a
+              href="/locations/{{ loc.id }}"
+              hx-get="/locations/{{ loc.id }}"
+              hx-target="#location-detail-pane"
+              hx-swap="innerHTML"
+              hx-push-url="true"
+              @click="activeLocId = {{ loc.id }}"
+              class="loc-tree-node"
+              :class="activeLocId === {{ loc.id }} ? 'is-selected' : ''"
+              style="margin-inline-start: {{ (node.depth * 18) if node.depth < 5 else 72 }}px;"
+              role="treeitem"
+            >
+              <div style="min-width: 0;">
+                <div style="font-weight: 700; display: flex; align-items: center; gap: 7px;">
+                  <span aria-hidden="true">{{ "🗄️" if node.depth == 0 and node.has_children else ("🧰" if node.has_children else "📦") }}</span>
+                  <span style="word-break: break-word;">{{ loc.name }}</span>
+                </div>
+                <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;">
+                  {{ loc.code }}
+                </div>
               </div>
-            </div>
-          </article>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="empty-state">
-        <h2>{{ t("locations.empty_title") }}</h2>
-        <p>{{ t("locations.empty_body") }}</p>
-      </div>
-    {% endif %}
-  </section>
+
+              <span class="badge mono" style="flex-shrink: 0;">
+                {{ t("locations.items_stored", count=node.item_count) }}
+              </span>
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
+          {{ t("locations.empty_body") }}
+        </p>
+      {% endif %}
+    </aside>
+
+    <!-- Right Detail Column: Selected Bin Detail & Stored Items -->
+    <div id="location-detail-pane">
+      {% include "partials/location_detail_pane.html" %}
+    </div>
+  </div>
 </div>
 {% endblock %}

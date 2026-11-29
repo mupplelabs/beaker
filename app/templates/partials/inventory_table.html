@@ -1,0 +1,36 @@
+{% if items %}
+  <div class="data-table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("inventory.col_component") }}</th>
+          <th scope="col">{{ t("inventory.col_category") }}</th>
+          <th scope="col">{{ t("inventory.col_specs") }}</th>
+          <th scope="col">{{ t("inventory.col_location") }}</th>
+          <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
+          <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in items %}
+          {% include "partials/inventory_item_row.html" %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% elif q or selected_category_id or selected_location_id or low_only %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
+    <p>{{ t("dashboard.empty_no_results_body") }}</p>
+    <a href="/inventory" class="btn">{{ t("dashboard.clear_filters") }}</a>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_first_title") }}</h2>
+    <p>{{ t("dashboard.empty_first_body") }}</p>
+    <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+    </div>
+  </div>
+{% endif %}

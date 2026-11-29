@@ -1,121 +1,434 @@
 <!DOCTYPE html>
-<html lang="{{ locale }}" data-theme="{{ kiosk_cfg.kiosk_default_theme if kiosk_cfg else 'dark' }}">
+<html lang="{{ locale }}" data-theme="{{ kiosk_cfg.kiosk_default_theme }}">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="{{ kiosk_cfg.kiosk_default_theme }}">
+  <title>{% block title %}{{ t("app.title") }} — {{ t("app.subtitle") }}{% endblock %}</title>
+
   <script>
     (function () {
       try {
-        var fallbackTheme = "{{ kiosk_cfg.kiosk_default_theme if kiosk_cfg else 'dark' }}";
-        var saved = localStorage.getItem("beaker_theme") || fallbackTheme;
-        document.documentElement.setAttribute("data-theme", saved);
-        var meta = document.querySelector('meta[name="color-scheme"]');
-        if (meta) meta.setAttribute("content", saved);
+        var saved = localStorage.getItem("beaker_theme") || "{{ kiosk_cfg.kiosk_default_theme }}";
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute("content", saved);
+        }
       } catch (_e) {}
     })();
-  </script>
-  <title>{% block title %}{{ t("app.title") }} — {{ t("app.subtitle") }}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/css/beaker.css">
-  <script>
     window.BEAKER_I18N = {{ i18n_json | safe }};
   </script>
+
+  <link rel="stylesheet" href="/static/css/beaker.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/html5-qrcode.min.js" defer></script>
+  <script src="/static/js/beaker.js" defer></script>
+  <script src="/static/js/resistor_tool.js" defer></script>
+  <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
-<body x-data="qrScannerModal">
+<body x-data="appShell()" @keydown.window="onGlobalKeydown($event)">
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
 
-  <header class="kiosk-navbar">
-    <a href="/" class="brand-link">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 3h6"/>
-          <path d="M10 3v5.4a2 2 0 0 1-.5 1.3L4.7 16a3 3 0 0 0 2.3 5h10a3 3 0 0 0 2.3-5l-4.8-6.3a2 2 0 0 1-.5-1.3V3"/>
-          <path d="M7.5 14.5h9"/>
+  <!-- =======================================================================
+       Full-Width Top App-Shell Header (Brand + Mode, Omni-Search, Actions)
+       ======================================================================= -->
+  <header class="app-topbar no-print">
+    <!-- Left Zone: Sidebar Collapse + BEAKER Brand + Mode Badge + Desktop/Kiosk Toggle -->
+    <div class="topbar-left">
+      <button
+        type="button"
+        id="sidebar-collapse-btn"
+        class="btn btn-icon-compact"
+        @click="toggleSidebar()"
+        aria-label="{{ t('nav.sidebar_toggle') }}"
+        title="{{ t('nav.sidebar_toggle') }}"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16"/>
         </svg>
-      </span>
-      <span>{{ t("app.title") }}</span>
-      <span class="brand-badge">{{ t("app.auth_disabled_badge") if settings.auth_mode == "disabled" else current_user.display_name }}</span>
-    </a>
+      </button>
 
-    <nav class="nav-links" aria-label="{{ t('nav.primary_label') }}">
-      <a href="/" class="nav-link" {% if active_nav == "dashboard" %}aria-current="page"{% endif %}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span>{{ t("nav.dashboard") }}</span>
+      <a href="/" class="brand-link" style="min-block-size: 42px;">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 2v7.31L4.85 18.5A2 2 0 0 0 6.6 21.5h10.8a2 2 0 0 0 1.75-3L14 9.31V2"/>
+            <path d="M8.5 2h7"/>
+            <path d="M7 15h10"/>
+          </svg>
+        </span>
+        <span>{{ t("app.title") }}</span>
       </a>
-      <a href="/locations" class="nav-link" {% if active_nav == "locations" %}aria-current="page"{% endif %}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
-        <span>{{ t("nav.locations") }}</span>
-      </a>
-      <a href="/items/capture" class="nav-link" {% if active_nav == "capture" %}aria-current="page"{% endif %}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3z"/></svg>
+
+      {% if settings.auth_mode == "disabled" %}
+        <span class="brand-badge" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
+      {% else %}
+        <span class="badge badge-info mono" x-show="!kioskMode">{{ current_user.username }}</span>
+      {% endif %}
+      <span class="badge badge-warn" x-show="kioskMode" x-cloak>👆 {{ t("app.kiosk_badge") }}</span>
+
+      <button
+        type="button"
+        id="kiosk-mode-toggle"
+        class="mode-toggle-btn"
+        :aria-pressed="kioskMode.toString()"
+        @click="toggleKioskMode()"
+      >
+        <span aria-hidden="true" x-text="kioskMode ? '👆' : '🖥️'">🖥️</span>
+        <span x-text="kioskMode ? '{{ t('nav.mode_kiosk') }}' : '{{ t('nav.mode_desktop') }}'">{{ t("nav.mode_desktop") }}</span>
+      </button>
+    </div>
+
+    <!-- Center Zone: Global HTMX Omni-Search (Parts, MPNs, Values & BKR:LOC:<id>) -->
+    <div class="omni-search-region" @click.outside="closeOmni()">
+      <form action="/inventory" method="GET" class="omni-input-wrap" role="search">
+        <span class="omni-search-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
+          </svg>
+        </span>
+        <label for="omni-search-input" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
+        <input
+          type="search"
+          id="omni-search-input"
+          name="q"
+          x-model="omniQuery"
+          @focus="if (omniQuery.trim().length > 0) omniOpen = true"
+          @input="omniOpen = omniQuery.trim().length > 0"
+          hx-get="/omni-search"
+          hx-trigger="input changed delay:180ms, search"
+          hx-target="#omni-search-dropdown"
+          hx-swap="innerHTML"
+          placeholder="{{ t('nav.omni_placeholder') }}"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        >
+        <kbd class="omni-kbd" aria-hidden="true">{{ t("nav.omni_shortcut") }}</kbd>
+      </form>
+
+      <div
+        id="omni-search-dropdown"
+        class="omni-dropdown"
+        x-show="omniOpen && omniQuery.trim().length > 0"
+        x-cloak
+      ></div>
+    </div>
+
+    <!-- Right Zone: + Capture, Scan QR, Workbench Tools, Theme, EN/DE, Admin Gear -->
+    <div class="topbar-right">
+      <a href="/items/capture" class="btn btn-primary topbar-action-btn">
+        <span aria-hidden="true">+</span>
         <span>{{ t("nav.capture") }}</span>
       </a>
-      <a href="/restock" class="nav-link" {% if active_nav == "restock" %}aria-current="page"{% endif %}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>
-        <span>{{ t("nav.restock") }}</span>
-        {% if restock_count > 0 %}
-          <span class="nav-count-pill">{{ restock_count }}</span>
-        {% endif %}
-      </a>
-      {% if can_access_admin is not defined or can_access_admin %}
-        <a href="/admin" class="nav-link" {% if active_nav in ("admin", "data") %}aria-current="page"{% endif %}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span>{{ t("nav.admin") }}</span>
-        </a>
-      {% endif %}
-    </nav>
 
-    <div class="header-controls">
-      <button type="button" class="btn btn-scan" @click="openModal()">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+      <button
+        type="button"
+        class="btn btn-scan topbar-action-btn"
+        @click="$dispatch('open-qr-modal')"
+      >
+        <span aria-hidden="true">⛶</span>
         <span>{{ t("nav.scan_qr") }}</span>
       </button>
 
-      <button type="button" class="btn" onclick="window.toggleBeakerTheme()" aria-label="{{ t('nav.theme_toggle') }}">
-        <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-14.93 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <button
+        type="button"
+        class="btn topbar-action-btn"
+        @click="openToolsDrawer()"
+        title="{{ t('nav.tools_drawer') }}"
+      >
+        <span aria-hidden="true">⚡</span>
+        <span>{{ t("nav.tools_drawer") }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn btn-icon-compact"
+        onclick="window.toggleBeakerTheme()"
+        aria-label="{{ t('nav.theme_toggle') }}"
+        title="{{ t('nav.theme_toggle') }}"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
       </button>
 
       {% set target_lang = "de" if locale == "en" else "en" %}
-      <a href="/lang/{{ target_lang }}?next={{ request.url.path }}" class="btn mono" aria-label="{{ t('nav.lang_toggle') }}">
+      <a
+        href="/lang/{{ target_lang }}?next={{ request.url.path | urlencode }}"
+        class="btn topbar-action-btn mono"
+        aria-label="{{ t('nav.lang_toggle') }}"
+        title="{{ t('nav.lang_toggle') }}"
+      >
         {{ locale | upper }} → {{ target_lang | upper }}
       </a>
+
+      {% if can_access_admin %}
+        <a
+          href="/admin"
+          class="btn btn-icon-compact {% if active_nav == 'admin' %}btn-primary{% endif %}"
+          aria-label="{{ t('nav.admin') }}"
+          title="{{ t('nav.admin') }}"
+          {% if active_nav == "admin" %}aria-current="page"{% endif %}
+        >
+          <span aria-hidden="true">⚙️</span>
+        </a>
+      {% endif %}
     </div>
   </header>
 
-  <main id="main-content" class="app-main" tabindex="-1">
-    {% block content %}{% endblock %}
-  </main>
+  <!-- =======================================================================
+       Touch-Kiosk Quick Navigation Bar (>=48x48px targets when Kiosk Mode on)
+       ======================================================================= -->
+  <nav class="kiosk-quickbar no-print" aria-label="{{ t('nav.mode_kiosk') }}">
+    <a href="/" class="btn {% if active_nav == 'dashboard' %}btn-primary{% endif %}">
+      🏠 {{ t("nav.kiosk_home") }}
+    </a>
+    <a href="/inventory" class="btn {% if active_nav == 'inventory' %}btn-primary{% endif %}">
+      📦 {{ t("nav.inventory") }}
+    </a>
+    <a href="/locations" class="btn {% if active_nav == 'locations' %}btn-primary{% endif %}">
+      🗄️ {{ t("nav.locations") }}
+    </a>
+    <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
+      📋 {{ t("nav.projects") }}
+      <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
+    </a>
+    <a href="/restock" class="btn {% if active_nav == 'restock' %}btn-primary{% endif %}">
+      🛒 {{ t("nav.restock") }}
+      {% if restock_count > 0 %}
+        <span class="nav-count-pill">{{ restock_count }}</span>
+      {% endif %}
+    </a>
+    <button
+      type="button"
+      class="btn"
+      style="margin-inline-start: auto;"
+      @click="setKioskMode(false)"
+    >
+      {{ t("nav.kiosk_exit") }}
+    </button>
+  </nav>
 
-  <!-- Native Modal Dialog for In-Browser QR & Barcode Scanning -->
-  <dialog x-ref="dialog" class="kiosk-dialog" aria-labelledby="qr-dialog-title" @close="stopCamera()">
-    <div class="dialog-header">
+  <!-- =======================================================================
+       App-Shell Workspace: Collapsible Left Sidebar + Full-Width Main Content
+       ======================================================================= -->
+  <div class="app-shell-body">
+    <aside
+      id="app-left-sidebar"
+      class="app-sidebar no-print"
+      :class="sidebarCollapsed ? 'sidebar-collapsed' : ''"
+      aria-label="{{ t('nav.primary_label') }}"
+    >
       <div>
-        <h2 id="qr-dialog-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);">{{ t("scanner.modal_title") }}</h2>
-        <p style="margin: 2px 0 0; font-size: 0.82rem; color: var(--text-secondary);">{{ t("scanner.modal_subtitle") }}</p>
-      </div>
-      <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
-    </div>
-    <div class="dialog-body">
-      <div id="beaker-qr-reader" style="width: 100%; min-height: 60px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor); margin-bottom: 12px;"></div>
+        <div class="sidebar-section-label">{{ t("nav.section_modules") }}</div>
+        <div class="sidebar-nav-list">
+          <!-- Dashboard -->
+          <a
+            href="/"
+            class="sidebar-link {% if active_nav == 'dashboard' %}is-active{% endif %}"
+            {% if active_nav == "dashboard" %}aria-current="page"{% endif %}
+            title="{{ t('nav.dashboard') }}"
+          >
+            <span class="sidebar-link-main">
+              <span aria-hidden="true">🏠</span>
+              <span class="sidebar-text">{{ t("nav.dashboard") }}</span>
+            </span>
+          </a>
 
-      <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px;">
-        <button type="button" class="btn btn-primary" x-show="!scanning" @click="startCamera()">
-          {{ t("scanner.start_camera") }}
-        </button>
-        <button type="button" class="btn" x-show="scanning" @click="stopCamera()">
-          {{ t("scanner.stop_camera") }}
-        </button>
-        <span class="badge badge-info" x-text="statusText"></span>
+          <!-- Inventory + Expandable Domain Submenu -->
+          <div>
+            <div style="display: flex; align-items: center; gap: 2px;">
+              <a
+                href="/inventory"
+                class="sidebar-link {% if active_nav == 'inventory' %}is-active{% endif %}"
+                {% if active_nav == "inventory" %}aria-current="page"{% endif %}
+                style="flex: 1;"
+                title="{{ t('nav.inventory') }}"
+              >
+                <span class="sidebar-link-main">
+                  <span aria-hidden="true">📦</span>
+                  <span class="sidebar-text">{{ t("nav.inventory") }}</span>
+                </span>
+                <span class="badge mono sidebar-badge">{{ global_item_count | default(0) }}</span>
+              </a>
+              <button
+                type="button"
+                class="btn btn-icon-compact sidebar-text"
+                style="min-inline-size: 32px; min-block-size: 36px; padding: 4px; background: transparent; border-color: transparent;"
+                @click="inventoryMenuOpen = !inventoryMenuOpen"
+                :aria-expanded="inventoryMenuOpen.toString()"
+                aria-label="Toggle inventory modules"
+              >
+                <span class="mono" x-text="inventoryMenuOpen ? '▾' : '▸'">▾</span>
+              </button>
+            </div>
+
+            <div class="sidebar-submenu" x-show="inventoryMenuOpen">
+              <a
+                href="/inventory"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('all')) == 'all' %}is-active{% endif %}"
+              >
+                <span>{{ t("nav.inventory_all") }}</span>
+                <span class="mono" style="font-size: 0.75rem;">{{ global_item_count | default(0) }}</span>
+              </a>
+              <a
+                href="/inventory?domain=electronics"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'electronics' %}is-active{% endif %}"
+              >
+                <span>🔌 {{ t("nav.domain_electronics") }}</span>
+                <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
+              </a>
+              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+                <span>🧵 {{ t("nav.domain_filaments") }}</span>
+                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+              </span>
+              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+                <span>🔩 {{ t("nav.domain_fasteners") }}</span>
+                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+              </span>
+              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+                <span>📚 {{ t("nav.domain_literature") }}</span>
+                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- Storage Locations -->
+          <a
+            href="/locations"
+            class="sidebar-link {% if active_nav == 'locations' %}is-active{% endif %}"
+            {% if active_nav == "locations" %}aria-current="page"{% endif %}
+            title="{{ t('nav.locations') }}"
+          >
+            <span class="sidebar-link-main">
+              <span aria-hidden="true">🗄️</span>
+              <span class="sidebar-text">{{ t("nav.locations") }}</span>
+            </span>
+            <span class="badge mono sidebar-badge">{{ global_bin_count | default(0) }}</span>
+          </a>
+
+          <!-- Capture & AI Review -->
+          <a
+            href="/items/capture"
+            class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
+            {% if active_nav == "capture" %}aria-current="page"{% endif %}
+            title="{{ t('nav.capture_full') }}"
+          >
+            <span class="sidebar-link-main">
+              <span aria-hidden="true">✨</span>
+              <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
+            </span>
+          </a>
+
+          <!-- Projects & BOMs (Phase 2 Teaser) -->
+          <a
+            href="/projects"
+            class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
+            {% if active_nav == "projects" %}aria-current="page"{% endif %}
+            title="{{ t('nav.projects') }}"
+          >
+            <span class="sidebar-link-main">
+              <span aria-hidden="true">📋</span>
+              <span class="sidebar-text">{{ t("nav.projects") }}</span>
+            </span>
+            <span class="phase-pill sidebar-badge">{{ t("nav.phase2_badge") }}</span>
+          </a>
+
+          <!-- Restock List (with Live Alert Counter) -->
+          <a
+            href="/restock"
+            class="sidebar-link {% if active_nav == 'restock' %}is-active{% endif %}"
+            {% if active_nav == "restock" %}aria-current="page"{% endif %}
+            title="{{ t('nav.restock') }}"
+          >
+            <span class="sidebar-link-main">
+              <span aria-hidden="true">🛒</span>
+              <span class="sidebar-text">{{ t("nav.restock") }}</span>
+            </span>
+            {% if restock_count > 0 %}
+              <span class="nav-count-pill sidebar-badge">{{ restock_count }}</span>
+            {% endif %}
+          </a>
+        </div>
+
+        {% if can_access_admin %}
+          <div class="sidebar-section-label" style="margin-top: 16px;">{{ t("nav.section_system") }}</div>
+          <div class="sidebar-nav-list">
+            <a
+              href="/admin"
+              class="sidebar-link {% if active_nav == 'admin' %}is-active{% endif %}"
+              {% if active_nav == "admin" %}aria-current="page"{% endif %}
+              title="{{ t('nav.admin') }}"
+            >
+              <span class="sidebar-link-main">
+                <span aria-hidden="true">⚙️</span>
+                <span class="sidebar-text">{{ t("nav.admin") }}</span>
+              </span>
+            </a>
+          </div>
+        {% endif %}
       </div>
 
-      <div class="alert-banner alert-banner-amber" role="alert" x-show="errorText" x-cloak>
-        <span x-text="errorText"></span>
+      <!-- Offline-First & Zero-Dependency Status Footer -->
+      <div class="sidebar-footer-card">
+        <div style="font-weight: 700; color: var(--text-bright); margin-bottom: 4px;">
+          {{ t("app.status_ready") }}
+        </div>
+        <div style="display: flex; justify-content: space-between; gap: 6px; margin-top: 4px;">
+          <span>Footprints</span>
+          <span class="mono" style="color: var(--accent);">{{ footprint_total | default(0) }}</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; gap: 6px; margin-top: 2px;">
+          <span>PartLens</span>
+          <span class="mono">{{ t("nav.partlens_enabled") if settings.partlens_enabled else t("nav.partlens_disabled") }}</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Full-Width Main Workspace -->
+    <main id="main-content" class="app-main">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- =======================================================================
+       Global QR Scanner Modal (<dialog>, triggered via 'open-qr-modal' event)
+       ======================================================================= -->
+  <div x-data="qrScannerModal()" class="no-print">
+    <dialog x-ref="dialog" class="kiosk-dialog" aria-labelledby="qr-modal-title" @close="stopCamera()">
+      <div class="dialog-header">
+        <div>
+          <h2 id="qr-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);">
+            {{ t("scanner.modal_title") }}
+          </h2>
+          <p style="margin: 2px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+            {{ t("scanner.modal_subtitle") }}
+          </p>
+        </div>
+        <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
       </div>
 
-      <form @submit.prevent="submitManual()" style="margin-top: 12px;">
-        <div class="field-group">
-          <label for="manual-qr-code">{{ t("scanner.manual_label") }}</label>
-          <div style="display: flex; gap: 10px;">
+      <div class="dialog-body">
+        <div id="beaker-qr-reader" style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);"></div>
+
+        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 16px;">
+          <button type="button" class="btn btn-primary" x-show="!scanning" @click="startCamera()">
+            {{ t("scanner.start_camera") }}
+          </button>
+          <button type="button" class="btn" x-show="scanning" x-cloak @click="stopCamera()">
+            {{ t("scanner.stop_camera") }}
+          </button>
+        </div>
+
+        <p class="mono" style="text-align: center; font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px;" x-text="statusText"></p>
+        <p role="alert" style="text-align: center; font-size: 0.85rem; color: var(--rose); font-weight: 600;" x-show="errorText" x-text="errorText" x-cloak></p>
+
+        <form @submit.prevent="submitManual()" style="border-top: 1px solid var(--border); padding-top: 16px; margin-top: 12px;">
+          <div class="field-group" style="margin-block-end: 12px;">
+            <label for="manual-qr-code">{{ t("scanner.manual_label") }}</label>
             <input
               type="text"
               id="manual-qr-code"
@@ -126,17 +439,54 @@
               autocapitalize="characters"
               spellcheck="false"
             >
-            <button type="submit" class="btn btn-primary">{{ t("scanner.open_btn") }}</button>
           </div>
-        </div>
-      </form>
-    </div>
-  </dialog>
+          <button type="submit" class="btn btn-accent" style="width: 100%;">{{ t("scanner.open_btn") }}</button>
+        </form>
+      </div>
+    </dialog>
+  </div>
 
-  <script src="/static/vendor/htmx.min.js"></script>
-  <script src="/static/vendor/html5-qrcode.min.js"></script>
-  <script src="/static/js/beaker.js"></script>
-  <script src="/static/js/resistor_tool.js"></script>
-  <script defer src="/static/vendor/alpine.min.js"></script>
+  <!-- =======================================================================
+       Right Slide-Over Drawers: Workbench Tools & Item Detail
+       ======================================================================= -->
+  <div class="no-print">
+    {% include "partials/workbench_tools_drawer.html" %}
+
+    <div
+      class="slide-drawer-backdrop"
+      x-show="itemDrawerOpen"
+      x-cloak
+      x-transition.opacity
+      @click="closeItemDrawer()"
+      aria-hidden="true"
+    ></div>
+
+    <aside
+      id="item-detail-drawer"
+      class="slide-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="item-detail-drawer-title"
+      x-show="itemDrawerOpen"
+      x-cloak
+      x-transition:enter="transition ease-out duration-150"
+      x-transition:leave="transition ease-in duration-100"
+    >
+      <div class="slide-drawer-header">
+        <h2 id="item-detail-drawer-title" style="margin: 0; font-size: 1.02rem; color: var(--text-bright);">
+          📦 {{ t("item.drawer_label") }}
+        </h2>
+        <button type="button" class="btn btn-icon-compact" @click="closeItemDrawer()" aria-label="{{ t('common.close') }}">
+          ✕
+        </button>
+      </div>
+
+      <div id="item-detail-drawer-body" class="slide-drawer-body">
+        <div x-show="itemDrawerLoading" style="padding: 28px; text-align: center; color: var(--text-secondary);">
+          {{ t("common.loading") }}
+        </div>
+      </div>
+    </aside>
+  </div>
 </body>
 </html>

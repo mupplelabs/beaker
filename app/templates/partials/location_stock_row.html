@@ -2,7 +2,11 @@
 <tr id="loc-stock-row-{{ row.item.id }}">
   <td>
     <div style="font-weight: 700;">
-      <a href="/items/{{ row.item.id }}" style="color: var(--text-bright); text-decoration: none;">
+      <a
+        href="/items/{{ row.item.id }}"
+        @click.prevent="openItemDrawer({{ row.item.id }})"
+        style="color: var(--text-bright); text-decoration: none;"
+      >
         {{ row.item.name }}
       </a>
     </div>

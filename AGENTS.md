@@ -63,3 +63,12 @@ beaker/
 * FastAPI application starts cleanly via Uvicorn and serves the Kiosk UI without missing static assets.
 * `Dockerfile` and `docker-compose.yml` are present and valid for server deployment (verified via `docker compose` only if Docker is running locally).
 * All core workflows of the active phase are verified via automated `pytest` tests.
+
+---
+
+## 6. Local UX Agent Skills & Task Modes (Token-Saving Policy)
+Local skills under `.agents/skills/` are **NOT** to be invoked proactively on every edit.
+* **`[FIX]` / Bugfix Mode (Default for small fixes):** Minimal-invasive fix only. Reproduce with a test, fix root cause, verify locally in `.venv`, and **skip all UX skills completely**.
+* **`[FEAT]` / New Screen Mode:** Only invoke UX skills when designing a **brand-new page or multi-step workflow**, and limit execution to **at most 2 skills** (`ux-preflight` for new layouts, `ux-flows` for multi-step journeys, or `ux-fix` only when explicitly asked to polish UX).
+* **Never** invoke `ux-figma-audit`, `ux-methods`, or `ux-justify` unless explicitly requested in the prompt.
+* Do **not** commit `.agents/` to version control.

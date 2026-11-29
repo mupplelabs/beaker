@@ -351,7 +351,8 @@ document.addEventListener("alpine:init", () => {
         if (nameField && !nameField.value.trim()) {
           nameField.value = `Resistor ${formatted}`;
         }
-        valField.focus();
+        window.dispatchEvent(new CustomEvent("beaker-close-drawers"));
+        setTimeout(() => valField.focus(), 60);
       } else {
         window.location.href = `/items/capture?prefill_value=${encodeURIComponent(formatted)}`;
       }

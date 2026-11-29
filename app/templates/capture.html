@@ -7,14 +7,46 @@
     <h1>{{ t("capture.heading") }}</h1>
     <p class="page-subtitle">{{ t("capture.subheading") }}</p>
   </div>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <button type="button" class="btn" @click="openToolsDrawer()">
+      ⚡ {{ t("capture.open_resistor_tool") }}
+    </button>
+    <a href="/inventory" class="btn">📦 {{ t("nav.inventory") }}</a>
+  </div>
 </div>
 
-<div class="split-layout" style="margin-bottom: 24px;">
-  <!-- Left Column: Multimodal AI Vision-LLM & Text-LLM Input -->
+<!-- =========================================================================
+     Scroll-Free 50/50 Split-Screen:
+     Left 50%  = Multimodal Vision & Text Input Source
+     Right 50% = Human-in-the-Loop Split-Screen Review (#capture-review-stage)
+     ========================================================================= -->
+<div class="split-50-50">
+  <!-- Left 50%: Multimodal AI Vision-LLM & Text-LLM Input -->
   <section class="panel" aria-labelledby="ai-capture-heading" x-data="multimodalCapture()">
-    <h2 id="ai-capture-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--cyan);">
-      ✨ {{ t("capture.ai_card_title") }}
-    </h2>
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+      <h2 id="ai-capture-heading" style="margin: 0; font-size: 1.1rem; color: var(--cyan);">
+        ✨ {{ t("capture.ai_card_title") }}
+      </h2>
+
+      <div class="segmented-pills">
+        <button
+          type="button"
+          class="segmented-pill"
+          :class="inputMode === 'photo' ? 'is-active' : ''"
+          @click="inputMode = 'photo'"
+        >
+          📷 {{ t("dashboard.tab_photo") }}
+        </button>
+        <button
+          type="button"
+          class="segmented-pill"
+          :class="inputMode === 'text' ? 'is-active' : ''"
+          @click="inputMode = 'text'"
+        >
+          ⌨️ {{ t("dashboard.tab_text") }}
+        </button>
+      </div>
+    </div>
 
     <form
       action="/items/capture/analyze"
@@ -28,7 +60,7 @@
     >
       <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
 
-      <div class="field-group">
+      <div class="field-group" x-show="inputMode === 'photo'">
         <span style="font-size: 0.88rem; font-weight: 600; color: var(--text-bright);">
           {{ t("capture.photo_section_label") }}
         </span>
@@ -116,7 +148,7 @@
           name="prompt_text"
           aria-describedby="capture-prompt-hint"
           placeholder="{{ t('capture.prompt_placeholder') }}"
-        >{% if prefill_value %}Resistor {{ prefill_value }}{% endif %}</textarea>
+        >{% if prompt_text is defined and prompt_text %}{{ prompt_text }}{% elif prefill_value %}Resistor {{ prefill_value }}{% endif %}</textarea>
       </div>
 
       <div class="field-group">
@@ -138,22 +170,19 @@
     </form>
   </section>
 
-  <!-- Right Column: Interactive Bidirectional Resistor Color-Code Tool -->
-  {% include "partials/resistor_widget.html" %}
-</div>
-
-<!-- Human-in-the-Loop Split-Screen Review Target (populated via HTMX or ready for direct manual entry) -->
-<div id="capture-review-stage">
-  {% set draft = None %}
-  {% set draft_items = [] %}
-  {% set detections = [] %}
-  {% set outcome = None %}
-  {% set fp_resolved = None %}
-  {% set fp_map = {} %}
-  {% set prompt_text = "" %}
-  {% set staged_image_url = None %}
-  {% set image_meta = None %}
-  {% set capture_error = None %}
-  {% include "partials/capture_review.html" %}
+  <!-- Right 50%: Human-in-the-Loop Split-Screen Review (side-by-side without scrolling) -->
+  <div id="capture-review-stage">
+    {% set draft = draft if draft is defined else None %}
+    {% set draft_items = draft_items if draft_items is defined else [] %}
+    {% set detections = detections if detections is defined else [] %}
+    {% set outcome = outcome if outcome is defined else None %}
+    {% set fp_resolved = fp_resolved if fp_resolved is defined else None %}
+    {% set fp_map = fp_map if fp_map is defined else {} %}
+    {% set prompt_text = prompt_text if prompt_text is defined else "" %}
+    {% set staged_image_url = staged_image_url if staged_image_url is defined else None %}
+    {% set image_meta = image_meta if image_meta is defined else None %}
+    {% set capture_error = capture_error if capture_error is defined else None %}
+    {% include "partials/capture_review.html" %}
+  </div>
 </div>
 {% endblock %}

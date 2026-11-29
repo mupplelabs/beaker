@@ -18,11 +18,12 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import RestockStatus, TransactionReason
+from app.models import Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
 from app.services import (
     BackupService,
     CurrentUserContext,
@@ -78,6 +79,14 @@ async def _base_context(
     )
     t_fn = i18n.make_translator(locale)
     restock_entries = await RestockService.list_restock_items(session)
+    total_items_q = (await session.execute(select(func.count(Item.id)))).scalar_one()
+    elec_items_q = (
+        await session.execute(
+            select(func.count(Item.id)).where(Item.plugin_type == "electronics")
+        )
+    ).scalar_one()
+    total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
+    fp_srv = get_footprint_service()
     can_access_admin = current_user.has_any_permission(
         "system:admin",
         "location:manage",
@@ -94,9 +103,109 @@ async def _base_context(
         "can_access_admin": can_access_admin,
         "active_nav": active_nav,
         "restock_count": len(restock_entries),
+        "global_item_count": int(total_items_q or 0),
+        "electronics_item_count": int(elec_items_q or 0),
+        "global_bin_count": int(total_bins_q or 0),
+        "footprint_total": fp_srv.total_count,
+        "footprint_images": fp_srv.image_count,
     }
     ctx.update(extra)
     return ctx
+
+
+async def _build_location_master_detail_data(
+    session: AsyncSession,
+    selected_id: int | None = None,
+    *,
+    require_selected: bool = False,
+) -> dict[str, Any]:
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+
+    count_rows = (
+        await session.execute(
+            select(ItemStock.storage_location_id, func.count(ItemStock.id)).group_by(
+                ItemStock.storage_location_id
+            )
+        )
+    ).all()
+    counts_by_loc = {int(lid): int(cnt) for lid, cnt in count_rows if lid is not None}
+
+    children_map: dict[int | None, list[StorageLocation]] = {}
+    by_id: dict[int, StorageLocation] = {}
+    for loc in locations:
+        if loc.id is not None:
+            by_id[loc.id] = loc
+        children_map.setdefault(loc.parent_id, []).append(loc)
+    for bucket in children_map.values():
+        bucket.sort(key=lambda x: x.name.lower())
+
+    tree_nodes: list[dict[str, Any]] = []
+    visited: set[int] = set()
+
+    def _walk(parent_id: int | None, depth: int) -> None:
+        for node in children_map.get(parent_id, []):
+            if node.id is None or node.id in visited:
+                continue
+            visited.add(node.id)
+            kids = children_map.get(node.id, [])
+            tree_nodes.append(
+                {
+                    "loc": node,
+                    "depth": depth,
+                    "has_children": bool(kids),
+                    "item_count": counts_by_loc.get(node.id, 0),
+                }
+            )
+            _walk(node.id, depth + 1)
+
+    _walk(None, 0)
+    # Include any orphaned nodes defensively
+    for loc in locations:
+        if loc.id is not None and loc.id not in visited:
+            tree_nodes.append(
+                {
+                    "loc": loc,
+                    "depth": 0,
+                    "has_children": False,
+                    "item_count": counts_by_loc.get(loc.id, 0),
+                }
+            )
+
+    selected_loc: StorageLocation | None = None
+    if selected_id is not None:
+        selected_loc = by_id.get(selected_id)
+        if selected_loc is None and require_selected:
+            raise HTTPException(status_code=404, detail="Storage location not found")
+    if selected_loc is None and tree_nodes and not require_selected:
+        selected_loc = tree_nodes[0]["loc"]
+
+    child_locs: list[StorageLocation] = []
+    stock_rows: list[Any] = []
+    qr_svg = ""
+    recent_tx: list[Any] = []
+    breadcrumb = ""
+    if selected_loc is not None and selected_loc.id is not None:
+        sid = selected_loc.id
+        breadcrumb = loc_crumbs.get(sid, selected_loc.name)
+        child_locs = children_map.get(sid, [])
+        stock_rows = await InventoryService.get_location_stocks(session, sid)
+        qr_svg = QrService.generate_svg(selected_loc.code or f"BKR:LOC:{sid}", box_size=6, border=2)
+        recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
+
+    return {
+        "locations": locations,
+        "loc_crumbs": loc_crumbs,
+        "counts_by_loc": counts_by_loc,
+        "tree_nodes": tree_nodes,
+        "location": selected_loc,
+        "selected_location_id": selected_loc.id if selected_loc else None,
+        "breadcrumb": breadcrumb,
+        "child_locations": child_locs,
+        "stock_rows": stock_rows,
+        "qr_svg": qr_svg,
+        "recent_transactions": recent_tx,
+    }
 
 
 async def _save_upload(upload: UploadFile | None, prefix: str = "img") -> str | None:
@@ -136,6 +245,42 @@ async def switch_language_redirect(
     return resp
 
 
+@router.get("/omni-search", response_class=HTMLResponse)
+async def omni_search_htmx(
+    request: Request,
+    q: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    clean_q = q.strip()
+    matched_locations: list[StorageLocation] = []
+    matched_items: list[Any] = []
+    loc_crumbs: dict[int, str] = {}
+
+    if clean_q:
+        all_locs = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        ql = clean_q.lower()
+        for loc in all_locs:
+            hay = f"{loc.name} {loc.code or ''} {loc.description or ''} {loc_crumbs.get(loc.id or 0, '')}".lower()
+            if ql in hay:
+                matched_locations.append(loc)
+                if len(matched_locations) >= 6:
+                    break
+        matched_items = (await InventoryService.search_items(session, query=clean_q))[:8]
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        q=clean_q,
+        matched_locations=matched_locations,
+        matched_items=matched_items,
+        loc_crumbs=loc_crumbs,
+    )
+    return templates.TemplateResponse(request, "partials/omni_search_results.html", ctx)
+
+
 @router.get("/", response_class=HTMLResponse)
 async def kiosk_dashboard(
     request: Request,
@@ -163,6 +308,14 @@ async def kiosk_dashboard(
         category_id=cat_int,
         location_id=loc_int,
     )
+    if not q.strip() and cat_int is None and loc_int is None:
+        dashboard_items = sorted(
+            items,
+            key=lambda s: (not s.is_low_stock, -(s.item.id or 0)),
+        )[:12]
+    else:
+        dashboard_items = items
+
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session)
@@ -172,7 +325,8 @@ async def kiosk_dashboard(
         session,
         current_user,
         active_nav="dashboard",
-        items=items,
+        items=dashboard_items,
+        all_filtered_count=len(items),
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
@@ -185,32 +339,101 @@ async def kiosk_dashboard(
     )
 
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-results":
-        return templates.TemplateResponse(request, "partials/item_list.html", ctx)
+        return templates.TemplateResponse(request, "partials/dashboard_items_table.html", ctx)
     return templates.TemplateResponse(request, "dashboard.html", ctx)
 
 
-@router.get("/locations", response_class=HTMLResponse)
-async def locations_index(
+@router.get("/inventory", response_class=HTMLResponse)
+async def inventory_master_view(
     request: Request,
+    q: str = Query(default=""),
+    domain: str = Query(default="all"),
+    category_id: str = Query(default=""),
+    location_id: str = Query(default=""),
+    low_only: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
-) -> HTMLResponse:
+) -> Response:
+    if q.strip().upper().startswith("BKR:"):
+        parsed = QrService.parse_code(q)
+        if parsed.kind == "location" and parsed.entity_id is not None:
+            return RedirectResponse(url=f"/locations/{parsed.entity_id}", status_code=303)
+        if parsed.kind == "item" and parsed.entity_id is not None:
+            return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
+
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
+    loc_int = int(location_id) if location_id.strip().isdigit() else None
+    only_low = low_only.strip().lower() in ("1", "true", "on", "yes")
+    clean_domain = (domain or "all").strip().lower()
+
+    items = await InventoryService.search_items(
+        session,
+        query=q,
+        category_id=cat_int,
+        location_id=loc_int,
+    )
+    if clean_domain not in ("", "all"):
+        items = [s for s in items if (s.item.plugin_type or "electronics").lower() == clean_domain]
+    if only_low:
+        items = [s for s in items if s.is_low_stock]
+
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    counts_by_loc: dict[int, int] = {}
-    for loc in locations:
-        if loc.id is not None:
-            rows = await InventoryService.get_location_stocks(session, loc.id)
-            counts_by_loc[loc.id] = len(rows)
+    cat_paths = await InventoryService.build_category_paths(session)
 
     ctx = await _base_context(
         request,
         session,
         current_user,
-        active_nav="locations",
+        active_nav="inventory",
+        selected_domain=clean_domain or "all",
+        items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
-        counts_by_loc=counts_by_loc,
+        cat_paths=cat_paths,
+        q=q,
+        selected_category_id=cat_int,
+        selected_location_id=loc_int,
+        low_only=only_low,
+    )
+    if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-table-stage":
+        return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
+    return templates.TemplateResponse(request, "inventory.html", ctx)
+
+
+@router.get("/projects", response_class=HTMLResponse)
+async def projects_teaser_view(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+    )
+    return templates.TemplateResponse(request, "projects_teaser.html", ctx)
+
+
+@router.get("/locations", response_class=HTMLResponse)
+async def locations_index(
+    request: Request,
+    selected: int | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    md_data = await _build_location_master_detail_data(
+        session,
+        selected_id=selected,
+        require_selected=False,
+    )
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="locations",
+        **md_data,
     )
     return templates.TemplateResponse(request, "locations.html", ctx)
 
@@ -243,31 +466,21 @@ async def location_dashboard(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    loc = await InventoryService.get_location(session, location_id)
-    if loc is None:
-        raise HTTPException(status_code=404, detail="Storage location not found")
-
-    all_locs = await InventoryService.list_locations(session)
-    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    child_locs = [c for c in all_locs if c.parent_id == location_id]
-    stock_rows = await InventoryService.get_location_stocks(session, location_id)
-    qr_svg = QrService.generate_svg(loc.code or f"BKR:LOC:{loc.id}", box_size=6, border=2)
-    recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=location_id)
-
+    md_data = await _build_location_master_detail_data(
+        session,
+        selected_id=location_id,
+        require_selected=True,
+    )
     ctx = await _base_context(
         request,
         session,
         current_user,
         active_nav="locations",
-        location=loc,
-        breadcrumb=loc_crumbs.get(location_id, loc.name),
-        child_locations=child_locs,
-        stock_rows=stock_rows,
-        qr_svg=qr_svg,
-        recent_transactions=recent_tx,
-        loc_crumbs=loc_crumbs,
+        **md_data,
     )
-    return templates.TemplateResponse(request, "location_detail.html", ctx)
+    if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "location-detail-pane":
+        return templates.TemplateResponse(request, "partials/location_detail_pane.html", ctx)
+    return templates.TemplateResponse(request, "locations.html", ctx)
 
 
 @router.post("/locations/{location_id}/photo")
@@ -417,8 +630,11 @@ async def analyze_capture_htmx(
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
         preselected_location_id=loc_int,
+        prefill_value="",
     )
-    return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+    if request.headers.get("HX-Request") == "true":
+        return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+    return templates.TemplateResponse(request, "capture.html", ctx)
 
 
 @router.post("/items/create")
@@ -686,6 +902,35 @@ async def create_items_batch_form(
     return RedirectResponse(url="/items/capture", status_code=303)
 
 
+@router.get("/items/{item_id}/drawer", response_class=HTMLResponse)
+async def item_detail_drawer_partial(
+    item_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    summary = await InventoryService.get_item_summary(session, item_id)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    fp_resolved = get_footprint_service().resolve_one(
+        (summary.item.attributes or {}).get("footprint")
+        or (summary.item.attributes or {}).get("package")
+    )
+    recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="inventory",
+        summary=summary,
+        item=summary.item,
+        fp_resolved=fp_resolved,
+        recent_transactions=recent_tx,
+    )
+    return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
+
+
 @router.get("/items/{item_id}", response_class=HTMLResponse)
 async def item_detail_view(
     item_id: int,
@@ -710,7 +955,7 @@ async def item_detail_view(
         request,
         session,
         current_user,
-        active_nav="dashboard",
+        active_nav="inventory",
         summary=summary,
         item=summary.item,
         locations=locations,
@@ -745,8 +990,32 @@ async def adjust_stock_htmx(
         referer = request.headers.get("referer") or f"/items/{item_id}"
         return RedirectResponse(url=referer, status_code=303)
 
-    if view_mode == "dashboard_card":
+    if view_mode in ("dashboard_card", "dashboard_row", "inventory_row", "item_drawer"):
         summary = await InventoryService.get_item_summary(session, item_id)
+        if summary is None:
+            return HTMLResponse("")
+        if view_mode == "dashboard_row":
+            ctx = await _base_context(request, session, current_user, s=summary)
+            return templates.TemplateResponse(request, "partials/dashboard_item_row.html", ctx)
+        if view_mode == "inventory_row":
+            ctx = await _base_context(request, session, current_user, s=summary)
+            return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
+        if view_mode == "item_drawer":
+            fp_resolved = get_footprint_service().resolve_one(
+                (summary.item.attributes or {}).get("footprint")
+                or (summary.item.attributes or {}).get("package")
+            )
+            recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                summary=summary,
+                item=summary.item,
+                fp_resolved=fp_resolved,
+                recent_transactions=recent_tx,
+            )
+            return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
         ctx = await _base_context(request, session, current_user, s=summary)
         return templates.TemplateResponse(request, "partials/item_card.html", ctx)
 
