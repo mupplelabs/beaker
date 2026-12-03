@@ -323,24 +323,42 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   Alpine.data("bboxPhotoStage", () => ({
     hoveredBox: null,
+    spotlightRect: { x: 0, y: 0, w: 0, h: 0 },
+    hasInitialSpotlight: false,
+    leaveTimer: null,
     crosshairVisible: false,
     crosshairX: 500,
     crosshairY: 500,
 
     setHoveredBox(x, y, w, h, idx) {
-      this.hoveredBox = {
+      if (this.leaveTimer) {
+        clearTimeout(this.leaveTimer);
+        this.leaveTimer = null;
+      }
+      const nextRect = {
         x: Number(x) || 0,
         y: Number(y) || 0,
         w: Number(w) || 0,
         h: Number(h) || 0,
+      };
+      this.spotlightRect = nextRect;
+      this.hasInitialSpotlight = true;
+      this.hoveredBox = {
+        ...nextRect,
         idx: Number(idx) || 0,
       };
     },
 
     clearHoveredBox(idx) {
-      if (this.hoveredBox && (idx === undefined || this.hoveredBox.idx === idx)) {
-        this.hoveredBox = null;
+      if (this.leaveTimer) {
+        clearTimeout(this.leaveTimer);
       }
+      this.leaveTimer = setTimeout(() => {
+        if (this.hoveredBox && (idx === undefined || this.hoveredBox.idx === idx)) {
+          this.hoveredBox = null;
+        }
+        this.leaveTimer = null;
+      }, 45);
     },
 
     onStageMouseMove(event) {
@@ -356,6 +374,10 @@ document.addEventListener("alpine:init", () => {
     },
 
     onStageMouseLeave() {
+      if (this.leaveTimer) {
+        clearTimeout(this.leaveTimer);
+        this.leaveTimer = null;
+      }
       this.crosshairVisible = false;
       this.hoveredBox = null;
     },
