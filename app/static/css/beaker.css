@@ -1225,24 +1225,15 @@ dialog.kiosk-dialog::backdrop {
 .bbox-spotlight-dimmer {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .bbox-spotlight-dimmer.is-active {
   opacity: 1;
 }
 
-.bbox-spotlight-cutout {
-  transition:
-    x 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-    y 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-    width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
-    height 0.34s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .bbox-spotlight-dimmer,
-  .bbox-spotlight-cutout {
+  .bbox-spotlight-dimmer {
     transition: none !important;
   }
 }
