@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import base64
+from contextvars import ContextVar
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.models import AiUsageLog
 from app.schemas.llm import DetectedBox, ElectronicsAttributes, LLMCaptureResult
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
@@ -34,9 +39,12 @@ COMPONENT_CLASS_NAMES: list[str] = [
 ]
 
 DEFAULT_VISION_PROMPT = (
-    "Locate every single electronic component visible in this photo (including components on dark ESD foam, "
-    "rotated, or partially in shadow). Count pins carefully to identify each package/footprint, transcribe "
-    "all printed markings into ocr_text, extract clean MPNs, bounding boxes [ymin, xmin, ymax, xmax], "
+    "Identify the inventory item(s) in this photo. IMPORTANT BOARD-LEVEL RULE: If the photo shows a "
+    "complete development board or assembled PCB module (e.g. ESP32 DevKit, NodeMCU, Arduino, Raspberry Pi Pico, "
+    "sensor/breakout module), return the ENTIRE board as a SINGLE 'board' entry and DO NOT list soldered onboard "
+    "SMD passives, regulators, headers, or bridge chips. Otherwise, for loose discrete components (such as ICs on "
+    "ESD foam, resistors, capacitors, transistors), locate every discrete component, count pins carefully for "
+    "package/footprint, transcribe markings into ocr_text, extract clean MPNs and bounding boxes [ymin, xmin, ymax, xmax], "
     "and return the JSON components array."
 )
 
@@ -66,12 +74,29 @@ FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
 
 
 @dataclass
+class TokenUsageMetrics:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+_provider_token_usage: ContextVar[TokenUsageMetrics | None] = ContextVar(
+    "_provider_token_usage",
+    default=None,
+)
+
+
+@dataclass
 class CaptureInferenceOutcome:
     result: LLMCaptureResult
     provider_used: str
     items: list[LLMCaptureResult] = field(default_factory=list)
     detections: list[DetectedBox] = field(default_factory=list)
     latency_ms: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    job_id: str | None = None
     used_fallback: bool = False
     warning: str | None = None
 
@@ -343,12 +368,15 @@ class LLMService:
         session: AsyncSession,
         prompt_text: str,
         target_language: Literal["en", "de"] = "en",
+        *,
+        job_id: str | None = None,
     ) -> CaptureInferenceOutcome:
         return await cls.capture_multimodal(
             session=session,
             prompt_text=prompt_text,
             image_bytes=None,
             target_language=target_language,
+            job_id=job_id,
         )
 
     @classmethod
@@ -359,6 +387,9 @@ class LLMService:
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
         target_language: Literal["en", "de"] = "en",
+        *,
+        job_id: str | None = None,
+        record_usage: bool = True,
     ) -> CaptureInferenceOutcome:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         cat_paths_map = await InventoryService.build_category_paths(session)
@@ -374,9 +405,11 @@ class LLMService:
             effective_user_text = clean_prompt
 
         provider = llm_cfg.provider
+        eff_job_id = job_id or f"sync-{uuid.uuid4().hex[:8]}"
         raw_payload: Any = None
         warning_msg: str | None = None
         used_fallback = False
+        _provider_token_usage.set(None)
         t0 = time.perf_counter()
 
         try:
@@ -387,6 +420,8 @@ class LLMService:
                 image_bytes=image_bytes,
                 mime_type=mime_type,
             )
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             used_fallback = True
             warning_msg = str(exc)
@@ -397,6 +432,37 @@ class LLMService:
             )
 
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        reported_usage = _provider_token_usage.get()
+        if used_fallback:
+            p_tokens, c_tokens, tot_tokens = 0, 0, 0
+        elif reported_usage is not None and reported_usage.total_tokens > 0:
+            p_tokens = reported_usage.prompt_tokens
+            c_tokens = reported_usage.completion_tokens
+            tot_tokens = reported_usage.total_tokens
+        else:
+            p_tokens = max(
+                1,
+                (len(system_prompt) + len(effective_user_text)) // 4 + (258 if image_bytes else 0),
+            )
+            c_tokens = max(1, len(json.dumps(raw_payload, default=str)) // 4)
+            tot_tokens = p_tokens + c_tokens
+
+        if record_usage:
+            try:
+                log_entry = AiUsageLog(
+                    job_id=eff_job_id,
+                    provider="heuristic_fallback" if used_fallback else provider,
+                    model="offline_heuristic" if used_fallback else llm_cfg.model,
+                    prompt_tokens=p_tokens,
+                    completion_tokens=c_tokens,
+                    total_tokens=tot_tokens,
+                    duration_ms=elapsed_ms,
+                )
+                session.add(log_entry)
+                await session.commit()
+            except Exception:
+                await session.rollback()
+
         items, detections = cls._group_and_postprocess_components(
             raw_payload,
             clean_prompt,
@@ -410,9 +476,92 @@ class LLMService:
             detections=detections,
             provider_used="heuristic_fallback" if used_fallback else f"{provider}:{llm_cfg.model}",
             latency_ms=elapsed_ms,
+            prompt_tokens=p_tokens,
+            completion_tokens=c_tokens,
+            total_tokens=tot_tokens,
+            job_id=eff_job_id,
             used_fallback=used_fallback,
             warning=warning_msg,
         )
+
+    @staticmethod
+    async def get_usage_telemetry(session: AsyncSession, limit_recent: int = 12) -> dict[str, Any]:
+        """Aggregate AiUsageLog token & latency statistics for /admin."""
+        totals_row = (
+            await session.execute(
+                select(
+                    func.count(AiUsageLog.id),
+                    func.coalesce(func.sum(AiUsageLog.prompt_tokens), 0),
+                    func.coalesce(func.sum(AiUsageLog.completion_tokens), 0),
+                    func.coalesce(func.sum(AiUsageLog.total_tokens), 0),
+                    func.coalesce(func.avg(AiUsageLog.duration_ms), 0.0),
+                )
+            )
+        ).one()
+
+        by_model_rows = (
+            await session.execute(
+                select(
+                    AiUsageLog.provider,
+                    AiUsageLog.model,
+                    func.count(AiUsageLog.id),
+                    func.coalesce(func.sum(AiUsageLog.prompt_tokens), 0),
+                    func.coalesce(func.sum(AiUsageLog.completion_tokens), 0),
+                    func.coalesce(func.sum(AiUsageLog.total_tokens), 0),
+                    func.coalesce(func.avg(AiUsageLog.duration_ms), 0.0),
+                )
+                .group_by(AiUsageLog.provider, AiUsageLog.model)
+                .order_by(func.sum(AiUsageLog.total_tokens).desc(), func.count(AiUsageLog.id).desc())
+            )
+        ).all()
+
+        recent_logs = list(
+            (
+                await session.execute(
+                    select(AiUsageLog)
+                    .order_by(AiUsageLog.created_at.desc(), AiUsageLog.id.desc())
+                    .limit(limit_recent)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        return {
+            "total_runs": int(totals_row[0] or 0),
+            "prompt_tokens": int(totals_row[1] or 0),
+            "completion_tokens": int(totals_row[2] or 0),
+            "total_tokens": int(totals_row[3] or 0),
+            "avg_duration_ms": int(round(float(totals_row[4] or 0.0))),
+            "by_model": [
+                {
+                    "provider": str(r[0]),
+                    "model": str(r[1]),
+                    "runs": int(r[2] or 0),
+                    "prompt_tokens": int(r[3] or 0),
+                    "completion_tokens": int(r[4] or 0),
+                    "total_tokens": int(r[5] or 0),
+                    "avg_duration_ms": int(round(float(r[6] or 0.0))),
+                }
+                for r in by_model_rows
+            ],
+            "recent": [
+                {
+                    "id": row.id,
+                    "job_id": row.job_id,
+                    "provider": row.provider,
+                    "model": row.model,
+                    "prompt_tokens": row.prompt_tokens,
+                    "completion_tokens": row.completion_tokens,
+                    "total_tokens": row.total_tokens,
+                    "duration_ms": row.duration_ms,
+                    "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                    if row.created_at
+                    else "",
+                }
+                for row in recent_logs
+            ],
+        }
 
     @staticmethod
     def get_initial_model_options(
@@ -766,6 +915,7 @@ class LLMService:
         for idx, c in enumerate(raw_list):
             nested_attrs = c.get("attributes") if isinstance(c.get("attributes"), dict) else {}
             merged_attrs = {
+                "component_class": c.get("component_class") or nested_attrs.get("component_class"),
                 "footprint": c.get("footprint") or nested_attrs.get("footprint"),
                 "package": c.get("package") or nested_attrs.get("package"),
                 "manufacturer": c.get("manufacturer") or nested_attrs.get("manufacturer"),
@@ -979,6 +1129,14 @@ class LLMService:
             raise RuntimeError(f"OpenAI-compatible endpoint error ({configured_url}): {last_err}")
 
         data = resp.json()
+        usage_obj = data.get("usage")
+        if isinstance(usage_obj, dict):
+            p_tok = int(usage_obj.get("prompt_tokens") or 0)
+            c_tok = int(usage_obj.get("completion_tokens") or 0)
+            t_tok = int(usage_obj.get("total_tokens") or (p_tok + c_tok))
+            _provider_token_usage.set(
+                TokenUsageMetrics(prompt_tokens=p_tok, completion_tokens=c_tok, total_tokens=t_tok)
+            )
         choices = data.get("choices") or []
         content = choices[0].get("message", {}).get("content", "") if choices else ""
         parsed = _extract_json_data(content)
@@ -1045,6 +1203,15 @@ class LLMService:
                     raise RuntimeError(f"Gemini API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}")
                 result_json = resp.json()
 
+            um = result_json.get("usageMetadata")
+            if isinstance(um, dict):
+                p_tok = int(um.get("promptTokenCount") or 0)
+                c_tok = int(um.get("candidatesTokenCount") or 0) + int(um.get("thoughtsTokenCount") or 0)
+                t_tok = int(um.get("totalTokenCount") or (p_tok + c_tok))
+                _provider_token_usage.set(
+                    TokenUsageMetrics(prompt_tokens=p_tok, completion_tokens=c_tok, total_tokens=t_tok)
+                )
+
             candidates = result_json.get("candidates") or []
             if not candidates:
                 raise RuntimeError(f"Gemini ({m_name}) returned no candidates.")
@@ -1073,6 +1240,15 @@ class LLMService:
                         f"Gemini Interactions API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}"
                     )
                 result_json = resp.json()
+
+            um = result_json.get("usage") or result_json.get("usageMetadata")
+            if isinstance(um, dict):
+                p_tok = int(um.get("prompt_tokens") or um.get("input_tokens") or um.get("promptTokenCount") or 0)
+                c_tok = int(um.get("completion_tokens") or um.get("output_tokens") or um.get("candidatesTokenCount") or 0)
+                t_tok = int(um.get("total_tokens") or um.get("totalTokenCount") or (p_tok + c_tok))
+                _provider_token_usage.set(
+                    TokenUsageMetrics(prompt_tokens=p_tok, completion_tokens=c_tok, total_tokens=t_tok)
+                )
 
             raw_text = ""
             for step in result_json.get("steps") or []:
@@ -1166,6 +1342,14 @@ class LLMService:
                 raise RuntimeError(f"Anthropic API HTTP {resp.status_code}: {resp.text[:260]}")
             data = resp.json()
 
+        usage_obj = data.get("usage")
+        if isinstance(usage_obj, dict):
+            p_tok = int(usage_obj.get("input_tokens") or 0)
+            c_tok = int(usage_obj.get("output_tokens") or 0)
+            _provider_token_usage.set(
+                TokenUsageMetrics(prompt_tokens=p_tok, completion_tokens=c_tok, total_tokens=p_tok + c_tok)
+            )
+
         text_blocks = [
             b.get("text", "")
             for b in (data.get("content") or [])
@@ -1253,7 +1437,11 @@ class LLMService:
                 cat_path = ["Elektronik", "Kondensatoren"] if de else ["Electronics", "Capacitors"]
                 desc = "Kondensator (Offline-Entwurf)" if de else "Capacitor component (offline draft)"
                 cls_name = "capacitor"
-            elif any(k in lower for k in ("esp32", "stm32", "atmega", "rp2040", "mcu", "arduino")):
+            elif any(k in lower for k in ("devkit", "arduino", "nodemcu", "pico", "bluepill", "board", "breakout")):
+                cat_path = ["Elektronik", "Entwicklungsboards"] if de else ["Electronics", "Development Boards"]
+                desc = "Entwicklungsboard / Modul (Offline-Entwurf)" if de else "Development board / module (offline draft)"
+                cls_name = "board"
+            elif any(k in lower for k in ("esp32", "stm32", "atmega", "rp2040", "mcu")):
                 cat_path = ["Elektronik", "Mikrocontroller"] if de else ["Electronics", "Microcontrollers"]
                 desc = "Mikrocontroller / Modul (Offline-Entwurf)" if de else "Microcontroller / module (offline draft)"
                 cls_name = "ic"

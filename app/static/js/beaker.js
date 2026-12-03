@@ -48,7 +48,7 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
   // -----------------------------------------------------------------------
-  Alpine.data("appShell", () => ({
+  Alpine.data("appShell", (initialAiRunning = false, initialJobId = "") => ({
     sidebarCollapsed: false,
     kioskMode: false,
     inventoryMenuOpen: true,
@@ -58,6 +58,8 @@ document.addEventListener("alpine:init", () => {
     activeDrawerItemId: null,
     omniOpen: false,
     omniQuery: "",
+    aiJobRunning: Boolean(initialAiRunning),
+    aiJobId: initialJobId || "",
 
     init() {
       try {
@@ -84,6 +86,47 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("beaker-open-item-drawer", (ev) => {
         if (ev.detail && ev.detail.itemId) {
           this.openItemDrawer(ev.detail.itemId);
+        }
+      });
+
+      document.body.addEventListener("beakerAiJobState", (ev) => {
+        if (ev && ev.detail) {
+          this.aiJobRunning = Boolean(ev.detail.running);
+          this.aiJobId = ev.detail.jobId || "";
+        }
+      });
+    },
+
+    applyOmniToken(token) {
+      const cleanToken = String(token || "").trim();
+      if (!cleanToken) return;
+      const curr = (this.omniQuery || "").trim();
+      if (cleanToken.endsWith(":")) {
+        this.omniQuery = curr ? `${curr} ${cleanToken}` : cleanToken;
+      } else {
+        const parts = curr ? curr.split(/\s+/) : [];
+        const idx = parts.findIndex((p) => p.toLowerCase() === cleanToken.toLowerCase());
+        if (idx >= 0) {
+          parts.splice(idx, 1);
+        } else {
+          const prefix = cleanToken.split(":")[0].toLowerCase() + ":";
+          const filtered = parts.filter((p) => !p.toLowerCase().startsWith(prefix));
+          filtered.unshift(cleanToken);
+          this.omniQuery = filtered.join(" ");
+        }
+        if (idx >= 0) {
+          this.omniQuery = parts.join(" ");
+        }
+      }
+      this.omniOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          input.focus();
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          if (typeof htmx !== "undefined" && this.omniQuery.trim()) {
+            htmx.trigger(input, "search");
+          }
         }
       });
     },
@@ -278,16 +321,46 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Offline Part-DB / KiCad Footprint Picker & Multi-Component Box Linker
   // -----------------------------------------------------------------------
-  Alpine.data("footprintPicker", (initialId = "", initialImg = "") => ({
+  Alpine.data("footprintPicker", (initialId = "", initialImg = "", initialBatchCount = 0) => ({
     footprintValue: initialId || "",
     previewImageUrl: initialImg || "",
     previewLibrary: "",
     activeGroup: 1,
     targetBatchIdx: null,
+    batchTotal: Number(initialBatchCount) || 0,
+    excludedMap: {},
     query: "",
     group: "all",
     results: [],
     loading: false,
+
+    get selectedBatchCount() {
+      let cnt = 0;
+      for (let i = 0; i < this.batchTotal; i++) {
+        if (!this.excludedMap[i]) cnt++;
+      }
+      return cnt;
+    },
+
+    isIncluded(idx) {
+      return !this.excludedMap[idx];
+    },
+
+    toggleBatchItem(idx) {
+      this.excludedMap = { ...this.excludedMap, [idx]: !this.excludedMap[idx] };
+    },
+
+    selectAllBatch() {
+      this.excludedMap = {};
+    },
+
+    deselectAllBatch() {
+      const next = {};
+      for (let i = 0; i < this.batchTotal; i++) {
+        next[i] = true;
+      }
+      this.excludedMap = next;
+    },
 
     init() {
       if (this.footprintValue && !this.previewImageUrl) {

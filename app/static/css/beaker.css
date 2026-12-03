@@ -1914,6 +1914,182 @@ body.kiosk-mode .btn-stepper {
   flex-wrap: wrap;
 }
 
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.btn-danger {
+  background: var(--rose-muted);
+  border-color: rgba(248, 81, 73, 0.55);
+  color: #ff7b72;
+}
+
+[data-theme="light"] .btn-danger,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .btn-danger {
+  color: #be123c;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: rgba(248, 81, 73, 0.28);
+  border-color: var(--rose);
+}
+
+/* Native <progress> bar styled per Modern Web Guidance */
+progress.beaker-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  inline-size: 100%;
+  block-size: 12px;
+  container-type: inline-size;
+  --progress-bar-radius: 9999px;
+  --progress-bar-track: var(--bg-editor);
+  --progress-bar-fill: var(--primary);
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.5s;
+  border-radius: var(--progress-bar-radius);
+  background: var(--progress-bar-track);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.beaker-progress {
+    --progress-bar-indeterminate-animation-duration: 10s;
+  }
+}
+
+progress.beaker-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
+}
+
+progress.beaker-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+progress.beaker-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.beaker-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+progress.beaker-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 0.3s ease;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+/* Sticky Review Bottom Action Bar (< 12% viewport height, compact single row) */
+.review-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  margin-top: 16px;
+  padding: 10px 14px;
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.batch-comp-card-excluded {
+  opacity: 0.5;
+  background: var(--surface);
+  border-style: dashed;
+}
+
+/* Omni-Search Quick Filter Pills */
+.omni-quick-bar {
+  padding: 8px 12px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.omni-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  min-block-size: 28px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.omni-filter-pill:hover {
+  background: var(--primary-muted);
+  border-color: var(--primary);
+}
+
+.ai-job-global-bar {
+  margin-bottom: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(47, 129, 247, 0.5);
+  background: var(--primary-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.capture-locked-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.capture-locked-fieldset:disabled {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
 @media print {
   @page {
     size: 62mm 29mm;

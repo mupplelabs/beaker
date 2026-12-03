@@ -1,5 +1,5 @@
 {% if not q %}
-  {# Empty query -> render nothing #}
+  {# Empty query -> quick pills remain visible in parent panel #}
 {% elif not matched_locations and not matched_items %}
   <div style="padding: 14px 16px; font-size: 0.86rem; color: var(--text-secondary);">
     {{ t("nav.omni_empty", q=q) }}
@@ -38,6 +38,7 @@
           </div>
           <div style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px;">
             <span class="mono">{{ s.item.code }}</span>
+            · <span class="mono">{{ s.item.plugin_type }}</span>
             {% if attrs.get("mpn") %} · <span class="mono">{{ attrs.get("mpn") }}</span>{% endif %}
             {% if s.stocks %} · {{ s.stocks[0][2] }}{% endif %}
           </div>
@@ -51,7 +52,7 @@
 
   <div style="padding: 8px 14px; background: var(--surface-elevated); border-top: 1px solid var(--border);">
     <a
-      href="/inventory?q={{ q | urlencode }}"
+      href="/inventory?domain={{ (target_domain | default('electronics')) | urlencode }}&q={{ q | urlencode }}"
       style="font-size: 0.82rem; font-weight: 700; color: var(--cyan); text-decoration: none;"
       @click="closeOmni()"
     >

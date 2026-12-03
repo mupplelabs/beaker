@@ -1,5 +1,37 @@
 {% if location %}
-  <section class="panel" aria-labelledby="loc-detail-heading">
+  {% set stock_cnt = stock_rows | length %}
+  {% set child_cnt = child_locations | length %}
+  <section
+    class="panel"
+    aria-labelledby="loc-detail-heading"
+    x-data="{
+      editingLoc: {{ 'true' if (loc_error is defined and loc_error) else 'false' }},
+      confirmStockRemoval: false,
+      openDeleteDialog() {
+        this.confirmStockRemoval = false;
+        if (this.$refs.deleteLocDialog && !this.$refs.deleteLocDialog.open) {
+          this.$refs.deleteLocDialog.showModal();
+        }
+      },
+      closeDeleteDialog() {
+        if (this.$refs.deleteLocDialog && this.$refs.deleteLocDialog.open) {
+          this.$refs.deleteLocDialog.close();
+        }
+      }
+    }"
+    {% if loc_delete_blocked is defined and loc_delete_blocked %}x-init="$nextTick(() => openDeleteDialog())"{% endif %}
+  >
+    {% if loc_saved is defined and loc_saved == "updated" %}
+      <div class="alert-banner alert-banner-emerald" role="status">
+        <strong>✓ {{ t("locations.saved_updated_msg") }}</strong>
+      </div>
+    {% endif %}
+    {% if loc_error is defined and loc_error %}
+      <div class="alert-banner alert-banner-amber" role="alert">
+        <strong>▲ {{ loc_error }}</strong>
+      </div>
+    {% endif %}
+
     <!-- Selected Bin Header & Action Toolbar -->
     <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
       <div>
@@ -29,11 +61,162 @@
           🖨️ {{ t("locations.print_label_btn") }}
         </a>
 
+        {% if can_manage_locations %}
+          <button
+            type="button"
+            class="btn"
+            :class="editingLoc ? 'btn-primary' : ''"
+            @click="editingLoc = !editingLoc"
+          >
+            ✏️ {{ t("locations.edit_btn") }}
+          </button>
+
+          <button
+            type="button"
+            class="btn btn-danger"
+            @click="openDeleteDialog()"
+          >
+            🗑️ {{ t("locations.delete_btn") }}
+          </button>
+        {% endif %}
+
         <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
           + {{ t("locations.store_here_btn") }}
         </a>
       </div>
     </div>
+
+    {% if can_manage_locations %}
+      <!-- Collapsible Inline Edit Form for StorageLocation -->
+      <div
+        x-show="editingLoc"
+        {% if not (loc_error is defined and loc_error) %}x-cloak{% endif %}
+        style="margin-bottom: 20px; padding: 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-hover);"
+      >
+        <h3 style="margin: 0 0 12px; font-size: 1rem; color: var(--text-bright);">
+          ✏️ {{ t("locations.edit_title") }} ({{ location.code }})
+        </h3>
+        <form action="/locations/{{ location.id }}/update" method="POST" enctype="multipart/form-data">
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="edit-loc-name-{{ location.id }}">{{ t("locations.name_label") }} *</label>
+              <input
+                type="text"
+                id="edit-loc-name-{{ location.id }}"
+                name="name"
+                required
+                value="{{ location.name }}"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="edit-loc-parent-{{ location.id }}">{{ t("locations.parent_label") }}</label>
+              <select id="edit-loc-parent-{{ location.id }}" name="parent_id">
+                <option value="">{{ t("locations.parent_none") }}</option>
+                {% set excl = excluded_parent_ids if excluded_parent_ids is defined else [location.id] %}
+                {% for cand in locations %}
+                  {% if cand.id not in excl %}
+                    <option value="{{ cand.id }}" {% if location.parent_id == cand.id %}selected{% endif %}>
+                      {{ loc_crumbs.get(cand.id, cand.name) }} ({{ cand.code }})
+                    </option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="edit-loc-desc-{{ location.id }}">{{ t("locations.desc_label") }}</label>
+            <input
+              type="text"
+              id="edit-loc-desc-{{ location.id }}"
+              name="description"
+              value="{{ location.description or '' }}"
+            >
+          </div>
+
+          {% if location.image_path %}
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px;">
+              <input
+                type="checkbox"
+                id="clear-loc-photo-{{ location.id }}"
+                name="clear_photo"
+                value="true"
+                style="width: 20px; height: 20px;"
+              >
+              <label for="clear-loc-photo-{{ location.id }}" style="font-size: 0.86rem;">
+                {{ t("locations.clear_photo_label") }}
+              </label>
+            </div>
+          {% endif %}
+
+          <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn" @click="editingLoc = false">
+              {{ t("common.cancel") }}
+            </button>
+            <button type="submit" class="btn btn-accent">
+              ✓ {{ t("locations.save_btn") }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Native Confirmation Modal (<dialog> Rule 1: no role="dialog"/aria-modal, autofocus on Cancel) -->
+      <dialog x-ref="deleteLocDialog" class="kiosk-dialog" aria-labelledby="del-loc-modal-title">
+        <div class="dialog-header">
+          <h1 id="del-loc-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);">
+            🗑️ {{ t("locations.delete_modal_title") }}
+          </h1>
+          <button type="button" class="btn btn-icon-compact" @click="closeDeleteDialog()" aria-label="{{ t('common.close') }}">✕</button>
+        </div>
+
+        <div class="dialog-body">
+          <p style="margin-top: 0; font-size: 0.94rem; color: var(--text);">
+            {{ t("locations.delete_modal_desc", name=location.name, code=location.code) }}
+          </p>
+
+          {% if child_cnt > 0 %}
+            <div class="alert-banner" style="margin-bottom: 14px;">
+              <span>ℹ️ {{ t("locations.delete_children_note", count=child_cnt) }}</span>
+            </div>
+          {% endif %}
+
+          <form action="/locations/{{ location.id }}/delete" method="POST">
+            {% if stock_cnt > 0 %}
+              <div class="alert-banner alert-banner-amber" role="alert" style="flex-direction: column; gap: 10px;">
+                <strong>
+                  ▲ {{ t("locations.delete_stock_warning", count=stock_cnt, qty=(total_stock_qty | default(0)) | qty) }}
+                </strong>
+                <label for="confirm-del-stock-{{ location.id }}" style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600;">
+                  <input
+                    type="checkbox"
+                    id="confirm-del-stock-{{ location.id }}"
+                    name="confirm_remove_stock"
+                    value="true"
+                    x-model="confirmStockRemoval"
+                    style="width: 22px; height: 22px; flex-shrink: 0;"
+                  >
+                  <span>{{ t("locations.delete_confirm_stock_cb", count=stock_cnt) }}</span>
+                </label>
+              </div>
+            {% endif %}
+
+            <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 18px;">
+              <button type="button" class="btn" autofocus @click="closeDeleteDialog()">
+                {{ t("common.cancel") }}
+              </button>
+              <button
+                type="submit"
+                class="btn btn-danger"
+                {% if stock_cnt > 0 %}:disabled="!confirmStockRemoval"{% endif %}
+              >
+                🗑️ {{ t("locations.delete_confirm_btn") }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    {% endif %}
 
     {% if child_locations %}
       <div style="margin-bottom: 16px;">
@@ -81,21 +264,23 @@
           {% endif %}
         </div>
 
-        <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-          <label for="loc-photo-upload-{{ location.id }}" class="visually-hidden">{{ t("locations.update_photo_label") }}</label>
-          <input
-            type="file"
-            id="loc-photo-upload-{{ location.id }}"
-            name="photo"
-            accept="image/*"
-            capture="environment"
-            required
-            style="flex: 1; min-width: 160px; font-size: 0.82rem; padding: 7px 10px;"
-          >
-          <button type="submit" class="btn" style="padding: 8px 12px; font-size: 0.82rem;">
-            {{ t("locations.upload_photo_btn") }}
-          </button>
-        </form>
+        {% if can_manage_locations %}
+          <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <label for="loc-photo-upload-{{ location.id }}" class="visually-hidden">{{ t("locations.update_photo_label") }}</label>
+            <input
+              type="file"
+              id="loc-photo-upload-{{ location.id }}"
+              name="photo"
+              accept="image/*"
+              capture="environment"
+              required
+              style="flex: 1; min-width: 160px; font-size: 0.82rem; padding: 7px 10px;"
+            >
+            <button type="submit" class="btn" style="padding: 8px 12px; font-size: 0.82rem;">
+              {{ t("locations.upload_photo_btn") }}
+            </button>
+          </form>
+        {% endif %}
       </div>
 
       <!-- Printable 62x29mm QR Label Preview Card -->
@@ -125,7 +310,7 @@
     <div style="margin-bottom: 18px;">
       <h3 style="margin: 0 0 10px; font-size: 1.02rem; color: var(--text-bright);">
         {{ t("locations.bin_contents_title") }}
-        <span class="badge mono" style="margin-inline-start: 6px;">{{ stock_rows | length }}</span>
+        <span class="badge mono" style="margin-inline-start: 6px;">{{ stock_cnt }}</span>
       </h3>
 
       {% if stock_rows %}

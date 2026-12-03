@@ -1,22 +1,26 @@
-{% set items_list = draft_items if draft_items is defined and draft_items else ([draft] if draft else []) %}
-{% set box_list = detections if detections is defined and detections else [] %}
+{% set has_draft = draft is defined and draft is not none %}
+{% set items_list = draft_items if (draft_items is defined and draft_items) else ([draft] if has_draft else []) %}
+{% set box_list = detections if (detections is defined and detections) else [] %}
 {% set is_multi = (items_list | length) > 1 %}
-{% set attrs = draft.attributes if draft else {} %}
-{% set init_fp = attrs.get("footprint", "") if draft else "" %}
-{% set init_fp_img = fp_resolved.get("image_url", "") if fp_resolved else "" %}
+{% set attrs = draft.attributes if has_draft else {} %}
+{% set init_fp = attrs.get("footprint", "") if has_draft else "" %}
+{% set init_fp_img = fp_resolved.get("image_url", "") if (fp_resolved is defined and fp_resolved) else "" %}
+{% set eff_staged_url = staged_image_url if (staged_image_url is defined and staged_image_url) else "" %}
+{% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
+{% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
 
 <section
   class="panel"
   aria-labelledby="review-stage-heading"
-  x-data="footprintPicker('{{ init_fp | e }}', '{{ init_fp_img | e }}')"
+  x-data="footprintPicker('{{ init_fp | e }}', '{{ init_fp_img | e }}', {{ items_list | length }})"
 >
   <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;">
     <h2 id="review-stage-heading" style="margin: 0; font-size: 1.2rem; color: var(--text-bright);">
       {{ t("capture.review_title") }}
     </h2>
-    {% if draft %}
+    {% if has_draft %}
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-        {% if not is_multi and draft.detected_quantity > 1 and staged_image_url %}
+        {% if not is_multi and draft.detected_quantity > 1 and eff_staged_url %}
           <span class="badge badge-info mono">
             ✓ {{ t("capture.detected_qty_badge", qty=draft.detected_quantity) }}
           </span>
@@ -24,16 +28,26 @@
         <span class="badge {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }}">
           {{ t("capture.confidence_label") }}: {{ (draft.confidence * 100) | round | int }}%
         </span>
-        {% if outcome %}
+        {% if outcome is defined and outcome %}
           <span class="badge mono">
-            {{ outcome.provider_used }}{% if outcome.latency_ms %} · {{ outcome.latency_ms }} ms{% endif %}
+            {{ outcome.provider_used }}
+            {% if outcome.latency_ms %} · {{ outcome.latency_ms }} ms{% endif %}
+            {% if outcome.total_tokens %} · {{ outcome.total_tokens }} tok{% endif %}
           </span>
         {% endif %}
       </div>
     {% endif %}
   </div>
 
-  {% if capture_error %}
+  {% if capture_cancelled is defined and capture_cancelled %}
+    <div class="alert-banner" role="status">
+      <div>
+        <strong>✕ {{ t("capture.job_cancelled_msg") }}</strong>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if capture_error is defined and capture_error %}
     <div class="alert-banner alert-banner-amber" role="alert">
       <div>
         <strong>▲ {{ capture_error }}</strong>
@@ -41,7 +55,7 @@
     </div>
   {% endif %}
 
-  {% if outcome and outcome.used_fallback %}
+  {% if outcome is defined and outcome and outcome.used_fallback %}
     <div class="alert-banner alert-banner-amber" role="status">
       <div>
         <strong>▲ {{ t("capture.fallback_notice") }}</strong>
@@ -62,7 +76,7 @@
         </strong>
       </div>
     </div>
-  {% elif draft and draft.is_new_category %}
+  {% elif has_draft and draft.is_new_category %}
     <div class="alert-banner alert-banner-emerald" role="status">
       <div>
         <strong>★ {{ t("capture.new_category_alert") }}:</strong>
@@ -84,18 +98,18 @@
     <!-- Captured Component Photo with Interactive Bounding-Box Overlay & Footprint Preview -->
     <div
       style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; margin-bottom: 16px;"
-      {% if not staged_image_url and not prompt_text and not draft %}x-show="footprintValue" x-cloak{% endif %}
+      {% if not eff_staged_url and not eff_prompt and not has_draft %}x-show="footprintValue" x-cloak{% endif %}
     >
       <h3 style="margin-top: 0; font-size: 0.95rem; color: var(--text-secondary);">
         {{ t("capture.review_source_title") }}
       </h3>
 
-      {% if staged_image_url %}
+      {% if eff_staged_url %}
         <div class="photo-bbox-outer">
           <div class="photo-bbox-stage">
             <img
-              src="{{ staged_image_url }}"
-              alt="{{ draft.suggested_name if draft else 'Captured component' }}"
+              src="{{ eff_staged_url }}"
+              alt="{{ draft.suggested_name if has_draft else 'Captured component' }}"
             >
             {% if box_list %}
               <svg class="bbox-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
@@ -104,7 +118,10 @@
                   {% set by = (b.ymin * 1000) | round(1) %}
                   {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
                   {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
-                  <g @click="focusGroup({{ b.group_index }})">
+                  <g
+                    @click="focusGroup({{ b.group_index }})"
+                    :style="isIncluded({{ b.group_index - 1 }}) ? '' : 'opacity: 0.25;'"
+                  >
                     <rect
                       x="{{ bx }}"
                       y="{{ by }}"
@@ -124,7 +141,7 @@
         </div>
 
         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;">
-          {% if image_meta %}
+          {% if image_meta is defined and image_meta %}
             <span class="badge badge-ok mono">
               ✓ {{ t("capture.compressed_badge", w=image_meta.width, h=image_meta.height, kb=image_meta.size_kb) }}
             </span>
@@ -136,6 +153,7 @@
                 class="badge mono"
                 style="cursor: pointer;"
                 :class="activeGroup === {{ loop.index }} ? 'badge-ok' : 'badge-info'"
+                :style="isIncluded({{ loop.index0 }}) ? '' : 'opacity: 0.4; text-decoration: line-through;'"
                 @click="focusGroup({{ loop.index }})"
               >
                 #{{ loop.index }} {{ d_item.suggested_name }} ({{ d_item.detected_quantity }}×)
@@ -145,7 +163,7 @@
         </div>
       {% endif %}
 
-      {% if not is_multi and draft and draft.ocr_text %}
+      {% if not is_multi and has_draft and draft.ocr_text %}
         <div style="margin-bottom: 12px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);">
           <div style="font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 3px;">
             {{ t("capture.ocr_detected_label") }}
@@ -156,9 +174,9 @@
         </div>
       {% endif %}
 
-      {% if prompt_text %}
-        <pre class="mono" style="white-space: pre-wrap; margin: 0 0 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem;">{{ prompt_text }}</pre>
-      {% elif not staged_image_url %}
+      {% if eff_prompt %}
+        <pre class="mono" style="white-space: pre-wrap; margin: 0 0 14px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem;">{{ eff_prompt }}</pre>
+      {% elif not eff_staged_url %}
         <p style="font-size: 0.88rem; color: var(--text-secondary); margin-top: 0;">
           {{ t("capture.manual_toggle") }}
         </p>
@@ -184,413 +202,483 @@
 
     {% if is_multi %}
       <!-- ===================================================================
-           Right Pane (Multi-Component Mode): Selectable Batch Review Cards
+           Multi-Component Batch Review Form + Per-Item Quick Deselect + Sticky Bar
            =================================================================== -->
-      <form action="/items/create-batch" method="POST" enctype="multipart/form-data">
-        <input type="hidden" name="staged_image_url" value="{{ staged_image_url or '' }}">
-        <input type="hidden" name="item_count" value="{{ items_list | length }}">
+      <form id="review-batch-form" action="/items/create-batch" method="POST" enctype="multipart/form-data">
+        <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+          <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
+          <input type="hidden" name="item_count" value="{{ items_list | length }}">
 
-        <div class="batch-comp-list">
-          {% for ditem in items_list %}
-            {% set idx = loop.index0 %}
-            {% set g_num = loop.index %}
-            {% set dattrs = ditem.attributes or {} %}
-            <div
-              id="batch-card-{{ g_num }}"
-              class="batch-comp-card"
-              :class="activeGroup === {{ g_num }} ? 'batch-comp-card-active' : ''"
-              @mouseenter="activeGroup = {{ g_num }}"
-              @focusin="activeGroup = {{ g_num }}"
-            >
-              <div class="batch-comp-header">
-                <label for="batch-inc-{{ idx }}" style="display: inline-flex; align-items: center; gap: 10px; font-weight: 700; cursor: pointer; min-block-size: var(--touch-min);">
-                  <input
-                    type="checkbox"
-                    id="batch-inc-{{ idx }}"
-                    name="include__{{ idx }}"
-                    value="true"
-                    checked
-                    style="width: 24px; height: 24px;"
-                  >
-                  <span class="badge badge-info mono">#{{ g_num }}</span>
-                  <span>{{ t("capture.batch_include_label", num=g_num) }}</span>
+          <div class="batch-comp-list">
+            {% for ditem in items_list %}
+              {% set idx = loop.index0 %}
+              {% set g_num = loop.index %}
+              {% set dattrs = ditem.attributes or {} %}
+              <div
+                id="batch-card-{{ g_num }}"
+                class="batch-comp-card"
+                :class="{
+                  'batch-comp-card-active': activeGroup === {{ g_num }} && isIncluded({{ idx }}),
+                  'batch-comp-card-excluded': !isIncluded({{ idx }})
+                }"
+                @mouseenter="activeGroup = {{ g_num }}"
+                @focusin="activeGroup = {{ g_num }}"
+              >
+                <input type="hidden" name="include__{{ idx }}" :value="isIncluded({{ idx }}) ? 'true' : ''">
+                <input type="hidden" name="attr_component_class__{{ idx }}" value="{{ dattrs.get('component_class', '') }}">
+                <input type="hidden" name="ocr_text__{{ idx }}" value="{{ ditem.ocr_text or '' }}">
+                <input type="hidden" name="bbox_json__{{ idx }}" value="{{ (ditem.bbox | tojson) if ditem.bbox else '' }}">
+                <input type="hidden" name="approve_new_category__{{ idx }}" value="true">
+
+                <div class="batch-comp-header" style="margin-bottom: 0; border-bottom: none; padding-bottom: 0;">
+                  <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                    <span class="badge badge-info mono">#{{ g_num }}</span>
+                    <strong style="color: var(--text-bright); word-break: break-word;">
+                      {{ ditem.suggested_name }}
+                    </strong>
+                    <span class="badge mono">{{ ditem.detected_quantity }}×</span>
+                  </div>
+
+                  <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    {% if ditem.ocr_text %}
+                      <span class="badge mono">OCR: {{ ditem.ocr_text }}</span>
+                    {% endif %}
+                    <span class="badge {{ 'badge-ok' if ditem.confidence >= 0.8 else 'badge-warn' }}">
+                      {{ (ditem.confidence * 100) | round | int }}%
+                    </span>
+                    <button
+                      type="button"
+                      class="btn batch-quick-deselect-btn"
+                      style="padding: 6px 12px; font-size: 0.8rem;"
+                      :class="isIncluded({{ idx }}) ? 'btn-danger' : ''"
+                      @click="toggleBatchItem({{ idx }})"
+                    >
+                      <span x-text="isIncluded({{ idx }}) ? '✕ {{ t('capture.quick_exclude_btn') }}' : '↺ {{ t('capture.quick_include_btn') }}'">
+                        ✕ {{ t("capture.quick_exclude_btn") }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div x-show="isIncluded({{ idx }})" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);">
+                  <div class="field-row-2">
+                    <div class="field-group">
+                      <label for="batch-name-{{ idx }}">{{ t("capture.field_name") }} *</label>
+                      <input
+                        type="text"
+                        id="batch-name-{{ idx }}"
+                        name="name__{{ idx }}"
+                        :required="isIncluded({{ idx }})"
+                        value="{{ ditem.suggested_name }}"
+                      >
+                    </div>
+
+                    <div class="field-group">
+                      <label for="batch-cat-{{ idx }}">{{ t("capture.field_category_path") }}</label>
+                      <input
+                        type="text"
+                        id="batch-cat-{{ idx }}"
+                        name="category_path_str__{{ idx }}"
+                        list="existing-categories-datalist"
+                        value="{{ ditem.category_path | join(' > ') }}"
+                      >
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="batch-desc-{{ idx }}">{{ t("capture.field_description") }}</label>
+                    <input
+                      type="text"
+                      id="batch-desc-{{ idx }}"
+                      name="description__{{ idx }}"
+                      value="{{ ditem.description }}"
+                    >
+                  </div>
+
+                  <div class="field-row-2">
+                    <div class="field-group">
+                      <label for="batch-loc-{{ idx }}">{{ t("capture.field_location") }}</label>
+                      <select id="batch-loc-{{ idx }}" name="storage_location_id__{{ idx }}">
+                        <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+                        {% for loc in locations %}
+                          <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
+                            {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                          </option>
+                        {% endfor %}
+                      </select>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr 90px; gap: 8px;">
+                      <div class="field-group">
+                        <label for="batch-qty-{{ idx }}">{{ t("capture.field_initial_qty") }}</label>
+                        <input type="number" step="any" min="0" id="batch-qty-{{ idx }}" name="initial_quantity__{{ idx }}" value="{{ ditem.detected_quantity }}" class="mono">
+                      </div>
+                      <div class="field-group">
+                        <label for="batch-min-{{ idx }}">Min</label>
+                        <input type="number" step="any" min="0" id="batch-min-{{ idx }}" name="min_quantity__{{ idx }}" value="2" class="mono">
+                      </div>
+                      <div class="field-group">
+                        <label for="batch-unit-{{ idx }}">{{ t("capture.field_unit") }}</label>
+                        <input type="text" id="batch-unit-{{ idx }}" name="unit__{{ idx }}" value="{{ ditem.suggested_unit }}" class="mono">
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="field-row-2">
+                    <div class="field-group">
+                      <label for="batch-val-{{ idx }}">{{ t("capture.field_value") }}</label>
+                      <input type="text" id="batch-val-{{ idx }}" name="attr_value__{{ idx }}" value="{{ dattrs.get('value', '') }}" class="mono">
+                    </div>
+                    <div class="field-group">
+                      <label for="batch-pkg-{{ idx }}">{{ t("capture.field_package") }}</label>
+                      <input type="text" id="batch-pkg-{{ idx }}" name="attr_package__{{ idx }}" value="{{ dattrs.get('package', '') }}" class="mono" autocorrect="off" spellcheck="false">
+                    </div>
+                  </div>
+
+                  <div class="field-group">
+                    <label for="batch-fp-{{ idx }}">{{ t("capture.field_footprint") }}</label>
+                    <div style="display: flex; gap: 8px;">
+                      <input
+                        type="text"
+                        id="batch-fp-{{ idx }}"
+                        name="attr_footprint__{{ idx }}"
+                        value="{{ dattrs.get('footprint', '') }}"
+                        class="mono"
+                        @focus="lookupSingle($event.target.value)"
+                        @blur="lookupSingle($event.target.value)"
+                        autocorrect="off"
+                        spellcheck="false"
+                      >
+                      <button type="button" class="btn" @click="openCatalogForBatch({{ idx }})">
+                        {{ t("capture.browse_footprints") }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="field-row-2">
+                    <div class="field-group" style="margin-block-end: 0;">
+                      <label for="batch-mpn-{{ idx }}">{{ t("capture.field_mpn") }}</label>
+                      <input type="text" id="batch-mpn-{{ idx }}" name="attr_mpn__{{ idx }}" value="{{ dattrs.get('mpn', '') }}" class="mono" autocorrect="off" spellcheck="false">
+                    </div>
+                    <div class="field-group" style="margin-block-end: 0;">
+                      <label for="batch-mfr-{{ idx }}">{{ t("capture.field_manufacturer") }}</label>
+                      <input type="text" id="batch-mfr-{{ idx }}" name="attr_manufacturer__{{ idx }}" value="{{ dattrs.get('manufacturer', '') }}">
+                    </div>
+                  </div>
+                  <input type="hidden" name="attr_voltage__{{ idx }}" value="{{ dattrs.get('voltage', '') }}">
+                  <input type="hidden" name="attr_datasheet_url__{{ idx }}" value="{{ dattrs.get('datasheet_url', '') }}">
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+
+          {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") and eff_staged_url %}
+            <div class="alert-banner" style="align-items: center; margin-bottom: 18px;">
+              <input
+                type="checkbox"
+                id="contribute-partlens-batch-cb"
+                name="contribute_to_partlens"
+                value="true"
+                checked
+                style="width: 24px; height: 24px; flex-shrink: 0;"
+              >
+              <div>
+                <label for="contribute-partlens-batch-cb" style="font-weight: 700; display: block; cursor: pointer;">
+                  {{ t("capture.partlens_contribute_label") }}
                 </label>
-
-                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                  {% if ditem.ocr_text %}
-                    <span class="badge mono">OCR: {{ ditem.ocr_text }}</span>
-                  {% endif %}
-                  <span class="badge {{ 'badge-ok' if ditem.confidence >= 0.8 else 'badge-warn' }}">
-                    {{ (ditem.confidence * 100) | round | int }}%
-                  </span>
-                </div>
+                <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
               </div>
-
-              <input type="hidden" name="ocr_text__{{ idx }}" value="{{ ditem.ocr_text or '' }}">
-              <input type="hidden" name="bbox_json__{{ idx }}" value="{{ (ditem.bbox | tojson) if ditem.bbox else '' }}">
-              <input type="hidden" name="approve_new_category__{{ idx }}" value="true">
-
-              <div class="field-row-2">
-                <div class="field-group">
-                  <label for="batch-name-{{ idx }}">{{ t("capture.field_name") }} *</label>
-                  <input
-                    type="text"
-                    id="batch-name-{{ idx }}"
-                    name="name__{{ idx }}"
-                    required
-                    value="{{ ditem.suggested_name }}"
-                  >
-                </div>
-
-                <div class="field-group">
-                  <label for="batch-cat-{{ idx }}">{{ t("capture.field_category_path") }}</label>
-                  <input
-                    type="text"
-                    id="batch-cat-{{ idx }}"
-                    name="category_path_str__{{ idx }}"
-                    list="existing-categories-datalist"
-                    value="{{ ditem.category_path | join(' > ') }}"
-                  >
-                </div>
-              </div>
-
-              <div class="field-group">
-                <label for="batch-desc-{{ idx }}">{{ t("capture.field_description") }}</label>
-                <input
-                  type="text"
-                  id="batch-desc-{{ idx }}"
-                  name="description__{{ idx }}"
-                  value="{{ ditem.description }}"
-                >
-              </div>
-
-              <div class="field-row-2">
-                <div class="field-group">
-                  <label for="batch-loc-{{ idx }}">{{ t("capture.field_location") }}</label>
-                  <select id="batch-loc-{{ idx }}" name="storage_location_id__{{ idx }}">
-                    <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-                    {% for loc in locations %}
-                      <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
-                        {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                      </option>
-                    {% endfor %}
-                  </select>
-                </div>
-
-                <div style="display: grid; grid-template-columns: 1fr 1fr 90px; gap: 8px;">
-                  <div class="field-group">
-                    <label for="batch-qty-{{ idx }}">{{ t("capture.field_initial_qty") }}</label>
-                    <input type="number" step="any" min="0" id="batch-qty-{{ idx }}" name="initial_quantity__{{ idx }}" value="{{ ditem.detected_quantity }}" class="mono">
-                  </div>
-                  <div class="field-group">
-                    <label for="batch-min-{{ idx }}">Min</label>
-                    <input type="number" step="any" min="0" id="batch-min-{{ idx }}" name="min_quantity__{{ idx }}" value="2" class="mono">
-                  </div>
-                  <div class="field-group">
-                    <label for="batch-unit-{{ idx }}">{{ t("capture.field_unit") }}</label>
-                    <input type="text" id="batch-unit-{{ idx }}" name="unit__{{ idx }}" value="{{ ditem.suggested_unit }}" class="mono">
-                  </div>
-                </div>
-              </div>
-
-              <div class="field-row-2">
-                <div class="field-group">
-                  <label for="batch-val-{{ idx }}">{{ t("capture.field_value") }}</label>
-                  <input type="text" id="batch-val-{{ idx }}" name="attr_value__{{ idx }}" value="{{ dattrs.get('value', '') }}" class="mono">
-                </div>
-                <div class="field-group">
-                  <label for="batch-pkg-{{ idx }}">{{ t("capture.field_package") }}</label>
-                  <input type="text" id="batch-pkg-{{ idx }}" name="attr_package__{{ idx }}" value="{{ dattrs.get('package', '') }}" class="mono" autocorrect="off" spellcheck="false">
-                </div>
-              </div>
-
-              <div class="field-group">
-                <label for="batch-fp-{{ idx }}">{{ t("capture.field_footprint") }}</label>
-                <div style="display: flex; gap: 8px;">
-                  <input
-                    type="text"
-                    id="batch-fp-{{ idx }}"
-                    name="attr_footprint__{{ idx }}"
-                    value="{{ dattrs.get('footprint', '') }}"
-                    class="mono"
-                    @focus="lookupSingle($event.target.value)"
-                    @blur="lookupSingle($event.target.value)"
-                    autocorrect="off"
-                    spellcheck="false"
-                  >
-                  <button type="button" class="btn" @click="openCatalogForBatch({{ idx }})">
-                    {{ t("capture.browse_footprints") }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="field-row-2">
-                <div class="field-group" style="margin-block-end: 0;">
-                  <label for="batch-mpn-{{ idx }}">{{ t("capture.field_mpn") }}</label>
-                  <input type="text" id="batch-mpn-{{ idx }}" name="attr_mpn__{{ idx }}" value="{{ dattrs.get('mpn', '') }}" class="mono" autocorrect="off" spellcheck="false">
-                </div>
-                <div class="field-group" style="margin-block-end: 0;">
-                  <label for="batch-mfr-{{ idx }}">{{ t("capture.field_manufacturer") }}</label>
-                  <input type="text" id="batch-mfr-{{ idx }}" name="attr_manufacturer__{{ idx }}" value="{{ dattrs.get('manufacturer', '') }}">
-                </div>
-              </div>
-              <input type="hidden" name="attr_voltage__{{ idx }}" value="{{ dattrs.get('voltage', '') }}">
-              <input type="hidden" name="attr_datasheet_url__{{ idx }}" value="{{ dattrs.get('datasheet_url', '') }}">
             </div>
-          {% endfor %}
-        </div>
+          {% endif %}
 
-        {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") and staged_image_url %}
-          <div class="alert-banner" style="align-items: center; margin-bottom: 18px;">
-            <input
-              type="checkbox"
-              id="contribute-partlens-batch-cb"
-              name="contribute_to_partlens"
-              value="true"
-              checked
-              style="width: 24px; height: 24px; flex-shrink: 0;"
-            >
-            <div>
-              <label for="contribute-partlens-batch-cb" style="font-weight: 700; display: block; cursor: pointer;">
-                {{ t("capture.partlens_contribute_label") }}
-              </label>
-              <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
+          <!-- Sticky Bottom Action Bar (Save Selected / Quick Select / Cancel without scrolling) -->
+          <div class="review-sticky-bar">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span class="badge badge-info mono" x-text="beakerT('capture.sticky_selected_summary', { selected: selectedBatchCount, total: batchTotal })">
+                {{ items_list | length }} / {{ items_list | length }}
+              </span>
+              <button type="button" class="btn" style="padding: 6px 10px; font-size: 0.78rem;" @click="selectAllBatch()">
+                {{ t("capture.select_all_btn") }}
+              </button>
+              <button type="button" class="btn" style="padding: 6px 10px; font-size: 0.78rem;" @click="deselectAllBatch()">
+                {{ t("capture.deselect_all_btn") }}
+              </button>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <button
+                type="button"
+                class="btn"
+                hx-post="/items/capture/jobs/dismiss"
+                hx-target="#capture-review-stage"
+                hx-swap="innerHTML"
+              >
+                {{ t("common.cancel") }}
+              </button>
+              <button
+                type="submit"
+                class="btn btn-accent"
+                :disabled="selectedBatchCount === 0 || aiJobRunning"
+              >
+                ✓ {{ t("capture.save_batch_btn") }}
+              </button>
             </div>
           </div>
-        {% endif %}
-
-        <button type="submit" class="btn btn-accent" style="width: 100%; font-size: 1rem;">
-          ✓ {{ t("capture.save_batch_btn") }}
-        </button>
+        </fieldset>
       </form>
     {% else %}
       <!-- ===================================================================
-           Right Pane (Single-Component Mode): Editable Component Form
+           Single-Component Review Form + Sticky Bottom Action Bar
            =================================================================== -->
-      <form action="/items/create" method="POST" enctype="multipart/form-data">
-        <input type="hidden" name="staged_image_url" value="{{ staged_image_url or '' }}">
-        <input type="hidden" name="ocr_text" value="{{ draft.ocr_text if (draft and draft.ocr_text) else '' }}">
-        <input type="hidden" name="bbox_json" value="{{ (draft.bbox | tojson) if (draft and draft.bbox) else '' }}">
-
-        <div class="field-group">
-          <label for="review-item-name">{{ t("capture.field_name") }} *</label>
-          <input
-            type="text"
-            id="review-item-name"
-            name="name"
-            required
-            value="{{ draft.suggested_name if draft else ( 'Resistor ' ~ prefill_value if prefill_value else '' ) }}"
-          >
-        </div>
-
-        <div class="field-group">
-          <label for="review-item-desc">{{ t("capture.field_description") }}</label>
-          <input
-            type="text"
-            id="review-item-desc"
-            name="description"
-            value="{{ draft.description if draft else '' }}"
-          >
-        </div>
-
-        <div class="field-group">
-          <label for="review-cat-path">{{ t("capture.field_category_path") }}</label>
-          <input
-            type="text"
-            id="review-cat-path"
-            name="category_path_str"
-            list="existing-categories-datalist"
-            value="{{ draft.category_path | join(' > ') if draft else 'Electronics > Resistors' }}"
-          >
-        </div>
-
-        {% if draft and draft.is_new_category %}
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
-            <input
-              type="checkbox"
-              id="approve-new-cat-cb"
-              name="approve_new_category"
-              value="true"
-              checked
-              style="width: 22px; height: 22px;"
-            >
-            <label for="approve-new-cat-cb" style="font-weight: 600;">
-              {{ t("capture.approve_new_category") }}
-            </label>
-          </div>
-        {% else %}
-          <input type="hidden" name="approve_new_category" value="true">
-        {% endif %}
-
-        <div class="field-row-2">
-          <div class="field-group">
-            <label for="review-loc-select">{{ t("capture.field_location") }}</label>
-            <select id="review-loc-select" name="storage_location_id">
-              <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-              {% for loc in locations %}
-                <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
-                  {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                </option>
-              {% endfor %}
-            </select>
-          </div>
+      <form id="review-single-form" action="/items/create" method="POST" enctype="multipart/form-data">
+        <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+          <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
+          <input type="hidden" name="ocr_text" value="{{ draft.ocr_text if (has_draft and draft.ocr_text) else '' }}">
+          <input type="hidden" name="bbox_json" value="{{ (draft.bbox | tojson) if (has_draft and draft.bbox) else '' }}">
+          <input type="hidden" name="attr_component_class" value="{{ attrs.get('component_class', '') }}">
 
           <div class="field-group">
-            <label for="review-init-qty">{{ t("capture.field_initial_qty") }}</label>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              id="review-init-qty"
-              name="initial_quantity"
-              value="{{ draft.detected_quantity if draft else 10 }}"
-              class="mono"
-            >
-          </div>
-        </div>
-
-        <div class="field-row-2">
-          <div class="field-group">
-            <label for="review-min-qty">{{ t("capture.field_min_qty") }}</label>
-            <input type="number" step="any" min="0" id="review-min-qty" name="min_quantity" value="5" class="mono">
-          </div>
-
-          <div class="field-group">
-            <label for="review-unit">{{ t("capture.field_unit") }}</label>
-            <input type="text" id="review-unit" name="unit" value="{{ draft.suggested_unit if draft else 'pcs' }}" class="mono">
-          </div>
-        </div>
-
-        <!-- Electronics Domain Attributes -->
-        <div class="field-row-2">
-          <div class="field-group">
-            <label for="review-attr-value">{{ t("capture.field_value") }}</label>
+            <label for="review-item-name">{{ t("capture.field_name") }} *</label>
             <input
               type="text"
-              id="review-attr-value"
-              name="attr_value"
-              x-ref="valueInput"
-              class="mono"
-              value="{{ attrs.get('value', '') if draft else prefill_value }}"
-              placeholder="e.g. 4.7 kΩ ±5%, 100nF"
+              id="review-item-name"
+              name="name"
+              required
+              value="{{ draft.suggested_name if has_draft else ( 'Resistor ' ~ eff_prefill if eff_prefill else '' ) }}"
             >
           </div>
 
           <div class="field-group">
-            <label for="review-attr-package">{{ t("capture.field_package") }}</label>
+            <label for="review-item-desc">{{ t("capture.field_description") }}</label>
             <input
               type="text"
-              id="review-attr-package"
-              name="attr_package"
-              class="mono"
-              value="{{ attrs.get('package', '') }}"
-              placeholder="e.g. 0805, DIP-8, DIP-14, TO-220"
-              autocorrect="off"
-              spellcheck="false"
-            >
-          </div>
-        </div>
-
-        <div class="field-group">
-          <label for="review-attr-footprint">{{ t("capture.field_footprint") }}</label>
-          <div style="display: flex; gap: 8px;">
-            <input
-              type="text"
-              id="review-attr-footprint"
-              name="attr_footprint"
-              class="mono"
-              x-model="footprintValue"
-              @blur="lookupSingle(footprintValue)"
-              placeholder="e.g. Package_DIP:DIP-14_W7.62mm"
-              autocorrect="off"
-              spellcheck="false"
-            >
-            <button type="button" class="btn" @click="openCatalog()">
-              {{ t("capture.browse_footprints") }}
-            </button>
-          </div>
-        </div>
-
-        <div class="field-row-2">
-          <div class="field-group">
-            <label for="review-attr-mpn">{{ t("capture.field_mpn") }}</label>
-            <input
-              type="text"
-              id="review-attr-mpn"
-              name="attr_mpn"
-              class="mono"
-              value="{{ attrs.get('mpn', '') }}"
-              autocorrect="off"
-              spellcheck="false"
+              id="review-item-desc"
+              name="description"
+              value="{{ draft.description if has_draft else '' }}"
             >
           </div>
 
           <div class="field-group">
-            <label for="review-attr-mfr">{{ t("capture.field_manufacturer") }}</label>
+            <label for="review-cat-path">{{ t("capture.field_category_path") }}</label>
             <input
               type="text"
-              id="review-attr-mfr"
-              name="attr_manufacturer"
-              value="{{ attrs.get('manufacturer', '') }}"
-            >
-          </div>
-        </div>
-
-        <div class="field-row-2">
-          <div class="field-group">
-            <label for="review-attr-voltage">{{ t("capture.field_voltage") }}</label>
-            <input
-              type="text"
-              id="review-attr-voltage"
-              name="attr_voltage"
-              class="mono"
-              value="{{ attrs.get('voltage', '') }}"
-              placeholder="e.g. 3.3V, 50V"
+              id="review-cat-path"
+              name="category_path_str"
+              list="existing-categories-datalist"
+              value="{{ draft.category_path | join(' > ') if has_draft else 'Electronics > Resistors' }}"
             >
           </div>
 
-          <div class="field-group">
-            <label for="review-attr-datasheet">{{ t("capture.field_datasheet") }}</label>
-            <input
-              type="url"
-              id="review-attr-datasheet"
-              name="attr_datasheet_url"
-              value="{{ attrs.get('datasheet_url', '') }}"
-              placeholder="https://..."
-            >
-          </div>
-        </div>
-
-        <div class="field-group">
-          <label for="review-photo">
-            {{ t("capture.field_photo_replace") if staged_image_url else t("capture.field_photo") }}
-          </label>
-          <input type="file" id="review-photo" name="photo" accept="image/*">
-        </div>
-
-        {# Zero-Dependency Rule: PartLens export controls strictly omitted unless PARTLENS_ENABLED=true & dataset:contribute & image present #}
-        {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") and staged_image_url %}
-          <div class="alert-banner" style="align-items: center; margin-bottom: 18px;">
-            <input
-              type="checkbox"
-              id="contribute-partlens-cb"
-              name="contribute_to_partlens"
-              value="true"
-              checked
-              style="width: 24px; height: 24px; flex-shrink: 0;"
-            >
-            <div>
-              <label for="contribute-partlens-cb" style="font-weight: 700; display: block; cursor: pointer;">
-                {{ t("capture.partlens_contribute_label") }}
+          {% if has_draft and draft.is_new_category %}
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;">
+              <input
+                type="checkbox"
+                id="approve-new-cat-cb"
+                name="approve_new_category"
+                value="true"
+                checked
+                style="width: 22px; height: 22px;"
+              >
+              <label for="approve-new-cat-cb" style="font-weight: 600;">
+                {{ t("capture.approve_new_category") }}
               </label>
-              <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
+            </div>
+          {% else %}
+            <input type="hidden" name="approve_new_category" value="true">
+          {% endif %}
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="review-loc-select">{{ t("capture.field_location") }}</label>
+              <select id="review-loc-select" name="storage_location_id">
+                <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+                {% for loc in locations %}
+                  <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
+                    {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                  </option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="review-init-qty">{{ t("capture.field_initial_qty") }}</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                id="review-init-qty"
+                name="initial_quantity"
+                value="{{ draft.detected_quantity if has_draft else 10 }}"
+                class="mono"
+              >
             </div>
           </div>
-        {% endif %}
 
-        <button type="submit" class="btn btn-accent" style="width: 100%; font-size: 1rem;">
-          ✓ {{ t("capture.save_item_btn") }}
-        </button>
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="review-min-qty">{{ t("capture.field_min_qty") }}</label>
+              <input type="number" step="any" min="0" id="review-min-qty" name="min_quantity" value="5" class="mono">
+            </div>
+
+            <div class="field-group">
+              <label for="review-unit">{{ t("capture.field_unit") }}</label>
+              <input type="text" id="review-unit" name="unit" value="{{ draft.suggested_unit if has_draft else 'pcs' }}" class="mono">
+            </div>
+          </div>
+
+          <!-- Electronics Domain Attributes -->
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="review-attr-value">{{ t("capture.field_value") }}</label>
+              <input
+                type="text"
+                id="review-attr-value"
+                name="attr_value"
+                x-ref="valueInput"
+                class="mono"
+                value="{{ attrs.get('value', '') if has_draft else eff_prefill }}"
+                placeholder="e.g. 4.7 kΩ ±5%, 100nF"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="review-attr-package">{{ t("capture.field_package") }}</label>
+              <input
+                type="text"
+                id="review-attr-package"
+                name="attr_package"
+                class="mono"
+                value="{{ attrs.get('package', '') }}"
+                placeholder="e.g. 0805, DIP-8, DIP-14, TO-220"
+                autocorrect="off"
+                spellcheck="false"
+              >
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="review-attr-footprint">{{ t("capture.field_footprint") }}</label>
+            <div style="display: flex; gap: 8px;">
+              <input
+                type="text"
+                id="review-attr-footprint"
+                name="attr_footprint"
+                class="mono"
+                x-model="footprintValue"
+                @blur="lookupSingle(footprintValue)"
+                placeholder="e.g. Package_DIP:DIP-14_W7.62mm"
+                autocorrect="off"
+                spellcheck="false"
+              >
+              <button type="button" class="btn" @click="openCatalog()">
+                {{ t("capture.browse_footprints") }}
+              </button>
+            </div>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="review-attr-mpn">{{ t("capture.field_mpn") }}</label>
+              <input
+                type="text"
+                id="review-attr-mpn"
+                name="attr_mpn"
+                class="mono"
+                value="{{ attrs.get('mpn', '') }}"
+                autocorrect="off"
+                spellcheck="false"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="review-attr-mfr">{{ t("capture.field_manufacturer") }}</label>
+              <input
+                type="text"
+                id="review-attr-mfr"
+                name="attr_manufacturer"
+                value="{{ attrs.get('manufacturer', '') }}"
+              >
+            </div>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="review-attr-voltage">{{ t("capture.field_voltage") }}</label>
+              <input
+                type="text"
+                id="review-attr-voltage"
+                name="attr_voltage"
+                class="mono"
+                value="{{ attrs.get('voltage', '') }}"
+                placeholder="e.g. 3.3V, 50V"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="review-attr-datasheet">{{ t("capture.field_datasheet") }}</label>
+              <input
+                type="url"
+                id="review-attr-datasheet"
+                name="attr_datasheet_url"
+                value="{{ attrs.get('datasheet_url', '') }}"
+                placeholder="https://..."
+              >
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="review-photo">
+              {{ t("capture.field_photo_replace") if eff_staged_url else t("capture.field_photo") }}
+            </label>
+            <input type="file" id="review-photo" name="photo" accept="image/*">
+          </div>
+
+          {# Zero-Dependency Rule: PartLens export controls strictly omitted unless PARTLENS_ENABLED=true & dataset:contribute & image present #}
+          {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") and eff_staged_url %}
+            <div class="alert-banner" style="align-items: center; margin-bottom: 18px;">
+              <input
+                type="checkbox"
+                id="contribute-partlens-cb"
+                name="contribute_to_partlens"
+                value="true"
+                checked
+                style="width: 24px; height: 24px; flex-shrink: 0;"
+              >
+              <div>
+                <label for="contribute-partlens-cb" style="font-weight: 700; display: block; cursor: pointer;">
+                  {{ t("capture.partlens_contribute_label") }}
+                </label>
+                <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
+              </div>
+            </div>
+          {% endif %}
+
+          <!-- Sticky Bottom Action Bar (Save / Discard without scrolling) -->
+          <div class="review-sticky-bar">
+            <span style="font-size: 0.82rem; color: var(--text-secondary);">
+              {{ t("capture.sticky_single_ready") }}
+            </span>
+
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              {% if has_draft or eff_staged_url %}
+                <button
+                  type="button"
+                  class="btn"
+                  hx-post="/items/capture/jobs/dismiss"
+                  hx-target="#capture-review-stage"
+                  hx-swap="innerHTML"
+                >
+                  {{ t("capture.discard_review_btn") }}
+                </button>
+              {% else %}
+                <button type="reset" class="btn">{{ t("common.cancel") }}</button>
+              {% endif %}
+              <button type="submit" class="btn btn-accent" :disabled="aiJobRunning">
+                ✓ {{ t("capture.save_item_btn") }}
+              </button>
+            </div>
+          </div>
+        </fieldset>
       </form>
     {% endif %}
   </div>

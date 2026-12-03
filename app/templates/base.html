@@ -27,7 +27,10 @@
   <script src="/static/js/resistor_tool.js" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
-<body x-data="appShell()" @keydown.window="onGlobalKeydown($event)">
+<body
+  x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}')"
+  @keydown.window="onGlobalKeydown($event)"
+>
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
 
   <!-- =======================================================================
@@ -79,7 +82,7 @@
       </button>
     </div>
 
-    <!-- Center Zone: Global HTMX Omni-Search (Parts, MPNs, Values & BKR:LOC:<id>) -->
+    <!-- Center Zone: Global HTMX Omni-Search (Parts, MPNs, class:ic, type:filament, loc:42 & BKR:LOC:<id>) -->
     <div class="omni-search-region" @click.outside="closeOmni()">
       <form action="/inventory" method="GET" class="omni-input-wrap" role="search">
         <span class="omni-search-icon" aria-hidden="true">
@@ -94,8 +97,8 @@
           id="omni-search-input"
           name="q"
           x-model="omniQuery"
-          @focus="if (omniQuery.trim().length > 0) omniOpen = true"
-          @input="omniOpen = omniQuery.trim().length > 0"
+          @focus="omniOpen = true"
+          @input="omniOpen = true"
           hx-get="/omni-search"
           hx-trigger="input changed delay:180ms, search"
           hx-target="#omni-search-dropdown"
@@ -109,11 +112,24 @@
       </form>
 
       <div
-        id="omni-search-dropdown"
+        id="omni-search-panel"
         class="omni-dropdown"
-        x-show="omniOpen && omniQuery.trim().length > 0"
+        x-show="omniOpen"
         x-cloak
-      ></div>
+      >
+        <div class="omni-quick-bar" aria-label="{{ t('nav.omni_quick_filters') }}">
+          {% for tok in ["class:ic", "class:resistor", "class:capacitor", "class:board", "type:electronics", "type:filament", "type:fasteners", "loc:"] %}
+            <button
+              type="button"
+              class="omni-filter-pill"
+              @click="applyOmniToken('{{ tok }}')"
+            >
+              {{ tok }}
+            </button>
+          {% endfor %}
+        </div>
+        <div id="omni-search-dropdown"></div>
+      </div>
     </div>
 
     <!-- Right Zone: + Capture, Scan QR, Workbench Tools, Theme, EN/DE, Admin Gear -->
@@ -238,11 +254,11 @@
             </span>
           </a>
 
-          <!-- Inventory + Expandable Domain Submenu -->
+          <!-- Inventory + Strict Item-Class Submenu (no mixed global list) -->
           <div>
             <div style="display: flex; align-items: center; gap: 2px;">
               <a
-                href="/inventory"
+                href="/inventory?domain=electronics"
                 class="sidebar-link {% if active_nav == 'inventory' %}is-active{% endif %}"
                 {% if active_nav == "inventory" %}aria-current="page"{% endif %}
                 style="flex: 1;"
@@ -252,7 +268,7 @@
                   <span aria-hidden="true">📦</span>
                   <span class="sidebar-text">{{ t("nav.inventory") }}</span>
                 </span>
-                <span class="badge mono sidebar-badge">{{ global_item_count | default(0) }}</span>
+                <span class="badge mono sidebar-badge">{{ electronics_item_count | default(0) }}</span>
               </a>
               <button
                 type="button"
@@ -268,31 +284,33 @@
 
             <div class="sidebar-submenu" x-show="inventoryMenuOpen">
               <a
-                href="/inventory"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('all')) == 'all' %}is-active{% endif %}"
-              >
-                <span>{{ t("nav.inventory_all") }}</span>
-                <span class="mono" style="font-size: 0.75rem;">{{ global_item_count | default(0) }}</span>
-              </a>
-              <a
                 href="/inventory?domain=electronics"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'electronics' %}is-active{% endif %}"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
               >
                 <span>🔌 {{ t("nav.domain_electronics") }}</span>
                 <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
               </a>
-              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+              <a
+                href="/inventory?domain=filament"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
+              >
                 <span>🧵 {{ t("nav.domain_filaments") }}</span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
-              </span>
-              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+              </a>
+              <a
+                href="/inventory?domain=fasteners"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
+              >
                 <span>🔩 {{ t("nav.domain_fasteners") }}</span>
-                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
-              </span>
-              <span class="sidebar-sublink sidebar-sublink-disabled" aria-disabled="true" title="Phase 3 Domain Plugin">
+                <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
+              </a>
+              <a
+                href="/inventory?domain=literature"
+                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
+              >
                 <span>📚 {{ t("nav.domain_literature") }}</span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
-              </span>
+              </a>
             </div>
           </div>
 
@@ -390,6 +408,26 @@
 
     <!-- Full-Width Main Workspace -->
     <main id="main-content" class="app-main">
+      {% if active_ai_job and active_nav != "capture" %}
+        <div class="ai-job-global-bar no-print" role="status" aria-live="polite">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="spinner" aria-hidden="true"></span>
+            <strong style="color: var(--text-bright);">
+              {{ t("nav.ai_job_banner", job_id=active_ai_job.job_id) }}
+            </strong>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <a href="/items/capture?job_id={{ active_ai_job.job_id }}" class="btn btn-primary" style="padding: 6px 12px;">
+              {{ t("nav.ai_job_view_btn") }} →
+            </a>
+            <form action="/items/capture/jobs/{{ active_ai_job.job_id }}/cancel" method="POST">
+              <button type="submit" class="btn btn-danger" style="padding: 6px 12px;">
+                ✕ {{ t("nav.ai_job_cancel_btn") }}
+              </button>
+            </form>
+          </div>
+        </div>
+      {% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>

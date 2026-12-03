@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import re
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -11,6 +12,8 @@ from app.models import (
     FillLevel,
     Item,
     ItemStock,
+    PartLensExportQueue,
+    ProjectBomItem,
     RestockStatus,
     StockTransaction,
     StorageLocation,
@@ -20,6 +23,143 @@ from app.models import (
 )
 from app.schemas.llm import ElectronicsAttributes
 from app.services.qr_service import QrService
+
+
+class LocationHasStockError(ValueError):
+    """Raised when attempting to delete a StorageLocation that still holds ItemStock entries."""
+
+    def __init__(
+        self,
+        location_id: int,
+        location_name: str,
+        stock_count: int,
+        total_quantity: float,
+        child_count: int = 0,
+    ) -> None:
+        self.location_id = location_id
+        self.location_name = location_name
+        self.stock_count = stock_count
+        self.total_quantity = total_quantity
+        self.child_count = child_count
+        super().__init__(
+            f"Location '{location_name}' still holds {stock_count} item stock record(s) "
+            f"({total_quantity:g} total units). Confirm deletion to remove stock links."
+        )
+
+
+@dataclass
+class ParsedSearchQuery:
+    raw: str = ""
+    free_terms: list[str] = field(default_factory=list)
+    class_filters: list[str] = field(default_factory=list)
+    type_filters: list[str] = field(default_factory=list)
+    loc_ids: list[int] = field(default_factory=list)
+    loc_terms: list[str] = field(default_factory=list)
+
+
+_DOMAIN_TYPE_ALIASES: dict[str, str] = {
+    "electronics": "electronics",
+    "electronic": "electronics",
+    "elec": "electronics",
+    "elektronik": "electronics",
+    "filament": "filament",
+    "filaments": "filament",
+    "spool": "filament",
+    "fasteners": "fasteners",
+    "fastener": "fasteners",
+    "hardware": "fasteners",
+    "eisenwaren": "fasteners",
+    "literature": "literature",
+    "book": "literature",
+    "books": "literature",
+    "literatur": "literature",
+}
+
+_CLASS_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "ic": (
+        "integrated circuit",
+        "integrierte schaltkreise",
+        "logic ic",
+        "logik-ic",
+        "op-amp",
+        "timer",
+        "dip-",
+        "soic-",
+        "ssop-",
+        "tssop-",
+        "qfp-",
+        "qfn-",
+        "ne555",
+        "lm358",
+        "cd40",
+        "74hc",
+        "sn74",
+        "mc14",
+    ),
+    "mcu": (
+        "microcontroller",
+        "mikrocontroller",
+        "mcu",
+        "esp32",
+        "stm32",
+        "atmega",
+        "attiny",
+        "rp2040",
+    ),
+    "board": (
+        "board",
+        "devkit",
+        "arduino",
+        "nodemcu",
+        "breakout",
+        "raspberry",
+        "module",
+        "modul",
+        "esp32-wroom",
+    ),
+    "module": (
+        "board",
+        "devkit",
+        "arduino",
+        "nodemcu",
+        "breakout",
+        "module",
+        "modul",
+    ),
+    "resistor": (
+        "resistor",
+        "widerstand",
+        "widerstände",
+        "resistor_smd",
+        "resistor_tht",
+        "kohm",
+        "kω",
+        "ohm",
+    ),
+    "capacitor": (
+        "capacitor",
+        "kondensator",
+        "capacitor_smd",
+        "capacitor_tht",
+        "mlcc",
+        "elko",
+    ),
+    "transistor": (
+        "transistor",
+        "mosfet",
+        "bjt",
+        "sot-23",
+        "to-220",
+        "to-92",
+    ),
+    "diode": ("diode", "dioden", "1n4", "schottky", "zener"),
+    "led": ("led", "leds", "leuchtdiode"),
+    "connector": ("connector", "steckverbinder", "pinheader", "header", "jst", "terminal"),
+    "inductor": ("inductor", "spule", "drossel", "ferrite"),
+    "relay": ("relay", "relais"),
+    "switch": ("switch", "taster", "schalter", "button"),
+    "display": ("display", "oled", "lcd", "tft", "segment"),
+}
 
 
 @dataclass
@@ -108,6 +248,136 @@ class InventoryService:
         await session.commit()
         await session.refresh(loc)
         return loc
+
+    @classmethod
+    async def get_descendant_location_ids(cls, session: AsyncSession, location_id: int) -> set[int]:
+        locs = await cls.list_locations(session)
+        children_map: dict[int, list[int]] = {}
+        for loc in locs:
+            if loc.id is not None and loc.parent_id is not None:
+                children_map.setdefault(loc.parent_id, []).append(loc.id)
+        descendants: set[int] = set()
+        stack = list(children_map.get(location_id, []))
+        while stack:
+            cid = stack.pop()
+            if cid not in descendants:
+                descendants.add(cid)
+                stack.extend(children_map.get(cid, []))
+        return descendants
+
+    @classmethod
+    async def update_location(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        *,
+        name: str,
+        parent_id: int | None = None,
+        description: str | None = None,
+        image_path: str | None = None,
+        clear_image: bool = False,
+    ) -> StorageLocation:
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("Location name must not be empty.")
+
+        eff_parent = parent_id or None
+        if eff_parent is not None:
+            if eff_parent == location_id:
+                raise ValueError("A storage location cannot be its own parent.")
+            parent_obj = await session.get(StorageLocation, eff_parent)
+            if parent_obj is None:
+                raise ValueError(f"Parent location {eff_parent} not found.")
+            descendants = await cls.get_descendant_location_ids(session, location_id)
+            if eff_parent in descendants:
+                raise ValueError("Cannot move a storage location inside one of its own sub-locations.")
+
+        loc.name = clean_name
+        loc.parent_id = eff_parent
+        loc.description = description.strip() if description and description.strip() else None
+        if clear_image:
+            loc.image_path = None
+        elif image_path:
+            loc.image_path = image_path
+
+        await session.commit()
+        await session.refresh(loc)
+        return loc
+
+    @classmethod
+    async def delete_location(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        *,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+
+        stocks = list(
+            (
+                await session.execute(
+                    select(ItemStock).where(ItemStock.storage_location_id == location_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        children = list(
+            (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.parent_id == location_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        active_stocks = [s for s in stocks if (s.quantity or 0.0) > 0.0]
+        total_qty = sum(float(s.quantity or 0.0) for s in stocks)
+
+        if (active_stocks or stocks) and not force:
+            raise LocationHasStockError(
+                location_id=location_id,
+                location_name=loc.name,
+                stock_count=len(stocks),
+                total_quantity=total_qty,
+                child_count=len(children),
+            )
+
+        affected_item_ids = {s.item_id for s in stocks}
+        # Reparent direct child locations so sub-bins are preserved rather than orphaned
+        for child in children:
+            child.parent_id = loc.parent_id
+
+        await session.execute(
+            delete(StockTransaction).where(StockTransaction.storage_location_id == location_id)
+        )
+        await session.execute(
+            delete(ItemStock).where(ItemStock.storage_location_id == location_id)
+        )
+        await session.flush()
+
+        for item_id in affected_item_ids:
+            item_obj = await session.get(Item, item_id)
+            if item_obj is not None:
+                await cls.recalculate_restock_flag(session, item_obj)
+
+        deleted_code = loc.code or f"BKR:LOC:{location_id}"
+        deleted_name = loc.name
+        await session.delete(loc)
+        await session.commit()
+        return {
+            "deleted_id": location_id,
+            "code": deleted_code,
+            "name": deleted_name,
+            "removed_stock_rows": len(stocks),
+            "reparented_children": len(children),
+        }
 
     @classmethod
     async def get_or_create_location_path(
@@ -433,6 +703,89 @@ class InventoryService:
         return item
 
     @classmethod
+    async def update_item(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        name: str,
+        description: str | None = None,
+        category_id: int | None = None,
+        category_path: list[str] | None = None,
+        allow_create_category: bool = True,
+        unit: str = "pcs",
+        min_quantity: float = 0.0,
+        attributes: dict[str, Any] | None = None,
+        image_path: str | None = None,
+    ) -> Item:
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("Component name must not be empty.")
+
+        resolved_cat_id = category_id
+        if resolved_cat_id is None and category_path is not None:
+            clean_parts = [p.strip() for p in category_path if p and p.strip()]
+            if clean_parts:
+                existing_id = await cls.category_path_exists(session, clean_parts)
+                if existing_id is not None:
+                    resolved_cat_id = existing_id
+                elif allow_create_category:
+                    cat = await cls.ensure_category_path(
+                        session,
+                        clean_parts,
+                        plugin_type=item.plugin_type or "electronics",
+                    )
+                    resolved_cat_id = cat.id if cat else item.category_id
+                else:
+                    resolved_cat_id = item.category_id
+            else:
+                resolved_cat_id = None
+
+        item.name = clean_name
+        item.description = description.strip() if description and description.strip() else None
+        if category_id is not None or category_path is not None:
+            item.category_id = resolved_cat_id
+        item.unit = (unit or item.unit or "pcs").strip()
+        item.min_quantity = max(0.0, float(min_quantity or 0.0))
+
+        if attributes is not None:
+            merged_attrs = dict(item.attributes or {})
+            merged_attrs.update(attributes)
+            if (item.plugin_type or "electronics") == "electronics":
+                item.attributes = ElectronicsAttributes.model_validate(merged_attrs).to_clean_dict()
+            else:
+                item.attributes = {k: v for k, v in merged_attrs.items() if v not in (None, "")}
+
+        if image_path:
+            item.image_path = image_path
+        item.updated_at = utcnow()
+
+        await session.flush()
+        await cls.recalculate_restock_flag(session, item)
+        await session.commit()
+        await session.refresh(item)
+        return item
+
+    @classmethod
+    async def delete_item(cls, session: AsyncSession, item_id: int) -> dict[str, Any]:
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+        await session.execute(delete(StockTransaction).where(StockTransaction.item_id == item_id))
+        await session.execute(delete(ItemStock).where(ItemStock.item_id == item_id))
+        await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == item_id))
+        await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == item_id))
+        await session.flush()
+        code = item.code or f"BKR:ITEM:{item_id}"
+        name = item.name
+        await session.delete(item)
+        await session.commit()
+        return {"deleted_id": item_id, "code": code, "name": name}
+
+    @classmethod
     async def adjust_stock(
         cls,
         session: AsyncSession,
@@ -549,6 +902,66 @@ class InventoryService:
             is_low_stock=is_low,
         )
 
+    @staticmethod
+    def parse_search_query(raw_query: str) -> ParsedSearchQuery:
+        """Parse inline Omni-Search prefixes (class:ic, type:filament, loc:42) + free text."""
+        parsed = ParsedSearchQuery(raw=raw_query or "")
+        if not raw_query or not raw_query.strip():
+            return parsed
+
+        for token in raw_query.strip().split():
+            if ":" in token and not token.upper().startswith("BKR:"):
+                prefix, val = token.split(":", 1)
+                p_low = prefix.strip().lower()
+                v_clean = val.strip()
+                if not v_clean:
+                    continue
+                v_low = v_clean.lower()
+                if p_low == "class":
+                    parsed.class_filters.append(v_low)
+                    continue
+                if p_low in ("type", "domain"):
+                    mapped = _DOMAIN_TYPE_ALIASES.get(v_low, v_low)
+                    parsed.type_filters.append(mapped)
+                    continue
+                if p_low in ("loc", "bin", "location"):
+                    cleaned_loc = re.sub(r"^bkr:loc:", "", v_low, flags=re.IGNORECASE)
+                    if cleaned_loc.isdigit():
+                        parsed.loc_ids.append(int(cleaned_loc))
+                    else:
+                        parsed.loc_terms.append(v_low)
+                    continue
+            parsed.free_terms.append(token.lower())
+        return parsed
+
+    @staticmethod
+    def _matches_class_filter(item: Item, cat_str: str, class_token: str) -> bool:
+        attrs = item.attributes or {}
+        explicit_cls = str(attrs.get("component_class") or "").strip().lower()
+        subgroup = str(attrs.get("ic_subgroup") or "").strip().lower()
+        if explicit_cls == class_token or subgroup == class_token:
+            return True
+        if class_token in ("logic", "analog", "mcu", "special") and subgroup == class_token:
+            return True
+
+        blob = " ".join(
+            [
+                item.name or "",
+                item.description or "",
+                cat_str or "",
+                explicit_cls,
+                subgroup,
+                str(attrs.get("package") or ""),
+                str(attrs.get("footprint") or ""),
+                str(attrs.get("mpn") or ""),
+                str(attrs.get("value") or ""),
+            ]
+        ).lower()
+        synonyms = _CLASS_SYNONYMS.get(class_token)
+        if synonyms:
+            return any(syn in blob for syn in synonyms)
+        return class_token in blob
+
     @classmethod
     async def search_items(
         cls,
@@ -556,13 +969,22 @@ class InventoryService:
         query: str = "",
         category_id: int | None = None,
         location_id: int | None = None,
+        plugin_type: str | None = None,
+        class_filter: str | None = None,
     ) -> list[ItemSummaryView]:
         loc_crumbs = await cls.build_location_breadcrumbs(session)
         cat_paths = await cls.build_category_paths(session)
+        parsed_q = cls.parse_search_query(query)
 
         items_stmt = select(Item).order_by(Item.updated_at.desc(), Item.id.desc())
         if category_id is not None:
             items_stmt = items_stmt.where(Item.category_id == category_id)
+        if plugin_type and plugin_type.strip().lower() not in ("", "all"):
+            norm_plugin = _DOMAIN_TYPE_ALIASES.get(
+                plugin_type.strip().lower(),
+                plugin_type.strip().lower(),
+            )
+            items_stmt = items_stmt.where(func.lower(Item.plugin_type) == norm_plugin)
         all_items = list((await session.execute(items_stmt)).scalars().all())
 
         stocks_stmt = select(ItemStock, StorageLocation).join(
@@ -575,22 +997,41 @@ class InventoryService:
                 (st, loc, loc_crumbs.get(loc.id or 0, loc.name))
             )
 
-        q = query.strip().lower()
+        eff_class_filters = list(parsed_q.class_filters)
+        if class_filter and class_filter.strip().lower() not in ("", "all"):
+            eff_class_filters.append(class_filter.strip().lower())
+
         results: list[ItemSummaryView] = []
         for item in all_items:
             assert item.id is not None
+            item_plugin = (item.plugin_type or "electronics").lower()
+            if parsed_q.type_filters and item_plugin not in parsed_q.type_filters:
+                continue
+
             item_stocks = stocks_by_item.get(item.id, [])
             if location_id is not None and not any(
                 loc.id == location_id for _, loc, _ in item_stocks
             ):
                 continue
+            if parsed_q.loc_ids and not any(
+                loc.id in parsed_q.loc_ids for _, loc, _ in item_stocks
+            ):
+                continue
 
             cat_str = " › ".join(cat_paths.get(item.category_id or 0, [])) if item.category_id else ""
-            if q:
+            locs_blob = " ".join(
+                f"{loc.name} {loc.code or ''} {crumb}" for _, loc, crumb in item_stocks
+            ).lower()
+            if parsed_q.loc_terms and not all(lt in locs_blob for lt in parsed_q.loc_terms):
+                continue
+
+            if eff_class_filters and not all(
+                cls._matches_class_filter(item, cat_str, cf) for cf in eff_class_filters
+            ):
+                continue
+
+            if parsed_q.free_terms:
                 attrs_blob = " ".join(str(v) for v in (item.attributes or {}).values())
-                locs_blob = " ".join(
-                    f"{loc.name} {loc.code or ''} {crumb}" for _, loc, crumb in item_stocks
-                )
                 haystack = " ".join(
                     [
                         item.name,
@@ -601,7 +1042,7 @@ class InventoryService:
                         locs_blob,
                     ]
                 ).lower()
-                if q not in haystack:
+                if not all(term in haystack for term in parsed_q.free_terms):
                     continue
 
             total_qty = sum(st.quantity for st, _, _ in item_stocks)

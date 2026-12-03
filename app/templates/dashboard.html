@@ -7,12 +7,6 @@
     <h1>{{ t("dashboard.heading") }}</h1>
     <p class="page-subtitle">{{ t("dashboard.subheading") }}</p>
   </div>
-  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-    <button type="button" class="btn" @click="openToolsDrawer()">
-      ⚡ {{ t("capture.open_resistor_tool") }}
-    </button>
-    <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
-  </div>
 </div>
 
 {% if batch_created %}
@@ -27,7 +21,7 @@
      4 Compact KPI Summary Cards (Tracked Parts, Storage Bins, Restock, Footprints)
      ========================================================================= -->
 <section class="kpi-grid-4" aria-label="Workshop summary metrics">
-  <a href="/inventory" class="kpi-card">
+  <a href="/inventory?domain=electronics" class="kpi-card">
     <div class="kpi-top-row">
       <span class="kpi-label">{{ t("dashboard.stat_items") }}</span>
       <span class="badge badge-info">📦</span>
@@ -71,103 +65,120 @@
      Right = Recent & Low Stock Items with Direct -1 / +1 HTMX Booking
      ========================================================================= -->
 <div class="split-50-50">
-  <!-- Left 50%: Multimodal Quick Capture & Scan -->
+  <!-- Left 50%: Multimodal Quick Capture (starts cancellable background AI job) -->
   <section class="panel" aria-labelledby="quick-capture-heading" x-data="multimodalCapture()">
-    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
-      <div>
-        <h2 id="quick-capture-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
-          ✨ {{ t("dashboard.quick_capture_title") }}
-        </h2>
-        <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
-          {{ t("dashboard.quick_capture_sub") }}
-        </p>
+    <div style="margin-bottom: 14px;">
+      <h2 id="quick-capture-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+        ✨ {{ t("dashboard.quick_capture_title") }}
+      </h2>
+      <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+        {{ t("dashboard.quick_capture_sub") }}
+      </p>
+    </div>
+
+    <div
+      class="alert-banner"
+      role="status"
+      x-show="aiJobRunning"
+      {% if not ai_job_running %}x-cloak{% endif %}
+      style="align-items: center; justify-content: space-between; flex-wrap: wrap;"
+    >
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>{{ t("capture.job_running_title") }}</span>
       </div>
-
-      <button type="button" class="btn btn-scan" style="padding: 6px 12px;" @click="$dispatch('open-qr-modal')">
-        ⛶ {{ t("nav.scan_qr") }}
-      </button>
+      <a href="/items/capture" class="btn btn-primary" style="padding: 6px 12px;">
+        {{ t("nav.ai_job_view_btn") }} →
+      </a>
     </div>
 
-    <div class="segmented-pills" style="margin-bottom: 14px;">
-      <button
-        type="button"
-        class="segmented-pill"
-        :class="inputMode === 'photo' ? 'is-active' : ''"
-        @click="inputMode = 'photo'"
-      >
-        📷 {{ t("dashboard.tab_photo") }}
-      </button>
-      <button
-        type="button"
-        class="segmented-pill"
-        :class="inputMode === 'text' ? 'is-active' : ''"
-        @click="inputMode = 'text'"
-      >
-        ⌨️ {{ t("dashboard.tab_text") }}
-      </button>
-    </div>
+    <form
+      id="dashboard-quick-capture-form"
+      action="/items/capture/jobs"
+      method="POST"
+      enctype="multipart/form-data"
+    >
+      <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+        <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
 
-    <form action="/items/capture/analyze" method="POST" enctype="multipart/form-data">
-      <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
-
-      <div class="field-group" x-show="inputMode === 'photo'">
-        <div class="capture-media-grid">
-          <label class="file-btn-label" for="dash-camera-input">
-            <span aria-hidden="true">📷</span>
-            <span>{{ t("capture.btn_camera") }}</span>
-            <input
-              type="file"
-              id="dash-camera-input"
-              name="camera_image"
-              accept="image/*"
-              capture="environment"
-              x-ref="cameraInput"
-              @change="onCameraFile($event)"
-            >
-          </label>
-
-          <label class="file-btn-label" for="dash-file-input">
-            <span aria-hidden="true">🖼</span>
-            <span>{{ t("capture.btn_file_upload") }}</span>
-            <input
-              type="file"
-              id="dash-file-input"
-              name="upload_image"
-              accept="image/*"
-              x-ref="uploadInput"
-              @change="onUploadFile($event)"
-            >
-          </label>
-
+        <div class="segmented-pills" style="margin-bottom: 14px;">
           <button
             type="button"
-            class="btn btn-scan"
-            @click="webcamActive ? stopWebcam() : startWebcam()"
+            class="segmented-pill"
+            :class="inputMode === 'photo' ? 'is-active' : ''"
+            @click="inputMode = 'photo'"
           >
-            <span aria-hidden="true">🎥</span>
-            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
-              {{ t("capture.btn_webcam_open") }}
-            </span>
+            📷 {{ t("dashboard.tab_photo") }}
+          </button>
+          <button
+            type="button"
+            class="segmented-pill"
+            :class="inputMode === 'text' ? 'is-active' : ''"
+            @click="inputMode = 'text'"
+          >
+            ⌨️ {{ t("dashboard.tab_text") }}
           </button>
         </div>
 
-        <div class="webcam-stage" x-show="webcamActive" x-cloak>
-          <video x-ref="webcamVideo" autoplay playsinline muted></video>
-          <div style="display: flex; gap: 10px; margin-top: 10px;">
-            <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
-              📸 {{ t("capture.btn_webcam_snap") }}
+        <div class="field-group" x-show="inputMode === 'photo'">
+          <div class="capture-media-grid">
+            <label class="file-btn-label" for="dash-camera-input">
+              <span aria-hidden="true">📷</span>
+              <span>{{ t("capture.btn_camera") }}</span>
+              <input
+                type="file"
+                id="dash-camera-input"
+                name="camera_image"
+                accept="image/*"
+                capture="environment"
+                x-ref="cameraInput"
+                @change="onCameraFile($event)"
+              >
+            </label>
+
+            <label class="file-btn-label" for="dash-file-input">
+              <span aria-hidden="true">🖼</span>
+              <span>{{ t("capture.btn_file_upload") }}</span>
+              <input
+                type="file"
+                id="dash-file-input"
+                name="upload_image"
+                accept="image/*"
+                x-ref="uploadInput"
+                @change="onUploadFile($event)"
+              >
+            </label>
+
+            <button
+              type="button"
+              class="btn btn-scan"
+              @click="webcamActive ? stopWebcam() : startWebcam()"
+            >
+              <span aria-hidden="true">🎥</span>
+              <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
+                {{ t("capture.btn_webcam_open") }}
+              </span>
             </button>
-            <button type="button" class="btn" @click="stopWebcam()">
-              {{ t("capture.btn_webcam_close") }}
-            </button>
+          </div>
+
+          <div class="webcam-stage" x-show="webcamActive" x-cloak>
+            <video x-ref="webcamVideo" autoplay playsinline muted></video>
+            <div style="display: flex; gap: 10px; margin-top: 10px;">
+              <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
+                📸 {{ t("capture.btn_webcam_snap") }}
+              </button>
+              <button type="button" class="btn" @click="stopWebcam()">
+                {{ t("capture.btn_webcam_close") }}
+              </button>
+            </div>
+          </div>
+
+          <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
+            <strong x-text="webcamError"></strong>
           </div>
         </div>
 
-        <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
-          <strong x-text="webcamError"></strong>
-        </div>
-
-        <div class="capture-preview-card" x-show="previewUrl" x-cloak>
+        <div class="capture-preview-card" x-show="previewUrl" x-cloak style="margin-bottom: 14px;">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
             <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
             <div style="min-width: 0;">
@@ -177,33 +188,33 @@
           </div>
           <button type="button" class="btn" @click="clearPhoto()">✕ {{ t("capture.btn_clear_photo") }}</button>
         </div>
-      </div>
 
-      <div class="field-group">
-        <label for="quick-capture-prompt">{{ t("capture.prompt_label") }}</label>
-        <textarea
-          id="quick-capture-prompt"
-          name="prompt_text"
-          style="min-block-size: 78px;"
-          placeholder="{{ t('capture.prompt_placeholder') }}"
-        ></textarea>
-      </div>
-
-      <div class="field-row-2" style="align-items: end;">
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="quick-capture-bin">{{ t("capture.target_bin_label") }}</label>
-          <select id="quick-capture-bin" name="storage_location_id">
-            <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-            {% for loc in locations %}
-              <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-            {% endfor %}
-          </select>
+        <div class="field-group">
+          <label for="quick-capture-prompt">{{ t("capture.prompt_label") }}</label>
+          <textarea
+            id="quick-capture-prompt"
+            name="prompt_text"
+            style="min-block-size: 78px;"
+            placeholder="{{ t('capture.prompt_placeholder') }}"
+          ></textarea>
         </div>
 
-        <button type="submit" class="btn btn-primary" style="width: 100%;">
-          <span>{{ t("capture.analyze_btn") }}</span>
-        </button>
-      </div>
+        <div class="field-row-2" style="align-items: end;">
+          <div class="field-group" style="margin-block-end: 0;">
+            <label for="quick-capture-bin">{{ t("capture.target_bin_label") }}</label>
+            <select id="quick-capture-bin" name="storage_location_id">
+              <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+              {% for loc in locations %}
+                <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <button type="submit" id="dashboard-analyze-btn" class="btn btn-primary" style="width: 100%;">
+            <span>{{ t("capture.analyze_btn") }}</span>
+          </button>
+        </div>
+      </fieldset>
     </form>
   </section>
 
@@ -218,7 +229,7 @@
           {{ t("dashboard.recent_low_sub") }}
         </p>
       </div>
-      <a href="/inventory" class="btn" style="padding: 6px 12px; font-size: 0.84rem;">
+      <a href="/inventory?domain=electronics" class="btn" style="padding: 6px 12px; font-size: 0.84rem;">
         {{ t("dashboard.view_all_inventory") }}
       </a>
     </div>

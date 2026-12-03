@@ -13,6 +13,12 @@ class LocationCreate(BaseModel):
     description: str | None = None
 
 
+class LocationUpdate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    parent_id: int | None = None
+    description: str | None = None
+
+
 class CategoryCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     parent_id: int | None = None
@@ -35,6 +41,17 @@ class ItemCreateRequest(BaseModel):
     staged_image_url: str | None = None
     ocr_text: str | None = None
     contribute_to_partlens: bool = True
+
+
+class ItemUpdateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    description: str | None = None
+    category_id: int | None = None
+    category_path: list[str] | None = None
+    approve_new_category: bool = True
+    unit: str = "pcs"
+    min_quantity: float = Field(default=0.0, ge=0.0)
+    attributes: dict[str, Any] = Field(default_factory=dict)
 
 
 class StockAdjustRequest(BaseModel):

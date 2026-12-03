@@ -175,3 +175,102 @@
 
   <div id="llm-test-feedback"></div>
 </div>
+
+{% if ai_telemetry is defined and ai_telemetry %}
+  <section class="panel" style="max-width: 1020px; margin-top: 20px;" aria-labelledby="ai-telemetry-heading">
+    <div style="margin-bottom: 14px;">
+      <h2 id="ai-telemetry-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+        📊 {{ t("admin.telemetry_heading") }}
+      </h2>
+      <p style="margin: 4px 0 0; font-size: 0.86rem; color: var(--text-secondary);">
+        {{ t("admin.telemetry_desc") }}
+      </p>
+    </div>
+
+    <div class="kpi-grid-4" style="margin-bottom: 16px;">
+      <div class="kpi-card">
+        <span class="kpi-label">{{ t("admin.telemetry_runs") }}</span>
+        <span class="kpi-value">{{ ai_telemetry.total_runs }}</span>
+        <span class="kpi-sub">{{ t("admin.telemetry_avg_ms") }}: {{ ai_telemetry.avg_duration_ms }} ms</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">{{ t("admin.telemetry_prompt") }}</span>
+        <span class="kpi-value">{{ ai_telemetry.prompt_tokens }}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">{{ t("admin.telemetry_completion") }}</span>
+        <span class="kpi-value">{{ ai_telemetry.completion_tokens }}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">{{ t("admin.telemetry_total") }}</span>
+        <span class="kpi-value" style="color: var(--cyan);">{{ ai_telemetry.total_tokens }}</span>
+      </div>
+    </div>
+
+    {% if ai_telemetry.by_model %}
+      <h3 style="margin: 0 0 8px; font-size: 0.9rem; color: var(--text-secondary);">
+        {{ t("admin.telemetry_by_model") }}
+      </h3>
+      <div class="data-table-wrap" style="margin-bottom: 16px;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Provider / Model</th>
+              <th scope="col" class="num-col">{{ t("admin.telemetry_runs") }}</th>
+              <th scope="col" class="num-col">{{ t("admin.telemetry_prompt") }}</th>
+              <th scope="col" class="num-col">{{ t("admin.telemetry_completion") }}</th>
+              <th scope="col" class="num-col">{{ t("admin.telemetry_total") }}</th>
+              <th scope="col" class="num-col">{{ t("admin.telemetry_avg_ms") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in ai_telemetry.by_model %}
+              <tr>
+                <td class="mono" style="font-size: 0.84rem;">
+                  <strong>{{ row.provider }}</strong> · {{ row.model }}
+                </td>
+                <td class="num-col">{{ row.runs }}</td>
+                <td class="num-col">{{ row.prompt_tokens }}</td>
+                <td class="num-col">{{ row.completion_tokens }}</td>
+                <td class="num-col" style="font-weight: 700; color: var(--cyan);">{{ row.total_tokens }}</td>
+                <td class="num-col">{{ row.avg_duration_ms }} ms</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin: 0 0 8px; font-size: 0.9rem; color: var(--text-secondary);">
+        {{ t("admin.telemetry_recent") }}
+      </h3>
+      <div class="data-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Job ID</th>
+              <th scope="col">Provider / Model</th>
+              <th scope="col" class="num-col">In / Out / Total</th>
+              <th scope="col" class="num-col">Duration</th>
+              <th scope="col">Timestamp</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for log in ai_telemetry.recent %}
+              <tr>
+                <td class="mono" style="font-size: 0.78rem;">{{ log.job_id or "—" }}</td>
+                <td class="mono" style="font-size: 0.82rem;">{{ log.provider }} · {{ log.model }}</td>
+                <td class="num-col">{{ log.prompt_tokens }} / {{ log.completion_tokens }} / <strong>{{ log.total_tokens }}</strong></td>
+                <td class="num-col">{{ log.duration_ms }} ms</td>
+                <td class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">{{ log.created_at }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
+        {{ t("admin.telemetry_empty") }}
+      </p>
+    {% endif %}
+  </section>
+{% endif %}

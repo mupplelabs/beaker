@@ -22,10 +22,14 @@
   </div>
 
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    {% if can_update_items %}
+      <button type="button" class="btn" @click="openItemDrawer({{ item.id }})">
+        ✏️ {{ t("item.edit_btn") }}
+      </button>
+    {% endif %}
     <a href="/labels/print?type=item&id={{ item.id }}" class="btn">
       {{ t("item.print_label") }}
     </a>
-    <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
   </div>
 </div>
 

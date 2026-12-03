@@ -25,11 +25,13 @@ from app.config import get_settings
 from app.database import get_session
 from app.models import Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
 from app.services import (
+    AiJobService,
     BackupService,
     CurrentUserContext,
     ImageService,
     InventoryService,
     LLMService,
+    LocationHasStockError,
     PartLensSyncService,
     ProcessedCaptureImage,
     QrService,
@@ -80,18 +82,33 @@ async def _base_context(
     t_fn = i18n.make_translator(locale)
     restock_entries = await RestockService.list_restock_items(session)
     total_items_q = (await session.execute(select(func.count(Item.id)))).scalar_one()
-    elec_items_q = (
+    domain_rows = (
         await session.execute(
-            select(func.count(Item.id)).where(Item.plugin_type == "electronics")
+            select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
+                func.lower(Item.plugin_type)
+            )
         )
-    ).scalar_one()
+    ).all()
+    domain_counts: dict[str, int] = {
+        "electronics": 0,
+        "filament": 0,
+        "fasteners": 0,
+        "literature": 0,
+    }
+    for d_key, d_cnt in domain_rows:
+        norm_k = (d_key or "electronics").strip().lower()
+        domain_counts[norm_k] = domain_counts.get(norm_k, 0) + int(d_cnt or 0)
+
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
     fp_srv = get_footprint_service()
+    active_ai_job = AiJobService.get_running_job_for_user(current_user.id)
     can_access_admin = current_user.has_any_permission(
         "system:admin",
         "location:manage",
         "ai:approve_category",
     )
+    can_manage_locations = current_user.has_permission("location:manage")
+    can_update_items = current_user.has_any_permission("item:update", "location:manage")
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
@@ -101,10 +118,15 @@ async def _base_context(
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
         "can_access_admin": can_access_admin,
+        "can_manage_locations": can_manage_locations,
+        "can_update_items": can_update_items,
         "active_nav": active_nav,
+        "active_ai_job": active_ai_job,
+        "ai_job_running": active_ai_job is not None,
         "restock_count": len(restock_entries),
         "global_item_count": int(total_items_q or 0),
-        "electronics_item_count": int(elec_items_q or 0),
+        "electronics_item_count": domain_counts["electronics"],
+        "domain_counts": domain_counts,
         "global_bin_count": int(total_bins_q or 0),
         "footprint_total": fp_srv.total_count,
         "footprint_images": fp_srv.image_count,
@@ -185,13 +207,17 @@ async def _build_location_master_detail_data(
     qr_svg = ""
     recent_tx: list[Any] = []
     breadcrumb = ""
+    excluded_parent_ids: set[int] = set()
+    total_stock_qty = 0.0
     if selected_loc is not None and selected_loc.id is not None:
         sid = selected_loc.id
         breadcrumb = loc_crumbs.get(sid, selected_loc.name)
         child_locs = children_map.get(sid, [])
         stock_rows = await InventoryService.get_location_stocks(session, sid)
+        total_stock_qty = sum(float(r.stock.quantity or 0.0) for r in stock_rows)
         qr_svg = QrService.generate_svg(selected_loc.code or f"BKR:LOC:{sid}", box_size=6, border=2)
         recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
+        excluded_parent_ids = {sid} | await InventoryService.get_descendant_location_ids(session, sid)
 
     return {
         "locations": locations,
@@ -200,6 +226,8 @@ async def _build_location_master_detail_data(
         "tree_nodes": tree_nodes,
         "location": selected_loc,
         "selected_location_id": selected_loc.id if selected_loc else None,
+        "excluded_parent_ids": excluded_parent_ids,
+        "total_stock_qty": total_stock_qty,
         "breadcrumb": breadcrumb,
         "child_locations": child_locs,
         "stock_rows": stock_rows,
@@ -256,17 +284,34 @@ async def omni_search_htmx(
     matched_locations: list[StorageLocation] = []
     matched_items: list[Any] = []
     loc_crumbs: dict[int, str] = {}
+    parsed_q = InventoryService.parse_search_query(clean_q)
+    target_domain = (
+        parsed_q.type_filters[0]
+        if parsed_q.type_filters and parsed_q.type_filters[0] in ("electronics", "filament", "fasteners", "literature")
+        else "electronics"
+    )
 
     if clean_q:
         all_locs = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         ql = clean_q.lower()
         for loc in all_locs:
-            hay = f"{loc.name} {loc.code or ''} {loc.description or ''} {loc_crumbs.get(loc.id or 0, '')}".lower()
-            if ql in hay:
+            assert loc.id is not None
+            if parsed_q.loc_ids and loc.id in parsed_q.loc_ids:
                 matched_locations.append(loc)
-                if len(matched_locations) >= 6:
-                    break
+                continue
+            if parsed_q.loc_terms:
+                hay_loc = f"{loc.name} {loc.code or ''} {loc_crumbs.get(loc.id, '')}".lower()
+                if all(lt in hay_loc for lt in parsed_q.loc_terms):
+                    matched_locations.append(loc)
+                continue
+            if not parsed_q.class_filters and not parsed_q.type_filters:
+                hay = f"{loc.name} {loc.code or ''} {loc.description or ''} {loc_crumbs.get(loc.id, '')}".lower()
+                if ql in hay or (parsed_q.free_terms and all(ft in hay for ft in parsed_q.free_terms)):
+                    matched_locations.append(loc)
+            if len(matched_locations) >= 6:
+                break
+        matched_locations = matched_locations[:6]
         matched_items = (await InventoryService.search_items(session, query=clean_q))[:8]
 
     ctx = await _base_context(
@@ -274,6 +319,7 @@ async def omni_search_htmx(
         session,
         current_user,
         q=clean_q,
+        target_domain=target_domain,
         matched_locations=matched_locations,
         matched_items=matched_items,
         loc_crumbs=loc_crumbs,
@@ -343,11 +389,15 @@ async def kiosk_dashboard(
     return templates.TemplateResponse(request, "dashboard.html", ctx)
 
 
+VALID_INVENTORY_DOMAINS = ("electronics", "filament", "fasteners", "literature")
+
+
 @router.get("/inventory", response_class=HTMLResponse)
 async def inventory_master_view(
     request: Request,
     q: str = Query(default=""),
-    domain: str = Query(default="all"),
+    domain: str = Query(default=""),
+    class_filter: str = Query(default="", alias="class"),
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     low_only: str = Query(default=""),
@@ -361,19 +411,34 @@ async def inventory_master_view(
         if parsed.kind == "item" and parsed.entity_id is not None:
             return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
 
+    parsed_q = InventoryService.parse_search_query(q)
+    raw_dom = (domain or "").strip().lower()
+    if raw_dom == "filaments":
+        raw_dom = "filament"
+    elif raw_dom == "fastener":
+        raw_dom = "fasteners"
+
+    # Strict per-item-class inventory view: never render a mixed 'all' table
+    if raw_dom in VALID_INVENTORY_DOMAINS:
+        clean_domain = raw_dom
+    elif parsed_q.type_filters and parsed_q.type_filters[0] in VALID_INVENTORY_DOMAINS:
+        clean_domain = parsed_q.type_filters[0]
+    else:
+        clean_domain = "electronics"
+
     cat_int = int(category_id) if category_id.strip().isdigit() else None
     loc_int = int(location_id) if location_id.strip().isdigit() else None
     only_low = low_only.strip().lower() in ("1", "true", "on", "yes")
-    clean_domain = (domain or "all").strip().lower()
+    clean_class = (class_filter or "").strip().lower()
 
     items = await InventoryService.search_items(
         session,
         query=q,
         category_id=cat_int,
         location_id=loc_int,
+        plugin_type=clean_domain,
+        class_filter=clean_class or None,
     )
-    if clean_domain not in ("", "all"):
-        items = [s for s in items if (s.item.plugin_type or "electronics").lower() == clean_domain]
     if only_low:
         items = [s for s in items if s.is_low_stock]
 
@@ -386,7 +451,8 @@ async def inventory_master_view(
         session,
         current_user,
         active_nav="inventory",
-        selected_domain=clean_domain or "all",
+        selected_domain=clean_domain,
+        selected_class=clean_class,
         items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -420,6 +486,7 @@ async def projects_teaser_view(
 async def locations_index(
     request: Request,
     selected: int | None = Query(default=None),
+    deleted: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -433,6 +500,7 @@ async def locations_index(
         session,
         current_user,
         active_nav="locations",
+        loc_deleted=bool(deleted),
         **md_data,
     )
     return templates.TemplateResponse(request, "locations.html", ctx)
@@ -463,6 +531,9 @@ async def create_location_form(
 async def location_dashboard(
     location_id: int,
     request: Request,
+    saved: str = Query(default=""),
+    error: str = Query(default=""),
+    delete_blocked: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -476,11 +547,67 @@ async def location_dashboard(
         session,
         current_user,
         active_nav="locations",
+        loc_saved=saved,
+        loc_error=error,
+        loc_delete_blocked=bool(delete_blocked),
         **md_data,
     )
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "location-detail-pane":
         return templates.TemplateResponse(request, "partials/location_detail_pane.html", ctx)
     return templates.TemplateResponse(request, "locations.html", ctx)
+
+
+@router.post("/locations/{location_id}/update")
+async def update_location_form(
+    location_id: int,
+    name: str = Form(...),
+    parent_id: str = Form(default=""),
+    description: str = Form(default=""),
+    clear_photo: str = Form(default=""),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    p_id = int(parent_id) if parent_id.strip().isdigit() else None
+    img_path = await _save_upload(photo, prefix=f"loc{location_id}")
+    should_clear = clear_photo.lower() in ("true", "1", "on", "yes")
+    try:
+        await InventoryService.update_location(
+            session,
+            location_id,
+            name=name,
+            parent_id=p_id,
+            description=description,
+            image_path=img_path,
+            clear_image=should_clear,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower() and str(location_id) in str(exc):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return RedirectResponse(
+            url=f"/locations/{location_id}?error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/locations/{location_id}?saved=updated", status_code=303)
+
+
+@router.post("/locations/{location_id}/delete")
+async def delete_location_form(
+    location_id: int,
+    confirm_remove_stock: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    force_delete = confirm_remove_stock.lower() in ("true", "1", "on", "yes")
+    try:
+        await InventoryService.delete_location(session, location_id, force=force_delete)
+    except LocationHasStockError:
+        return RedirectResponse(url=f"/locations/{location_id}?delete_blocked=1", status_code=303)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return RedirectResponse(url="/locations?deleted=1", status_code=303)
 
 
 @router.post("/locations/{location_id}/photo")
@@ -505,6 +632,8 @@ async def capture_item_view(
     request: Request,
     location_id: int | None = Query(default=None),
     prefill_value: str = Query(default=""),
+    job_id: str = Query(default=""),
+    error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -512,6 +641,43 @@ async def capture_item_view(
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session)
     fp_service = get_footprint_service()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+
+    job = (
+        AiJobService.get_job(job_id.strip())
+        if job_id.strip()
+        else AiJobService.get_active_or_unconsumed_job_for_user(current_user.id)
+    )
+
+    extra_review_ctx: dict[str, Any] = {}
+    if error == "empty":
+        extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
+    elif error == "invalid_image":
+        extra_review_ctx["capture_error"] = t_fn("capture.error_invalid_image")
+
+    if job is not None:
+        if location_id is None and job.storage_location_id is not None:
+            location_id = job.storage_location_id
+        extra_review_ctx["capture_job"] = job
+        extra_review_ctx["prompt_text"] = job.prompt_text
+        extra_review_ctx["staged_image_url"] = job.staged_image_url
+        extra_review_ctx["image_meta"] = job.image_meta
+        if job.status == "completed" and job.outcome is not None and not job.consumed:
+            extra_review_ctx["outcome"] = job.outcome
+            extra_review_ctx["draft"] = job.outcome.result
+            extra_review_ctx["draft_items"] = job.outcome.items
+            extra_review_ctx["detections"] = job.outcome.detections
+            extra_review_ctx["fp_resolved"] = job.fp_resolved
+            extra_review_ctx["fp_map"] = job.fp_map
+        elif job.status == "failed" and not job.consumed:
+            extra_review_ctx["capture_error"] = job.error_message or t_fn("capture.fallback_notice")
 
     ctx = await _base_context(
         request,
@@ -525,8 +691,294 @@ async def capture_item_view(
         prefill_value=prefill_value,
         footprint_total=fp_service.total_count,
         footprint_images=fp_service.image_count,
+        **extra_review_ctx,
     )
     return templates.TemplateResponse(request, "capture.html", ctx)
+
+
+@router.post("/items/capture/jobs", response_class=HTMLResponse)
+async def start_capture_job_route(
+    request: Request,
+    prompt_text: str = Form(default=""),
+    storage_location_id: str = Form(default=""),
+    camera_image: UploadFile | None = File(default=None),
+    upload_image: UploadFile | None = File(default=None),
+    webcam_image_base64: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    target_lang = "de" if locale == "de" else "en"
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    # If a job is already running for this user, attach to it cleanly
+    existing_running = AiJobService.get_running_job_for_user(current_user.id)
+    if existing_running is not None:
+        if is_htmx:
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_job=existing_running,
+            )
+            resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+            resp.headers["HX-Trigger"] = json.dumps(
+                {"beakerAiJobState": {"running": True, "jobId": existing_running.job_id}}
+            )
+            return resp
+        return RedirectResponse(url=f"/items/capture?job_id={existing_running.job_id}", status_code=303)
+
+    raw_bytes: bytes | None = None
+    invalid_img = False
+    if camera_image is not None and camera_image.filename:
+        data = await camera_image.read()
+        if data:
+            raw_bytes = data
+    elif upload_image is not None and upload_image.filename:
+        data = await upload_image.read()
+        if data:
+            raw_bytes = data
+    elif webcam_image_base64.strip():
+        try:
+            raw_bytes = ImageService.decode_data_url(webcam_image_base64)
+        except Exception:
+            invalid_img = True
+
+    if invalid_img and not prompt_text.strip():
+        if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            cat_paths = await InventoryService.build_category_paths(session)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_error=t_fn("capture.error_invalid_image"),
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths,
+                preselected_location_id=loc_int,
+            )
+            return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+        return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+
+    if not raw_bytes and not prompt_text.strip():
+        if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            cat_paths = await InventoryService.build_category_paths(session)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_error=t_fn("capture.error_empty_input"),
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths,
+                preselected_location_id=loc_int,
+            )
+            return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+        return RedirectResponse(url="/items/capture?error=empty", status_code=303)
+
+    staged_image_url: str | None = None
+    processed_img: ProcessedCaptureImage | None = None
+    if raw_bytes:
+        try:
+            processed_img = ImageService.normalize_and_compress(raw_bytes)
+            staged_image_url = ImageService.save_staged_capture(processed_img)
+        except Exception:
+            if not prompt_text.strip():
+                if is_htmx:
+                    locations = await InventoryService.list_locations(session)
+                    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+                    cat_paths = await InventoryService.build_category_paths(session)
+                    ctx = await _base_context(
+                        request,
+                        session,
+                        current_user,
+                        active_nav="capture",
+                        capture_error=t_fn("capture.error_invalid_image"),
+                        locations=locations,
+                        loc_crumbs=loc_crumbs,
+                        cat_paths=cat_paths,
+                        preselected_location_id=loc_int,
+                    )
+                    return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+                return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+
+    job = AiJobService.start_job(
+        user_id=current_user.id,
+        prompt_text=prompt_text,
+        storage_location_id=loc_int,
+        target_language=target_lang,  # type: ignore[arg-type]
+        staged_image_url=staged_image_url,
+        image_meta=processed_img,
+        image_bytes=processed_img.jpeg_bytes if processed_img else None,
+    )
+
+    if is_htmx:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            capture_job=job,
+            active_ai_job=job,
+            ai_job_running=True,
+        )
+        resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+        resp.headers["HX-Trigger"] = json.dumps(
+            {"beakerAiJobState": {"running": True, "jobId": job.job_id}}
+        )
+        return resp
+    return RedirectResponse(url=f"/items/capture?job_id={job.job_id}", status_code=303)
+
+
+@router.get("/items/capture/jobs/{job_id}/poll", response_class=HTMLResponse)
+async def poll_capture_job_htmx(
+    job_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    job = AiJobService.get_job(job_id)
+    if job is not None and job.status == "running":
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            capture_job=job,
+            active_ai_job=job,
+            ai_job_running=True,
+        )
+        return templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+
+    outcome = job.outcome if (job and job.status == "completed") else None
+    capture_error: str | None = None
+    capture_cancelled = False
+    if job is None:
+        capture_error = "AI capture job expired or not found."
+    elif job.status == "cancelled":
+        capture_cancelled = True
+    elif job.status == "failed":
+        capture_error = job.error_message or t_fn("capture.fallback_notice")
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="capture",
+        prompt_text=job.prompt_text if job else "",
+        outcome=outcome,
+        draft=outcome.result if outcome else None,
+        draft_items=outcome.items if outcome else [],
+        detections=outcome.detections if outcome else [],
+        fp_resolved=job.fp_resolved if job else None,
+        fp_map=job.fp_map if job else {},
+        staged_image_url=job.staged_image_url if job else None,
+        image_meta=job.image_meta if job else None,
+        capture_error=capture_error,
+        capture_cancelled=capture_cancelled,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
+        preselected_location_id=job.storage_location_id if job else None,
+        prefill_value="",
+    )
+    resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+    resp.headers["HX-Trigger"] = json.dumps(
+        {"beakerAiJobState": {"running": False, "jobId": job_id}}
+    )
+    return resp
+
+
+@router.post("/items/capture/jobs/{job_id}/cancel")
+async def cancel_capture_job_route(
+    job_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    job = await AiJobService.cancel_job(job_id, user_id=current_user.id)
+    if (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-Target") == "capture-review-stage"
+    ):
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        cat_paths = await InventoryService.build_category_paths(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            prompt_text=job.prompt_text if job else "",
+            staged_image_url=job.staged_image_url if job else None,
+            image_meta=job.image_meta if job else None,
+            capture_cancelled=True,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
+            preselected_location_id=job.storage_location_id if job else None,
+            prefill_value="",
+        )
+        resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+        resp.headers["HX-Trigger"] = json.dumps(
+            {"beakerAiJobState": {"running": False, "jobId": job_id}}
+        )
+        return resp
+    referer = request.headers.get("referer") or "/items/capture"
+    return RedirectResponse(url=referer, status_code=303)
+
+
+@router.post("/items/capture/jobs/dismiss")
+async def dismiss_capture_review_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    AiJobService.mark_consumed_for_user(current_user.id)
+    if request.headers.get("HX-Request") == "true":
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        cat_paths = await InventoryService.build_category_paths(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
+            preselected_location_id=None,
+            prefill_value="",
+        )
+        return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+    return RedirectResponse(url="/items/capture", status_code=303)
 
 
 @router.post("/items/capture/analyze", response_class=HTMLResponse)
@@ -649,6 +1101,7 @@ async def create_item_form(
     min_quantity: float = Form(default=0.0),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
+    attr_component_class: str = Form(default=""),
     attr_value: str = Form(default=""),
     attr_footprint: str = Form(default=""),
     attr_package: str = Form(default=""),
@@ -691,6 +1144,7 @@ async def create_item_form(
         img_path = ImageService.finalize_item_image(staged_url=staged_image_url.strip() or None)
 
     attrs = {
+        "component_class": attr_component_class.strip(),
         "value": attr_value.strip(),
         "footprint": attr_footprint.strip(),
         "package": attr_package.strip(),
@@ -716,6 +1170,7 @@ async def create_item_form(
         attributes=attrs,
         image_path=img_path,
     )
+    AiJobService.mark_consumed_for_user(current_user.id)
 
     settings = get_settings()
     should_contribute = contribute_to_partlens.lower() in ("true", "1", "on", "yes")
@@ -829,6 +1284,7 @@ async def create_items_batch_form(
 
         unit = str(form.get(f"unit__{idx}") or "pcs").strip() or "pcs"
         attrs = {
+            "component_class": str(form.get(f"attr_component_class__{idx}") or "").strip(),
             "value": str(form.get(f"attr_value__{idx}") or "").strip(),
             "footprint": str(form.get(f"attr_footprint__{idx}") or "").strip(),
             "package": str(form.get(f"attr_package__{idx}") or "").strip(),
@@ -895,6 +1351,7 @@ async def create_items_batch_form(
                 payload=payload,
             )
 
+    AiJobService.mark_consumed_for_user(current_user.id)
     if len(created_ids) == 1:
         return RedirectResponse(url=f"/items/{created_ids[0]}", status_code=303)
     if len(created_ids) > 1:
@@ -906,6 +1363,7 @@ async def create_items_batch_form(
 async def item_detail_drawer_partial(
     item_id: int,
     request: Request,
+    edit: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -917,6 +1375,7 @@ async def item_detail_drawer_partial(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
     )
+    cat_paths = await InventoryService.build_category_paths(session)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
     ctx = await _base_context(
         request,
@@ -926,9 +1385,101 @@ async def item_detail_drawer_partial(
         summary=summary,
         item=summary.item,
         fp_resolved=fp_resolved,
+        cat_paths=cat_paths,
+        edit_mode=bool(edit),
         recent_transactions=recent_tx,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
+
+
+@router.post("/items/{item_id}/update")
+async def update_item_form(
+    item_id: int,
+    request: Request,
+    name: str = Form(...),
+    description: str = Form(default=""),
+    category_path_str: str = Form(default=""),
+    approve_new_category: str = Form(default="true"),
+    unit: str = Form(default="pcs"),
+    min_quantity: float = Form(default=0.0),
+    attr_value: str = Form(default=""),
+    attr_footprint: str = Form(default=""),
+    attr_package: str = Form(default=""),
+    attr_mpn: str = Form(default=""),
+    attr_manufacturer: str = Form(default=""),
+    attr_voltage: str = Form(default=""),
+    attr_datasheet_url: str = Form(default=""),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:update", "location:manage")
+    ),
+) -> Response:
+    cat_parts = [
+        p.strip()
+        for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
+        if p.strip()
+    ]
+    can_approve = (
+        approve_new_category.lower() in ("true", "1", "on", "yes")
+        and current_user.has_permission("ai:approve_category")
+    )
+    img_path = await _save_upload(photo, prefix=f"item{item_id}")
+    attrs = {
+        "value": attr_value.strip(),
+        "footprint": attr_footprint.strip(),
+        "package": attr_package.strip(),
+        "mpn": attr_mpn.strip(),
+        "manufacturer": attr_manufacturer.strip(),
+        "voltage": attr_voltage.strip(),
+        "datasheet_url": attr_datasheet_url.strip(),
+    }
+    try:
+        await InventoryService.update_item(
+            session,
+            item_id,
+            name=name,
+            description=description,
+            category_path=cat_parts,
+            allow_create_category=can_approve,
+            unit=unit,
+            min_quantity=min_quantity,
+            attributes=attrs,
+            image_path=img_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=404 if "not found" in str(exc).lower() else 400,
+            detail=str(exc),
+        ) from exc
+
+    if request.headers.get("HX-Request") == "true":
+        summary = await InventoryService.get_item_summary(session, item_id)
+        if summary is None:
+            raise HTTPException(status_code=404, detail="Item not found")
+        fp_resolved = get_footprint_service().resolve_one(
+            (summary.item.attributes or {}).get("footprint")
+            or (summary.item.attributes or {}).get("package")
+        )
+        cat_paths = await InventoryService.build_category_paths(session)
+        recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="inventory",
+            summary=summary,
+            item=summary.item,
+            fp_resolved=fp_resolved,
+            cat_paths=cat_paths,
+            edit_mode=False,
+            item_saved=True,
+            recent_transactions=recent_tx,
+        )
+        resp = templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
+        resp.headers["HX-Trigger"] = "beakerItemUpdated"
+        return resp
+    return RedirectResponse(url=f"/items/{item_id}", status_code=303)
 
 
 @router.get("/items/{item_id}", response_class=HTMLResponse)
@@ -1005,6 +1556,7 @@ async def adjust_stock_htmx(
                 (summary.item.attributes or {}).get("footprint")
                 or (summary.item.attributes or {}).get("package")
             )
+            cat_paths = await InventoryService.build_category_paths(session)
             recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
             ctx = await _base_context(
                 request,
@@ -1013,6 +1565,7 @@ async def adjust_stock_htmx(
                 summary=summary,
                 item=summary.item,
                 fp_resolved=fp_resolved,
+                cat_paths=cat_paths,
                 recent_transactions=recent_tx,
             )
             return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
@@ -1178,6 +1731,7 @@ async def _admin_context(
     llm_cfg = await SettingsService.get_effective_llm_config(session)
     llm_profiles = await SettingsService.get_all_llm_profiles_public(session)
     llm_initial_models = LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model)
+    ai_telemetry = await LLMService.get_usage_telemetry(session) if is_sys_admin else None
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     readonly_env = SettingsService.get_readonly_env_info()
     category_stats = await InventoryService.list_categories_with_stats(session)
@@ -1197,6 +1751,7 @@ async def _admin_context(
         llm_cfg=llm_cfg,
         llm_profiles=llm_profiles,
         llm_initial_models=llm_initial_models,
+        ai_telemetry=ai_telemetry,
         kiosk_cfg=kiosk_cfg,
         readonly_env=readonly_env,
         category_stats=category_stats,

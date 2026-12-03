@@ -10,6 +10,7 @@ class ElectronicsAttributes(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
+    component_class: str | None = None
     footprint: str | None = None
     manufacturer: str | None = None
     mpn: str | None = None

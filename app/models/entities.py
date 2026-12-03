@@ -197,3 +197,17 @@ class SystemSetting(SQLModel, table=True):
     is_secret: bool = Field(default=False)
     updated_by_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AiUsageLog(SQLModel, table=True):
+    __tablename__ = "ai_usage_logs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: str | None = Field(default=None, index=True, max_length=64)
+    provider: str = Field(index=True, max_length=64)
+    model: str = Field(max_length=160)
+    prompt_tokens: int = Field(default=0)
+    completion_tokens: int = Field(default=0)
+    total_tokens: int = Field(default=0)
+    duration_ms: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utcnow, index=True)

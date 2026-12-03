@@ -10,14 +10,17 @@
     </div>
 
     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-      <button type="button" class="btn btn-scan" @click="$dispatch('open-qr-modal')">
-        ⛶ {{ t("nav.scan_qr") }}
-      </button>
       <button type="button" class="btn btn-primary" @click="showCreateForm = !showCreateForm">
         + {{ t("locations.new_bin_btn") }}
       </button>
     </div>
   </div>
+
+  {% if loc_deleted is defined and loc_deleted %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong>✓ {{ t("locations.deleted_msg") }}</strong>
+    </div>
+  {% endif %}
 
   <!-- Collapsible Create Storage Location Form -->
   <section
