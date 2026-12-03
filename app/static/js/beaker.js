@@ -319,20 +319,26 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Offline Part-DB / KiCad Footprint Picker & Multi-Component Box Linker
+  // Offline Part-DB / KiCad Footprint Picker & Single-Item Inspector State
   // -----------------------------------------------------------------------
   Alpine.data("footprintPicker", (initialId = "", initialImg = "", initialBatchCount = 0) => ({
     footprintValue: initialId || "",
     previewImageUrl: initialImg || "",
     previewLibrary: "",
+    currentIndex: 0,
     activeGroup: 1,
     targetBatchIdx: null,
-    batchTotal: Number(initialBatchCount) || 0,
+    batchTotal: Math.max(1, Number(initialBatchCount) || 1),
+    itemFootprints: {},
     excludedMap: {},
     query: "",
     group: "all",
     results: [],
     loading: false,
+
+    get totalItems() {
+      return this.batchTotal;
+    },
 
     get selectedBatchCount() {
       let cnt = 0;
@@ -362,29 +368,143 @@ document.addEventListener("alpine:init", () => {
       this.excludedMap = next;
     },
 
-    init() {
-      if (this.footprintValue && !this.previewImageUrl) {
-        this.lookupSingle(this.footprintValue);
+    selectItem(idx) {
+      const clamped = Math.max(0, Math.min(this.batchTotal - 1, Number(idx) || 0));
+      this.currentIndex = clamped;
+      this.activeGroup = clamped + 1;
+    },
+
+    prevItem() {
+      if (this.batchTotal <= 1) return;
+      this.selectItem((this.currentIndex - 1 + this.batchTotal) % this.batchTotal);
+    },
+
+    nextItem() {
+      if (this.batchTotal <= 1) return;
+      this.selectItem((this.currentIndex + 1) % this.batchTotal);
+    },
+
+    stepCounterLabel() {
+      return window.beakerT("capture.inspector_part_of", {
+        current: this.currentIndex + 1,
+        total: this.batchTotal,
+      });
+    },
+
+    saveSelectedLabel() {
+      const count = this.selectedBatchCount;
+      if (count === 1) {
+        return window.beakerT("capture.save_one_part_btn");
       }
+      return window.beakerT("capture.save_n_parts_btn", { count });
+    },
+
+    fpIdFor(idx) {
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.id === "string") return entry.id;
+      return idx === 0 ? this.footprintValue : "";
+    },
+
+    fpImgFor(idx) {
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.imageUrl === "string") return entry.imageUrl;
+      return idx === 0 ? this.previewImageUrl : "";
+    },
+
+    fpLibFor(idx) {
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.library === "string") return entry.library;
+      return idx === 0 ? this.previewLibrary : "";
+    },
+
+    init() {
+      try {
+        const raw = this.$el.dataset.inspectorItems;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const map = {};
+            parsed.forEach((it, idx) => {
+              map[idx] = {
+                id: it.footprint || "",
+                imageUrl: it.imageUrl || "",
+                library: it.library || "",
+              };
+            });
+            this.itemFootprints = map;
+            if (parsed.length > 0) {
+              this.batchTotal = parsed.length;
+              this.footprintValue = map[0].id || this.footprintValue;
+              this.previewImageUrl = map[0].imageUrl || this.previewImageUrl;
+              this.previewLibrary = map[0].library || this.previewLibrary;
+            }
+          }
+        }
+      } catch (_err) {}
+
+      for (let i = 0; i < this.batchTotal; i++) {
+        const fid = this.fpIdFor(i);
+        const fimg = this.fpImgFor(i);
+        if (fid && !fimg) {
+          this.lookupForIndex(i, fid);
+        }
+      }
+
       window.addEventListener("beaker-apply-value", (ev) => {
-        if (ev.detail && ev.detail.value && this.$refs.valueInput) {
+        if (!ev.detail || !ev.detail.value) return;
+        const activeValEl = document.getElementById(`inspector-val-${this.currentIndex}`);
+        if (activeValEl) {
+          activeValEl.value = ev.detail.value;
+          const detailsEl = activeValEl.closest("details");
+          if (detailsEl) detailsEl.open = true;
+        } else if (this.$refs.valueInput) {
           this.$refs.valueInput.value = ev.detail.value;
         }
       });
     },
 
     focusGroup(groupIdx) {
-      this.activeGroup = groupIdx;
-      const card = document.getElementById(`batch-card-${groupIdx}`);
-      if (card) {
-        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      this.selectItem(Math.max(0, (Number(groupIdx) || 1) - 1));
+    },
+
+    onInspectorKeydown(event) {
+      if (!event.altKey) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        this.prevItem();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        this.nextItem();
       }
     },
 
+    async onFootprintInput(idx, val) {
+      const clean = String(val || "");
+      const prev = this.itemFootprints[idx] || { id: "", imageUrl: "", library: "" };
+      this.itemFootprints = {
+        ...this.itemFootprints,
+        [idx]: { ...prev, id: clean },
+      };
+      if (idx === 0) {
+        this.footprintValue = clean;
+      }
+      await this.lookupForIndex(idx, clean);
+    },
+
     async lookupSingle(val) {
+      await this.onFootprintInput(0, val);
+    },
+
+    async lookupForIndex(idx, val) {
       if (!val || !val.trim()) {
-        this.previewImageUrl = "";
-        this.previewLibrary = "";
+        this.itemFootprints = {
+          ...this.itemFootprints,
+          [idx]: { id: "", imageUrl: "", library: "" },
+        };
+        if (idx === 0) {
+          this.previewImageUrl = "";
+          this.previewLibrary = "";
+        }
         return;
       }
       try {
@@ -392,8 +512,16 @@ document.addEventListener("alpine:init", () => {
         if (!res.ok) return;
         const data = await res.json();
         if (data.found && data.footprint) {
-          this.previewImageUrl = data.footprint.image_url || "";
-          this.previewLibrary = data.footprint.library || "";
+          const img = data.footprint.image_url || "";
+          const lib = data.footprint.library || "";
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [idx]: { id: val.trim(), imageUrl: img, library: lib },
+          };
+          if (idx === 0) {
+            this.previewImageUrl = img;
+            this.previewLibrary = lib;
+          }
         }
       } catch (_e) {
         // Offline / ignore
@@ -401,22 +529,15 @@ document.addEventListener("alpine:init", () => {
     },
 
     async openCatalog() {
-      this.targetBatchIdx = null;
-      const dlg = this.$refs.fpDialog;
-      if (dlg && !dlg.open) {
-        dlg.showModal();
-      }
-      this.query = this.footprintValue.includes(":")
-        ? this.footprintValue.split(":")[1]
-        : this.footprintValue;
-      await this.searchCatalog();
+      await this.openCatalogForBatch(0);
     },
 
     async openCatalogForBatch(idx) {
-      this.targetBatchIdx = idx;
-      this.activeGroup = idx + 1;
-      const inputEl = document.getElementById(`batch-fp-${idx}`);
-      const currVal = inputEl ? inputEl.value.trim() : "";
+      const safeIdx = Number(idx) || 0;
+      this.targetBatchIdx = safeIdx;
+      this.selectItem(safeIdx);
+      const inputEl = document.getElementById(`batch-fp-${safeIdx}`);
+      const currVal = inputEl ? inputEl.value.trim() : this.fpIdFor(safeIdx);
       const dlg = this.$refs.fpDialog;
       if (dlg && !dlg.open) {
         dlg.showModal();
@@ -452,15 +573,24 @@ document.addEventListener("alpine:init", () => {
     },
 
     selectFootprint(fp) {
-      if (this.targetBatchIdx !== null) {
-        const inputEl = document.getElementById(`batch-fp-${this.targetBatchIdx}`);
-        if (inputEl) {
-          inputEl.value = fp.id;
-        }
+      const idx = this.targetBatchIdx !== null ? this.targetBatchIdx : this.currentIndex;
+      const inputEl = document.getElementById(`batch-fp-${idx}`);
+      if (inputEl) {
+        inputEl.value = fp.id;
       }
-      this.footprintValue = fp.id;
-      this.previewImageUrl = fp.image_url || "";
-      this.previewLibrary = fp.library || "";
+      this.itemFootprints = {
+        ...this.itemFootprints,
+        [idx]: {
+          id: fp.id,
+          imageUrl: fp.image_url || "",
+          library: fp.library || "",
+        },
+      };
+      if (idx === 0) {
+        this.footprintValue = fp.id;
+        this.previewImageUrl = fp.image_url || "";
+        this.previewLibrary = fp.library || "";
+      }
       this.closeCatalog();
     },
   }));

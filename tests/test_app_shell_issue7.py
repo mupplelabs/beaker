@@ -211,10 +211,11 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     assert "LM358 Dual Op-Amp" in loc_pane.text
     assert "Pick-by-Light" in loc_pane.text
 
-    # 6. Verify /items/capture is a 50/50 split-screen and Quick Capture non-HTMX POST renders full page
+    # 6. Verify /items/capture 2-step flow: centered Step 1 card -> full-width Step 2 inspector
     cap = await client.get("/items/capture")
     assert cap.status_code == 200
-    assert 'class="split-50-50"' in cap.text
+    assert 'class="capture-step1-card"' in cap.text
+    assert 'class="capture-review-workspace"' not in cap.text
     assert 'id="capture-review-stage"' in cap.text
 
     quick_post = await client.post(
@@ -223,4 +224,6 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     )
     assert quick_post.status_code == 200
     assert 'id="capture-review-stage"' in quick_post.text
+    assert 'class="capture-review-workspace"' in quick_post.text
+    assert 'class="capture-step1-card"' not in quick_post.text
     assert "0805" in quick_post.text

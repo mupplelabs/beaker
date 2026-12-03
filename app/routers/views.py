@@ -723,12 +723,20 @@ async def start_capture_job_route(
     existing_running = AiJobService.get_running_job_for_user(current_user.id)
     if existing_running is not None:
         if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
             ctx = await _base_context(
                 request,
                 session,
                 current_user,
                 active_nav="capture",
                 capture_job=existing_running,
+                active_ai_job=existing_running,
+                ai_job_running=True,
+                prompt_text=existing_running.prompt_text,
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                preselected_location_id=existing_running.storage_location_id,
             )
             resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
             resp.headers["HX-Trigger"] = json.dumps(
@@ -828,6 +836,8 @@ async def start_capture_job_route(
     )
 
     if is_htmx:
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         ctx = await _base_context(
             request,
             session,
@@ -836,6 +846,10 @@ async def start_capture_job_route(
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
+            prompt_text=prompt_text,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            preselected_location_id=loc_int,
         )
         resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
         resp.headers["HX-Trigger"] = json.dumps(
@@ -854,6 +868,8 @@ async def poll_capture_job_htmx(
 ) -> HTMLResponse:
     job = AiJobService.get_job(job_id)
     if job is not None and job.status == "running":
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         ctx = await _base_context(
             request,
             session,
@@ -862,6 +878,10 @@ async def poll_capture_job_htmx(
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
+            prompt_text=job.prompt_text,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            preselected_location_id=job.storage_location_id,
         )
         return templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
 
