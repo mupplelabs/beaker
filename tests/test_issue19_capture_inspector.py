@@ -151,8 +151,16 @@ async def test_issue19_two_step_capture_and_single_item_inspector(client: AsyncC
     assert "New Image / Back" in s2_html
     assert 'hx-post="/items/capture/jobs/dismiss"' in s2_html
 
-    # Left (~45%): Clickable bounding boxes + compact selection chips + All / None
+    # Left (~45%): Clickable bounding boxes + PartLens spotlight mask & crosshair + chips
     assert 'class="capture-visual-pane"' in s2_html
+    assert 'x-data="bboxPhotoStage()"' in s2_html
+    assert 'id="bbox-spotlight-mask-capture-review"' in s2_html
+    assert 'fill="rgba(9, 13, 22, 0.62)"' in s2_html
+    assert 'mask="url(#bbox-spotlight-mask-capture-review)"' in s2_html
+    assert 'class="bbox-crosshair-line"' in s2_html
+    assert '@mousemove="onStageMouseMove($event)"' in s2_html
+    assert '@mouseleave="onStageMouseLeave()"' in s2_html
+    assert "setHoveredBox(" in s2_html
     assert '@click="selectItem(0)"' in s2_html
     assert '@click="selectItem(1)"' in s2_html
     assert '@click="selectItem(2)"' in s2_html

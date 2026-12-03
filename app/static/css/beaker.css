@@ -1216,6 +1216,36 @@ dialog.kiosk-dialog::backdrop {
   stroke-width: 3px;
 }
 
+.bbox-rect-hovered {
+  fill: rgba(56, 189, 248, 0.06);
+  stroke: #38bdf8;
+  stroke-width: 3px;
+}
+
+.bbox-spotlight-dimmer {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease;
+}
+
+.bbox-spotlight-dimmer.is-active {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bbox-spotlight-dimmer {
+    transition: none !important;
+  }
+}
+
+.bbox-crosshair-line {
+  stroke: rgba(56, 189, 248, 0.62);
+  stroke-width: 1px;
+  stroke-dasharray: 5 5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 .batch-comp-list {
   display: flex;
   flex-direction: column;

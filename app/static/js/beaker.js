@@ -319,6 +319,49 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
+  // Reusable PartLens Bounding-Box Spotlight & Crosshair Stage Controller
+  // -----------------------------------------------------------------------
+  Alpine.data("bboxPhotoStage", () => ({
+    hoveredBox: null,
+    crosshairVisible: false,
+    crosshairX: 500,
+    crosshairY: 500,
+
+    setHoveredBox(x, y, w, h, idx) {
+      this.hoveredBox = {
+        x: Number(x) || 0,
+        y: Number(y) || 0,
+        w: Number(w) || 0,
+        h: Number(h) || 0,
+        idx: Number(idx) || 0,
+      };
+    },
+
+    clearHoveredBox(idx) {
+      if (this.hoveredBox && (idx === undefined || this.hoveredBox.idx === idx)) {
+        this.hoveredBox = null;
+      }
+    },
+
+    onStageMouseMove(event) {
+      const el = this.$refs.stageEl || event.currentTarget;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = ((event.clientX - rect.left) / rect.width) * 1000;
+      const ny = ((event.clientY - rect.top) / rect.height) * 1000;
+      this.crosshairX = Math.max(0, Math.min(1000, Math.round(nx * 10) / 10));
+      this.crosshairY = Math.max(0, Math.min(1000, Math.round(ny * 10) / 10));
+      this.crosshairVisible = true;
+    },
+
+    onStageMouseLeave() {
+      this.crosshairVisible = false;
+      this.hoveredBox = null;
+    },
+  }));
+
+  // -----------------------------------------------------------------------
   // Offline Part-DB / KiCad Footprint Picker & Single-Item Inspector State
   // -----------------------------------------------------------------------
   Alpine.data("footprintPicker", (initialId = "", initialImg = "", initialBatchCount = 0) => ({

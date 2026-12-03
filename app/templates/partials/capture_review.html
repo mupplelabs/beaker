@@ -118,60 +118,15 @@
           <div class="capture-visual-pane">
             <div class="inspector-photo-stage">
               {% if eff_staged_url %}
-                <div class="photo-bbox-stage">
-                  <img
-                    src="{{ eff_staged_url }}"
-                    alt="{{ draft.suggested_name }}"
-                  >
-                  {% if box_list %}
-                    <svg class="bbox-overlay-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
-                      {% for b in box_list %}
-                        {% set bx = (b.xmin * 1000) | round(1) %}
-                        {% set by = (b.ymin * 1000) | round(1) %}
-                        {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
-                        {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
-                        {% set g_idx0 = b.group_index - 1 %}
-                        {% set tag_y = by if by >= 36 else (by + 4) %}
-                        <g
-                          style="cursor: pointer;"
-                          @click="selectItem({{ g_idx0 }})"
-                        >
-                          <rect
-                            x="{{ bx }}"
-                            y="{{ by }}"
-                            width="{{ bw }}"
-                            height="{{ bh }}"
-                            rx="8"
-                            class="bbox-rect"
-                            :class="{
-                              'bbox-rect-active': currentIndex === {{ g_idx0 }} && isIncluded({{ g_idx0 }}),
-                              'bbox-rect-excluded': !isIncluded({{ g_idx0 }})
-                            }"
-                          >
-                            <title>#{{ b.group_index }} {{ b.label }}{% if b.package %} ({{ b.package }}){% endif %}</title>
-                          </rect>
-                          <rect
-                            x="{{ bx }}"
-                            y="{{ tag_y }}"
-                            width="62"
-                            height="34"
-                            rx="6"
-                            class="bbox-tag-bg"
-                            :class="currentIndex === {{ g_idx0 }} ? 'bbox-tag-bg-active' : ''"
-                            :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.35;'"
-                          ></rect>
-                          <text
-                            x="{{ (bx + 31) | round(1) }}"
-                            y="{{ (tag_y + 25) | round(1) }}"
-                            text-anchor="middle"
-                            class="bbox-tag-text"
-                            :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.45;'"
-                          >#{{ b.group_index }}</text>
-                        </g>
-                      {% endfor %}
-                    </svg>
-                  {% endif %}
-                </div>
+                {% with
+                  image_url=eff_staged_url,
+                  image_alt=draft.suggested_name,
+                  boxes=box_list,
+                  inspector_mode=true,
+                  stage_id="capture-review"
+                %}
+                  {% include "partials/bbox_photo_stage.html" %}
+                {% endwith %}
               {% else %}
                 <div style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
                   <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">

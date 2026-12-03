@@ -1,0 +1,146 @@
+{# =========================================================================
+   Reusable Interactive Bounding-Box & Crosshair Photo Stage (PartLens Style)
+   Parameters:
+     - image_url (str): URL of the captured/overview image (required)
+     - image_alt (str, optional): Accessible alt text for the image
+     - boxes (list, optional): Normalized [0..1] detection boxes
+     - inspector_mode (bool, optional): True when embedded inside footprintPicker
+     - stage_id (str, optional): Unique suffix for SVG <mask> ID
+   ========================================================================= #}
+{% set eff_boxes = boxes if (boxes is defined and boxes) else [] %}
+{% set is_inspector = inspector_mode if (inspector_mode is defined) else false %}
+{% set uid = stage_id if (stage_id is defined and stage_id) else (range(10000, 99999) | random) %}
+{% set mask_id = "bbox-spotlight-mask-" ~ uid %}
+
+<div
+  class="photo-bbox-stage"
+  x-data="bboxPhotoStage()"
+  x-ref="stageEl"
+  @mousemove="onStageMouseMove($event)"
+  @mouseleave="onStageMouseLeave()"
+>
+  <img
+    src="{{ image_url }}"
+    alt="{{ image_alt | default('Component preview') }}"
+  >
+
+  <svg
+    class="bbox-overlay-svg"
+    viewBox="0 0 1000 1000"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+  >
+    <defs>
+      <mask id="{{ mask_id }}" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+        <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+        <rect
+          :x="hoveredBox ? hoveredBox.x : 0"
+          :y="hoveredBox ? hoveredBox.y : 0"
+          :width="hoveredBox ? hoveredBox.w : 0"
+          :height="hoveredBox ? hoveredBox.h : 0"
+          rx="8"
+          fill="black"
+        ></rect>
+      </mask>
+    </defs>
+
+    <!-- PartLens Spotlight Dimmer: dims everything outside hovered box -->
+    <rect
+      x="0"
+      y="0"
+      width="1000"
+      height="1000"
+      fill="rgba(9, 13, 22, 0.62)"
+      mask="url(#{{ mask_id }})"
+      class="bbox-spotlight-dimmer"
+      :class="hoveredBox !== null ? 'is-active' : ''"
+      pointer-events="none"
+    ></rect>
+
+    <!-- Live Normalized Cursor Crosshair (pointer-events: none) -->
+    <g
+      class="bbox-crosshair-group"
+      x-show="crosshairVisible"
+      x-cloak
+      pointer-events="none"
+      style="pointer-events: none;"
+    >
+      <line
+        x1="0"
+        :y1="crosshairY"
+        x2="1000"
+        :y2="crosshairY"
+        class="bbox-crosshair-line"
+      ></line>
+      <line
+        :x1="crosshairX"
+        y1="0"
+        :x2="crosshairX"
+        y2="1000"
+        class="bbox-crosshair-line"
+      ></line>
+    </g>
+
+    <!-- Interactive Bounding Boxes -->
+    {% for b in eff_boxes %}
+      {% set bx = (b.xmin * 1000) | round(1) %}
+      {% set by = (b.ymin * 1000) | round(1) %}
+      {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
+      {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
+      {% set g_num = b.group_index if (b.group_index is defined and b.group_index) else loop.index %}
+      {% set g_idx0 = g_num - 1 %}
+      {% set tag_y = by if by >= 36 else (by + 4) %}
+      <g
+        style="cursor: pointer;"
+        @mouseenter="setHoveredBox({{ bx }}, {{ by }}, {{ bw }}, {{ bh }}, {{ loop.index0 }})"
+        @mouseleave="clearHoveredBox({{ loop.index0 }})"
+        {% if is_inspector %}
+          @click="selectItem({{ g_idx0 }})"
+        {% elif b.item_id is defined and b.item_id %}
+          @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
+        {% endif %}
+      >
+        <rect
+          x="{{ bx }}"
+          y="{{ by }}"
+          width="{{ bw }}"
+          height="{{ bh }}"
+          rx="8"
+          class="bbox-rect"
+          {% if is_inspector %}
+            :class="{
+              'bbox-rect-active': currentIndex === {{ g_idx0 }} && isIncluded({{ g_idx0 }}),
+              'bbox-rect-hovered': hoveredBox && hoveredBox.idx === {{ loop.index0 }},
+              'bbox-rect-excluded': !isIncluded({{ g_idx0 }})
+            }"
+          {% else %}
+            :class="hoveredBox && hoveredBox.idx === {{ loop.index0 }} ? 'bbox-rect-hovered' : ''"
+          {% endif %}
+        >
+          <title>#{{ g_num }}{% if b.label is defined and b.label %} {{ b.label }}{% endif %}{% if b.package is defined and b.package %} ({{ b.package }}){% endif %}</title>
+        </rect>
+        <rect
+          x="{{ bx }}"
+          y="{{ tag_y }}"
+          width="62"
+          height="34"
+          rx="6"
+          class="bbox-tag-bg"
+          {% if is_inspector %}
+            :class="currentIndex === {{ g_idx0 }} ? 'bbox-tag-bg-active' : ''"
+            :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.35;'"
+          {% endif %}
+        ></rect>
+        <text
+          x="{{ (bx + 31) | round(1) }}"
+          y="{{ (tag_y + 25) | round(1) }}"
+          text-anchor="middle"
+          class="bbox-tag-text"
+          {% if is_inspector %}
+            :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.45;'"
+          {% endif %}
+        >#{{ g_num }}</text>
+      </g>
+    {% endfor %}
+  </svg>
+</div>
