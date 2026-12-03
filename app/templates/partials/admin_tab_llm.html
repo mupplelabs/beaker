@@ -115,6 +115,13 @@
           <span>{{ t("admin.refresh_models_btn") }}</span>
         </button>
       </div>
+      <div
+        class="field-hint mono"
+        x-show="!loadingModels && modelsSource === 'fallback' && modelsMessage"
+        x-text="modelsMessage"
+        x-cloak
+        style="margin-top: 6px; color: var(--amber); word-break: break-word;"
+      ></div>
     </div>
 
     <div class="field-group">
