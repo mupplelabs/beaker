@@ -1279,6 +1279,9 @@ document.addEventListener("alpine:init", () => {
     macroRotation: 0,
     macroHighContrast: false,
     ocrApplyTarget: "both",
+    ocrExpandedMap: {},
+    ocrPillsExpandedMap: {},
+    ocrMaxVisiblePills: 6,
     uidSeq: 0,
     jobId: "",
     userId: "1",
@@ -1628,43 +1631,137 @@ document.addEventListener("alpine:init", () => {
       return "";
     },
 
+    isOcrCollapsible(idx) {
+      const raw = this.effectiveOcrFor(idx);
+      return raw.length > 80 || /[\r\n]/.test(raw);
+    },
+
+    isOcrExpanded(idx) {
+      return Boolean(this.ocrExpandedMap[idx]);
+    },
+
+    toggleOcrExpanded(idx) {
+      this.ocrExpandedMap = {
+        ...this.ocrExpandedMap,
+        [idx]: !this.ocrExpandedMap[idx],
+      };
+    },
+
+    isOcrPillsExpanded(idx) {
+      return Boolean(this.ocrPillsExpandedMap[idx]);
+    },
+
+    toggleOcrPillsExpanded(idx) {
+      this.ocrPillsExpandedMap = {
+        ...this.ocrPillsExpandedMap,
+        [idx]: !this.ocrPillsExpandedMap[idx],
+      };
+    },
+
+    scoreOcrToken(tok, isExpanded = false) {
+      let score = isExpanded ? 50 : 0;
+      if (
+        /(?:\d+(?:\.\d+)?\s*(?:GHz|MHz|kHz|dBm|mA|mV)|^802\.11|\b(?:GHz|dBm)$)/i.test(tok) ||
+        /^(?:FCC|CE|ROHS|WIFI|ISM|VER)$/i.test(tok)
+      ) {
+        score -= 25;
+      } else if (/^[a-z]+$/.test(tok) || /^\d+(?:\.\d+)+$/.test(tok)) {
+        score -= 15;
+      } else if (/^(?:\d[A-Z]\d{3,4}[A-Z]?|(?:19|20)\d{2})$/.test(tok)) {
+        score -= 12;
+      } else if (
+        tok.length >= 5 &&
+        /[A-Za-z]/.test(tok) &&
+        /\d/.test(tok) &&
+        /^(?:[A-Za-z]|[12]N\d)/.test(tok)
+      ) {
+        score += 24;
+      } else if (tok.length >= 5 && /[A-Za-z]{3,}/.test(tok)) {
+        score += 18;
+      }
+      score += Math.min(tok.length, 20);
+      return score;
+    },
+
     parseOcrTokens(rawText) {
       const raw = String(rawText || "").trim();
       if (!raw) return [];
-      const parts = raw
-        .split(/\s+/)
-        .map((t) => t.replace(/^[,;|]+|[,;|]+$/g, "").trim())
-        .filter(Boolean);
-      if (!parts.length) return [];
+      const rawParts = raw.split(/\s+/).filter(Boolean);
+      if (!rawParts.length) return [];
+
+      const pinoutNoise = new Set([
+        "GND", "VIN", "VCC", "VDD", "VSS", "3V3", "3.3V", "5.0V",
+        "RST", "RESET", "RES", "AREF", "IOREF", "AGND", "DGND", "PGND",
+        "VBAT", "VBUS", "VOUT", "RAW", "RXD", "TXD", "RX0", "TX0",
+        "RX1", "TX1", "RX2", "TX2", "SDA", "SCL", "SCK", "SCLK",
+        "MISO", "MOSI", "CSN", "IRQ", "CMD", "CLK", "SD0", "SD1",
+        "SD2", "SD3", "SHD", "SWP", "CSC", "ADC", "ADC0", "DAC1",
+        "DAC2", "SVP", "SVN", "RSV", "BOOT", "FLASH", "WAKE",
+        "MODEL", "VERSION", "VENDOR",
+      ]);
+
       const seen = new Set();
-      const unique = [];
-      const pushUnique = (val) => {
-        const cleanVal = String(val || "").trim();
-        if (!cleanVal) return;
+      const candidates = [];
+      let seq = 0;
+
+      const pushCandidate = (val, isExpanded = false) => {
+        const cleanVal = String(val || "")
+          .replace(/^[,;|:()[\]]+|[,;|:()[\]]+$/g, "")
+          .trim();
+        if (!cleanVal || cleanVal.length < 3) return;
         const norm = cleanVal.toUpperCase();
+        if (pinoutNoise.has(norm)) return;
+        if (/^(?:GPIO\d{1,2}|IO\d{1,2}|D1[0-9]|D[2-5][0-9]|A1[0-5]|PIN\d{1,2})$/i.test(cleanVal)) {
+          return;
+        }
         if (!seen.has(norm)) {
           seen.add(norm);
-          unique.push(cleanVal);
+          candidates.push({
+            tok: cleanVal,
+            score: this.scoreOcrToken(cleanVal, isExpanded),
+            order: seq++,
+          });
         }
       };
-      parts.forEach((tok) => {
-        const tiMatch = tok.match(
+
+      rawParts.forEach((part) => {
+        let trimmed = part.replace(/^[,;|()[\]]+|[,;|()[\]]+$/g, "").trim();
+        if (!trimmed) return;
+        // Skip pure label keywords ending with a colon (e.g. MODEL:, VERSION:, ID:, VENDOR:)
+        if (/^[A-Za-z][A-Za-z0-9_/-]*:$/.test(trimmed)) return;
+        // Strip inline label prefixes like MODEL:ESP8266MOD -> ESP8266MOD
+        trimmed = trimmed.replace(
+          /^(?:MODEL|VERSION|VER|REV|ID|FCC[-_]?ID|CMIIT[-_]?ID|VENDOR|MFR|ISM|PA|TYPE|P\/?N|S\/?N):+/i,
+          ""
+        );
+        const cleanTok = trimmed.replace(/^[,;|:()[\]]+|[,;|:()[\]]+$/g, "").trim();
+        if (!cleanTok || cleanTok.length < 3) return;
+
+        const tiMatch = cleanTok.match(
           /^L(0(?:6[124]|7[124]|8[124])(?:C|CP|CD|CDR|CN|IP|ID|IDR|IN|I|P|D|DR|N|AC|ACP|ACD|ACDR|BC|BCP)?|431(?:C|CP|CLP|I|ILP|LP|A|ACLP)?)$/i
         );
         if (tiMatch) {
-          pushUnique(`TL${tiMatch[1].toUpperCase()}`);
+          pushCandidate(`TL${tiMatch[1].toUpperCase()}`, true);
         }
-        pushUnique(tok);
+        pushCandidate(cleanTok, false);
       });
-      const tokens = unique.map((tok, i) => ({
-        key: `tok-${i}-${tok}`,
-        value: tok,
-        label: tok,
+
+      candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+
+      const tokens = candidates.map((entry, i) => ({
+        key: `tok-${i}-${entry.tok}`,
+        value: entry.tok,
+        label: entry.tok,
         isFull: false,
       }));
-      if (unique.length > 1) {
+
+      if (candidates.length > 1) {
         const fullSingleLine = raw.replace(/\s+/g, " ").trim();
-        if (fullSingleLine && !seen.has(fullSingleLine.toUpperCase())) {
+        if (
+          fullSingleLine &&
+          fullSingleLine.length <= 60 &&
+          !seen.has(fullSingleLine.toUpperCase())
+        ) {
           tokens.push({
             key: `full-${fullSingleLine}`,
             value: fullSingleLine,
@@ -1678,6 +1775,22 @@ document.addEventListener("alpine:init", () => {
 
     ocrTokensFor(idx) {
       return this.parseOcrTokens(this.effectiveOcrFor(idx));
+    },
+
+    visibleOcrTokensFor(idx) {
+      const all = this.ocrTokensFor(idx);
+      if (this.isOcrPillsExpanded(idx)) return all;
+      return all.slice(0, this.ocrMaxVisiblePills);
+    },
+
+    hiddenOcrTokenCountFor(idx) {
+      const all = this.ocrTokensFor(idx);
+      return Math.max(0, all.length - this.ocrMaxVisiblePills);
+    },
+
+    formatMorePillsLabel(idx, templateStr) {
+      const count = this.hiddenOcrTokenCountFor(idx);
+      return String(templateStr || "+{count}").replace("{count}", String(count));
     },
 
     toggleOcrApplyTarget() {

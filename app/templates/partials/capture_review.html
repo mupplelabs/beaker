@@ -751,7 +751,20 @@
                       <div class="inspector-ocr-header">
                         <div class="inspector-ocr-summary">
                           <span class="inspector-ocr-label">{{ t("capture.ocr_detected_label") }}:</span>
-                          <span class="badge mono inspector-ocr-raw-badge" x-text="effectiveOcrFor({{ idx }})">{{ ditem.ocr_text or '' }}</span>
+                          <span
+                            class="badge mono inspector-ocr-raw-badge line-clamp-2"
+                            :class="{ 'line-clamp-2': !isOcrExpanded({{ idx }}) }"
+                            x-text="effectiveOcrFor({{ idx }})"
+                          >{{ ditem.ocr_text or '' }}</span>
+                          <button
+                            type="button"
+                            class="ocr-expand-toggle"
+                            x-show="isOcrCollapsible({{ idx }})"
+                            x-cloak
+                            :aria-expanded="isOcrExpanded({{ idx }}) ? 'true' : 'false'"
+                            @click="toggleOcrExpanded({{ idx }})"
+                            x-text="isOcrExpanded({{ idx }}) ? '{{ t('capture.ocr_show_less') }}' : '{{ t('capture.ocr_show_all') }}'"
+                          >{{ t("capture.ocr_show_all") }}</button>
                         </div>
                         <button
                           type="button"
@@ -763,8 +776,13 @@
                           <span x-text="ocrApplyTarget === 'mpn' ? '{{ t('capture.ocr_target_mpn') }}' : '{{ t('capture.ocr_target_both') }}'">{{ t("capture.ocr_target_both") }}</span>
                         </button>
                       </div>
-                      <div class="ocr-token-pills" role="group" aria-label="{{ t('capture.ocr_detected_label') }}">
-                        <template x-for="tok in ocrTokensFor({{ idx }})" :key="tok.key">
+                      <div
+                        class="ocr-token-pills"
+                        role="group"
+                        aria-label="{{ t('capture.ocr_detected_label') }}"
+                        x-show="ocrTokensFor({{ idx }}).length > 0"
+                      >
+                        <template x-for="tok in visibleOcrTokensFor({{ idx }})" :key="tok.key">
                           <button
                             type="button"
                             class="ocr-token-pill mono"
@@ -775,6 +793,14 @@
                             <span class="ocr-token-full-tag" x-show="tok.isFull">{{ t("capture.ocr_full_badge") }}</span>
                           </button>
                         </template>
+                        <button
+                          type="button"
+                          class="ocr-token-pill ocr-more-pills-toggle mono"
+                          x-show="ocrTokensFor({{ idx }}).length > ocrMaxVisiblePills"
+                          x-cloak
+                          @click="toggleOcrPillsExpanded({{ idx }})"
+                          x-text="isOcrPillsExpanded({{ idx }}) ? '{{ t('capture.ocr_show_less') }}' : formatMorePillsLabel({{ idx }}, '{{ t('capture.ocr_more_pills') }}')"
+                        ></button>
                       </div>
                     </div>
 
@@ -1113,7 +1139,20 @@
                       <div class="inspector-ocr-header">
                         <div class="inspector-ocr-summary">
                           <span class="inspector-ocr-label">{{ t("capture.ocr_detected_label") }}:</span>
-                          <span class="badge mono inspector-ocr-raw-badge" x-text="effectiveOcrFor(initialServerCount + dOff)"></span>
+                          <span
+                            class="badge mono inspector-ocr-raw-badge line-clamp-2"
+                            :class="{ 'line-clamp-2': !isOcrExpanded(initialServerCount + dOff) }"
+                            x-text="effectiveOcrFor(initialServerCount + dOff)"
+                          ></span>
+                          <button
+                            type="button"
+                            class="ocr-expand-toggle"
+                            x-show="isOcrCollapsible(initialServerCount + dOff)"
+                            x-cloak
+                            :aria-expanded="isOcrExpanded(initialServerCount + dOff) ? 'true' : 'false'"
+                            @click="toggleOcrExpanded(initialServerCount + dOff)"
+                            x-text="isOcrExpanded(initialServerCount + dOff) ? '{{ t('capture.ocr_show_less') }}' : '{{ t('capture.ocr_show_all') }}'"
+                          >{{ t("capture.ocr_show_all") }}</button>
                         </div>
                         <button
                           type="button"
@@ -1125,8 +1164,13 @@
                           <span x-text="ocrApplyTarget === 'mpn' ? '{{ t('capture.ocr_target_mpn') }}' : '{{ t('capture.ocr_target_both') }}'">{{ t("capture.ocr_target_both") }}</span>
                         </button>
                       </div>
-                      <div class="ocr-token-pills" role="group" aria-label="{{ t('capture.ocr_detected_label') }}">
-                        <template x-for="tok in ocrTokensFor(initialServerCount + dOff)" :key="tok.key">
+                      <div
+                        class="ocr-token-pills"
+                        role="group"
+                        aria-label="{{ t('capture.ocr_detected_label') }}"
+                        x-show="ocrTokensFor(initialServerCount + dOff).length > 0"
+                      >
+                        <template x-for="tok in visibleOcrTokensFor(initialServerCount + dOff)" :key="tok.key">
                           <button
                             type="button"
                             class="ocr-token-pill mono"
@@ -1137,6 +1181,14 @@
                             <span class="ocr-token-full-tag" x-show="tok.isFull">{{ t("capture.ocr_full_badge") }}</span>
                           </button>
                         </template>
+                        <button
+                          type="button"
+                          class="ocr-token-pill ocr-more-pills-toggle mono"
+                          x-show="ocrTokensFor(initialServerCount + dOff).length > ocrMaxVisiblePills"
+                          x-cloak
+                          @click="toggleOcrPillsExpanded(initialServerCount + dOff)"
+                          x-text="isOcrPillsExpanded(initialServerCount + dOff) ? '{{ t('capture.ocr_show_less') }}' : formatMorePillsLabel(initialServerCount + dOff, '{{ t('capture.ocr_more_pills') }}')"
+                        ></button>
                       </div>
                     </div>
 

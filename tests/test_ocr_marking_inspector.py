@@ -4,6 +4,8 @@ import html as html_lib
 import io
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -374,3 +376,161 @@ async def test_ocr_token_js_logic_and_desktop_mobile_375x812_ergonomics(
     assert "Erkannter Aufdruck (OCR)" in de_resp.text
     assert "→ Nur MPN" in de_resp.text
     assert "→ Name + MPN" in de_resp.text
+    assert "▾ Alle anzeigen" in de_resp.text
+    assert "▴ Weniger" in de_resp.text
+
+
+async def test_compact_ocr_collapse_token_prioritization_and_board_pinout_prompt(
+    client: AsyncClient,
+) -> None:
+    # 1. Prompt rules: IC full transcription vs. board model/vendor/chip/version only (no pinout noise)
+    prompt_txt = (REPO_ROOT / "plugins" / "electronics" / "prompt.txt").read_text(encoding="utf-8")
+    for text in (prompt_txt, DEFAULT_VISION_PROMPT, DEFAULT_CROP_VISION_PROMPT):
+        assert "ESP8266MOD" in text
+        assert "AI-THINKER" in text
+        assert "LoLin" in text
+        for pin_label in ("D0", "D8", "3V", "GND", "VIN", "RX", "TX", "RST", "EN"):
+            assert pin_label in text
+
+    # 2. Dev-board capture with noisy OCR in German locale (375x812 mobile & desktop markup)
+    client.cookies.set("beaker_locale", "de")
+    noisy_esp_ocr = (
+        "MODEL: ESP8266MOD\n"
+        "VENDOR: AI-THINKER\n"
+        "VERSION: V3\n"
+        "ID: 2AL3B-ESP12\n"
+        "ISM: 2.4GHz\n"
+        "PA: +25dBm\n"
+        "802.11b/g/n\n"
+        "LoLin NodeMcu CH340G ESP-12E MOD-WIFI-ESP8266\n"
+        "G D0 D1 D2 D3 D4 D5 D6 D7 D8 3V RX TX EN RST GND VIN A0 VU S0 S1 S2 S3 SC SK"
+    )
+
+    async def _fake_noisy_board(*_a, **_kw):
+        return {
+            "components": [
+                {
+                    "ocr_text": noisy_esp_ocr,
+                    "component_class": "board",
+                    "suggested_name": "NodeMCU V3 ESP8266MOD",
+                    "category_path": ["Elektronik", "Entwicklungsboards"],
+                    "mpn": "ESP8266MOD",
+                    "manufacturer": "AI-Thinker / LoLin",
+                    "package": "Module",
+                    "ymin": 0.08,
+                    "xmin": 0.12,
+                    "ymax": 0.92,
+                    "xmax": 0.88,
+                    "confidence": 0.94,
+                }
+            ]
+        }
+
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_fake_noisy_board,
+    ):
+        resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "", "storage_location_id": ""},
+            files={"upload_image": ("nodemcu_esp8266.png", _make_png_bytes(375, 812), "image/png")},
+            headers={"HX-Request": "true"},
+        )
+
+    assert resp.status_code == 200
+    html_out = resp.text
+
+    # Core fields (Name, MPN, Quantity) must stay strictly ABOVE Detected Marking (OCR),
+    # and Category / Storage Bin / Footprint stay directly below the compact OCR block.
+    pane_start = html_out.index('id="inspector-item-pane-0"')
+    pane_end = html_out.index("<!-- Dynamic Inspector Panes", pane_start)
+    pane0 = html_out[pane_start:pane_end]
+
+    pos_name = pane0.index('id="inspector-name-0"')
+    pos_mpn = pane0.index('id="inspector-mpn-0"')
+    pos_qty = pane0.index('id="inspector-qty-0"')
+    pos_ocr = pane0.index('class="inspector-ocr-panel"')
+    pos_cat = pane0.index('id="inspector-cat-0"')
+    pos_loc = pane0.index('id="inspector-loc-0"')
+    pos_fp = pane0.index('id="batch-fp-0"')
+    assert pos_name < pos_mpn < pos_qty < pos_ocr < pos_cat < pos_loc < pos_fp
+
+    # Line-clamp-2 default + collapse/expand toggle + max 6 visible pills with +X mehr toggle
+    assert "line-clamp-2" in pane0
+    assert "isOcrCollapsible(0)" in pane0
+    assert "toggleOcrExpanded(0)" in pane0
+    assert "visibleOcrTokensFor(0)" in pane0
+    assert "toggleOcrPillsExpanded(0)" in pane0
+
+    css_text = (await client.get("/static/css/beaker.css")).text
+    assert "-webkit-line-clamp: 2" in css_text
+    assert "line-clamp: 2" in css_text
+
+    js_text = (await client.get("/static/js/beaker.js")).text
+    assert "isOcrCollapsible(" in js_text
+    assert "ocrMaxVisiblePills: 6" in js_text
+    assert "visibleOcrTokensFor(" in js_text
+    assert "hiddenOcrTokenCountFor(" in js_text
+
+    # 3. Execute actual Alpine footprintPicker methods in Node to verify token filtering, sorting & collapse
+    node_bin = shutil.which("node")
+    if node_bin:
+        node_script = """
+        const fs = require("fs");
+        const registered = {};
+        global.window = {
+          addEventListener: () => {},
+          beakerInspectorStorageKey: () => "k",
+          beakerClearCaptureInspectorState: () => {},
+        };
+        global.document = { addEventListener: () => {} };
+        global.Alpine = {
+          data: (name, fn) => { registered[name] = fn; },
+        };
+        const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+        eval(code);
+        document.addEventListener = (ev, cb) => { if (ev === "alpine:init") cb(); };
+        // Trigger alpine:init listener captured from beaker.js
+        const m = code.match(/document\\.addEventListener\\("alpine:init",\\s*\\(\\)\\s*=>\\s*\\{([\\s\\S]*)\\}\\);\\s*$/);
+        if (m) { eval(m[1]); }
+        const inst = registered.footprintPicker("", "", 1);
+        inst.items = [
+          { ocrText: "TL072CP" },
+          {
+            ocrText:
+              "MODEL: :ESP8266MOD: VENDOR: AI-THINKER VERSION: ID: G D0 D1 D8 3V RX TX EN GND VIN RST LoLin NodeMcu CH340G ESP-12E MOD-WIFI-ESP8266 2.4GHz +25dBm",
+          },
+          { ocrText: "2A572M\\nL072CP" },
+        ];
+        const prio = inst.parseOcrTokens(
+          "MODEL: :ESP8266MOD: VENDOR: AI-THINKER VERSION: ID: G D0 D8 3V RX TX EN GND VIN RST LoLin"
+        ).map(t => t.value);
+        console.log(JSON.stringify({
+          shortCollapsible: inst.isOcrCollapsible(0),
+          longCollapsible: inst.isOcrCollapsible(1),
+          multilineCollapsible: inst.isOcrCollapsible(2),
+          prio,
+          visibleCount: inst.visibleOcrTokensFor(1).length,
+          hiddenCount: inst.hiddenOcrTokenCountFor(1),
+          moreLabel: inst.formatMorePillsLabel(1, "+{count} mehr"),
+          tiTokens: inst.parseOcrTokens("2A572M\\nL072CP").map(t => t.value),
+        }));
+        """
+        proc = subprocess.run(
+            [node_bin, "-e", node_script],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        res = json.loads(proc.stdout.strip())
+        assert res["shortCollapsible"] is False
+        assert res["longCollapsible"] is True
+        assert res["multilineCollapsible"] is True
+        assert res["prio"] == ["ESP8266MOD", "AI-THINKER", "LoLin"]
+        assert res["visibleCount"] == 6
+        assert res["hiddenCount"] >= 2
+        assert res["moreLabel"] == f"+{res['hiddenCount']} mehr"
+        assert res["tiTokens"][:2] == ["TL072CP", "L072CP"]
+
+

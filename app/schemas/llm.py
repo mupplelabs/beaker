@@ -91,7 +91,7 @@ class LLMComponentStructuredItem(BaseModel):
 
     ocr_text: str | None = Field(
         default=None,
-        description="Exact line-by-line transcription of visible chip/part markings (first step before naming)",
+        description="Full line-by-line IC/part markings; for boards/modules only model/manufacturer/chip/version (no GPIO/power pin labels)",
     )
     component_class: str = Field(default="other")
     suggested_name: str = Field(..., min_length=1)
@@ -126,7 +126,7 @@ class LLMCropCaptureSchema(BaseModel):
 
     ocr_text: str = Field(
         default="",
-        description="Exact line-by-line transcription of all markings on the cropped component (transcribe FIRST)",
+        description="Full line-by-line IC/part markings; for boards/modules only model/manufacturer/chip/version (no GPIO/power pin labels)",
     )
     suggested_name: str = Field(..., min_length=1)
     description: str = Field(default="")

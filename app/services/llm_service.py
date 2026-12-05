@@ -47,9 +47,11 @@ COMPONENT_CLASS_NAMES: list[str] = [
 
 DEFAULT_VISION_PROMPT = (
     "Identify the inventory item(s) in this photo. "
-    "MANDATORY STEP 1 (OCR-FIRST): For every component, read and transcribe `ocr_text` FIRST "
-    "character-by-character and line-by-line (separate multi-line chip markings with '\\n', e.g. '2A572M\\nL072CP'; "
-    "leave empty if unreadable) BEFORE deciding `suggested_name` and `mpn`. "
+    "MANDATORY STEP 1 (OCR-FIRST): For every component, read and transcribe `ocr_text` FIRST BEFORE deciding `suggested_name` and `mpn`. "
+    "For discrete ICs and parts, transcribe all markings completely character-by-character and line-by-line "
+    "(separate multi-line chip markings with '\\n', e.g. '2A572M\\nL072CP'; leave empty if unreadable). "
+    "For complete development boards or modules ('board'), extract in `ocr_text` ONLY model, manufacturer, chip, and version identifiers "
+    "(e.g. 'ESP8266MOD', 'AI-THINKER', 'LoLin') and IGNORE individual GPIO/power pin labels ('D0'-'D8', '3V', 'GND', 'VIN', 'RX', 'TX', 'RST', 'EN'). "
     "MANDATORY STEP 2 (STRICT OCR-TO-MPN & SHORT-CODE MAPPING): Derive `suggested_name` and `mpn` strictly from `ocr_text` "
     "(strip lot/date codes such as '2A572M'). Decode narrow DIP-8/SOIC-8 manufacturer short codes such as Texas Instruments "
     "'L072CP'/'L072' -> 'TL072CP', 'L082CP'/'L082' -> 'TL082CP', 'L062CP'/'L062' -> 'TL062CP'. "
@@ -63,8 +65,10 @@ DEFAULT_VISION_PROMPT = (
 
 DEFAULT_CROP_VISION_PROMPT = (
     "Single cropped electronic component region. "
-    "STEP 1: Transcribe `ocr_text` FIRST, character-by-character and line-by-line (preserve line breaks with '\\n', "
-    "e.g. '2A572M\\nL072CP'; use '' if unreadable). "
+    "STEP 1: Transcribe `ocr_text` FIRST: for ICs and discrete parts, transcribe all markings completely character-by-character "
+    "and line-by-line (preserve line breaks with '\\n', e.g. '2A572M\\nL072CP'; use '' if unreadable); "
+    "for complete development boards/modules, include in `ocr_text` ONLY model, manufacturer, chip, and version designations "
+    "(e.g. 'ESP8266MOD', 'AI-THINKER', 'LoLin') and IGNORE individual GPIO/power pin labels ('D0'-'D8', '3V', 'GND', 'VIN', 'RX', 'TX', 'RST', 'EN'). "
     "STEP 2: Derive `suggested_name` and `attributes.mpn` STRICTLY from `ocr_text` (strip lot/wafer/date codes like '2A572M'). "
     "Decode narrow DIP-8/SOIC-8 manufacturer short codes (e.g. Texas Instruments 'L072CP'/'L072' -> 'TL072CP', "
     "'L082CP'/'L082' -> 'TL082CP', 'L062CP'/'L062' -> 'TL062CP'). "
@@ -215,7 +219,11 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                     "properties": {
                         "ocr_text": {
                             "type": "STRING",
-                            "description": "STEP 1: Exact line-by-line transcription of markings printed on the component (separate lines with \\n; empty string if unreadable)",
+                            "description": (
+                                "STEP 1: Full line-by-line transcription of IC/component markings (separate lines with \\n); "
+                                "for dev boards/modules, only model/manufacturer/chip/version (e.g. ESP8266MOD, AI-THINKER, LoLin), "
+                                "ignoring GPIO/power pin labels (D0-D8, 3V, GND, VIN, RX, TX, RST, EN)"
+                            ),
                         },
                         "component_class": {
                             "type": "STRING",
@@ -286,7 +294,11 @@ def _build_gemini_crop_schema() -> dict[str, Any]:
         "properties": {
             "ocr_text": {
                 "type": "STRING",
-                "description": "STEP 1: Exact line-by-line transcription of all markings on the cropped component (separate lines with \\n; empty string if unreadable)",
+                "description": (
+                    "STEP 1: Full line-by-line transcription of IC/component markings (separate lines with \\n); "
+                    "for dev boards/modules, only model/manufacturer/chip/version (e.g. ESP8266MOD, AI-THINKER, LoLin), "
+                    "ignoring GPIO/power pin labels (D0-D8, 3V, GND, VIN, RX, TX, RST, EN)"
+                ),
             },
             "suggested_name": {
                 "type": "STRING",
