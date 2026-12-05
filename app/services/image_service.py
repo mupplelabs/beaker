@@ -21,10 +21,12 @@ class ProcessedCaptureImage:
 
 
 class ImageService:
-    """Image orientation, max-1600px scaling, JPEG compression, and safe upload staging."""
+    """Image orientation, max-1600px LLM scaling, high-res 3200px local preview staging, and upload management."""
 
     MAX_EDGE_PX = 1600
     JPEG_QUALITY = 85
+    MAX_PREVIEW_EDGE_PX = 3200
+    PREVIEW_JPEG_QUALITY = 92
 
     @classmethod
     def decode_data_url(cls, data_url: str) -> bytes:
@@ -84,12 +86,30 @@ class ImageService:
         )
 
     @classmethod
-    def save_staged_capture(cls, processed: ProcessedCaptureImage) -> str:
+    def save_staged_capture(
+        cls,
+        processed: ProcessedCaptureImage,
+        *,
+        raw_bytes: bytes | None = None,
+    ) -> str:
         settings = get_settings()
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
         filename = f"staged_{uuid.uuid4().hex[:14]}.jpg"
         dest = settings.uploads_dir / filename
-        dest.write_bytes(processed.jpeg_bytes)
+
+        payload_bytes = processed.jpeg_bytes
+        if raw_bytes and max(processed.width, processed.height) >= cls.MAX_EDGE_PX:
+            try:
+                high_res = cls.normalize_and_compress(
+                    raw_bytes,
+                    max_edge=cls.MAX_PREVIEW_EDGE_PX,
+                    quality=cls.PREVIEW_JPEG_QUALITY,
+                )
+                payload_bytes = high_res.jpeg_bytes
+            except Exception:
+                payload_bytes = processed.jpeg_bytes
+
+        dest.write_bytes(payload_bytes)
         return f"/uploads/{filename}"
 
     @classmethod
@@ -117,7 +137,11 @@ class ImageService:
         settings.uploads_dir.mkdir(parents=True, exist_ok=True)
 
         if new_upload_bytes:
-            processed = cls.normalize_and_compress(new_upload_bytes)
+            processed = cls.normalize_and_compress(
+                new_upload_bytes,
+                max_edge=cls.MAX_PREVIEW_EDGE_PX,
+                quality=cls.PREVIEW_JPEG_QUALITY,
+            )
             filename = f"item_{uuid.uuid4().hex[:14]}.jpg"
             (settings.uploads_dir / filename).write_bytes(processed.jpeg_bytes)
             return f"/uploads/{filename}"

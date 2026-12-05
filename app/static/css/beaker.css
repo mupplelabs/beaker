@@ -1177,11 +1177,54 @@ dialog.kiosk-dialog::backdrop {
   overflow: hidden;
 }
 
+.photo-bbox-stage-shell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  inline-size: 100%;
+}
+
+.photo-bbox-viewport {
+  position: relative;
+  display: inline-block;
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.photo-bbox-viewport.is-zoomed {
+  touch-action: none;
+  cursor: grab;
+}
+
+.photo-bbox-viewport.is-panning {
+  cursor: grabbing;
+}
+
 .photo-bbox-stage {
   position: relative;
   display: inline-block;
   max-width: 100%;
   line-height: 0;
+  transform-origin: 0 0;
+}
+
+.photo-bbox-stage.is-animating-zoom {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-bbox-stage.is-animating-zoom {
+    transition: none !important;
+  }
 }
 
 .photo-bbox-stage img {
@@ -1191,6 +1234,8 @@ dialog.kiosk-dialog::backdrop {
   width: auto;
   height: auto;
   border-radius: var(--radius-sm);
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .bbox-overlay-svg {
@@ -1204,22 +1249,22 @@ dialog.kiosk-dialog::backdrop {
 .bbox-rect {
   fill: rgba(56, 189, 248, 0.12);
   stroke: var(--cyan);
-  stroke-width: 2px;
+  stroke-width: calc(2px / var(--bbox-zoom, 1));
   vector-effect: non-scaling-stroke;
   cursor: pointer;
   transition: fill 0.28s ease, stroke 0.28s ease;
 }
 
 .bbox-rect-active {
-  fill: rgba(16, 185, 129, 0.22);
+  fill: rgba(16, 185, 129, 0.18);
   stroke: #10b981;
-  stroke-width: 3px;
+  stroke-width: calc(3px / var(--bbox-zoom, 1));
 }
 
 .bbox-rect-hovered {
-  fill: rgba(56, 189, 248, 0.06);
+  fill: rgba(56, 189, 248, 0.05);
   stroke: #38bdf8;
-  stroke-width: 3px;
+  stroke-width: calc(3px / var(--bbox-zoom, 1));
 }
 
 .bbox-spotlight-dimmer {
@@ -1240,10 +1285,203 @@ dialog.kiosk-dialog::backdrop {
 
 .bbox-crosshair-line {
   stroke: rgba(56, 189, 248, 0.62);
-  stroke-width: 1px;
+  stroke-width: calc(1px / var(--bbox-zoom, 1));
   stroke-dasharray: 5 5;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
+}
+
+.bbox-zoom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  inline-size: 100%;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+}
+
+.bbox-zoom-btn-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bbox-zoom-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-bright);
+  border-radius: var(--radius-sm);
+  min-block-size: 34px;
+  min-inline-size: 36px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.bbox-zoom-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.bbox-zoom-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bbox-zoom-btn.is-active {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #34d399;
+}
+
+.bbox-zoom-readout {
+  min-inline-size: 58px;
+}
+
+/* Macro-Crop Verification Strip Above Name / MPN in Review Inspector */
+.macro-crop-card {
+  margin-block-end: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, var(--bg-editor) 100%);
+  overflow: hidden;
+}
+
+.macro-crop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.macro-crop-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.macro-crop-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cyan);
+}
+
+.macro-crop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.macro-instance-Cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.macro-instance-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-bright);
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+}
+
+.macro-tool-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-bright);
+  border-radius: var(--radius-sm);
+  min-block-size: 32px;
+  min-inline-size: 34px;
+  padding: 3px 9px;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.macro-tool-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+
+.macro-tool-btn.is-active {
+  background: var(--primary-muted);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.macro-crop-well {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  min-block-size: 76px;
+  background: #060911;
+  cursor: zoom-in;
+}
+
+.macro-crop-canvas {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: filter 0.15s ease;
+}
+
+.macro-crop-canvas.is-high-contrast {
+  filter: contrast(1.58) brightness(1.1) saturate(1.08);
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+  .bbox-zoom-btn,
+  .macro-tool-btn {
+    min-block-size: var(--touch-min);
+    min-inline-size: var(--touch-min);
+    padding-inline: 10px;
+  }
+
+  .bbox-zoom-btn-group,
+  .macro-crop-actions,
+  .macro-instance-Cluster {
+    gap: 8px;
+  }
+}
+
+body.kiosk-mode .bbox-zoom-btn,
+body.kiosk-mode .macro-tool-btn {
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
 }
 
 .batch-comp-list {
@@ -2433,8 +2671,9 @@ progress.beaker-progress::-moz-progress-bar {
 .bbox-rect-excluded {
   fill: rgba(100, 116, 139, 0.08);
   stroke: #64748b;
-  stroke-width: 1.5px;
+  stroke-width: calc(1.5px / var(--bbox-zoom, 1));
   stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
 }
 
 .bbox-tag-bg {

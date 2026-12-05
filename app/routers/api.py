@@ -245,7 +245,7 @@ async def capture_multimodal_api(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unsupported or corrupted image file: {exc}",
             ) from exc
-        staged_url = ImageService.save_staged_capture(processed)
+        staged_url = ImageService.save_staged_capture(processed, raw_bytes=raw_bytes)
         llm_image_bytes = processed.jpeg_bytes
         image_meta = {
             "width": processed.width,
@@ -319,7 +319,7 @@ async def start_ai_capture_job_api(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Unsupported or corrupted image file: {exc}",
             ) from exc
-        staged_url = ImageService.save_staged_capture(processed)
+        staged_url = ImageService.save_staged_capture(processed, raw_bytes=raw_bytes)
         llm_image_bytes = processed.jpeg_bytes
 
     lang = "de" if target_language == "de" else "en"

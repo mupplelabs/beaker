@@ -33,7 +33,7 @@
   <!-- =====================================================================
        STATE 2: PartLens-Inspired Scroll-Free 100vh Single-Item Inspector
        ===================================================================== -->
-  {% set ns = namespace(fp_init=[]) %}
+  {% set ns = namespace(fp_init=[], det_init=[]) %}
   {% for ditem in items_list %}
     {% set idx = loop.index0 %}
     {% set dattrs = ditem.attributes or {} %}
@@ -41,7 +41,25 @@
     {% set fp_id = (resolved_entry.get("id") if resolved_entry else "") or dattrs.get("footprint", "") %}
     {% set fp_img = resolved_entry.get("image_url", "") if resolved_entry else "" %}
     {% set fp_lib = resolved_entry.get("library", "") if resolved_entry else "" %}
-    {% set ns.fp_init = ns.fp_init + [{"footprint": fp_id, "imageUrl": fp_img, "library": fp_lib}] %}
+    {% set ns.fp_init = ns.fp_init + [{
+      "footprint": fp_id,
+      "imageUrl": fp_img,
+      "library": fp_lib,
+      "ocrText": (ditem.ocr_text or ""),
+      "bbox": (ditem.bbox if (ditem.bbox is defined and ditem.bbox) else none)
+    }] %}
+  {% endfor %}
+  {% for b in box_list %}
+    {% set ns.det_init = ns.det_init + [{
+      "idx": loop.index0,
+      "group": (b.group_index if (b.group_index is defined and b.group_index) else loop.index),
+      "xmin": (b.xmin | float),
+      "ymin": (b.ymin | float),
+      "xmax": (b.xmax | float),
+      "ymax": (b.ymax | float),
+      "label": (b.label if (b.label is defined and b.label) else ""),
+      "ocr": (b.ocr_text if (b.ocr_text is defined and b.ocr_text) else "")
+    }] %}
   {% endfor %}
 
   {% set first_fp = ns.fp_init[0].footprint if ns.fp_init else "" %}
@@ -52,6 +70,8 @@
     aria-labelledby="review-stage-heading"
     x-data="footprintPicker('{{ first_fp | e }}', '{{ first_img | e }}', {{ items_list | length }})"
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
+    data-detections="{{ ns.det_init | tojson | forceescape }}"
+    data-staged-image="{{ eff_staged_url }}"
     @keydown.window="onInspectorKeydown($event)"
   >
     <!-- Zone A: Compact Top Navigation Strip (Input Form Collapsed Away) -->
@@ -278,6 +298,97 @@
 
             <!-- Single-Item Inspector Body (Only 1 Selected Item Displayed at a Time) -->
             <div class="inspector-body-scroll">
+              {% if eff_staged_url %}
+                <!-- Live <canvas> Macro-Crop Verification Strip Directly Above Name/MPN -->
+                <div
+                  class="macro-crop-card"
+                  x-show="hasActiveMacroCrop()"
+                  x-cloak
+                >
+                  <div class="macro-crop-header">
+                    <div class="macro-crop-title-wrap">
+                      <span class="macro-crop-title">🔬 {{ t("capture.macro_crop_title") }}</span>
+                      <span
+                        class="badge mono"
+                        x-show="macroRotation !== 0"
+                        x-cloak
+                        x-text="macroRotation + '°'"
+                      ></span>
+                    </div>
+
+                    <div class="macro-crop-actions">
+                      <template x-if="activeMacroBoxes().length > 1">
+                        <div class="macro-instance-Cluster">
+                          <button
+                            type="button"
+                            class="macro-tool-btn mono"
+                            @click="stepMacroBox(-1)"
+                            aria-label="{{ t('capture.macro_prev_box') }}"
+                            title="{{ t('capture.macro_prev_box') }}"
+                          >◀</button>
+                          <span
+                            class="macro-instance-pill mono"
+                            x-text="macroInstanceLabel()"
+                          >Box 1/2</span>
+                          <button
+                            type="button"
+                            class="macro-tool-btn mono"
+                            @click="stepMacroBox(1)"
+                            aria-label="{{ t('capture.macro_next_box') }}"
+                            title="{{ t('capture.macro_next_box') }}"
+                          >▶</button>
+                        </div>
+                      </template>
+
+                      <button
+                        type="button"
+                        class="macro-tool-btn mono"
+                        :class="macroRotation !== 0 ? 'is-active' : ''"
+                        @click="rotateMacroCrop()"
+                        title="{{ t('capture.macro_rotate_hint') }}"
+                      >
+                        <span aria-hidden="true">↻</span>
+                        <span>{{ t("capture.macro_rotate_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        class="macro-tool-btn"
+                        :class="macroHighContrast ? 'is-active' : ''"
+                        :aria-pressed="macroHighContrast ? 'true' : 'false'"
+                        @click="toggleMacroContrast()"
+                        title="{{ t('capture.macro_contrast_hint') }}"
+                      >
+                        <span aria-hidden="true">◐</span>
+                        <span>{{ t("capture.macro_contrast_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        class="macro-tool-btn"
+                        @click="focusMacroInStage(true)"
+                        title="{{ t('capture.zoom_box_hint') }}"
+                      >
+                        <span aria-hidden="true">🔍</span>
+                        <span class="hide-on-mobile">{{ t("capture.macro_focus_stage_btn") }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    class="macro-crop-well"
+                    @click="focusMacroInStage(false)"
+                    title="{{ t('capture.zoom_box_hint') }}"
+                  >
+                    <canvas
+                      x-ref="macroCanvas"
+                      class="macro-crop-canvas"
+                      :class="macroHighContrast ? 'is-high-contrast' : ''"
+                    ></canvas>
+                  </div>
+                </div>
+              {% endif %}
+
               {% for ditem in items_list %}
                 {% set idx = loop.index0 %}
                 {% set sfx = ('__' ~ idx) if is_multi else '' %}

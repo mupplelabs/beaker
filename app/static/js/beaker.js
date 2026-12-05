@@ -370,7 +370,7 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Reusable PartLens Bounding-Box Spotlight & Crosshair Stage Controller
+  // Reusable PartLens Bounding-Box Spotlight, Crosshair & Zoom-to-Box Stage
   // -----------------------------------------------------------------------
   Alpine.data("bboxPhotoStage", () => ({
     hoveredBox: null,
@@ -378,6 +378,347 @@ document.addEventListener("alpine:init", () => {
     crosshairVisible: false,
     crosshairX: 500,
     crosshairY: 500,
+    inspectorMode: false,
+    boxes: [],
+    zoomScale: 1,
+    minZoom: 1,
+    maxZoom: 8,
+    panX: 0,
+    panY: 0,
+    focusedBoxIdx: null,
+    groupCursorMap: {},
+    isAnimatingZoom: false,
+    isPanning: false,
+    suppressNextClick: false,
+    activePointers: null,
+    dragStart: null,
+    pinchStart: null,
+    animTimer: null,
+
+    init() {
+      this.activePointers = new Map();
+      this.inspectorMode = this.$el.dataset.inspectorMode === "true";
+      try {
+        const rawBoxes = this.$el.dataset.boxes;
+        if (rawBoxes) {
+          const parsed = JSON.parse(rawBoxes);
+          if (Array.isArray(parsed)) {
+            this.boxes = parsed;
+          }
+        }
+      } catch (_err) {
+        this.boxes = [];
+      }
+    },
+
+    stageTransformStyle() {
+      const s = Number(this.zoomScale) || 1;
+      const x = Math.round((Number(this.panX) || 0) * 100) / 100;
+      const y = Math.round((Number(this.panY) || 0) * 100) / 100;
+      return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)}); --bbox-zoom: ${s.toFixed(4)};`;
+    },
+
+    tagTransform(bx, tagY) {
+      const inv = Math.max(0.2, Math.min(1, 1 / (Number(this.zoomScale) || 1)));
+      return `translate(${bx}, ${tagY}) scale(${inv.toFixed(4)})`;
+    },
+
+    triggerZoomTransition() {
+      this.isAnimatingZoom = true;
+      if (this.animTimer) clearTimeout(this.animTimer);
+      this.animTimer = setTimeout(() => {
+        this.isAnimatingZoom = false;
+      }, 240);
+    },
+
+    baseDimensions() {
+      const stage = this.$refs.stageEl;
+      if (!stage) return { w: 0, h: 0 };
+      return {
+        w: stage.offsetWidth || 0,
+        h: stage.offsetHeight || 0,
+      };
+    },
+
+    clampPan(nx, ny, scale) {
+      const { w, h } = this.baseDimensions();
+      if (!w || !h || scale <= 1.001) {
+        return { x: 0, y: 0 };
+      }
+      const minX = w * (1 - scale);
+      const minY = h * (1 - scale);
+      return {
+        x: Math.max(minX, Math.min(0, nx)),
+        y: Math.max(minY, Math.min(0, ny)),
+      };
+    },
+
+    zoomAboutPoint(targetScale, px, py, animate = false) {
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) return;
+      const oldScale = this.zoomScale || 1;
+      const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, targetScale));
+      if (nextScale <= 1.005) {
+        if (animate) this.triggerZoomTransition();
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.focusedBoxIdx = null;
+        return;
+      }
+      const ix = (px - this.panX) / oldScale;
+      const iy = (py - this.panY) / oldScale;
+      const clamped = this.clampPan(px - ix * nextScale, py - iy * nextScale, nextScale);
+      if (animate) this.triggerZoomTransition();
+      this.zoomScale = nextScale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+    },
+
+    stepZoom(direction) {
+      const { w, h } = this.baseDimensions();
+      const factor = direction > 0 ? 1.45 : 1 / 1.45;
+      this.focusedBoxIdx = null;
+      this.zoomAboutPoint(this.zoomScale * factor, w / 2, h / 2, true);
+    },
+
+    resetZoom() {
+      this.triggerZoomTransition();
+      this.zoomScale = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this.focusedBoxIdx = null;
+    },
+
+    boxesForGroup(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const matched = this.boxes.filter((b) => Number(b.group) === g);
+      return matched.length ? matched : this.boxes.slice(0, 1);
+    },
+
+    groupBoxCount(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      return this.boxes.filter((b) => Number(b.group) === g).length;
+    },
+
+    groupBoxLabel(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxes.filter((b) => Number(b.group) === g);
+      const cur = ((this.groupCursorMap[g] || 0) % Math.max(1, list.length)) + 1;
+      return `${cur}/${list.length}`;
+    },
+
+    zoomToBoxObject(box, animate = true) {
+      if (!box) return;
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) return;
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.02, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.02, Math.min(1, Number(box.ymax) || 1));
+
+      const bw = Math.max(12, (xmax - xmin) * w);
+      const bh = Math.max(12, (ymax - ymin) * h);
+      const cx = ((xmin + xmax) / 2) * w;
+      const cy = ((ymin + ymax) / 2) * h;
+
+      const padFactor = 1.55;
+      const fitScale = Math.min(w / (bw * padFactor), h / (bh * padFactor));
+      const nextScale = Math.max(1.75, Math.min(this.maxZoom, fitScale));
+      const clamped = this.clampPan(w / 2 - cx * nextScale, h / 2 - cy * nextScale, nextScale);
+
+      if (animate) this.triggerZoomTransition();
+      this.zoomScale = nextScale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+      this.focusedBoxIdx = typeof box.idx === "number" ? box.idx : 0;
+    },
+
+    toggleZoomBox(boxIdx) {
+      const idx = Number(boxIdx) || 0;
+      const box = this.boxes[idx];
+      if (!box) return;
+      if (this.focusedBoxIdx === idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(box, true);
+      }
+    },
+
+    zoomToActiveBox(groupNum = 1) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxesForGroup(g);
+      if (!list.length) return;
+      const cur = (this.groupCursorMap[g] || 0) % list.length;
+      const target = list[cur];
+      if (this.focusedBoxIdx === target.idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(target, true);
+      }
+    },
+
+    cycleGroupBoxZoom(groupNum = 1) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxesForGroup(g);
+      if (list.length <= 1) return;
+      const nextCur = ((this.groupCursorMap[g] || 0) + 1) % list.length;
+      this.groupCursorMap = { ...this.groupCursorMap, [g]: nextCur };
+      this.zoomToBoxObject(list[nextCur], true);
+      window.dispatchEvent(
+        new CustomEvent("beaker-macro-sync-cursor", {
+          detail: { group: g, cursor: nextCur },
+        })
+      );
+    },
+
+    onExternalFocusBox(detail) {
+      if (!detail || !this.inspectorMode) return;
+      if (detail.box) {
+        if (detail.toggle && this.focusedBoxIdx === detail.box.idx && this.zoomScale > 1.15) {
+          this.resetZoom();
+        } else {
+          this.zoomToBoxObject(detail.box, true);
+        }
+      } else if (typeof detail.group === "number") {
+        this.zoomToActiveBox(detail.group);
+      }
+    },
+
+    onExternalGroupSelect(detail) {
+      if (!detail || !this.inspectorMode) return;
+      // When already zoomed onto a box, follow the newly selected part automatically
+      if (this.focusedBoxIdx !== null && this.zoomScale > 1.15) {
+        const g = Math.max(1, Number(detail.group) || 1);
+        const list = this.boxesForGroup(g);
+        const cur = (this.groupCursorMap[g] || 0) % Math.max(1, list.length);
+        if (list[cur]) {
+          this.zoomToBoxObject(list[cur], true);
+        }
+      }
+    },
+
+    onWheelZoom(event) {
+      const vp = this.$refs.viewportEl;
+      if (!vp) return;
+      const rect = vp.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const delta = -event.deltaY;
+      const factor = delta > 0 ? 1.18 : 1 / 1.18;
+      this.isAnimatingZoom = false;
+      this.focusedBoxIdx = null;
+      this.zoomAboutPoint(this.zoomScale * factor, px, py, false);
+    },
+
+    onPointerDown(event) {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (!this.activePointers) this.activePointers = new Map();
+      this.activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const vpRect = this.$refs.viewportEl
+          ? this.$refs.viewportEl.getBoundingClientRect()
+          : { left: 0, top: 0 };
+        this.pinchStart = {
+          dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          scale: this.zoomScale,
+          midX: (pts[0].x + pts[1].x) / 2 - vpRect.left,
+          midY: (pts[0].y + pts[1].y) / 2 - vpRect.top,
+        };
+        this.dragStart = null;
+        this.isAnimatingZoom = false;
+      } else if (this.activePointers.size === 1 && this.zoomScale > 1.01) {
+        this.dragStart = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originPanX: this.panX,
+          originPanY: this.panY,
+          captured: false,
+        };
+        this.isAnimatingZoom = false;
+      }
+    },
+
+    onPointerMove(event) {
+      if (!this.activePointers || !this.activePointers.has(event.pointerId)) return;
+      this.activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (this.activePointers.size === 2 && this.pinchStart) {
+        event.preventDefault();
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const nextScale = this.pinchStart.scale * (dist / this.pinchStart.dist);
+        this.focusedBoxIdx = null;
+        this.zoomAboutPoint(nextScale, this.pinchStart.midX, this.pinchStart.midY, false);
+        this.suppressNextClick = true;
+        return;
+      }
+
+      if (this.dragStart && this.dragStart.pointerId === event.pointerId && this.zoomScale > 1.01) {
+        const dx = event.clientX - this.dragStart.startX;
+        const dy = event.clientY - this.dragStart.startY;
+        if (!this.dragStart.captured && Math.hypot(dx, dy) > 5) {
+          this.dragStart.captured = true;
+          this.isPanning = true;
+          this.suppressNextClick = true;
+          if (this.$refs.viewportEl && this.$refs.viewportEl.setPointerCapture) {
+            try {
+              this.$refs.viewportEl.setPointerCapture(event.pointerId);
+            } catch (_err) {}
+          }
+        }
+        if (this.dragStart.captured) {
+          event.preventDefault();
+          const clamped = this.clampPan(
+            this.dragStart.originPanX + dx,
+            this.dragStart.originPanY + dy,
+            this.zoomScale
+          );
+          this.panX = clamped.x;
+          this.panY = clamped.y;
+        }
+      }
+    },
+
+    onPointerUp(event) {
+      if (this.activePointers) {
+        this.activePointers.delete(event.pointerId);
+      }
+      if (this.dragStart && this.dragStart.pointerId === event.pointerId) {
+        if (this.dragStart.captured && this.$refs.viewportEl && this.$refs.viewportEl.releasePointerCapture) {
+          try {
+            this.$refs.viewportEl.releasePointerCapture(event.pointerId);
+          } catch (_err) {}
+        }
+        this.dragStart = null;
+      }
+      if (!this.activePointers || this.activePointers.size < 2) {
+        this.pinchStart = null;
+      }
+      if (!this.activePointers || this.activePointers.size === 0) {
+        this.isPanning = false;
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 60);
+      }
+    },
+
+    onViewportClickCapture(event) {
+      if (this.suppressNextClick) {
+        event.stopPropagation();
+        event.preventDefault();
+        this.suppressNextClick = false;
+      }
+    },
 
     setHoveredBox(x, y, w, h, idx) {
       const nextRect = {
@@ -434,6 +775,14 @@ document.addEventListener("alpine:init", () => {
     group: "all",
     results: [],
     loading: false,
+    stagedImageUrl: "",
+    detections: [],
+    itemMetaMap: {},
+    macroSourceImg: null,
+    macroImageLoaded: false,
+    macroCursorMap: {},
+    macroRotation: 0,
+    macroHighContrast: false,
 
     get totalItems() {
       return this.batchTotal;
@@ -469,8 +818,18 @@ document.addEventListener("alpine:init", () => {
 
     selectItem(idx) {
       const clamped = Math.max(0, Math.min(this.batchTotal - 1, Number(idx) || 0));
+      const changed = this.currentIndex !== clamped;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
+      if (changed) {
+        this.macroRotation = 0;
+      }
+      this.$nextTick(() => this.renderMacroCrop());
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-select-group", {
+          detail: { group: this.activeGroup },
+        })
+      );
     },
 
     prevItem() {
@@ -517,20 +876,39 @@ document.addEventListener("alpine:init", () => {
     },
 
     init() {
+      this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
+      try {
+        const rawDet = this.$el.dataset.detections;
+        if (rawDet) {
+          const parsedDet = JSON.parse(rawDet);
+          if (Array.isArray(parsedDet)) {
+            this.detections = parsedDet;
+          }
+        }
+      } catch (_err) {
+        this.detections = [];
+      }
+
       try {
         const raw = this.$el.dataset.inspectorItems;
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) {
             const map = {};
+            const meta = {};
             parsed.forEach((it, idx) => {
               map[idx] = {
                 id: it.footprint || "",
                 imageUrl: it.imageUrl || "",
                 library: it.library || "",
               };
+              meta[idx] = {
+                ocrText: it.ocrText || "",
+                bbox: Array.isArray(it.bbox) && it.bbox.length === 4 ? it.bbox : null,
+              };
             });
             this.itemFootprints = map;
+            this.itemMetaMap = meta;
             if (parsed.length > 0) {
               this.batchTotal = parsed.length;
               this.footprintValue = map[0].id || this.footprintValue;
@@ -540,6 +918,26 @@ document.addEventListener("alpine:init", () => {
           }
         }
       } catch (_err) {}
+
+      if (this.stagedImageUrl) {
+        const img = new Image();
+        img.onload = () => {
+          this.macroImageLoaded = true;
+          this.$nextTick(() => this.renderMacroCrop());
+        };
+        img.src = this.stagedImageUrl;
+        this.macroSourceImg = img;
+      }
+
+      window.addEventListener("beaker-macro-sync-cursor", (ev) => {
+        if (!ev.detail || typeof ev.detail.group !== "number") return;
+        const g = ev.detail.group;
+        this.macroCursorMap = {
+          ...this.macroCursorMap,
+          [g]: Number(ev.detail.cursor) || 0,
+        };
+        this.$nextTick(() => this.renderMacroCrop());
+      });
 
       for (let i = 0; i < this.batchTotal; i++) {
         const fid = this.fpIdFor(i);
@@ -562,18 +960,190 @@ document.addEventListener("alpine:init", () => {
       });
     },
 
+    activeMacroBoxes() {
+      const g = this.currentIndex + 1;
+      const matched = this.detections.filter((b) => Number(b.group) === g);
+      if (matched.length > 0) {
+        return matched;
+      }
+      const meta = this.itemMetaMap[this.currentIndex];
+      if (meta && Array.isArray(meta.bbox) && meta.bbox.length === 4) {
+        return [
+          {
+            idx: 0,
+            group: g,
+            ymin: Number(meta.bbox[0]) || 0,
+            xmin: Number(meta.bbox[1]) || 0,
+            ymax: Number(meta.bbox[2]) || 1,
+            xmax: Number(meta.bbox[3]) || 1,
+          },
+        ];
+      }
+      if (this.stagedImageUrl) {
+        return [{ idx: 0, group: g, xmin: 0, ymin: 0, xmax: 1, ymax: 1 }];
+      }
+      return [];
+    },
+
+    hasActiveMacroCrop() {
+      return Boolean(this.stagedImageUrl && this.activeMacroBoxes().length > 0);
+    },
+
+    currentMacroBox() {
+      const list = this.activeMacroBoxes();
+      if (!list.length) return null;
+      const g = this.currentIndex + 1;
+      const cur = ((this.macroCursorMap[g] || 0) % list.length + list.length) % list.length;
+      return list[cur];
+    },
+
+    macroInstanceLabel() {
+      const list = this.activeMacroBoxes();
+      const g = this.currentIndex + 1;
+      const cur = (((this.macroCursorMap[g] || 0) % Math.max(1, list.length)) + list.length) % Math.max(1, list.length);
+      return window.beakerT("capture.macro_instance_badge", {
+        current: cur + 1,
+        total: list.length,
+      });
+    },
+
+    stepMacroBox(delta) {
+      const list = this.activeMacroBoxes();
+      if (list.length <= 1) return;
+      const g = this.currentIndex + 1;
+      const prev = this.macroCursorMap[g] || 0;
+      const next = ((prev + delta) % list.length + list.length) % list.length;
+      this.macroCursorMap = { ...this.macroCursorMap, [g]: next };
+      this.$nextTick(() => this.renderMacroCrop());
+      const box = list[next];
+      if (box && this.detections.length > 0) {
+        window.dispatchEvent(
+          new CustomEvent("beaker-stage-focus-box", {
+            detail: { box, toggle: false },
+          })
+        );
+      }
+    },
+
+    rotateMacroCrop() {
+      this.macroRotation = (this.macroRotation + 90) % 360;
+      this.$nextTick(() => this.renderMacroCrop());
+    },
+
+    toggleMacroContrast() {
+      this.macroHighContrast = !this.macroHighContrast;
+    },
+
+    focusMacroInStage(toggle = false) {
+      const box = this.currentMacroBox();
+      if (!box) return;
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-focus-box", {
+          detail: { box, toggle },
+        })
+      );
+    },
+
+    renderMacroCrop() {
+      const canvas = this.$refs.macroCanvas;
+      const img = this.macroSourceImg;
+      const box = this.currentMacroBox();
+      if (!canvas || !img || !this.macroImageLoaded || !box) return;
+
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.02, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.02, Math.min(1, Number(box.ymax) || 1));
+
+      const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.12;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.12;
+
+      const x0 = Math.max(0, xmin - padX);
+      const y0 = Math.max(0, ymin - padY);
+      const x1 = Math.min(1, xmax + padX);
+      const y1 = Math.min(1, ymax + padY);
+
+      const sx = x0 * iw;
+      const sy = y0 * ih;
+      const sw = Math.max(1, (x1 - x0) * iw);
+      const sh = Math.max(1, (y1 - y0) * ih);
+
+      const rot = ((this.macroRotation % 360) + 360) % 360;
+      const swapped = rot === 90 || rot === 270;
+      const effW = swapped ? sh : sw;
+      const effH = swapped ? sw : sh;
+
+      const maxCssW = Math.min(480, Math.max(220, (canvas.parentElement ? canvas.parentElement.clientWidth - 16 : 360)));
+      const maxCssH = 144;
+      const fit = Math.min(maxCssW / effW, maxCssH / effH, 3.2);
+      const cssW = Math.max(64, Math.round(effW * fit));
+      const cssH = Math.max(54, Math.round(effH * fit));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      const drawW = swapped ? canvas.height : canvas.width;
+      const drawH = swapped ? canvas.width : canvas.height;
+      ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+    },
+
     focusGroup(groupIdx) {
       this.selectItem(Math.max(0, (Number(groupIdx) || 1) - 1));
     },
 
     onInspectorKeydown(event) {
-      if (!event.altKey) return;
-      if (event.key === "ArrowLeft") {
+      if (event.altKey) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          this.prevItem();
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          this.nextItem();
+        }
+        return;
+      }
+
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        (event.target && event.target.isContentEditable) ||
+        event.metaKey ||
+        event.ctrlKey
+      ) {
+        return;
+      }
+
+      if (event.key === "z" || event.key === "Z") {
         event.preventDefault();
-        this.prevItem();
-      } else if (event.key === "ArrowRight") {
+        this.focusMacroInStage(true);
+      } else if (event.key === "r" || event.key === "R") {
         event.preventDefault();
-        this.nextItem();
+        this.rotateMacroCrop();
+      } else if (event.key === "c" || event.key === "C") {
+        event.preventDefault();
+        this.toggleMacroContrast();
+      } else if (event.key === "0") {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
       }
     },
 
@@ -755,8 +1325,8 @@ document.addEventListener("alpine:init", () => {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: "environment" },
-            width: { ideal: 1600 },
-            height: { ideal: 1200 },
+            width: { ideal: 2560 },
+            height: { ideal: 1920 },
           },
           audio: false,
         });
@@ -777,7 +1347,7 @@ document.addEventListener("alpine:init", () => {
     takeSnapshot() {
       const video = this.$refs.webcamVideo;
       if (!video || !video.videoWidth || !video.videoHeight) return;
-      const maxEdge = 1600;
+      const maxEdge = 2560;
       let w = video.videoWidth;
       let h = video.videoHeight;
       const longest = Math.max(w, h);
@@ -792,7 +1362,7 @@ document.addEventListener("alpine:init", () => {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, w, h);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
 
       if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
       if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";

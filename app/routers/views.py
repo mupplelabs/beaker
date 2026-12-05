@@ -813,7 +813,7 @@ async def start_capture_job_route(
     if raw_bytes:
         try:
             processed_img = ImageService.normalize_and_compress(raw_bytes)
-            staged_image_url = ImageService.save_staged_capture(processed_img)
+            staged_image_url = ImageService.save_staged_capture(processed_img, raw_bytes=raw_bytes)
         except Exception:
             if not prompt_text.strip():
                 if is_htmx:
@@ -1061,7 +1061,7 @@ async def analyze_capture_htmx(
     if raw_bytes and not capture_error:
         try:
             processed_img = ImageService.normalize_and_compress(raw_bytes)
-            staged_image_url = ImageService.save_staged_capture(processed_img)
+            staged_image_url = ImageService.save_staged_capture(processed_img, raw_bytes=raw_bytes)
         except Exception:
             capture_error = t_fn("capture.error_invalid_image")
 
