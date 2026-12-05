@@ -48,30 +48,46 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
   // -----------------------------------------------------------------------
-  Alpine.data("appShell", (initialAiRunning = false, initialJobId = "") => ({
+  Alpine.data("appShell", (initialAiRunning = false, initialJobId = "", serverForceKiosk = false) => ({
     sidebarCollapsed: false,
-    kioskMode: false,
+    kioskMode: Boolean(serverForceKiosk),
     inventoryMenuOpen: true,
     toolsDrawerOpen: false,
     itemDrawerOpen: false,
     itemDrawerLoading: false,
     activeDrawerItemId: null,
     omniOpen: false,
+    mobileOmniOpen: false,
     omniQuery: "",
     aiJobRunning: Boolean(initialAiRunning),
     aiJobId: initialJobId || "",
 
     init() {
       try {
-        const storedKiosk = localStorage.getItem("beaker_kiosk_mode");
-        if (storedKiosk === "true") {
+        const params = new URLSearchParams(window.location.search);
+        const qpKiosk = (params.get("kiosk") || "").trim().toLowerCase();
+        if (qpKiosk === "1" || qpKiosk === "true") {
           this.kioskMode = true;
+          sessionStorage.setItem("beaker_kiosk_session", "true");
+        } else if (qpKiosk === "0" || qpKiosk === "false") {
+          this.kioskMode = false;
+          sessionStorage.setItem("beaker_kiosk_session", "false");
+        } else {
+          const sessKiosk = sessionStorage.getItem("beaker_kiosk_session");
+          if (sessKiosk === "true") {
+            this.kioskMode = true;
+          } else if (sessKiosk === "false") {
+            this.kioskMode = false;
+          } else {
+            this.kioskMode = Boolean(serverForceKiosk);
+          }
         }
+
         const storedSidebar = localStorage.getItem("beaker_sidebar_collapsed");
-        if (storedSidebar !== null) {
-          this.sidebarCollapsed = storedSidebar === "true";
-        } else if (window.innerWidth <= 900) {
+        if (window.innerWidth <= 1024) {
           this.sidebarCollapsed = true;
+        } else if (storedSidebar !== null) {
+          this.sidebarCollapsed = storedSidebar === "true";
         }
       } catch (_err) {}
 
@@ -81,6 +97,7 @@ document.addEventListener("alpine:init", () => {
         this.toolsDrawerOpen = false;
         this.itemDrawerOpen = false;
         this.omniOpen = false;
+        this.mobileOmniOpen = false;
       });
 
       window.addEventListener("beaker-open-item-drawer", (ev) => {
@@ -150,13 +167,39 @@ document.addEventListener("alpine:init", () => {
       this.kioskMode = Boolean(enabled);
       this.applyKioskBodyClass();
       try {
-        localStorage.setItem("beaker_kiosk_mode", String(this.kioskMode));
+        sessionStorage.setItem("beaker_kiosk_session", String(this.kioskMode));
       } catch (_err) {}
+    },
+
+    openQrScanner() {
+      this.mobileOmniOpen = false;
+      this.omniOpen = false;
+      window.dispatchEvent(new CustomEvent("open-qr-modal"));
+    },
+
+    openMobileOmni() {
+      this.toolsDrawerOpen = false;
+      this.itemDrawerOpen = false;
+      this.mobileOmniOpen = true;
+      this.omniOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      });
+    },
+
+    closeMobileOmni() {
+      this.mobileOmniOpen = false;
+      this.omniOpen = false;
     },
 
     openToolsDrawer() {
       this.itemDrawerOpen = false;
       this.omniOpen = false;
+      this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
     },
 
@@ -168,6 +211,7 @@ document.addEventListener("alpine:init", () => {
       if (!itemId) return;
       this.toolsDrawerOpen = false;
       this.omniOpen = false;
+      this.mobileOmniOpen = false;
       this.activeDrawerItemId = itemId;
       this.itemDrawerOpen = true;
       this.itemDrawerLoading = true;
@@ -197,15 +241,18 @@ document.addEventListener("alpine:init", () => {
     },
 
     closeOmni() {
-      this.omniOpen = false;
+      if (!this.mobileOmniOpen) {
+        this.omniOpen = false;
+      }
     },
 
     onGlobalKeydown(event) {
       if (event.key === "Escape") {
-        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen) {
+        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen || this.mobileOmniOpen) {
           this.toolsDrawerOpen = false;
           this.itemDrawerOpen = false;
           this.omniOpen = false;
+          this.mobileOmniOpen = false;
         }
         return;
       }
@@ -218,11 +265,15 @@ document.addEventListener("alpine:init", () => {
         Boolean(event.target && event.target.isContentEditable);
 
       if (isCmdK || (event.key === "/" && !inEditable && !event.metaKey && !event.ctrlKey && !event.altKey)) {
-        const input = document.getElementById("omni-search-input");
-        if (input) {
-          event.preventDefault();
-          input.focus();
-          input.select();
+        event.preventDefault();
+        if (window.innerWidth < 768) {
+          this.openMobileOmni();
+        } else {
+          const input = document.getElementById("omni-search-input");
+          if (input) {
+            input.focus();
+            input.select();
+          }
         }
       }
     },

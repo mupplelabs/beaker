@@ -2,7 +2,7 @@
 <html lang="{{ locale }}" data-theme="{{ kiosk_cfg.kiosk_default_theme }}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="{{ kiosk_cfg.kiosk_default_theme }}">
   <title>{% block title %}{{ t("app.title") }} — {{ t("app.subtitle") }}{% endblock %}</title>
 
@@ -20,15 +20,16 @@
     window.BEAKER_I18N = {{ i18n_json | safe }};
   </script>
 
-  <link rel="stylesheet" href="/static/css/beaker.css">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=20">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
-  <script src="/static/js/beaker.js" defer></script>
-  <script src="/static/js/resistor_tool.js" defer></script>
+  <script src="/static/js/beaker.js?v=20" defer></script>
+  <script src="/static/js/resistor_tool.js?v=20" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
 <body
-  x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}')"
+  class="{{ 'kiosk-mode' if force_kiosk_mode else '' }}"
+  x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}', {{ 'true' if force_kiosk_mode else 'false' }})"
   @keydown.window="onGlobalKeydown($event)"
 >
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
@@ -37,12 +38,12 @@
        Full-Width Top App-Shell Header (Brand + Mode, Omni-Search, Actions)
        ======================================================================= -->
   <header class="app-topbar no-print">
-    <!-- Left Zone: Sidebar Collapse + BEAKER Brand + Mode Badge + Desktop/Kiosk Toggle -->
+    <!-- Left Zone: Sidebar Collapse + BEAKER Brand + Active Mode Badge -->
     <div class="topbar-left">
       <button
         type="button"
         id="sidebar-collapse-btn"
-        class="btn btn-icon-compact"
+        class="btn btn-icon-compact hide-on-mobile"
         @click="toggleSidebar()"
         aria-label="{{ t('nav.sidebar_toggle') }}"
         title="{{ t('nav.sidebar_toggle') }}"
@@ -52,7 +53,7 @@
         </svg>
       </button>
 
-      <a href="/" class="brand-link" style="min-block-size: 42px;">
+      <a href="/" class="brand-link" aria-label="{{ t('app.title') }}">
         <span class="brand-mark" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 2v7.31L4.85 18.5A2 2 0 0 0 6.6 21.5h10.8a2 2 0 0 0 1.75-3L14 9.31V2"/>
@@ -60,61 +61,65 @@
             <path d="M7 15h10"/>
           </svg>
         </span>
-        <span>{{ t("app.title") }}</span>
+        <span class="brand-wordmark">{{ t("app.title") }}</span>
       </a>
 
       {% if settings.auth_mode == "disabled" %}
-        <span class="brand-badge" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
+        <span class="brand-badge hide-on-mobile hide-on-tablet-compact" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
       {% else %}
-        <span class="badge badge-info mono" x-show="!kioskMode">{{ current_user.username }}</span>
+        <span class="badge badge-info mono hide-on-mobile hide-on-tablet-compact" x-show="!kioskMode">{{ current_user.username }}</span>
       {% endif %}
-      <span class="badge badge-warn" x-show="kioskMode" x-cloak>👆 {{ t("app.kiosk_badge") }}</span>
-
-      <button
-        type="button"
-        id="kiosk-mode-toggle"
-        class="mode-toggle-btn"
-        :aria-pressed="kioskMode.toString()"
-        @click="toggleKioskMode()"
-      >
-        <span aria-hidden="true" x-text="kioskMode ? '👆' : '🖥️'">🖥️</span>
-        <span x-text="kioskMode ? '{{ t('nav.mode_kiosk') }}' : '{{ t('nav.mode_desktop') }}'">{{ t("nav.mode_desktop") }}</span>
-      </button>
+      <span class="badge badge-warn hide-on-mobile" x-show="kioskMode" x-cloak>👆 {{ t("app.kiosk_badge") }}</span>
     </div>
 
-    <!-- Center Zone: Global HTMX Omni-Search (Parts, MPNs, class:ic, type:filament, loc:42 & BKR:LOC:<id>) -->
-    <div class="omni-search-region" @click.outside="closeOmni()">
-      <form action="/inventory" method="GET" class="omni-input-wrap" role="search">
-        <span class="omni-search-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <circle cx="11" cy="11" r="8"/>
-            <path d="m21 21-4.3-4.3"/>
-          </svg>
-        </span>
-        <label for="omni-search-input" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
-        <input
-          type="search"
-          id="omni-search-input"
-          name="q"
-          x-model="omniQuery"
-          @focus="omniOpen = true"
-          @input="omniOpen = true"
-          hx-get="/omni-search"
-          hx-trigger="input changed delay:180ms, search"
-          hx-target="#omni-search-dropdown"
-          hx-swap="innerHTML"
-          placeholder="{{ t('nav.omni_placeholder') }}"
-          autocomplete="off"
-          autocorrect="off"
-          spellcheck="false"
+    <!-- Center Zone: Global HTMX Omni-Search (Fullscreen Focus Overlay on < 768px) -->
+    <div
+      class="omni-search-region"
+      :class="mobileOmniOpen ? 'is-mobile-open' : ''"
+      @click.outside="closeOmni()"
+    >
+      <div class="omni-mobile-bar">
+        <form action="/inventory" method="GET" class="omni-input-wrap" role="search">
+          <span class="omni-search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+          </span>
+          <label for="omni-search-input" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
+          <input
+            type="search"
+            id="omni-search-input"
+            name="q"
+            x-model="omniQuery"
+            @focus="omniOpen = true"
+            @input="omniOpen = true"
+            hx-get="/omni-search"
+            hx-trigger="input changed delay:180ms, search"
+            hx-target="#omni-search-dropdown"
+            hx-swap="innerHTML"
+            placeholder="{{ t('nav.omni_placeholder') }}"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+          >
+          <kbd class="omni-kbd" aria-hidden="true">{{ t("nav.omni_shortcut") }}</kbd>
+        </form>
+
+        <button
+          type="button"
+          class="btn omni-mobile-close-btn"
+          @click="closeMobileOmni()"
+          aria-label="{{ t('nav.omni_close_mobile') }}"
         >
-        <kbd class="omni-kbd" aria-hidden="true">{{ t("nav.omni_shortcut") }}</kbd>
-      </form>
+          {{ t("common.cancel") }}
+        </button>
+      </div>
 
       <div
         id="omni-search-panel"
         class="omni-dropdown"
-        x-show="omniOpen"
+        x-show="omniOpen || mobileOmniOpen"
         x-cloak
       >
         <div class="omni-quick-bar" aria-label="{{ t('nav.omni_quick_filters') }}">
@@ -132,30 +137,47 @@
       </div>
     </div>
 
-    <!-- Right Zone: + Capture, Scan QR, Workbench Tools, Theme, EN/DE, Admin Gear -->
+    <!-- Right Zone: Mobile Search Icon, + Capture, Scan QR (Desktop/Tablet), Tools, Theme, EN/DE, Admin -->
     <div class="topbar-right">
-      <a href="/items/capture" class="btn btn-primary topbar-action-btn">
+      <button
+        type="button"
+        id="mobile-omni-trigger"
+        class="btn btn-icon-compact show-on-mobile-only"
+        @click="openMobileOmni()"
+        aria-label="{{ t('nav.omni_open_mobile') }}"
+        title="{{ t('nav.omni_open_mobile') }}"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"/>
+          <path d="m21 21-4.3-4.3"/>
+        </svg>
+      </button>
+
+      <a href="/items/capture" class="btn btn-primary topbar-action-btn" aria-label="{{ t('nav.capture') }}">
         <span aria-hidden="true">+</span>
-        <span>{{ t("nav.capture") }}</span>
+        <span class="topbar-btn-label">{{ t("nav.capture") }}</span>
       </a>
 
       <button
         type="button"
-        class="btn btn-scan topbar-action-btn"
+        class="btn btn-scan topbar-action-btn hide-on-mobile"
         @click="$dispatch('open-qr-modal')"
+        aria-label="{{ t('nav.scan_qr') }}"
+        title="{{ t('nav.scan_qr') }}"
       >
         <span aria-hidden="true">⛶</span>
-        <span>{{ t("nav.scan_qr") }}</span>
+        <span class="topbar-btn-label">{{ t("nav.scan_qr") }}</span>
       </button>
 
       <button
         type="button"
         class="btn topbar-action-btn"
         @click="openToolsDrawer()"
+        aria-label="{{ t('nav.tools_drawer') }}"
         title="{{ t('nav.tools_drawer') }}"
       >
         <span aria-hidden="true">⚡</span>
-        <span>{{ t("nav.tools_drawer") }}</span>
+        <span class="topbar-btn-label hide-on-tablet-compact">{{ t("nav.tools_drawer") }}</span>
       </button>
 
       <button
@@ -174,7 +196,7 @@
       {% set target_lang = "de" if locale == "en" else "en" %}
       <a
         href="/lang/{{ target_lang }}?next={{ request.url.path | urlencode }}"
-        class="btn topbar-action-btn mono"
+        class="btn topbar-action-btn mono hide-on-mobile"
         aria-label="{{ t('nav.lang_toggle') }}"
         title="{{ t('nav.lang_toggle') }}"
       >
@@ -526,5 +548,67 @@
       </div>
     </aside>
   </div>
+
+  <!-- =======================================================================
+       Mobile Fixed Bottom Tab Navigation (< 768px) with Centered Scan QR CTA
+       & env(safe-area-inset-bottom) Notch / Home-Indicator Clearance
+       ======================================================================= -->
+  <nav
+    id="mobile-bottom-nav"
+    class="mobile-bottom-nav no-print"
+    aria-label="{{ t('nav.mobile_nav_label') }}"
+  >
+    <a
+      href="/"
+      class="mobile-tab-item {% if active_nav == 'dashboard' %}is-active{% endif %}"
+      {% if active_nav == "dashboard" %}aria-current="page"{% endif %}
+    >
+      <span class="mobile-tab-icon" aria-hidden="true">🏠</span>
+      <span class="mobile-tab-label">{{ t("nav.dashboard") }}</span>
+    </a>
+
+    <a
+      href="/inventory?domain=electronics"
+      class="mobile-tab-item {% if active_nav == 'inventory' %}is-active{% endif %}"
+      {% if active_nav == "inventory" %}aria-current="page"{% endif %}
+    >
+      <span class="mobile-tab-icon" aria-hidden="true">📦</span>
+      <span class="mobile-tab-label">{{ t("nav.inventory") }}</span>
+    </a>
+
+    <button
+      type="button"
+      id="mobile-scan-qr-btn"
+      class="mobile-tab-scan-cta"
+      @click="openQrScanner()"
+      aria-label="{{ t('nav.scan_qr') }}"
+    >
+      <span class="mobile-tab-scan-ring" aria-hidden="true">⛶</span>
+      <span class="mobile-tab-label">{{ t("nav.scan_qr") }}</span>
+    </button>
+
+    <a
+      href="/locations"
+      class="mobile-tab-item {% if active_nav == 'locations' %}is-active{% endif %}"
+      {% if active_nav == "locations" %}aria-current="page"{% endif %}
+    >
+      <span class="mobile-tab-icon" aria-hidden="true">🗄️</span>
+      <span class="mobile-tab-label">{{ t("nav.locations_short") }}</span>
+    </a>
+
+    <a
+      href="/restock"
+      class="mobile-tab-item {% if active_nav == 'restock' %}is-active{% endif %}"
+      {% if active_nav == "restock" %}aria-current="page"{% endif %}
+    >
+      <span class="mobile-tab-icon-wrap" aria-hidden="true">
+        <span>🛒</span>
+        {% if restock_count > 0 %}
+          <span class="mobile-tab-badge">{{ restock_count }}</span>
+        {% endif %}
+      </span>
+      <span class="mobile-tab-label">{{ t("nav.restock_short") }}</span>
+    </a>
+  </nav>
 </body>
 </html>

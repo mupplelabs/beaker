@@ -1,6 +1,6 @@
 {% set attrs = row.item.attributes or {} %}
-<tr id="loc-stock-row-{{ row.item.id }}">
-  <td>
+<tr id="loc-stock-row-{{ row.item.id }}" class="loc-stock-card-row">
+  <td class="td-card-main">
     <div style="font-weight: 700;">
       <a
         href="/items/{{ row.item.id }}"
@@ -17,7 +17,7 @@
     </div>
   </td>
 
-  <td class="num-col">
+  <td class="num-col td-card-stock">
     <span class="qty-readout">{{ row.stock.quantity | qty }}</span>
     <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ row.item.unit }}</span>
     {% if row.item.min_quantity > 0 and row.total_quantity <= row.item.min_quantity %}
@@ -25,7 +25,7 @@
     {% endif %}
   </td>
 
-  <td>
+  <td class="td-card-actions">
     <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
       <form
         method="POST"
@@ -61,7 +61,7 @@
         hx-post="/stocks/adjust"
         hx-target="#loc-stock-row-{{ row.item.id }}"
         hx-swap="outerHTML"
-        style="display: inline-flex; gap: 6px; align-items: center;"
+        style="display: inline-flex; gap: 8px; align-items: center;"
       >
         <input type="hidden" name="item_id" value="{{ row.item.id }}">
         <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
@@ -69,6 +69,7 @@
         <label for="custom-delta-{{ row.item.id }}" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
         <input
           type="number"
+          inputmode="decimal"
           step="any"
           id="custom-delta-{{ row.item.id }}"
           name="delta"

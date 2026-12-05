@@ -7,12 +7,12 @@
 
 {% if items %}
   <div class="data-table-wrap">
-    <table class="data-table">
+    <table class="data-table data-table-cards">
       <thead>
         <tr>
           <th scope="col">{{ t("inventory.col_component") }}</th>
-          <th scope="col">{{ t("inventory.col_category") }}</th>
-          <th scope="col">{{ spec_col_label }}</th>
+          <th scope="col" class="th-card-cat">{{ t("inventory.col_category") }}</th>
+          <th scope="col" class="th-card-specs">{{ spec_col_label }}</th>
           <th scope="col">{{ t("inventory.col_location") }}</th>
           <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
           <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>

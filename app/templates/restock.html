@@ -16,7 +16,7 @@
 
 {% if entries %}
   <div class="data-table-wrap">
-    <table class="data-table">
+    <table class="data-table data-table-restock">
       <thead>
         <tr>
           <th scope="col">{{ t("restock.col_item") }}</th>
@@ -46,7 +46,7 @@
               <span style="color: var(--text-secondary);">/ {{ it.min_quantity | qty }} {{ it.unit }}</span>
             </td>
 
-            <td>
+            <td class="td-restock-status">
               <form action="/restock/{{ it.id }}/status" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 {% if it.restock_status.value == "ORDERED" %}
                   <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
@@ -70,11 +70,12 @@
               </form>
             </td>
 
-            <td>
+            <td class="td-restock-receive">
               <form action="/restock/{{ it.id }}/receive" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <label for="recv-qty-{{ it.id }}" class="visually-hidden">{{ t("restock.receive_qty_label") }}</label>
                 <input
                   type="number"
+                  inputmode="decimal"
                   step="any"
                   min="0.01"
                   id="recv-qty-{{ it.id }}"

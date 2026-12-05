@@ -103,7 +103,7 @@
           <div class="field-row-2">
             <div class="field-group">
               <label for="drawer-edit-min-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
-              <input type="number" step="any" min="0" id="drawer-edit-min-{{ item.id }}" name="min_quantity" value="{{ item.min_quantity | qty }}" class="mono">
+              <input type="number" inputmode="decimal" step="any" min="0" id="drawer-edit-min-{{ item.id }}" name="min_quantity" value="{{ item.min_quantity | qty }}" class="mono">
             </div>
             <div class="field-group">
               <label for="drawer-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
@@ -265,7 +265,7 @@
               class="btn"
               disabled
               title="{{ t('item.pick_by_light_phase2') }}"
-              style="padding: 6px 10px; min-block-size: 38px; font-size: 0.76rem; flex-shrink: 0;"
+              style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
             >
               💡 {{ t("locations.pick_by_light_btn") }}
               <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
@@ -330,7 +330,7 @@
               class="btn"
               disabled
               title="{{ t('item.pick_by_light_phase2') }}"
-              style="padding: 6px 10px; min-block-size: 38px; font-size: 0.76rem; flex-shrink: 0;"
+              style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
             >
               💡 {{ t("locations.pick_by_light_btn") }}
               <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>

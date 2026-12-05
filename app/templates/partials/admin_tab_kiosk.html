@@ -63,6 +63,7 @@
         <label for="kiosk-logout-sec">{{ t("admin.auto_logout_label") }}</label>
         <input
           type="number"
+          inputmode="numeric"
           min="10"
           max="86400"
           id="kiosk-logout-sec"
@@ -70,6 +71,30 @@
           class="mono"
           value="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
         >
+      </div>
+
+      <div class="field-group">
+        <label
+          for="kiosk-force-touch"
+          style="display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-editor); cursor: pointer;"
+        >
+          <input
+            type="checkbox"
+            id="kiosk-force-touch"
+            name="kiosk_force_touch_mode"
+            value="true"
+            {% if kiosk_cfg.kiosk_force_touch_mode %}checked{% endif %}
+            style="width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0;"
+          >
+          <span>
+            <span style="display: block; font-weight: 700; color: var(--text-bright);">
+              👆 {{ t("admin.force_kiosk_label") }}
+            </span>
+            <span class="field-hint" style="display: block; margin-top: 2px; font-weight: 400;">
+              {{ t("admin.force_kiosk_hint") }}
+            </span>
+          </span>
+        </label>
       </div>
 
       <button type="submit" class="btn btn-accent" style="width: 100%;">

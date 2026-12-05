@@ -1,6 +1,6 @@
 {% set attrs = s.item.attributes or {} %}
 <tr id="dash-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
-  <td>
+  <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
       {% if s.item.image_path %}
         <img
@@ -31,7 +31,7 @@
     </div>
   </td>
 
-  <td>
+  <td class="td-card-bin">
     {% if s.stocks %}
       <a
         href="/locations/{{ s.stocks[0][1].id }}"
@@ -49,7 +49,7 @@
     {% endif %}
   </td>
 
-  <td class="num-col">
+  <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if s.item.restock_status.value == "ORDERED" %}
       <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
@@ -58,10 +58,10 @@
     {% endif %}
   </td>
 
-  <td>
+  <td class="td-card-actions">
     {% if s.stocks %}
       {% set primary_loc = s.stocks[0][1] %}
-      <div style="display: flex; justify-content: flex-end; gap: 6px;">
+      <div style="display: flex; justify-content: flex-end; gap: 8px;">
         <form
           method="POST"
           action="/stocks/adjust"

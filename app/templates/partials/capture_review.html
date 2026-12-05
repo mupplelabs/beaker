@@ -350,6 +350,7 @@
                         <label for="inspector-qty-{{ idx }}">{{ t("capture.field_qty_short") }}</label>
                         <input
                           type="number"
+                          inputmode="decimal"
                           step="any"
                           min="0"
                           id="inspector-qty-{{ idx }}"
@@ -519,6 +520,7 @@
                           <label for="inspector-minqty-{{ idx }}">{{ t("capture.field_min_qty") }}</label>
                           <input
                             type="number"
+                            inputmode="decimal"
                             step="any"
                             min="0"
                             id="inspector-minqty-{{ idx }}"
@@ -555,7 +557,7 @@
                             <label for="inspector-photo-override">
                               {{ t("capture.field_photo_replace") if eff_staged_url else t("capture.field_photo") }}
                             </label>
-                            <input type="file" id="inspector-photo-override" name="photo" accept="image/*">
+                            <input type="file" id="inspector-photo-override" name="photo" accept="image/*" capture="environment">
                           </div>
 
                           {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") %}

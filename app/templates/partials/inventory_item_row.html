@@ -1,6 +1,6 @@
 {% set attrs = s.item.attributes or {} %}
 <tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
-  <td>
+  <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
       {% if s.item.image_path %}
         <img
@@ -23,15 +23,22 @@
           {% if attrs.get("mpn") %} · MPN: {{ attrs.get("mpn") }}{% endif %}
           {% if attrs.get("manufacturer") %} · {{ attrs.get("manufacturer") }}{% endif %}
         </div>
+        {% if attrs.get("value") or attrs.get("package") or attrs.get("voltage") %}
+          <div class="mobile-inline-specs">
+            {% if attrs.get("value") %}<span class="tech-chip">{{ attrs.get("value") }}</span>{% endif %}
+            {% if attrs.get("package") %}<span class="tech-chip">{{ attrs.get("package") }}</span>{% endif %}
+            {% if attrs.get("voltage") %}<span class="tech-chip">{{ attrs.get("voltage") }}</span>{% endif %}
+          </div>
+        {% endif %}
       </div>
     </div>
   </td>
 
-  <td style="font-size: 0.84rem; color: var(--text-secondary);">
+  <td class="td-card-cat" style="font-size: 0.84rem; color: var(--text-secondary);">
     {{ s.category_path }}
   </td>
 
-  <td>
+  <td class="td-card-specs">
     <div class="tech-chips">
       {% if attrs.get("value") %}
         <span class="tech-chip">{{ attrs.get("value") }}</span>
@@ -48,7 +55,7 @@
     </div>
   </td>
 
-  <td>
+  <td class="td-card-bin">
     {% if s.stocks %}
       <a
         href="/locations/{{ s.stocks[0][1].id }}"
@@ -65,7 +72,7 @@
     {% endif %}
   </td>
 
-  <td class="num-col">
+  <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if s.item.restock_status.value == "ORDERED" %}
       <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
@@ -76,8 +83,8 @@
     {% endif %}
   </td>
 
-  <td>
-    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;">
+  <td class="td-card-actions">
+    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
       {% if s.stocks %}
         {% set primary_loc = s.stocks[0][1] %}
         <form
@@ -111,7 +118,7 @@
 
       <button
         type="button"
-        class="btn btn-icon-compact"
+        class="btn btn-icon-compact hide-on-mobile"
         disabled
         title="{{ t('inventory.locate_phase2_hint') }}"
         aria-label="{{ t('inventory.locate_phase2_hint') }}"
@@ -119,7 +126,7 @@
 
       <a
         href="/items/{{ s.item.id }}"
-        class="btn"
+        class="btn hide-on-mobile"
         style="padding: 8px 12px; font-size: 0.82rem;"
         @click.prevent="openItemDrawer({{ s.item.id }})"
       >

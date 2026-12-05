@@ -45,9 +45,11 @@ async def test_app_shell_sidebar_kiosk_toggle_and_workbench_drawer(client: Async
     assert resp.status_code == 200
     html = resp.text
 
-    # Top App-Shell controls: Omni-Search, Desktop/Touch-Kiosk toggle, QR modal, Workbench Tools, Admin gear
+    # Top App-Shell controls: Omni-Search, Mobile Bottom Nav, QR modal, Workbench Tools, Admin gear
     assert 'id="omni-search-input"' in html
-    assert 'id="kiosk-mode-toggle"' in html
+    assert 'id="kiosk-mode-toggle"' not in html
+    assert 'id="mobile-bottom-nav"' in html
+    assert 'id="mobile-omni-trigger"' in html
     assert 'id="sidebar-collapse-btn"' in html
     assert 'id="workbench-tools-drawer"' in html
     assert 'x-data="resistorCalculator"' in html

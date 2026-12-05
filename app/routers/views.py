@@ -109,6 +109,14 @@ async def _base_context(
     )
     can_manage_locations = current_user.has_permission("location:manage")
     can_update_items = current_user.has_any_permission("item:update", "location:manage")
+    kiosk_qp = request.query_params.get("kiosk", "").strip().lower()
+    if kiosk_qp in ("1", "true", "yes", "on"):
+        force_kiosk_mode = True
+    elif kiosk_qp in ("0", "false", "no", "off"):
+        force_kiosk_mode = False
+    else:
+        force_kiosk_mode = kiosk_cfg.kiosk_force_touch_mode
+
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
@@ -117,6 +125,7 @@ async def _base_context(
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
+        "force_kiosk_mode": force_kiosk_mode,
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
         "can_update_items": can_update_items,
@@ -1894,9 +1903,11 @@ async def save_kiosk_settings_form(
     kiosk_default_theme: str = Form(default="dark"),
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
+    kiosk_force_touch_mode: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
+    force_touch_bool = kiosk_force_touch_mode.strip().lower() in ("true", "1", "yes", "on")
     await SettingsService.update_many(
         session,
         {
@@ -1904,6 +1915,7 @@ async def save_kiosk_settings_form(
             "kiosk.default_theme": "light" if kiosk_default_theme.lower() == "light" else "dark",
             "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
             "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
+            "kiosk.force_touch_mode": force_touch_bool,
         },
         user_id=current_user.id,
     )

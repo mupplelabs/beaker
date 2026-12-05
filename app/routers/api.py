@@ -902,6 +902,7 @@ async def update_kiosk_settings_api(
             "kiosk.default_theme": body.kiosk_default_theme,
             "kiosk.default_locale": body.kiosk_default_locale,
             "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
+            "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
         },
         user_id=current_user.id,
     )

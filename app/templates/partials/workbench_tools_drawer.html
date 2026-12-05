@@ -1,4 +1,4 @@
-<!-- Right Slide-Over Drawer: Workbench Tools (Resistor Color-Code & SMD Decoder) -->
+<!-- Right Slide-Over Drawer (Bottom-Sheet on < 768px): Workbench Tools -->
 <div
   class="slide-drawer-backdrop"
   x-show="toolsDrawerOpen"
@@ -33,7 +33,20 @@
     </button>
   </div>
 
-  <div class="slide-drawer-body">
-    {% include "partials/resistor_widget.html" %}
+  <div class="slide-drawer-body slide-drawer-body-flush">
+    <div class="drawer-detail-root">
+      <div class="drawer-detail-scroll">
+        {% include "partials/resistor_widget.html" %}
+      </div>
+
+      <div class="drawer-sticky-footer">
+        <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
+          IEC 60062 · E12 / E24 / E96
+        </span>
+        <button type="button" class="btn drawer-footer-btn" @click="closeToolsDrawer()">
+          {{ t("common.close") }}
+        </button>
+      </div>
+    </div>
   </div>
 </aside>

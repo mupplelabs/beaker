@@ -68,6 +68,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.default_theme",
         "kiosk.default_locale",
         "kiosk.auto_logout_seconds",
+        "kiosk.force_touch_mode",
     }
 )
 
@@ -104,6 +105,7 @@ class EffectiveKioskConfig:
     kiosk_default_theme: Literal["dark", "light"]
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
+    kiosk_force_touch_mode: bool = False
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -399,11 +401,23 @@ class SettingsService:
         except (TypeError, ValueError):
             logout_sec = env.kiosk_auto_logout_seconds
 
+        force_raw = (
+            rows["kiosk.force_touch_mode"].value_json
+            if "kiosk.force_touch_mode" in rows
+            else False
+        )
+        force_touch = (
+            force_raw
+            if isinstance(force_raw, bool)
+            else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
+        )
+
         return EffectiveKioskConfig(
             label_default_format=label_fmt,
             kiosk_default_theme=theme,
             kiosk_default_locale=locale,
             kiosk_auto_logout_seconds=max(10, logout_sec),
+            kiosk_force_touch_mode=bool(force_touch),
         )
 
     @classmethod
@@ -422,6 +436,7 @@ class SettingsService:
                 "kiosk.default_theme": kiosk.kiosk_default_theme,
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
+                "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
             },
             "llm_profiles": profiles,
             "readonly_env": cls.get_readonly_env_info(),
