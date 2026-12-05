@@ -61,6 +61,117 @@ document.addEventListener("beakerInspectorDismissed", (event) => {
   window.beakerClearCaptureInspectorState(uid);
 });
 
+window.BEAKER_BBOX_MIN_SIZE = 0.015;
+
+window.beakerClampNormalizedBox = function beakerClampNormalizedBox(
+  raw,
+  minSize = window.BEAKER_BBOX_MIN_SIZE
+) {
+  const minDim = Math.max(0.005, Math.min(0.5, Number(minSize) || 0.015));
+  const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  let x = Math.max(0, Math.min(1 - minDim, Number(raw && raw.x) || 0));
+  let y = Math.max(0, Math.min(1 - minDim, Number(raw && raw.y) || 0));
+  let w = Math.max(minDim, Math.min(1 - x, Number(raw && raw.w) || minDim));
+  let h = Math.max(minDim, Math.min(1 - y, Number(raw && raw.h) || minDim));
+  x = round4(x);
+  y = round4(y);
+  w = Math.max(minDim, round4(w));
+  h = Math.max(minDim, round4(h));
+  if (x + w > 1) {
+    x = Math.max(0, round4(1 - w));
+    w = Math.max(minDim, round4(1 - x));
+  }
+  if (y + h > 1) {
+    y = Math.max(0, round4(1 - h));
+    h = Math.max(minDim, round4(1 - y));
+  }
+  return { x, y, w, h };
+};
+
+window.beakerPointerDeltaToNormalized = function beakerPointerDeltaToNormalized(
+  startClientX,
+  startClientY,
+  clientX,
+  clientY,
+  startRect,
+  currentRect
+) {
+  const rect = currentRect && currentRect.width > 0 && currentRect.height > 0 ? currentRect : startRect;
+  if (!rect || !rect.width || !rect.height) {
+    return { dx: 0, dy: 0 };
+  }
+  return {
+    dx: (Number(clientX) - Number(startClientX)) / rect.width,
+    dy: (Number(clientY) - Number(startClientY)) / rect.height,
+  };
+};
+
+window.beakerComputeBoxTransform = function beakerComputeBoxTransform(
+  startBox,
+  mode,
+  dxNorm,
+  dyNorm,
+  minSize = window.BEAKER_BBOX_MIN_SIZE
+) {
+  const minDim = Math.max(0.005, Math.min(0.5, Number(minSize) || 0.015));
+  const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  const base = window.beakerClampNormalizedBox(startBox, minDim);
+  const x0 = base.x;
+  const y0 = base.y;
+  const x1 = Math.min(1, base.x + base.w);
+  const y1 = Math.min(1, base.y + base.h);
+  const dx = Number(dxNorm) || 0;
+  const dy = Number(dyNorm) || 0;
+  const op = String(mode || "move").toLowerCase();
+
+  if (op === "move") {
+    const nx = round4(Math.max(0, Math.min(1 - base.w, x0 + dx)));
+    const ny = round4(Math.max(0, Math.min(1 - base.h, y0 + dy)));
+    const nw = Math.max(minDim, round4(Math.min(1 - nx, base.w)));
+    const nh = Math.max(minDim, round4(Math.min(1 - ny, base.h)));
+    return { x: nx, y: ny, w: nw, h: nh };
+  }
+
+  let nx0 = x0;
+  let ny0 = y0;
+  let nx1 = x1;
+  let ny1 = y1;
+
+  if (op.includes("w")) {
+    nx0 = Math.max(0, Math.min(x1 - minDim, x0 + dx));
+  } else if (op.includes("e")) {
+    nx1 = Math.max(x0 + minDim, Math.min(1, x1 + dx));
+  }
+
+  if (op.includes("n")) {
+    ny0 = Math.max(0, Math.min(y1 - minDim, y0 + dy));
+  } else if (op.includes("s")) {
+    ny1 = Math.max(y0 + minDim, Math.min(1, y1 + dy));
+  }
+
+  let rx = round4(nx0);
+  let ry = round4(ny0);
+  const rx1 = round4(nx1);
+  const ry1 = round4(ny1);
+  let rw = Math.max(minDim, round4(rx1 - rx));
+  let rh = Math.max(minDim, round4(ry1 - ry));
+  if (rx + rw > 1) {
+    if (op.includes("w")) {
+      rw = Math.max(minDim, round4(1 - rx));
+    } else {
+      rx = Math.max(0, round4(1 - rw));
+    }
+  }
+  if (ry + rh > 1) {
+    if (op.includes("n")) {
+      rh = Math.max(minDim, round4(1 - ry));
+    } else {
+      ry = Math.max(0, round4(1 - rh));
+    }
+  }
+  return { x: rx, y: ry, w: rw, h: rh };
+};
+
 document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
@@ -413,6 +524,7 @@ document.addEventListener("alpine:init", () => {
     pinchStart: null,
     animTimer: null,
     drawDraft: null,
+    boxTransform: null,
     pendingViewport: null,
 
     init() {
@@ -601,8 +713,8 @@ document.addEventListener("alpine:init", () => {
       if (!w || !h) return;
       const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
       const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
-      const xmax = Math.max(xmin + 0.02, Math.min(1, Number(box.xmax) || 1));
-      const ymax = Math.max(ymin + 0.02, Math.min(1, Number(box.ymax) || 1));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
 
       const bw = Math.max(12, (xmax - xmin) * w);
       const bh = Math.max(12, (ymax - ymin) * h);
@@ -683,6 +795,10 @@ document.addEventListener("alpine:init", () => {
       if (!detail || !this.inspectorMode) return;
       // When already zoomed onto a box, follow the newly selected part automatically
       if (this.focusedBoxIdx !== null && this.zoomScale > 1.15) {
+        if (detail.box) {
+          this.zoomToBoxObject(detail.box, true);
+          return;
+        }
         const g = Math.max(1, Number(detail.group) || 1);
         const list = this.boxesForGroup(g);
         const cur = (this.groupCursorMap[g] || 0) % Math.max(1, list.length);
@@ -706,7 +822,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onPointerDown(event) {
-      if (this.drawBoxMode) return;
+      if (this.drawBoxMode || this.boxTransform) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (!this.activePointers) this.activePointers = new Map();
       this.activePointers.set(event.pointerId, {
@@ -741,6 +857,10 @@ document.addEventListener("alpine:init", () => {
     },
 
     onPointerMove(event) {
+      if (this.boxTransform && this.boxTransform.pointerId === event.pointerId) {
+        this.onBoxTransformPointerMove(event);
+        return;
+      }
       if (!this.activePointers || !this.activePointers.has(event.pointerId)) return;
       this.activePointers.set(event.pointerId, {
         x: event.clientX,
@@ -786,6 +906,9 @@ document.addEventListener("alpine:init", () => {
     },
 
     onPointerUp(event) {
+      if (this.boxTransform && this.boxTransform.pointerId === event.pointerId) {
+        this.onBoxTransformPointerUp(event);
+      }
       if (this.activePointers) {
         this.activePointers.delete(event.pointerId);
       }
@@ -953,9 +1076,172 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    isTransformableBox(rb) {
+      if (!this.inspectorMode || !rb || this.drawBoxMode) return false;
+      const inc = typeof this.isIncluded === "function" ? this.isIncluded(rb.itemIdx) : true;
+      if (!inc) return false;
+      const activeLocal =
+        typeof this.activeBoxIndexFor === "function" ? this.activeBoxIndexFor(rb.itemIdx) : 0;
+      return this.currentIndex === rb.itemIdx && activeLocal === rb.localIdx;
+    },
+
+    isTransformingBox(rb) {
+      return Boolean(
+        this.boxTransform &&
+          rb &&
+          this.boxTransform.itemIdx === rb.itemIdx &&
+          this.boxTransform.localIdx === rb.localIdx &&
+          this.boxTransform.moved
+      );
+    },
+
+    onBoxHandlePointerDown(event, rb, dir) {
+      if (!this.isTransformableBox(rb)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const stage = this.$refs.stageEl;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const captureEl = event.currentTarget;
+      let captured = false;
+      if (captureEl && typeof captureEl.setPointerCapture === "function") {
+        try {
+          captureEl.setPointerCapture(event.pointerId);
+          captured = true;
+        } catch (_err) {}
+      }
+      this.boxTransform = {
+        pointerId: event.pointerId,
+        captureEl,
+        captured,
+        mode: String(dir || "se"),
+        itemIdx: rb.itemIdx,
+        localIdx: rb.localIdx,
+        flatIdx: rb.flatIdx,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        startBox: { x: rb.x, y: rb.y, w: rb.w, h: rb.h },
+        moved: false,
+      };
+      this.isAnimatingZoom = false;
+    },
+
+    onBoxBodyPointerDown(event, rb) {
+      if (!this.isTransformableBox(rb)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (
+        event.target &&
+        typeof event.target.closest === "function" &&
+        event.target.closest(".bbox-transform-handle")
+      ) {
+        return;
+      }
+      const stage = this.$refs.stageEl;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      event.stopPropagation();
+      const captureEl = event.currentTarget;
+      let captured = false;
+      if (captureEl && typeof captureEl.setPointerCapture === "function") {
+        try {
+          captureEl.setPointerCapture(event.pointerId);
+          captured = true;
+        } catch (_err) {}
+      }
+      this.boxTransform = {
+        pointerId: event.pointerId,
+        captureEl,
+        captured,
+        mode: "move",
+        itemIdx: rb.itemIdx,
+        localIdx: rb.localIdx,
+        flatIdx: rb.flatIdx,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        startBox: { x: rb.x, y: rb.y, w: rb.w, h: rb.h },
+        moved: false,
+      };
+      this.isAnimatingZoom = false;
+    },
+
+    onBoxTransformPointerMove(event) {
+      const bt = this.boxTransform;
+      if (!bt || bt.pointerId !== event.pointerId) return;
+      const dxPx = event.clientX - bt.startClientX;
+      const dyPx = event.clientY - bt.startClientY;
+      if (!bt.moved && bt.mode === "move" && Math.hypot(dxPx, dyPx) < 2) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const stage = this.$refs.stageEl;
+      const curRect = stage ? stage.getBoundingClientRect() : bt.startRect;
+      const { dx, dy } = window.beakerPointerDeltaToNormalized(
+        bt.startClientX,
+        bt.startClientY,
+        event.clientX,
+        event.clientY,
+        bt.startRect,
+        curRect
+      );
+      const nextRect = window.beakerComputeBoxTransform(
+        bt.startBox,
+        bt.mode,
+        dx,
+        dy,
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      if (!bt.moved && typeof this.beginInspectorBoxTransform === "function") {
+        this.beginInspectorBoxTransform(bt.itemIdx);
+      }
+      bt.moved = true;
+      this.suppressNextClick = true;
+      if (typeof this.updateInspectorBoxRect === "function") {
+        this.updateInspectorBoxRect(bt.itemIdx, bt.localIdx, nextRect, false);
+      }
+      if (this.hoveredBox !== null) {
+        this.setHoveredBox(
+          Math.round(nextRect.x * 10000) / 10,
+          Math.round(nextRect.y * 10000) / 10,
+          Math.round(nextRect.w * 10000) / 10,
+          Math.round(nextRect.h * 10000) / 10,
+          bt.flatIdx
+        );
+      }
+    },
+
+    onBoxTransformPointerUp(event) {
+      const bt = this.boxTransform;
+      if (!bt || bt.pointerId !== event.pointerId) return;
+      if (bt.captured && bt.captureEl && typeof bt.captureEl.releasePointerCapture === "function") {
+        try {
+          bt.captureEl.releasePointerCapture(event.pointerId);
+        } catch (_err) {}
+      }
+      const didMove = bt.moved;
+      const { itemIdx, localIdx } = bt;
+      this.boxTransform = null;
+      if (didMove) {
+        event.stopPropagation();
+        if (typeof this.commitInspectorBoxTransform === "function") {
+          this.commitInspectorBoxTransform(itemIdx, localIdx);
+        }
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 60);
+      } else if (typeof this.endInspectorBoxTransform === "function") {
+        this.endInspectorBoxTransform();
+      }
+    },
+
     onStageMouseLeave() {
       this.crosshairVisible = false;
-      this.hoveredBox = null;
+      if (!this.boxTransform || !this.boxTransform.moved) {
+        this.hoveredBox = null;
+      }
     },
   }));
 
@@ -988,6 +1274,8 @@ document.addEventListener("alpine:init", () => {
     boxCursorByUid: {},
     stageViewMode: "overview",
     drawBoxMode: false,
+    boxTransformInFlight: false,
+    boxModifiedBeforeDrag: false,
     macroRotation: 0,
     macroHighContrast: false,
     ocrApplyTarget: "both",
@@ -1070,15 +1358,7 @@ document.addEventListener("alpine:init", () => {
           ocrText: it.ocrText || it.detected_ocr || "",
           detected_ocr: it.ocrText || it.detected_ocr || "",
           boxes: Array.isArray(it.boxes)
-            ? it.boxes.map((b, bIdx) => ({
-                id: b.id || `box-${it.uid}-${bIdx}`,
-                x: Number(b.x) || 0,
-                y: Number(b.y) || 0,
-                w: Math.max(0.015, Number(b.w) || 0.1),
-                h: Math.max(0.015, Number(b.h) || 0.1),
-                label: b.label || "",
-                ocr: b.ocr || "",
-              }))
+            ? it.boxes.map((b, bIdx) => this.normalizeInspectorBox(b, `box-${it.uid}-${bIdx}`))
             : [],
         })),
       };
@@ -1221,15 +1501,9 @@ document.addEventListener("alpine:init", () => {
         const excluded = {};
         this.items = snap.items.map((it, idx) => {
           const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
-          const normBoxes = rawBoxes.map((b, bIdx) => ({
-            id: b.id || `box-saved-${idx}-${bIdx}`,
-            x: Number(b.x) || 0,
-            y: Number(b.y) || 0,
-            w: Math.max(0.015, Number(b.w) || 0.1),
-            h: Math.max(0.015, Number(b.h) || 0.1),
-            label: b.label || "",
-            ocr: b.ocr || "",
-          }));
+          const normBoxes = rawBoxes.map((b, bIdx) =>
+            this.normalizeInspectorBox(b, `box-saved-${idx}-${bIdx}`)
+          );
           const included = it.included !== false;
           if (!included) excluded[idx] = true;
           map[idx] = {
@@ -1483,7 +1757,7 @@ document.addEventListener("alpine:init", () => {
       this.$nextTick(() => this.renderMacroCrop());
       window.dispatchEvent(
         new CustomEvent("beaker-stage-select-group", {
-          detail: { group: this.activeGroup },
+          detail: { group: this.activeGroup, box: this.currentMacroBox() },
         })
       );
       this.scheduleSaveState(false);
@@ -1589,6 +1863,125 @@ document.addEventListener("alpine:init", () => {
       return idx === 0 ? this.previewLibrary : "";
     },
 
+    normalizeInspectorBox(b, fallbackId) {
+      const clamped = window.beakerClampNormalizedBox(
+        {
+          x: Number(b && b.x) || 0,
+          y: Number(b && b.y) || 0,
+          w: Number(b && b.w) || 0.1,
+          h: Number(b && b.h) || 0.1,
+        },
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      const rawOrig =
+        b && b.original_bbox && typeof b.original_bbox === "object" ? b.original_bbox : clamped;
+      const orig = window.beakerClampNormalizedBox(
+        {
+          x: rawOrig.x !== undefined ? Number(rawOrig.x) : clamped.x,
+          y: rawOrig.y !== undefined ? Number(rawOrig.y) : clamped.y,
+          w: rawOrig.w !== undefined ? Number(rawOrig.w) : clamped.w,
+          h: rawOrig.h !== undefined ? Number(rawOrig.h) : clamped.h,
+        },
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      return {
+        id: (b && b.id) || fallbackId,
+        x: clamped.x,
+        y: clamped.y,
+        w: clamped.w,
+        h: clamped.h,
+        original_bbox: { ...orig },
+        label: (b && b.label) || "",
+        ocr: (b && b.ocr) || "",
+      };
+    },
+
+    activeBoxObjectFor(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return null;
+      return it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0] || null;
+    },
+
+    hasBoxDivergedFromOriginal(idx = this.currentIndex) {
+      const b = this.activeBoxObjectFor(idx);
+      if (!b || !b.original_bbox) return false;
+      const orig = b.original_bbox;
+      const eps = 0.0002;
+      return (
+        Math.abs((Number(b.x) || 0) - (Number(orig.x) || 0)) > eps ||
+        Math.abs((Number(b.y) || 0) - (Number(orig.y) || 0)) > eps ||
+        Math.abs((Number(b.w) || 0) - (Number(orig.w) || 0)) > eps ||
+        Math.abs((Number(b.h) || 0) - (Number(orig.h) || 0)) > eps
+      );
+    },
+
+    isActiveBoxModified(idx = this.currentIndex) {
+      if (this.boxTransformInFlight && !this.boxModifiedBeforeDrag) {
+        return false;
+      }
+      return this.hasBoxDivergedFromOriginal(idx);
+    },
+
+    beginInspectorBoxTransform(itemIdx = this.currentIndex) {
+      this.boxModifiedBeforeDrag = this.hasBoxDivergedFromOriginal(itemIdx);
+      this.boxTransformInFlight = true;
+    },
+
+    endInspectorBoxTransform() {
+      this.boxTransformInFlight = false;
+      this.boxModifiedBeforeDrag = false;
+    },
+
+    updateInspectorBoxRect(itemIdx, localIdx, nextRect, persist = false) {
+      const it = this.items[itemIdx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes[localIdx]) return;
+      const clamped = window.beakerClampNormalizedBox(nextRect, window.BEAKER_BBOX_MIN_SIZE);
+      const targetBox = it.boxes[localIdx];
+      if (!targetBox.original_bbox) {
+        targetBox.original_bbox = {
+          x: targetBox.x,
+          y: targetBox.y,
+          w: targetBox.w,
+          h: targetBox.h,
+        };
+      }
+      targetBox.x = clamped.x;
+      targetBox.y = clamped.y;
+      targetBox.w = clamped.w;
+      targetBox.h = clamped.h;
+      this.renderMacroCrop();
+      if (persist) {
+        this.scheduleSaveState(true);
+      }
+    },
+
+    commitInspectorBoxTransform(_itemIdx, _localIdx) {
+      this.endInspectorBoxTransform();
+      this.renderMacroCrop();
+      this.scheduleSaveState(true);
+    },
+
+    resetActiveBox(idx = this.currentIndex) {
+      this.endInspectorBoxTransform();
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return;
+      const bIdx = this.activeBoxIndexFor(idx);
+      const b = it.boxes[bIdx];
+      if (!b || !b.original_bbox) return;
+      const orig = window.beakerClampNormalizedBox(b.original_bbox, window.BEAKER_BBOX_MIN_SIZE);
+      b.x = orig.x;
+      b.y = orig.y;
+      b.w = orig.w;
+      b.h = orig.h;
+      this.$nextTick(() => this.renderMacroCrop());
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-box-reset", {
+          detail: { itemIdx: idx, localIdx: bIdx, box: { ...orig } },
+        })
+      );
+      this.scheduleSaveState(true);
+    },
+
     itemBoxCount(idx) {
       const it = this.items[idx];
       return it && Array.isArray(it.boxes) ? it.boxes.length : 0;
@@ -1681,16 +2074,17 @@ document.addEventListener("alpine:init", () => {
     },
 
     commitDrawnBox(rect) {
-      const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
       const refItem = this.items[this.currentIndex] || this.items[0] || null;
       const nextNum = this.items.length + 1;
       const uid = `manual-${Date.now()}-${++this.uidSeq}`;
+      const clampedRect = window.beakerClampNormalizedBox(rect, window.BEAKER_BBOX_MIN_SIZE);
       const newBox = {
         id: `box-${uid}`,
-        x: round4(rect.x),
-        y: round4(rect.y),
-        w: round4(rect.w),
-        h: round4(rect.h),
+        x: clampedRect.x,
+        y: clampedRect.y,
+        w: clampedRect.w,
+        h: clampedRect.h,
+        original_bbox: { ...clampedRect },
         label: "",
         ocr: "",
       };
@@ -1781,10 +2175,13 @@ document.addEventListener("alpine:init", () => {
         ocrText: detached.ocr || "",
         detected_ocr: detached.ocr || "",
         boxes: [
-          {
-            ...detached,
-            id: `box-${uid}`,
-          },
+          this.normalizeInspectorBox(
+            {
+              ...detached,
+              id: `box-${uid}`,
+            },
+            `box-${uid}`
+          ),
         ],
       };
 
@@ -1903,15 +2300,9 @@ document.addEventListener("alpine:init", () => {
             const meta = {};
             this.items = parsed.map((it, idx) => {
               const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
-              const normBoxes = rawBoxes.map((b, bIdx) => ({
-                id: b.id || `box-init-${idx}-${bIdx}`,
-                x: Number(b.x) || 0,
-                y: Number(b.y) || 0,
-                w: Math.max(0.015, Number(b.w) || 0.1),
-                h: Math.max(0.015, Number(b.h) || 0.1),
-                label: b.label || "",
-                ocr: b.ocr || "",
-              }));
+              const normBoxes = rawBoxes.map((b, bIdx) =>
+                this.normalizeInspectorBox(b, `box-init-${idx}-${bIdx}`)
+              );
               map[idx] = {
                 id: it.footprint || "",
                 imageUrl: it.imageUrl || "",
@@ -2230,8 +2621,8 @@ document.addEventListener("alpine:init", () => {
 
       const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
       const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
-      const xmax = Math.max(xmin + 0.02, Math.min(1, Number(box.xmax) || 1));
-      const ymax = Math.max(ymin + 0.02, Math.min(1, Number(box.ymax) || 1));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
 
       const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
       const padX = isFullFrame ? 0 : (xmax - xmin) * 0.14;

@@ -1355,13 +1355,15 @@ dialog.kiosk-dialog::backdrop {
   color: var(--emerald);
 }
 
-.bbox-split-stage-btn {
+.bbox-split-stage-btn,
+.bbox-reset-stage-btn {
   border-color: rgba(245, 158, 11, 0.55);
   background: var(--amber-muted);
   color: var(--amber-text);
 }
 
-.bbox-split-stage-btn:hover:not(:disabled) {
+.bbox-split-stage-btn:hover:not(:disabled),
+.bbox-reset-stage-btn:hover:not(:disabled) {
   background: rgba(245, 158, 11, 0.22);
   border-color: #f59e0b;
 }
@@ -1439,6 +1441,172 @@ dialog.kiosk-dialog::backdrop {
 .bbox-html-tag.is-active {
   background: #065f46;
   border-color: #10b981;
+}
+
+.bbox-html-rect.is-transform-active {
+  z-index: 18;
+  cursor: move;
+  touch-action: none;
+  border-width: calc(3px / var(--bbox-zoom, 1));
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.16);
+}
+
+.bbox-html-rect.is-transform-active.is-selected-instance {
+  border-color: #fbbf24;
+}
+
+.bbox-html-rect.is-transforming {
+  transition: none;
+}
+
+.bbox-html-rect.is-transform-active > .bbox-html-tag {
+  inset-block-start: calc(5px / var(--bbox-zoom, 1));
+  inset-inline-start: calc(5px / var(--bbox-zoom, 1));
+  z-index: 2;
+}
+
+.bbox-transform-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* >= 28x28 CSS px invisible hit-area around visible 10x10 handle (>= 24x24 WCAG 2.2 AA at all zoom levels) */
+.bbox-transform-handle {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--bbox-zoom, 1)));
+  transform-origin: center center;
+  touch-action: none;
+  pointer-events: auto;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bbox-handle-corner {
+  z-index: 5;
+}
+
+.bbox-handle-edge {
+  z-index: 4;
+}
+
+.bbox-handle-nw {
+  left: 0%;
+  top: 0%;
+  cursor: nwse-resize;
+}
+
+.bbox-handle-n {
+  left: 50%;
+  top: 0%;
+  cursor: ns-resize;
+}
+
+.bbox-handle-ne {
+  left: 100%;
+  top: 0%;
+  cursor: nesw-resize;
+}
+
+.bbox-handle-e {
+  left: 100%;
+  top: 50%;
+  cursor: ew-resize;
+}
+
+.bbox-handle-se {
+  left: 100%;
+  top: 100%;
+  cursor: nwse-resize;
+}
+
+.bbox-handle-s {
+  left: 50%;
+  top: 100%;
+  cursor: ns-resize;
+}
+
+.bbox-handle-sw {
+  left: 0%;
+  top: 100%;
+  cursor: nesw-resize;
+}
+
+.bbox-handle-w {
+  left: 0%;
+  top: 50%;
+  cursor: ew-resize;
+}
+
+.bbox-transform-handle::after {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 2px solid #10b981;
+  box-shadow: 0 1px 3px rgba(9, 13, 22, 0.78);
+  box-sizing: border-box;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.bbox-handle-n::after,
+.bbox-handle-s::after {
+  width: 12px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.bbox-handle-e::after,
+.bbox-handle-w::after {
+  width: 8px;
+  height: 12px;
+  border-radius: 999px;
+}
+
+.bbox-html-rect.is-selected-instance .bbox-transform-handle::after {
+  border-color: #fbbf24;
+}
+
+.bbox-transform-handle:hover::after,
+.bbox-transform-handle:active::after {
+  background: #10b981;
+  border-color: #ffffff;
+  transform: scale(1.18);
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+  .bbox-transform-handle {
+    width: 32px;
+    height: 32px;
+  }
+
+  .bbox-transform-handle::after {
+    width: 11px;
+    height: 11px;
+  }
+
+  .bbox-handle-n::after,
+  .bbox-handle-s::after {
+    width: 14px;
+    height: 9px;
+  }
+
+  .bbox-handle-e::after,
+  .bbox-handle-w::after {
+    width: 9px;
+    height: 14px;
+  }
 }
 
 /* Interactive Box-Drawing Surface (+ Box zeichnen) */
@@ -2813,6 +2981,10 @@ progress.beaker-progress::-moz-progress-bar {
   align-items: center;
   justify-content: center;
   overflow: clip;
+}
+
+.inspector-photo-stage .photo-bbox-viewport:not(.is-zoomed) {
+  overflow: visible;
 }
 
 .inspector-photo-stage .photo-bbox-stage {

@@ -69,6 +69,12 @@
           "y": db.ymin,
           "w": bw_val,
           "h": bh_val,
+          "original_bbox": {
+            "x": db.xmin,
+            "y": db.ymin,
+            "w": bw_val,
+            "h": bh_val
+          },
           "label": db.label,
           "ocr": db.ocr
         }] %}
@@ -79,12 +85,20 @@
       {% set bx0 = ditem.bbox[1] | float %}
       {% set by1 = ditem.bbox[2] | float %}
       {% set bx1 = ditem.bbox[3] | float %}
+      {% set fb_w = (bx1 - bx0) if (bx1 > bx0) else 0.2 %}
+      {% set fb_h = (by1 - by0) if (by1 > by0) else 0.2 %}
       {% set item_ns.boxes = [{
         "id": "box-item-" ~ idx,
         "x": bx0,
         "y": by0,
-        "w": (bx1 - bx0) if (bx1 > bx0) else 0.2,
-        "h": (by1 - by0) if (by1 > by0) else 0.2,
+        "w": fb_w,
+        "h": fb_h,
+        "original_bbox": {
+          "x": bx0,
+          "y": by0,
+          "w": fb_w,
+          "h": fb_h
+        },
         "label": ditem.suggested_name,
         "ocr": (ditem.ocr_text or "")
       }] %}
@@ -352,16 +366,27 @@
                   </div>
                 </div>
 
-                <div
-                  class="visual-toolbar-right"
-                  x-show="stageViewMode === 'overview'"
-                  {% if init_view_mode != 'overview' %}x-cloak{% endif %}
-                >
+                <div class="visual-toolbar-right">
+                  <!-- Reset Active Box (appears once active box was moved or resized) -->
+                  <button
+                    type="button"
+                    id="stage-reset-box-btn"
+                    class="btn visual-tool-btn bbox-reset-stage-btn"
+                    x-show="isActiveBoxModified() && !drawBoxMode"
+                    x-cloak
+                    @click="resetActiveBox()"
+                    title="{{ t('capture.reset_box_hint') }}"
+                  >
+                    <span>{{ t("capture.reset_box_btn") }}</span>
+                  </button>
+
                   <!-- Overview Tool: + Draw Box (Shortcut N) -->
                   <button
                     type="button"
                     id="stage-draw-box-btn"
                     class="btn visual-tool-btn"
+                    x-show="stageViewMode === 'overview'"
+                    {% if init_view_mode != 'overview' %}x-cloak{% endif %}
                     :class="drawBoxMode ? 'btn-accent is-active' : ''"
                     :aria-pressed="drawBoxMode ? 'true' : 'false'"
                     @click="toggleDrawBoxMode()"

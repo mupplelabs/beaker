@@ -135,10 +135,10 @@ class ImageService:
 
             pad_x = w * max(0.0, min(0.5, padding))
             pad_y = h * max(0.0, min(0.5, padding))
-            x0 = max(0.0, min(0.98, x - pad_x))
-            y0 = max(0.0, min(0.98, y - pad_y))
-            x1 = max(x0 + 0.02, min(1.0, x + w + pad_x))
-            y1 = max(y0 + 0.02, min(1.0, y + h + pad_y))
+            x0 = max(0.0, min(0.985, x - pad_x))
+            y0 = max(0.0, min(0.985, y - pad_y))
+            x1 = max(x0 + 0.015, min(1.0, x + w + pad_x))
+            y1 = max(y0 + 0.015, min(1.0, y + h + pad_y))
 
             left = max(0, min(iw - 1, round(x0 * iw)))
             top = max(0, min(ih - 1, round(y0 * ih)))

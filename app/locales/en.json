@@ -314,6 +314,8 @@
     "draw_box_active_btn": "Cancel Draw (Esc)",
     "draw_box_hint": "Drag a rectangle over a missed component to add it (Shortcut N)",
     "draw_box_banner": "Draw mode active — drag a rectangle across the missed part in the photo (or press Esc).",
+    "reset_box_btn": "↺ Reset Box",
+    "reset_box_hint": "Restore the active bounding box to its initial coordinates",
     "split_part_btn": "Split 1 Part",
     "split_part_hint": "Detach the active box into a new standalone component (decrements group quantity by 1)",
     "analyze_crop_btn": "Identify Crop",
