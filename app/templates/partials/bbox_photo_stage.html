@@ -32,7 +32,9 @@
   data-boxes="{{ ns_boxes.items | tojson | forceescape }}"
   @beaker-stage-focus-box.window="onExternalFocusBox($event.detail)"
   @beaker-stage-select-group.window="onExternalGroupSelect($event.detail)"
+  @beaker-stage-step-zoom.window="onExternalStepZoom($event.detail)"
   @beaker-stage-reset-zoom.window="resetZoom()"
+  @beaker-stage-restore-viewport.window="onRestoreStageViewport($event.detail)"
 >
   <div
     class="photo-bbox-viewport"
@@ -119,6 +121,7 @@
 
         <!-- Interactive Bounding Boxes (SSR baseline + Live Reactive Inspector Boxes) -->
         <g {% if is_inspector %}x-show="!inspectorDynamicReady"{% endif %}>
+          {% set grp_counts = namespace(map={}) %}
           {% for b in eff_boxes %}
             {% set bx = (b.xmin * 1000) | round(1) %}
             {% set by = (b.ymin * 1000) | round(1) %}
@@ -126,16 +129,21 @@
             {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
             {% set g_num = b.group_index if (b.group_index is defined and b.group_index) else loop.index %}
             {% set g_idx0 = g_num - 1 %}
+            {% set local_b_idx = grp_counts.map.get(g_num, 0) %}
+            {% set _ = grp_counts.map.update({g_num: local_b_idx + 1}) %}
             {% set tag_y = by if by >= 36 else (by + 4) %}
             <g
               style="cursor: pointer;"
               @mouseenter="setHoveredBox({{ bx }}, {{ by }}, {{ bw }}, {{ bh }}, {{ loop.index0 }})"
               @mouseleave="clearHoveredBox({{ loop.index0 }})"
-              @dblclick.stop.prevent="toggleZoomBox({{ loop.index0 }})"
               {% if is_inspector %}
-                @click="selectItem({{ g_idx0 }})"
-              {% elif b.item_id is defined and b.item_id %}
-                @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
+                @click="selectBoxOnStage({{ g_idx0 }}, {{ local_b_idx }}); selectItem({{ g_idx0 }})"
+                @dblclick.stop.prevent="openBoxInLoupe({{ g_idx0 }}, {{ local_b_idx }})"
+              {% else %}
+                @dblclick.stop.prevent="toggleZoomBox({{ loop.index0 }})"
+                {% if b.item_id is defined and b.item_id %}
+                  @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
+                {% endif %}
               {% endif %}
             >
               <rect
@@ -205,7 +213,7 @@
               @mouseenter="setHoveredBox(rb.svgX, rb.svgY, rb.svgW, rb.svgH, rb.flatIdx)"
               @mouseleave="clearHoveredBox(rb.flatIdx)"
               @click="selectBoxOnStage(rb.itemIdx, rb.localIdx)"
-              @dblclick.stop.prevent="zoomToBoxObject({ idx: rb.flatIdx, xmin: rb.x, ymin: rb.y, xmax: rb.x + rb.w, ymax: rb.y + rb.h }, true)"
+              @dblclick.stop.prevent="openBoxInLoupe(rb.itemIdx, rb.localIdx)"
             >
               <span
                 class="bbox-html-tag mono"
@@ -244,87 +252,53 @@
     </div>
   </div>
 
-  <!-- Stage Zoom, Box Focus & Quick Split Controls (>= 48x48px Touch Targets) -->
-  <div class="bbox-zoom-toolbar" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
-    <div class="bbox-zoom-btn-group">
-      <button
-        type="button"
-        class="bbox-zoom-btn mono"
-        @click="stepZoom(-1)"
-        :disabled="zoomScale <= 1.01"
-        aria-label="{{ t('capture.zoom_out_btn') }}"
-        title="{{ t('capture.zoom_out_btn') }}"
-      >−</button>
-
-      <button
-        type="button"
-        class="bbox-zoom-btn bbox-zoom-readout mono"
-        @click="resetZoom()"
-        :disabled="zoomScale <= 1.01"
-        aria-label="{{ t('capture.zoom_reset_btn') }}"
-        title="{{ t('capture.zoom_reset_btn') }}"
-        x-text="Math.round(zoomScale * 100) + '%'"
-      >100%</button>
-
-      <button
-        type="button"
-        class="bbox-zoom-btn mono"
-        @click="stepZoom(1)"
-        :disabled="zoomScale >= maxZoom - 0.05"
-        aria-label="{{ t('capture.zoom_in_btn') }}"
-        title="{{ t('capture.zoom_in_btn') }}"
-      >+</button>
-    </div>
-
-    <div class="bbox-zoom-btn-group">
-      {% if is_inspector %}
+  {% if not is_inspector %}
+    <!-- Stage Zoom & Box Focus Controls (Standalone Stage Only) -->
+    <div class="bbox-zoom-toolbar" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
+      <div class="bbox-zoom-btn-group">
         <button
           type="button"
-          class="bbox-zoom-btn bbox-zoom-box-btn"
-          x-show="itemBoxCount(currentIndex) > 0"
-          :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
-          @click="focusMacroInStage(true); zoomToActiveInspectorBox()"
-          title="{{ t('capture.zoom_box_hint') }}"
-        >
-          <span aria-hidden="true">🔍</span>
-          <span>{{ t("capture.zoom_box_btn") }}</span>
-        </button>
+          class="bbox-zoom-btn mono"
+          @click="stepZoom(-1)"
+          :disabled="zoomScale <= 1.01"
+          aria-label="{{ t('capture.zoom_out_btn') }}"
+          title="{{ t('capture.zoom_out_btn') }}"
+        >−</button>
+
+        <button
+          type="button"
+          class="bbox-zoom-btn bbox-zoom-readout mono"
+          @click="resetZoom()"
+          :disabled="zoomScale <= 1.01"
+          aria-label="{{ t('capture.zoom_reset_btn') }}"
+          title="{{ t('capture.zoom_reset_btn') }}"
+          x-text="Math.round(zoomScale * 100) + '%'"
+        >100%</button>
 
         <button
           type="button"
           class="bbox-zoom-btn mono"
-          x-show="itemBoxCount(currentIndex) > 1"
-          x-cloak
-          @click="stepMacroBox(1); zoomToActiveInspectorBox(false)"
-          title="{{ t('capture.zoom_next_instance') }}"
-        >
-          <span x-text="activeBoxIndexLabel(currentIndex)">1/2</span>
-          <span aria-hidden="true">↻</span>
-        </button>
+          @click="stepZoom(1)"
+          :disabled="zoomScale >= maxZoom - 0.05"
+          aria-label="{{ t('capture.zoom_in_btn') }}"
+          title="{{ t('capture.zoom_in_btn') }}"
+        >+</button>
+      </div>
 
-        <button
-          type="button"
-          class="bbox-zoom-btn bbox-split-stage-btn"
-          x-show="itemBoxCount(currentIndex) > 1"
-          x-cloak
-          @click="splitActiveBox()"
-          title="{{ t('capture.split_part_hint') }}"
-        >
-          <span aria-hidden="true">⑂</span>
-          <span>{{ t("capture.split_part_btn") }}</span>
-        </button>
-      {% elif eff_boxes %}
-        <button
-          type="button"
-          class="bbox-zoom-btn bbox-zoom-box-btn"
-          :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
-          @click="zoomToActiveBox(1)"
-          title="{{ t('capture.zoom_box_hint') }}"
-        >
-          <span aria-hidden="true">🔍</span>
-          <span>{{ t("capture.zoom_box_btn") }}</span>
-        </button>
+      {% if eff_boxes %}
+        <div class="bbox-zoom-btn-group">
+          <button
+            type="button"
+            class="bbox-zoom-btn bbox-zoom-box-btn"
+            :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
+            @click="zoomToActiveBox(1)"
+            title="{{ t('capture.zoom_box_hint') }}"
+          >
+            <span aria-hidden="true">🔍</span>
+            <span>{{ t("capture.zoom_box_btn") }}</span>
+          </button>
+        </div>
       {% endif %}
     </div>
-  </div>
+  {% endif %}
 </div>

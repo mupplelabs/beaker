@@ -60,6 +60,9 @@
   --cyan: #58a6ff;
   --amber: #d29922;
   --amber-muted: rgba(210, 153, 34, 0.16);
+  --amber-text: #fbbf24;
+  --emerald: #34d399;
+  --stage-well-bg: #090d16;
   --rose: #f85149;
   --rose-muted: rgba(248, 81, 73, 0.16);
   --purple: #8b5cf6;
@@ -101,8 +104,13 @@
   --muted: var(--muted-light);
   --primary: #0969da;
   --primary-hover: #0550ae;
+  --primary-muted: rgba(9, 105, 218, 0.11);
   --cyan: #0969da;
   --accent: #1a7f37;
+  --accent-muted: rgba(26, 127, 55, 0.12);
+  --emerald: #047857;
+  --amber-text: #b45309;
+  --stage-well-bg: #e9eef5;
   --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.16);
   scrollbar-color: #64748b #e2e8f0;
@@ -1148,7 +1156,7 @@ dialog.kiosk-dialog::backdrop {
   width: 84px;
   height: 84px;
   border-radius: var(--radius-sm);
-  background: #090d16;
+  background: var(--stage-well-bg);
   border: 1px solid var(--border);
   object-fit: contain;
   flex-shrink: 0;
@@ -1159,7 +1167,7 @@ dialog.kiosk-dialog::backdrop {
   max-height: 280px;
   object-fit: contain;
   border-radius: var(--radius-md);
-  background: #090d16;
+  background: var(--stage-well-bg);
   border: 1px solid var(--border);
   display: block;
   margin-bottom: 12px;
@@ -1169,7 +1177,7 @@ dialog.kiosk-dialog::backdrop {
   display: flex;
   justify-content: center;
   align-items: center;
-  background: #090d16;
+  background: var(--stage-well-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 6px;
@@ -1300,7 +1308,7 @@ dialog.kiosk-dialog::backdrop {
   inline-size: 100%;
   padding: 6px;
   border-radius: var(--radius-sm);
-  background: rgba(15, 23, 42, 0.85);
+  background: var(--surface-elevated);
   border: 1px solid var(--border);
 }
 
@@ -1342,15 +1350,15 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .bbox-zoom-btn.is-active {
-  background: rgba(16, 185, 129, 0.18);
-  border-color: #10b981;
-  color: #34d399;
+  background: var(--accent-muted);
+  border-color: var(--accent);
+  color: var(--emerald);
 }
 
 .bbox-split-stage-btn {
   border-color: rgba(245, 158, 11, 0.55);
-  background: rgba(245, 158, 11, 0.12);
-  color: #fbbf24;
+  background: var(--amber-muted);
+  color: var(--amber-text);
 }
 
 .bbox-split-stage-btn:hover:not(:disabled) {
@@ -1452,7 +1460,7 @@ dialog.kiosk-dialog::backdrop {
   pointer-events: none;
 }
 
-/* Integrated Visual Stage Header: [ Gesamtansicht ] | [ Marking-Lupe ] + Tools */
+/* Unified Top Image Toolbar: Left [ Overview | Marking Loupe ] · Center [ Controls ] · Right [ + Draw Box ] */
 .visual-stage-header {
   display: flex;
   align-items: center;
@@ -1462,11 +1470,27 @@ dialog.kiosk-dialog::backdrop {
   flex-shrink: 0;
 }
 
+.visual-toolbar-left,
+.visual-toolbar-center,
+.visual-toolbar-right,
+.visual-loupe-tools,
+.visual-zoom-cluster,
+.macro-instance-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.visual-toolbar-center {
+  gap: 8px;
+}
+
 .visual-segmented-switch {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px;
+  gap: 4px;
+  padding: 3px;
   border-radius: var(--radius-md);
   background: var(--bg-editor);
   border: 1px solid var(--border);
@@ -1478,16 +1502,16 @@ dialog.kiosk-dialog::backdrop {
   background: transparent;
   color: var(--text-secondary);
   border-radius: var(--radius-sm);
-  min-block-size: var(--touch-min);
-  min-inline-size: var(--touch-min);
-  padding: 6px 12px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 5px 10px;
   font: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
@@ -1503,20 +1527,22 @@ dialog.kiosk-dialog::backdrop {
   color: var(--cyan);
 }
 
-.visual-header-tools,
-.visual-loupe-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.visual-tool-btn {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
-.visual-tool-btn {
+.visual-zoom-readout {
+  min-inline-size: 56px;
+}
+
+.kiosk-mode .visual-seg-btn,
+.kiosk-mode .visual-tool-btn {
   min-block-size: var(--touch-min);
   min-inline-size: var(--touch-min);
-  padding: 6px 12px;
-  font-size: 0.8rem;
-  font-weight: 700;
 }
 
 .visual-tool-btn.is-active {
@@ -1528,9 +1554,9 @@ dialog.kiosk-dialog::backdrop {
 .draw-mode-banner {
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(16, 185, 129, 0.5);
-  background: rgba(16, 185, 129, 0.12);
-  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: var(--accent-muted);
+  color: var(--emerald);
   font-size: 0.8rem;
   font-weight: 600;
   flex-shrink: 0;
@@ -1571,7 +1597,8 @@ dialog.kiosk-dialog::backdrop {
   inline-size: 100%;
   padding: 10px;
   min-block-size: 140px;
-  background: #060911;
+  background: var(--stage-well-bg);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
 }
 
@@ -1589,8 +1616,8 @@ dialog.kiosk-dialog::backdrop {
   display: block;
   max-inline-size: 100%;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
   transition: filter 0.15s ease;
 }
 
@@ -1598,40 +1625,17 @@ dialog.kiosk-dialog::backdrop {
   filter: contrast(1.58) brightness(1.1) saturate(1.08);
 }
 
-/* Contextual Split / Ungroup & Crop-AI Bar in Single-Item Inspector */
-.inspector-box-assist-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  margin-block-end: 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid rgba(56, 189, 248, 0.32);
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, var(--bg-editor) 100%);
-}
-
-.inspector-box-assist-btns {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.inspector-assist-btn {
-  min-block-size: var(--touch-min);
-  min-inline-size: var(--touch-min);
-  padding: 8px 14px;
-  font-size: 0.84rem;
+.chip-bulk-btn {
+  min-block-size: 36px;
+  min-inline-size: 44px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
   font-weight: 700;
 }
 
-.chip-bulk-btn {
+.kiosk-mode .chip-bulk-btn {
   min-block-size: var(--touch-min);
   min-inline-size: var(--touch-min);
-  padding: 6px 12px;
-  font-size: 0.8rem;
 }
 
 .batch-comp-list {
@@ -2707,7 +2711,7 @@ progress.beaker-progress::-moz-progress-bar {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: clamp(18px, 2.5vw, 26px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--shadow-card);
 }
 
 .capture-review-workspace {
@@ -2801,7 +2805,7 @@ progress.beaker-progress::-moz-progress-bar {
 .inspector-photo-stage {
   flex: 1 1 auto;
   min-block-size: 200px;
-  background: #090d16;
+  background: var(--stage-well-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 8px;
@@ -2857,24 +2861,26 @@ progress.beaker-progress::-moz-progress-bar {
 .inspector-chip-strip {
   flex-shrink: 0;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.inspector-chip-toolbar {
-  display: flex;
-  align-items: safe center;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }
 
+.inspector-chip-bulk-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .inspector-chip-list {
   display: flex;
+  flex: 1 1 auto;
+  min-inline-size: 0;
   flex-wrap: wrap;
-  flex-wrap: balance;
   gap: 6px;
-  max-block-size: 86px;
+  max-block-size: 82px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -2890,9 +2896,9 @@ progress.beaker-progress::-moz-progress-bar {
 }
 
 .inspector-part-chip.is-selected {
-  border-color: #10b981;
-  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.45);
-  background: rgba(16, 185, 129, 0.1);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35);
+  background: var(--accent-muted);
 }
 
 .inspector-part-chip.is-excluded {
@@ -2950,6 +2956,11 @@ progress.beaker-progress::-moz-progress-bar {
   color: #ff7b72;
 }
 
+[data-theme="light"] .inspector-chip-toggle-btn:hover,
+:root:has(> head > meta[name="color-scheme"][content="light"]) .inspector-chip-toggle-btn:hover {
+  color: #be123c;
+}
+
 .kiosk-mode .inspector-chip-select-btn,
 .kiosk-mode .inspector-chip-toggle-btn {
   min-block-size: var(--touch-min);
@@ -2984,17 +2995,27 @@ progress.beaker-progress::-moz-progress-bar {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inspector-nav-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .inspector-step-btn {
-  padding: 8px 14px;
-  min-block-size: var(--touch-min);
-  min-inline-size: var(--touch-min);
-  font-size: 0.84rem;
+  padding: 7px 12px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  font-size: 0.82rem;
+  font-weight: 700;
 }
 
 .kiosk-mode .inspector-step-btn {
   min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
 }
 
 .inspector-step-counter {
@@ -3367,7 +3388,8 @@ details.inspector-accordion:not([open])::details-content {
   border-color: var(--primary);
 }
 
-.ai-job-global-bar {
+.ai-job-global-bar,
+.review-resume-global-bar {
   margin-bottom: 16px;
   padding: 10px 16px;
   border-radius: var(--radius-md);
@@ -3378,6 +3400,11 @@ details.inspector-accordion:not([open])::details-content {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.review-resume-global-bar {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.1);
 }
 
 .capture-locked-fieldset {
@@ -3785,8 +3812,22 @@ details.inspector-accordion:not([open])::details-content {
   .visual-seg-btn,
   .visual-tool-btn,
   .bbox-zoom-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
     padding: 4px 8px;
     font-size: 0.75rem;
+  }
+
+  .inspector-nav-bar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .inspector-step-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    padding: 6px 10px;
+    font-size: 0.78rem;
   }
 
   .inspector-photo-stage {

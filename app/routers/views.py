@@ -103,6 +103,18 @@ async def _base_context(
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
     fp_srv = get_footprint_service()
     active_ai_job = AiJobService.get_running_job_for_user(current_user.id)
+    pending_review_job = None
+    if active_ai_job is None:
+        cand_job = await AiJobService.get_or_restore_unconsumed_job_for_user(
+            session, current_user.id
+        )
+        if (
+            cand_job is not None
+            and cand_job.status == "completed"
+            and cand_job.outcome is not None
+            and not cand_job.consumed
+        ):
+            pending_review_job = cand_job
     can_access_admin = current_user.has_any_permission(
         "system:admin",
         "location:manage",
@@ -133,6 +145,8 @@ async def _base_context(
         "active_nav": active_nav,
         "active_ai_job": active_ai_job,
         "ai_job_running": active_ai_job is not None,
+        "pending_review_job": pending_review_job,
+        "pending_review_count": pending_review_job.review_part_count if pending_review_job else 0,
         "restock_count": len(restock_entries),
         "global_item_count": int(total_items_q or 0),
         "electronics_item_count": domain_counts["electronics"],
@@ -660,13 +674,16 @@ async def capture_item_view(
     )
     t_fn = i18n.make_translator(locale)
 
+    explicit_location_id = location_id
     job = (
-        AiJobService.get_job(job_id.strip())
+        await AiJobService.get_or_restore_job(session, job_id.strip(), current_user.id)
         if job_id.strip()
-        else AiJobService.get_active_or_unconsumed_job_for_user(current_user.id)
+        else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
     )
 
-    extra_review_ctx: dict[str, Any] = {}
+    extra_review_ctx: dict[str, Any] = {
+        "explicit_location_id": explicit_location_id,
+    }
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
     elif error == "invalid_image":
@@ -686,6 +703,7 @@ async def capture_item_view(
             extra_review_ctx["detections"] = job.outcome.detections
             extra_review_ctx["fp_resolved"] = job.fp_resolved
             extra_review_ctx["fp_map"] = job.fp_map
+            extra_review_ctx["saved_inspector_state"] = job.inspector_state
         elif job.status == "failed" and not job.consumed:
             extra_review_ctx["capture_error"] = job.error_message or t_fn("capture.fallback_notice")
 
@@ -835,6 +853,7 @@ async def start_capture_job_route(
                     return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
                 return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
 
+    await AiJobService.clear_persisted_session_for_user(session, current_user.id)
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=prompt_text,
@@ -876,7 +895,7 @@ async def poll_capture_job_htmx(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    job = AiJobService.get_job(job_id)
+    job = await AiJobService.get_or_restore_job(session, job_id, current_user.id)
     if job is not None and job.status == "running":
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -922,6 +941,8 @@ async def poll_capture_job_htmx(
         session,
         current_user,
         active_nav="capture",
+        capture_job=job,
+        saved_inspector_state=job.inspector_state if job else None,
         prompt_text=job.prompt_text if job else "",
         outcome=outcome,
         draft=outcome.result if outcome else None,
@@ -954,6 +975,7 @@ async def cancel_capture_job_route(
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> Response:
     job = await AiJobService.cancel_job(job_id, user_id=current_user.id)
+    await AiJobService.clear_persisted_session_for_user(session, current_user.id)
     if (
         request.headers.get("HX-Request") == "true"
         and request.headers.get("HX-Target") == "capture-review-stage"
@@ -985,13 +1007,46 @@ async def cancel_capture_job_route(
     return RedirectResponse(url=referer, status_code=303)
 
 
-@router.post("/items/capture/jobs/dismiss")
-async def dismiss_capture_review_route(
+@router.post("/items/capture/jobs/{job_id}/state")
+async def save_capture_inspector_state_route(
+    job_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, Any]:
+    raw_body = await request.body()
+    if not raw_body:
+        raise HTTPException(status_code=400, detail="Empty inspector state payload.")
+    try:
+        parsed = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON inspector state.") from exc
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Inspector state must be a JSON object.")
+
+    saved_job = await AiJobService.save_inspector_state(
+        session,
+        user_id=current_user.id,
+        job_id=job_id.strip(),
+        state=parsed,
+    )
+    if saved_job is None:
+        return {"ok": False, "reason": "not_active"}
+    return {
+        "ok": True,
+        "job_id": saved_job.job_id,
+        "updated_at": saved_job.inspector_state.get("updatedAt") if saved_job.inspector_state else None,
+    }
+
+
+@router.post("/items/capture/jobs/dismiss")
+async def dismiss_capture_review_route(
+    request: Request,
+    return_to: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
-    AiJobService.mark_consumed_for_user(current_user.id)
+    await AiJobService.consume_for_user(session, current_user.id)
     if request.headers.get("HX-Request") == "true":
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -1007,8 +1062,15 @@ async def dismiss_capture_review_route(
             preselected_location_id=None,
             prefill_value="",
         )
-        return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-    return RedirectResponse(url="/items/capture", status_code=303)
+        resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+        resp.headers["HX-Trigger"] = json.dumps(
+            {"beakerInspectorDismissed": {"userId": current_user.id}}
+        )
+        return resp
+    target_url = return_to.strip()
+    if not target_url.startswith("/") or target_url.startswith("//"):
+        target_url = "/items/capture"
+    return RedirectResponse(url=target_url, status_code=303)
 
 
 @router.post("/items/capture/analyze", response_class=HTMLResponse)
@@ -1092,12 +1154,27 @@ async def analyze_capture_htmx(
             fp_map[idx] = fp_srv.resolve_one(
                 ditem.attributes.get("footprint") or ditem.attributes.get("package")
             )
+        sync_job = await AiJobService.register_completed_job(
+            session,
+            user_id=current_user.id,
+            prompt_text=prompt_text,
+            storage_location_id=loc_int,
+            target_language=target_lang,  # type: ignore[arg-type]
+            staged_image_url=staged_image_url,
+            image_meta=processed_img,
+            outcome=outcome,
+            fp_resolved=fp_resolved,
+            fp_map=fp_map,
+        )
+    else:
+        sync_job = None
 
     ctx = await _base_context(
         request,
         session,
         current_user,
         active_nav="capture",
+        capture_job=sync_job,
         prompt_text=prompt_text,
         outcome=outcome,
         draft=draft,
@@ -1282,7 +1359,7 @@ async def create_item_form(
         attributes=attrs,
         image_path=img_path,
     )
-    AiJobService.mark_consumed_for_user(current_user.id)
+    await AiJobService.consume_for_user(session, current_user.id)
 
     settings = get_settings()
     should_contribute = contribute_to_partlens.lower() in ("true", "1", "on", "yes")
@@ -1463,7 +1540,7 @@ async def create_items_batch_form(
                 payload=payload,
             )
 
-    AiJobService.mark_consumed_for_user(current_user.id)
+    await AiJobService.consume_for_user(session, current_user.id)
     if len(created_ids) == 1:
         return RedirectResponse(url=f"/items/{created_ids[0]}", status_code=303)
     if len(created_ids) > 1:

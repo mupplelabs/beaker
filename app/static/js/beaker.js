@@ -44,6 +44,23 @@ window.addEventListener("storage", (event) => {
   }
 });
 
+window.beakerInspectorStorageKey = function beakerInspectorStorageKey(userId = "1") {
+  return `beaker.captureInspectorState.v1.${String(userId || "1")}`;
+};
+
+window.beakerClearCaptureInspectorState = function beakerClearCaptureInspectorState(userId = "1") {
+  try {
+    localStorage.removeItem(window.beakerInspectorStorageKey(userId));
+  } catch (_err) {
+    // Ignore restricted storage mode
+  }
+};
+
+document.addEventListener("beakerInspectorDismissed", (event) => {
+  const uid = event && event.detail && event.detail.userId ? event.detail.userId : "1";
+  window.beakerClearCaptureInspectorState(uid);
+});
+
 document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
@@ -396,6 +413,7 @@ document.addEventListener("alpine:init", () => {
     pinchStart: null,
     animTimer: null,
     drawDraft: null,
+    pendingViewport: null,
 
     init() {
       this.activePointers = new Map();
@@ -412,10 +430,68 @@ document.addEventListener("alpine:init", () => {
         this.boxes = [];
       }
       if (this.inspectorMode) {
+        if (this.$refs.stageImg) {
+          this.$refs.stageImg.addEventListener("load", () => {
+            this.$nextTick(() => this.tryApplyPendingViewport());
+          });
+        }
         this.$nextTick(() => {
           this.inspectorDynamicReady = true;
+          this.tryApplyPendingViewport();
         });
       }
+    },
+
+    notifyInspectorViewport() {
+      if (!this.inspectorMode || typeof this.onStageViewportChange !== "function") return;
+      const { w, h } = this.baseDimensions();
+      const s = Number(this.zoomScale) || 1;
+      const panRatioX = w > 0 && s > 1.005 ? (Number(this.panX) || 0) / w : 0;
+      const panRatioY = h > 0 && s > 1.005 ? (Number(this.panY) || 0) / h : 0;
+      this.onStageViewportChange({
+        zoomScale: s,
+        panRatioX,
+        panRatioY,
+        focusedBoxIdx: this.focusedBoxIdx,
+        groupCursorMap: { ...(this.groupCursorMap || {}) },
+      });
+    },
+
+    onRestoreStageViewport(vp) {
+      if (!this.inspectorMode || !vp || typeof vp !== "object") return;
+      this.pendingViewport = vp;
+      this.tryApplyPendingViewport();
+    },
+
+    tryApplyPendingViewport() {
+      const vp = this.pendingViewport;
+      if (!vp) return;
+      if (vp.groupCursorMap && typeof vp.groupCursorMap === "object") {
+        this.groupCursorMap = { ...vp.groupCursorMap };
+      }
+      const scale = Math.max(this.minZoom, Math.min(this.maxZoom, Number(vp.zoomScale) || 1));
+      if (scale <= 1.005) {
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.focusedBoxIdx = null;
+        this.pendingViewport = null;
+        return;
+      }
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) {
+        // Stage is hidden (e.g. Loupe tab active) or image still loading; keep queued
+        return;
+      }
+      const rawPanX = (Number(vp.panRatioX) || 0) * w;
+      const rawPanY = (Number(vp.panRatioY) || 0) * h;
+      const clamped = this.clampPan(rawPanX, rawPanY, scale);
+      this.zoomScale = scale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+      this.focusedBoxIdx = typeof vp.focusedBoxIdx === "number" ? vp.focusedBoxIdx : null;
+      this.pendingViewport = null;
+      this.notifyInspectorViewport();
     },
 
     stageTransformStyle() {
@@ -471,6 +547,7 @@ document.addEventListener("alpine:init", () => {
         this.panX = 0;
         this.panY = 0;
         this.focusedBoxIdx = null;
+        this.notifyInspectorViewport();
         return;
       }
       const ix = (px - this.panX) / oldScale;
@@ -480,6 +557,7 @@ document.addEventListener("alpine:init", () => {
       this.zoomScale = nextScale;
       this.panX = clamped.x;
       this.panY = clamped.y;
+      this.notifyInspectorViewport();
     },
 
     stepZoom(direction) {
@@ -495,6 +573,8 @@ document.addEventListener("alpine:init", () => {
       this.panX = 0;
       this.panY = 0;
       this.focusedBoxIdx = null;
+      this.pendingViewport = null;
+      this.notifyInspectorViewport();
     },
 
     boxesForGroup(groupNum) {
@@ -539,6 +619,7 @@ document.addEventListener("alpine:init", () => {
       this.panX = clamped.x;
       this.panY = clamped.y;
       this.focusedBoxIdx = typeof box.idx === "number" ? box.idx : 0;
+      this.notifyInspectorViewport();
     },
 
     toggleZoomBox(boxIdx) {
@@ -577,6 +658,12 @@ document.addEventListener("alpine:init", () => {
           detail: { group: g, cursor: nextCur },
         })
       );
+    },
+
+    onExternalStepZoom(detail) {
+      if (!this.inspectorMode) return;
+      const dir = detail && typeof detail.direction === "number" ? detail.direction : 1;
+      this.stepZoom(dir);
     },
 
     onExternalFocusBox(detail) {
@@ -693,6 +780,7 @@ document.addEventListener("alpine:init", () => {
           );
           this.panX = clamped.x;
           this.panY = clamped.y;
+          this.notifyInspectorViewport();
         }
       }
     },
@@ -904,6 +992,325 @@ document.addEventListener("alpine:init", () => {
     macroHighContrast: false,
     ocrApplyTarget: "both",
     uidSeq: 0,
+    jobId: "",
+    userId: "1",
+    contributeToPartlens: true,
+    inspectorScrollTop: 0,
+    stageViewport: {
+      zoomScale: 1,
+      panRatioX: 0,
+      panRatioY: 0,
+      focusedBoxIdx: null,
+      groupCursorMap: {},
+    },
+    inspectorHydrated: false,
+    isDismissing: false,
+    isSubmitting: false,
+    saveTimer: null,
+    _onPageHideBound: null,
+    _onVisChangeBound: null,
+    _onMacroSyncBound: null,
+    _onApplyValBound: null,
+
+    serializeInspectorState() {
+      return {
+        jobId: this.jobId,
+        userId: this.userId,
+        updatedAt: Date.now(),
+        currentIndex: this.currentIndex,
+        stageViewMode: this.stageViewMode,
+        drawBoxMode: Boolean(this.drawBoxMode),
+        macroRotation: Number(this.macroRotation) || 0,
+        macroHighContrast: Boolean(this.macroHighContrast),
+        ocrApplyTarget: this.ocrApplyTarget === "mpn" ? "mpn" : "both",
+        boxCursorByUid: { ...(this.boxCursorByUid || {}) },
+        uidSeq: Number(this.uidSeq) || 0,
+        contributeToPartlens: Boolean(this.contributeToPartlens),
+        inspectorScrollTop: Number(this.inspectorScrollTop) || 0,
+        stageViewport: {
+          zoomScale: Number(this.stageViewport && this.stageViewport.zoomScale) || 1,
+          panRatioX: Number(this.stageViewport && this.stageViewport.panRatioX) || 0,
+          panRatioY: Number(this.stageViewport && this.stageViewport.panRatioY) || 0,
+          focusedBoxIdx:
+            this.stageViewport && typeof this.stageViewport.focusedBoxIdx === "number"
+              ? this.stageViewport.focusedBoxIdx
+              : null,
+          groupCursorMap: {
+            ...((this.stageViewport && this.stageViewport.groupCursorMap) || {}),
+          },
+        },
+        items: this.items.map((it) => ({
+          uid: it.uid,
+          included: Boolean(it.included),
+          isManualBox: Boolean(it.isManualBox),
+          isSplitChild: Boolean(it.isSplitChild),
+          cropError: it.cropError || "",
+          cropTelemetry: it.cropTelemetry || "",
+          accordionOpen: Boolean(it.accordionOpen),
+          name: it.name || "",
+          mpn: it.mpn || "",
+          quantity: typeof it.quantity === "number" ? it.quantity : Number(it.quantity) || 0,
+          categoryPath: it.categoryPath || "Electronics",
+          isNewCategory: Boolean(it.isNewCategory),
+          approveNewCategory: it.approveNewCategory !== false,
+          storageLocationId: String(it.storageLocationId ?? ""),
+          footprint: it.footprint || "",
+          imageUrl: it.imageUrl || "",
+          library: it.library || "",
+          description: it.description || "",
+          value: it.value || "",
+          package: it.package || "",
+          manufacturer: it.manufacturer || "",
+          voltage: it.voltage || "",
+          minQuantity:
+            typeof it.minQuantity === "number" ? it.minQuantity : Number(it.minQuantity) || 0,
+          unit: it.unit || "pcs",
+          datasheetUrl: it.datasheetUrl || "",
+          componentClass: it.componentClass || "",
+          ocrText: it.ocrText || it.detected_ocr || "",
+          detected_ocr: it.ocrText || it.detected_ocr || "",
+          boxes: Array.isArray(it.boxes)
+            ? it.boxes.map((b, bIdx) => ({
+                id: b.id || `box-${it.uid}-${bIdx}`,
+                x: Number(b.x) || 0,
+                y: Number(b.y) || 0,
+                w: Math.max(0.015, Number(b.w) || 0.1),
+                h: Math.max(0.015, Number(b.h) || 0.1),
+                label: b.label || "",
+                ocr: b.ocr || "",
+              }))
+            : [],
+        })),
+      };
+    },
+
+    persistLocalSnapshot() {
+      if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return null;
+      const snap = this.serializeInspectorState();
+      try {
+        localStorage.setItem(
+          window.beakerInspectorStorageKey(this.userId),
+          JSON.stringify(snap)
+        );
+      } catch (_err) {
+        // Ignore storage quota / private kiosk restriction
+      }
+      return snap;
+    },
+
+    async syncStateToServer(useBeacon = false) {
+      if (!this.inspectorHydrated || this.isDismissing || this.isSubmitting || !this.jobId) {
+        return;
+      }
+      const snap = this.persistLocalSnapshot();
+      if (!snap) return;
+      const url = `/items/capture/jobs/${encodeURIComponent(this.jobId)}/state`;
+      const bodyStr = JSON.stringify(snap);
+      if (useBeacon && navigator && typeof navigator.sendBeacon === "function") {
+        try {
+          const blob = new Blob([bodyStr], { type: "application/json" });
+          if (navigator.sendBeacon(url, blob)) {
+            return;
+          }
+        } catch (_err) {}
+      }
+      try {
+        await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
+          keepalive: Boolean(useBeacon),
+        });
+      } catch (_err) {
+        // LocalStorage retains full snapshot offline
+      }
+    },
+
+    scheduleSaveState(immediateRemote = false) {
+      if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return;
+      queueMicrotask(() => {
+        if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return;
+        this.persistLocalSnapshot();
+        if (this.saveTimer) {
+          clearTimeout(this.saveTimer);
+          this.saveTimer = null;
+        }
+        if (immediateRemote) {
+          this.syncStateToServer(false);
+        } else {
+          this.saveTimer = setTimeout(() => {
+            this.saveTimer = null;
+            this.syncStateToServer(false);
+          }, 300);
+        }
+      });
+    },
+
+    clearPersistedState() {
+      this.isDismissing = true;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      window.beakerClearCaptureInspectorState(this.userId);
+    },
+
+    onReviewFormSubmit() {
+      this.isSubmitting = true;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      this.persistLocalSnapshot();
+    },
+
+    onAccordionToggle(idx, isOpen) {
+      if (this.items[idx]) {
+        const nextOpen = Boolean(isOpen);
+        if (Boolean(this.items[idx].accordionOpen) !== nextOpen) {
+          this.items[idx].accordionOpen = nextOpen;
+          this.scheduleSaveState(false);
+        }
+      }
+    },
+
+    onDetailsCaptureToggle(event) {
+      if (!this.inspectorHydrated) return;
+      const tgt = event && event.target;
+      if (!tgt || !tgt.classList || !tgt.classList.contains("inspector-accordion")) return;
+      const allAccordions = Array.from(this.$el.querySelectorAll("details.inspector-accordion"));
+      const idx = allAccordions.indexOf(tgt);
+      if (idx >= 0) {
+        this.onAccordionToggle(idx, Boolean(tgt.open));
+      }
+    },
+
+    syncAccordionDomState() {
+      const allAccordions = Array.from(this.$el.querySelectorAll("details.inspector-accordion"));
+      allAccordions.forEach((el, idx) => {
+        if (this.items[idx]) {
+          el.open = Boolean(this.items[idx].accordionOpen);
+        }
+      });
+    },
+
+    onInspectorScroll(event) {
+      if (!this.inspectorHydrated) return;
+      const el = event && event.target ? event.target : this.$refs.inspectorScrollEl;
+      if (!el) return;
+      this.inspectorScrollTop = Math.max(0, Math.round(el.scrollTop || 0));
+      this.scheduleSaveState(false);
+    },
+
+    onStageViewportChange(vp) {
+      if (!vp || typeof vp !== "object") return;
+      this.stageViewport = {
+        zoomScale: Number(vp.zoomScale) || 1,
+        panRatioX: Number(vp.panRatioX) || 0,
+        panRatioY: Number(vp.panRatioY) || 0,
+        focusedBoxIdx: typeof vp.focusedBoxIdx === "number" ? vp.focusedBoxIdx : null,
+        groupCursorMap: { ...(vp.groupCursorMap || {}) },
+      };
+      this.scheduleSaveState(false);
+    },
+
+    applySavedSnapshot(snap) {
+      if (!snap || typeof snap !== "object") return;
+      if (Array.isArray(snap.items) && snap.items.length > 0) {
+        const map = {};
+        const excluded = {};
+        this.items = snap.items.map((it, idx) => {
+          const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
+          const normBoxes = rawBoxes.map((b, bIdx) => ({
+            id: b.id || `box-saved-${idx}-${bIdx}`,
+            x: Number(b.x) || 0,
+            y: Number(b.y) || 0,
+            w: Math.max(0.015, Number(b.w) || 0.1),
+            h: Math.max(0.015, Number(b.h) || 0.1),
+            label: b.label || "",
+            ocr: b.ocr || "",
+          }));
+          const included = it.included !== false;
+          if (!included) excluded[idx] = true;
+          map[idx] = {
+            id: it.footprint || "",
+            imageUrl: it.imageUrl || "",
+            library: it.library || "",
+          };
+          const qtyNum = Number(it.quantity);
+          return {
+            uid: it.uid || `item-${idx}`,
+            included,
+            isManualBox: Boolean(it.isManualBox),
+            isSplitChild: Boolean(it.isSplitChild),
+            analyzingCrop: false,
+            cropError: it.cropError || "",
+            cropTelemetry: it.cropTelemetry || "",
+            accordionOpen: Boolean(it.accordionOpen),
+            name: it.name ?? "",
+            mpn: it.mpn ?? "",
+            quantity: Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 1,
+            categoryPath: it.categoryPath || "Electronics",
+            isNewCategory: Boolean(it.isNewCategory),
+            approveNewCategory: it.approveNewCategory !== false,
+            storageLocationId: String(it.storageLocationId ?? ""),
+            footprint: it.footprint || "",
+            imageUrl: it.imageUrl || "",
+            library: it.library || "",
+            description: it.description ?? "",
+            value: it.value ?? "",
+            package: it.package ?? "",
+            manufacturer: it.manufacturer ?? "",
+            voltage: it.voltage ?? "",
+            minQuantity:
+              typeof it.minQuantity === "number" && Number.isFinite(it.minQuantity)
+                ? it.minQuantity
+                : 2,
+            unit: it.unit || "pcs",
+            datasheetUrl: it.datasheetUrl ?? "",
+            componentClass: it.componentClass ?? "",
+            ocrText: it.ocrText ?? it.detected_ocr ?? "",
+            detected_ocr: it.ocrText ?? it.detected_ocr ?? "",
+            boxes: normBoxes,
+          };
+        });
+        this.itemFootprints = map;
+        this.excludedMap = excluded;
+        this.batchTotal = this.items.length;
+        if (map[0]) {
+          this.footprintValue = map[0].id || "";
+          this.previewImageUrl = map[0].imageUrl || "";
+          this.previewLibrary = map[0].library || "";
+        }
+      }
+
+      const maxIdx = Math.max(0, this.items.length - 1);
+      this.currentIndex = Math.max(0, Math.min(maxIdx, Number(snap.currentIndex) || 0));
+      this.activeGroup = this.currentIndex + 1;
+      this.stageViewMode = snap.stageViewMode === "loupe" ? "loupe" : "overview";
+      this.drawBoxMode = Boolean(snap.drawBoxMode) && this.stageViewMode === "overview";
+      this.macroRotation = (((Number(snap.macroRotation) || 0) % 360) + 360) % 360;
+      this.macroHighContrast = Boolean(snap.macroHighContrast);
+      this.ocrApplyTarget = snap.ocrApplyTarget === "mpn" ? "mpn" : "both";
+      if (snap.boxCursorByUid && typeof snap.boxCursorByUid === "object") {
+        this.boxCursorByUid = { ...snap.boxCursorByUid };
+      }
+      this.uidSeq = Math.max(this.uidSeq, Number(snap.uidSeq) || 0);
+      this.contributeToPartlens = snap.contributeToPartlens !== false;
+      this.inspectorScrollTop = Math.max(0, Number(snap.inspectorScrollTop) || 0);
+      if (snap.stageViewport && typeof snap.stageViewport === "object") {
+        this.stageViewport = {
+          zoomScale: Number(snap.stageViewport.zoomScale) || 1,
+          panRatioX: Number(snap.stageViewport.panRatioX) || 0,
+          panRatioY: Number(snap.stageViewport.panRatioY) || 0,
+          focusedBoxIdx:
+            typeof snap.stageViewport.focusedBoxIdx === "number"
+              ? snap.stageViewport.focusedBoxIdx
+              : null,
+          groupCursorMap: { ...(snap.stageViewport.groupCursorMap || {}) },
+        };
+      }
+    },
 
     get totalItems() {
       return this.items.length > 0 ? this.items.length : this.batchTotal;
@@ -957,12 +1364,23 @@ document.addEventListener("alpine:init", () => {
       if (!parts.length) return [];
       const seen = new Set();
       const unique = [];
-      parts.forEach((tok) => {
-        const norm = tok.toUpperCase();
+      const pushUnique = (val) => {
+        const cleanVal = String(val || "").trim();
+        if (!cleanVal) return;
+        const norm = cleanVal.toUpperCase();
         if (!seen.has(norm)) {
           seen.add(norm);
-          unique.push(tok);
+          unique.push(cleanVal);
         }
+      };
+      parts.forEach((tok) => {
+        const tiMatch = tok.match(
+          /^L(0(?:6[124]|7[124]|8[124])(?:C|CP|CD|CDR|CN|IP|ID|IDR|IN|I|P|D|DR|N|AC|ACP|ACD|ACDR|BC|BCP)?|431(?:C|CP|CLP|I|ILP|LP|A|ACLP)?)$/i
+        );
+        if (tiMatch) {
+          pushUnique(`TL${tiMatch[1].toUpperCase()}`);
+        }
+        pushUnique(tok);
       });
       const tokens = unique.map((tok, i) => ({
         key: `tok-${i}-${tok}`,
@@ -1030,6 +1448,7 @@ document.addEventListener("alpine:init", () => {
         this.items[idx].included = !this.items[idx].included;
       }
       this.excludedMap = { ...this.excludedMap, [idx]: !this.excludedMap[idx] };
+      this.scheduleSaveState(false);
     },
 
     selectAllBatch() {
@@ -1037,6 +1456,7 @@ document.addEventListener("alpine:init", () => {
         it.included = true;
       });
       this.excludedMap = {};
+      this.scheduleSaveState(false);
     },
 
     deselectAllBatch() {
@@ -1048,6 +1468,7 @@ document.addEventListener("alpine:init", () => {
         next[i] = true;
       }
       this.excludedMap = next;
+      this.scheduleSaveState(false);
     },
 
     selectItem(idx) {
@@ -1065,6 +1486,7 @@ document.addEventListener("alpine:init", () => {
           detail: { group: this.activeGroup },
         })
       );
+      this.scheduleSaveState(false);
     },
 
     selectBoxOnStage(itemIdx, localIdx) {
@@ -1074,6 +1496,43 @@ document.addEventListener("alpine:init", () => {
         this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
       }
       this.selectItem(itemIdx);
+    },
+
+    openBoxInLoupe(itemIdx, localIdx = 0) {
+      const total = this.totalItems;
+      const clampedItem = Math.max(0, Math.min(total - 1, Number(itemIdx) || 0));
+      const it = this.items[clampedItem];
+      const changed = this.currentIndex !== clampedItem;
+      this.currentIndex = clampedItem;
+      this.activeGroup = clampedItem + 1;
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const clampedLocal = Math.max(0, Math.min(it.boxes.length - 1, Number(localIdx) || 0));
+        this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
+      }
+      if (changed) {
+        this.macroRotation = 0;
+      }
+      this.setStageViewMode("loupe");
+    },
+
+    stageZoomScaleVal() {
+      return Math.max(1, Number(this.stageViewport && this.stageViewport.zoomScale) || 1);
+    },
+
+    stageZoomLabel() {
+      return `${Math.round(this.stageZoomScaleVal() * 100)}%`;
+    },
+
+    stepStageZoom(direction) {
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-step-zoom", {
+          detail: { direction: Number(direction) >= 0 ? 1 : -1 },
+        })
+      );
+    },
+
+    resetStageZoom() {
+      window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
     },
 
     prevItem() {
@@ -1195,7 +1654,18 @@ document.addEventListener("alpine:init", () => {
       if (next === "loupe") {
         this.drawBoxMode = false;
         this.$nextTick(() => this.renderMacroCrop());
+      } else {
+        this.$nextTick(() => {
+          if (this.stageViewport && this.stageViewport.zoomScale > 1.005) {
+            window.dispatchEvent(
+              new CustomEvent("beaker-stage-restore-viewport", {
+                detail: this.stageViewport,
+              })
+            );
+          }
+        });
       }
+      this.scheduleSaveState(false);
     },
 
     toggleStageViewMode() {
@@ -1207,6 +1677,7 @@ document.addEventListener("alpine:init", () => {
         this.stageViewMode = "overview";
       }
       this.drawBoxMode = !this.drawBoxMode;
+      this.scheduleSaveState(false);
     },
 
     commitDrawnBox(rect) {
@@ -1261,6 +1732,7 @@ document.addEventListener("alpine:init", () => {
       this.batchTotal = this.items.length;
       this.drawBoxMode = false;
       this.selectItem(this.items.length - 1);
+      this.scheduleSaveState(true);
     },
 
     splitActiveBox() {
@@ -1319,6 +1791,7 @@ document.addEventListener("alpine:init", () => {
       this.items.splice(idx + 1, 0, splitItem);
       this.batchTotal = this.items.length;
       this.selectItem(idx + 1);
+      this.scheduleSaveState(true);
     },
 
     canAnalyzeCrop(idx) {
@@ -1400,10 +1873,13 @@ document.addEventListener("alpine:init", () => {
         it.cropError = String(err && err.message ? err.message : err);
       } finally {
         it.analyzingCrop = false;
+        this.scheduleSaveState(true);
       }
     },
 
     init() {
+      this.jobId = (this.$el.dataset.jobId || "").trim();
+      this.userId = (this.$el.dataset.userId || "1").trim() || "1";
       this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
       try {
@@ -1462,6 +1938,7 @@ document.addEventListener("alpine:init", () => {
                 analyzingCrop: false,
                 cropError: "",
                 cropTelemetry: "",
+                accordionOpen: false,
                 name: it.name || "",
                 mpn: it.mpn || "",
                 quantity: defaultQty,
@@ -1502,6 +1979,62 @@ document.addEventListener("alpine:init", () => {
         }
       } catch (_err) {}
 
+      let serverSnap = null;
+      try {
+        const rawSaved = this.$el.dataset.savedInspectorState;
+        if (rawSaved) {
+          const parsedSaved = JSON.parse(rawSaved);
+          if (
+            parsedSaved &&
+            typeof parsedSaved === "object" &&
+            (!this.jobId || !parsedSaved.jobId || parsedSaved.jobId === this.jobId)
+          ) {
+            serverSnap = parsedSaved;
+          }
+        }
+      } catch (_err) {}
+
+      let localSnap = null;
+      if (this.jobId) {
+        try {
+          const rawLocal = localStorage.getItem(
+            window.beakerInspectorStorageKey(this.userId)
+          );
+          if (rawLocal) {
+            const parsedLocal = JSON.parse(rawLocal);
+            if (
+              parsedLocal &&
+              typeof parsedLocal === "object" &&
+              parsedLocal.jobId === this.jobId
+            ) {
+              localSnap = parsedLocal;
+            }
+          }
+        } catch (_err) {}
+      }
+
+      const serverTs = serverSnap ? Number(serverSnap.updatedAt) || 0 : -1;
+      const localTs = localSnap ? Number(localSnap.updatedAt) || 0 : -1;
+      const chosenSnap = localTs >= serverTs ? localSnap || serverSnap : serverSnap;
+      const localWasNewer = Boolean(localSnap && localTs > serverTs);
+
+      if (chosenSnap) {
+        this.applySavedSnapshot(chosenSnap);
+      }
+
+      let contextMutated = false;
+      const explicitLoc = (this.$el.dataset.explicitLocation || "").trim();
+      if (explicitLoc && this.items[this.currentIndex] && !this.items[this.currentIndex].storageLocationId) {
+        this.items[this.currentIndex].storageLocationId = explicitLoc;
+        contextMutated = true;
+      }
+      const prefillVal = (this.$el.dataset.prefillValue || "").trim();
+      if (prefillVal && this.items[this.currentIndex] && !this.items[this.currentIndex].value) {
+        this.items[this.currentIndex].value = prefillVal;
+        this.items[this.currentIndex].accordionOpen = true;
+        contextMutated = true;
+      }
+
       if (this.stagedImageUrl) {
         const img = new Image();
         img.onload = () => {
@@ -1512,7 +2045,7 @@ document.addEventListener("alpine:init", () => {
         this.macroSourceImg = img;
       }
 
-      window.addEventListener("beaker-macro-sync-cursor", (ev) => {
+      this._onMacroSyncBound = (ev) => {
         if (!ev.detail || typeof ev.detail.group !== "number") return;
         const g = ev.detail.group;
         const it = this.items[g - 1];
@@ -1523,7 +2056,9 @@ document.addEventListener("alpine:init", () => {
           };
         }
         this.$nextTick(() => this.renderMacroCrop());
-      });
+        this.scheduleSaveState(false);
+      };
+      window.addEventListener("beaker-macro-sync-cursor", this._onMacroSyncBound);
 
       for (let i = 0; i < this.items.length; i++) {
         const fid = this.fpIdFor(i);
@@ -1533,10 +2068,11 @@ document.addEventListener("alpine:init", () => {
         }
       }
 
-      window.addEventListener("beaker-apply-value", (ev) => {
+      this._onApplyValBound = (ev) => {
         if (!ev.detail || !ev.detail.value) return;
         if (this.items[this.currentIndex]) {
           this.items[this.currentIndex].value = ev.detail.value;
+          this.items[this.currentIndex].accordionOpen = true;
         }
         const activeValEl = document.getElementById(`inspector-val-${this.currentIndex}`);
         if (activeValEl) {
@@ -1546,7 +2082,62 @@ document.addEventListener("alpine:init", () => {
         } else if (this.$refs.valueInput) {
           this.$refs.valueInput.value = ev.detail.value;
         }
+        this.scheduleSaveState(true);
+      };
+      window.addEventListener("beaker-apply-value", this._onApplyValBound);
+
+      this._onPageHideBound = () => {
+        this.syncStateToServer(true);
+      };
+      this._onVisChangeBound = () => {
+        if (document.visibilityState === "hidden") {
+          this.syncStateToServer(true);
+        }
+      };
+      window.addEventListener("pagehide", this._onPageHideBound);
+      document.addEventListener("visibilitychange", this._onVisChangeBound);
+
+      this.inspectorHydrated = true;
+      this.persistLocalSnapshot();
+      if (localWasNewer || contextMutated) {
+        this.syncStateToServer(false);
+      }
+
+      this.$nextTick(() => {
+        this.syncAccordionDomState();
+        if (this.$refs.inspectorScrollEl && this.inspectorScrollTop > 0) {
+          this.$refs.inspectorScrollEl.scrollTop = this.inspectorScrollTop;
+        }
+        if (this.stageViewport && (this.stageViewport.zoomScale > 1.005 || Object.keys(this.stageViewport.groupCursorMap || {}).length > 0)) {
+          window.dispatchEvent(
+            new CustomEvent("beaker-stage-restore-viewport", {
+              detail: this.stageViewport,
+            })
+          );
+        }
       });
+    },
+
+    destroy() {
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      if (!this.isDismissing && !this.isSubmitting && this.inspectorHydrated) {
+        this.syncStateToServer(true);
+      }
+      if (this._onPageHideBound) {
+        window.removeEventListener("pagehide", this._onPageHideBound);
+      }
+      if (this._onVisChangeBound) {
+        document.removeEventListener("visibilitychange", this._onVisChangeBound);
+      }
+      if (this._onMacroSyncBound) {
+        window.removeEventListener("beaker-macro-sync-cursor", this._onMacroSyncBound);
+      }
+      if (this._onApplyValBound) {
+        window.removeEventListener("beaker-apply-value", this._onApplyValBound);
+      }
     },
 
     activeMacroBoxes() {
@@ -1603,15 +2194,18 @@ document.addEventListener("alpine:init", () => {
           })
         );
       }
+      this.scheduleSaveState(false);
     },
 
     rotateMacroCrop() {
       this.macroRotation = (this.macroRotation + 90) % 360;
       this.$nextTick(() => this.renderMacroCrop());
+      this.scheduleSaveState(false);
     },
 
     toggleMacroContrast() {
       this.macroHighContrast = !this.macroHighContrast;
+      this.scheduleSaveState(false);
     },
 
     focusMacroInStage(toggle = false) {
@@ -1776,6 +2370,7 @@ document.addEventListener("alpine:init", () => {
           this.previewImageUrl = "";
           this.previewLibrary = "";
         }
+        this.scheduleSaveState(false);
         return;
       }
       try {
@@ -1798,6 +2393,7 @@ document.addEventListener("alpine:init", () => {
             this.previewImageUrl = img;
             this.previewLibrary = lib;
           }
+          this.scheduleSaveState(false);
         }
       } catch (_e) {
         // Offline / ignore
@@ -1868,6 +2464,7 @@ document.addEventListener("alpine:init", () => {
         this.previewLibrary = fp.library || "";
       }
       this.closeCatalog();
+      this.scheduleSaveState(true);
     },
   }));
 
@@ -1883,6 +2480,11 @@ document.addEventListener("alpine:init", () => {
     webcamActive: false,
     webcamError: "",
     mediaStream: null,
+
+    init() {
+      const uid = (this.$el && this.$el.dataset && this.$el.dataset.userId) || "1";
+      window.beakerClearCaptureInspectorState(uid);
+    },
 
     revokeObjectUrl() {
       if (this.objectUrl) {

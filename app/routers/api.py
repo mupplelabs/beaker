@@ -338,9 +338,10 @@ async def start_ai_capture_job_api(
 @router.get("/ai/jobs/{job_id}")
 async def get_ai_capture_job_api(
     job_id: str,
-    _current_user: CurrentUserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> dict[str, object]:
-    job = AiJobService.get_job(job_id)
+    job = await AiJobService.get_or_restore_job(session, job_id, current_user.id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"AI job {job_id} not found")
     return job.to_public_dict()
@@ -349,11 +350,13 @@ async def get_ai_capture_job_api(
 @router.post("/ai/jobs/{job_id}/cancel")
 async def cancel_ai_capture_job_api(
     job_id: str,
+    session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, object]:
     job = await AiJobService.cancel_job(job_id, user_id=current_user.id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"AI job {job_id} not found")
+    await AiJobService.clear_persisted_session_for_user(session, current_user.id)
     return job.to_public_dict()
 
 

@@ -20,11 +20,11 @@
     window.BEAKER_I18N = {{ i18n_json | safe }};
   </script>
 
-  <link rel="stylesheet" href="/static/css/beaker.css?v=23">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=24">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
-  <script src="/static/js/beaker.js?v=23" defer></script>
-  <script src="/static/js/resistor_tool.js?v=23" defer></script>
+  <script src="/static/js/beaker.js?v=24" defer></script>
+  <script src="/static/js/resistor_tool.js?v=24" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
 <body
@@ -445,6 +445,34 @@
             <form action="/items/capture/jobs/{{ active_ai_job.job_id }}/cancel" method="POST">
               <button type="submit" class="btn btn-danger" style="padding: 6px 12px;">
                 ✕ {{ t("nav.ai_job_cancel_btn") }}
+              </button>
+            </form>
+          </div>
+        </div>
+      {% elif pending_review_job and active_nav != "capture" %}
+        <div id="review-resume-global-bar" class="review-resume-global-bar no-print" role="status" aria-live="polite">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="badge badge-ok mono" aria-hidden="true">↺</span>
+            <strong style="color: var(--text-bright);">
+              {{ t("nav.review_resume_banner", count=pending_review_count) }}
+            </strong>
+          </div>
+          <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+            <a href="/items/capture" class="btn btn-primary">
+              {{ t("nav.review_resume_btn") }} →
+            </a>
+            <form
+              action="/items/capture/jobs/dismiss"
+              method="POST"
+              @submit="window.beakerClearCaptureInspectorState && window.beakerClearCaptureInspectorState({{ current_user.id }})"
+            >
+              <input
+                type="hidden"
+                name="return_to"
+                value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"
+              >
+              <button type="submit" class="btn">
+                ✕ {{ t("nav.review_dismiss_btn") }}
               </button>
             </form>
           </div>

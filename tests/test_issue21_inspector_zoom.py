@@ -140,7 +140,7 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify Segmented-Switch [Overview | Marking Loupe], + Draw Box, Split 1 Part & numeric inputs
+    # 2. Verify Unified Top Toolbar [Overview | Marking Loupe], single Split 1 Part, + Draw Box & cleaned header
     assert 'id="stage-tab-overview"' in html
     assert 'id="stage-tab-loupe"' in html
     assert 'id="stage-draw-box-btn"' in html
@@ -148,9 +148,30 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert "onDrawMouseDown($event)" in html
     assert "onDrawTouchStart($event)" in html
     assert 'id="inspector-split-part-btn"' in html
-    assert "splitActiveBox()" in html
+    assert html.count("splitActiveBox()") == 1
+    assert 'class="bbox-zoom-toolbar"' not in html
+    assert 'class="macro-loupe-footer"' not in html
+    assert "inspector-box-assist-bar" not in html
+    assert "stepStageZoom(-1)" in html
+    assert "stepStageZoom(1)" in html
+    assert "stageZoomLabel()" in html
+    assert "resetStageZoom()" in html
+    assert 'openBoxInLoupe(rb.itemIdx, rb.localIdx)' in html
+    assert 'openBoxInLoupe(1, 1)' in html
     assert 'id="inspector-analyze-crop-btn"' in html
     assert "analyzeActiveCrop(currentIndex)" in html
+    # Identify Crop sits inside .inspector-nav-actions directly left of Ignore Part, before Component Name
+    nav_idx = html.index('class="inspector-nav-bar"')
+    crop_btn_idx = html.index('id="inspector-analyze-crop-btn"')
+    ignore_btn_idx = html.index("toggleBatchItem(currentIndex)", crop_btn_idx)
+    comp_name_idx = html.index('id="inspector-name-0"')
+    assert nav_idx < crop_btn_idx < ignore_btn_idx < comp_name_idx
+    # Image metadata moved from chip strip to bottom telemetry line next to Confidence
+    chip_strip_idx = html.index('class="inspector-chip-strip"')
+    sticky_idx = html.index('class="review-sticky-bar"')
+    meta_badge_idx = html.index('class="badge mono inspector-image-meta-badge"')
+    assert chip_strip_idx < sticky_idx < meta_badge_idx
+    assert "Detected Parts" not in html[chip_strip_idx:nav_idx]
     assert 'x-ref="macroCanvas"' in html
     assert "rotateMacroCrop()" in html
     assert "toggleMacroContrast()" in html
@@ -256,4 +277,34 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert "Marking-Lupe" in resp_de.text
     assert "+ Box zeichnen" in resp_de.text
     assert "1 Teil herauslösen" in resp_de.text
-    assert "Ausschnitt per KI erkennen" in resp_de.text
+    assert "Ausschnitt erkennen" in resp_de.text
+
+
+def test_inspector_light_theme_tokens_without_hardcoded_dark_wells() -> None:
+    import re
+
+    css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    # Theme token --stage-well-bg and --emerald must be defined for both dark (:root) and light ([data-theme="light"])
+    assert "--stage-well-bg:" in css
+    assert "--emerald:" in css
+    light_idx = css.index('[data-theme="light"]')
+    light_block = css[light_idx : css.index("}", light_idx)]
+    assert "--stage-well-bg:" in light_block
+    assert "--emerald:" in light_block
+
+    # Inspector containers must use theme variables rather than hardcoded dark hex/rgba backgrounds
+    for selector in (
+        r"\.inspector-photo-stage\s*\{([^}]*)\}",
+        r"\.macro-crop-well\s*\{([^}]*)\}",
+        r"\.bbox-zoom-toolbar\s*\{([^}]*)\}",
+        r"\.visual-stage-header\s*\{([^}]*)\}",
+    ):
+        match = re.search(selector, css, re.S)
+        assert match is not None, f"Missing CSS block for {selector}"
+        body = match.group(1)
+        assert "#090d16" not in body
+        assert "#060911" not in body
+        assert "rgba(15, 23, 42" not in body
+

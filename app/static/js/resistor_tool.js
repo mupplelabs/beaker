@@ -343,6 +343,14 @@ document.addEventListener("alpine:init", () => {
 
     applyValueToForm() {
       const formatted = this.formattedResult;
+      const inspectorWorkspace = document.querySelector(".capture-review-workspace");
+      if (inspectorWorkspace) {
+        window.dispatchEvent(
+          new CustomEvent("beaker-apply-value", { detail: { value: formatted } })
+        );
+        window.dispatchEvent(new CustomEvent("beaker-close-drawers"));
+        return;
+      }
       const valField = document.getElementById("review-attr-value");
       const nameField = document.getElementById("review-item-name");
       if (valField) {

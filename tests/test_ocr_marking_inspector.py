@@ -308,6 +308,18 @@ async def test_ocr_token_js_logic_and_desktop_mobile_375x812_ergonomics(
     assert "applyOcrToken(idx, tokenValue)" in js_text
     assert "toggleOcrApplyTarget()" in js_text
     assert 'this.ocrApplyTarget !== "mpn"' in js_text
+    assert "openBoxInLoupe(itemIdx, localIdx = 0)" in js_text
+    assert 'this.setStageViewMode("loupe")' in js_text
+
+    # Verify >= 44x44px touch targets & >= 8px gap in Inspector header actions (Desktop & Mobile < 768px)
+    nav_actions_match = re.search(r"\.inspector-nav-actions\s*\{([^}]*)\}", css_text, re.S)
+    assert nav_actions_match is not None
+    assert "gap: 8px" in nav_actions_match.group(1)
+
+    step_btn_match = re.search(r"\.inspector-step-btn\s*\{([^}]*)\}", css_text, re.S)
+    assert step_btn_match is not None
+    assert "min-block-size: 44px" in step_btn_match.group(1)
+    assert "min-inline-size: 44px" in step_btn_match.group(1)
 
     # Verify touch-target height (36-44 px standard/mobile, >= 48 px in kiosk mode) and 375x812 mobile wrapping
     pill_match = re.search(r"\.ocr-token-pill\s*\{([^}]*)\}", css_text, re.S)

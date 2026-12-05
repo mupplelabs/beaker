@@ -7,6 +7,7 @@
   class="capture-step1-card"
   aria-labelledby="ai-capture-heading"
   x-data="multimodalCapture()"
+  data-user-id="{{ current_user.id if current_user is defined else 1 }}"
 >
   <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
     <div>
