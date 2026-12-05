@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.services import AiJobService, AuthService, InventoryService
+
+
+@pytest.fixture()
+async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_issue20_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "en")
+    get_settings.cache_clear()
+    await AiJobService.clear_all_jobs()
+
+    await configure_engine(db_url)
+    await init_db()
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+    await AiJobService.clear_all_jobs()
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mode(
+    client: AsyncClient,
+) -> None:
+    # Seed location and low-stock item so Dashboard, Inventory, Locations, Restock & Drawer all render rows
+    bin_resp = await client.post("/api/locations", json={"name": "Mobile Bench Bin 01"})
+    assert bin_resp.status_code == 201
+    bin_id = bin_resp.json()["id"]
+
+    item_resp = await client.post(
+        "/api/items",
+        json={
+            "name": "BC547C NPN Transistor",
+            "plugin_type": "electronics",
+            "category_path": ["Electronics", "Transistors"],
+            "storage_location_id": bin_id,
+            "initial_quantity": 2,
+            "min_quantity": 10,
+            "attributes": {
+                "mpn": "BC547CTA",
+                "manufacturer": "onsemi",
+                "package": "TO-92",
+                "value": "45V 100mA",
+                "component_class": "transistor",
+            },
+        },
+    )
+    assert item_resp.status_code == 201
+    item_id = item_resp.json()["id"]
+
+    # 1. Global Header cleanup + Mobile Bottom Tab Bar + Fullscreen Search Trigger + viewport-fit=cover
+    dash = await client.get("/")
+    assert dash.status_code == 200
+    html = dash.text
+    assert "viewport-fit=cover" in html
+    assert 'id="kiosk-mode-toggle"' not in html
+    assert 'id="mobile-bottom-nav"' in html
+    assert 'id="mobile-scan-qr-btn"' in html
+    assert 'id="mobile-omni-trigger"' in html
+    assert 'capture="environment"' in html
+
+    # 2. Force Touch-Kiosk Mode moved to /admin (SystemSetting) + ?kiosk=1 / ?kiosk=0 override
+    assert 'class="kiosk-mode"' not in html
+    kiosk_query = await client.get("/?kiosk=1")
+    assert 'class="kiosk-mode"' in kiosk_query.text
+
+    admin_page = await client.get("/admin")
+    assert admin_page.status_code == 200
+    assert 'name="kiosk_force_touch_mode"' in admin_page.text
+    assert 'inputmode="numeric"' in admin_page.text
+
+    save_kiosk = await client.post(
+        "/admin/settings/kiosk",
+        data={
+            "label_default_format": "62x29mm",
+            "kiosk_default_theme": "dark",
+            "kiosk_default_locale": "en",
+            "kiosk_auto_logout_seconds": "90",
+            "kiosk_force_touch_mode": "true",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_kiosk.status_code == 200
+    assert "checked" in save_kiosk.text
+
+    dash_forced = await client.get("/")
+    assert 'class="kiosk-mode"' in dash_forced.text
+    dash_override_off = await client.get("/?kiosk=0")
+    assert 'class="kiosk-mode"' not in dash_override_off.text
+
+    # 3. Responsive 2-Row Card-Stack hooks & inputmode="decimal" across Inventory, Locations, Restock & Drawer
+    inv = await client.get("/inventory?domain=electronics")
+    assert inv.status_code == 200
+    assert "data-table-cards" in inv.text
+    assert "td-card-main" in inv.text
+    assert "td-card-stock" in inv.text
+    assert "td-card-bin" in inv.text
+    assert "td-card-actions" in inv.text
+
+    loc_detail = await client.get(f"/locations/{bin_id}")
+    assert loc_detail.status_code == 200
+    assert "loc-stock-card-row" in loc_detail.text
+    assert 'inputmode="decimal"' in loc_detail.text
+
+    restock = await client.get("/restock")
+    assert restock.status_code == 200
+    assert "data-table-restock" in restock.text
+    assert 'inputmode="decimal"' in restock.text
+
+    drawer = await client.get(f"/items/{item_id}/drawer")
+    assert drawer.status_code == 200
+    assert 'inputmode="decimal"' in drawer.text
+    assert 'class="drawer-sticky-footer"' in drawer.text
+
+    # 4. CSS verification: safe-area-inset-bottom, 90dvh bottom-sheets, and 48px touch targets
+    css = (await client.get("/static/css/beaker.css")).text
+    assert "env(safe-area-inset-bottom" in css
+    assert "max-block-size: 90dvh" in css
+    assert "--touch-min: 48px" in css

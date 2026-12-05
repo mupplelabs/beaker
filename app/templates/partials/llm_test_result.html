@@ -1,0 +1,30 @@
+{% if test_outcome.ok %}
+  <div class="alert-banner alert-banner-emerald" role="status" style="margin-top: 14px; margin-bottom: 0;">
+    <div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span class="badge badge-ok">✓ {{ t("admin.test_ok_badge") }}</span>
+        <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
+        <span class="badge badge-info mono">{{ test_outcome.latency_ms }} ms</span>
+      </div>
+      <div style="margin-top: 6px; font-size: 0.88rem;">
+        {{ test_outcome.message }}
+        {% if test_outcome.sample_name %}
+          — <span class="mono">{{ t("admin.test_sample_parsed", sample=test_outcome.sample_name) }}</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% else %}
+  <div class="alert-banner alert-banner-amber" role="alert" style="margin-top: 14px; margin-bottom: 0;">
+    <div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span class="badge badge-danger">✕ {{ t("admin.test_fail_badge") }}</span>
+        <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
+        <span class="badge mono">{{ test_outcome.latency_ms }} ms</span>
+      </div>
+      <div class="mono" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
+        {{ test_outcome.message }}
+      </div>
+    </div>
+  </div>
+{% endif %}

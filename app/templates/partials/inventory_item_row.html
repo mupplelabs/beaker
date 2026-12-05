@@ -1,0 +1,137 @@
+{% set attrs = s.item.attributes or {} %}
+<tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
+  <td class="td-card-main">
+    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+      {% if s.item.image_path %}
+        <img
+          src="{{ s.item.image_path }}"
+          alt="{{ s.item.name }}"
+          loading="lazy"
+          style="width: 42px; height: 42px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
+        >
+      {% endif %}
+      <div style="min-width: 0;">
+        <a
+          href="/items/{{ s.item.id }}"
+          @click.prevent="openItemDrawer({{ s.item.id }})"
+          style="font-weight: 700; color: var(--text-bright); text-decoration: none; display: block; word-break: break-word;"
+        >
+          {{ s.item.name }}
+        </a>
+        <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">
+          {{ s.item.code }}
+          {% if attrs.get("mpn") %} · MPN: {{ attrs.get("mpn") }}{% endif %}
+          {% if attrs.get("manufacturer") %} · {{ attrs.get("manufacturer") }}{% endif %}
+        </div>
+        {% if attrs.get("value") or attrs.get("package") or attrs.get("voltage") %}
+          <div class="mobile-inline-specs">
+            {% if attrs.get("value") %}<span class="tech-chip">{{ attrs.get("value") }}</span>{% endif %}
+            {% if attrs.get("package") %}<span class="tech-chip">{{ attrs.get("package") }}</span>{% endif %}
+            {% if attrs.get("voltage") %}<span class="tech-chip">{{ attrs.get("voltage") }}</span>{% endif %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </td>
+
+  <td class="td-card-cat" style="font-size: 0.84rem; color: var(--text-secondary);">
+    {{ s.category_path }}
+  </td>
+
+  <td class="td-card-specs">
+    <div class="tech-chips">
+      {% if attrs.get("value") %}
+        <span class="tech-chip">{{ attrs.get("value") }}</span>
+      {% endif %}
+      {% if attrs.get("package") %}
+        <span class="tech-chip">{{ attrs.get("package") }}</span>
+      {% endif %}
+      {% if attrs.get("voltage") %}
+        <span class="tech-chip">{{ attrs.get("voltage") }}</span>
+      {% endif %}
+      {% if not attrs.get("value") and not attrs.get("package") and not attrs.get("voltage") %}
+        <span style="color: var(--muted);">—</span>
+      {% endif %}
+    </div>
+  </td>
+
+  <td class="td-card-bin">
+    {% if s.stocks %}
+      <a
+        href="/locations/{{ s.stocks[0][1].id }}"
+        class="bin-chip badge mono"
+        style="text-decoration: none; color: var(--cyan);"
+      >
+        {{ s.stocks[0][2] }}
+      </a>
+      {% if (s.stocks | length) > 1 %}
+        <span class="mono" style="font-size: 0.74rem; color: var(--text-secondary);">+{{ (s.stocks | length) - 1 }}</span>
+      {% endif %}
+    {% else %}
+      <span style="font-size: 0.8rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
+    {% endif %}
+  </td>
+
+  <td class="num-col td-card-stock">
+    <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+    {% if s.item.restock_status.value == "ORDERED" %}
+      <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+    {% elif s.is_low_stock %}
+      <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+    {% else %}
+      <span class="badge badge-ok">✓ {{ t("dashboard.in_stock_badge") }}</span>
+    {% endif %}
+  </td>
+
+  <td class="td-card-actions">
+    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+      {% if s.stocks %}
+        {% set primary_loc = s.stocks[0][1] %}
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#inv-item-row-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="-1">
+          <input type="hidden" name="view_mode" value="inventory_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ s.item.name }}">−1</button>
+        </form>
+
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#inv-item-row-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="1">
+          <input type="hidden" name="view_mode" value="inventory_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ s.item.name }}">+1</button>
+        </form>
+      {% endif %}
+
+      <button
+        type="button"
+        class="btn btn-icon-compact hide-on-mobile"
+        disabled
+        title="{{ t('inventory.locate_phase2_hint') }}"
+        aria-label="{{ t('inventory.locate_phase2_hint') }}"
+      >💡</button>
+
+      <a
+        href="/items/{{ s.item.id }}"
+        class="btn hide-on-mobile"
+        style="padding: 8px 12px; font-size: 0.82rem;"
+        @click.prevent="openItemDrawer({{ s.item.id }})"
+      >
+        {{ t("inventory.inspect_btn") }}
+      </a>
+    </div>
+  </td>
+</tr>

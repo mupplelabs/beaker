@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ label_code }} — {{ t("labels.heading") }}{% endblock %}
+
+{% block content %}
+{% if label_format == "a4" %}
+  <style>
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 12mm;
+      }
+      .thermal-label-sheet.format-a4 {
+        border: 1px dashed #64748b !important;
+      }
+    }
+  </style>
+{% endif %}
+
+<div class="page-header no-print">
+  <div>
+    <h1>{{ t("labels.heading") }}</h1>
+    <p class="page-subtitle">{{ t("labels.subheading") }}</p>
+  </div>
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="{{ back_url }}" class="btn">← {{ t("labels.back_btn") }}</a>
+    <a
+      href="/labels/print?type={{ entity_type }}&id={{ entity_id }}&format=62x29mm"
+      class="btn {% if label_format != 'a4' %}btn-primary{% endif %}"
+    >
+      {{ t("labels.format_62x29") }}
+    </a>
+    <a
+      href="/labels/print?type={{ entity_type }}&id={{ entity_id }}&format=a4"
+      class="btn {% if label_format == 'a4' %}btn-primary{% endif %}"
+    >
+      {{ t("labels.format_a4") }}
+    </a>
+    <button type="button" class="btn btn-accent" onclick="window.print()">
+      🖨 {{ t("labels.print_now") }}
+    </button>
+  </div>
+</div>
+
+<div class="thermal-label-sheet {% if label_format == 'a4' %}format-a4{% endif %}">
+  <div class="thermal-label-qr">
+    {{ qr_svg | safe }}
+  </div>
+  <div>
+    <div class="thermal-label-title">{{ label_title }}</div>
+    <div class="thermal-label-code">{{ label_code }}</div>
+    <div class="thermal-label-path">{{ label_subtitle }}</div>
+    {% if label_meta %}
+      <div class="thermal-label-path">{{ label_meta }}</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

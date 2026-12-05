@@ -1,0 +1,52 @@
+<!-- Right Slide-Over Drawer (Bottom-Sheet on < 768px): Workbench Tools -->
+<div
+  class="slide-drawer-backdrop"
+  x-show="toolsDrawerOpen"
+  x-cloak
+  x-transition.opacity
+  @click="closeToolsDrawer()"
+  aria-hidden="true"
+></div>
+
+<aside
+  id="workbench-tools-drawer"
+  class="slide-drawer slide-drawer-wide"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="workbench-tools-drawer-title"
+  x-show="toolsDrawerOpen"
+  x-cloak
+  x-transition:enter="transition ease-out duration-150"
+  x-transition:leave="transition ease-in duration-100"
+>
+  <div class="slide-drawer-header">
+    <div>
+      <h2 id="workbench-tools-drawer-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright);">
+        ⚡ {{ t("resistor.drawer_title") }}
+      </h2>
+      <p style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+        {{ t("resistor.drawer_subtitle") }}
+      </p>
+    </div>
+    <button type="button" class="btn btn-icon-compact" @click="closeToolsDrawer()" aria-label="{{ t('common.close') }}">
+      ✕
+    </button>
+  </div>
+
+  <div class="slide-drawer-body slide-drawer-body-flush">
+    <div class="drawer-detail-root">
+      <div class="drawer-detail-scroll">
+        {% include "partials/resistor_widget.html" %}
+      </div>
+
+      <div class="drawer-sticky-footer">
+        <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
+          IEC 60062 · E12 / E24 / E96
+        </span>
+        <button type="button" class="btn drawer-footer-btn" @click="closeToolsDrawer()">
+          {{ t("common.close") }}
+        </button>
+      </div>
+    </div>
+  </div>
+</aside>

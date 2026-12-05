@@ -1,0 +1,221 @@
+<section class="panel" x-data="resistorCalculator" aria-labelledby="resistor-calc-heading">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+    <h2 id="resistor-calc-heading" style="margin: 0; font-size: 1.05rem; color: var(--amber);">
+      ⚡ {{ t("resistor.title") }}
+    </h2>
+
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <button
+        type="button"
+        class="btn"
+        :class="bandMode === 4 ? 'btn-primary' : ''"
+        @click="setMode(4)"
+      >
+        {{ t("resistor.mode_4") }}
+      </button>
+      <button
+        type="button"
+        class="btn"
+        :class="bandMode === 5 ? 'btn-primary' : ''"
+        @click="setMode(5)"
+      >
+        {{ t("resistor.mode_5") }}
+      </button>
+      <button
+        type="button"
+        class="btn"
+        @click="bodyType = (bodyType === 'carbon' ? 'metal' : 'carbon')"
+        x-text="bodyType === 'carbon' ? '{{ t('resistor.body_carbon') }}' : '{{ t('resistor.body_metal') }}'"
+      ></button>
+      <button type="button" class="btn" @click="reverseDirection()">
+        ⇄ {{ t("resistor.reverse_bands") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Interactive SVG Axial Resistor Graphic -->
+  <div class="resistor-stage">
+    <svg role="img" aria-label="{{ t('resistor.title') }}" viewBox="0 0 360 88" width="100%" style="max-width: 360px; height: auto;">
+      <defs>
+        <linearGradient id="leadGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#e2e8f0"/>
+          <stop offset="50%" stop-color="#94a3b8"/>
+          <stop offset="100%" stop-color="#475569"/>
+        </linearGradient>
+        <linearGradient id="carbonBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f3dfc1"/>
+          <stop offset="50%" stop-color="#dab987"/>
+          <stop offset="100%" stop-color="#a8844c"/>
+        </linearGradient>
+        <linearGradient id="metalBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#bae6fd"/>
+          <stop offset="50%" stop-color="#38bdf8"/>
+          <stop offset="100%" stop-color="#0369a1"/>
+        </linearGradient>
+      </defs>
+
+      <!-- Wire leads -->
+      <rect x="8" y="40" width="66" height="8" rx="2" fill="url(#leadGrad)"/>
+      <rect x="286" y="40" width="66" height="8" rx="2" fill="url(#leadGrad)"/>
+
+      <!-- Resistor body -->
+      <rect
+        x="68"
+        y="16"
+        width="224"
+        height="56"
+        rx="18"
+        :fill="bodyType === 'metal' ? 'url(#metalBody)' : 'url(#carbonBody)'"
+        stroke="#475569"
+        stroke-width="2"
+      />
+
+      <!-- Color bands (clickable) -->
+      <rect
+        x="94" y="16" width="18" height="56"
+        :fill="colorHex(bands[0])"
+        :stroke="activeSlot === 0 ? '#38bdf8' : 'rgba(0,0,0,0.45)'"
+        :stroke-width="activeSlot === 0 ? 3 : 1"
+        style="cursor: pointer;"
+        @click="activeSlot = 0"
+      />
+      <rect
+        x="128" y="16" width="18" height="56"
+        :fill="colorHex(bands[1])"
+        :stroke="activeSlot === 1 ? '#38bdf8' : 'rgba(0,0,0,0.45)'"
+        :stroke-width="activeSlot === 1 ? 3 : 1"
+        style="cursor: pointer;"
+        @click="activeSlot = 1"
+      />
+      <rect
+        x="162" y="16" width="18" height="56"
+        :fill="colorHex(bands[2])"
+        :stroke="activeSlot === 2 ? '#38bdf8' : 'rgba(0,0,0,0.45)'"
+        :stroke-width="activeSlot === 2 ? 3 : 1"
+        style="cursor: pointer;"
+        @click="activeSlot = 2"
+      />
+      <rect
+        :x="bandMode === 5 ? 196 : 244"
+        y="16" width="18" height="56"
+        :fill="colorHex(bands[3])"
+        :stroke="activeSlot === 3 ? '#38bdf8' : 'rgba(0,0,0,0.45)'"
+        :stroke-width="activeSlot === 3 ? 3 : 1"
+        style="cursor: pointer;"
+        @click="activeSlot = 3"
+      />
+      <rect
+        x="248" y="16" width="18" height="56"
+        x-show="bandMode === 5"
+        :fill="colorHex(bands[4])"
+        :stroke="activeSlot === 4 ? '#38bdf8' : 'rgba(0,0,0,0.45)'"
+        :stroke-width="activeSlot === 4 ? 3 : 1"
+        style="cursor: pointer;"
+        @click="activeSlot = 4"
+      />
+    </svg>
+  </div>
+
+  <!-- Live Result + E-Series Alignment + Apply Action -->
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 12px;">
+    <div>
+      <div class="resistor-ohm-banner" x-text="formattedResult"></div>
+      <div style="margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span
+          class="badge"
+          :class="eSeriesInfo.exact ? 'badge-ok' : 'badge-warn'"
+          x-text="(eSeriesInfo.exact ? '✓ ' : '▲ ') + eSeriesMessage"
+        ></span>
+        <button
+          type="button"
+          class="btn"
+          style="padding: 6px 12px; font-size: 0.82rem;"
+          x-show="!eSeriesInfo.exact"
+          @click="snapToNearestE()"
+        >
+          {{ t("resistor.encode_btn") }} E-Series
+        </button>
+      </div>
+    </div>
+
+    <button type="button" class="btn btn-accent" @click="applyValueToForm()">
+      ✓ {{ t("resistor.apply_to_form") }}
+    </button>
+  </div>
+
+  <!-- Direction 2: Resistance Text Input -> Encode Bands -->
+  <div class="field-group" style="margin-block-end: 12px;">
+    <label for="resistor-val-encode">{{ t("resistor.value_input_label") }}</label>
+    <div style="display: flex; gap: 8px;">
+      <input
+        type="text"
+        id="resistor-val-encode"
+        class="mono"
+        x-model="resistanceInput"
+        @input="encodeFromText()"
+        placeholder="{{ t('resistor.value_input_placeholder') }}"
+        autocorrect="off"
+        spellcheck="false"
+      >
+      <button type="button" class="btn btn-primary" @click="encodeFromText()">
+        {{ t("resistor.encode_btn") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Band Slot Selector Buttons (>=48px) -->
+  <div class="band-slot-grid">
+    <template x-for="idx in (bandMode === 5 ? [0,1,2,3,4] : [0,1,2,3])" :key="idx">
+      <button
+        type="button"
+        class="band-slot-btn"
+        :aria-pressed="activeSlot === idx ? 'true' : 'false'"
+        @click="activeSlot = idx"
+      >
+        <span style="font-size: 0.72rem; color: var(--text-secondary);" x-text="slotLabel(idx)"></span>
+        <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
+          <span style="width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.4);" :style="`background:${colorHex(bands[idx])}`"></span>
+          <span class="mono" x-text="slotDisplayValue(idx)"></span>
+        </span>
+      </button>
+    </template>
+  </div>
+
+  <!-- IEC 60062 Color Swatch Grid (>=48px tiles) -->
+  <div style="font-size: 0.8rem; font-weight: 600; color: var(--cyan); margin: 8px 0 6px;"
+       x-text="window.beakerT('resistor.selected_band', { band: activeSlot + 1, label: slotLabel(activeSlot) })">
+  </div>
+  <div class="swatch-grid">
+    <template x-for="c in colors" :key="c.key">
+      <button
+        type="button"
+        class="swatch-tile"
+        :disabled="!isColorValidForActiveSlot(c)"
+        @click="pickSwatch(c.key)"
+      >
+        <span class="swatch-bar" :style="`background:${c.hex}`"></span>
+        <span x-text="colorName(c.key)"></span>
+      </button>
+    </template>
+  </div>
+
+  <!-- Bonus SMD Marking Decoder (ported from PartLens) -->
+  <div class="field-group" style="margin-top: 14px; margin-block-end: 0;">
+    <label for="smd-code-decoder">{{ t("resistor.smd_label") }}</label>
+    <div style="display: flex; gap: 10px; align-items: center;">
+      <input
+        type="text"
+        id="smd-code-decoder"
+        class="mono"
+        style="max-width: 220px;"
+        x-model="smdInput"
+        @input="decodeSmd()"
+        placeholder="{{ t('resistor.smd_placeholder') }}"
+        autocorrect="off"
+        autocapitalize="characters"
+        spellcheck="false"
+      >
+      <span class="mono" style="font-weight: 800; color: var(--amber);" x-text="smdResult"></span>
+    </div>
+  </div>
+</section>

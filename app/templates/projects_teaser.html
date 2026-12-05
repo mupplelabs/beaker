@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ t("projects.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>
+      {{ t("projects.heading") }}
+      <span class="phase-pill" style="vertical-align: middle; font-size: 0.78rem; padding: 3px 10px;">
+        {{ t("nav.phase2_badge") }}
+      </span>
+    </h1>
+    <p class="page-subtitle">{{ t("projects.subheading") }}</p>
+  </div>
+</div>
+
+<section class="panel" style="max-width: 780px;">
+  <div class="alert-banner alert-banner-amber" style="margin-bottom: 16px;">
+    <div>
+      <strong>📋 {{ t("projects.phase2_title") }}</strong>
+      <div style="font-size: 0.88rem; color: var(--text-secondary); margin-top: 4px;">
+        {{ t("projects.phase2_body") }}
+      </div>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/inventory" class="btn btn-primary">📦 {{ t("projects.back_to_inventory") }}</a>
+    <a href="/restock" class="btn">🛒 {{ t("nav.restock") }}</a>
+  </div>
+</section>
+{% endblock %}

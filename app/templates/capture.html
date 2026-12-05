@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}{{ t("capture.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div id="capture-review-stage" class="capture-stage-shell">
+  {% if capture_job is defined and capture_job and capture_job.status == "running" %}
+    {% include "partials/capture_job_progress.html" %}
+  {% else %}
+    {% include "partials/capture_review.html" %}
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,164 @@
+{% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
+{% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
+{% set eff_locs = locations if (locations is defined and locations) else [] %}
+{% set eff_crumbs = loc_crumbs if (loc_crumbs is defined and loc_crumbs) else {} %}
+
+<section
+  class="capture-step1-card"
+  aria-labelledby="ai-capture-heading"
+  x-data="multimodalCapture()"
+>
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+    <div>
+      <h1 id="ai-capture-heading" style="margin: 0; font-size: 1.25rem; color: var(--text-bright);">
+        ✨ {{ t("capture.step1_title") }}
+      </h1>
+      <p style="margin: 4px 0 0; font-size: 0.86rem; color: var(--text-secondary);">
+        {{ t("capture.step1_subtitle") }}
+      </p>
+    </div>
+
+    <div class="segmented-pills">
+      <button
+        type="button"
+        class="segmented-pill"
+        :disabled="aiJobRunning"
+        :class="inputMode === 'photo' ? 'is-active' : ''"
+        @click="inputMode = 'photo'"
+      >
+        📷 {{ t("dashboard.tab_photo") }}
+      </button>
+      <button
+        type="button"
+        class="segmented-pill"
+        :disabled="aiJobRunning"
+        :class="inputMode === 'text' ? 'is-active' : ''"
+        @click="inputMode = 'text'"
+      >
+        ⌨️ {{ t("dashboard.tab_text") }}
+      </button>
+    </div>
+  </div>
+
+  <form
+    id="capture-analyze-form"
+    action="/items/capture/jobs"
+    method="POST"
+    enctype="multipart/form-data"
+    hx-post="/items/capture/jobs"
+    hx-encoding="multipart/form-data"
+    hx-target="#capture-review-stage"
+    hx-swap="innerHTML"
+    hx-indicator="#ai-analyze-spinner"
+  >
+    <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+      <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
+
+      <div class="field-group" x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
+        <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-bright);">
+          {{ t("capture.photo_section_label") }}
+        </span>
+        <span class="field-hint">{{ t("capture.photo_section_hint") }}</span>
+
+        <div class="capture-media-grid">
+          <label class="file-btn-label" for="capture-camera-input">
+            <span aria-hidden="true">📷</span>
+            <span>{{ t("capture.btn_camera") }}</span>
+            <input
+              type="file"
+              id="capture-camera-input"
+              name="camera_image"
+              accept="image/*"
+              capture="environment"
+              x-ref="cameraInput"
+              @change="onCameraFile($event)"
+            >
+          </label>
+
+          <label class="file-btn-label" for="capture-file-input">
+            <span aria-hidden="true">🖼</span>
+            <span>{{ t("capture.btn_file_upload") }}</span>
+            <input
+              type="file"
+              id="capture-file-input"
+              name="upload_image"
+              accept="image/*"
+              x-ref="uploadInput"
+              @change="onUploadFile($event)"
+            >
+          </label>
+
+          <button
+            type="button"
+            class="btn btn-scan"
+            @click="webcamActive ? stopWebcam() : startWebcam()"
+          >
+            <span aria-hidden="true">🎥</span>
+            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
+              {{ t("capture.btn_webcam_open") }}
+            </span>
+          </button>
+        </div>
+
+        <!-- Live Browser Webcam Stream (getUserMedia) -->
+        <div class="webcam-stage" x-show="webcamActive" x-cloak>
+          <video x-ref="webcamVideo" autoplay playsinline muted></video>
+          <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
+              📸 {{ t("capture.btn_webcam_snap") }}
+            </button>
+            <button type="button" class="btn" @click="stopWebcam()">
+              {{ t("capture.btn_webcam_close") }}
+            </button>
+          </div>
+        </div>
+
+        <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
+          <strong x-text="webcamError"></strong>
+        </div>
+      </div>
+
+      <!-- Selected / Captured Photo Live Preview -->
+      <div class="capture-preview-card" x-show="previewUrl" x-cloak style="margin-bottom: 14px;">
+        <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+          <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
+          <div style="min-width: 0;">
+            <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
+            <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; word-break: break-all;" x-text="previewLabel"></div>
+          </div>
+        </div>
+        <button type="button" class="btn" @click="clearPhoto()">
+          ✕ {{ t("capture.btn_clear_photo") }}
+        </button>
+      </div>
+
+      <div class="field-group" style="margin-block-end: 14px;">
+        <label for="capture-prompt-input">{{ t("capture.prompt_label") }}</label>
+        <textarea
+          id="capture-prompt-input"
+          name="prompt_text"
+          :rows="inputMode === 'text' ? 4 : 2"
+          style="min-height: 64px;"
+          placeholder="{{ t('capture.prompt_placeholder') }}"
+        >{% if eff_prompt %}{{ eff_prompt }}{% elif eff_prefill %}Resistor {{ eff_prefill }}{% endif %}</textarea>
+      </div>
+
+      <div class="field-group" style="margin-block-end: 18px;">
+        <label for="capture-target-bin">{{ t("capture.target_bin_label") }}</label>
+        <select id="capture-target-bin" name="storage_location_id">
+          <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+          {% for loc in eff_locs %}
+            <option value="{{ loc.id }}" {% if preselected_location_id is defined and preselected_location_id == loc.id %}selected{% endif %}>
+              {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <button type="submit" id="capture-analyze-btn" class="btn btn-primary" style="width: 100%; font-size: 0.98rem;">
+        <span id="ai-analyze-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        <span>✨ {{ t("capture.step1_analyze_btn") }}</span>
+      </button>
+    </fieldset>
+  </form>
+</section>

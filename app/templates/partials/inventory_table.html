@@ -1,0 +1,55 @@
+{% set spec_col_label = (
+  t("inventory.col_specs_filament") if selected_domain == "filament"
+  else (t("inventory.col_specs_fasteners") if selected_domain == "fasteners"
+  else (t("inventory.col_specs_literature") if selected_domain == "literature"
+  else t("inventory.col_specs")))
+) %}
+
+{% if items %}
+  <div class="data-table-wrap">
+    <table class="data-table data-table-cards">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("inventory.col_component") }}</th>
+          <th scope="col" class="th-card-cat">{{ t("inventory.col_category") }}</th>
+          <th scope="col" class="th-card-specs">{{ spec_col_label }}</th>
+          <th scope="col">{{ t("inventory.col_location") }}</th>
+          <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
+          <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in items %}
+          {% include "partials/inventory_item_row.html" %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
+    <p>{{ t("dashboard.empty_no_results_body") }}</p>
+    <a href="/inventory?domain={{ selected_domain }}" class="btn">{{ t("dashboard.clear_filters") }}</a>
+  </div>
+{% elif selected_domain != "electronics" %}
+  {% set phase_lbl = t("nav.phase2_badge") if selected_domain == "fasteners" else t("nav.phase3_badge") %}
+  {% set dom_lbl = (
+    t("nav.domain_filaments") if selected_domain == "filament"
+    else (t("nav.domain_fasteners") if selected_domain == "fasteners"
+    else t("nav.domain_literature"))
+  ) %}
+  <div class="empty-state">
+    <h2>{{ dom_lbl }} · {{ phase_lbl }}</h2>
+    <p>{{ t("inventory.domain_empty_phase2", domain=dom_lbl, phase=phase_lbl) }}</p>
+    <a href="/inventory?domain=electronics" class="btn btn-primary">🔌 {{ t("nav.domain_electronics") }}</a>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_first_title") }}</h2>
+    <p>{{ t("dashboard.empty_first_body") }}</p>
+    <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+    </div>
+  </div>
+{% endif %}

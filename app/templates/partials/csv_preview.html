@@ -1,0 +1,60 @@
+<form
+  action="/admin/import/confirm"
+  method="POST"
+  hx-post="/admin/import/confirm"
+  hx-target="#admin-pane-backup"
+  hx-swap="innerHTML"
+  style="border-top: 1px solid var(--border); padding-top: 16px;"
+>
+  <input type="hidden" name="token" value="{{ staged.token }}">
+
+  <h3 style="margin-top: 0; font-size: 1rem; color: var(--cyan);">
+    {{ t("data.mapping_heading", rows=staged.all_rows | length, file=staged.filename) }}
+  </h3>
+
+  <div class="field-group">
+    <label for="import-default-loc">{{ t("data.default_loc_label") }}</label>
+    <select id="import-default-loc" name="default_location_id">
+      <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+      {% for loc in locations %}
+        <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="data-table-wrap" style="margin-bottom: 16px;">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">CSV Column</th>
+          <th scope="col">Sample Value</th>
+          <th scope="col">BEAKER Target Field</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for col in staged.headers %}
+          <tr>
+            <td class="mono" style="font-weight: 700;">{{ col }}</td>
+            <td class="mono" style="font-size: 0.82rem; color: var(--text-secondary);">
+              {{ staged.sample_rows[0].get(col, "—") if staged.sample_rows else "—" }}
+            </td>
+            <td>
+              <label for="map-col-{{ loop.index }}" class="visually-hidden">{{ col }}</label>
+              <select id="map-col-{{ loop.index }}" name="map__{{ col }}">
+                {% for f_key, f_label in importable_fields %}
+                  <option value="{{ f_key }}" {% if staged.suggested_mapping.get(col) == f_key %}selected{% endif %}>
+                    {{ f_label }}
+                  </option>
+                {% endfor %}
+              </select>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <button type="submit" class="btn btn-accent" style="width: 100%;">
+    ✓ {{ t("data.confirm_import_btn", rows=staged.all_rows | length) }}
+  </button>
+</form>

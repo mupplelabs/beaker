@@ -18,6 +18,7 @@ This document defines mandatory engineering and workflow rules for AI coding age
 * **Frontend:** Server-rendered **Jinja2 templates + HTMX + Alpine.js**. **No Node.js / npm / Vite / React / Vue build step.**
 * **Cryptography & Security:** Hash passwords and kiosk PINs exclusively using **Argon2id** (`argon2-cffi` / `pwdlib`). All routes must use the FastAPI `get_current_user` dependency from Phase 1 onward (returning the default system admin when `AUTH_MODE=disabled`).
 * **Local Development Runtime (macOS / No-Docker Fallback):** Do **not** assume Docker Desktop is installed or running on the local development machine. Always create and use a local Python virtual environment (`.venv`) to install dependencies (`pip install -r requirements.txt`), run Alembic migrations, execute `pytest`, and start the FastAPI server (`uvicorn app.main:app --reload`) using `./data/beaker.db`. Still generate clean `Dockerfile` and `docker-compose.yml` files for production deployment, but skip `docker compose` commands during local verification if the Docker daemon is unavailable.
+* **Multimodal Capture First (Electronics MVP):** The primary component capture flow in Phase 1 MUST support image input via mobile camera (`<input type="file" accept="image/*" capture="environment">`), file upload, and live browser webcam snapshot (`getUserMedia`) alongside optional text input. Resize/compress captured images (max 1600px edge, JPEG) before sending to the Dual-Mode Vision-LLM service (`openai_compatible` / `gemini` / `anthropic`) and store confirmed images under `./data/uploads/` (`/data/uploads/` in Docker) linked to `Item.image_path`.
 
 ---
 
@@ -62,3 +63,12 @@ beaker/
 * FastAPI application starts cleanly via Uvicorn and serves the Kiosk UI without missing static assets.
 * `Dockerfile` and `docker-compose.yml` are present and valid for server deployment (verified via `docker compose` only if Docker is running locally).
 * All core workflows of the active phase are verified via automated `pytest` tests.
+
+---
+
+## 6. Local UX Agent Skills & Task Modes (Token-Saving Policy)
+Local skills under `.agents/skills/` are **NOT** to be invoked proactively on every edit.
+* **`[FIX]` / Bugfix Mode (Default for small fixes):** Minimal-invasive fix only. Reproduce with a test, fix root cause, verify locally in `.venv`, and **skip all UX skills completely**.
+* **`[FEAT]` / New Screen Mode:** Only invoke UX skills when designing a **brand-new page or multi-step workflow**, and limit execution to **at most 2 skills** (`ux-preflight` for new layouts, `ux-flows` for multi-step journeys, or `ux-fix` only when explicitly asked to polish UX).
+* **Never** invoke `ux-figma-audit`, `ux-methods`, or `ux-justify` unless explicitly requested in the prompt.
+* Do **not** commit `.agents/` to version control.
