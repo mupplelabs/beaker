@@ -79,9 +79,12 @@ Modeled after `mupplelabs/PartLens`, Beaker supports **English (`en`, default)**
 To support both high-density desktop inventory management and glove-/finger-friendly workbench kiosk terminals without maintaining two separate frontends, Beaker uses an **adaptive full-width App-Shell**:
 
 * **Global Top Header (Full-Width):**
-  * **Left:** `BEAKER` brand mark + active mode badge (`HOME-LAB MODE` when `AUTH_MODE=disabled`, or active user/role pill when authenticated) + Desktop/Touch-Kiosk mode toggle.
-  * **Center:** Global **Omni-Search** (`⌘K` / `/`) querying component names, MPNs/values, and location QR codes (`BKR:LOC:<id>`) simultaneously via HTMX live results.
-  * **Right:** Primary `+ Capture` trigger, `Scan QR` modal trigger, `Workbench Tools` drawer trigger, Light/Dark theme toggle, `EN ↔ DE` locale switcher, and compact `/admin` settings gear icon (gated by RBAC permissions).
+  * **Left:** `BEAKER` brand mark + active mode badge (`HOME-LAB MODE` when `AUTH_MODE=disabled`, or active user/role pill when authenticated).
+  * **Center:** Global **Omni-Search** (`⌘K` / `/`) querying component names, MPNs/values, and location QR codes (`BKR:LOC:<id>`) simultaneously via HTMX live results (collapses into a search-overlay icon on `< 768px` mobile viewports).
+  * **Right:** Primary `+ Capture` trigger, `Scan QR` modal trigger, `Workbench Tools` drawer trigger, Light/Dark theme toggle, `EN ↔ DE` locale switcher, and compact `/admin` settings gear icon (gated by RBAC permissions)[cite: 1].
+* **Viewport-Driven Responsive & Kiosk Behavior:**
+  * Instead of cluttering the top header with a manual mode toggle, Beaker adapts automatically to the device viewport (`< 768px` Smartphone Bottom-Bar & Card-Stacks, `768px–1024px` Tablet Touch layout, `> 1024px` Desktop Master-Detail).
+  * For dedicated large-screen workbench terminals (`> 1024px`), **Touch-Kiosk Mode** can be forced globally via `/admin` (*Kiosk & Labels* settings, backed by `SystemSetting`) or per terminal bookmark via `?kiosk=1`[cite: 5].
 * **Collapsible Left Navigation Sidebar (Desktop Default, Hidden in Touch-Kiosk Mode):**
   * Houses primary workspace views (`Dashboard`, `Inventory` with domain sub-filters for *Electronics* and Phase 2/3 domain badges for *Filaments*, *Fasteners*, and *Literature*, `Storage Locations`, `Projects & BOMs`, and `Restock List` with live alert counter badge).
   * Automatically collapses in **Touch-Kiosk Mode** (or screens `< 1024px`), replacing the sidebar with a large touch-friendly navigation bar and enforcing `>= 48x48px` touch targets across all action controls.
@@ -219,8 +222,8 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
      * Rename, reorganize, or merge duplicate categories created via AI suggestions.
      * Read-only status overview of the offline footprint catalog (`plugins/electronics/data/footprints/`, count of loaded SVGs)[cite: 2].
   2. **Kiosk, Labels & AI Provider (`system:admin` — Phase 1):**
-     * **LLM Configuration:** Select `openai_compatible` (LM Studio / Ollama), `gemini`, or `anthropic`, configure `LLM_BASE_URL`, `LLM_MODEL`, and masked `LLM_API_KEY`, plus a **"Test Connection"** button (executes a minimal structured-output health check)[cite: 2].
-     * **Kiosk & Label Printing:** Configure default label size (e.g., `62x29mm` Brother QL vs. `A4` sheet), default UI theme (`dark` / `light`), default locale (`en` / `de`)[cite: 1], and read-only system status (`AUTH_MODE`, `DATABASE_URL`)[cite: 2].
+     * **LLM Configuration:** Select `openai_compatible` (LM Studio / Ollama), `gemini`, or `anthropic`, configure `LLM_BASE_URL`, `LLM_MODEL`, and masked `LLM_API_KEY`, plus a **"Test Connection"** button (executes a minimal structured-output health check).
+     * **Kiosk & Label Printing:** Configure default label size (e.g., `62x29mm` Brother QL vs. `A4` sheet), default UI theme (`dark` / `light`), default locale (`en` / `de`), a **"Force Touch-Kiosk Mode on Desktop"** toggle (stored in `SystemSetting` to lock large-screen workbench terminals `> 1024px` into Touch-Kiosk layout; overridable per terminal via `?kiosk=1`), and read-only system status (`AUTH_MODE`, `DATABASE_URL`)[cite: 6].
   3. **Backup, Restore & Import/Export (`system:admin` — Phase 1):**
      * One-click download of a consistent SQLite online backup + `uploads/` ZIP archive, plus a list of existing snapshots in `/data/backups/`[cite: 2].
      * CSV/JSON import wizard (with column-mapping preview) and full inventory export[cite: 2].
