@@ -173,13 +173,23 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     assert f'id="inv-item-row-{item_id}"' in adj_inv.text
     assert "7 pcs" in adj_inv.text
 
-    # 4. Verify Slide-Over Item Detail Drawer & HTMX in-drawer stock adjustment + disabled Pick-by-Light
+    # 4. Verify optimized Slide-Over Item Detail Drawer (72px thumb, stock bar, location card, 2-col spec grid, sticky QR footer)
     drawer = await client.get(f"/items/{item_id}/drawer")
     assert drawer.status_code == 200
+    assert 'class="drawer-thumb-72"' in drawer.text
+    assert 'class="drawer-stock-bar"' in drawer.text
+    assert 'class="drawer-location-card"' in drawer.text
+    assert 'class="drawer-spec-grid"' in drawer.text
+    assert 'title="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"' in drawer.text
+    assert 'class="drawer-sticky-footer"' in drawer.text
+    assert 'class="drawer-qr-mini"' in drawer.text
+    assert "<svg" in drawer.text
     assert "LM358 Dual Op-Amp" in drawer.text
     assert "LM358DR" in drawer.text
+    assert "Workbench Rack 1 › SMD Drawer 04" in drawer.text
     assert "Pick-by-Light" in drawer.text
     assert "disabled" in drawer.text
+    assert "Open Full View ↗" in drawer.text
 
     adj_drawer = await client.post(
         "/stocks/adjust",

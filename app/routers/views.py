@@ -1379,13 +1379,14 @@ async def create_items_batch_form(
     return RedirectResponse(url="/items/capture", status_code=303)
 
 
-@router.get("/items/{item_id}/drawer", response_class=HTMLResponse)
-async def item_detail_drawer_partial(
-    item_id: int,
+async def _render_item_drawer_response(
     request: Request,
-    edit: int = Query(default=0),
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    item_id: int,
+    *,
+    edit_mode: bool = False,
+    item_saved: bool = False,
 ) -> HTMLResponse:
     summary = await InventoryService.get_item_summary(session, item_id)
     if summary is None:
@@ -1394,6 +1395,11 @@ async def item_detail_drawer_partial(
     fp_resolved = get_footprint_service().resolve_one(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
+    )
+    item_qr_svg = QrService.generate_svg(
+        summary.item.code or f"BKR:ITEM:{item_id}",
+        box_size=3,
+        border=1,
     )
     cat_paths = await InventoryService.build_category_paths(session)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
@@ -1405,11 +1411,30 @@ async def item_detail_drawer_partial(
         summary=summary,
         item=summary.item,
         fp_resolved=fp_resolved,
+        item_qr_svg=item_qr_svg,
         cat_paths=cat_paths,
-        edit_mode=bool(edit),
+        edit_mode=edit_mode,
+        item_saved=item_saved,
         recent_transactions=recent_tx,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
+
+
+@router.get("/items/{item_id}/drawer", response_class=HTMLResponse)
+async def item_detail_drawer_partial(
+    item_id: int,
+    request: Request,
+    edit: int = Query(default=0),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    return await _render_item_drawer_response(
+        request,
+        session,
+        current_user,
+        item_id,
+        edit_mode=bool(edit),
+    )
 
 
 @router.post("/items/{item_id}/update")
@@ -1474,29 +1499,14 @@ async def update_item_form(
         ) from exc
 
     if request.headers.get("HX-Request") == "true":
-        summary = await InventoryService.get_item_summary(session, item_id)
-        if summary is None:
-            raise HTTPException(status_code=404, detail="Item not found")
-        fp_resolved = get_footprint_service().resolve_one(
-            (summary.item.attributes or {}).get("footprint")
-            or (summary.item.attributes or {}).get("package")
-        )
-        cat_paths = await InventoryService.build_category_paths(session)
-        recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
-        ctx = await _base_context(
+        resp = await _render_item_drawer_response(
             request,
             session,
             current_user,
-            active_nav="inventory",
-            summary=summary,
-            item=summary.item,
-            fp_resolved=fp_resolved,
-            cat_paths=cat_paths,
+            item_id,
             edit_mode=False,
             item_saved=True,
-            recent_transactions=recent_tx,
         )
-        resp = templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
         resp.headers["HX-Trigger"] = "beakerItemUpdated"
         return resp
     return RedirectResponse(url=f"/items/{item_id}", status_code=303)
@@ -1572,23 +1582,12 @@ async def adjust_stock_htmx(
             ctx = await _base_context(request, session, current_user, s=summary)
             return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
         if view_mode == "item_drawer":
-            fp_resolved = get_footprint_service().resolve_one(
-                (summary.item.attributes or {}).get("footprint")
-                or (summary.item.attributes or {}).get("package")
-            )
-            cat_paths = await InventoryService.build_category_paths(session)
-            recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
-            ctx = await _base_context(
+            return await _render_item_drawer_response(
                 request,
                 session,
                 current_user,
-                summary=summary,
-                item=summary.item,
-                fp_resolved=fp_resolved,
-                cat_paths=cat_paths,
-                recent_transactions=recent_tx,
+                item_id,
             )
-            return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
         ctx = await _base_context(request, session, current_user, s=summary)
         return templates.TemplateResponse(request, "partials/item_card.html", ctx)
 
