@@ -113,6 +113,70 @@ class ImageService:
         return f"/uploads/{filename}"
 
     @classmethod
+    def crop_staged_region(
+        cls,
+        staged_url: str,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        padding: float = 0.14,
+        rotation_deg: int = 0,
+    ) -> ProcessedCaptureImage:
+        staged_path = cls.resolve_upload_url(staged_url)
+        if staged_path is None:
+            raise FileNotFoundError("Staged capture image not found.")
+
+        with Image.open(staged_path) as img:
+            oriented = ImageOps.exif_transpose(img)
+            rgb = oriented.convert("RGB") if oriented.mode != "RGB" else oriented.copy()
+            iw, ih = rgb.size
+
+            pad_x = w * max(0.0, min(0.5, padding))
+            pad_y = h * max(0.0, min(0.5, padding))
+            x0 = max(0.0, min(0.98, x - pad_x))
+            y0 = max(0.0, min(0.98, y - pad_y))
+            x1 = max(x0 + 0.02, min(1.0, x + w + pad_x))
+            y1 = max(y0 + 0.02, min(1.0, y + h + pad_y))
+
+            left = max(0, min(iw - 1, round(x0 * iw)))
+            top = max(0, min(ih - 1, round(y0 * ih)))
+            right = max(left + 1, min(iw, round(x1 * iw)))
+            bottom = max(top + 1, min(ih, round(y1 * ih)))
+
+            cropped = rgb.crop((left, top, right, bottom))
+            rot = rotation_deg % 360
+            if rot == 90:
+                cropped = cropped.transpose(Image.Transpose.ROTATE_270)
+            elif rot == 180:
+                cropped = cropped.transpose(Image.Transpose.ROTATE_180)
+            elif rot == 270:
+                cropped = cropped.transpose(Image.Transpose.ROTATE_90)
+
+            cw, ch = cropped.size
+            longest = max(cw, ch)
+            if longest > cls.MAX_EDGE_PX:
+                scale = cls.MAX_EDGE_PX / float(longest)
+                cropped = cropped.resize(
+                    (max(1, round(cw * scale)), max(1, round(ch * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+
+            out_buf = io.BytesIO()
+            cropped.save(out_buf, format="JPEG", quality=90, optimize=True)
+            jpeg_bytes = out_buf.getvalue()
+            final_w, final_h = cropped.size
+
+        return ProcessedCaptureImage(
+            jpeg_bytes=jpeg_bytes,
+            width=final_w,
+            height=final_h,
+            size_kb=round(len(jpeg_bytes) / 1024.0, 1),
+            mime_type="image/jpeg",
+        )
+
+    @classmethod
     def resolve_upload_url(cls, upload_url: str | None) -> Path | None:
         if not upload_url or not upload_url.startswith("/uploads/"):
             return None

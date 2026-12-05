@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import html as html_lib
 import io
+import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
+from sqlalchemy import select
 
 from app.config import get_settings
 from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.main import create_app
+from app.models import AiUsageLog
 from app.services import AiJobService, AuthService, ImageService, InventoryService
+from app.services.llm_service import TokenUsageMetrics, _provider_token_usage
 
 
 def _make_png_bytes(width: int, height: int) -> bytes:
@@ -52,7 +57,7 @@ async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     get_settings.cache_clear()
 
 
-async def test_issue21_high_res_staging_zoom_to_box_and_macro_crop(client: AsyncClient) -> None:
+async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: AsyncClient) -> None:
     # 1. Verify 4000x3000 source photo sends 1600x1200 to LLM while saving 3200x2400 local preview
     sent_to_llm: dict[str, bytes | None] = {"bytes": None}
 
@@ -120,13 +125,12 @@ async def test_issue21_high_res_staging_zoom_to_box_and_macro_crop(client: Async
     assert resp.status_code == 200
     html = resp.text
 
-    # LLM received max-1600px payload
+    # LLM received max-1600px payload while staged file preserved 3200x2400
     llm_bytes = sent_to_llm["bytes"]
     assert isinstance(llm_bytes, bytes)
     with Image.open(io.BytesIO(llm_bytes)) as llm_img:
         assert llm_img.size == (1600, 1200)
 
-    # Staged local preview file retained 3200x2400 high-resolution markings
     marker = 'name="staged_image_url" value="'
     start = html.index(marker) + len(marker)
     end = html.index('"', start)
@@ -136,25 +140,106 @@ async def test_issue21_high_res_staging_zoom_to_box_and_macro_crop(client: Async
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify Interactive Stage Zoom & Pan controls in bbox_photo_stage.html
-    assert 'class="photo-bbox-viewport"' in html
-    assert '@wheel.prevent="onWheelZoom($event)"' in html
-    assert '@dblclick.stop.prevent="toggleZoomBox(0)"' in html
-    assert 'class="bbox-zoom-toolbar"' in html
-    assert "zoomToActiveBox(" in html
-    assert "cycleGroupBoxZoom(" in html
-    assert "Zoom Box" in html
-
-    # 3. Verify Rotatable & High-Contrast <canvas> Macro-Crop strip above Name/MPN
-    assert 'class="macro-crop-card"' in html
+    # 2. Verify Segmented-Switch [Overview | Marking Loupe], + Draw Box, Split 1 Part & numeric inputs
+    assert 'id="stage-tab-overview"' in html
+    assert 'id="stage-tab-loupe"' in html
+    assert 'id="stage-draw-box-btn"' in html
+    assert 'class="bbox-draw-surface"' in html
+    assert "onDrawMouseDown($event)" in html
+    assert "onDrawTouchStart($event)" in html
+    assert 'id="inspector-split-part-btn"' in html
+    assert "splitActiveBox()" in html
+    assert 'id="inspector-analyze-crop-btn"' in html
+    assert "analyzeActiveCrop(currentIndex)" in html
     assert 'x-ref="macroCanvas"' in html
-    assert 'rotateMacroCrop()' in html
-    assert 'toggleMacroContrast()' in html
-    assert 'stepMacroBox(-1)' in html
-    assert 'stepMacroBox(1)' in html
-    assert "Marking Inspector (Box Crop)" in html
+    assert "rotateMacroCrop()" in html
+    assert "toggleMacroContrast()" in html
+    assert 'inputmode="numeric"' in html
+    assert 'inputmode="decimal"' not in html
 
-    # 4. Verify German locale strings
+    # 3. Verify per-item boxes[] state JSON (item #0 has 1 box -> qty 1; item #1 has 2 boxes -> qty 2)
+    items_marker = 'data-inspector-items="'
+    i_start = html.index(items_marker) + len(items_marker)
+    i_end = html.index('"', i_start)
+    parsed_items = json.loads(html_lib.unescape(html[i_start:i_end]))
+    assert len(parsed_items) == 2
+    assert len(parsed_items[0]["boxes"]) == 1
+    assert parsed_items[0]["quantity"] == 1
+    assert {"id", "x", "y", "w", "h"}.issubset(parsed_items[0]["boxes"][0].keys())
+    assert len(parsed_items[1]["boxes"]) == 2
+    assert parsed_items[1]["quantity"] == 2
+
+    # 4. Verify POST /items/capture/analyze-crop crops region, pre-fills metadata & logs AiUsageLog
+    crop_llm_seen: dict[str, bytes | None] = {"bytes": None}
+
+    async def _fake_crop_llm(*_args, **kwargs):
+        crop_llm_seen["bytes"] = kwargs.get("image_bytes")
+        _provider_token_usage.set(
+            TokenUsageMetrics(prompt_tokens=180, completion_tokens=65, total_tokens=245)
+        )
+        return {
+            "suggested_name": "LM393P Dual Comparator",
+            "description": "Low-offset dual differential comparator",
+            "category_path": ["Electronics", "Integrated Circuits"],
+            "suggested_unit": "pcs",
+            "attributes": {
+                "component_class": "ic",
+                "mpn": "LM393P",
+                "manufacturer": "Texas Instruments",
+                "package": "DIP-8",
+                "voltage": "2V to 36V",
+            },
+            "ocr_text": "TI LM393P",
+            "confidence": 0.96,
+        }
+
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_fake_crop_llm,
+    ):
+        crop_resp = await client.post(
+            "/items/capture/analyze-crop",
+            json={
+                "staged_image_url": staged_url,
+                "x": 0.20,
+                "y": 0.25,
+                "w": 0.25,
+                "h": 0.15,
+                "padding": 0.10,
+                "rotation_deg": 90,
+            },
+        )
+
+    assert crop_resp.status_code == 200
+    crop_data = crop_resp.json()
+    assert crop_data["ok"] is True
+    assert crop_data["suggested_name"] == "LM393P Dual Comparator"
+    assert crop_data["attributes"]["mpn"] == "LM393P"
+    assert crop_data["attributes"]["package"] == "DIP-8"
+    assert "Package_DIP:DIP-8" in crop_data["footprint_resolved"]["id"]
+    assert crop_data["telemetry"]["total_tokens"] == 245
+
+    # Rotation 90° swapped landscape crop (w > h) into portrait JPEG (h > w)
+    crop_bytes = crop_llm_seen["bytes"]
+    assert isinstance(crop_bytes, bytes)
+    with Image.open(io.BytesIO(crop_bytes)) as crop_img:
+        cw, ch = crop_img.size
+        assert ch > cw
+
+    # Path traversal rejected cleanly
+    bad_resp = await client.post(
+        "/items/capture/analyze-crop",
+        json={"staged_image_url": "/uploads/../../etc/passwd", "x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+    )
+    assert bad_resp.status_code == 404
+
+    # Verify AiUsageLog recorded the crop inference tokens
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        logs = (await session.execute(select(AiUsageLog).order_by(AiUsageLog.id.desc()))).scalars().all()
+        assert any(row.total_tokens == 245 and row.prompt_tokens == 180 for row in logs)
+
+    # 5. Verify German UI translations for Segmented-Switch, Split, Draw & Crop-AI
     client.cookies.set("beaker_locale", "de")
     with patch(
         "app.services.llm_service.LLMService._call_openai_compatible",
@@ -167,5 +252,8 @@ async def test_issue21_high_res_staging_zoom_to_box_and_macro_crop(client: Async
             headers={"HX-Request": "true"},
         )
     assert resp_de.status_code == 200
-    assert "Box-Zoom" in resp_de.text
-    assert "Beschriftungs-Lupe (Box-Ausschnitt)" in resp_de.text
+    assert "Gesamtansicht" in resp_de.text
+    assert "Marking-Lupe" in resp_de.text
+    assert "+ Box zeichnen" in resp_de.text
+    assert "1 Teil herauslösen" in resp_de.text
+    assert "Ausschnitt per KI erkennen" in resp_de.text

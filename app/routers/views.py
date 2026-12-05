@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.models import Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
+from app.schemas.llm import CropAnalyzeRequest
 from app.services import (
     AiJobService,
     BackupService,
@@ -1116,6 +1117,90 @@ async def analyze_capture_htmx(
     if request.headers.get("HX-Request") == "true":
         return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
     return templates.TemplateResponse(request, "capture.html", ctx)
+
+
+@router.post("/items/capture/analyze-crop")
+async def capture_analyze_crop_endpoint(
+    payload: CropAnalyzeRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, Any]:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    target_lang = "de" if locale == "de" else "en"
+
+    try:
+        cropped = ImageService.crop_staged_region(
+            payload.staged_image_url,
+            x=payload.x,
+            y=payload.y,
+            w=payload.w,
+            h=payload.h,
+            padding=payload.padding,
+            rotation_deg=payload.rotation_deg,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to crop region: {exc}") from exc
+
+    hint = payload.prompt_hint.strip()
+    crop_prompt = (
+        f"Single cropped electronic component region. Read package markings, MPN, value, and package precisely. {hint}".strip()
+    )
+    outcome = await LLMService.capture_multimodal(
+        session=session,
+        prompt_text=crop_prompt,
+        image_bytes=cropped.jpeg_bytes,
+        mime_type="image/jpeg",
+        target_language=target_lang,  # type: ignore[arg-type]
+        record_usage=True,
+    )
+    draft = outcome.result
+    fp_srv = get_footprint_service()
+    fp_resolved = fp_srv.resolve_one(
+        draft.attributes.get("footprint") or draft.attributes.get("package")
+    )
+    resolved_fp_id = (
+        (fp_resolved.get("id") if fp_resolved else "")
+        or str(draft.attributes.get("footprint") or "")
+    )
+    attrs = dict(draft.attributes or {})
+    if resolved_fp_id and not attrs.get("footprint"):
+        attrs["footprint"] = resolved_fp_id
+
+    return {
+        "ok": True,
+        "suggested_name": draft.suggested_name,
+        "description": draft.description,
+        "category_path": draft.category_path,
+        "category_path_str": " > ".join(draft.category_path),
+        "is_new_category": draft.is_new_category,
+        "suggested_unit": draft.suggested_unit,
+        "ocr_text": draft.ocr_text or "",
+        "confidence": draft.confidence,
+        "attributes": attrs,
+        "footprint_resolved": {
+            "id": resolved_fp_id,
+            "image_url": fp_resolved.get("image_url", "") if fp_resolved else "",
+            "library": fp_resolved.get("library", "") if fp_resolved else "",
+        },
+        "telemetry": {
+            "provider_used": outcome.provider_used,
+            "latency_ms": outcome.latency_ms,
+            "prompt_tokens": outcome.prompt_tokens,
+            "completion_tokens": outcome.completion_tokens,
+            "total_tokens": outcome.total_tokens,
+            "used_fallback": outcome.used_fallback,
+            "warning": outcome.warning,
+        },
+    }
 
 
 @router.post("/items/create")

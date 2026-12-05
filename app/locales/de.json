@@ -297,7 +297,22 @@
     "macro_rotate_hint": "Ausschnitt um 90° drehen für kopfüber liegende ICs (Taste R)",
     "macro_contrast_btn": "Kontrast",
     "macro_contrast_hint": "Kontrast für feine Laserbeschriftung verstärken (Taste C)",
-    "macro_focus_stage_btn": "Im Foto fokussieren"
+    "macro_focus_stage_btn": "Im Foto fokussieren",
+    "tab_overview": "Gesamtansicht",
+    "tab_loupe": "Marking-Lupe",
+    "tab_loupe_hint": "Zwischen Gesamtansicht und zentrierter Beschriftungs-Lupe wechseln (Taste M)",
+    "draw_box_btn": "+ Box zeichnen",
+    "draw_box_active_btn": "Zeichnen beenden (Esc)",
+    "draw_box_hint": "Rechteck über ein übersehenes Bauteil ziehen, um es anzulegen (Taste N)",
+    "draw_box_banner": "Zeichenmodus aktiv — ziehe im Foto ein Rechteck über das fehlende Bauteil (oder Esc).",
+    "split_part_btn": "1 Teil herauslösen",
+    "split_part_hint": "Aktuelle Box aus dieser Gruppe lösen und als eigenes Bauteil anlegen (Menge −1)",
+    "analyze_crop_btn": "Ausschnitt per KI erkennen",
+    "analyze_crop_running": "Erkenne Ausschnitt …",
+    "analyze_crop_hint": "Sendet nur den aktiven Box-Ausschnitt an die Vision-KI und füllt MPN, Bauform und Werte vor",
+    "manual_part_default_name": "Bauteil #{num}",
+    "split_part_badge": "Herausgelöst",
+    "manual_box_badge": "Manuelle Box"
   },
   "resistor": {
     "drawer_title": "Werkbank-Tools",

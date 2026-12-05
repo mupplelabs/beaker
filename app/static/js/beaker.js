@@ -379,6 +379,7 @@ document.addEventListener("alpine:init", () => {
     crosshairX: 500,
     crosshairY: 500,
     inspectorMode: false,
+    inspectorDynamicReady: false,
     boxes: [],
     zoomScale: 1,
     minZoom: 1,
@@ -394,6 +395,7 @@ document.addEventListener("alpine:init", () => {
     dragStart: null,
     pinchStart: null,
     animTimer: null,
+    drawDraft: null,
 
     init() {
       this.activePointers = new Map();
@@ -408,6 +410,11 @@ document.addEventListener("alpine:init", () => {
         }
       } catch (_err) {
         this.boxes = [];
+      }
+      if (this.inspectorMode) {
+        this.$nextTick(() => {
+          this.inspectorDynamicReady = true;
+        });
       }
     },
 
@@ -612,6 +619,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onPointerDown(event) {
+      if (this.drawBoxMode) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (!this.activePointers) this.activePointers = new Map();
       this.activePointers.set(event.pointerId, {
@@ -752,6 +760,111 @@ document.addEventListener("alpine:init", () => {
       this.crosshairVisible = true;
     },
 
+    zoomToActiveInspectorBox(toggle = true) {
+      if (typeof this.currentMacroBox !== "function") return;
+      const box = this.currentMacroBox();
+      if (!box) return;
+      if (toggle && this.focusedBoxIdx === box.idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(box, true);
+      }
+    },
+
+    stageNormalizedPoint(clientX, clientY) {
+      const el = this.$refs.stageEl;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      return {
+        x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+      };
+    },
+
+    onDrawMouseDown(event) {
+      if (event.button !== 0) return;
+      const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+      if (!pt) return;
+      this.drawDraft = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawMouseMove(event) {
+      if (!this.drawDraft) return;
+      const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+      if (!pt) return;
+      this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawMouseUp(event) {
+      if (!this.drawDraft) return;
+      if (event && typeof event.clientX === "number") {
+        const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+        if (pt) {
+          this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+        }
+      }
+      this.finalizeDrawBoxDraft();
+    },
+
+    onDrawTouchStart(event) {
+      const touch = event.touches && event.touches[0];
+      if (!touch) return;
+      const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+      if (!pt) return;
+      this.drawDraft = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawTouchMove(event) {
+      if (!this.drawDraft) return;
+      const touch = event.touches && event.touches[0];
+      if (!touch) return;
+      const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+      if (!pt) return;
+      this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawTouchEnd(event) {
+      if (!this.drawDraft) return;
+      const touch = event.changedTouches && event.changedTouches[0];
+      if (touch) {
+        const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+        if (pt) {
+          this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+        }
+      }
+      this.finalizeDrawBoxDraft();
+    },
+
+    cancelDrawBoxGesture() {
+      this.drawDraft = null;
+    },
+
+    drawDraftStyle() {
+      if (!this.drawDraft) return "display: none;";
+      const x = Math.min(this.drawDraft.startX, this.drawDraft.curX) * 100;
+      const y = Math.min(this.drawDraft.startY, this.drawDraft.curY) * 100;
+      const w = Math.abs(this.drawDraft.curX - this.drawDraft.startX) * 100;
+      const h = Math.abs(this.drawDraft.curY - this.drawDraft.startY) * 100;
+      return `left: ${x.toFixed(2)}%; top: ${y.toFixed(2)}%; width: ${w.toFixed(2)}%; height: ${h.toFixed(2)}%;`;
+    },
+
+    finalizeDrawBoxDraft() {
+      const draft = this.drawDraft;
+      this.drawDraft = null;
+      if (!draft) return;
+      const x = Math.min(draft.startX, draft.curX);
+      const y = Math.min(draft.startY, draft.curY);
+      const w = Math.abs(draft.curX - draft.startX);
+      const h = Math.abs(draft.curY - draft.startY);
+      if (w < 0.015 || h < 0.015) {
+        return;
+      }
+      if (typeof this.commitDrawnBox === "function") {
+        this.commitDrawnBox({ x, y, w, h });
+      }
+    },
+
     onStageMouseLeave() {
       this.crosshairVisible = false;
       this.hoveredBox = null;
@@ -768,7 +881,9 @@ document.addEventListener("alpine:init", () => {
     currentIndex: 0,
     activeGroup: 1,
     targetBatchIdx: null,
+    initialServerCount: Math.max(1, Number(initialBatchCount) || 1),
     batchTotal: Math.max(1, Number(initialBatchCount) || 1),
+    items: [],
     itemFootprints: {},
     excludedMap: {},
     query: "",
@@ -776,19 +891,27 @@ document.addEventListener("alpine:init", () => {
     results: [],
     loading: false,
     stagedImageUrl: "",
+    preselectedLocationId: "",
     detections: [],
     itemMetaMap: {},
     macroSourceImg: null,
     macroImageLoaded: false,
     macroCursorMap: {},
+    boxCursorByUid: {},
+    stageViewMode: "overview",
+    drawBoxMode: false,
     macroRotation: 0,
     macroHighContrast: false,
+    uidSeq: 0,
 
     get totalItems() {
-      return this.batchTotal;
+      return this.items.length > 0 ? this.items.length : this.batchTotal;
     },
 
     get selectedBatchCount() {
+      if (this.items.length > 0) {
+        return this.items.filter((it) => Boolean(it.included)).length;
+      }
       let cnt = 0;
       for (let i = 0; i < this.batchTotal; i++) {
         if (!this.excludedMap[i]) cnt++;
@@ -796,28 +919,54 @@ document.addEventListener("alpine:init", () => {
       return cnt;
     },
 
+    dynamicItems() {
+      return this.items.slice(this.initialServerCount);
+    },
+
+    fieldName(base, idx) {
+      return this.totalItems > 1 ? `${base}__${idx}` : base;
+    },
+
+    itemField(idx, key) {
+      const it = this.items[idx];
+      return it && key in it ? it[key] : "";
+    },
+
     isIncluded(idx) {
+      if (this.items[idx]) {
+        return Boolean(this.items[idx].included);
+      }
       return !this.excludedMap[idx];
     },
 
     toggleBatchItem(idx) {
+      if (this.items[idx]) {
+        this.items[idx].included = !this.items[idx].included;
+      }
       this.excludedMap = { ...this.excludedMap, [idx]: !this.excludedMap[idx] };
     },
 
     selectAllBatch() {
+      this.items.forEach((it) => {
+        it.included = true;
+      });
       this.excludedMap = {};
     },
 
     deselectAllBatch() {
+      this.items.forEach((it) => {
+        it.included = false;
+      });
       const next = {};
-      for (let i = 0; i < this.batchTotal; i++) {
+      for (let i = 0; i < this.totalItems; i++) {
         next[i] = true;
       }
       this.excludedMap = next;
     },
 
     selectItem(idx) {
-      const clamped = Math.max(0, Math.min(this.batchTotal - 1, Number(idx) || 0));
+      const total = this.totalItems;
+      const clamped = Math.max(0, Math.min(total - 1, Number(idx) || 0));
       const changed = this.currentIndex !== clamped;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
@@ -832,20 +981,31 @@ document.addEventListener("alpine:init", () => {
       );
     },
 
+    selectBoxOnStage(itemIdx, localIdx) {
+      const it = this.items[itemIdx];
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const clampedLocal = Math.max(0, Math.min(it.boxes.length - 1, Number(localIdx) || 0));
+        this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
+      }
+      this.selectItem(itemIdx);
+    },
+
     prevItem() {
-      if (this.batchTotal <= 1) return;
-      this.selectItem((this.currentIndex - 1 + this.batchTotal) % this.batchTotal);
+      const total = this.totalItems;
+      if (total <= 1) return;
+      this.selectItem((this.currentIndex - 1 + total) % total);
     },
 
     nextItem() {
-      if (this.batchTotal <= 1) return;
-      this.selectItem((this.currentIndex + 1) % this.batchTotal);
+      const total = this.totalItems;
+      if (total <= 1) return;
+      this.selectItem((this.currentIndex + 1) % total);
     },
 
     stepCounterLabel() {
       return window.beakerT("capture.inspector_part_of", {
         current: this.currentIndex + 1,
-        total: this.batchTotal,
+        total: this.totalItems,
       });
     },
 
@@ -858,25 +1018,302 @@ document.addEventListener("alpine:init", () => {
     },
 
     fpIdFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].footprint === "string") {
+        return this.items[idx].footprint;
+      }
       const entry = this.itemFootprints[idx];
       if (entry && typeof entry.id === "string") return entry.id;
       return idx === 0 ? this.footprintValue : "";
     },
 
     fpImgFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].imageUrl === "string") {
+        return this.items[idx].imageUrl;
+      }
       const entry = this.itemFootprints[idx];
       if (entry && typeof entry.imageUrl === "string") return entry.imageUrl;
       return idx === 0 ? this.previewImageUrl : "";
     },
 
     fpLibFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].library === "string") {
+        return this.items[idx].library;
+      }
       const entry = this.itemFootprints[idx];
       if (entry && typeof entry.library === "string") return entry.library;
       return idx === 0 ? this.previewLibrary : "";
     },
 
+    itemBoxCount(idx) {
+      const it = this.items[idx];
+      return it && Array.isArray(it.boxes) ? it.boxes.length : 0;
+    },
+
+    activeBoxIndexFor(idx) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return 0;
+      const raw = Number(this.boxCursorByUid[it.uid] || 0);
+      return ((raw % it.boxes.length) + it.boxes.length) % it.boxes.length;
+    },
+
+    activeBoxIndexLabel(idx) {
+      const cnt = Math.max(1, this.itemBoxCount(idx));
+      return `${this.activeBoxIndexFor(idx) + 1}/${cnt}`;
+    },
+
+    itemBboxJson(idx) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return "";
+      const b = it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0];
+      const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+      return JSON.stringify([round4(b.y), round4(b.x), round4(b.y + b.h), round4(b.x + b.w)]);
+    },
+
+    allFlatBoxes() {
+      const out = [];
+      let flatIdx = 0;
+      this.items.forEach((it, itemIdx) => {
+        const list = Array.isArray(it.boxes) ? it.boxes : [];
+        list.forEach((b, localIdx) => {
+          const x = Math.max(0, Math.min(1, Number(b.x) || 0));
+          const y = Math.max(0, Math.min(1, Number(b.y) || 0));
+          const w = Math.max(0.015, Math.min(1 - x, Number(b.w) || 0.1));
+          const h = Math.max(0.015, Math.min(1 - y, Number(b.h) || 0.1));
+          const svgX = Math.round(x * 10000) / 10;
+          const svgY = Math.round(y * 10000) / 10;
+          const svgW = Math.round(w * 10000) / 10;
+          const svgH = Math.round(h * 10000) / 10;
+          out.push({
+            id: b.id || `box-${itemIdx}-${localIdx}`,
+            flatIdx: flatIdx++,
+            itemIdx,
+            localIdx,
+            x,
+            y,
+            w,
+            h,
+            svgX,
+            svgY,
+            svgW,
+            svgH,
+            tagY: svgY >= 36 ? svgY : svgY + 4,
+          });
+        });
+      });
+      return out;
+    },
+
+    setStageViewMode(mode) {
+      const next = mode === "loupe" ? "loupe" : "overview";
+      this.stageViewMode = next;
+      if (next === "loupe") {
+        this.drawBoxMode = false;
+        this.$nextTick(() => this.renderMacroCrop());
+      }
+    },
+
+    toggleStageViewMode() {
+      this.setStageViewMode(this.stageViewMode === "loupe" ? "overview" : "loupe");
+    },
+
+    toggleDrawBoxMode() {
+      if (this.stageViewMode !== "overview") {
+        this.stageViewMode = "overview";
+      }
+      this.drawBoxMode = !this.drawBoxMode;
+    },
+
+    commitDrawnBox(rect) {
+      const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+      const refItem = this.items[this.currentIndex] || this.items[0] || null;
+      const nextNum = this.items.length + 1;
+      const uid = `manual-${Date.now()}-${++this.uidSeq}`;
+      const newBox = {
+        id: `box-${uid}`,
+        x: round4(rect.x),
+        y: round4(rect.y),
+        w: round4(rect.w),
+        h: round4(rect.h),
+        label: "",
+        ocr: "",
+      };
+
+      const newItem = {
+        uid,
+        included: true,
+        isManualBox: true,
+        isSplitChild: false,
+        analyzingCrop: false,
+        cropError: "",
+        cropTelemetry: "",
+        name: window.beakerT("capture.manual_part_default_name", { num: nextNum }),
+        mpn: "",
+        quantity: 1,
+        categoryPath: refItem ? refItem.categoryPath || "Electronics" : "Electronics",
+        isNewCategory: false,
+        approveNewCategory: true,
+        storageLocationId:
+          this.preselectedLocationId || (refItem ? refItem.storageLocationId || "" : ""),
+        footprint: "",
+        imageUrl: "",
+        library: "",
+        description: "",
+        value: "",
+        package: "",
+        manufacturer: "",
+        voltage: "",
+        minQuantity: 2,
+        unit: refItem ? refItem.unit || "pcs" : "pcs",
+        datasheetUrl: "",
+        componentClass: "",
+        ocrText: "",
+        boxes: [newBox],
+      };
+
+      this.items.push(newItem);
+      this.batchTotal = this.items.length;
+      this.drawBoxMode = false;
+      this.selectItem(this.items.length - 1);
+    },
+
+    splitActiveBox() {
+      const idx = this.currentIndex;
+      const src = this.items[idx];
+      if (!src || !Array.isArray(src.boxes) || src.boxes.length <= 1) return;
+
+      const bIdx = this.activeBoxIndexFor(idx);
+      const detached = src.boxes[bIdx];
+      const remaining = src.boxes.filter((_, i) => i !== bIdx);
+      src.boxes = remaining;
+      src.quantity = Math.max(1, (Number(src.quantity) || remaining.length + 1) - 1);
+      this.boxCursorByUid = {
+        ...this.boxCursorByUid,
+        [src.uid]: Math.min(bIdx, Math.max(0, remaining.length - 1)),
+      };
+
+      const uid = `split-${Date.now()}-${++this.uidSeq}`;
+      const splitItem = {
+        uid,
+        included: true,
+        isManualBox: false,
+        isSplitChild: true,
+        analyzingCrop: false,
+        cropError: "",
+        cropTelemetry: "",
+        name: src.name || window.beakerT("capture.manual_part_default_name", { num: idx + 2 }),
+        mpn: src.mpn || "",
+        quantity: 1,
+        categoryPath: src.categoryPath || "Electronics",
+        isNewCategory: Boolean(src.isNewCategory),
+        approveNewCategory: src.approveNewCategory !== false,
+        storageLocationId: src.storageLocationId || this.preselectedLocationId || "",
+        footprint: src.footprint || "",
+        imageUrl: src.imageUrl || "",
+        library: src.library || "",
+        description: src.description || "",
+        value: src.value || "",
+        package: src.package || "",
+        manufacturer: src.manufacturer || "",
+        voltage: src.voltage || "",
+        minQuantity: typeof src.minQuantity === "number" ? src.minQuantity : 2,
+        unit: src.unit || "pcs",
+        datasheetUrl: src.datasheetUrl || "",
+        componentClass: src.componentClass || "",
+        ocrText: detached.ocr || "",
+        boxes: [
+          {
+            ...detached,
+            id: `box-${uid}`,
+          },
+        ],
+      };
+
+      this.items.splice(idx + 1, 0, splitItem);
+      this.batchTotal = this.items.length;
+      this.selectItem(idx + 1);
+    },
+
+    canAnalyzeCrop(idx) {
+      return Boolean(this.stagedImageUrl && this.itemBoxCount(idx) > 0);
+    },
+
+    async analyzeActiveCrop(idx) {
+      const targetIdx = typeof idx === "number" ? idx : this.currentIndex;
+      const it = this.items[targetIdx];
+      if (!it || !this.stagedImageUrl || !Array.isArray(it.boxes) || !it.boxes.length) return;
+      if (it.analyzingCrop) return;
+
+      const b = it.boxes[this.activeBoxIndexFor(targetIdx)] || it.boxes[0];
+      it.analyzingCrop = true;
+      it.cropError = "";
+
+      try {
+        const resp = await fetch("/items/capture/analyze-crop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            staged_image_url: this.stagedImageUrl,
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+            padding: 0.14,
+            rotation_deg: this.macroRotation || 0,
+            prompt_hint: "",
+          }),
+        });
+        if (!resp.ok) {
+          let msg = `HTTP ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson && errJson.detail) msg = String(errJson.detail);
+          } catch (_e) {}
+          it.cropError = msg;
+          return;
+        }
+        const data = await resp.json();
+        const attrs = data.attributes || {};
+        const fpRes = data.footprint_resolved || {};
+        if (data.suggested_name) it.name = data.suggested_name;
+        if (typeof data.description === "string") it.description = data.description;
+        if (data.category_path_str) it.categoryPath = data.category_path_str;
+        it.isNewCategory = Boolean(data.is_new_category);
+        if (data.suggested_unit) it.unit = data.suggested_unit;
+        if (typeof data.ocr_text === "string") it.ocrText = data.ocr_text;
+        if (typeof attrs.mpn === "string") it.mpn = attrs.mpn;
+        if (typeof attrs.package === "string") it.package = attrs.package;
+        if (typeof attrs.value === "string") it.value = attrs.value;
+        if (typeof attrs.manufacturer === "string") it.manufacturer = attrs.manufacturer;
+        if (typeof attrs.voltage === "string") it.voltage = attrs.voltage;
+        if (typeof attrs.datasheet_url === "string") it.datasheetUrl = attrs.datasheet_url;
+        if (typeof attrs.component_class === "string") it.componentClass = attrs.component_class;
+
+        const fpId = fpRes.id || attrs.footprint || "";
+        if (fpId) {
+          it.footprint = fpId;
+          it.imageUrl = fpRes.image_url || "";
+          it.library = fpRes.library || "";
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [targetIdx]: { id: fpId, imageUrl: it.imageUrl, library: it.library },
+          };
+        }
+        const tel = data.telemetry || {};
+        if (tel.total_tokens) {
+          it.cropTelemetry = `✨ ${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
+        } else {
+          it.cropTelemetry = `✨ ${tel.provider_used || "AI"}`;
+        }
+      } catch (err) {
+        it.cropError = String(err && err.message ? err.message : err);
+      } finally {
+        it.analyzingCrop = false;
+      }
+    },
+
     init() {
       this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
+      this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
       try {
         const rawDet = this.$el.dataset.detections;
         if (rawDet) {
@@ -896,7 +1333,17 @@ document.addEventListener("alpine:init", () => {
           if (Array.isArray(parsed)) {
             const map = {};
             const meta = {};
-            parsed.forEach((it, idx) => {
+            this.items = parsed.map((it, idx) => {
+              const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
+              const normBoxes = rawBoxes.map((b, bIdx) => ({
+                id: b.id || `box-init-${idx}-${bIdx}`,
+                x: Number(b.x) || 0,
+                y: Number(b.y) || 0,
+                w: Math.max(0.015, Number(b.w) || 0.1),
+                h: Math.max(0.015, Number(b.h) || 0.1),
+                label: b.label || "",
+                ocr: b.ocr || "",
+              }));
               map[idx] = {
                 id: it.footprint || "",
                 imageUrl: it.imageUrl || "",
@@ -904,12 +1351,55 @@ document.addEventListener("alpine:init", () => {
               };
               meta[idx] = {
                 ocrText: it.ocrText || "",
-                bbox: Array.isArray(it.bbox) && it.bbox.length === 4 ? it.bbox : null,
+                bbox: normBoxes.length
+                  ? [
+                      normBoxes[0].y,
+                      normBoxes[0].x,
+                      normBoxes[0].y + normBoxes[0].h,
+                      normBoxes[0].x + normBoxes[0].w,
+                    ]
+                  : null,
+              };
+              const defaultQty =
+                normBoxes.length > 0 ? normBoxes.length : Math.max(1, Number(it.quantity) || 1);
+              return {
+                uid: it.uid || `item-${idx}`,
+                included: it.included !== false,
+                isManualBox: Boolean(it.isManualBox),
+                isSplitChild: Boolean(it.isSplitChild),
+                analyzingCrop: false,
+                cropError: "",
+                cropTelemetry: "",
+                name: it.name || "",
+                mpn: it.mpn || "",
+                quantity: defaultQty,
+                categoryPath: it.categoryPath || "Electronics",
+                isNewCategory: Boolean(it.isNewCategory),
+                approveNewCategory: it.approveNewCategory !== false,
+                storageLocationId:
+                  it.storageLocationId !== undefined
+                    ? String(it.storageLocationId)
+                    : this.preselectedLocationId,
+                footprint: it.footprint || "",
+                imageUrl: it.imageUrl || "",
+                library: it.library || "",
+                description: it.description || "",
+                value: it.value || "",
+                package: it.package || "",
+                manufacturer: it.manufacturer || "",
+                voltage: it.voltage || "",
+                minQuantity: typeof it.minQuantity === "number" ? it.minQuantity : 2,
+                unit: it.unit || "pcs",
+                datasheetUrl: it.datasheetUrl || "",
+                componentClass: it.componentClass || "",
+                ocrText: it.ocrText || "",
+                boxes: normBoxes,
               };
             });
             this.itemFootprints = map;
             this.itemMetaMap = meta;
             if (parsed.length > 0) {
+              this.initialServerCount = parsed.length;
               this.batchTotal = parsed.length;
               this.footprintValue = map[0].id || this.footprintValue;
               this.previewImageUrl = map[0].imageUrl || this.previewImageUrl;
@@ -932,14 +1422,17 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("beaker-macro-sync-cursor", (ev) => {
         if (!ev.detail || typeof ev.detail.group !== "number") return;
         const g = ev.detail.group;
-        this.macroCursorMap = {
-          ...this.macroCursorMap,
-          [g]: Number(ev.detail.cursor) || 0,
-        };
+        const it = this.items[g - 1];
+        if (it) {
+          this.boxCursorByUid = {
+            ...this.boxCursorByUid,
+            [it.uid]: Number(ev.detail.cursor) || 0,
+          };
+        }
         this.$nextTick(() => this.renderMacroCrop());
       });
 
-      for (let i = 0; i < this.batchTotal; i++) {
+      for (let i = 0; i < this.items.length; i++) {
         const fid = this.fpIdFor(i);
         const fimg = this.fpImgFor(i);
         if (fid && !fimg) {
@@ -949,6 +1442,9 @@ document.addEventListener("alpine:init", () => {
 
       window.addEventListener("beaker-apply-value", (ev) => {
         if (!ev.detail || !ev.detail.value) return;
+        if (this.items[this.currentIndex]) {
+          this.items[this.currentIndex].value = ev.detail.value;
+        }
         const activeValEl = document.getElementById(`inspector-val-${this.currentIndex}`);
         if (activeValEl) {
           activeValEl.value = ev.detail.value;
@@ -961,26 +1457,19 @@ document.addEventListener("alpine:init", () => {
     },
 
     activeMacroBoxes() {
-      const g = this.currentIndex + 1;
-      const matched = this.detections.filter((b) => Number(b.group) === g);
-      if (matched.length > 0) {
-        return matched;
-      }
-      const meta = this.itemMetaMap[this.currentIndex];
-      if (meta && Array.isArray(meta.bbox) && meta.bbox.length === 4) {
-        return [
-          {
-            idx: 0,
-            group: g,
-            ymin: Number(meta.bbox[0]) || 0,
-            xmin: Number(meta.bbox[1]) || 0,
-            ymax: Number(meta.bbox[2]) || 1,
-            xmax: Number(meta.bbox[3]) || 1,
-          },
-        ];
+      const it = this.items[this.currentIndex];
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        return it.boxes.map((b, i) => ({
+          idx: i,
+          group: this.currentIndex + 1,
+          xmin: b.x,
+          ymin: b.y,
+          xmax: b.x + b.w,
+          ymax: b.y + b.h,
+        }));
       }
       if (this.stagedImageUrl) {
-        return [{ idx: 0, group: g, xmin: 0, ymin: 0, xmax: 1, ymax: 1 }];
+        return [{ idx: 0, group: this.currentIndex + 1, xmin: 0, ymin: 0, xmax: 1, ymax: 1 }];
       }
       return [];
     },
@@ -992,15 +1481,13 @@ document.addEventListener("alpine:init", () => {
     currentMacroBox() {
       const list = this.activeMacroBoxes();
       if (!list.length) return null;
-      const g = this.currentIndex + 1;
-      const cur = ((this.macroCursorMap[g] || 0) % list.length + list.length) % list.length;
+      const cur = this.activeBoxIndexFor(this.currentIndex) % list.length;
       return list[cur];
     },
 
     macroInstanceLabel() {
       const list = this.activeMacroBoxes();
-      const g = this.currentIndex + 1;
-      const cur = (((this.macroCursorMap[g] || 0) % Math.max(1, list.length)) + list.length) % Math.max(1, list.length);
+      const cur = this.activeBoxIndexFor(this.currentIndex) % Math.max(1, list.length);
       return window.beakerT("capture.macro_instance_badge", {
         current: cur + 1,
         total: list.length,
@@ -1008,15 +1495,15 @@ document.addEventListener("alpine:init", () => {
     },
 
     stepMacroBox(delta) {
+      const it = this.items[this.currentIndex];
       const list = this.activeMacroBoxes();
-      if (list.length <= 1) return;
-      const g = this.currentIndex + 1;
-      const prev = this.macroCursorMap[g] || 0;
+      if (!it || list.length <= 1) return;
+      const prev = this.activeBoxIndexFor(this.currentIndex);
       const next = ((prev + delta) % list.length + list.length) % list.length;
-      this.macroCursorMap = { ...this.macroCursorMap, [g]: next };
+      this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: next };
       this.$nextTick(() => this.renderMacroCrop());
       const box = list[next];
-      if (box && this.detections.length > 0) {
+      if (box) {
         window.dispatchEvent(
           new CustomEvent("beaker-stage-focus-box", {
             detail: { box, toggle: false },
@@ -1060,8 +1547,8 @@ document.addEventListener("alpine:init", () => {
       const ymax = Math.max(ymin + 0.02, Math.min(1, Number(box.ymax) || 1));
 
       const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
-      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.12;
-      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.12;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.14;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.14;
 
       const x0 = Math.max(0, xmin - padX);
       const y0 = Math.max(0, ymin - padY);
@@ -1078,11 +1565,14 @@ document.addEventListener("alpine:init", () => {
       const effW = swapped ? sh : sw;
       const effH = swapped ? sw : sh;
 
-      const maxCssW = Math.min(480, Math.max(220, (canvas.parentElement ? canvas.parentElement.clientWidth - 16 : 360)));
-      const maxCssH = 144;
-      const fit = Math.min(maxCssW / effW, maxCssH / effH, 3.2);
-      const cssW = Math.max(64, Math.round(effW * fit));
-      const cssH = Math.max(54, Math.round(effH * fit));
+      const parentW = canvas.parentElement && canvas.parentElement.clientWidth > 60
+        ? canvas.parentElement.clientWidth - 20
+        : 420;
+      const maxCssW = Math.min(540, Math.max(200, parentW));
+      const maxCssH = window.innerWidth < 768 ? 200 : 340;
+      const fit = Math.min(maxCssW / effW, maxCssH / effH, 4.0);
+      const cssW = Math.max(80, Math.round(effW * fit));
+      const cssH = Math.max(64, Math.round(effH * fit));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       canvas.width = Math.round(cssW * dpr);
@@ -1109,6 +1599,12 @@ document.addEventListener("alpine:init", () => {
     },
 
     onInspectorKeydown(event) {
+      if (event.key === "Escape" && this.drawBoxMode) {
+        event.preventDefault();
+        this.drawBoxMode = false;
+        return;
+      }
+
       if (event.altKey) {
         if (event.key === "ArrowLeft") {
           event.preventDefault();
@@ -1132,7 +1628,13 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      if (event.key === "z" || event.key === "Z") {
+      if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        this.toggleStageViewMode();
+      } else if (event.key === "n" || event.key === "N") {
+        event.preventDefault();
+        this.toggleDrawBoxMode();
+      } else if (event.key === "z" || event.key === "Z") {
         event.preventDefault();
         this.focusMacroInStage(true);
       } else if (event.key === "r" || event.key === "R") {
@@ -1149,6 +1651,9 @@ document.addEventListener("alpine:init", () => {
 
     async onFootprintInput(idx, val) {
       const clean = String(val || "");
+      if (this.items[idx]) {
+        this.items[idx].footprint = clean;
+      }
       const prev = this.itemFootprints[idx] || { id: "", imageUrl: "", library: "" };
       this.itemFootprints = {
         ...this.itemFootprints,
@@ -1166,6 +1671,10 @@ document.addEventListener("alpine:init", () => {
 
     async lookupForIndex(idx, val) {
       if (!val || !val.trim()) {
+        if (this.items[idx]) {
+          this.items[idx].imageUrl = "";
+          this.items[idx].library = "";
+        }
         this.itemFootprints = {
           ...this.itemFootprints,
           [idx]: { id: "", imageUrl: "", library: "" },
@@ -1183,6 +1692,11 @@ document.addEventListener("alpine:init", () => {
         if (data.found && data.footprint) {
           const img = data.footprint.image_url || "";
           const lib = data.footprint.library || "";
+          if (this.items[idx]) {
+            this.items[idx].footprint = val.trim();
+            this.items[idx].imageUrl = img;
+            this.items[idx].library = lib;
+          }
           this.itemFootprints = {
             ...this.itemFootprints,
             [idx]: { id: val.trim(), imageUrl: img, library: lib },
@@ -1205,8 +1719,7 @@ document.addEventListener("alpine:init", () => {
       const safeIdx = Number(idx) || 0;
       this.targetBatchIdx = safeIdx;
       this.selectItem(safeIdx);
-      const inputEl = document.getElementById(`batch-fp-${safeIdx}`);
-      const currVal = inputEl ? inputEl.value.trim() : this.fpIdFor(safeIdx);
+      const currVal = this.fpIdFor(safeIdx).trim();
       const dlg = this.$refs.fpDialog;
       if (dlg && !dlg.open) {
         dlg.showModal();
@@ -1243,9 +1756,10 @@ document.addEventListener("alpine:init", () => {
 
     selectFootprint(fp) {
       const idx = this.targetBatchIdx !== null ? this.targetBatchIdx : this.currentIndex;
-      const inputEl = document.getElementById(`batch-fp-${idx}`);
-      if (inputEl) {
-        inputEl.value = fp.id;
+      if (this.items[idx]) {
+        this.items[idx].footprint = fp.id;
+        this.items[idx].imageUrl = fp.image_url || "";
+        this.items[idx].library = fp.library || "";
       }
       this.itemFootprints = {
         ...this.itemFootprints,

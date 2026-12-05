@@ -78,3 +78,17 @@ class TextCaptureRequest(BaseModel):
     prompt_text: str = Field(..., min_length=1, max_length=2000)
     target_language: Literal["en", "de"] = Field(default="en")
     storage_location_id: int | None = None
+
+
+class CropAnalyzeRequest(BaseModel):
+    """Single bounding-box crop AI re-analysis payload for /items/capture/analyze-crop."""
+
+    staged_image_url: str = Field(..., min_length=1, max_length=300)
+    x: float = Field(default=0.0, ge=0.0, le=1.0)
+    y: float = Field(default=0.0, ge=0.0, le=1.0)
+    w: float = Field(default=1.0, gt=0.0, le=1.0)
+    h: float = Field(default=1.0, gt=0.0, le=1.0)
+    padding: float = Field(default=0.14, ge=0.0, le=0.5)
+    rotation_deg: int = Field(default=0)
+    prompt_hint: str = Field(default="", max_length=500)
+

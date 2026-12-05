@@ -117,75 +117,134 @@
           ></line>
         </g>
 
-        <!-- Interactive Bounding Boxes (Click selects item; Double-click zooms to box) -->
-        {% for b in eff_boxes %}
-          {% set bx = (b.xmin * 1000) | round(1) %}
-          {% set by = (b.ymin * 1000) | round(1) %}
-          {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
-          {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
-          {% set g_num = b.group_index if (b.group_index is defined and b.group_index) else loop.index %}
-          {% set g_idx0 = g_num - 1 %}
-          {% set tag_y = by if by >= 36 else (by + 4) %}
-          <g
-            style="cursor: pointer;"
-            @mouseenter="setHoveredBox({{ bx }}, {{ by }}, {{ bw }}, {{ bh }}, {{ loop.index0 }})"
-            @mouseleave="clearHoveredBox({{ loop.index0 }})"
-            @dblclick.stop.prevent="toggleZoomBox({{ loop.index0 }})"
-            {% if is_inspector %}
-              @click="selectItem({{ g_idx0 }})"
-            {% elif b.item_id is defined and b.item_id %}
-              @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
-            {% endif %}
-          >
-            <rect
-              x="{{ bx }}"
-              y="{{ by }}"
-              width="{{ bw }}"
-              height="{{ bh }}"
-              rx="8"
-              class="bbox-rect"
+        <!-- Interactive Bounding Boxes (SSR baseline + Live Reactive Inspector Boxes) -->
+        <g {% if is_inspector %}x-show="!inspectorDynamicReady"{% endif %}>
+          {% for b in eff_boxes %}
+            {% set bx = (b.xmin * 1000) | round(1) %}
+            {% set by = (b.ymin * 1000) | round(1) %}
+            {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
+            {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
+            {% set g_num = b.group_index if (b.group_index is defined and b.group_index) else loop.index %}
+            {% set g_idx0 = g_num - 1 %}
+            {% set tag_y = by if by >= 36 else (by + 4) %}
+            <g
+              style="cursor: pointer;"
+              @mouseenter="setHoveredBox({{ bx }}, {{ by }}, {{ bw }}, {{ bh }}, {{ loop.index0 }})"
+              @mouseleave="clearHoveredBox({{ loop.index0 }})"
+              @dblclick.stop.prevent="toggleZoomBox({{ loop.index0 }})"
               {% if is_inspector %}
-                :class="{
-                  'bbox-rect-active': currentIndex === {{ g_idx0 }} && isIncluded({{ g_idx0 }}),
-                  'bbox-rect-hovered': hoveredBox && hoveredBox.idx === {{ loop.index0 }},
-                  'bbox-rect-excluded': !isIncluded({{ g_idx0 }})
-                }"
-              {% else %}
-                :class="hoveredBox && hoveredBox.idx === {{ loop.index0 }} ? 'bbox-rect-hovered' : ''"
+                @click="selectItem({{ g_idx0 }})"
+              {% elif b.item_id is defined and b.item_id %}
+                @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
               {% endif %}
             >
-              <title>#{{ g_num }}{% if b.label is defined and b.label %} {{ b.label }}{% endif %}{% if b.package is defined and b.package %} ({{ b.package }}){% endif %}</title>
-            </rect>
-            <g :transform="tagTransform({{ bx }}, {{ tag_y }})">
               <rect
-                x="0"
-                y="0"
-                width="62"
-                height="34"
-                rx="6"
-                class="bbox-tag-bg"
+                x="{{ bx }}"
+                y="{{ by }}"
+                width="{{ bw }}"
+                height="{{ bh }}"
+                rx="8"
+                class="bbox-rect"
                 {% if is_inspector %}
-                  :class="currentIndex === {{ g_idx0 }} ? 'bbox-tag-bg-active' : ''"
-                  :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.35;'"
+                  :class="{
+                    'bbox-rect-active': currentIndex === {{ g_idx0 }} && isIncluded({{ g_idx0 }}),
+                    'bbox-rect-hovered': hoveredBox && hoveredBox.idx === {{ loop.index0 }},
+                    'bbox-rect-excluded': !isIncluded({{ g_idx0 }})
+                  }"
+                {% else %}
+                  :class="hoveredBox && hoveredBox.idx === {{ loop.index0 }} ? 'bbox-rect-hovered' : ''"
                 {% endif %}
-              ></rect>
-              <text
-                x="31"
-                y="25"
-                text-anchor="middle"
-                class="bbox-tag-text"
-                {% if is_inspector %}
-                  :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.45;'"
-                {% endif %}
-              >#{{ g_num }}</text>
+              >
+                <title>#{{ g_num }}{% if b.label is defined and b.label %} {{ b.label }}{% endif %}{% if b.package is defined and b.package %} ({{ b.package }}){% endif %}</title>
+              </rect>
+              <g :transform="tagTransform({{ bx }}, {{ tag_y }})">
+                <rect
+                  x="0"
+                  y="0"
+                  width="62"
+                  height="34"
+                  rx="6"
+                  class="bbox-tag-bg"
+                  {% if is_inspector %}
+                    :class="currentIndex === {{ g_idx0 }} ? 'bbox-tag-bg-active' : ''"
+                    :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.35;'"
+                  {% endif %}
+                ></rect>
+                <text
+                  x="31"
+                  y="25"
+                  text-anchor="middle"
+                  class="bbox-tag-text"
+                  {% if is_inspector %}
+                    :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.45;'"
+                  {% endif %}
+                >#{{ g_num }}</text>
+              </g>
             </g>
-          </g>
-        {% endfor %}
+          {% endfor %}
+        </g>
       </svg>
+
+      {% if is_inspector %}
+        <!-- Live HTML Bounding-Box Layer (HTML <template x-for> avoids SVG namespace parsing limits) -->
+        <div
+          class="bbox-live-html-layer"
+          x-show="inspectorDynamicReady"
+          x-cloak
+        >
+          <template x-for="rb in allFlatBoxes()" :key="rb.id">
+            <div
+              class="bbox-html-rect"
+              :class="{
+                'is-active': currentIndex === rb.itemIdx && isIncluded(rb.itemIdx),
+                'is-selected-instance': currentIndex === rb.itemIdx && activeBoxIndexFor(rb.itemIdx) === rb.localIdx && itemBoxCount(rb.itemIdx) > 1,
+                'is-hovered': hoveredBox && hoveredBox.idx === rb.flatIdx,
+                'is-excluded': !isIncluded(rb.itemIdx)
+              }"
+              :style="`left: ${(rb.x * 100).toFixed(2)}%; top: ${(rb.y * 100).toFixed(2)}%; width: ${(rb.w * 100).toFixed(2)}%; height: ${(rb.h * 100).toFixed(2)}%;`"
+              @mouseenter="setHoveredBox(rb.svgX, rb.svgY, rb.svgW, rb.svgH, rb.flatIdx)"
+              @mouseleave="clearHoveredBox(rb.flatIdx)"
+              @click="selectBoxOnStage(rb.itemIdx, rb.localIdx)"
+              @dblclick.stop.prevent="zoomToBoxObject({ idx: rb.flatIdx, xmin: rb.x, ymin: rb.y, xmax: rb.x + rb.w, ymax: rb.y + rb.h }, true)"
+            >
+              <span
+                class="bbox-html-tag mono"
+                :class="currentIndex === rb.itemIdx ? 'is-active' : ''"
+                :style="`transform: scale(${Math.max(0.25, Math.min(1, 1 / (zoomScale || 1))).toFixed(3)}); transform-origin: top left;`"
+                x-text="'#' + (rb.itemIdx + 1)"
+              ></span>
+            </div>
+          </template>
+        </div>
+      {% endif %}
+
+      {% if is_inspector %}
+        <!-- Interactive Mouse & Touch Box-Drawing Layer (+ Box zeichnen) -->
+        <div
+          class="bbox-draw-surface"
+          x-show="drawBoxMode"
+          x-cloak
+          @mousedown.prevent.stop="onDrawMouseDown($event)"
+          @mousemove.prevent.stop="onDrawMouseMove($event)"
+          @mouseup.prevent.stop="onDrawMouseUp($event)"
+          @mouseleave="onDrawMouseUp($event)"
+          @touchstart.prevent.stop="onDrawTouchStart($event)"
+          @touchmove.prevent.stop="onDrawTouchMove($event)"
+          @touchend.prevent.stop="onDrawTouchEnd($event)"
+          @touchcancel="cancelDrawBoxGesture()"
+        >
+          <div
+            class="bbox-draw-preview-rect"
+            x-show="drawDraft !== null"
+            x-cloak
+            :style="drawDraftStyle()"
+          ></div>
+        </div>
+      {% endif %}
     </div>
   </div>
 
-  <!-- Stage Zoom & Box Focus Controls (Touch-ready >= 48x48px in Kiosk/Mobile) -->
+  <!-- Stage Zoom, Box Focus & Quick Split Controls (>= 48x48px Touch Targets) -->
   <div class="bbox-zoom-toolbar" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
     <div class="bbox-zoom-btn-group">
       <button
@@ -217,33 +276,55 @@
       >+</button>
     </div>
 
-    {% if eff_boxes %}
-      <div class="bbox-zoom-btn-group">
+    <div class="bbox-zoom-btn-group">
+      {% if is_inspector %}
         <button
           type="button"
           class="bbox-zoom-btn bbox-zoom-box-btn"
+          x-show="itemBoxCount(currentIndex) > 0"
           :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
-          @click="zoomToActiveBox(typeof currentIndex === 'number' ? currentIndex + 1 : 1)"
+          @click="focusMacroInStage(true); zoomToActiveInspectorBox()"
           title="{{ t('capture.zoom_box_hint') }}"
         >
           <span aria-hidden="true">🔍</span>
           <span>{{ t("capture.zoom_box_btn") }}</span>
         </button>
 
-        {% if is_inspector %}
-          <button
-            type="button"
-            class="bbox-zoom-btn mono"
-            x-show="groupBoxCount(typeof currentIndex === 'number' ? currentIndex + 1 : 1) > 1"
-            x-cloak
-            @click="cycleGroupBoxZoom(typeof currentIndex === 'number' ? currentIndex + 1 : 1)"
-            title="{{ t('capture.zoom_next_instance') }}"
-          >
-            <span x-text="groupBoxLabel(typeof currentIndex === 'number' ? currentIndex + 1 : 1)">1/2</span>
-            <span aria-hidden="true">↻</span>
-          </button>
-        {% endif %}
-      </div>
-    {% endif %}
+        <button
+          type="button"
+          class="bbox-zoom-btn mono"
+          x-show="itemBoxCount(currentIndex) > 1"
+          x-cloak
+          @click="stepMacroBox(1); zoomToActiveInspectorBox(false)"
+          title="{{ t('capture.zoom_next_instance') }}"
+        >
+          <span x-text="activeBoxIndexLabel(currentIndex)">1/2</span>
+          <span aria-hidden="true">↻</span>
+        </button>
+
+        <button
+          type="button"
+          class="bbox-zoom-btn bbox-split-stage-btn"
+          x-show="itemBoxCount(currentIndex) > 1"
+          x-cloak
+          @click="splitActiveBox()"
+          title="{{ t('capture.split_part_hint') }}"
+        >
+          <span aria-hidden="true">⑂</span>
+          <span>{{ t("capture.split_part_btn") }}</span>
+        </button>
+      {% elif eff_boxes %}
+        <button
+          type="button"
+          class="bbox-zoom-btn bbox-zoom-box-btn"
+          :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
+          @click="zoomToActiveBox(1)"
+          title="{{ t('capture.zoom_box_hint') }}"
+        >
+          <span aria-hidden="true">🔍</span>
+          <span>{{ t("capture.zoom_box_btn") }}</span>
+        </button>
+      {% endif %}
+    </div>
   </div>
 </div>
