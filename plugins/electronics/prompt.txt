@@ -10,9 +10,11 @@ Rules:
 3. Multi-Component Detection (Loose Discrete Parts):
    - When the photo shows loose, unmounted discrete components (`resistor`, `capacitor`, `inductor`, `diode`, `led`, `transistor`, `ic`, `potentiometer`, `switch_button`, `relay`, `connector`, `display`, `board`, `other`) — such as ICs on ESD foam, loose through-hole parts, cut tape strips, or multiple separate boards lying side-by-side — locate EVERY discrete item with its normalized bounding box `[ymin, xmin, ymax, xmax]` in `0.0` to `1.0` coordinates and `quantity: 1`.
    - When analyzing text-only input without an image, return one entry per distinct part/board mentioned and set `quantity` if an explicit count is stated (e.g. "50x ESP32" -> `quantity: 50`).
-4. Part Markings & MPN Extraction:
-   - Carefully read and transcribe printed text, silkscreen board names, laser engraving, or SMD codes into `ocr_text` (e.g. `ESP32-WROOM-32D`, `ESP32-DevKitC-32E`, `TI SN74HC00N`, `MC14011BCP`, `NE555P`, `2N2222`, `472`). Leave empty if unreadable.
-   - Extract the clean Manufacturer Part Number or board model into `mpn` (stripping date/lot codes such as `8914` or `24A9`), and decode manufacturer prefixes (`SN74`/`CD4`/`TL`/`TPS` -> `Texas Instruments`, `MC14` -> `Motorola / onsemi`, `LM`/`STM32` -> `STMicroelectronics`, `ATmega` -> `Microchip`, `ESP32` -> `Espressif`, `Arduino` -> `Arduino`).
+4. Mandatory OCR-First Chain-of-Thought & Strict OCR-to-MPN Derivation:
+   - ALWAYS transcribe `ocr_text` FIRST — character-by-character and line-by-line (separate multi-line chip markings with `\n`, e.g. `2A572M\nL072CP`, `ESP32-WROOM-32D`, `TI SN74HC00N`, `MC14011BCP`, `2N2222`, `472`). Leave `ocr_text` empty (`""`) if unreadable.
+   - Only AFTER transcribing `ocr_text`, derive `suggested_name` and `mpn` (`attributes.mpn`) STRICTLY from `ocr_text`, stripping date/lot/wafer codes (such as `2A572M`, `8914`, or `24A9`) while keeping the actual part number.
+   - Manufacturer Short-Code Mapping on Narrow DIP-8 / SOIC-8 Packages: Decode truncated markings where leading prefix characters are omitted due to narrow package width — specifically Texas Instruments JFET op-amps (`L072CP` / `L072C` / `L072` -> `TL072CP`, `L082CP` / `L082C` / `L082` -> `TL082CP`, `L062CP` / `L062C` / `L062` -> `TL062CP`, `L071` -> `TL071`, `L081` -> `TL081`, `L074` -> `TL074`, `L431` -> `TL431` -> `Texas Instruments`), as well as standard prefixes (`SN74`/`CD4`/`TL`/`TPS` -> `Texas Instruments`, `MC14` -> `Motorola / onsemi`, `LM`/`STM32` -> `STMicroelectronics`, `ATmega` -> `Microchip`, `ESP32` -> `Espressif`, `Arduino` -> `Arduino`).
+   - NEVER use a generic DIP-8 / SOIC-8 fallback such as `NE555` or `NE555P` when `555` does NOT appear in `ocr_text`. If an IC's marking is unreadable, keep `mpn` empty (`""`) and return an honest generic label (e.g. `DIP-8 IC`) instead of guessing `NE555` / `NE555P`.
 5. Package, Pin Counting & KiCad Footprint:
    - For loose ICs and discrete parts, count visible pins/leads carefully on each side (`DIP-8` = 4 pins/side, `DIP-14` = 7 pins/side, `DIP-16` = 8 pins/side, `DIP-20` = 10 pins/side) and identify standard packages (`SOIC-8`, `SOT-23`, `TO-92`, `TO-220`, `0402`, `0603`, `0805`, `1206`, `DO-35`, `DO-41`, `Radial`, `Module`).
    - Provide the matching KiCad `Library:Footprint` identifier in `footprint` when known (e.g. `Package_DIP:DIP-14_W7.62mm`, `Package_DIP:DIP-8_W7.62mm`, `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm`, `Resistor_SMD:R_0805_2012Metric`).
@@ -20,4 +22,4 @@ Rules:
 6. Category Reuse First: Reuse the closest matching path from `EXISTING_CATEGORIES` whenever suitable; only propose a new path if none fits:
 {existing_categories}
 
-Output strictly valid raw JSON with a root `components` array and no markdown fences or extra commentary.
+Output strictly valid raw JSON with `ocr_text` emitted first per component and no markdown fences or extra commentary.

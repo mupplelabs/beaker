@@ -40,10 +40,15 @@ class DetectedBox(BaseModel):
 
 
 class LLMCaptureResult(BaseModel):
-    """Binding Pydantic contract for AI inference output (SPEC.md Section 7.1)."""
+    """Binding Pydantic contract for AI inference output (SPEC.md Section 7.1).
+
+    `ocr_text` is deliberately placed FIRST so structured-output decoding
+    transcribes physical markings before committing to `suggested_name` and `attributes.mpn`.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
+    ocr_text: str | None = Field(default=None)
     suggested_name: str = Field(..., min_length=1)
     description: str = Field(default="")
     category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
@@ -51,7 +56,6 @@ class LLMCaptureResult(BaseModel):
     suggested_unit: str = Field(default="pcs")
     detected_quantity: int = Field(default=1, ge=1)
     attributes: dict[str, Any] = Field(default_factory=dict)
-    ocr_text: str | None = Field(default=None)
     bbox: list[float] | None = Field(default=None)
     boxes: list[DetectedBox] = Field(default_factory=list)
     confidence: float = Field(default=0.85, ge=0.0, le=1.0)
@@ -78,6 +82,57 @@ class TextCaptureRequest(BaseModel):
     prompt_text: str = Field(..., min_length=1, max_length=2000)
     target_language: Literal["en", "de"] = Field(default="en")
     storage_location_id: int | None = None
+
+
+class LLMComponentStructuredItem(BaseModel):
+    """Chain-of-thought ordered structured output item for full-image/multi-component LLM capture."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ocr_text: str | None = Field(
+        default=None,
+        description="Exact line-by-line transcription of visible chip/part markings (first step before naming)",
+    )
+    component_class: str = Field(default="other")
+    suggested_name: str = Field(..., min_length=1)
+    description: str = Field(default="")
+    category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
+    attributes: ElectronicsAttributes = Field(default_factory=ElectronicsAttributes)
+    mpn: str | None = None
+    manufacturer: str | None = None
+    package: str | None = None
+    footprint: str | None = None
+    value: str | None = None
+    voltage: str | None = None
+    ic_subgroup: str | None = None
+    quantity: int = Field(default=1, ge=1)
+    ymin: float = Field(default=0.0, ge=0.0, le=1.0)
+    xmin: float = Field(default=0.0, ge=0.0, le=1.0)
+    ymax: float = Field(default=1.0, ge=0.0, le=1.0)
+    xmax: float = Field(default=1.0, ge=0.0, le=1.0)
+    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+
+
+class LLMMultiCaptureSchema(BaseModel):
+    """Structured output root wrapper for full-scene capture."""
+
+    components: list[LLMComponentStructuredItem] = Field(default_factory=list)
+
+
+class LLMCropCaptureSchema(BaseModel):
+    """Chain-of-thought ordered structured output contract for single-crop re-analysis."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ocr_text: str = Field(
+        default="",
+        description="Exact line-by-line transcription of all markings on the cropped component (transcribe FIRST)",
+    )
+    suggested_name: str = Field(..., min_length=1)
+    description: str = Field(default="")
+    category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
+    attributes: ElectronicsAttributes = Field(default_factory=ElectronicsAttributes)
+    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
 
 
 class CropAnalyzeRequest(BaseModel):

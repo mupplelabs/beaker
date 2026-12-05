@@ -111,6 +111,7 @@
       "datasheetUrl": dattrs.get("datasheet_url", ""),
       "componentClass": dattrs.get("component_class", ""),
       "ocrText": (ditem.ocr_text or ""),
+      "detected_ocr": (ditem.ocr_text or ""),
       "boxes": item_ns.boxes
     }] %}
   {% endfor %}
@@ -629,7 +630,7 @@
                 >
                   <input type="hidden" name="include{{ sfx }}" :name="fieldName('include', {{ idx }})" :value="isIncluded({{ idx }}) ? 'true' : ''" value="true">
                   <input type="hidden" name="attr_component_class{{ sfx }}" :name="fieldName('attr_component_class', {{ idx }})" :value="itemField({{ idx }}, 'componentClass')" value="{{ dattrs.get('component_class', '') }}">
-                  <input type="hidden" name="ocr_text{{ sfx }}" :name="fieldName('ocr_text', {{ idx }})" :value="itemField({{ idx }}, 'ocrText')" value="{{ ditem.ocr_text or '' }}">
+                  <input type="hidden" name="ocr_text{{ sfx }}" :name="fieldName('ocr_text', {{ idx }})" :value="effectiveOcrFor({{ idx }})" value="{{ ditem.ocr_text or '' }}">
                   <input type="hidden" name="bbox_json{{ sfx }}" :name="fieldName('bbox_json', {{ idx }})" :value="itemBboxJson({{ idx }})" value="{{ (ditem.bbox | tojson) if ditem.bbox else '' }}">
 
                   <div
@@ -703,12 +704,38 @@
                     </div>
 
                     <div
-                      style="display: flex; align-items: center; gap: 6px; margin-block-end: 10px; font-size: 0.78rem;"
-                      x-show="Boolean(itemField({{ idx }}, 'ocrText'))"
+                      class="inspector-ocr-panel"
+                      x-show="Boolean(effectiveOcrFor({{ idx }}))"
                       {% if not ditem.ocr_text %}x-cloak{% endif %}
                     >
-                      <span style="color: var(--text-secondary);">{{ t("capture.ocr_detected_label") }}:</span>
-                      <span class="badge mono" style="color: var(--cyan);" x-text="itemField({{ idx }}, 'ocrText')">{{ ditem.ocr_text or '' }}</span>
+                      <div class="inspector-ocr-header">
+                        <div class="inspector-ocr-summary">
+                          <span class="inspector-ocr-label">{{ t("capture.ocr_detected_label") }}:</span>
+                          <span class="badge mono inspector-ocr-raw-badge" x-text="effectiveOcrFor({{ idx }})">{{ ditem.ocr_text or '' }}</span>
+                        </div>
+                        <button
+                          type="button"
+                          class="ocr-apply-target-toggle mono"
+                          :class="ocrApplyTarget === 'mpn' ? 'is-mpn-only' : 'is-both'"
+                          @click="toggleOcrApplyTarget()"
+                          title="{{ t('capture.ocr_target_toggle_title') }}"
+                        >
+                          <span x-text="ocrApplyTarget === 'mpn' ? '{{ t('capture.ocr_target_mpn') }}' : '{{ t('capture.ocr_target_both') }}'">{{ t("capture.ocr_target_both") }}</span>
+                        </button>
+                      </div>
+                      <div class="ocr-token-pills" role="group" aria-label="{{ t('capture.ocr_detected_label') }}">
+                        <template x-for="tok in ocrTokensFor({{ idx }})" :key="tok.key">
+                          <button
+                            type="button"
+                            class="ocr-token-pill mono"
+                            :class="{ 'is-active': isOcrTokenApplied({{ idx }}, tok.value), 'is-full': tok.isFull }"
+                            @click="applyOcrToken({{ idx }}, tok.value)"
+                          >
+                            <span x-text="tok.label"></span>
+                            <span class="ocr-token-full-tag" x-show="tok.isFull">{{ t("capture.ocr_full_badge") }}</span>
+                          </button>
+                        </template>
+                      </div>
                     </div>
 
                     <!-- Core Fields 3 & 5: Category + Target Storage Location -->
@@ -969,7 +996,7 @@
                 >
                   <input type="hidden" :name="fieldName('include', initialServerCount + dOff)" :value="isIncluded(initialServerCount + dOff) ? 'true' : ''">
                   <input type="hidden" :name="fieldName('attr_component_class', initialServerCount + dOff)" :value="dynIt.componentClass || ''">
-                  <input type="hidden" :name="fieldName('ocr_text', initialServerCount + dOff)" :value="dynIt.ocrText || ''">
+                  <input type="hidden" :name="fieldName('ocr_text', initialServerCount + dOff)" :value="effectiveOcrFor(initialServerCount + dOff)">
                   <input type="hidden" :name="fieldName('bbox_json', initialServerCount + dOff)" :value="itemBboxJson(initialServerCount + dOff)">
 
                   <div
@@ -1032,11 +1059,37 @@
                     </div>
 
                     <div
-                      style="display: flex; align-items: center; gap: 6px; margin-block-end: 10px; font-size: 0.78rem;"
-                      x-show="Boolean(dynIt.ocrText)"
+                      class="inspector-ocr-panel"
+                      x-show="Boolean(effectiveOcrFor(initialServerCount + dOff))"
                     >
-                      <span style="color: var(--text-secondary);">{{ t("capture.ocr_detected_label") }}:</span>
-                      <span class="badge mono" style="color: var(--cyan);" x-text="dynIt.ocrText"></span>
+                      <div class="inspector-ocr-header">
+                        <div class="inspector-ocr-summary">
+                          <span class="inspector-ocr-label">{{ t("capture.ocr_detected_label") }}:</span>
+                          <span class="badge mono inspector-ocr-raw-badge" x-text="effectiveOcrFor(initialServerCount + dOff)"></span>
+                        </div>
+                        <button
+                          type="button"
+                          class="ocr-apply-target-toggle mono"
+                          :class="ocrApplyTarget === 'mpn' ? 'is-mpn-only' : 'is-both'"
+                          @click="toggleOcrApplyTarget()"
+                          title="{{ t('capture.ocr_target_toggle_title') }}"
+                        >
+                          <span x-text="ocrApplyTarget === 'mpn' ? '{{ t('capture.ocr_target_mpn') }}' : '{{ t('capture.ocr_target_both') }}'">{{ t("capture.ocr_target_both") }}</span>
+                        </button>
+                      </div>
+                      <div class="ocr-token-pills" role="group" aria-label="{{ t('capture.ocr_detected_label') }}">
+                        <template x-for="tok in ocrTokensFor(initialServerCount + dOff)" :key="tok.key">
+                          <button
+                            type="button"
+                            class="ocr-token-pill mono"
+                            :class="{ 'is-active': isOcrTokenApplied(initialServerCount + dOff, tok.value), 'is-full': tok.isFull }"
+                            @click="applyOcrToken(initialServerCount + dOff, tok.value)"
+                          >
+                            <span x-text="tok.label"></span>
+                            <span class="ocr-token-full-tag" x-show="tok.isFull">{{ t("capture.ocr_full_badge") }}</span>
+                          </button>
+                        </template>
+                      </div>
                     </div>
 
                     <div class="inspector-core-grid-row2">

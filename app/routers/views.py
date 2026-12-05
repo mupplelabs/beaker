@@ -1151,16 +1151,14 @@ async def capture_analyze_crop_endpoint(
         raise HTTPException(status_code=400, detail=f"Failed to crop region: {exc}") from exc
 
     hint = payload.prompt_hint.strip()
-    crop_prompt = (
-        f"Single cropped electronic component region. Read package markings, MPN, value, and package precisely. {hint}".strip()
-    )
     outcome = await LLMService.capture_multimodal(
         session=session,
-        prompt_text=crop_prompt,
+        prompt_text=hint,
         image_bytes=cropped.jpeg_bytes,
         mime_type="image/jpeg",
         target_language=target_lang,  # type: ignore[arg-type]
         record_usage=True,
+        is_crop=True,
     )
     draft = outcome.result
     fp_srv = get_footprint_service()
@@ -1177,15 +1175,15 @@ async def capture_analyze_crop_endpoint(
 
     return {
         "ok": True,
+        "ocr_text": draft.ocr_text or "",
         "suggested_name": draft.suggested_name,
         "description": draft.description,
         "category_path": draft.category_path,
         "category_path_str": " > ".join(draft.category_path),
         "is_new_category": draft.is_new_category,
         "suggested_unit": draft.suggested_unit,
-        "ocr_text": draft.ocr_text or "",
-        "confidence": draft.confidence,
         "attributes": attrs,
+        "confidence": draft.confidence,
         "footprint_resolved": {
             "id": resolved_fp_id,
             "image_url": fp_resolved.get("image_url", "") if fp_resolved else "",

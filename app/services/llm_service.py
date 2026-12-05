@@ -16,7 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models import AiUsageLog
-from app.schemas.llm import DetectedBox, ElectronicsAttributes, LLMCaptureResult
+from app.schemas.llm import (
+    DetectedBox,
+    ElectronicsAttributes,
+    LLMCaptureResult,
+    LLMComponentStructuredItem,
+    LLMCropCaptureSchema,
+    LLMMultiCaptureSchema,
+)
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
@@ -39,13 +46,30 @@ COMPONENT_CLASS_NAMES: list[str] = [
 ]
 
 DEFAULT_VISION_PROMPT = (
-    "Identify the inventory item(s) in this photo. IMPORTANT BOARD-LEVEL RULE: If the photo shows a "
-    "complete development board or assembled PCB module (e.g. ESP32 DevKit, NodeMCU, Arduino, Raspberry Pi Pico, "
-    "sensor/breakout module), return the ENTIRE board as a SINGLE 'board' entry and DO NOT list soldered onboard "
-    "SMD passives, regulators, headers, or bridge chips. Otherwise, for loose discrete components (such as ICs on "
-    "ESD foam, resistors, capacitors, transistors), locate every discrete component, count pins carefully for "
-    "package/footprint, transcribe markings into ocr_text, extract clean MPNs and bounding boxes [ymin, xmin, ymax, xmax], "
-    "and return the JSON components array."
+    "Identify the inventory item(s) in this photo. "
+    "MANDATORY STEP 1 (OCR-FIRST): For every component, read and transcribe `ocr_text` FIRST "
+    "character-by-character and line-by-line (separate multi-line chip markings with '\\n', e.g. '2A572M\\nL072CP'; "
+    "leave empty if unreadable) BEFORE deciding `suggested_name` and `mpn`. "
+    "MANDATORY STEP 2 (STRICT OCR-TO-MPN & SHORT-CODE MAPPING): Derive `suggested_name` and `mpn` strictly from `ocr_text` "
+    "(strip lot/date codes such as '2A572M'). Decode narrow DIP-8/SOIC-8 manufacturer short codes such as Texas Instruments "
+    "'L072CP'/'L072' -> 'TL072CP', 'L082CP'/'L082' -> 'TL082CP', 'L062CP'/'L062' -> 'TL062CP'. "
+    "NEVER use a generic DIP-8 default like 'NE555' or 'NE555P' when '555' is NOT present in `ocr_text`. "
+    "BOARD-LEVEL RULE: If the photo shows a complete development board or assembled PCB module "
+    "(e.g. ESP32 DevKit, NodeMCU, Arduino, Raspberry Pi Pico, sensor/breakout module), return the ENTIRE board as a SINGLE "
+    "'board' entry and DO NOT list soldered onboard SMD passives, regulators, headers, or bridge chips. "
+    "Otherwise, locate every loose discrete component, count pins carefully for package/footprint, "
+    "and return the JSON `components` array with `ocr_text` first."
+)
+
+DEFAULT_CROP_VISION_PROMPT = (
+    "Single cropped electronic component region. "
+    "STEP 1: Transcribe `ocr_text` FIRST, character-by-character and line-by-line (preserve line breaks with '\\n', "
+    "e.g. '2A572M\\nL072CP'; use '' if unreadable). "
+    "STEP 2: Derive `suggested_name` and `attributes.mpn` STRICTLY from `ocr_text` (strip lot/wafer/date codes like '2A572M'). "
+    "Decode narrow DIP-8/SOIC-8 manufacturer short codes (e.g. Texas Instruments 'L072CP'/'L072' -> 'TL072CP', "
+    "'L082CP'/'L082' -> 'TL082CP', 'L062CP'/'L062' -> 'TL062CP'). "
+    "NEVER guess or default to 'NE555' or 'NE555P' unless '555' literally appears in `ocr_text`. "
+    "Identify package, pin count, KiCad footprint, manufacturer, and electrical value accurately."
 )
 
 FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
@@ -84,6 +108,35 @@ _provider_token_usage: ContextVar[TokenUsageMetrics | None] = ContextVar(
     "_provider_token_usage",
     default=None,
 )
+
+_crop_inference_mode: ContextVar[bool] = ContextVar(
+    "_crop_inference_mode",
+    default=False,
+)
+
+
+_TI_SHORT_MPN_RE = re.compile(
+    r"^L(0(?:6[124]|7[124]|8[124])(?:C|CP|CD|CDR|CN|IP|ID|IDR|IN|I|P|D|DR|N|AC|ACP|ACD|ACDR|BC|BCP)?|431(?:C|CP|CLP|I|ILP|LP|A|ACLP)?)$",
+    re.IGNORECASE,
+)
+_HALLUCINATED_555_RE = re.compile(r"\b(?:NE|LM|NA|SA|SE|TLC|LMC)?555[A-Z0-9]*\b", re.IGNORECASE)
+_CLEAN_OCR_MPN_RE = re.compile(
+    r"^(?:ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|TL\d{3}[A-Z0-9]*|LM\d{3,4}[A-Z0-9]*|"
+    r"SN74[A-Z0-9]+|CD40\d{2}[A-Z0-9]*|MC14\d{3}[A-Z0-9]*|"
+    r"74(?:HC|HCT|LS|AC|ACT|LV|LVC)\d{2,4}[A-Z0-9]*|1N\d{4}[A-Z]*|2N\d{4}[A-Z]*|"
+    r"BC\d{3}[A-Z]*|IRF[A-Z0-9]+|LT\d{4}[A-Z0-9]*|OPA\d{3,4}[A-Z0-9]*|MCP\d{3,4}[A-Z0-9]*)$",
+    re.IGNORECASE,
+)
+
+
+def _expand_short_ic_mpn(token: str) -> tuple[str | None, str | None]:
+    clean_tok = (token or "").strip().strip(",;()[]")
+    if not clean_tok:
+        return None, None
+    m = _TI_SHORT_MPN_RE.match(clean_tok)
+    if m:
+        return f"TL{m.group(1).upper()}", "Texas Instruments"
+    return None, None
 
 
 @dataclass
@@ -151,7 +204,7 @@ def _extract_json_data(raw_text: str) -> Any:
 
 
 def _build_gemini_multi_schema() -> dict[str, Any]:
-    """Strictly typed Gemini OpenAPI schema without additionalProperties (PartLens-proven)."""
+    """Strictly typed Gemini OpenAPI schema (`ocr_text` first for OCR-before-MPN chain-of-thought)."""
     return {
         "type": "OBJECT",
         "properties": {
@@ -160,6 +213,10 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                 "items": {
                     "type": "OBJECT",
                     "properties": {
+                        "ocr_text": {
+                            "type": "STRING",
+                            "description": "STEP 1: Exact line-by-line transcription of markings printed on the component (separate lines with \\n; empty string if unreadable)",
+                        },
                         "component_class": {
                             "type": "STRING",
                             "enum": COMPONENT_CLASS_NAMES,
@@ -167,7 +224,7 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                         },
                         "suggested_name": {
                             "type": "STRING",
-                            "description": "Concise part name (e.g. 'CD4011BE Quad NAND', 'NE555P', '4.7kΩ 0805')",
+                            "description": "Concise part name strictly derived from ocr_text (e.g. 'TL072CP Dual JFET Op-Amp', 'CD4011BE Quad NAND', '4.7kΩ 0805')",
                         },
                         "description": {
                             "type": "STRING",
@@ -178,18 +235,8 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                             "items": {"type": "STRING"},
                             "description": "Category hierarchy path segments",
                         },
-                        "quantity": {
-                            "type": "INTEGER",
-                            "description": "1 per boxed component in photos, or parsed quantity from text",
-                        },
-                        "ymin": {"type": "NUMBER", "description": "Normalized top edge [0.0 - 1.0]"},
-                        "xmin": {"type": "NUMBER", "description": "Normalized left edge [0.0 - 1.0]"},
-                        "ymax": {"type": "NUMBER", "description": "Normalized bottom edge [0.0 - 1.0]"},
-                        "xmax": {"type": "NUMBER", "description": "Normalized right edge [0.0 - 1.0]"},
-                        "ocr_text": {
-                            "type": "STRING",
-                            "description": "Transcribed marking/code printed on the component",
-                        },
+                        "mpn": {"type": "STRING", "description": "Clean Manufacturer Part Number derived from ocr_text without lot code"},
+                        "manufacturer": {"type": "STRING", "description": "Manufacturer name"},
                         "package": {
                             "type": "STRING",
                             "description": "Physical package (e.g. DIP-14, DIP-8, SOIC-8, TO-220, 0805)",
@@ -198,17 +245,24 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                             "type": "STRING",
                             "description": "KiCad Library:Footprint identifier if known",
                         },
-                        "manufacturer": {"type": "STRING", "description": "Manufacturer name"},
-                        "mpn": {"type": "STRING", "description": "Clean Manufacturer Part Number without lot code"},
                         "value": {"type": "STRING", "description": "Electrical value (e.g. 4.7kΩ ±5%, 100nF)"},
                         "voltage": {"type": "STRING", "description": "Voltage rating (e.g. 3.3V, 50V)"},
                         "ic_subgroup": {
                             "type": "STRING",
                             "description": "For ICs: analog, logic, mcu, special, or empty",
                         },
+                        "quantity": {
+                            "type": "INTEGER",
+                            "description": "1 per boxed component in photos, or parsed quantity from text",
+                        },
+                        "ymin": {"type": "NUMBER", "description": "Normalized top edge [0.0 - 1.0]"},
+                        "xmin": {"type": "NUMBER", "description": "Normalized left edge [0.0 - 1.0]"},
+                        "ymax": {"type": "NUMBER", "description": "Normalized bottom edge [0.0 - 1.0]"},
+                        "xmax": {"type": "NUMBER", "description": "Normalized right edge [0.0 - 1.0]"},
                         "confidence": {"type": "NUMBER", "description": "Confidence score [0.0 - 1.0]"},
                     },
                     "required": [
+                        "ocr_text",
                         "component_class",
                         "suggested_name",
                         "category_path",
@@ -225,8 +279,63 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
     }
 
 
+def _build_gemini_crop_schema() -> dict[str, Any]:
+    """Strictly typed Gemini OpenAPI schema for single-crop re-analysis (`ocr_text` first)."""
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "ocr_text": {
+                "type": "STRING",
+                "description": "STEP 1: Exact line-by-line transcription of all markings on the cropped component (separate lines with \\n; empty string if unreadable)",
+            },
+            "suggested_name": {
+                "type": "STRING",
+                "description": "Concise part name strictly derived from ocr_text (never NE555 unless 555 is in ocr_text)",
+            },
+            "description": {
+                "type": "STRING",
+                "description": "Localized short technical description",
+            },
+            "category_path": {
+                "type": "ARRAY",
+                "items": {"type": "STRING"},
+                "description": "Category hierarchy path segments",
+            },
+            "attributes": {
+                "type": "OBJECT",
+                "properties": {
+                    "component_class": {
+                        "type": "STRING",
+                        "enum": COMPONENT_CLASS_NAMES,
+                    },
+                    "mpn": {
+                        "type": "STRING",
+                        "description": "Clean Manufacturer Part Number derived from ocr_text (decode short codes e.g. L072CP -> TL072CP)",
+                    },
+                    "manufacturer": {"type": "STRING"},
+                    "package": {"type": "STRING"},
+                    "footprint": {"type": "STRING"},
+                    "value": {"type": "STRING"},
+                    "voltage": {"type": "STRING"},
+                    "ic_subgroup": {"type": "STRING"},
+                },
+                "required": ["component_class", "mpn", "package"],
+            },
+            "confidence": {"type": "NUMBER", "description": "Confidence score [0.0 - 1.0]"},
+        },
+        "required": [
+            "ocr_text",
+            "suggested_name",
+            "description",
+            "category_path",
+            "attributes",
+            "confidence",
+        ],
+    }
+
+
 def _build_openai_multi_schema() -> dict[str, Any]:
-    """Strictly typed JSON Schema for OpenAI-compatible servers (LM Studio, Ollama, vLLM, OpenAI)."""
+    """Strictly typed JSON Schema for OpenAI-compatible servers (`ocr_text` first)."""
     return {
         "type": "object",
         "properties": {
@@ -235,30 +344,59 @@ def _build_openai_multi_schema() -> dict[str, Any]:
                 "items": {
                     "type": "object",
                     "properties": {
+                        "ocr_text": {"type": ["string", "null"]},
                         "component_class": {"type": "string", "enum": COMPONENT_CLASS_NAMES},
                         "suggested_name": {"type": "string"},
                         "description": {"type": "string"},
                         "category_path": {"type": "array", "items": {"type": "string"}},
+                        "mpn": {"type": ["string", "null"]},
+                        "manufacturer": {"type": ["string", "null"]},
+                        "package": {"type": ["string", "null"]},
+                        "footprint": {"type": ["string", "null"]},
+                        "value": {"type": ["string", "null"]},
+                        "voltage": {"type": ["string", "null"]},
+                        "ic_subgroup": {"type": ["string", "null"]},
                         "quantity": {"type": "integer"},
                         "ymin": {"type": "number"},
                         "xmin": {"type": "number"},
                         "ymax": {"type": "number"},
                         "xmax": {"type": "number"},
-                        "ocr_text": {"type": ["string", "null"]},
-                        "package": {"type": ["string", "null"]},
-                        "footprint": {"type": ["string", "null"]},
-                        "manufacturer": {"type": ["string", "null"]},
-                        "mpn": {"type": ["string", "null"]},
-                        "value": {"type": ["string", "null"]},
-                        "voltage": {"type": ["string", "null"]},
-                        "ic_subgroup": {"type": ["string", "null"]},
                         "confidence": {"type": "number"},
                     },
-                    "required": ["suggested_name", "category_path", "ymin", "xmin", "ymax", "xmax"],
+                    "required": ["ocr_text", "suggested_name", "category_path", "ymin", "xmin", "ymax", "xmax"],
                 },
             }
         },
         "required": ["components"],
+    }
+
+
+def _build_openai_crop_schema() -> dict[str, Any]:
+    """Strictly typed JSON Schema for single-crop re-analysis (`ocr_text` first)."""
+    return {
+        "type": "object",
+        "properties": {
+            "ocr_text": {"type": "string"},
+            "suggested_name": {"type": "string"},
+            "description": {"type": "string"},
+            "category_path": {"type": "array", "items": {"type": "string"}},
+            "attributes": {
+                "type": "object",
+                "properties": {
+                    "component_class": {"type": "string", "enum": COMPONENT_CLASS_NAMES},
+                    "mpn": {"type": ["string", "null"]},
+                    "manufacturer": {"type": ["string", "null"]},
+                    "package": {"type": ["string", "null"]},
+                    "footprint": {"type": ["string", "null"]},
+                    "value": {"type": ["string", "null"]},
+                    "voltage": {"type": ["string", "null"]},
+                    "ic_subgroup": {"type": ["string", "null"]},
+                },
+                "required": ["component_class", "mpn", "package"],
+            },
+            "confidence": {"type": "number"},
+        },
+        "required": ["ocr_text", "suggested_name", "description", "category_path", "attributes", "confidence"],
     }
 
 
@@ -310,6 +448,8 @@ class LLMService:
         cls,
         target_language: Literal["en", "de"],
         existing_paths: list[list[str]],
+        *,
+        is_crop: bool = False,
     ) -> str:
         settings = get_settings()
         prompt_file = settings.repo_root / "plugins" / "electronics" / "prompt.txt"
@@ -324,32 +464,68 @@ class LLMService:
             if existing_paths
             else "- (None yet)"
         )
+        if is_crop:
+            crop_example = {
+                "ocr_text": "2A572M\nL072CP",
+                "suggested_name": "TL072CP",
+                "description": (
+                    "Rauscharmer zweifacher JFET-Operationsverstärker, DIP-8"
+                    if target_language == "de"
+                    else "Low-Noise Dual JFET-Input Operational Amplifier, DIP-8"
+                ),
+                "category_path": (
+                    ["Elektronik", "Integrierte Schaltkreise (ICs)", "Analog-ICs"]
+                    if target_language == "de"
+                    else ["Electronics", "Integrated Circuits (ICs)", "Analog ICs"]
+                ),
+                "attributes": {
+                    "component_class": "ic",
+                    "mpn": "TL072CP",
+                    "manufacturer": "Texas Instruments",
+                    "package": "DIP-8",
+                    "footprint": "Package_DIP:DIP-8_W7.62mm",
+                    "value": "",
+                    "voltage": "±18V",
+                    "ic_subgroup": "analog",
+                },
+                "confidence": 0.96,
+            }
+            return (
+                template.format(
+                    target_language=target_language,
+                    language_label=language_label,
+                    existing_categories=formatted_paths,
+                )
+                + "\n\nSingle-Crop Mode: Output strictly one JSON object for the cropped component with `ocr_text` FIRST:\n"
+                + json.dumps(crop_example, ensure_ascii=False, indent=2)
+            )
+
         example_item = {
+            "ocr_text": "2A572M\nL072CP",
             "component_class": "ic",
-            "suggested_name": "CD4011BE",
+            "suggested_name": "TL072CP",
             "description": (
-                "Vierfach-NAND-Gatter mit 2 Eingängen, CMOS DIP-14"
+                "Rauscharmer zweifacher JFET-Operationsverstärker, DIP-8"
                 if target_language == "de"
-                else "Quad 2-Input CMOS NAND Gate, DIP-14"
+                else "Low-Noise Dual JFET-Input Operational Amplifier, DIP-8"
             ),
             "category_path": (
-                ["Elektronik", "Integrierte Schaltkreise (ICs)", "Logik-ICs"]
+                ["Elektronik", "Integrierte Schaltkreise (ICs)", "Analog-ICs"]
                 if target_language == "de"
-                else ["Electronics", "Integrated Circuits (ICs)", "Logic ICs"]
+                else ["Electronics", "Integrated Circuits (ICs)", "Analog ICs"]
             ),
+            "mpn": "TL072CP",
+            "manufacturer": "Texas Instruments",
+            "package": "DIP-8",
+            "footprint": "Package_DIP:DIP-8_W7.62mm",
+            "value": "",
+            "voltage": "±18V",
+            "ic_subgroup": "analog",
             "quantity": 1,
             "ymin": 0.12,
             "xmin": 0.28,
             "ymax": 0.27,
             "xmax": 0.72,
-            "ocr_text": "TI CD4011BE",
-            "package": "DIP-14",
-            "footprint": "Package_DIP:DIP-14_W7.62mm",
-            "manufacturer": "Texas Instruments",
-            "mpn": "CD4011BE",
-            "value": "",
-            "voltage": "3V - 18V",
-            "ic_subgroup": "logic",
             "confidence": 0.96,
         }
         return (
@@ -390,17 +566,19 @@ class LLMService:
         *,
         job_id: str | None = None,
         record_usage: bool = True,
+        is_crop: bool = False,
     ) -> CaptureInferenceOutcome:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         cat_paths_map = await InventoryService.build_category_paths(session)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
-        system_prompt = cls._build_system_prompt(target_language, existing_paths)
+        system_prompt = cls._build_system_prompt(target_language, existing_paths, is_crop=is_crop)
 
         clean_prompt = (prompt_text or "").strip()
+        base_vision_prompt = DEFAULT_CROP_VISION_PROMPT if is_crop else DEFAULT_VISION_PROMPT
         if image_bytes and clean_prompt:
-            effective_user_text = f"{DEFAULT_VISION_PROMPT}\nAdditional user hint: {clean_prompt}"
+            effective_user_text = f"{base_vision_prompt}\nAdditional user hint: {clean_prompt}"
         elif image_bytes:
-            effective_user_text = DEFAULT_VISION_PROMPT
+            effective_user_text = base_vision_prompt
         else:
             effective_user_text = clean_prompt
 
@@ -410,6 +588,7 @@ class LLMService:
         warning_msg: str | None = None
         used_fallback = False
         _provider_token_usage.set(None)
+        crop_ctx_token = _crop_inference_mode.set(bool(is_crop))
         t0 = time.perf_counter()
 
         try:
@@ -430,6 +609,8 @@ class LLMService:
                 target_language,
                 has_image=bool(image_bytes),
             )
+        finally:
+            _crop_inference_mode.reset(crop_ctx_token)
 
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         reported_usage = _provider_token_usage.get()
@@ -939,8 +1120,63 @@ class LLMService:
             mpn_val = str(attrs.get("mpn") or "").strip()
             pkg_val = str(attrs.get("package") or "").strip()
             val_str = str(attrs.get("value") or "").strip()
+            raw_sugg_name = str(c.get("suggested_name") or "").strip()
 
-            sugg_name = str(c.get("suggested_name") or mpn_val or "").strip()
+            # 1. Expand narrow-package short-code MPNs (e.g. TI L072CP -> TL072CP)
+            if mpn_val:
+                exp_mpn, exp_mfr = _expand_short_ic_mpn(mpn_val)
+                if exp_mpn:
+                    old_mpn = mpn_val
+                    mpn_val = exp_mpn
+                    attrs["mpn"] = exp_mpn
+                    if exp_mfr and not attrs.get("manufacturer"):
+                        attrs["manufacturer"] = exp_mfr
+                    if raw_sugg_name:
+                        raw_sugg_name = re.sub(
+                            rf"\b{re.escape(old_mpn)}\b",
+                            exp_mpn,
+                            raw_sugg_name,
+                            flags=re.IGNORECASE,
+                        )
+
+            # 2. Guard against generic DIP-8 NE555/NE555P hallucinations when '555' is absent from OCR & prompt
+            ocr_upper = (ocr_raw or "").upper()
+            prompt_upper = (prompt_text or "").upper()
+            if (has_image or ocr_raw) and "555" not in ocr_upper and "555" not in prompt_upper:
+                if mpn_val and _HALLUCINATED_555_RE.search(mpn_val):
+                    mpn_val = ""
+                    attrs.pop("mpn", None)
+                if raw_sugg_name and _HALLUCINATED_555_RE.search(raw_sugg_name):
+                    raw_sugg_name = ""
+
+            # 3. Strictly reconcile MPN / short-codes from ocr_text tokens when MPN is missing or still truncated
+            if ocr_raw:
+                ocr_tokens = [t.strip() for t in re.split(r"[\s,;|]+", ocr_raw) if t.strip()]
+                for tok in ocr_tokens:
+                    exp_mpn, exp_mfr = _expand_short_ic_mpn(tok)
+                    if exp_mpn:
+                        if not mpn_val or mpn_val.upper() == tok.upper():
+                            mpn_val = exp_mpn
+                            attrs["mpn"] = exp_mpn
+                        if exp_mfr and not attrs.get("manufacturer"):
+                            attrs["manufacturer"] = exp_mfr
+                        if raw_sugg_name:
+                            raw_sugg_name = re.sub(
+                                rf"\b{re.escape(tok)}\b",
+                                exp_mpn,
+                                raw_sugg_name,
+                                flags=re.IGNORECASE,
+                            )
+                        break
+                if not mpn_val:
+                    for tok in ocr_tokens:
+                        clean_tok = tok.strip(",;()[]")
+                        if _CLEAN_OCR_MPN_RE.match(clean_tok):
+                            mpn_val = clean_tok.upper()
+                            attrs["mpn"] = mpn_val
+                            break
+
+            sugg_name = (raw_sugg_name or mpn_val or "").strip()
             if not sugg_name:
                 cls_lbl = str(c.get("component_class") or c.get("label") or "Component").strip()
                 sugg_name = f"{pkg_val} {cls_lbl}".strip() if pkg_val else cls_lbl.title()
@@ -1084,7 +1320,9 @@ class LLMService:
         else:
             user_content = user_text
 
-        schema_dict = _build_openai_multi_schema()
+        is_crop = _crop_inference_mode.get()
+        schema_dict = _build_openai_crop_schema() if is_crop else _build_openai_multi_schema()
+        schema_name = "BeakerCropComponentCapture" if is_crop else "BeakerComponentCapture"
         payload: dict[str, Any] = {
             "model": eff_model,
             "messages": [
@@ -1094,7 +1332,7 @@ class LLMService:
             "temperature": 0.1,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": {"name": "BeakerComponentCapture", "schema": schema_dict},
+                "json_schema": {"name": schema_name, "schema": schema_dict},
             },
         }
 
@@ -1165,12 +1403,16 @@ class LLMService:
         else:
             eff_model = raw_model or "gemini-2.5-flash"
 
-        combined_prompt = (
-            f"{system_prompt}\n\nUser input:\n{user_text}\n"
-            "Output strictly valid raw JSON with a single root object containing the 'components' array. "
+        is_crop = _crop_inference_mode.get()
+        json_tail = (
+            "Output strictly valid raw JSON with a single root object starting with 'ocr_text'. "
+            "Do not include markdown code fences or extra text."
+            if is_crop
+            else "Output strictly valid raw JSON with a single root object containing the 'components' array (with 'ocr_text' first in each item). "
             "Do not include markdown code fences or extra text."
         )
-        gemini_schema = _build_gemini_multi_schema()
+        combined_prompt = f"{system_prompt}\n\nUser input:\n{user_text}\n{json_tail}"
+        gemini_schema = _build_gemini_crop_schema() if is_crop else _build_gemini_multi_schema()
         b64_img = base64.b64encode(image_bytes).decode("ascii") if image_bytes else None
 
         async def _generate_content_rest(m_name: str) -> Any:
@@ -1312,13 +1554,16 @@ class LLMService:
                     },
                 }
             )
+        is_crop = _crop_inference_mode.get()
+        anthropic_tail = (
+            "Output strictly raw JSON for the cropped component starting with 'ocr_text' and no markdown fences."
+            if is_crop
+            else "Output strictly raw JSON with a root 'components' array ('ocr_text' first in each item) and no markdown fences."
+        )
         msg_content.append(
             {
                 "type": "text",
-                "text": (
-                    f"{user_text}\n"
-                    "Output strictly raw JSON with a root 'components' array and no markdown fences."
-                ),
+                "text": f"{user_text}\n{anthropic_tail}",
             }
         )
 
@@ -1421,10 +1666,12 @@ class LLMService:
             value = val_match.group(1) if val_match else None
 
             mpn_match = re.search(
-                r"\b(ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|NE555[A-Z]*|LM\d{3,4}[A-Z]*|TL\d{3}[A-Z]*|SN74[A-Z0-9]+|CD40\d{2}[A-Z]*|MC14\d{3}[A-Z]*|74HC\d{2,4}[A-Z]*|1N\d{4}|2N\d{4}[A-Z]*|BC\d{3}[A-Z]*|IRF[A-Z0-9]+)\b",
+                r"\b(ESP32-[A-Z0-9-]+|STM32[A-Z0-9]+|ATMEGA[A-Z0-9]+|NE555[A-Z]*|LM\d{3,4}[A-Z]*|TL\d{3}[A-Z]*|L0[678][124][A-Z]*|SN74[A-Z0-9]+|CD40\d{2}[A-Z]*|MC14\d{3}[A-Z]*|74HC\d{2,4}[A-Z]*|1N\d{4}|2N\d{4}[A-Z]*|BC\d{3}[A-Z]*|IRF[A-Z0-9]+)\b",
                 upper,
             )
-            mpn = mpn_match.group(1) if mpn_match else None
+            raw_mpn = mpn_match.group(1) if mpn_match else None
+            exp_mpn, exp_mfr = _expand_short_ic_mpn(raw_mpn or "")
+            mpn = exp_mpn or raw_mpn
 
             lower = seg_body.lower()
             if any(k in lower for k in ("resistor", "widerstand", "ohm", "kω", "kohm")) or (
@@ -1472,17 +1719,18 @@ class LLMService:
 
             comp_entries.append(
                 {
+                    "ocr_text": raw_mpn or mpn,
                     "component_class": cls_name,
                     "suggested_name": suggested_name,
                     "description": desc,
                     "category_path": cat_path,
                     "quantity": qty,
                     "mpn": mpn,
+                    "manufacturer": exp_mfr,
                     "package": package,
                     "footprint": package,
                     "voltage": voltage,
                     "value": value,
-                    "ocr_text": mpn,
                     "confidence": 0.65,
                 }
             )

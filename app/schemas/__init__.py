@@ -18,12 +18,22 @@ from app.schemas.inventory import (
     RestockUpdateRequest,
     StockAdjustRequest,
 )
-from app.schemas.llm import DetectedBox, ElectronicsAttributes, LLMCaptureResult, TextCaptureRequest
+from app.schemas.llm import (
+    CropAnalyzeRequest,
+    DetectedBox,
+    ElectronicsAttributes,
+    LLMCaptureResult,
+    LLMComponentStructuredItem,
+    LLMCropCaptureSchema,
+    LLMMultiCaptureSchema,
+    TextCaptureRequest,
+)
 
 __all__ = [
     "CategoryCreate",
     "CategoryMergeRequest",
     "CategoryRenameRequest",
+    "CropAnalyzeRequest",
     "CsvMappingConfirmRequest",
     "DetectedBox",
     "ElectronicsAttributes",
@@ -32,8 +42,11 @@ __all__ = [
     "ItemUpdateRequest",
     "KioskSettingsUpdateRequest",
     "LLMCaptureResult",
+    "LLMComponentStructuredItem",
     "LLMConnectionTestRequest",
+    "LLMCropCaptureSchema",
     "LLMModelsQueryRequest",
+    "LLMMultiCaptureSchema",
     "LLMSettingsUpdateRequest",
     "LocationCreate",
     "LocationUpdate",

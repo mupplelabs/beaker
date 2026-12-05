@@ -902,6 +902,7 @@ document.addEventListener("alpine:init", () => {
     drawBoxMode: false,
     macroRotation: 0,
     macroHighContrast: false,
+    ocrApplyTarget: "both",
     uidSeq: 0,
 
     get totalItems() {
@@ -930,6 +931,91 @@ document.addEventListener("alpine:init", () => {
     itemField(idx, key) {
       const it = this.items[idx];
       return it && key in it ? it[key] : "";
+    },
+
+    effectiveOcrFor(idx) {
+      const it = this.items[idx];
+      if (!it) return "";
+      const direct = String(it.ocrText || it.detected_ocr || "").trim();
+      if (direct) return direct;
+      if (Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const b = it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0];
+        if (b && typeof b.ocr === "string" && b.ocr.trim()) {
+          return b.ocr.trim();
+        }
+      }
+      return "";
+    },
+
+    parseOcrTokens(rawText) {
+      const raw = String(rawText || "").trim();
+      if (!raw) return [];
+      const parts = raw
+        .split(/\s+/)
+        .map((t) => t.replace(/^[,;|]+|[,;|]+$/g, "").trim())
+        .filter(Boolean);
+      if (!parts.length) return [];
+      const seen = new Set();
+      const unique = [];
+      parts.forEach((tok) => {
+        const norm = tok.toUpperCase();
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          unique.push(tok);
+        }
+      });
+      const tokens = unique.map((tok, i) => ({
+        key: `tok-${i}-${tok}`,
+        value: tok,
+        label: tok,
+        isFull: false,
+      }));
+      if (unique.length > 1) {
+        const fullSingleLine = raw.replace(/\s+/g, " ").trim();
+        if (fullSingleLine && !seen.has(fullSingleLine.toUpperCase())) {
+          tokens.push({
+            key: `full-${fullSingleLine}`,
+            value: fullSingleLine,
+            label: fullSingleLine,
+            isFull: true,
+          });
+        }
+      }
+      return tokens;
+    },
+
+    ocrTokensFor(idx) {
+      return this.parseOcrTokens(this.effectiveOcrFor(idx));
+    },
+
+    toggleOcrApplyTarget() {
+      this.ocrApplyTarget = this.ocrApplyTarget === "mpn" ? "both" : "mpn";
+      if (typeof this.scheduleSaveState === "function") {
+        this.scheduleSaveState(false);
+      }
+    },
+
+    applyOcrToken(idx, tokenValue) {
+      const it = this.items[idx];
+      const clean = String(tokenValue || "").trim();
+      if (!it || !clean) return;
+      it.mpn = clean;
+      if (this.ocrApplyTarget !== "mpn") {
+        it.name = clean;
+      }
+      if (typeof this.scheduleSaveState === "function") {
+        this.scheduleSaveState(false);
+      }
+    },
+
+    isOcrTokenApplied(idx, tokenValue) {
+      const it = this.items[idx];
+      const clean = String(tokenValue || "").trim();
+      if (!it || !clean) return false;
+      if (this.ocrApplyTarget === "mpn") {
+        return String(it.mpn || "").trim() === clean;
+      }
+      return String(it.name || "").trim() === clean && String(it.mpn || "").trim() === clean;
     },
 
     isIncluded(idx) {
@@ -1167,6 +1253,7 @@ document.addEventListener("alpine:init", () => {
         datasheetUrl: "",
         componentClass: "",
         ocrText: "",
+        detected_ocr: "",
         boxes: [newBox],
       };
 
@@ -1220,6 +1307,7 @@ document.addEventListener("alpine:init", () => {
         datasheetUrl: src.datasheetUrl || "",
         componentClass: src.componentClass || "",
         ocrText: detached.ocr || "",
+        detected_ocr: detached.ocr || "",
         boxes: [
           {
             ...detached,
@@ -1279,7 +1367,11 @@ document.addEventListener("alpine:init", () => {
         if (data.category_path_str) it.categoryPath = data.category_path_str;
         it.isNewCategory = Boolean(data.is_new_category);
         if (data.suggested_unit) it.unit = data.suggested_unit;
-        if (typeof data.ocr_text === "string") it.ocrText = data.ocr_text;
+        if (typeof data.ocr_text === "string") {
+          it.ocrText = data.ocr_text;
+          it.detected_ocr = data.ocr_text;
+          if (b) b.ocr = data.ocr_text;
+        }
         if (typeof attrs.mpn === "string") it.mpn = attrs.mpn;
         if (typeof attrs.package === "string") it.package = attrs.package;
         if (typeof attrs.value === "string") it.value = attrs.value;
@@ -1392,7 +1484,8 @@ document.addEventListener("alpine:init", () => {
                 unit: it.unit || "pcs",
                 datasheetUrl: it.datasheetUrl || "",
                 componentClass: it.componentClass || "",
-                ocrText: it.ocrText || "",
+                ocrText: it.ocrText || it.detected_ocr || "",
+                detected_ocr: it.ocrText || it.detected_ocr || "",
                 boxes: normBoxes,
               };
             });
