@@ -174,6 +174,8 @@ async def test_running_ai_job_hides_locked_input_card_completely(client: AsyncCl
             headers={"HX-Request": "true"},
         )
         assert start_resp.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in start_resp.text
+        assert 'id="inspector-ai-progress-hud"' in start_resp.text
         assert 'id="ai-job-progress-bar"' in start_resp.text
         assert "Cancel AI Analysis" in start_resp.text
         assert 'class="capture-step1-card"' not in start_resp.text
@@ -184,15 +186,26 @@ async def test_running_ai_job_hides_locked_input_card_completely(client: AsyncCl
         running_job = AiJobService.get_running_job_for_user(1)
         assert running_job is not None
 
-        # Poll endpoint while running also renders progress card only
+        # Targeted HUD poll updates ONLY the floating foreground capsule (no image re-mount/flicker!)
+        hud_poll_resp = await client.get(
+            f"/items/capture/jobs/{running_job.job_id}/poll",
+            headers={"HX-Request": "true", "HX-Target": "inspector-ai-progress-hud"},
+        )
+        assert hud_poll_resp.status_code == 200
+        assert 'id="inspector-ai-progress-hud"' in hud_poll_resp.text
+        assert 'class="capture-review-workspace' not in hud_poll_resp.text
+
+        # Full poll endpoint while running renders locked Inspector + foreground HUD
         poll_resp = await client.get(f"/items/capture/jobs/{running_job.job_id}/poll")
         assert poll_resp.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in poll_resp.text
         assert 'id="ai-job-progress-bar"' in poll_resp.text
         assert 'class="capture-step1-card"' not in poll_resp.text
 
-        # Direct GET /items/capture while running also renders progress card only
+        # Direct GET /items/capture while running also renders locked Inspector + foreground HUD
         page_resp = await client.get("/items/capture")
         assert page_resp.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in page_resp.text
         assert 'id="ai-job-progress-bar"' in page_resp.text
         assert 'class="capture-step1-card"' not in page_resp.text
 
@@ -380,7 +393,11 @@ async def test_zero_click_photo_flow_prescan_hit_vs_zero_hit_ai_and_reanalyze_es
             headers={"HX-Request": "true"},
         )
         assert zero_hit_resp.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in zero_hit_resp.text
+        assert 'id="inspector-ai-progress-hud"' in zero_hit_resp.text
         assert 'id="ai-job-progress-bar"' in zero_hit_resp.text
+        assert "disabled inert" in zero_hit_resp.text
+        assert 'class="photo-bbox-stage"' in zero_hit_resp.text
         assert "Cancel AI Analysis" in zero_hit_resp.text
         await asyncio.wait_for(started_zero.wait(), timeout=2.0)
 
@@ -395,11 +412,51 @@ async def test_zero_click_photo_flow_prescan_hit_vs_zero_hit_ai_and_reanalyze_es
 
         zero_polled = await client.get(
             f"/items/capture/jobs/{zero_job_id}/poll",
-            headers={"HX-Request": "true"},
+            headers={"HX-Request": "true", "HX-Target": "inspector-ai-progress-hud"},
         )
         assert zero_polled.status_code == 200
+        assert zero_polled.headers.get("HX-Retarget") == "#capture-review-stage"
+        assert zero_polled.headers.get("HX-Reswap") == "innerHTML"
+        assert 'class="capture-review-workspace"' in zero_polled.text
+        assert 'class="capture-review-workspace is-ai-analyzing"' not in zero_polled.text
+        assert 'id="inspector-ai-progress-hud"' not in zero_polled.text
         assert "LM358P Dual Op-Amp" in zero_polled.text
         assert f'data-preselected-location="{bin_id}"' in zero_polled.text
+
+    # 4. Cancelling a running PHOTO AI job unblurs & unlocks the photo directly inside the Inspector!
+    started_cancel = asyncio.Event()
+    hold_cancel = asyncio.Event()
+
+    async def _held_vision_llm(*_args, **_kwargs):
+        started_cancel.set()
+        await hold_cancel.wait()
+        return {"components": []}
+
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_held_vision_llm,
+    ):
+        photo_run_resp = await client.post(
+            "/items/capture/jobs",
+            data={"prompt_text": "", "storage_location_id": str(bin_id)},
+            files={"upload_image": ("esp32_cancel.png", _make_png_bytes(), "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        assert photo_run_resp.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in photo_run_resp.text
+        await asyncio.wait_for(started_cancel.wait(), timeout=2.0)
+        p_job_id = json.loads(photo_run_resp.headers["HX-Trigger"])["beakerAiJobState"]["jobId"]
+
+        photo_cancel_resp = await client.post(
+            f"/items/capture/jobs/{p_job_id}/cancel",
+            headers={"HX-Request": "true", "HX-Target": "capture-review-stage"},
+        )
+        assert photo_cancel_resp.status_code == 200
+        assert 'class="capture-review-workspace"' in photo_cancel_resp.text
+        assert 'class="capture-review-workspace is-ai-analyzing"' not in photo_cancel_resp.text
+        assert 'id="inspector-ai-progress-hud"' not in photo_cancel_resp.text
+        assert "client-offline-prescan" in photo_cancel_resp.text
+        assert 'id="stage-analyze-full-ai-btn"' in photo_cancel_resp.text
 
 
 def test_client_js_zero_click_photo_and_text_enter_key_contracts() -> None:

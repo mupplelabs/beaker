@@ -1,81 +1,55 @@
-<div class="capture-step1-shell">
-  <section
-    class="panel"
-    aria-labelledby="ai-job-progress-heading"
-    hx-get="/items/capture/jobs/{{ capture_job.job_id }}/poll"
-    hx-trigger="every 500ms"
-    hx-target="#capture-review-stage"
-    hx-swap="innerHTML"
-  >
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px;">
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <span class="spinner" aria-hidden="true"></span>
-        <h2 id="ai-job-progress-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
-          {{ t("capture.job_running_title") }}
-        </h2>
-      </div>
-      <span class="badge badge-info mono">
-        Job #{{ capture_job.job_id }} · {{ capture_job.elapsed_seconds }}s
-      </span>
-    </div>
-
-    <p style="margin: 0 0 12px; font-size: 0.85rem; color: var(--text-secondary);">
-      {{ t("capture.job_running_desc") }}
-    </p>
-
-    <div style="margin-bottom: 14px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
-        <label for="ai-job-progress-bar" role="status" aria-live="polite" style="font-size: 0.85rem; font-weight: 600; color: var(--cyan);">
-          {% if capture_job.stage == "matching_footprints" %}
-            {{ t("capture.job_stage_matching_footprints") }}
-          {% else %}
-            {{ t("capture.job_stage_calling_llm") }}
-          {% endif %}
-        </label>
-        <span class="mono" style="font-size: 0.8rem; color: var(--text-secondary);">{{ capture_job.progress_pct }}%</span>
-      </div>
-      <progress
-        id="ai-job-progress-bar"
-        class="beaker-progress"
-        max="100"
-        value="{{ capture_job.progress_pct }}"
-      ></progress>
-    </div>
-
-    {% if capture_job.staged_image_url or capture_job.prompt_text %}
-      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
-        {% if capture_job.staged_image_url %}
-          <img
-            src="{{ capture_job.staged_image_url }}"
-            alt="Staged capture"
-            class="capture-preview-thumb"
-          >
+{% set elapsed_sec = (capture_job.elapsed_seconds | int) if (capture_job is defined and capture_job) else 0 %}
+{% set mm_str = "%02d"|format(elapsed_sec // 60) %}
+{% set ss_str = "%02d"|format(elapsed_sec % 60) %}
+{% set model_hint = llm_model_label if (llm_model_label is defined and llm_model_label) else "" %}
+<div
+  id="inspector-ai-progress-hud"
+  class="inspector-ai-progress-hud"
+  role="status"
+  aria-live="polite"
+  aria-labelledby="ai-job-progress-heading"
+  hx-get="/items/capture/jobs/{{ capture_job.job_id }}/poll"
+  hx-trigger="every 500ms"
+  hx-target="#inspector-ai-progress-hud"
+  hx-swap="outerHTML"
+>
+  <div class="inspector-ai-hud-capsule">
+    <div class="inspector-ai-hud-main">
+      <span class="spinner inspector-ai-hud-spinner" aria-hidden="true"></span>
+      <span id="ai-job-progress-heading" class="inspector-ai-hud-title">
+        {% if capture_job.stage == "matching_footprints" %}
+          {{ t("capture.job_stage_matching_footprints") }}
+        {% else %}
+          {{ t("capture.analyzing_status") }}
         {% endif %}
-        <div style="min-width: 0; font-size: 0.84rem;">
-          <div style="font-weight: 700; color: var(--text-bright);">
-            🔒 {{ t("capture.job_locked_hint", job_id=capture_job.job_id) }}
-          </div>
-          {% if capture_job.prompt_text %}
-            <div class="mono" style="color: var(--text-secondary); margin-top: 4px; word-break: break-word;">
-              {{ capture_job.prompt_text }}
-            </div>
-          {% endif %}
-        </div>
-      </div>
-    {% endif %}
-
-    <div style="display: flex; justify-content: flex-end;">
-      <form
-        action="/items/capture/jobs/{{ capture_job.job_id }}/cancel"
-        method="POST"
+        {% if model_hint %}
+          <span class="inspector-ai-hud-model mono">({{ model_hint }})</span>
+        {% endif %}
+      </span>
+      <span class="inspector-ai-hud-timer mono" title="Job #{{ capture_job.job_id }}">
+        {{ mm_str }}:{{ ss_str }}
+      </span>
+      <button
+        type="button"
+        id="ai-job-cancel-btn"
+        class="btn btn-danger inspector-ai-hud-cancel-btn"
         hx-post="/items/capture/jobs/{{ capture_job.job_id }}/cancel"
         hx-target="#capture-review-stage"
         hx-swap="innerHTML"
+        aria-label="{{ t('capture.job_cancel_btn') }}"
+        title="{{ t('capture.job_cancel_btn') }}"
       >
-        <button type="submit" class="btn btn-danger">
-          ✕ {{ t("capture.job_cancel_btn") }}
-        </button>
-      </form>
+        <span aria-hidden="true">✕</span>
+        <span class="inspector-ai-hud-cancel-label">{{ t("capture.job_cancel_btn") }}</span>
+      </button>
     </div>
-  </section>
+
+    <progress
+      id="ai-job-progress-bar"
+      class="inspector-ai-hud-bar"
+      max="100"
+      value="{{ capture_job.progress_pct }}"
+      aria-label="{{ t('capture.job_running_title') }}"
+    ></progress>
+  </div>
 </div>

@@ -9,6 +9,7 @@
 {% set eff_saved_state = saved_inspector_state if (saved_inspector_state is defined and saved_inspector_state) else none %}
 {% set init_view_mode = eff_saved_state.get("stageViewMode", "overview") if eff_saved_state else "overview" %}
 {% set init_cur_idx = eff_saved_state.get("currentIndex", 0) if eff_saved_state else 0 %}
+{% set job_is_running = true if ((ai_job_running is defined and ai_job_running) or (capture_job is defined and capture_job and capture_job.status == "running")) else false %}
 
 {% if not has_draft %}
   <!-- =====================================================================
@@ -142,7 +143,8 @@
   {% set first_img = ns.fp_init[0].imageUrl if ns.fp_init else "" %}
 
   <section
-    class="capture-review-workspace"
+    class="capture-review-workspace{{ ' is-ai-analyzing' if job_is_running else '' }}"
+    :class="aiJobRunning ? 'is-ai-analyzing' : ''"
     aria-labelledby="review-stage-heading"
     x-data="footprintPicker('{{ first_fp | e }}', '{{ first_img | e }}', {{ items_list | length }})"
     data-job-id="{{ eff_job_id }}"
@@ -157,6 +159,9 @@
     data-saved-inspector-state="{{ (eff_saved_state | tojson | forceescape) if eff_saved_state else '' }}"
     @keydown.window="onInspectorKeydown($event)"
   >
+    {% if job_is_running %}
+      {% include "partials/capture_job_progress.html" %}
+    {% endif %}
     {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
       <input
         type="hidden"
@@ -174,11 +179,17 @@
       >
     {% endif %}
     <!-- Zone A: Compact Top Navigation Strip (Input Form Collapsed Away) -->
-    <div class="capture-review-topbar">
+    <div
+      class="capture-review-topbar"
+      :inert="aiJobRunning"
+      {% if job_is_running %}inert{% endif %}
+    >
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <button
           type="button"
           class="btn capture-back-btn"
+          :disabled="aiJobRunning"
+          {% if job_is_running %}disabled{% endif %}
           @click="clearPersistedState()"
           hx-post="/items/capture/jobs/dismiss"
           hx-target="#capture-review-stage"
@@ -202,6 +213,10 @@
           <span class="badge badge-info mono">
             ✓ {{ t("capture.detected_qty_badge", qty=draft.detected_quantity) }}
           </span>
+        {% endif %}
+
+        {% if capture_cancelled is defined and capture_cancelled %}
+          <span class="badge badge-info">✕ {{ t("capture.job_cancelled_msg") }}</span>
         {% endif %}
 
         {% if capture_error is defined and capture_error %}
@@ -229,7 +244,12 @@
       @toggle.capture="onDetailsCaptureToggle($event)"
       @submit="onReviewFormSubmit()"
     >
-      <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+      <fieldset
+        class="capture-locked-fieldset"
+        :disabled="aiJobRunning"
+        :inert="aiJobRunning"
+        {% if ai_job_running or job_is_running %}disabled inert{% endif %}
+      >
         <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
         <input type="hidden" name="item_count" value="{{ items_list | length }}" :value="items.length">
 
@@ -502,7 +522,7 @@
                   </div>
                 </div>
               {% else %}
-                <div style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
+                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
                   <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
                     {{ t("dashboard.tab_text") }}
                   </div>

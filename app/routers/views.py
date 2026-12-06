@@ -140,6 +140,7 @@ async def _base_context(
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
+        "llm_model_label": llm_cfg.model,
         "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
         "can_access_admin": can_access_admin,
@@ -699,7 +700,14 @@ async def capture_item_view(
         extra_review_ctx["prompt_text"] = job.prompt_text
         extra_review_ctx["staged_image_url"] = job.staged_image_url
         extra_review_ctx["image_meta"] = job.image_meta
-        if job.status == "completed" and job.outcome is not None and not job.consumed:
+        if job.status == "running":
+            placeholder = _build_analyzing_placeholder_draft(t_fn)
+            extra_review_ctx["ai_job_running"] = True
+            extra_review_ctx["active_ai_job"] = job
+            extra_review_ctx["draft"] = placeholder
+            extra_review_ctx["draft_items"] = [placeholder]
+            extra_review_ctx["detections"] = []
+        elif job.status == "completed" and job.outcome is not None and not job.consumed:
             extra_review_ctx["outcome"] = job.outcome
             extra_review_ctx["draft"] = job.outcome.result
             extra_review_ctx["draft_items"] = job.outcome.items
@@ -944,6 +952,27 @@ def _build_prescan_resistor_outcome(
     )
 
 
+def _build_analyzing_placeholder_draft(t_fn: Any) -> LLMCaptureResult:
+    return LLMCaptureResult(
+        ocr_text=None,
+        suggested_name=t_fn("capture.analyzing_status"),
+        description="",
+        category_path=["Electronics"],
+        is_new_category=False,
+        suggested_unit="pcs",
+        detected_quantity=1,
+        attributes={
+            "component_class": "other",
+            "value": "",
+            "package": "",
+            "footprint": "",
+        },
+        bbox=None,
+        boxes=[],
+        confidence=0.0,
+    )
+
+
 def _build_empty_offline_inspector_outcome(t_fn: Any) -> CaptureInferenceOutcome:
     starter = LLMCaptureResult(
         ocr_text=None,
@@ -1101,6 +1130,8 @@ async def start_capture_job_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            cat_paths = await InventoryService.build_category_paths(session)
+            placeholder = _build_analyzing_placeholder_draft(t_fn)
             ctx = await _base_context(
                 request,
                 session,
@@ -1109,12 +1140,18 @@ async def start_capture_job_route(
                 capture_job=existing_running,
                 active_ai_job=existing_running,
                 ai_job_running=True,
+                draft=placeholder,
+                draft_items=[placeholder],
+                detections=[],
+                staged_image_url=existing_running.staged_image_url,
+                image_meta=existing_running.image_meta,
                 prompt_text=existing_running.prompt_text,
                 locations=locations,
                 loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths,
                 preselected_location_id=existing_running.storage_location_id,
             )
-            resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
             resp.headers["HX-Trigger"] = json.dumps(
                 {"beakerAiJobState": {"running": True, "jobId": existing_running.job_id}}
             )
@@ -1288,6 +1325,8 @@ async def start_capture_job_route(
     if is_htmx:
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        cat_paths = cat_paths_prescan or await InventoryService.build_category_paths(session)
+        placeholder = _build_analyzing_placeholder_draft(t_fn)
         ctx = await _base_context(
             request,
             session,
@@ -1296,12 +1335,18 @@ async def start_capture_job_route(
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
+            draft=placeholder,
+            draft_items=[placeholder],
+            detections=[],
+            staged_image_url=staged_image_url,
+            image_meta=processed_img,
             prompt_text=prompt_text,
             locations=locations,
             loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
             preselected_location_id=loc_int,
         )
-        resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+        resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
         resp.headers["HX-Trigger"] = json.dumps(
             {"beakerAiJobState": {"running": True, "jobId": job.job_id}}
         )
@@ -1317,27 +1362,6 @@ async def poll_capture_job_htmx(
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
     job = await AiJobService.get_or_restore_job(session, job_id, current_user.id)
-    if job is not None and job.status == "running":
-        locations = await InventoryService.list_locations(session)
-        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        ctx = await _base_context(
-            request,
-            session,
-            current_user,
-            active_nav="capture",
-            capture_job=job,
-            active_ai_job=job,
-            ai_job_running=True,
-            prompt_text=job.prompt_text,
-            locations=locations,
-            loc_crumbs=loc_crumbs,
-            preselected_location_id=job.storage_location_id,
-        )
-        return templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
-
-    locations = await InventoryService.list_locations(session)
-    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     i18n = get_i18n_service()
     locale = i18n.resolve_locale(
@@ -1346,6 +1370,50 @@ async def poll_capture_job_htmx(
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
     t_fn = i18n.make_translator(locale)
+
+    if job is not None and job.status == "running":
+        if request.headers.get("HX-Target") == "inspector-ai-progress-hud":
+            ctx_hud = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_job=job,
+                active_ai_job=job,
+                ai_job_running=True,
+                prompt_text=job.prompt_text,
+                preselected_location_id=job.storage_location_id,
+            )
+            return templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx_hud)
+
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        cat_paths = await InventoryService.build_category_paths(session)
+        placeholder = _build_analyzing_placeholder_draft(t_fn)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            capture_job=job,
+            active_ai_job=job,
+            ai_job_running=True,
+            draft=placeholder,
+            draft_items=[placeholder],
+            detections=[],
+            staged_image_url=job.staged_image_url,
+            image_meta=job.image_meta,
+            prompt_text=job.prompt_text,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
+            preselected_location_id=job.storage_location_id,
+        )
+        return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
 
     outcome = job.outcome if (job and job.status == "completed") else None
     capture_error: str | None = None
@@ -1382,6 +1450,8 @@ async def poll_capture_job_htmx(
         prefill_value="",
     )
     resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+    resp.headers["HX-Retarget"] = "#capture-review-stage"
+    resp.headers["HX-Reswap"] = "innerHTML"
     resp.headers["HX-Trigger"] = json.dumps(
         {"beakerAiJobState": {"running": False, "jobId": job_id}}
     )
@@ -1397,6 +1467,33 @@ async def cancel_capture_job_route(
 ) -> Response:
     job = await AiJobService.cancel_job(job_id, user_id=current_user.id)
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    target_lang = "de" if locale == "de" else "en"
+
+    offline_job = None
+    offline_outcome = None
+    if job is not None and job.staged_image_url:
+        offline_outcome = _build_empty_offline_inspector_outcome(t_fn)
+        offline_job = await AiJobService.register_completed_job(
+            session,
+            user_id=current_user.id,
+            prompt_text=job.prompt_text,
+            storage_location_id=job.storage_location_id,
+            target_language=target_lang,  # type: ignore[arg-type]
+            staged_image_url=job.staged_image_url,
+            image_meta=job.image_meta,
+            outcome=offline_outcome,
+            fp_resolved=None,
+            fp_map={0: None},
+        )
+
     if (
         request.headers.get("HX-Request") == "true"
         and request.headers.get("HX-Target") == "capture-review-stage"
@@ -1409,6 +1506,11 @@ async def cancel_capture_job_route(
             session,
             current_user,
             active_nav="capture",
+            capture_job=offline_job,
+            outcome=offline_outcome,
+            draft=offline_outcome.result if offline_outcome else None,
+            draft_items=offline_outcome.items if offline_outcome else [],
+            detections=[],
             prompt_text=job.prompt_text if job else "",
             staged_image_url=job.staged_image_url if job else None,
             image_meta=job.image_meta if job else None,
@@ -1421,7 +1523,7 @@ async def cancel_capture_job_route(
         )
         resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
         resp.headers["HX-Trigger"] = json.dumps(
-            {"beakerAiJobState": {"running": False, "jobId": job_id}}
+            {"beakerAiJobState": {"running": False, "jobId": offline_job.job_id if offline_job else job_id}}
         )
         return resp
     referer = request.headers.get("referer") or "/items/capture"
@@ -1486,6 +1588,8 @@ async def reanalyze_capture_with_ai_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            cat_paths = await InventoryService.build_category_paths(session)
+            placeholder = _build_analyzing_placeholder_draft(t_fn)
             ctx = await _base_context(
                 request,
                 session,
@@ -1494,12 +1598,18 @@ async def reanalyze_capture_with_ai_route(
                 capture_job=existing_running,
                 active_ai_job=existing_running,
                 ai_job_running=True,
+                draft=placeholder,
+                draft_items=[placeholder],
+                detections=[],
+                staged_image_url=existing_running.staged_image_url,
+                image_meta=existing_running.image_meta,
                 prompt_text=existing_running.prompt_text,
                 locations=locations,
                 loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths,
                 preselected_location_id=existing_running.storage_location_id,
             )
-            resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
             resp.headers["HX-Trigger"] = json.dumps(
                 {"beakerAiJobState": {"running": True, "jobId": existing_running.job_id}}
             )
@@ -1586,6 +1696,8 @@ async def reanalyze_capture_with_ai_route(
     if is_htmx:
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        cat_paths = await InventoryService.build_category_paths(session)
+        placeholder = _build_analyzing_placeholder_draft(t_fn)
         ctx = await _base_context(
             request,
             session,
@@ -1594,12 +1706,18 @@ async def reanalyze_capture_with_ai_route(
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
+            draft=placeholder,
+            draft_items=[placeholder],
+            detections=[],
+            staged_image_url=eff_staged_url or None,
+            image_meta=processed_img,
             prompt_text=eff_prompt,
             locations=locations,
             loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
             preselected_location_id=loc_int,
         )
-        resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+        resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
         resp.headers["HX-Trigger"] = json.dumps(
             {"beakerAiJobState": {"running": True, "jobId": job.job_id}}
         )

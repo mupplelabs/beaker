@@ -2091,8 +2091,17 @@ document.addEventListener("alpine:init", () => {
       };
     },
 
+    isAiAnalyzing() {
+      return Boolean(
+        this.aiJobRunning ||
+          (this.$el && this.$el.classList && this.$el.classList.contains("is-ai-analyzing"))
+      );
+    },
+
     persistLocalSnapshot() {
-      if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return null;
+      if (!this.inspectorHydrated || this.isDismissing || !this.jobId || this.isAiAnalyzing()) {
+        return null;
+      }
       const snap = this.serializeInspectorState();
       try {
         localStorage.setItem(
@@ -2106,7 +2115,13 @@ document.addEventListener("alpine:init", () => {
     },
 
     async syncStateToServer(useBeacon = false) {
-      if (!this.inspectorHydrated || this.isDismissing || this.isSubmitting || !this.jobId) {
+      if (
+        !this.inspectorHydrated ||
+        this.isDismissing ||
+        this.isSubmitting ||
+        !this.jobId ||
+        this.isAiAnalyzing()
+      ) {
         return;
       }
       const snap = this.persistLocalSnapshot();
@@ -3705,6 +3720,9 @@ document.addEventListener("alpine:init", () => {
     },
 
     onInspectorKeydown(event) {
+      if (this.isAiAnalyzing()) {
+        return;
+      }
       if (event.key === "Escape" && this.drawBoxMode) {
         event.preventDefault();
         this.drawBoxMode = false;
