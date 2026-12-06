@@ -56,7 +56,8 @@ async def test_issue8_dashboard_buttons_deduplicated_and_analyze_starts_job(
 
     # Topbar has single Scan QR trigger button; duplicate Scan QR & header Capture buttons removed from dashboard body
     assert html.count("$dispatch('open-qr-modal')") == 1
-    assert 'id="dashboard-quick-capture-form"' in html
+    assert 'id="capture-analyze-form"' in html
+    assert 'id="dashboard-quick-capture-form"' not in html
     assert 'action="/items/capture/jobs"' in html
 
     async def _fast_llm(*_args, **_kwargs):

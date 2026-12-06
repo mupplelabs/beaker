@@ -125,7 +125,8 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     assert "Storage Bins" in dhtml
     assert "Restock Alerts" in dhtml
     assert "Offline Footprints" in dhtml
-    assert "Quick Multimodal Capture" in dhtml
+    assert "Component Capture" in dhtml
+    assert 'class="capture-step1-card"' in dhtml
     assert "Recent &amp; Low Stock Items" in dhtml or "Recent & Low Stock Items" in dhtml
     assert "LM358 Dual Op-Amp" in dhtml
 

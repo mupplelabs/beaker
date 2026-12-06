@@ -2970,11 +2970,17 @@ progress.beaker-progress::-moz-progress-bar {
 }
 
 .capture-step1-card {
+  container-type: inline-size;
+  min-inline-size: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: clamp(18px, 2.5vw, 26px);
   box-shadow: var(--shadow-card);
+}
+
+.split-50-50 > .capture-step1-card {
+  padding: 20px;
 }
 
 .capture-step1-header {
@@ -2994,8 +3000,15 @@ progress.beaker-progress::-moz-progress-bar {
 .capture-mode-tabs .segmented-pill {
   justify-content: center;
   text-align: center;
-  padding-inline: 10px;
+  min-inline-size: 0;
+  padding-inline: 8px;
   white-space: nowrap;
+}
+
+@container (max-width: 420px) {
+  .capture-mode-tabs {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 500px) {

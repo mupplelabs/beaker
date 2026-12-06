@@ -515,11 +515,22 @@ def test_client_js_zero_click_photo_and_text_enter_key_contracts() -> None:
     vm.runInContext(code, sandbox);
     sandbox._alpineInit();
 
-    function makeForm() {
+    function makeForm(hasHtmx = true) {
       const hidden = { webcam_image_base64: "", prescan_resistors_json: "", prescan_only: "" };
+      const submitted = [];
       return {
         id: "capture-analyze-form",
         _hidden: hidden,
+        _submitted: submitted,
+        hasAttribute(attr) {
+          return attr === "hx-post" ? hasHtmx : false;
+        },
+        requestSubmit() {
+          submitted.push({
+            prescanJson: hidden.prescan_resistors_json,
+            prescanOnly: hidden.prescan_only,
+          });
+        },
         querySelector(sel) {
           const m = sel.match(/name="([^"]+)"/);
           if (!m) return null;
@@ -580,6 +591,25 @@ def test_client_js_zero_click_photo_and_text_enter_key_contracts() -> None:
       if (!prevented || sandbox.window.htmx.triggered.length !== 3) {
         throw new Error("Enter in Text / MPN mode must submit");
       }
+
+      // 4) Dashboard form without hx-post uses native form.requestSubmit() after client pre-scan
+      const dashForm = makeForm(false);
+      sandbox._form = dashForm;
+      const dashComp = registered.multimodalCapture();
+      dashComp.$el = {
+        dataset: { userId: "1", autoSubmitPhoto: "true", initialMode: "photo", initialNoteOpen: "false", clearInspectorOnInit: "false" },
+        addEventListener: () => {},
+        querySelector: (sel) => sel === "#capture-analyze-form" ? dashForm : null,
+      };
+      dashComp.$refs = {};
+      dashComp.$nextTick = (cb) => cb();
+      dashComp.init();
+
+      dashComp.onUploadFile({ target: { files: [{ name: "with_resistor.jpg", size: 20480 }] } });
+      await new Promise((r) => setTimeout(r, 30));
+      if (dashForm._submitted.length !== 1) throw new Error("Expected native requestSubmit on Dashboard photo upload");
+      if (dashForm._submitted[0].prescanOnly !== "true") throw new Error("Expected prescanOnly=true on Dashboard photo upload");
+
       console.log("ZERO_CLICK_JS_OK");
     })().catch((err) => {
       console.error(err);
@@ -675,3 +705,135 @@ async def test_configurable_auto_llm_on_empty_prescan_admin_and_capture_toggle(
     await client.post("/items/capture/jobs/dismiss", headers={"HX-Request": "true"})
     cap_reenabled = await client.get("/items/capture")
     assert 'data-auto-llm-empty="true"' in cap_reenabled.text
+
+
+async def test_dashboard_and_capture_share_partial_and_transition_seamlessly_to_inspector(
+    client: AsyncClient,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    partial_path = repo_root / "app" / "templates" / "partials" / "_capture_card.html"
+    assert partial_path.exists()
+    assert not (repo_root / "app" / "templates" / "partials" / "capture_input_card.html").exists()
+
+    dash_tpl = (repo_root / "app" / "templates" / "dashboard.html").read_text(encoding="utf-8")
+    cap_rev_tpl = (repo_root / "app" / "templates" / "partials" / "capture_review.html").read_text(encoding="utf-8")
+    assert '{% include "partials/_capture_card.html" %}' in dash_tpl
+    assert '{% include "partials/_capture_card.html" %}' in cap_rev_tpl
+
+    bin_resp = await client.post("/api/locations", json={"name": "Dashboard Bin D1"})
+    assert bin_resp.status_code == 201
+    bin_id = bin_resp.json()["id"]
+
+    # 1. Dashboard (/) renders the exact streamlined 3-tab capture card without legacy 3-button / dual-text UI
+    dash_resp = await client.get(f"/?location_id={bin_id}")
+    assert dash_resp.status_code == 200
+    dhtml = dash_resp.text
+    assert 'class="capture-step1-card"' in dhtml
+    assert 'id="capture-tab-photo"' in dhtml
+    assert 'id="capture-tab-text"' in dhtml
+    assert 'id="capture-tab-manual"' in dhtml
+    assert 'class="capture-dropzone"' in dhtml
+    assert 'id="capture-webcam-btn"' in dhtml
+    assert 'id="capture-note-toggle-btn"' in dhtml
+    assert 'id="capture-analyze-form"' in dhtml
+    assert 'hx-target="#capture-review-stage"' not in dhtml
+    assert 'id="capture-manual-form"' in dhtml
+    assert dhtml.count('name="prompt_text"') == 1
+    assert f'value="{bin_id}" selected' in dhtml
+    assert 'id="dashboard-quick-capture-form"' not in dhtml
+    assert 'id="dash-camera-input"' not in dhtml
+    assert 'id="dash-file-input"' not in dhtml
+    assert 'id="dashboard-analyze-btn"' not in dhtml
+
+    # 2. Dashboard photo upload with client pre-scan + Target Bin transitions directly into /items/capture Inspector
+    prescan_payload = json.dumps(
+        [
+            {
+                "value": "4.7 kΩ ±5%",
+                "ohms": 4700,
+                "tolerance": "±5%",
+                "bands": ["yellow", "violet", "red", "gold"],
+                "quantity": 2,
+                "confidence": 0.94,
+                "boxes": [
+                    {"xmin": 0.12, "ymin": 0.2, "xmax": 0.42, "ymax": 0.35},
+                    {"xmin": 0.14, "ymin": 0.5, "xmax": 0.44, "ymax": 0.65},
+                ],
+            }
+        ]
+    )
+    prescan_post = await client.post(
+        "/items/capture/jobs",
+        data={
+            "prompt_text": "",
+            "storage_location_id": str(bin_id),
+            "prescan_resistors_json": prescan_payload,
+            "prescan_only": "true",
+            "auto_llm_on_empty": "true",
+        },
+        files={"upload_image": ("resistors.png", _make_png_bytes(), "image/png")},
+        follow_redirects=False,
+    )
+    assert prescan_post.status_code == 303
+    prescan_target = prescan_post.headers["location"]
+    assert prescan_target.startswith("/items/capture?job_id=")
+
+    inspector_resp = await client.get(prescan_target)
+    assert inspector_resp.status_code == 200
+    assert 'class="capture-review-workspace"' in inspector_resp.text
+    assert 'class="capture-step1-card"' not in inspector_resp.text
+    assert "4.7 kΩ" in inspector_resp.text
+    assert f'value="{bin_id}" selected' in inspector_resp.text
+
+    await client.post("/items/capture/jobs/dismiss", headers={"HX-Request": "true"})
+
+    # 3. Dashboard Text / MPN lookup + Target Bin transitions directly into /items/capture Inspector with active AI job
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_llm(*_args, **_kwargs):
+        started.set()
+        await release.wait()
+        return {
+            "components": [
+                {
+                    "component_class": "ic",
+                    "suggested_name": "STM32G031F8P6",
+                    "description": "Arm Cortex-M0+ MCU TSSOP-20",
+                    "category_path": ["Electronics", "Microcontrollers"],
+                    "quantity": 5,
+                    "mpn": "STM32G031F8P6",
+                    "package": "TSSOP-20",
+                    "confidence": 0.95,
+                }
+            ]
+        }
+
+    with patch("app.services.llm_service.LLMService._call_openai_compatible", side_effect=_slow_llm):
+        text_post = await client.post(
+            "/items/capture/jobs",
+            data={"prompt_text": "5x STM32G031F8P6", "storage_location_id": str(bin_id)},
+            follow_redirects=False,
+        )
+        assert text_post.status_code == 303
+        text_target = text_post.headers["location"]
+        assert text_target.startswith("/items/capture?job_id=")
+
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        running_inspector = await client.get(text_target)
+        assert running_inspector.status_code == 200
+        assert 'class="capture-review-workspace is-ai-analyzing"' in running_inspector.text
+        assert 'id="inspector-ai-progress-hud"' in running_inspector.text
+        assert f'value="{bin_id}" selected' in running_inspector.text
+
+        release.set()
+        job_id = text_target.split("job_id=", 1)[1]
+        job = AiJobService.get_job(job_id)
+        if job and job.task:
+            await job.task
+
+    done_inspector = await client.get(text_target)
+    assert done_inspector.status_code == 200
+    assert "STM32G031F8P6" in done_inspector.text
+    assert f'value="{bin_id}" selected' in done_inspector.text
+

@@ -3948,7 +3948,9 @@ document.addEventListener("alpine:init", () => {
     init() {
       const ds = (this.$el && this.$el.dataset) || {};
       const uid = ds.userId || "1";
-      window.beakerClearCaptureInspectorState(uid);
+      if (ds.clearInspectorOnInit !== "false") {
+        window.beakerClearCaptureInspectorState(uid);
+      }
       this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
       if (ds.autoLlmEmpty === "false") {
         this.autoLlmOnEmpty = false;
@@ -3961,13 +3963,22 @@ document.addEventListener("alpine:init", () => {
       if (ds.initialNoteOpen === "true") {
         this.noteExpanded = true;
       }
+      const resetBusy = () => {
+        this.photoSubmitting = false;
+      };
       if (this.$el) {
-        const resetBusy = () => {
-          this.photoSubmitting = false;
-        };
         this.$el.addEventListener("htmx:responseError", resetBusy);
         this.$el.addEventListener("htmx:sendError", resetBusy);
       }
+      if (window && typeof window.addEventListener === "function") {
+        window.addEventListener("pageshow", resetBusy);
+      }
+    },
+
+    onCaptureFormSubmit() {
+      const ds = (this.$el && this.$el.dataset) || {};
+      const uid = ds.userId || "1";
+      window.beakerClearCaptureInspectorState(uid);
     },
 
     setInputMode(mode) {
@@ -4072,11 +4083,15 @@ document.addEventListener("alpine:init", () => {
         this.inputMode === "photo" ? (this.autoLlmOnEmpty ? "true" : "false") : ""
       );
 
-      if (window.htmx && typeof window.htmx.trigger === "function") {
+      this.onCaptureFormSubmit();
+
+      const isHtmxForm =
+        typeof form.hasAttribute === "function" ? form.hasAttribute("hx-post") : true;
+      if (isHtmxForm && window.htmx && typeof window.htmx.trigger === "function") {
         window.htmx.trigger(form, "submit");
       } else if (typeof form.requestSubmit === "function") {
         form.requestSubmit();
-      } else {
+      } else if (typeof form.submit === "function") {
         form.submit();
       }
     },

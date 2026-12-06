@@ -3,29 +3,35 @@
 {% set eff_locs = locations if (locations is defined and locations) else [] %}
 {% set eff_crumbs = loc_crumbs if (loc_crumbs is defined and loc_crumbs) else {} %}
 {% set eff_cats = cat_paths if (cat_paths is defined and cat_paths) else {} %}
+{% set eff_preselected_loc = preselected_location_id if (preselected_location_id is defined and preselected_location_id is not none) else (selected_location_id if (selected_location_id is defined and selected_location_id is not none) else none) %}
 {% set has_initial_note = true if (eff_prompt or eff_prefill) else false %}
 {% set eff_has_staged = true if (staged_image_url is defined and staged_image_url) else false %}
 {% set eff_initial_mode = "text" if (has_initial_note and not eff_has_staged) else "photo" %}
 {% set eff_auto_llm_empty = auto_llm_on_empty_prescan if (auto_llm_on_empty_prescan is defined) else true %}
+{% set in_capture_stage = true if (active_nav is defined and active_nav == "capture") else false %}
+{% set heading_tag = "h1" if in_capture_stage else "h2" %}
 
 <section
   class="capture-step1-card"
   aria-labelledby="ai-capture-heading"
   x-data="multimodalCapture()"
+  {% if in_capture_stage %}
   x-show="!aiJobRunning"
   {% if ai_job_running %}x-cloak{% endif %}
+  {% endif %}
   data-user-id="{{ current_user.id if current_user is defined else 1 }}"
   data-auto-submit-photo="true"
   data-auto-llm-empty="{{ 'true' if eff_auto_llm_empty else 'false' }}"
   data-initial-mode="{{ eff_initial_mode }}"
   data-initial-note-open="{{ 'true' if has_initial_note else 'false' }}"
+  data-clear-inspector-on-init="{{ 'false' if (not in_capture_stage and pending_review_job is defined and pending_review_job) else 'true' }}"
 >
   <div class="capture-step1-header">
     <div>
-      <h1 id="ai-capture-heading" style="margin: 0; font-size: 1.22rem; color: var(--text-bright);">
+      <{{ heading_tag }} id="ai-capture-heading" style="margin: 0; font-size: {{ '1.22rem' if in_capture_stage else '1.12rem' }}; color: var(--text-bright);">
         ✨ {{ t("capture.step1_title") }}
-      </h1>
-      <p style="margin: 4px 0 0; font-size: 0.85rem; color: var(--text-secondary);">
+      </{{ heading_tag }}>
+      <p style="margin: 4px 0 0; font-size: {{ '0.85rem' if in_capture_stage else '0.82rem' }}; color: var(--text-secondary);">
         {{ t("capture.step1_subtitle") }}
       </p>
     </div>
@@ -73,6 +79,24 @@
     </div>
   </div>
 
+  {% if not in_capture_stage %}
+    <div
+      class="alert-banner"
+      role="status"
+      x-show="aiJobRunning"
+      {% if not ai_job_running %}x-cloak{% endif %}
+      style="align-items: center; justify-content: space-between; flex-wrap: wrap;"
+    >
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>{{ t("capture.job_running_title") }}</span>
+      </div>
+      <a href="/items/capture" class="btn btn-primary" style="padding: 6px 12px;">
+        {{ t("nav.ai_job_view_btn") }} →
+      </a>
+    </div>
+  {% endif %}
+
   <!-- =======================================================================
        Tabs 1 & 2: AI Capture (Photo / Webcam OR Text / MPN Lookup)
        ======================================================================= -->
@@ -81,11 +105,14 @@
     action="/items/capture/jobs"
     method="POST"
     enctype="multipart/form-data"
+    {% if in_capture_stage %}
     hx-post="/items/capture/jobs"
     hx-encoding="multipart/form-data"
     hx-target="#capture-review-stage"
     hx-swap="innerHTML"
     hx-indicator="#ai-analyze-spinner"
+    {% endif %}
+    @submit="onCaptureFormSubmit()"
     x-show="inputMode !== 'manual'"
   >
     <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
@@ -235,7 +262,7 @@
         <select id="capture-target-bin" name="storage_location_id">
           <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
           {% for loc in eff_locs %}
-            <option value="{{ loc.id }}" {% if preselected_location_id is defined and preselected_location_id == loc.id %}selected{% endif %}>
+            <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc == loc.id %}selected{% endif %}>
               {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
             </option>
           {% endfor %}
@@ -363,7 +390,7 @@
           <select id="manual-item-location" name="storage_location_id">
             <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
             {% for loc in eff_locs %}
-              <option value="{{ loc.id }}" {% if preselected_location_id is defined and preselected_location_id == loc.id %}selected{% endif %}>
+              <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc == loc.id %}selected{% endif %}>
                 {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
               </option>
             {% endfor %}

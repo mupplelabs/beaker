@@ -1122,6 +1122,7 @@ async def start_capture_job_route(
     t_fn = i18n.make_translator(locale)
     target_lang = "de" if locale == "de" else "en"
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    loc_err_qs = f"&location_id={loc_int}" if loc_int is not None else ""
     is_htmx = request.headers.get("HX-Request") == "true"
 
     # If a job is already running for this user, attach to it cleanly
@@ -1191,7 +1192,7 @@ async def start_capture_job_route(
                 preselected_location_id=loc_int,
             )
             return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-        return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+        return RedirectResponse(url=f"/items/capture?error=invalid_image{loc_err_qs}", status_code=303)
 
     if not raw_bytes and not prompt_text.strip():
         if is_htmx:
@@ -1210,7 +1211,7 @@ async def start_capture_job_route(
                 preselected_location_id=loc_int,
             )
             return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-        return RedirectResponse(url="/items/capture?error=empty", status_code=303)
+        return RedirectResponse(url=f"/items/capture?error=empty{loc_err_qs}", status_code=303)
 
     staged_image_url: str | None = None
     processed_img: ProcessedCaptureImage | None = None
@@ -1236,7 +1237,7 @@ async def start_capture_job_route(
                         preselected_location_id=loc_int,
                     )
                     return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-                return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+                return RedirectResponse(url=f"/items/capture?error=invalid_image{loc_err_qs}", status_code=303)
 
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
     eff_auto_llm_empty = await _resolve_auto_llm_on_empty(session, auto_llm_on_empty)
@@ -1654,7 +1655,7 @@ async def reanalyze_capture_with_ai_route(
                 preselected_location_id=loc_int,
             )
             return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-        return RedirectResponse(url="/items/capture?error=empty", status_code=303)
+        return RedirectResponse(url=f"/items/capture?error=empty{loc_err_qs}", status_code=303)
 
     processed_img: ProcessedCaptureImage | None = None
     if raw_bytes:
@@ -1678,7 +1679,7 @@ async def reanalyze_capture_with_ai_route(
                         preselected_location_id=loc_int,
                     )
                     return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
-                return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+                return RedirectResponse(url=f"/items/capture?error=invalid_image{loc_err_qs}", status_code=303)
 
     await AiJobService.consume_for_user(session, current_user.id)
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
