@@ -258,41 +258,63 @@
                 </div>
 
                 <div class="visual-toolbar-center">
-                  <!-- Multi-Instance Box Switcher + Single Split 1 Part Button (when boxes.length > 1) -->
+                  <!-- Multi-Instance Box Switcher + Split 1 Part + Delete Active Box -->
                   <div
                     class="macro-instance-cluster"
-                    x-show="itemBoxCount(currentIndex) > 1"
+                    x-show="hasActiveBox(currentIndex)"
                     x-cloak
                   >
                     <button
                       type="button"
                       class="btn visual-tool-btn mono"
+                      x-show="itemBoxCount(currentIndex) > 1"
+                      x-cloak
                       @click="stepMacroBox(-1)"
                       aria-label="{{ t('capture.macro_prev_box') }}"
                       title="{{ t('capture.macro_prev_box') }}"
                     >◀</button>
                     <span
                       class="macro-instance-pill mono"
+                      x-show="itemBoxCount(currentIndex) > 1"
+                      x-cloak
                       x-text="macroInstanceLabel()"
                     >Box 1/2</span>
                     <button
                       type="button"
                       class="btn visual-tool-btn mono"
+                      x-show="itemBoxCount(currentIndex) > 1"
+                      x-cloak
                       @click="stepMacroBox(1)"
                       aria-label="{{ t('capture.macro_next_box') }}"
                       title="{{ t('capture.macro_next_box') }}"
                     >▶</button>
 
-                    <button
-                      type="button"
-                      id="inspector-split-part-btn"
-                      class="btn visual-tool-btn bbox-split-stage-btn"
-                      @click="splitActiveBox()"
-                      title="{{ t('capture.split_part_hint') }}"
-                    >
-                      <span aria-hidden="true">⑂</span>
-                      <span>{{ t("capture.split_part_btn") }}</span>
-                    </button>
+                    <span class="macro-instance-actions">
+                      <button
+                        type="button"
+                        id="inspector-split-part-btn"
+                        class="btn visual-tool-btn bbox-split-stage-btn"
+                        x-show="itemBoxCount(currentIndex) > 1"
+                        x-cloak
+                        @click="splitActiveBox()"
+                        title="{{ t('capture.split_part_hint') }}"
+                      >
+                        <span aria-hidden="true">⑂</span>
+                        <span>{{ t("capture.split_part_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="inspector-delete-box-btn"
+                        class="btn visual-tool-btn bbox-delete-stage-btn"
+                        @click="deleteActiveBox()"
+                        aria-label="{{ t('capture.delete_box_btn') }}"
+                        title="{{ t('capture.delete_box_hint') }}"
+                      >
+                        <span aria-hidden="true">🗑</span>
+                        <span>{{ t("capture.delete_box_btn") }}</span>
+                      </button>
+                    </span>
                   </div>
 
                   <!-- Overview Zoom Controls: - 100% + Fit -->
@@ -495,7 +517,7 @@
                     <button
                       type="button"
                       class="inspector-chip-toggle-btn batch-quick-deselect-btn"
-                      x-show="items.length > 1"
+                      x-show="items.length > 1 || !isIncluded({{ c_idx }})"
                       {% if not is_multi %}x-cloak{% endif %}
                       @click.stop="toggleBatchItem({{ c_idx }})"
                       :aria-label="isIncluded({{ c_idx }}) ? '{{ t('capture.quick_exclude_btn') }} #{{ loop.index }}' : '{{ t('capture.quick_include_btn') }} #{{ loop.index }}'"
@@ -680,7 +702,7 @@
 
                   <div
                     class="alert-banner alert-banner-amber"
-                    x-show="items.length > 1 && !isIncluded({{ idx }})"
+                    x-show="!isIncluded({{ idx }})"
                     x-cloak
                     style="margin-bottom: 10px; padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;"
                   >

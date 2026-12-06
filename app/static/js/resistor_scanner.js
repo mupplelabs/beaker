@@ -785,7 +785,7 @@
             if (!colIsGlare[k]) nonGlareCols++;
           }
           if (nonGlareCols > 0 || bgS > 0.28) {
-            rawSegments.push({ x1: segStart, x2: segEnd });
+            rawSegments.push({ x1: segStart, x2: segEnd, pureGlare: nonGlareCols === 0 });
           }
         }
       }
@@ -795,12 +795,22 @@
     for (const seg of rawSegments) {
       if (merged.length > 0 && seg.x1 - merged[merged.length - 1].x2 <= 5) {
         merged[merged.length - 1].x2 = seg.x2;
+        merged[merged.length - 1].pureGlare =
+          Boolean(merged[merged.length - 1].pureGlare) && Boolean(seg.pureGlare);
       } else {
         merged.push({ ...seg });
       }
     }
 
-    const segments = merged.map((seg) => {
+    const bodyPrelimBlue =
+      (bodyRgb[2] > bodyRgb[0] * 0.82 && bodyRgb[1] > 110 && bodyRgb[2] > bodyRgb[0] + 6) ||
+      (bodyRgb[2] > 120 && bodyRgb[0] < 160);
+    const filteredMerged =
+      !bodyPrelimBlue && merged.length > 4 && merged.filter((s) => !s.pureGlare).length >= 4
+        ? merged.filter((s) => !s.pureGlare)
+        : merged;
+
+    const segments = filteredMerged.map((seg) => {
       const w = seg.x2 - seg.x1 + 1;
       const c1 = seg.x1 + Math.floor(w * 0.15);
       const c2 = Math.max(c1, seg.x2 - Math.floor(w * 0.15));
@@ -1004,20 +1014,282 @@
     };
   }
 
+  function measureHorizSpan(mask, w, y, x, limit) {
+    const rowOff = y * w;
+    if (!mask[rowOff + x]) return 0;
+    let span = 1;
+    for (let xx = x - 1; xx >= 0 && span < limit; xx--) {
+      if (!mask[rowOff + xx]) break;
+      span++;
+    }
+    for (let xx = x + 1; xx < w && span < limit; xx++) {
+      if (!mask[rowOff + xx]) break;
+      span++;
+    }
+    return span;
+  }
+
+  function measureVertSpan(mask, w, h, x, y, limit) {
+    if (!mask[y * w + x]) return 0;
+    let span = 1;
+    for (let yy = y - 1; yy >= 0 && span < limit; yy--) {
+      if (!mask[yy * w + x]) break;
+      span++;
+    }
+    for (let yy = y + 1; yy < h && span < limit; yy++) {
+      if (!mask[yy * w + x]) break;
+      span++;
+    }
+    return span;
+  }
+
   /**
-   * Stage-0 connected-components detector on RGBA pixel data (scaled down to <=320px).
+   * 1D directional morphological closing along the local resistor body axis.
+   * Bridges central specular glare highlights and dark/neutral rings without merging
+   * neighboring parallel resistors across neutral inter-part gaps.
+   */
+  function closeResistorAxisGaps(mask, w, h, maxCloseGap, maxCrossThickness) {
+    const out = new Uint8Array(mask);
+    const spanCap = maxCrossThickness + 2;
+
+    // Horizontal pass (bridges gaps along x for horizontal resistor bodies)
+    for (let y = 1; y < h - 1; y++) {
+      const rowOff = y * w;
+      let x = 1;
+      while (x < w - 1) {
+        if (mask[rowOff + x] || !mask[rowOff + x - 1]) {
+          x++;
+          continue;
+        }
+        let xEnd = x;
+        while (xEnd < w - 1 && !mask[rowOff + xEnd] && xEnd - x + 1 <= maxCloseGap + 1) {
+          xEnd++;
+        }
+        const gapLen = xEnd - x;
+        if (gapLen >= 1 && gapLen <= maxCloseGap && xEnd < w && mask[rowOff + xEnd]) {
+          const hasAnchor =
+            (x >= 2 && mask[rowOff + x - 2]) || (xEnd + 1 < w && mask[rowOff + xEnd + 1]);
+          if (hasAnchor) {
+            const vL = measureVertSpan(mask, w, h, x - 1, y, spanCap);
+            const vR = measureVertSpan(mask, w, h, xEnd, y, spanCap);
+            if (vL <= maxCrossThickness && vR <= maxCrossThickness) {
+              for (let k = x; k < xEnd; k++) {
+                out[rowOff + k] = 1;
+              }
+            }
+          }
+        }
+        x = Math.max(x + 1, xEnd);
+      }
+    }
+
+    // Vertical pass (bridges gaps along y for vertical resistor bodies)
+    for (let x = 1; x < w - 1; x++) {
+      let y = 1;
+      while (y < h - 1) {
+        if (mask[y * w + x] || !mask[(y - 1) * w + x]) {
+          y++;
+          continue;
+        }
+        let yEnd = y;
+        while (yEnd < h - 1 && !mask[yEnd * w + x] && yEnd - y + 1 <= maxCloseGap + 1) {
+          yEnd++;
+        }
+        const gapLen = yEnd - y;
+        if (gapLen >= 1 && gapLen <= maxCloseGap && yEnd < h && mask[yEnd * w + x]) {
+          const hasAnchor =
+            (y >= 2 && mask[(y - 2) * w + x]) || (yEnd + 1 < h && mask[(yEnd + 1) * w + x]);
+          if (hasAnchor) {
+            const hT = measureHorizSpan(mask, w, y - 1, x, spanCap);
+            const hB = measureHorizSpan(mask, w, yEnd, x, spanCap);
+            if (hT <= maxCrossThickness && hB <= maxCrossThickness) {
+              for (let k = y; k < yEnd; k++) {
+                out[k * w + x] = 1;
+              }
+            }
+          }
+        }
+        y = Math.max(y + 1, yEnd);
+      }
+    }
+
+    return out;
+  }
+
+  /**
+   * Re-unites collinear resistor body fragments that were split in half by a wide
+   * bright specular highlight across the middle of the body cylinder.
+   */
+  function mergeCollinearBodyFragments(rawBlobs, valArr, satArr, w, maxCrossThickness) {
+    const blobs = rawBlobs.map((b) => ({ ...b }));
+    const maxThick = Math.round(maxCrossThickness * 1.35);
+    let mergedAny = true;
+
+    while (mergedAny) {
+      mergedAny = false;
+      for (let i = 0; i < blobs.length && !mergedAny; i++) {
+        const a = blobs[i];
+        const aw = a.maxX - a.minX + 1;
+        const ah = a.maxY - a.minY + 1;
+
+        for (let j = i + 1; j < blobs.length; j++) {
+          const b = blobs[j];
+          const bw = b.maxX - b.minX + 1;
+          const bh = b.maxY - b.minY + 1;
+
+          // Case 1: Vertical body split into top & bottom fragments along y
+          const top = a.minY <= b.minY ? a : b;
+          const bot = top === a ? b : a;
+          const tw = top.maxX - top.minX + 1;
+          const th = top.maxY - top.minY + 1;
+          const btw = bot.maxX - bot.minX + 1;
+          const bth = bot.maxY - bot.minY + 1;
+          const ovX = Math.min(top.maxX, bot.maxX) - Math.max(top.minX, bot.minX) + 1;
+          const gapY = bot.minY - top.maxY - 1;
+          const avgW = (tw + btw) / 2;
+
+          if (
+            tw <= maxThick &&
+            btw <= maxThick &&
+            tw <= th * 1.45 &&
+            btw <= bth * 1.45 &&
+            Math.max(tw, btw) <= Math.min(tw, btw) * 1.65 &&
+            ovX >= Math.min(tw, btw) * 0.6 &&
+            gapY >= 0 &&
+            gapY <= Math.max(6, Math.round(avgW * 0.95))
+          ) {
+            const uMinX = Math.min(top.minX, bot.minX);
+            const uMaxX = Math.max(top.maxX, bot.maxX);
+            const uMinY = Math.min(top.minY, bot.minY);
+            const uMaxY = Math.max(top.maxY, bot.maxY);
+            const uW = uMaxX - uMinX + 1;
+            const uH = uMaxY - uMinY + 1;
+            if (uH / Math.max(1, uW) <= 7.4) {
+              let bridgeOk = gapY === 0;
+              if (!bridgeOk) {
+                const gx0 = Math.max(top.minX, bot.minX);
+                const gx1 = Math.min(top.maxX, bot.maxX);
+                let gTot = 0;
+                let gValid = 0;
+                for (let yy = top.maxY + 1; yy < bot.minY; yy++) {
+                  for (let xx = gx0; xx <= gx1; xx++) {
+                    const p = yy * w + xx;
+                    gTot++;
+                    if (valArr[p] > 0.74 || valArr[p] < 0.34 || satArr[p] > 0.08) gValid++;
+                  }
+                }
+                bridgeOk = gTot === 0 || gValid / gTot >= 0.45;
+              }
+              if (bridgeOk) {
+                a.minX = uMinX;
+                a.maxX = uMaxX;
+                a.minY = uMinY;
+                a.maxY = uMaxY;
+                a.area = a.area + b.area + Math.max(0, gapY) * Math.max(1, ovX);
+                blobs.splice(j, 1);
+                mergedAny = true;
+                break;
+              }
+            }
+          }
+
+          // Case 2: Horizontal body split into left & right fragments along x
+          const left = a.minX <= b.minX ? a : b;
+          const right = left === a ? b : a;
+          const lw = left.maxX - left.minX + 1;
+          const lh = left.maxY - left.minY + 1;
+          const rw = right.maxX - right.minX + 1;
+          const rh = right.maxY - right.minY + 1;
+          const ovY = Math.min(left.maxY, right.maxY) - Math.max(left.minY, right.minY) + 1;
+          const gapX = right.minX - left.maxX - 1;
+          const avgH = (lh + rh) / 2;
+
+          if (
+            lh <= maxThick &&
+            rh <= maxThick &&
+            lh <= lw * 1.45 &&
+            rh <= rw * 1.45 &&
+            Math.max(lh, rh) <= Math.min(lh, rh) * 1.65 &&
+            ovY >= Math.min(lh, rh) * 0.6 &&
+            gapX >= 0 &&
+            gapX <= Math.max(6, Math.round(avgH * 0.95))
+          ) {
+            const uMinX = Math.min(left.minX, right.minX);
+            const uMaxX = Math.max(left.maxX, right.maxX);
+            const uMinY = Math.min(left.minY, right.minY);
+            const uMaxY = Math.max(left.maxY, right.maxY);
+            const uW = uMaxX - uMinX + 1;
+            const uH = uMaxY - uMinY + 1;
+            if (uW / Math.max(1, uH) <= 7.4) {
+              let bridgeOk = gapX === 0;
+              if (!bridgeOk) {
+                const gy0 = Math.max(left.minY, right.minY);
+                const gy1 = Math.min(left.maxY, right.maxY);
+                let gTot = 0;
+                let gValid = 0;
+                for (let yy = gy0; yy <= gy1; yy++) {
+                  for (let xx = left.maxX + 1; xx < right.minX; xx++) {
+                    const p = yy * w + xx;
+                    gTot++;
+                    if (valArr[p] > 0.74 || valArr[p] < 0.34 || satArr[p] > 0.08) gValid++;
+                  }
+                }
+                bridgeOk = gTot === 0 || gValid / gTot >= 0.45;
+              }
+              if (bridgeOk) {
+                a.minX = uMinX;
+                a.maxX = uMaxX;
+                a.minY = uMinY;
+                a.maxY = uMaxY;
+                a.area = a.area + b.area + Math.max(0, gapX) * Math.max(1, ovY);
+                blobs.splice(j, 1);
+                mergedAny = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return blobs;
+  }
+
+  function medianNumeric(values) {
+    if (!values || !values.length) return 0;
+    const sorted = values.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  }
+
+  function close1DBinaryRuns(arr, maxGap) {
+    const n = arr.length;
+    for (let gap = 1; gap <= maxGap; gap++) {
+      for (let i = 1; i + gap < n; i++) {
+        if (arr[i - 1] && arr[i + gap]) {
+          for (let k = i; k < i + gap; k++) arr[k] = 1;
+        }
+      }
+    }
+  }
+
+  /**
+   * Stage-0 connected-components detector on RGBA pixel data (with axis-aware glare closing
+   * and parallel tape-pitch interpolation for 10-resistor strips).
    * Locates individual beige (4-band carbon) and blue (5-band metal) resistor bodies,
    * whether horizontal or vertical, loose or parallel in a tape strip.
    */
   function locateResistorBodiesInRgba(rgbaData, w, h, srcW, srcH) {
     const scaleX = w / Math.max(1, srcW);
     const scaleY = h / Math.max(1, srcH);
+    const scaleRef = Math.max(1, Math.max(w, h) / 320);
 
-    const mask = new Uint8Array(w * h);
+    const rawMask = new Uint8Array(w * h);
     const lumArr = new Float32Array(w * h);
     const satArr = new Float32Array(w * h);
     const hueArr = new Float32Array(w * h);
     const valArr = new Float32Array(w * h);
+    const neutralLums = [];
     let neutralBgCount = 0;
 
     for (let y = 0; y < h; y++) {
@@ -1033,11 +1305,14 @@
         satArr[p] = s;
         hueArr[p] = hv;
         valArr[p] = v;
-        if (lum > 135 && s < 0.26) neutralBgCount++;
+        if (lum > 135 && s < 0.26) {
+          neutralBgCount++;
+          if ((p & 7) === 0) neutralLums.push(lum);
+        }
         const isWarmBeigeBody = r > b + 15 && s > 0.18;
         const isBlueMetalBody = b > r + 15 && s > 0.22;
         if (v > 0.22 && (isWarmBeigeBody || isBlueMetalBody || s > 0.35)) {
-          mask[p] = 1;
+          rawMask[p] = 1;
         }
       }
     }
@@ -1046,9 +1321,14 @@
       return [];
     }
 
+    const maxCloseGap = Math.max(4, Math.min(8, Math.round(5 * scaleRef)));
+    const maxCrossThickness = Math.max(18, Math.round(24 * scaleRef));
+    const mask = closeResistorAxisGaps(rawMask, w, h, maxCloseGap, maxCrossThickness);
+
     const visited = new Uint8Array(w * h);
-    const clusters = [];
+    const rawBlobs = [];
     const q = new Int32Array(w * h);
+    const minFragArea = Math.max(14, Math.round(16 * scaleRef * scaleRef));
 
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -1094,84 +1374,549 @@
           }
         }
 
-        const bw = maxX - minX + 1;
-        const bh = maxY - minY + 1;
-        const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
-        const areaFrac = area / (w * h);
-        const touchesBorder = minX <= 1 || maxX >= w - 2 || minY <= 1 || maxY >= h - 2;
-
-        if (!touchesBorder && area >= 90 && areaFrac <= 0.32 && aspect >= 1.42 && aspect <= 9.2) {
-          const isVert = bh > bw * 1.15;
-          const pad = Math.max(3, Math.round(Math.min(bw, bh) * 0.35));
-          let flankTotal = 0;
-          let flankNeutral = 0;
-          if (isVert) {
-            const y0 = minY + Math.floor(bh * 0.2);
-            const y1 = maxY - Math.floor(bh * 0.2);
-            for (let yy = y0; yy <= y1; yy++) {
-              for (let xx = Math.max(0, minX - pad); xx < minX; xx++) {
-                const p = yy * w + xx;
-                flankTotal++;
-                if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
-              }
-              for (let xx = maxX + 1; xx <= Math.min(w - 1, maxX + pad); xx++) {
-                const p = yy * w + xx;
-                flankTotal++;
-                if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
-              }
-            }
-          } else {
-            const x0 = minX + Math.floor(bw * 0.2);
-            const x1 = maxX - Math.floor(bw * 0.2);
-            for (let xx = x0; xx <= x1; xx++) {
-              for (let yy = Math.max(0, minY - pad); yy < minY; yy++) {
-                const p = yy * w + xx;
-                flankTotal++;
-                if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
-              }
-              for (let yy = maxY + 1; yy <= Math.min(h - 1, maxY + pad); yy++) {
-                const p = yy * w + xx;
-                flankTotal++;
-                if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
-              }
-            }
-          }
-          if (flankTotal > 0 && flankNeutral / flankTotal < 0.36) continue;
-
-          let boxTotal = 0;
-          let bandLikePixels = 0;
-          for (let yy = minY; yy <= maxY; yy++) {
-            for (let xx = minX; xx <= maxX; xx++) {
-              const p = yy * w + xx;
-              boxTotal++;
-              const hv = hueArr[p];
-              const sv = satArr[p];
-              const vv = valArr[p];
-              if ((sv > 0.42 && (hv < 14 || hv > 38)) || vv < 0.26) {
-                bandLikePixels++;
-              }
-            }
-          }
-          if (boxTotal > 0 && bandLikePixels / boxTotal < 0.035) continue;
-
-          const cx = (minX + maxX) / 2;
-          const cy = (minY + maxY) / 2;
-          const distCenter = Math.hypot(cx / w - 0.5, cy / h - 0.5);
-          const score = area * (1.2 - distCenter);
-
-          clusters.push({
-            x1: Math.max(0, Math.round(minX / scaleX)),
-            y1: Math.max(0, Math.round(minY / scaleY)),
-            x2: Math.min(srcW, Math.round((maxX + 1) / scaleX)),
-            y2: Math.min(srcH, Math.round((maxY + 1) / scaleY)),
-            vertical: isVert,
-            score,
-          });
+        if (area >= minFragArea && area / (w * h) <= 0.32) {
+          rawBlobs.push({ minX, maxX, minY, maxY, area });
         }
       }
     }
 
+    const mergedBlobs = mergeCollinearBodyFragments(
+      rawBlobs,
+      valArr,
+      satArr,
+      w,
+      maxCrossThickness
+    );
+
+    const minClusterArea = Math.max(55, Math.round(w * h * 0.0011));
+    const internalClusters = [];
+
+    for (const blob of mergedBlobs) {
+      const { minX, maxX, minY, maxY, area } = blob;
+      const bw = maxX - minX + 1;
+      const bh = maxY - minY + 1;
+      const aspect = Math.max(bw, bh) / Math.max(1, Math.min(bw, bh));
+      const areaFrac = area / (w * h);
+      const touchesBorder = minX <= 0 || maxX >= w - 1 || minY <= 0 || maxY >= h - 1;
+
+      if (!touchesBorder && area >= minClusterArea && areaFrac <= 0.32 && aspect >= 1.42 && aspect <= 9.2) {
+        const isVert = bh > bw * 1.15;
+        const pad = Math.max(3, Math.round(Math.min(bw, bh) * 0.35));
+        let flankTotal = 0;
+        let flankNeutral = 0;
+        if (isVert) {
+          const y0 = minY + Math.floor(bh * 0.2);
+          const y1 = maxY - Math.floor(bh * 0.2);
+          for (let yy = y0; yy <= y1; yy++) {
+            for (let xx = Math.max(0, minX - pad); xx < minX; xx++) {
+              const p = yy * w + xx;
+              flankTotal++;
+              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+            }
+            for (let xx = maxX + 1; xx <= Math.min(w - 1, maxX + pad); xx++) {
+              const p = yy * w + xx;
+              flankTotal++;
+              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+            }
+          }
+        } else {
+          const x0 = minX + Math.floor(bw * 0.2);
+          const x1 = maxX - Math.floor(bw * 0.2);
+          for (let xx = x0; xx <= x1; xx++) {
+            for (let yy = Math.max(0, minY - pad); yy < minY; yy++) {
+              const p = yy * w + xx;
+              flankTotal++;
+              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+            }
+            for (let yy = maxY + 1; yy <= Math.min(h - 1, maxY + pad); yy++) {
+              const p = yy * w + xx;
+              flankTotal++;
+              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+            }
+          }
+        }
+        if (flankTotal > 0 && flankNeutral / flankTotal < 0.35) continue;
+
+        let boxTotal = 0;
+        let bandLikePixels = 0;
+        let blueVotes = 0;
+        let warmVotes = 0;
+        for (let yy = minY; yy <= maxY; yy++) {
+          for (let xx = minX; xx <= maxX; xx++) {
+            const p = yy * w + xx;
+            const idx = p * 4;
+            const r = rgbaData[idx];
+            const b = rgbaData[idx + 2];
+            boxTotal++;
+            if (b > r + 12) blueVotes++;
+            else if (r > b + 12) warmVotes++;
+            const hv = hueArr[p];
+            const sv = satArr[p];
+            const vv = valArr[p];
+            if (
+              (sv > 0.42 && (hv < 14 || hv > 38)) ||
+              sv > 0.58 ||
+              vv < 0.28 ||
+              (vv < 0.52 && sv > 0.38)
+            ) {
+              bandLikePixels++;
+            }
+          }
+        }
+        if (boxTotal > 0 && bandLikePixels / boxTotal < 0.032) continue;
+
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const distCenter = Math.hypot(cx / w - 0.5, cy / h - 0.5);
+        const score = area * (1.2 - distCenter);
+
+        internalClusters.push({
+          minX,
+          maxX,
+          minY,
+          maxY,
+          isVert,
+          isBlue: blueVotes > warmVotes,
+          score,
+          rowId: -1,
+          fromPitchGrid: false,
+        });
+      }
+    }
+
+    // Gurt-/Raster-Check (Pitch-Interpolation):
+    // When >= 3 parallel resistors of similar size are detected, compute median pitch
+    // (Δx for vertical, Δy for horizontal) and probe internal gaps + steps before/after
+    // the row with slightly relaxed body thresholds while fitting tight body boxes.
+    if (internalClusters.length >= 3) {
+      const bgLum = neutralLums.length ? medianNumeric(neutralLums) : 210;
+      const metricsOf = (c) => ({
+        c,
+        stepCenter: c.isVert ? (c.minX + c.maxX) / 2 : (c.minY + c.maxY) / 2,
+        stepThick: c.isVert ? c.maxX - c.minX + 1 : c.maxY - c.minY + 1,
+        bodyCenter: c.isVert ? (c.minY + c.maxY) / 2 : (c.minX + c.maxX) / 2,
+        bodyLen: c.isVert ? c.maxY - c.minY + 1 : c.maxX - c.minX + 1,
+      });
+
+      const sortedByStep = internalClusters.map(metricsOf).sort((a, b) => a.stepCenter - b.stepCenter);
+      const tapeRows = [];
+
+      for (const m of sortedByStep) {
+        let matchedRow = null;
+        for (const row of tapeRows) {
+          if (row.isVert !== m.c.isVert) continue;
+          const last = row.items[row.items.length - 1];
+          const thickRatio = m.stepThick / Math.max(1, row.medThick);
+          const lenRatio = m.bodyLen / Math.max(1, row.medLen);
+          const bodyDiff = Math.abs(m.bodyCenter - last.bodyCenter);
+          if (
+            thickRatio >= 0.55 &&
+            thickRatio <= 1.8 &&
+            lenRatio >= 0.58 &&
+            lenRatio <= 1.72 &&
+            bodyDiff <= Math.max(row.medLen, m.bodyLen) * 0.55
+          ) {
+            matchedRow = row;
+            break;
+          }
+        }
+        if (matchedRow) {
+          matchedRow.items.push(m);
+          matchedRow.medThick = medianNumeric(matchedRow.items.map((x) => x.stepThick));
+          matchedRow.medLen = medianNumeric(matchedRow.items.map((x) => x.bodyLen));
+        } else {
+          tapeRows.push({
+            isVert: m.c.isVert,
+            items: [m],
+            medThick: m.stepThick,
+            medLen: m.bodyLen,
+          });
+        }
+      }
+
+      let nextRowId = 0;
+      for (const row of tapeRows) {
+        if (row.items.length < 3) continue;
+        const rowId = nextRowId++;
+        row.items.sort((a, b) => a.stepCenter - b.stepCenter);
+        for (const it of row.items) {
+          it.c.rowId = rowId;
+        }
+
+        const isVert = row.isVert;
+        const medThick = row.medThick;
+        const medLen = row.medLen;
+        const rowIsBlue = row.items.filter((x) => x.c.isBlue).length > row.items.length / 2;
+
+        const diffs = [];
+        for (let i = 0; i < row.items.length - 1; i++) {
+          const d = row.items[i + 1].stepCenter - row.items[i].stepCenter;
+          if (d >= medThick * 1.05) diffs.push(d);
+        }
+        if (diffs.length < 2) continue;
+
+        const sortedDiffs = diffs.slice().sort((a, b) => a - b);
+        const candBases = sortedDiffs.slice();
+        for (let i = 0; i < sortedDiffs.length; i++) {
+          for (let j = i + 1; j < sortedDiffs.length; j++) {
+            const diffPair = sortedDiffs[j] - sortedDiffs[i];
+            if (diffPair >= medThick * 1.1) candBases.push(diffPair);
+          }
+        }
+        candBases.sort((a, b) => a - b);
+
+        let bestUnitList = null;
+        for (const base of candBases) {
+          if (base < medThick * 1.08 || base > medLen * 2.4) continue;
+          const units = [];
+          for (const d of diffs) {
+            const k = Math.round(d / base);
+            if (k >= 1 && k <= 9 && Math.abs(d / k - base) / base <= 0.26) {
+              units.push(d / k);
+            }
+          }
+          if (units.length >= 2 && (!bestUnitList || units.length > bestUnitList.length)) {
+            bestUnitList = units;
+          }
+        }
+        if (!bestUnitList || bestUnitList.length < 2) continue;
+
+        const pitch = medianNumeric(bestUnitList);
+        if (pitch < medThick * 1.08 || pitch > medLen * 2.4) continue;
+
+        const stepDim = isVert ? w : h;
+        const bodyDim = isVert ? h : w;
+        const idxAt = (u, t) => (isVert ? t * w + u : u * w + t);
+
+        const isRelaxedResistorPx = (p) => {
+          const idx = p * 4;
+          const r = rgbaData[idx];
+          const b = rgbaData[idx + 2];
+          const s = satArr[p];
+          const v = valArr[p];
+          const lum = lumArr[p];
+          if (v > 0.14 && r > b + 7 && s > 0.085) return true;
+          if (v > 0.14 && b > r + 7 && s > 0.10) return true;
+          if (v > 0.12 && s > 0.21) return true;
+          if (v <= 0.30 && lum < bgLum - 28) return true;
+          if (
+            v > 0.16 &&
+            (rowIsBlue ? b > r + 4 : r > b + 4) &&
+            s > 0.055 &&
+            Math.abs(lum - bgLum) > 12
+          ) {
+            return true;
+          }
+          return false;
+        };
+
+        const probeSlot = (predS, predB) => {
+          if (predS < medThick * 0.25 || predS > stepDim - 1 - medThick * 0.25) return null;
+          if (predB < medLen * 0.25 || predB > bodyDim - 1 - medLen * 0.25) return null;
+
+          let truncatedIdx = -1;
+          for (let eIdx = 0; eIdx < internalClusters.length; eIdx++) {
+            const ex = internalClusters[eIdx];
+            if (ex.isVert !== isVert) continue;
+            const exS = isVert ? (ex.minX + ex.maxX) / 2 : (ex.minY + ex.maxY) / 2;
+            const exB = isVert ? (ex.minY + ex.maxY) / 2 : (ex.minX + ex.maxX) / 2;
+            const exLen = isVert ? ex.maxY - ex.minY + 1 : ex.maxX - ex.minX + 1;
+            if (
+              Math.abs(exS - predS) < Math.max(medThick * 0.8, pitch * 0.46) &&
+              Math.abs(exB - predB) < medLen * 0.72
+            ) {
+              // If an existing cluster is a full-length member of this row, slot is already occupied;
+              // if it is only a truncated partial-band fragment (< 72% of medLen), allow upgrading it!
+              if (ex.rowId === rowId || exLen >= medLen * 0.72) {
+                return null;
+              }
+              truncatedIdx = eIdx;
+            }
+          }
+
+          const halfU = Math.max(4, Math.min(Math.floor(pitch * 0.45), Math.round(medThick * 0.95)));
+          const uMin = Math.max(0, Math.round(predS - halfU));
+          const uMax = Math.min(stepDim - 1, Math.round(predS + halfU));
+          const halfT = Math.max(8, Math.round(medLen * 0.66));
+          const tMin = Math.max(0, Math.round(predB - halfT));
+          const tMax = Math.min(bodyDim - 1, Math.round(predB + halfT));
+          if (uMax - uMin + 1 < Math.max(4, Math.round(medThick * 0.5))) return null;
+          if (tMax - tMin + 1 < Math.max(8, Math.round(medLen * 0.55))) return null;
+
+          const tCore0 = Math.max(tMin, Math.round(predB - medLen * 0.38));
+          const tCore1 = Math.min(tMax, Math.round(predB + medLen * 0.38));
+          const coreSpan = Math.max(1, tCore1 - tCore0 + 1);
+
+          const uSpanLen = uMax - uMin + 1;
+          const uAct = new Uint8Array(uSpanLen);
+          const uDensity = new Float32Array(uSpanLen);
+          for (let u = uMin; u <= uMax; u++) {
+            let cnt = 0;
+            for (let t = tCore0; t <= tCore1; t++) {
+              if (isRelaxedResistorPx(idxAt(u, t))) cnt++;
+            }
+            const frac = cnt / coreSpan;
+            uDensity[u - uMin] = frac;
+            if (frac >= 0.25) uAct[u - uMin] = 1;
+          }
+          close1DBinaryRuns(uAct, 1);
+
+          const minAllowedThick = Math.max(4, Math.round(medThick * 0.5));
+          let bestU = null;
+          let bestUDist = Infinity;
+          let ru = 0;
+          while (ru < uSpanLen) {
+            if (!uAct[ru]) {
+              ru++;
+              continue;
+            }
+            let ruEnd = ru;
+            while (ruEnd + 1 < uSpanLen && uAct[ruEnd + 1]) ruEnd++;
+            const runLen = ruEnd - ru + 1;
+            if (runLen >= minAllowedThick) {
+              const centerU = uMin + (ru + ruEnd) / 2;
+              const dist = Math.abs(centerU - predS);
+              if (dist < bestUDist) {
+                bestUDist = dist;
+                bestU = [uMin + ru, uMin + ruEnd];
+              }
+            }
+            ru = ruEnd + 1;
+          }
+          if (!bestU) return null;
+
+          let [u1, u2] = bestU;
+          const maxAllowedThick = Math.max(minAllowedThick + 2, Math.round(medThick * 1.42));
+          if (u2 - u1 + 1 > maxAllowedThick) {
+            const winW = Math.max(minAllowedThick, Math.round(medThick * 1.08));
+            let peakSum = -1;
+            let peakStart = u1;
+            for (let sU = u1; sU + winW - 1 <= u2; sU++) {
+              let sum = 0;
+              for (let k = sU; k < sU + winW; k++) sum += uDensity[k - uMin];
+              if (sum > peakSum) {
+                peakSum = sum;
+                peakStart = sU;
+              }
+            }
+            u1 = peakStart;
+            u2 = peakStart + winW - 1;
+          }
+
+          const tightThick = u2 - u1 + 1;
+          const tSpanLen = tMax - tMin + 1;
+          const tAct = new Uint8Array(tSpanLen);
+          const tDensity = new Float32Array(tSpanLen);
+          for (let t = tMin; t <= tMax; t++) {
+            let cnt = 0;
+            for (let u = u1; u <= u2; u++) {
+              if (isRelaxedResistorPx(idxAt(u, t))) cnt++;
+            }
+            const frac = cnt / tightThick;
+            tDensity[t - tMin] = frac;
+            if (frac >= 0.30) tAct[t - tMin] = 1;
+          }
+          close1DBinaryRuns(tAct, Math.max(6, Math.round(tightThick * 0.95)));
+
+          const minAllowedLen = Math.max(8, Math.round(medLen * 0.56));
+          const overlapMinT = predB - medLen * 0.38;
+          const overlapMaxT = predB + medLen * 0.38;
+          let bestT = null;
+          let bestTLen = 0;
+          let rt = 0;
+          while (rt < tSpanLen) {
+            if (!tAct[rt]) {
+              rt++;
+              continue;
+            }
+            let rtEnd = rt;
+            while (rtEnd + 1 < tSpanLen && tAct[rtEnd + 1]) rtEnd++;
+            const absT1 = tMin + rt;
+            const absT2 = tMin + rtEnd;
+            const runLen = absT2 - absT1 + 1;
+            if (runLen >= minAllowedLen && absT2 >= overlapMinT && absT1 <= overlapMaxT) {
+              if (runLen > bestTLen) {
+                bestTLen = runLen;
+                bestT = [absT1, absT2];
+              }
+            }
+            rt = rtEnd + 1;
+          }
+          if (!bestT) return null;
+
+          let [t1, t2] = bestT;
+          const maxAllowedLen = Math.max(minAllowedLen + 4, Math.round(medLen * 1.35));
+          if (t2 - t1 + 1 > maxAllowedLen) {
+            const winL = Math.max(minAllowedLen, Math.round(medLen));
+            let bestScore = -1;
+            let bestStart = t1;
+            for (let sT = t1; sT + winL - 1 <= t2; sT++) {
+              let sum = 0;
+              for (let k = sT; k < sT + winL; k++) sum += tDensity[k - tMin];
+              const centerBias = 1 - Math.abs(sT + winL / 2 - predB) / Math.max(1, medLen * 1.5);
+              const sc = sum * Math.max(0.5, centerBias);
+              if (sc > bestScore) {
+                bestScore = sc;
+                bestStart = sT;
+              }
+            }
+            t1 = bestStart;
+            t2 = bestStart + winL - 1;
+          }
+
+          const tightLen = t2 - t1 + 1;
+          const flankPad = Math.max(2, Math.round(tightThick * 0.35));
+          const fT0 = t1 + Math.floor(tightLen * 0.2);
+          const fT1 = t2 - Math.floor(tightLen * 0.2);
+          let flankTot = 0;
+          let flankNeut = 0;
+          for (let t = fT0; t <= fT1; t++) {
+            for (let u = Math.max(0, u1 - flankPad); u < u1; u++) {
+              const p = idxAt(u, t);
+              flankTot++;
+              if (lumArr[p] > 110 && satArr[p] < 0.30) flankNeut++;
+            }
+            for (let u = u2 + 1; u <= Math.min(stepDim - 1, u2 + flankPad); u++) {
+              const p = idxAt(u, t);
+              flankTot++;
+              if (lumArr[p] > 110 && satArr[p] < 0.30) flankNeut++;
+            }
+          }
+          if (flankTot > 0 && flankNeut / flankTot < 0.20) return null;
+
+          let actCnt = 0;
+          let bandCnt = 0;
+          let minRowLum = 255;
+          let maxRowLum = 0;
+          let minRowSat = 1;
+          let maxRowSat = 0;
+          for (let t = t1; t <= t2; t++) {
+            let lSum = 0;
+            let sSum = 0;
+            for (let u = u1; u <= u2; u++) {
+              const p = idxAt(u, t);
+              if (isRelaxedResistorPx(p)) actCnt++;
+              const hv = hueArr[p];
+              const sv = satArr[p];
+              const vv = valArr[p];
+              if ((sv > 0.28 && (hv < 16 || hv > 36)) || sv > 0.45 || vv < 0.32) {
+                bandCnt++;
+              }
+              lSum += lumArr[p];
+              sSum += satArr[p];
+            }
+            const mLum = lSum / tightThick;
+            const mSat = sSum / tightThick;
+            if (mLum < minRowLum) minRowLum = mLum;
+            if (mLum > maxRowLum) maxRowLum = mLum;
+            if (mSat < minRowSat) minRowSat = mSat;
+            if (mSat > maxRowSat) maxRowSat = mSat;
+          }
+
+          const boxArea = tightThick * tightLen;
+          if (actCnt / Math.max(1, boxArea) < 0.36) return null;
+          if (
+            bandCnt / Math.max(1, boxArea) < 0.015 &&
+            maxRowLum - minRowLum < 15 &&
+            maxRowSat - minRowSat < 0.12
+          ) {
+            return null;
+          }
+
+          const minX = isVert ? u1 : t1;
+          const maxX = isVert ? u2 : t2;
+          const minY = isVert ? t1 : u1;
+          const maxY = isVert ? t2 : u2;
+          return {
+            minX,
+            maxX,
+            minY,
+            maxY,
+            isVert,
+            isBlue: rowIsBlue,
+            score: boxArea,
+            rowId,
+            fromPitchGrid: true,
+            replacesIdx: truncatedIdx,
+          };
+        };
+
+        const commitProbedCluster = (found) => {
+          if (!found) return false;
+          if (typeof found.replacesIdx === "number" && found.replacesIdx >= 0) {
+            internalClusters[found.replacesIdx] = found;
+          } else {
+            internalClusters.push(found);
+          }
+          return true;
+        };
+
+        const first = row.items[0];
+        const last = row.items[row.items.length - 1];
+        const rawSlope =
+          last.stepCenter > first.stepCenter + 1
+            ? (last.bodyCenter - first.bodyCenter) / (last.stepCenter - first.stepCenter)
+            : 0;
+        const slope = Math.max(-0.35, Math.min(0.35, rawSlope));
+        let rowCountNow = row.items.length;
+
+        // 1) Probe internal gaps between consecutive detected resistors in the row
+        for (let i = 0; i < row.items.length - 1; i++) {
+          const a = row.items[i];
+          const b = row.items[i + 1];
+          const span = b.stepCenter - a.stepCenter;
+          const k = Math.round(span / pitch);
+          if (k >= 2 && k <= 9 && Math.abs(span / k - pitch) / pitch <= 0.28) {
+            for (let step = 1; step < k; step++) {
+              const predS = a.stepCenter + (span * step) / k;
+              const predB = a.bodyCenter + ((b.bodyCenter - a.bodyCenter) * step) / k;
+              const found = probeSlot(predS, predB);
+              if (commitProbedCluster(found)) {
+                rowCountNow++;
+              }
+            }
+          }
+        }
+
+        // 2) Probe step(s) before the start of the row
+        for (let step = 1; step <= 4 && rowCountNow < 12; step++) {
+          const predS = first.stepCenter - step * pitch;
+          const predB = first.bodyCenter - step * pitch * slope;
+          const found = probeSlot(predS, predB);
+          if (!commitProbedCluster(found)) break;
+          rowCountNow++;
+        }
+
+        // 3) Probe step(s) after the end of the row
+        for (let step = 1; step <= 4 && rowCountNow < 12; step++) {
+          const predS = last.stepCenter + step * pitch;
+          const predB = last.bodyCenter + step * pitch * slope;
+          const found = probeSlot(predS, predB);
+          if (!commitProbedCluster(found)) break;
+          rowCountNow++;
+        }
+      }
+    }
+
+    const clusters = internalClusters.map((c) => ({
+      x1: Math.max(0, Math.round(c.minX / scaleX)),
+      y1: Math.max(0, Math.round(c.minY / scaleY)),
+      x2: Math.min(srcW, Math.round((c.maxX + 1) / scaleX)),
+      y2: Math.min(srcH, Math.round((c.maxY + 1) / scaleY)),
+      vertical: c.isVert,
+      score: c.score,
+      rowId: c.rowId,
+      fromPitchGrid: Boolean(c.fromPitchGrid),
+    }));
+
     clusters.sort((a, b) => {
+      if (!a.vertical && !b.vertical) {
+        const cxA = (a.x1 + a.x2) / 2;
+        const cxB = (b.x1 + b.x2) / 2;
+        if (Math.abs(cxA - cxB) <= Math.max(1, srcW * 0.18)) {
+          return a.y1 - b.y1;
+        }
+      }
       const rowA = Math.round(a.y1 / Math.max(1, srcH * 0.2));
       const rowB = Math.round(b.y1 / Math.max(1, srcH * 0.2));
       if (rowA !== rowB) return rowA - rowB;
@@ -1194,7 +1939,7 @@
     const h0 = srcH || sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height || 0;
     if (!w0 || !h0) return [];
 
-    const workMax = 320;
+    const workMax = 420;
     const scale = Math.min(1, workMax / Math.max(w0, h0));
     const w = Math.max(16, Math.round(w0 * scale));
     const h = Math.max(16, Math.round(h0 * scale));
@@ -1436,7 +2181,7 @@
         const isVert = Boolean(item.vertical);
         let placed = false;
         for (const rc of rowClusters) {
-          if (rc.vertical !== isVert || rc.bodyType !== item.bodyType) continue;
+          if (rc.vertical !== isVert) continue;
           const aligned = isVert ? Math.abs(cy - rc.avgCy) <= 0.14 : Math.abs(cx - rc.avgCx) <= 0.14;
           if (aligned) {
             rc.indices.push(i);
@@ -1449,7 +2194,6 @@
         if (!placed) {
           rowClusters.push({
             vertical: isVert,
-            bodyType: item.bodyType,
             avgCy: cy,
             avgCx: cx,
             indices: [i],
@@ -1481,13 +2225,29 @@
           const majBands = majCalc.bands.slice(0, majCalc.bandMode);
           for (const idx of rc.indices) {
             const cand = normalized[idx];
-            if (cand.e24Ohms === topE24 || cand.bandMode !== majCalc.bandMode) continue;
-            let matchingBands = 0;
-            for (let s = 0; s < majBands.length; s++) {
-              if (cand.bands[s] === majBands[s]) matchingBands++;
-            }
-            if (matchingBands >= majBands.length - 1) {
-              cand.e24Ohms = topE24;
+            if (cand.e24Ohms === topE24 && cand.bandMode === majCalc.bandMode) continue;
+            if (cand.bandMode === majCalc.bandMode) {
+              let matchingBands = 0;
+              for (let s = 0; s < majBands.length; s++) {
+                if (cand.bands[s] === majBands[s]) matchingBands++;
+              }
+              if (matchingBands >= majBands.length - 1) {
+                cand.e24Ohms = topE24;
+              }
+            } else if (topCnt >= 3 && topCnt / members.length >= 0.65) {
+              // Glare-washed member in homogeneous strip lost or gained 1 band (e.g. 5-band read as 4-band)
+              let prefixMatches = 0;
+              const minDigits = Math.min(2, cand.bands.length, majBands.length);
+              for (let s = 0; s < minDigits; s++) {
+                if (cand.bands[s] === majBands[s]) prefixMatches++;
+              }
+              if (prefixMatches >= 2) {
+                cand.bandMode = majCalc.bandMode;
+                cand.bodyType = majCalc.bodyType;
+                cand.bands = majBands.slice();
+                cand.ohms = majCalc.ohms;
+                cand.e24Ohms = topE24;
+              }
             }
           }
         }
@@ -1559,9 +2319,11 @@
     if (!clusters.length) return [];
 
     const locale = resolveLocale(explicitLocale);
-    const rawDetections = [];
+    const stagedEntries = [];
+    const round4 = (v) => Math.round(v * 10000) / 10000;
 
-    for (const cluster of clusters) {
+    for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+      const cluster = clusters[cIdx];
       const bw = Math.max(8, cluster.x2 - cluster.x1);
       const bh = Math.max(8, cluster.y2 - cluster.y1);
       const bodyNorm = {
@@ -1571,15 +2333,27 @@
         h: bh / srcH,
       };
 
-      const scan = scanResistorBoxCrop(sourceEl, bodyNorm, {
+      let scan = scanResistorBoxCrop(sourceEl, bodyNorm, {
         vertical: cluster.vertical,
         refineBody: false,
         locale,
       });
 
-      if (!scan.detected) continue;
-
-      const localized = calculateFromBands(scan.bands, scan.bandMode, scan.bodyType, locale);
+      // Off-center latitude fallback if central cylinder line hit specular glare
+      if (!scan.detected) {
+        for (const altCenter of [0.32, 0.68]) {
+          const altScan = scanResistorBoxCrop(sourceEl, bodyNorm, {
+            vertical: cluster.vertical,
+            refineBody: false,
+            centerPct: altCenter,
+            locale,
+          });
+          if (altScan.detected) {
+            scan = altScan;
+            break;
+          }
+        }
+      }
 
       // Slight axial lead padding along longitudinal axis so the UI box frames the resistor cleanly
       const padAlongX = cluster.vertical ? bw * 0.08 : bw * 0.14;
@@ -1589,13 +2363,75 @@
       const xmax = Math.max(xmin + 0.015, Math.min(1, (cluster.x2 + padAlongX) / srcW));
       const ymax = Math.max(ymin + 0.015, Math.min(1, (cluster.y2 + padAlongY) / srcH));
 
-      const round4 = (v) => Math.round(v * 10000) / 10000;
-      rawDetections.push({
+      stagedEntries.push({
+        order: cIdx,
+        cluster,
+        scan,
         xmin: round4(xmin),
         ymin: round4(ymin),
         xmax: round4(xmax),
         ymax: round4(ymax),
-        vertical: Boolean(cluster.vertical),
+      });
+    }
+
+    // Build row consensus from primary (!fromPitchGrid) resistors in aligned parallel tape strips
+    // so glare-washed members recovered via Pitch-Interpolation inherit homogeneous strip consensus
+    const decodedByRow = new Map();
+    for (const entry of stagedEntries) {
+      const rId = typeof entry.cluster.rowId === "number" ? entry.cluster.rowId : -1;
+      if (rId >= 0 && entry.scan.detected && !entry.cluster.fromPitchGrid) {
+        if (!decodedByRow.has(rId)) decodedByRow.set(rId, []);
+        decodedByRow.get(rId).push({
+          bandMode: entry.scan.bandMode,
+          bodyType: entry.scan.bodyType,
+          bands: entry.scan.bands,
+          ohms: entry.scan.ohms,
+          value: entry.scan.formattedValue,
+        });
+      }
+    }
+
+    const rowConsensus = new Map();
+    for (const [rId, members] of decodedByRow.entries()) {
+      if (members.length >= 3) {
+        const e24Freq = new Map();
+        let topCnt = 0;
+        for (const m of members) {
+          const e24 = findNearestESeries(m.ohms || 0, 4).nearestOhms;
+          const nextCnt = (e24Freq.get(e24) || 0) + 1;
+          e24Freq.set(e24, nextCnt);
+          if (nextCnt > topCnt) topCnt = nextCnt;
+        }
+        if (topCnt / members.length >= 0.6) {
+          rowConsensus.set(rId, majorityVoteResistors(members, locale));
+        }
+      }
+    }
+
+    const rawDetections = [];
+    for (const entry of stagedEntries) {
+      const rId = typeof entry.cluster.rowId === "number" ? entry.cluster.rowId : -1;
+      let localized = null;
+      if (entry.cluster.fromPitchGrid && rId >= 0 && rowConsensus.has(rId)) {
+        localized = rowConsensus.get(rId);
+      } else if (entry.scan.detected) {
+        localized = calculateFromBands(
+          entry.scan.bands,
+          entry.scan.bandMode,
+          entry.scan.bodyType,
+          locale
+        );
+      } else if (rId >= 0 && rowConsensus.has(rId)) {
+        localized = rowConsensus.get(rId);
+      }
+      if (!localized) continue;
+
+      rawDetections.push({
+        xmin: entry.xmin,
+        ymin: entry.ymin,
+        xmax: entry.xmax,
+        ymax: entry.ymax,
+        vertical: Boolean(entry.cluster.vertical),
         bandMode: localized.bandMode,
         bodyType: localized.bodyType,
         bands: localized.bands.slice(0, localized.bandMode),

@@ -1368,6 +1368,18 @@ dialog.kiosk-dialog::backdrop {
   border-color: #f59e0b;
 }
 
+.bbox-delete-stage-btn {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+}
+
+.bbox-delete-stage-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
 .bbox-zoom-readout {
   min-inline-size: 62px;
 }
@@ -1643,7 +1655,8 @@ dialog.kiosk-dialog::backdrop {
 .visual-toolbar-right,
 .visual-loupe-tools,
 .visual-zoom-cluster,
-.macro-instance-cluster {
+.macro-instance-cluster,
+.macro-instance-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;

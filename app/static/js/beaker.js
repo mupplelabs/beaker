@@ -2862,6 +2862,10 @@ document.addEventListener("alpine:init", () => {
       return it && Array.isArray(it.boxes) ? it.boxes.length : 0;
     },
 
+    hasActiveBox(idx = this.currentIndex) {
+      return Boolean(!this.drawBoxMode && this.isIncluded(idx) && this.itemBoxCount(idx) > 0);
+    },
+
     activeBoxIndexFor(idx) {
       const it = this.items[idx];
       if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return 0;
@@ -3090,6 +3094,60 @@ document.addEventListener("alpine:init", () => {
       this.items.splice(idx + 1, 0, splitItem);
       this.batchTotal = this.items.length;
       this.selectItem(idx + 1);
+      this.scheduleSaveState(true);
+    },
+
+    deleteActiveBox() {
+      const idx = this.currentIndex;
+      const src = this.items[idx];
+      if (!src || this.drawBoxMode || !this.isIncluded(idx)) return;
+      this.endInspectorBoxTransform();
+
+      const boxes = Array.isArray(src.boxes) ? src.boxes : [];
+      if (boxes.length > 1) {
+        const bIdx = this.activeBoxIndexFor(idx);
+        const remaining = boxes.filter((_, i) => i !== bIdx);
+        src.boxes = remaining;
+        src.quantity = remaining.length;
+        const nextBoxIdx = Math.min(bIdx, Math.max(0, remaining.length - 1));
+        this.boxCursorByUid = {
+          ...this.boxCursorByUid,
+          [src.uid]: nextBoxIdx,
+        };
+        this.$nextTick(() => this.renderMacroCrop());
+        if (this.stageZoomScaleVal() > 1.05) {
+          const focusBox = this.currentMacroBox();
+          if (focusBox) {
+            window.dispatchEvent(
+              new CustomEvent("beaker-stage-focus-box", {
+                detail: { box: focusBox, toggle: false },
+              })
+            );
+          }
+        }
+        this.scheduleSaveState(true);
+        return;
+      }
+
+      src.included = false;
+      this.excludedMap = { ...this.excludedMap, [idx]: true };
+
+      const vis = this.visibleItemIndices();
+      const curPos = vis.indexOf(idx);
+      let nextIdx = -1;
+      if (vis.length > 1) {
+        const startPos = curPos >= 0 ? curPos : 0;
+        for (let step = 1; step < vis.length; step++) {
+          const cand = vis[(startPos + step) % vis.length];
+          if (this.isIncluded(cand)) {
+            nextIdx = cand;
+            break;
+          }
+        }
+      }
+      if (nextIdx >= 0) {
+        this.selectItem(nextIdx);
+      }
       this.scheduleSaveState(true);
     },
 
@@ -3628,6 +3686,18 @@ document.addEventListener("alpine:init", () => {
         event.metaKey ||
         event.ctrlKey
       ) {
+        return;
+      }
+
+      if (this.$refs && this.$refs.fpDialog && this.$refs.fpDialog.open) {
+        return;
+      }
+
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (this.hasActiveBox(this.currentIndex)) {
+          event.preventDefault();
+          this.deleteActiveBox();
+        }
         return;
       }
 

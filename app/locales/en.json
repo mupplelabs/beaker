@@ -321,6 +321,8 @@
     "reset_box_hint": "Restore the active bounding box to its initial coordinates",
     "split_part_btn": "Split 1 Part",
     "split_part_hint": "Detach the active box into a new standalone component (decrements group quantity by 1)",
+    "delete_box_btn": "Delete Box",
+    "delete_box_hint": "Delete the active bounding box or ignore single-box part (Delete / Backspace)",
     "analyze_crop_btn": "Identify Crop",
     "analyze_crop_running": "Identifying…",
     "analyze_crop_hint": "Send only this bounding-box crop to Vision AI to pre-fill MPN, package, and values",

@@ -321,6 +321,8 @@
     "reset_box_hint": "Aktive Bounding-Box auf ihre ursprünglichen Koordinaten zurücksetzen",
     "split_part_btn": "1 Teil herauslösen",
     "split_part_hint": "Aktuelle Box aus dieser Gruppe lösen und als eigenes Bauteil anlegen (Menge −1)",
+    "delete_box_btn": "Box löschen",
+    "delete_box_hint": "Aktive Bounding-Box entfernen bzw. Einzel-Bauteil ignorieren (Entf / Rücktaste)",
     "analyze_crop_btn": "Ausschnitt erkennen",
     "analyze_crop_running": "Erkenne …",
     "analyze_crop_hint": "Sendet nur den aktiven Box-Ausschnitt an die Vision-KI und füllt MPN, Bauform und Werte vor",

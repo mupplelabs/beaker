@@ -929,5 +929,460 @@ async def test_prescan_majority_vote_e24_auto_grouping_and_color_bands_locked_on
     assert "470 kOhm Resistor" in unescaped_html
     assert "(7x)" in unescaped_html
     assert "inspector-split-part-btn" in unescaped_html
+    assert "inspector-delete-box-btn" in unescaped_html
     assert '"color_bands_locked": false' in unescaped_html
+
+
+async def test_delete_active_box_toolbar_shortcut_and_10_of_10_taped_resistors_completeness(
+    client: AsyncClient,
+) -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    const fs = require("fs");
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+    const enDict = JSON.parse(fs.readFileSync("app/locales/en.json", "utf8"));
+
+    function makeBuffer(w, h, bgRgb) {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = bgRgb[0];
+        buf[i * 4 + 1] = bgRgb[1];
+        buf[i * 4 + 2] = bgRgb[2];
+        buf[i * 4 + 3] = 255;
+      }
+      return buf;
+    }
+
+    function fillRect(buf, w, h, x1, y1, rw, rh, rgb) {
+      const xEnd = Math.min(w, x1 + rw);
+      const yEnd = Math.min(h, y1 + rh);
+      for (let y = Math.max(0, y1); y < yEnd; y++) {
+        for (let x = Math.max(0, x1); x < xEnd; x++) {
+          const p = (y * w + x) * 4;
+          buf[p] = rgb[0];
+          buf[p + 1] = rgb[1];
+          buf[p + 2] = rgb[2];
+          buf[p + 3] = 255;
+        }
+      }
+    }
+
+    // Minimal canvas mock so preScanImageElement + locateAllResistorBodies + scanResistorBoxCrop run end-to-end in Node
+    function makeMockCanvas(w, h, existingBuf = null) {
+      let cw = w || 1;
+      let ch = h || 1;
+      let buf = existingBuf ? new Uint8ClampedArray(existingBuf) : new Uint8ClampedArray(cw * ch * 4);
+      let rotRad = 0;
+      let tx = 0, ty = 0;
+
+      const ctx = {
+        strokeStyle: "",
+        fillStyle: "",
+        lineWidth: 1,
+        save() {},
+        restore() { rotRad = 0; tx = 0; ty = 0; },
+        translate(dx, dy) { tx += dx; ty += dy; },
+        rotate(rad) { rotRad = rad; },
+        strokeRect() {},
+        fillRect() {},
+        getImageData(gx, gy, gw, gh) {
+          if (gx === 0 && gy === 0 && gw === cw && gh === ch) {
+            return { data: buf, width: cw, height: ch };
+          }
+          const out = new Uint8ClampedArray(gw * gh * 4);
+          for (let y = 0; y < gh; y++) {
+            for (let x = 0; x < gw; x++) {
+              const sx = Math.min(cw - 1, Math.max(0, gx + x));
+              const sy = Math.min(ch - 1, Math.max(0, gy + y));
+              const sp = (sy * cw + sx) * 4;
+              const dp = (y * gw + x) * 4;
+              out[dp] = buf[sp];
+              out[dp + 1] = buf[sp + 1];
+              out[dp + 2] = buf[sp + 2];
+              out[dp + 3] = buf[sp + 3];
+            }
+          }
+          return { data: out, width: gw, height: gh };
+        },
+        drawImage(src, ...args) {
+          const srcW = src.naturalWidth || src.width;
+          const srcH = src.naturalHeight || src.height;
+          const srcBuf = src._buf;
+          let sx = 0, sy = 0, sw = srcW, sh = srcH, dx = 0, dy = 0, dw = cw, dh = ch;
+          if (args.length === 2) {
+            [dx, dy] = args;
+          } else if (args.length === 4) {
+            [dx, dy, dw, dh] = args;
+          } else if (args.length === 8) {
+            [sx, sy, sw, sh, dx, dy, dw, dh] = args;
+          }
+          if (Math.abs(rotRad + Math.PI / 2) < 0.01) {
+            // -90 deg rotation around (tx, ty): vertical crop mapped horizontally onto cw x ch
+            for (let oy = 0; oy < ch; oy++) {
+              for (let ox = 0; ox < cw; ox++) {
+                const u = ox / Math.max(1, cw); // along vertical crop height (top -> bottom)
+                const v = oy / Math.max(1, ch); // along vertical crop width (left -> right)
+                const px = Math.min(srcW - 1, Math.max(0, Math.floor(sx + v * sw)));
+                const py = Math.min(srcH - 1, Math.max(0, Math.floor(sy + (1 - u) * sh)));
+                const sp = (py * srcW + px) * 4;
+                const dp = (oy * cw + ox) * 4;
+                buf[dp] = srcBuf[sp];
+                buf[dp + 1] = srcBuf[sp + 1];
+                buf[dp + 2] = srcBuf[sp + 2];
+                buf[dp + 3] = srcBuf[sp + 3];
+              }
+            }
+          } else {
+            for (let oy = 0; oy < Math.round(dh); oy++) {
+              for (let ox = 0; ox < Math.round(dw); ox++) {
+                const txPx = Math.round(dx) + ox;
+                const tyPx = Math.round(dy) + oy;
+                if (txPx < 0 || txPx >= cw || tyPx < 0 || tyPx >= ch) continue;
+                const px = Math.min(srcW - 1, Math.max(0, Math.floor(sx + (ox / Math.max(1, dw)) * sw)));
+                const py = Math.min(srcH - 1, Math.max(0, Math.floor(sy + (oy / Math.max(1, dh)) * sh)));
+                const sp = (py * srcW + px) * 4;
+                const dp = (tyPx * cw + txPx) * 4;
+                buf[dp] = srcBuf[sp];
+                buf[dp + 1] = srcBuf[sp + 1];
+                buf[dp + 2] = srcBuf[sp + 2];
+                buf[dp + 3] = srcBuf[sp + 3];
+              }
+            }
+          }
+        },
+      };
+
+      const canvasObj = {
+        get width() { return cw; },
+        set width(val) { cw = val; buf = new Uint8ClampedArray(cw * ch * 4); },
+        get height() { return ch; },
+        set height(val) { ch = val; buf = new Uint8ClampedArray(cw * ch * 4); },
+        get _buf() { return buf; },
+        getContext: () => ctx,
+      };
+      return canvasObj;
+    }
+
+    // -----------------------------------------------------------------------
+    // 1A) 10 Vertical Taped Resistors (420x240) with:
+    //     - Warm beige paper tape strips on top & bottom wire ends
+    //     - Full-width bright white specular glare across middle of #2 & #6 (splits body without closing!)
+    //     - Washed-out low-saturation bodies on #0 (step before row), #4 (internal gap), and #9 (step after row)
+    //       that fail strict Stage-0 thresholds and require Pitch-Interpolation (Δx)
+    // -----------------------------------------------------------------------
+    const vW = 420, vH = 240;
+    const vBuf = makeBuffer(vW, vH, [236, 240, 245]);
+    // Paper carrier tape at top & bottom of leads (must NOT bloat body bounding boxes!)
+    fillRect(vBuf, vW, vH, 10, 6, 400, 12, [212, 186, 146]);
+    fillRect(vBuf, vW, vH, 10, 222, 400, 12, [212, 186, 146]);
+
+    for (let i = 0; i < 10; i++) {
+      const rx = 20 + i * 39; // Δx = 39 px across 10 vertical resistors
+      const ry = 74;
+      const rw = 15;
+      const rh = 90;
+      // Silver wire leads
+      fillRect(vBuf, vW, vH, rx + 6, 18, 3, 56, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 6, 164, 3, 58, [172, 178, 185]);
+
+      const isWashedOut = i === 0 || i === 4 || i === 9;
+      // Strict mask needs r > b + 15 && s > 0.18; washed-out uses r - b = 11, s ≈ 0.11!
+      const bodyCol = isWashedOut ? [214, 206, 193] : [214, 182, 138];
+      fillRect(vBuf, vW, vH, rx, ry, rw, rh, bodyCol);
+
+      // 4 bands (Yellow - Violet - Red - Gold = 4.7 kΩ ±5%), slightly faded on washed-out parts
+      const cYellow = isWashedOut ? [226, 206, 120] : [242, 204, 15];
+      const cViolet = isWashedOut ? [155, 118, 172] : [128, 42, 168];
+      const cRed = isWashedOut ? [205, 115, 115] : [215, 34, 34];
+      const cGold = isWashedOut ? [196, 172, 112] : [201, 158, 42];
+      fillRect(vBuf, vW, vH, rx, ry + 14, rw, 7, cYellow);
+      fillRect(vBuf, vW, vH, rx, ry + 29, rw, 7, cViolet);
+      fillRect(vBuf, vW, vH, rx, ry + 44, rw, 7, cRed);
+      fillRect(vBuf, vW, vH, rx, ry + 68, rw, 7, cGold);
+
+      // Bright central specular glare highlight cutting all the way across body on #2 and #6!
+      if (i === 2 || i === 6) {
+        fillRect(vBuf, vW, vH, rx, ry + 37, rw, 7, [250, 251, 253]);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // 1B) 10 Horizontal Taped Resistors (260x420) stacked vertically with Δy = 38 px:
+    //     - Blue 5-band metal-film bodies (Brown-Black-Black-Red-Brown = 10 kΩ ±1%, note TWO Black bands!)
+    //     - Specular glare across middle of #3 & #7
+    //     - Glare-washed low-saturation blue bodies on #5 (gap) & #9 (step after row)
+    // -----------------------------------------------------------------------
+    const hW = 260, hH = 420;
+    const hBuf = makeBuffer(hW, hH, [236, 240, 245]);
+    fillRect(hBuf, hW, hH, 6, 12, 12, 396, [212, 186, 146]);
+    fillRect(hBuf, hW, hH, 242, 12, 12, 396, [212, 186, 146]);
+
+    for (let i = 0; i < 10; i++) {
+      const rx = 82;
+      const ry = 22 + i * 38;
+      const rw = 94;
+      const rh = 15;
+      fillRect(hBuf, hW, hH, 18, ry + 6, 64, 3, [172, 178, 185]);
+      fillRect(hBuf, hW, hH, 176, ry + 6, 66, 3, [172, 178, 185]);
+
+      const isWashedOut = i === 5 || i === 9;
+      // Strict blue mask needs b > r + 15 && s > 0.22; washed-out uses b - r = 11, s ≈ 0.13!
+      const bodyCol = isWashedOut ? [184, 196, 206] : [68, 158, 218];
+      fillRect(hBuf, hW, hH, rx, ry, rw, rh, bodyCol);
+
+      const cBrown = isWashedOut ? [146, 114, 92] : [124, 63, 28];
+      const cBlack = isWashedOut ? [64, 66, 70] : [20, 20, 22];
+      const cRed = isWashedOut ? [198, 108, 108] : [215, 32, 32];
+      fillRect(hBuf, hW, hH, rx + 14, ry, 6, rh, cBrown);
+      fillRect(hBuf, hW, hH, rx + 27, ry, 6, rh, cBlack);
+      fillRect(hBuf, hW, hH, rx + 40, ry, 6, rh, cBlack);
+      fillRect(hBuf, hW, hH, rx + 53, ry, 6, rh, cRed);
+      fillRect(hBuf, hW, hH, rx + 74, ry, 6, rh, cBrown);
+
+      if (i === 3 || i === 7) {
+        fillRect(hBuf, hW, hH, rx + 46, ry, 7, rh, [250, 251, 253]);
+      }
+    }
+
+    const registered = {};
+    global.BeakerResistorScanner = Scanner;
+    global.window = {
+      BEAKER_I18N: enDict,
+      BeakerResistorScanner: Scanner,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+    };
+    global.document = {
+      documentElement: { getAttribute: (k) => (k === "lang" ? "en" : null) },
+      createElement: (tag) => (tag === "canvas" ? makeMockCanvas(16, 16) : {}),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getElementById: () => null,
+    };
+    global.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    global.Alpine = {
+      data: (name, fn) => { registered[name] = fn; },
+    };
+
+    // Re-load scanner with document.createElement("canvas") bound so preScanImageElement works end-to-end
+    delete require.cache[require.resolve("./app/static/js/resistor_scanner.js")];
+    const LiveScanner = require("./app/static/js/resistor_scanner.js");
+    global.BeakerResistorScanner = LiveScanner;
+    global.window.BeakerResistorScanner = LiveScanner;
+
+    const vClusters = LiveScanner.locateResistorBodiesInRgba(vBuf, vW, vH, vW, vH);
+    const vSource = { naturalWidth: vW, naturalHeight: vH, width: vW, height: vH, _buf: vBuf };
+    const vGrouped = LiveScanner.preScanImageElement(vSource, "en");
+
+    const hClusters = LiveScanner.locateResistorBodiesInRgba(hBuf, hW, hH, hW, hH);
+    const hSource = { naturalWidth: hW, naturalHeight: hH, width: hW, height: hH, _buf: hBuf };
+    const hGrouped = LiveScanner.preScanImageElement(hSource, "en");
+
+    // Verify boxes stay tight around resistor bodies (never bleeding into paper tape at y<=18 / y>=222 or x<=18 / x>=242)
+    const vBoxesTight = vClusters.every(
+      (c) => c.y1 >= 60 && c.y2 <= 178 && (c.x2 - c.x1) >= 10 && (c.x2 - c.x1) <= 24
+    );
+    const vOrderedX = vClusters.every((c, idx) => idx === 0 || c.x1 > vClusters[idx - 1].x1);
+
+    const hBoxesTight = hClusters.every(
+      (c) => c.x1 >= 68 && c.x2 <= 190 && (c.y2 - c.y1) >= 10 && (c.y2 - c.y1) <= 24
+    );
+    const hOrderedY = hClusters.every((c, idx) => idx === 0 || c.y1 > hClusters[idx - 1].y1);
+
+    // -----------------------------------------------------------------------
+    // 2) Test Delete Box (Button + Delete / Backspace shortcut) in footprintPicker:
+    //    - Multi-box group (boxes.length > 1): deletes ONLY activeBoxIndex, updates quantity = boxes.length,
+    //      clamps activeBoxIndex safely to next remaining box
+    //    - Input guard: Delete / Backspace inside <input>/<textarea>/<select> does NOT delete box
+    //    - Single-box item (boxes.length <= 1): excludes item (like Ignore Part) and selects next active item
+    // -----------------------------------------------------------------------
+    const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+    eval(code);
+    const m = code.match(/document\.addEventListener\("alpine:init",\s*\(\)\s*=>\s*\{([\s\S]*)\}\);\s*$/);
+    if (m) { eval(m[1]); }
+
+    const testItems = [
+      {
+        uid: "grp-multi",
+        included: true,
+        name: "4.7 kOhm Resistor",
+        quantity: 4,
+        categoryPath: "Electronics > Resistors",
+        footprint: LiveScanner.DEFAULT_AXIAL_FOOTPRINT,
+        value: "4.7 kΩ ±5%",
+        package: "Axial",
+        componentClass: "resistor",
+        boxes: [
+          { id: "b0", x: 0.05, y: 0.2, w: 0.05, h: 0.4 },
+          { id: "b1", x: 0.15, y: 0.2, w: 0.05, h: 0.4 },
+          { id: "b2", x: 0.25, y: 0.2, w: 0.05, h: 0.4 },
+          { id: "b3", x: 0.35, y: 0.2, w: 0.05, h: 0.4 },
+        ],
+      },
+      {
+        uid: "single-a",
+        included: true,
+        name: "NE555P Timer",
+        quantity: 1,
+        categoryPath: "Electronics > Integrated Circuits",
+        footprint: "",
+        value: "",
+        package: "DIP-8",
+        componentClass: "ic",
+        boxes: [{ id: "s1", x: 0.55, y: 0.3, w: 0.12, h: 0.25 }],
+      },
+      {
+        uid: "single-b",
+        included: true,
+        name: "100 nF Capacitor",
+        quantity: 1,
+        categoryPath: "Electronics > Capacitors",
+        footprint: "",
+        value: "100 nF",
+        package: "THT",
+        componentClass: "capacitor",
+        boxes: [{ id: "s2", x: 0.75, y: 0.3, w: 0.10, h: 0.22 }],
+      },
+    ];
+
+    const inst = registered.footprintPicker("", "", testItems.length);
+    inst.$el = {
+      dataset: {
+        jobId: "job-del-box",
+        userId: "1",
+        stagedImage: "",
+        inspectorItems: JSON.stringify(testItems),
+        detections: "[]",
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    inst.$refs = {};
+    inst.$nextTick = (cb) => cb();
+    inst.lookupForIndex = () => {};
+    inst.renderMacroCrop = () => {};
+    inst.init();
+
+    // Multi-box: select Box 2/4 (index 1: id="b1") and click Delete Box
+    inst.selectBoxOnStage(0, 1);
+    const hasActiveBefore = inst.hasActiveBox(0);
+    inst.deleteActiveBox();
+    const afterDel1Ids = inst.items[0].boxes.map((b) => b.id);
+    const afterDel1Qty = inst.items[0].quantity;
+    const afterDel1Cursor = inst.activeBoxIndexFor(0); // should be 1 (now "b2")
+
+    // Keyboard guard: pressing Backspace inside <input> must NOT delete any box
+    inst.onInspectorKeydown({
+      key: "Backspace",
+      target: { tagName: "INPUT" },
+      preventDefault: () => {},
+    });
+    const qtyAfterInputBackspace = inst.items[0].quantity;
+
+    // Select last box in group (index 2: "b3") and press Delete key outside form fields
+    inst.selectBoxOnStage(0, 2);
+    let preventedDelete = false;
+    inst.onInspectorKeydown({
+      key: "Delete",
+      target: { tagName: "DIV" },
+      preventDefault: () => { preventedDelete = true; },
+    });
+    const afterDelLastIds = inst.items[0].boxes.map((b) => b.id);
+    const afterDelLastQty = inst.items[0].quantity;
+    const afterDelLastCursor = inst.activeBoxIndexFor(0); // safely clamped to 1 ("b2")
+
+    // Single-box item #1 ("NE555P Timer"): hasActiveBox is true, Backspace excludes #1 and advances to #2
+    inst.selectItem(1);
+    const singleHasActiveBox = inst.hasActiveBox(1);
+    let preventedBackspace = false;
+    inst.onInspectorKeydown({
+      key: "Backspace",
+      target: { tagName: "BODY" },
+      preventDefault: () => { preventedBackspace = true; },
+    });
+    const item1IncludedAfterDel = inst.isIncluded(1);
+    const activeIndexAfterSingleDel = inst.currentIndex;
+    const selectedCountAfterSingleDel = inst.selectedBatchCount;
+
+    console.log(JSON.stringify({
+      vClusterCount: vClusters.length,
+      vBoxesTight,
+      vOrderedX,
+      vGroupCount: vGrouped.length,
+      vGroupQty: vGrouped[0] ? vGrouped[0].quantity : 0,
+      vGroupBoxes: vGrouped[0] ? vGrouped[0].boxes.length : 0,
+      vGroupValue: vGrouped[0] ? vGrouped[0].value : "",
+      hClusterCount: hClusters.length,
+      hBoxesTight,
+      hOrderedY,
+      hGroupCount: hGrouped.length,
+      hGroupQty: hGrouped[0] ? hGrouped[0].quantity : 0,
+      hGroupBoxes: hGrouped[0] ? hGrouped[0].boxes.length : 0,
+      hGroupValue: hGrouped[0] ? hGrouped[0].value : "",
+      hasActiveBefore,
+      afterDel1Ids,
+      afterDel1Qty,
+      afterDel1Cursor,
+      qtyAfterInputBackspace,
+      preventedDelete,
+      afterDelLastIds,
+      afterDelLastQty,
+      afterDelLastCursor,
+      singleHasActiveBox,
+      preventedBackspace,
+      item1IncludedAfterDel,
+      activeIndexAfterSingleDel,
+      selectedCountAfterSingleDel,
+    }));
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+
+    # 10/10 vertical taped resistors (with central glare + washed-out gap & edge parts)
+    assert res["vClusterCount"] == 10
+    assert res["vBoxesTight"] is True
+    assert res["vOrderedX"] is True
+    assert res["vGroupCount"] == 1
+    assert res["vGroupQty"] == 10
+    assert res["vGroupBoxes"] == 10
+    assert res["vGroupValue"] == "4.7 kΩ ±5%"
+
+    # 10/10 horizontal taped resistors (with central glare + black rings + washed-out gap & edge parts)
+    assert res["hClusterCount"] == 10
+    assert res["hBoxesTight"] is True
+    assert res["hOrderedY"] is True
+    assert res["hGroupCount"] == 1
+    assert res["hGroupQty"] == 10
+    assert res["hGroupBoxes"] == 10
+    assert res["hGroupValue"] == "10 kΩ ±1%"
+
+    # Delete Box (Multi-box + Single-box + Keyboard Delete/Backspace + Input guard)
+    assert res["hasActiveBefore"] is True
+    assert res["afterDel1Ids"] == ["b0", "b2", "b3"]
+    assert res["afterDel1Qty"] == 3
+    assert res["afterDel1Cursor"] == 1
+    assert res["qtyAfterInputBackspace"] == 3
+    assert res["preventedDelete"] is True
+    assert res["afterDelLastIds"] == ["b0", "b2"]
+    assert res["afterDelLastQty"] == 2
+    assert res["afterDelLastCursor"] == 1
+    assert res["singleHasActiveBox"] is True
+    assert res["preventedBackspace"] is True
+    assert res["item1IncludedAfterDel"] is False
+    assert res["activeIndexAfterSingleDel"] == 2
+    assert res["selectedCountAfterSingleDel"] == 2
+
 
