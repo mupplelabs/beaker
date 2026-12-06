@@ -4357,6 +4357,14 @@ details.inspector-accordion:not([open])::details-content {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.resistor-analyzer-eseries-row .badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .resistor-esnap-btn {

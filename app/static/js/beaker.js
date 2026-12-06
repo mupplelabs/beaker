@@ -1308,6 +1308,10 @@ document.addEventListener("alpine:init", () => {
 
     buildInitialResistorAnalyzer(it) {
       const S = window.BeakerResistorScanner;
+      const initLocked = Boolean(
+        (it && it.color_bands_locked) ||
+          (it && it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+      );
       if (it && it.resistorAnalyzer && typeof it.resistorAnalyzer === "object") {
         const ra = it.resistorAnalyzer;
         const mode = ra.bandMode === 5 ? 5 : 4;
@@ -1325,6 +1329,7 @@ document.addEventListener("alpine:init", () => {
           scannedOnce: Boolean(ra.scannedOnce),
           scanStatus: String(ra.scanStatus || ""),
           scanDetected: Boolean(ra.scanDetected),
+          color_bands_locked: initLocked,
         };
       }
       if (it && Array.isArray(it.resistorBands) && it.resistorBands.length >= 3 && S) {
@@ -1340,6 +1345,7 @@ document.addEventListener("alpine:init", () => {
           scannedOnce: true,
           scanStatus: "",
           scanDetected: true,
+          color_bands_locked: initLocked,
         };
       }
       if (it && it.value && S) {
@@ -1358,6 +1364,7 @@ document.addEventListener("alpine:init", () => {
           scannedOnce: false,
           scanStatus: "",
           scanDetected: false,
+          color_bands_locked: initLocked,
         };
       }
       return {
@@ -1368,7 +1375,38 @@ document.addEventListener("alpine:init", () => {
         scannedOnce: false,
         scanStatus: "",
         scanDetected: false,
+        color_bands_locked: initLocked,
       };
+    },
+
+    isColorBandsLocked(idx = this.currentIndex, localBoxIdx = null) {
+      const it = this.items[idx];
+      if (!it) return false;
+      if (it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)) {
+        return true;
+      }
+      if (Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const bIdx = typeof localBoxIdx === "number" ? localBoxIdx : this.activeBoxIndexFor(idx);
+        const b = it.boxes[bIdx];
+        if (b && b.color_bands_locked) return true;
+      }
+      return false;
+    },
+
+    setColorBandsLocked(idx, locked = true) {
+      const it = this.items[idx];
+      if (!it) return;
+      const flag = Boolean(locked);
+      it.color_bands_locked = flag;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (ra) {
+        ra.color_bands_locked = flag;
+      }
+      if (Array.isArray(it.boxes)) {
+        it.boxes.forEach((b) => {
+          if (b) b.color_bands_locked = flag;
+        });
+      }
     },
 
     ensureResistorAnalyzer(idx) {
@@ -1614,6 +1652,7 @@ document.addEventListener("alpine:init", () => {
         ra.activeSlot = nextMode - 1;
       }
       ra.bands = S.encodeOhmsToBands(prevOhms, nextMode, ra.bands);
+      this.setColorBandsLocked(idx, true);
       this.applyResistorCalcToItem(idx);
     },
 
@@ -1621,6 +1660,7 @@ document.addEventListener("alpine:init", () => {
       const ra = this.ensureResistorAnalyzer(idx);
       if (!ra) return;
       ra.bodyType = ra.bodyType === "metal" ? "carbon" : "metal";
+      this.setColorBandsLocked(idx, true);
       this.applyResistorCalcToItem(idx);
     },
 
@@ -1629,6 +1669,7 @@ document.addEventListener("alpine:init", () => {
       const ra = this.ensureResistorAnalyzer(idx);
       if (!S || !ra) return;
       ra.bands = S.flipBands(ra.bands, ra.bandMode);
+      this.setColorBandsLocked(idx, true);
       this.applyResistorCalcToItem(idx);
     },
 
@@ -1641,6 +1682,7 @@ document.addEventListener("alpine:init", () => {
       ra.bands = nextBands;
       const mode = ra.bandMode === 5 ? 5 : 4;
       ra.activeSlot = (slot + 1) % mode;
+      this.setColorBandsLocked(idx, true);
       this.applyResistorCalcToItem(idx);
     },
 
@@ -1651,6 +1693,7 @@ document.addEventListener("alpine:init", () => {
       const info = this.resistorCalcFor(idx).eSeries;
       if (info && info.nearestOhms > 0) {
         ra.bands = S.encodeOhmsToBands(info.nearestOhms, ra.bandMode, ra.bands);
+        this.setColorBandsLocked(idx, true);
         this.applyResistorCalcToItem(idx);
       }
     },
@@ -1659,18 +1702,52 @@ document.addEventListener("alpine:init", () => {
       const S = window.BeakerResistorScanner;
       const it = this.items[idx];
       if (!S || !it || !this.macroSourceImg || !this.macroImageLoaded) return false;
+      if (!opts.forceOverrideLock && this.isColorBandsLocked(idx)) return false;
       const ra = this.ensureResistorAnalyzer(idx);
       if (!ra) return false;
+      if (opts.forceOverrideLock) {
+        this.setColorBandsLocked(idx, false);
+      }
 
       const boxObj = this.activeBoxObjectFor(idx) || { x: 0, y: 0, w: 1, h: 1 };
       const previewCanvas = opts.renderPreview
         ? this.$el.querySelector(".resistor-scan-corridor-canvas")
         : null;
 
-      const scan = S.scanResistorBoxCrop(this.macroSourceImg, boxObj, {
+      let scan = S.scanResistorBoxCrop(this.macroSourceImg, boxObj, {
         previewCanvas,
         refineBody: true,
       });
+
+      // On initial automatic scan of a multi-box resistor group, apply Majority Vote across all boxes
+      if (
+        !opts.singleActiveBox &&
+        !opts.forceOverrideLock &&
+        Array.isArray(it.boxes) &&
+        it.boxes.length > 1 &&
+        typeof S.majorityVoteResistors === "function"
+      ) {
+        const boxScans = [];
+        for (const b of it.boxes) {
+          const bRes = S.scanResistorBoxCrop(this.macroSourceImg, b, { refineBody: true });
+          if (bRes && bRes.detected) {
+            boxScans.push(bRes);
+          }
+        }
+        if (boxScans.length >= 2) {
+          const voted = S.majorityVoteResistors(boxScans);
+          scan = {
+            ...scan,
+            detected: true,
+            bandMode: voted.bandMode,
+            bodyType: voted.bodyType,
+            bands: voted.bands.slice(),
+            vertical: boxScans[0].vertical,
+          };
+        } else if (boxScans.length === 1 && !scan.detected) {
+          scan = boxScans[0];
+        }
+      }
 
       ra.scannedOnce = true;
       if (scan.detected) {
@@ -1715,8 +1792,14 @@ document.addEventListener("alpine:init", () => {
     },
 
     rescanResistorCrop(idx) {
+      this.setColorBandsLocked(idx, false);
       this.$nextTick(() => {
-        this.scanResistorItemCrop(idx, { applyToFields: true, renderPreview: true });
+        this.scanResistorItemCrop(idx, {
+          applyToFields: true,
+          renderPreview: true,
+          forceOverrideLock: true,
+          singleActiveBox: true,
+        });
       });
     },
 
@@ -1802,8 +1885,10 @@ document.addEventListener("alpine:init", () => {
             scannedOnce: true,
             scanStatus: srcRa.scanStatus,
             scanDetected: srcRa.scanDetected,
+            color_bands_locked: true,
           };
         }
+        this.setColorBandsLocked(i, true);
       });
 
       this.showResistorBatchFeedback(
@@ -1871,6 +1956,7 @@ document.addEventListener("alpine:init", () => {
           },
         };
       }
+      const mergedLocked = this.isColorBandsLocked(sourceIdx);
       if (srcRa) {
         anchor.resistorAnalyzer = {
           bandMode: srcRa.bandMode,
@@ -1880,9 +1966,11 @@ document.addEventListener("alpine:init", () => {
           scannedOnce: true,
           scanStatus: srcRa.scanStatus,
           scanDetected: srcRa.scanDetected,
+          color_bands_locked: mergedLocked,
         };
       }
       anchor.boxes = mergedBoxes;
+      this.setColorBandsLocked(anchorIdx, mergedLocked);
 
       const dynamicToRemove = [];
       indices.forEach((i) => {
@@ -1974,6 +2062,9 @@ document.addEventListener("alpine:init", () => {
           datasheetUrl: it.datasheetUrl || "",
           componentClass: it.componentClass || "",
           mergedIntoUid: it.mergedIntoUid || "",
+          color_bands_locked: Boolean(
+            it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+          ),
           resistorAnalyzer: it.resistorAnalyzer ? { ...it.resistorAnalyzer, bands: [...(it.resistorAnalyzer.bands || [])] } : null,
           ocrText: it.ocrText || it.detected_ocr || "",
           detected_ocr: it.ocrText || it.detected_ocr || "",
@@ -2164,6 +2255,9 @@ document.addEventListener("alpine:init", () => {
             datasheetUrl: it.datasheetUrl ?? "",
             componentClass: it.componentClass ?? "",
             mergedIntoUid: it.mergedIntoUid || "",
+            color_bands_locked: Boolean(
+              it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+            ),
             resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
             ocrText: it.ocrText ?? it.detected_ocr ?? "",
             detected_ocr: it.ocrText ?? it.detected_ocr ?? "",
@@ -2661,6 +2755,7 @@ document.addEventListener("alpine:init", () => {
         original_bbox: { ...orig },
         label: (b && b.label) || "",
         ocr: (b && b.ocr) || "",
+        color_bands_locked: Boolean(b && b.color_bands_locked),
       };
     },
 
@@ -2723,13 +2818,19 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    commitInspectorBoxTransform(itemIdx, _localIdx) {
+    commitInspectorBoxTransform(itemIdx, localIdx) {
       this.endInspectorBoxTransform();
       this.renderMacroCrop();
-      if (typeof itemIdx === "number" && this.macroImageLoaded && this.isResistorItem(itemIdx)) {
+      if (
+        typeof itemIdx === "number" &&
+        this.macroImageLoaded &&
+        this.isResistorItem(itemIdx) &&
+        !this.isColorBandsLocked(itemIdx, localIdx)
+      ) {
         this.scanResistorItemCrop(itemIdx, {
           applyToFields: true,
           renderPreview: itemIdx === this.currentIndex && this.resistorScanPreviewVisible,
+          singleActiveBox: true,
         });
       }
       this.scheduleSaveState(true);
@@ -2861,6 +2962,7 @@ document.addEventListener("alpine:init", () => {
         original_bbox: { ...clampedRect },
         label: "",
         ocr: "",
+        color_bands_locked: false,
       };
 
       const newItem = {
@@ -2890,16 +2992,27 @@ document.addEventListener("alpine:init", () => {
         minQuantity: 2,
         unit: refItem ? refItem.unit || "pcs" : "pcs",
         datasheetUrl: "",
-        componentClass: "",
+        componentClass: refItem && this.isResistorItem(this.currentIndex) ? "resistor" : "",
+        color_bands_locked: false,
+        resistorAnalyzer: null,
         ocrText: "",
         detected_ocr: "",
         boxes: [newBox],
       };
+      newItem.resistorAnalyzer = this.buildInitialResistorAnalyzer(newItem);
 
       this.items.push(newItem);
+      const newIdx = this.items.length - 1;
       this.batchTotal = this.items.length;
       this.drawBoxMode = false;
-      this.selectItem(this.items.length - 1);
+      this.selectItem(newIdx);
+      if (this.macroImageLoaded && this.isResistorItem(newIdx)) {
+        this.scanResistorItemCrop(newIdx, {
+          applyToFields: true,
+          renderPreview: false,
+          singleActiveBox: true,
+        });
+      }
       this.scheduleSaveState(true);
     },
 
@@ -2918,7 +3031,16 @@ document.addEventListener("alpine:init", () => {
         [src.uid]: Math.min(bIdx, Math.max(0, remaining.length - 1)),
       };
 
+      const splitLocked = this.isColorBandsLocked(idx, bIdx);
       const uid = `split-${Date.now()}-${++this.uidSeq}`;
+      const splitRa = src.resistorAnalyzer
+        ? {
+            ...src.resistorAnalyzer,
+            bands: [...(src.resistorAnalyzer.bands || [])],
+            scannedOnce: splitLocked,
+            color_bands_locked: splitLocked,
+          }
+        : null;
       const splitItem = {
         uid,
         included: true,
@@ -2946,6 +3068,8 @@ document.addEventListener("alpine:init", () => {
         unit: src.unit || "pcs",
         datasheetUrl: src.datasheetUrl || "",
         componentClass: src.componentClass || "",
+        color_bands_locked: splitLocked,
+        resistorAnalyzer: splitRa,
         ocrText: detached.ocr || "",
         detected_ocr: detached.ocr || "",
         boxes: [
@@ -2953,11 +3077,15 @@ document.addEventListener("alpine:init", () => {
             {
               ...detached,
               id: `box-${uid}`,
+              color_bands_locked: splitLocked,
             },
             `box-${uid}`
           ),
         ],
       };
+      if (!splitItem.resistorAnalyzer) {
+        splitItem.resistorAnalyzer = this.buildInitialResistorAnalyzer(splitItem);
+      }
 
       this.items.splice(idx + 1, 0, splitItem);
       this.batchTotal = this.items.length;
@@ -3134,6 +3262,10 @@ document.addEventListener("alpine:init", () => {
                 datasheetUrl: it.datasheetUrl || "",
                 componentClass: it.componentClass || "",
                 mergedIntoUid: "",
+                color_bands_locked: Boolean(
+                  it.color_bands_locked ||
+                    (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+                ),
                 resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
                 ocrText: it.ocrText || it.detected_ocr || "",
                 detected_ocr: it.ocrText || it.detected_ocr || "",
@@ -3696,8 +3828,13 @@ document.addEventListener("alpine:init", () => {
 
     preScanBadgeLabel() {
       if (!this.preScanResistors.length) return "";
+      const totalParts = this.preScanResistors.reduce(
+        (sum, g) =>
+          sum + Math.max(1, Number(g.quantity) || (Array.isArray(g.boxes) ? g.boxes.length : 1)),
+        0
+      );
       return window.beakerT("capture.prescan_resistors_badge", {
-        count: this.preScanResistors.length,
+        count: totalParts,
         sample: this.preScanResistors[0]?.value || "",
       });
     },

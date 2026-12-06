@@ -761,15 +761,109 @@ def _build_prescan_resistor_outcome(
     detections: list[DetectedBox] = []
     default_fp = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
 
-    for entry in parsed[:40]:
+    e24_base = (
+        1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0,
+        3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1,
+    )
+
+    def _nearest_e24(ohms_val: float) -> float:
+        if not ohms_val or ohms_val <= 0:
+            return 0.0
+        import math
+
+        exp = math.floor(math.log10(ohms_val))
+        best = ohms_val
+        min_err = float("inf")
+        for d in (exp - 1, exp, exp + 1):
+            scale = 10.0 ** d
+            for b_val in e24_base:
+                cand = float(f"{b_val * scale:.6g}")
+                err = abs(cand - ohms_val) / ohms_val
+                if err < min_err:
+                    min_err = err
+                    best = cand
+        return best
+
+    def _parse_ohms(entry_dict: dict[str, Any]) -> float:
+        raw_ohms = entry_dict.get("e24Ohms") or entry_dict.get("ohms")
+        try:
+            if raw_ohms is not None and float(raw_ohms) > 0:
+                return float(raw_ohms)
+        except (TypeError, ValueError):
+            pass
+        val_txt = str(entry_dict.get("value") or "").split("±")[0].strip().lower()
+        val_txt = val_txt.replace("ohms", "").replace("ohm", "").replace("ω", "").replace(",", ".").strip()
+        import re
+
+        m = re.match(r"^(\d+(?:\.\d+)?)\s*([rkmg])?$", val_txt)
+        if m:
+            num = float(m.group(1))
+            unit = m.group(2) or "r"
+            mult = {"g": 1e9, "m": 1e6, "k": 1e3, "r": 1.0}[unit]
+            return num * mult
+        return 0.0
+
+    def _extract_rect(b_dict: dict[str, Any]) -> tuple[float, float, float, float] | None:
+        try:
+            x0 = max(0.0, min(1.0, float(b_dict.get("xmin", 0.0))))
+            y0 = max(0.0, min(1.0, float(b_dict.get("ymin", 0.0))))
+            x1 = max(x0 + 0.01, min(1.0, float(b_dict.get("xmax", 1.0))))
+            y1 = max(y0 + 0.01, min(1.0, float(b_dict.get("ymax", 1.0))))
+            return (x0, y0, x1, y1)
+        except (TypeError, ValueError):
+            return None
+
+    # Normalize entries and auto-group ungrouped entries by E24 value (preserving pre-grouped entries)
+    grouped_entries: list[dict[str, Any]] = []
+    flat_buckets: dict[str, list[dict[str, Any]]] = {}
+    flat_order: list[str] = []
+
+    for entry in parsed[:60]:
         if not isinstance(entry, dict):
             continue
-        try:
-            xmin = max(0.0, min(1.0, float(entry.get("xmin", 0.0))))
-            ymin = max(0.0, min(1.0, float(entry.get("ymin", 0.0))))
-            xmax = max(xmin + 0.01, min(1.0, float(entry.get("xmax", 1.0))))
-            ymax = max(ymin + 0.01, min(1.0, float(entry.get("ymax", 1.0))))
-        except (TypeError, ValueError):
+        raw_sub_boxes = entry.get("boxes")
+        if isinstance(raw_sub_boxes, list) and len(raw_sub_boxes) > 0:
+            rects: list[tuple[float, float, float, float]] = []
+            for sb in raw_sub_boxes[:40]:
+                if isinstance(sb, dict):
+                    r = _extract_rect(sb)
+                    if r is not None:
+                        rects.append(r)
+            if rects:
+                grouped_entries.append({"meta": entry, "members": [entry], "rects": rects})
+            continue
+
+        r_single = _extract_rect(entry)
+        if r_single is None:
+            continue
+        b_mode = 5 if entry.get("bandMode") == 5 else 4
+        e24_val = _nearest_e24(_parse_ohms(entry))
+        bucket_key = f"{b_mode}:{e24_val:g}" if e24_val > 0 else f"raw:{str(entry.get('value') or '').strip()}"
+        if bucket_key not in flat_buckets:
+            flat_buckets[bucket_key] = []
+            flat_order.append(bucket_key)
+        flat_buckets[bucket_key].append({"entry": entry, "rect": r_single})
+
+    for b_key in flat_order:
+        bucket = flat_buckets[b_key]
+        member_dicts = [m["entry"] for m in bucket]
+        rects = [m["rect"] for m in bucket]
+        # Majority vote over value/name/bands across members in this E24 group
+        val_counts: dict[str, int] = {}
+        winner_meta = member_dicts[0]
+        best_cnt = -1
+        for md in member_dicts:
+            v_key = str(md.get("value") or "").strip()
+            val_counts[v_key] = val_counts.get(v_key, 0) + 1
+            if val_counts[v_key] > best_cnt:
+                best_cnt = val_counts[v_key]
+                winner_meta = md
+        grouped_entries.append({"meta": winner_meta, "members": member_dicts, "rects": rects})
+
+    for grp in grouped_entries[:40]:
+        entry = grp["meta"]
+        rects = grp["rects"]
+        if not rects:
             continue
 
         val_str = str(entry.get("value") or "").strip()
@@ -791,18 +885,23 @@ def _build_prescan_resistor_outcome(
         )
 
         grp_idx = len(items) + 1
-        box = DetectedBox(
-            group_index=grp_idx,
-            label=name_str,
-            ymin=round(ymin, 4),
-            xmin=round(xmin, 4),
-            ymax=round(ymax, 4),
-            xmax=round(xmax, 4),
-            ocr_text=None,
-            package=pkg_str,
-            confidence=0.95,
-        )
-        detections.append(box)
+        grp_boxes: list[DetectedBox] = []
+        for xmin, ymin, xmax, ymax in rects:
+            box = DetectedBox(
+                group_index=grp_idx,
+                label=name_str,
+                ymin=round(ymin, 4),
+                xmin=round(xmin, 4),
+                ymax=round(ymax, 4),
+                xmax=round(xmax, 4),
+                ocr_text=None,
+                package=pkg_str,
+                confidence=0.95,
+            )
+            grp_boxes.append(box)
+            detections.append(box)
+
+        first_box = grp_boxes[0]
         items.append(
             LLMCaptureResult(
                 ocr_text=None,
@@ -811,7 +910,7 @@ def _build_prescan_resistor_outcome(
                 category_path=list(resistor_cat),
                 is_new_category=is_new_cat,
                 suggested_unit="pcs",
-                detected_quantity=1,
+                detected_quantity=len(grp_boxes),
                 attributes={
                     "component_class": "resistor",
                     "value": val_str,
@@ -821,8 +920,8 @@ def _build_prescan_resistor_outcome(
                     "resistor_body_type": body_type,
                     "resistor_bands": bands_list,
                 },
-                bbox=[round(ymin, 4), round(xmin, 4), round(ymax, 4), round(xmax, 4)],
-                boxes=[box],
+                bbox=[first_box.ymin, first_box.xmin, first_box.ymax, first_box.xmax],
+                boxes=grp_boxes,
                 confidence=0.95,
             )
         )

@@ -493,3 +493,441 @@ async def test_prescan_capture_flow_batch_import_and_responsive_1440x900_375x812
 
     assert desktop_swatch_col_w >= 80, "6-column swatch grid fits comfortably at 1440x900 without horizontal scroll"
     assert mobile_swatch_col_w >= 64, "4-column swatch grid fits cleanly inside 375x812 mobile viewport without overflow"
+
+
+def test_highlight_suppression_beige_violet_subtraction_tolerance_anchor_and_e24_snap() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+
+    function makeBuffer(w, h, bgRgb) {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = bgRgb[0];
+        buf[i * 4 + 1] = bgRgb[1];
+        buf[i * 4 + 2] = bgRgb[2];
+        buf[i * 4 + 3] = 255;
+      }
+      return buf;
+    }
+
+    function fillRect(buf, w, h, x1, y1, rw, rh, rgb) {
+      const xEnd = Math.min(w, x1 + rw);
+      const yEnd = Math.min(h, y1 + rh);
+      for (let y = Math.max(0, y1); y < yEnd; y++) {
+        for (let x = Math.max(0, x1); x < xEnd; x++) {
+          const p = (y * w + x) * 4;
+          buf[p] = rgb[0];
+          buf[p + 1] = rgb[1];
+          buf[p + 2] = rgb[2];
+          buf[p + 3] = 255;
+        }
+      }
+    }
+
+    // 1. Warm beige carbon body [225, 178, 112] with:
+    //    - Gold placed on LEFT with SYMMETRIC ring gaps (gapLeft === gapRight === 42px), testing Gold Band-4 anchor
+    //    - Warm-drifted Violet [168, 84, 98] (raw R > B! Would drift to Red/Orange/Brown without body subtraction)
+    //    - Bright specular highlight stripe (V > 0.88 && S < 0.22 -> [250, 250, 252]) across the cylinder ridge
+    //      plus a 2px vertical glare streak inside the first Yellow ring
+    const warmBeige = [225, 178, 112];
+    const strip = makeBuffer(360, 90, warmBeige);
+    fillRect(strip, 360, 90, 90, 12, 14, 66, [198, 155, 44]);  // Gold on left (x=90..104, center=97)
+    fillRect(strip, 360, 90, 132, 12, 14, 66, [242, 204, 18]); // Yellow (center=139, gap=42)
+    fillRect(strip, 360, 90, 174, 12, 14, 66, [168, 84, 98]);  // Warm-drifted Violet on beige (center=181, gap=42)
+    fillRect(strip, 360, 90, 216, 12, 14, 66, [242, 204, 18]); // Yellow (center=223, gap=42 — symmetric!)
+
+    // Paint glossy cylinder ridge specular highlight (y=38..48, 10px of the 28px scan corridor) across entire body
+    fillRect(strip, 360, 90, 40, 38, 280, 10, [250, 250, 252]);
+    // Paint full-height 2px specular reflection right inside the Yellow ring (x=221..223)
+    fillRect(strip, 360, 90, 221, 12, 2, 66, [252, 252, 254]);
+
+    const scan470k = Scanner.analyzeHorizontalStripImageData(strip, 360, 90, 0.5);
+
+    // 2. Red ring with heavy specular reflection -> must stay Red (2.2 kΩ ±5%), NEVER White
+    const redGlareStrip = makeBuffer(360, 90, [215, 185, 142]);
+    fillRect(redGlareStrip, 360, 90, 84, 12, 14, 66, [212, 38, 36]);   // Red
+    fillRect(redGlareStrip, 360, 90, 124, 12, 14, 66, [212, 38, 36]);  // Red
+    fillRect(redGlareStrip, 360, 90, 164, 12, 14, 66, [212, 38, 36]);  // Red
+    fillRect(redGlareStrip, 360, 90, 224, 12, 14, 66, [201, 158, 42]); // Gold
+    fillRect(redGlareStrip, 360, 90, 60, 36, 220, 12, [248, 249, 252]); // Glossy white glare across all red bands
+    fillRect(redGlareStrip, 360, 90, 89, 12, 3, 66, [250, 250, 252]);   // Vertical glare inside Band 1
+    const scanRed = Scanner.analyzeHorizontalStripImageData(redGlareStrip, 360, 90, 0.5);
+
+    // 3. Uncertain intermediate value (cool-shifted Violet [96, 68, 198] close to Blue -> raw 46 -> E24 snaps to 47 = 470 kΩ)
+    const snapStrip = makeBuffer(360, 90, [215, 185, 142]);
+    fillRect(snapStrip, 360, 90, 84, 12, 14, 66, [242, 204, 15]);   // Yellow (4)
+    fillRect(snapStrip, 360, 90, 124, 12, 14, 66, [84, 68, 202]);   // Borderline Blue/Violet (6 vs 7 -> 46 is non-E24, 47 is E24!)
+    fillRect(snapStrip, 360, 90, 164, 12, 14, 66, [242, 204, 15]);  // Yellow (x10k)
+    fillRect(snapStrip, 360, 90, 224, 12, 14, 66, [201, 158, 42]);  // Gold (±5%)
+    const scanSnap = Scanner.analyzeHorizontalStripImageData(snapStrip, 360, 90, 0.5);
+
+    // 4. Padded single-box crop containing bench background + silver wire leads at both ends
+    //    (simulates explicit `↻ Scan` on a padded UI bounding box -> must NOT read wire lead as Grey/White 5th band!)
+    const paddedStrip = makeBuffer(360, 90, [235, 239, 244]); // Bench background at outer ends
+    fillRect(paddedStrip, 360, 90, 0, 38, 46, 14, [168, 174, 182]);   // Left silver wire lead
+    fillRect(paddedStrip, 360, 90, 314, 38, 46, 14, [168, 174, 182]); // Right silver wire lead
+    fillRect(paddedStrip, 360, 90, 46, 12, 268, 66, [215, 184, 138]); // Beige body in x=46..314
+    fillRect(paddedStrip, 360, 90, 90, 12, 18, 66, [242, 204, 15]);   // Yellow
+    fillRect(paddedStrip, 360, 90, 138, 12, 18, 66, [166, 86, 102]);  // Warm-drifted Violet
+    fillRect(paddedStrip, 360, 90, 186, 12, 18, 66, [242, 204, 15]);  // Yellow
+    fillRect(paddedStrip, 360, 90, 256, 12, 18, 66, [201, 158, 42]);  // Gold
+    const scanPadded = Scanner.analyzeHorizontalStripImageData(paddedStrip, 360, 90, 0.5);
+
+    console.log(JSON.stringify({
+      isHighlightTrue: Scanner.isSpecularHighlight(250, 250, 252),
+      isYellowHighlightFalse: Scanner.isSpecularHighlight(242, 204, 15),
+      scan470kDetected: scan470k.detected,
+      scan470kBands: scan470k.bands.slice(0, 4),
+      scan470kValue: scan470k.formattedValue,
+      scan470kName: scan470k.componentName,
+      scanRedValue: scanRed.formattedValue,
+      scanRedBands: scanRed.bands.slice(0, 4),
+      scanSnapValue: scanSnap.formattedValue,
+      scanSnapBands: scanSnap.bands.slice(0, 4),
+      scanPaddedMode: scanPadded.bandMode,
+      scanPaddedBands: scanPadded.bands.slice(0, 4),
+      scanPaddedValue: scanPadded.formattedValue,
+    }));
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    assert res["isHighlightTrue"] is True
+    assert res["isYellowHighlightFalse"] is False
+    assert res["scan470kDetected"] is True
+    assert res["scan470kBands"] == ["yellow", "violet", "yellow", "gold"]
+    assert res["scan470kValue"] == "470 kΩ ±5%"
+    assert res["scan470kName"] == "470 kOhm Resistor"
+    assert res["scanRedBands"] == ["red", "red", "red", "gold"]
+    assert res["scanRedValue"] == "2.2 kΩ ±5%"
+    assert res["scanSnapBands"] == ["yellow", "violet", "yellow", "gold"]
+    assert res["scanSnapValue"] == "470 kΩ ±5%"
+    assert res["scanPaddedMode"] == 4
+    assert res["scanPaddedBands"] == ["yellow", "violet", "yellow", "gold"]
+    assert res["scanPaddedValue"] == "470 kΩ ±5%"
+
+
+async def test_prescan_majority_vote_e24_auto_grouping_and_color_bands_locked_on_move_resize(
+    client: AsyncClient,
+) -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    const fs = require("fs");
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+    const enDict = JSON.parse(fs.readFileSync("app/locales/en.json", "utf8"));
+
+    // 1. Pre-scan grouping + Majority Vote:
+    //    7 aligned vertical resistors in a row:
+    //      - 5 read 470 kΩ (Yellow-Violet-Yellow-Gold)
+    //      - 1 reads 460 kΩ (Yellow-Blue-Yellow-Gold -> rounds to E24 470 kΩ)
+    //      - 1 has a Band-1 glare outlier (White-Violet-Yellow-Gold = 970 kΩ, 3/4 bands match row majority)
+    //    Plus 2 separate 10 kΩ resistors (Brown-Black-Orange-Gold, differs in 3/4 bands -> kept as separate group!)
+    const rawDetections = [];
+    for (let i = 0; i < 7; i++) {
+      let bands = ["yellow", "violet", "yellow", "gold"];
+      let ohms = 470000;
+      let val = "470 kΩ ±5%";
+      if (i === 3) {
+        bands = ["yellow", "blue", "yellow", "gold"];
+        ohms = 460000;
+        val = "460 kΩ ±5%";
+      } else if (i === 5) {
+        bands = ["white", "violet", "yellow", "gold"];
+        ohms = 970000;
+        val = "970 kΩ ±5%";
+      }
+      rawDetections.push({
+        xmin: +(0.04 + i * 0.09).toFixed(4),
+        ymin: 0.20,
+        xmax: +(0.09 + i * 0.09).toFixed(4),
+        ymax: 0.72,
+        vertical: true,
+        bandMode: 4,
+        bodyType: "carbon",
+        bands,
+        ohms,
+        tolerance: "±5%",
+        value: val,
+      });
+    }
+    for (let j = 0; j < 2; j++) {
+      rawDetections.push({
+        xmin: +(0.72 + j * 0.11).toFixed(4),
+        ymin: 0.20,
+        xmax: +(0.78 + j * 0.11).toFixed(4),
+        ymax: 0.72,
+        vertical: true,
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: ["brown", "black", "orange", "gold"],
+        ohms: 10000,
+        tolerance: "±5%",
+        value: "10 kΩ ±5%",
+      });
+    }
+
+    const grouped = Scanner.groupPreScannedResistors(rawDetections, "en");
+
+    // 2. Verify color_bands_locked behavior in footprintPicker on Move/Resize, + Draw Box, Split 1 Part, and ↻ Scan
+    const registered = {};
+    global.BeakerResistorScanner = Scanner;
+    global.window = {
+      BEAKER_I18N: enDict,
+      BeakerResistorScanner: Scanner,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+    };
+    global.document = {
+      documentElement: { getAttribute: (k) => (k === "lang" ? "en" : null) },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getElementById: () => null,
+    };
+    global.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    global.Alpine = {
+      data: (name, fn) => { registered[name] = fn; },
+    };
+
+    const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+    eval(code);
+    const m = code.match(/document\.addEventListener\("alpine:init",\s*\(\)\s*=>\s*\{([\s\S]*)\}\);\s*$/);
+    if (m) { eval(m[1]); }
+
+    let scanCallCount = 0;
+    Scanner.scanResistorBoxCrop = () => {
+      scanCallCount++;
+      return {
+        detected: true,
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: ["red", "red", "red", "gold", "brown"],
+        vertical: true,
+      };
+    };
+
+    const initItems = grouped.map((g, idx) => ({
+      uid: `grp-${idx}`,
+      included: true,
+      name: g.name,
+      mpn: "",
+      quantity: g.quantity,
+      categoryPath: "Electronics > Resistors",
+      isNewCategory: false,
+      approveNewCategory: true,
+      storageLocationId: "",
+      footprint: g.footprint,
+      imageUrl: "",
+      library: "Resistor_THT",
+      description: g.description,
+      value: g.value,
+      package: "Axial",
+      componentClass: "resistor",
+      resistorBandMode: g.bandMode,
+      resistorBodyType: g.bodyType,
+      resistorBands: g.bands,
+      color_bands_locked: false,
+      boxes: g.boxes.map((b, bIdx) => ({
+        id: `box-${idx}-${bIdx}`,
+        x: b.xmin,
+        y: b.ymin,
+        w: +(b.xmax - b.xmin).toFixed(4),
+        h: +(b.ymax - b.ymin).toFixed(4),
+      })),
+    }));
+
+    const inst = registered.footprintPicker(Scanner.DEFAULT_AXIAL_FOOTPRINT, "", initItems.length);
+    inst.$el = {
+      dataset: {
+        jobId: "job-lock-test",
+        userId: "1",
+        stagedImage: "",
+        inspectorItems: JSON.stringify(initItems),
+        detections: "[]",
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    inst.$refs = {};
+    inst.$nextTick = (cb) => cb();
+    inst.lookupForIndex = () => {};
+    inst.renderMacroCrop = () => {};
+    inst.init();
+    inst.macroSourceImg = { naturalWidth: 800, naturalHeight: 500 };
+    inst.macroImageLoaded = true;
+
+    // A) Initially unlocked: Move/Resize triggers auto-scan
+    const initialLocked = inst.isColorBandsLocked(0, 0);
+    inst.updateInspectorBoxRect(0, 0, { x: 0.05, y: 0.21, w: 0.05, h: 0.50 });
+    inst.commitInspectorBoxTransform(0, 0);
+    const scansAfterUnlockedMove = scanCallCount;
+
+    // B) Manual band click locks item #0 -> Move/Resize must NOT overwrite manual 470 kΩ ±5%
+    inst.setResistorActiveSlot(0, 0);
+    inst.pickResistorBandColor(0, "yellow");
+    inst.pickResistorBandColor(0, "violet");
+    inst.pickResistorBandColor(0, "yellow");
+    const lockedAfterPick = inst.isColorBandsLocked(0, 0);
+    const valAfterPick = inst.items[0].value;
+
+    inst.updateInspectorBoxRect(0, 0, { x: 0.06, y: 0.22, w: 0.06, h: 0.52 });
+    inst.commitInspectorBoxTransform(0, 0);
+    const scansAfterLockedMove = scanCallCount;
+    const valPreservedAfterMove = inst.items[0].value;
+
+    // C) Check 4/5 Bands toggle, Flip, and Apply to all also set color_bands_locked = true
+    inst.setColorBandsLocked(1, false);
+    inst.flipResistorBands(1);
+    const lockedAfterFlip = inst.isColorBandsLocked(1, 0);
+
+    inst.setColorBandsLocked(1, false);
+    inst.setResistorMode(1, 5);
+    const lockedAfterModeSwitch = inst.isColorBandsLocked(1, 0);
+
+    inst.setColorBandsLocked(1, false);
+    inst.applyToAllResistors(0);
+    const lockedAfterApplyAll = inst.isColorBandsLocked(1, 0);
+
+    // D) + Draw Box creates unlocked box and runs auto-scan immediately
+    const scansBeforeDraw = scanCallCount;
+    inst.commitDrawnBox({ x: 0.85, y: 0.25, w: 0.06, h: 0.45 });
+    const drawnIdx = inst.items.length - 1;
+    const scansAfterDraw = scanCallCount;
+    const drawnLocked = inst.isColorBandsLocked(drawnIdx, 0);
+
+    // E) Split 1 Part on group #0 detaches 1 part cleanly (7 -> 6)
+    inst.selectItem(0);
+    const qtyBeforeSplit = inst.items[0].quantity;
+    inst.splitActiveBox();
+    const qtyAfterSplit = inst.items[0].quantity;
+
+    // F) Explicit click on ↻ Scan (rescanResistorCrop) overrides color_bands_locked
+    const scansBeforeExplicitRescan = scanCallCount;
+    inst.rescanResistorCrop(0);
+    const scansAfterExplicitRescan = scanCallCount;
+    const valAfterExplicitRescan = inst.items[0].value;
+
+    console.log(JSON.stringify({
+      groupCount: grouped.length,
+      g0Name: grouped[0].name,
+      g0Value: grouped[0].value,
+      g0Qty: grouped[0].quantity,
+      g0Boxes: grouped[0].boxes.length,
+      g0Bands: grouped[0].bands,
+      g1Name: grouped[1].name,
+      g1Qty: grouped[1].quantity,
+      initialLocked,
+      scansAfterUnlockedMove,
+      lockedAfterPick,
+      valAfterPick,
+      scansAfterLockedMove,
+      valPreservedAfterMove,
+      lockedAfterFlip,
+      lockedAfterModeSwitch,
+      lockedAfterApplyAll,
+      drawnTriggeredScan: scansAfterDraw > scansBeforeDraw,
+      drawnLocked,
+      qtyBeforeSplit,
+      qtyAfterSplit,
+      explicitRescanRan: scansAfterExplicitRescan > scansBeforeExplicitRescan,
+      valAfterExplicitRescan,
+    }));
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    assert res["groupCount"] == 2
+    assert res["g0Name"] == "470 kOhm Resistor"
+    assert res["g0Value"] == "470 kΩ ±5%"
+    assert res["g0Qty"] == 7
+    assert res["g0Boxes"] == 7
+    assert res["g0Bands"] == ["yellow", "violet", "yellow", "gold"]
+    assert res["g1Name"] == "10 kOhm Resistor"
+    assert res["g1Qty"] == 2
+
+    assert res["initialLocked"] is False
+    assert res["scansAfterUnlockedMove"] == 1
+    assert res["lockedAfterPick"] is True
+    assert res["valAfterPick"] == "470 kΩ ±5%"
+    assert res["scansAfterLockedMove"] == 1, "Move/Resize must NOT rescan when color_bands_locked === true"
+    assert res["valPreservedAfterMove"] == "470 kΩ ±5%"
+    assert res["lockedAfterFlip"] is True
+    assert res["lockedAfterModeSwitch"] is True
+    assert res["lockedAfterApplyAll"] is True
+    assert res["drawnTriggeredScan"] is True
+    assert res["drawnLocked"] is False
+    assert res["qtyBeforeSplit"] == 7
+    assert res["qtyAfterSplit"] == 6
+    assert res["explicitRescanRan"] is True
+    assert res["valAfterExplicitRescan"] == "2.2 kΩ ±5%"
+
+    # Verify backend _build_prescan_resistor_outcome renders grouped chip #1 470 kOhm Resistor (7x)
+    grouped_payload = [
+        {
+            "xmin": 0.04,
+            "ymin": 0.20,
+            "xmax": 0.09,
+            "ymax": 0.72,
+            "quantity": 7,
+            "boxes": [
+                {
+                    "xmin": round(0.04 + i * 0.09, 4),
+                    "ymin": 0.20,
+                    "xmax": round(0.09 + i * 0.09, 4),
+                    "ymax": 0.72,
+                }
+                for i in range(7)
+            ],
+            "bandMode": 4,
+            "bodyType": "carbon",
+            "bands": ["yellow", "violet", "yellow", "gold"],
+            "ohms": 470000,
+            "e24Ohms": 470000,
+            "tolerance": "±5%",
+            "value": "470 kΩ ±5%",
+            "name": "470 kOhm Resistor",
+            "description": "Through-Hole Carbon Film Resistor, 470 kΩ ±5% (Axial)",
+            "package": "Axial",
+            "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+            "componentClass": "resistor",
+        }
+    ]
+    resp = await client.post(
+        "/items/capture/jobs",
+        data={
+            "prompt_text": "",
+            "prescan_resistors_json": json.dumps(grouped_payload),
+            "prescan_only": "true",
+        },
+        files={"upload_image": ("grouped_7_resistors.png", _make_png_bytes(), "image/png")},
+        headers={"HX-Request": "true"},
+    )
+    assert resp.status_code == 200
+    html = resp.text
+    import html as html_lib
+
+    unescaped_html = html_lib.unescape(html)
+    assert "470 kOhm Resistor" in unescaped_html
+    assert "(7x)" in unescaped_html
+    assert "inspector-split-part-btn" in unescaped_html
+    assert '"color_bands_locked": false' in unescaped_html
+

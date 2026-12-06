@@ -131,6 +131,7 @@
       "resistorBandMode": dattrs.get("resistor_band_mode", none),
       "resistorBodyType": dattrs.get("resistor_body_type", ""),
       "resistorBands": dattrs.get("resistor_bands", []),
+      "color_bands_locked": false,
       "ocrText": (ditem.ocr_text or ""),
       "detected_ocr": (ditem.ocr_text or ""),
       "boxes": item_ns.boxes
@@ -488,8 +489,8 @@
                         class="mono"
                         style="font-size: 0.72rem; color: var(--text-secondary);"
                         x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
-                        x-text="itemField({{ c_idx }}, 'quantity') + '×'"
-                      >{% if d_item.detected_quantity > 1 %}{{ d_item.detected_quantity }}×{% endif %}</span>
+                        x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
+                      >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
                     </button>
                     <button
                       type="button"
@@ -527,7 +528,7 @@
                         class="mono"
                         style="font-size: 0.72rem; color: var(--text-secondary);"
                         x-show="Number(dynIt.quantity || 1) > 1"
-                        x-text="dynIt.quantity + '×'"
+                        x-text="'(' + dynIt.quantity + 'x)'"
                       ></span>
                     </button>
                     <button

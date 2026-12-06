@@ -77,7 +77,176 @@
     return [h, s, v];
   }
 
-  function classifyHsvBand(rgb, isToleranceSlot = false) {
+  function rgbToLab(r, g, b) {
+    let rn = Math.max(0, Math.min(255, r)) / 255;
+    let gn = Math.max(0, Math.min(255, g)) / 255;
+    let bn = Math.max(0, Math.min(255, b)) / 255;
+    rn = rn > 0.04045 ? Math.pow((rn + 0.055) / 1.055, 2.4) : rn / 12.92;
+    gn = gn > 0.04045 ? Math.pow((gn + 0.055) / 1.055, 2.4) : gn / 12.92;
+    bn = bn > 0.04045 ? Math.pow((bn + 0.055) / 1.055, 2.4) : bn / 12.92;
+    const x = (rn * 0.4124564 + gn * 0.3575761 + bn * 0.1804375) / 0.95047;
+    const y = rn * 0.2126729 + gn * 0.7151522 + bn * 0.0721750;
+    const z = (rn * 0.0193339 + gn * 0.1191920 + bn * 0.9503041) / 1.08883;
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const fx = f(x);
+    const fy = f(y);
+    const fz = f(z);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  }
+
+  const IEC_COLORS_WITH_LAB = IEC_COLORS.map((c) => ({
+    ...c,
+    lab: rgbToLab(c.rgb[0], c.rgb[1], c.rgb[2]),
+  }));
+
+  const E24_MANTISSAS = new Set(E24_BASE.map((v) => Math.round(v * 10)));
+
+  /**
+   * Specular highlight detector: V > 0.88 && S < 0.22
+   */
+  function isSpecularHighlight(r, g, b) {
+    const [, s, v] = rgbToHsv(r, g, b);
+    return v > 0.88 && s < 0.22;
+  }
+
+  /**
+   * Contrast normalization / background subtraction relative to local resistor body color.
+   * Compensates both illuminant cast and semi-translucent body bleed-through in RGB & CIE Lab
+   * so Violet on warm beige carbon bodies does not drift into Reddish-Orange/Brown.
+   */
+  function normalizeRingAgainstBody(rgb, bodyRgb) {
+    const clampedRgb = [
+      Math.max(0, Math.min(255, Number(rgb[0]) || 0)),
+      Math.max(0, Math.min(255, Number(rgb[1]) || 0)),
+      Math.max(0, Math.min(255, Number(rgb[2]) || 0)),
+    ];
+    if (!Array.isArray(bodyRgb) || bodyRgb.length < 3) {
+      return { rgb: clampedRgb, lab: rgbToLab(clampedRgb[0], clampedRgb[1], clampedRgb[2]) };
+    }
+    const [, s, v] = rgbToHsv(clampedRgb[0], clampedRgb[1], clampedRgb[2]);
+    if (v < 0.20 || (v > 0.86 && s < 0.14)) {
+      return { rgb: clampedRgb, lab: rgbToLab(clampedRgb[0], clampedRgb[1], clampedRgb[2]) };
+    }
+
+    const isBlueBody =
+      (bodyRgb[2] > bodyRgb[0] * 0.82 && bodyRgb[1] > 110 && bodyRgb[2] > bodyRgb[0] + 6) ||
+      (bodyRgb[2] > 120 && bodyRgb[0] < 160);
+    const canonBody = isBlueBody ? [72, 158, 215] : [208, 182, 148];
+
+    const clampGain = (g) => Math.max(0.72, Math.min(1.38, g));
+    const gR = clampGain(canonBody[0] / Math.max(30, bodyRgb[0]));
+    const gG = clampGain(canonBody[1] / Math.max(30, bodyRgb[1]));
+    const gB = clampGain(canonBody[2] / Math.max(30, bodyRgb[2]));
+
+    let wbR = Math.min(255, clampedRgb[0] * gR);
+    let wbG = Math.min(255, clampedRgb[1] * gG);
+    let wbB = Math.min(255, clampedRgb[2] * gB);
+
+    const dr = wbR - canonBody[0];
+    const dg = wbG - canonBody[1];
+    const db = wbB - canonBody[2];
+    const distToBody = Math.sqrt(dr * dr + dg * dg + db * db);
+
+    const [, wba, wbb] = rgbToLab(wbR, wbG, wbB);
+    const [, cba, cbb] = rgbToLab(canonBody[0], canonBody[1], canonBody[2]);
+    const relDa = wba - cba * 0.45;
+    const relDb = wbb - cbb * 0.45;
+    const relChroma = Math.hypot(relDa, relDb);
+
+    if (relChroma > 12 && distToBody < 145) {
+      const alpha = Math.max(0.12, Math.min(0.36, (1 - distToBody / 170) * 0.42));
+      wbR = Math.max(0, Math.min(255, (wbR - alpha * canonBody[0]) / (1 - alpha)));
+      wbG = Math.max(0, Math.min(255, (wbG - alpha * canonBody[1]) / (1 - alpha)));
+      wbB = Math.max(0, Math.min(255, (wbB - alpha * canonBody[2]) / (1 - alpha)));
+    }
+
+    const [L, a, b] = rgbToLab(wbR, wbG, wbB);
+    const subScale = relChroma > 10 ? 0.22 : 0.0;
+    return {
+      rgb: [wbR, wbG, wbB],
+      lab: [L, a - cba * subScale, b - cbb * subScale],
+    };
+  }
+
+  /**
+   * Ranks IEC 60062 reference colors for a given slot ("digit" | "digit1" | "mult" | "tol" | "any")
+   * using body-subtracted CIE Lab distance.
+   */
+  function rankBandColors(rgb, bodyRgb = null, slotType = "any") {
+    const norm = normalizeRingAgainstBody(rgb, bodyRgb);
+    const [L, a, b] = norm.lab;
+    const [, s, v] = rgbToHsv(norm.rgb[0], norm.rgb[1], norm.rgb[2]);
+    const chroma = Math.hypot(a, b);
+
+    const scored = [];
+    for (const c of IEC_COLORS_WITH_LAB) {
+      if ((slotType === "digit" || slotType === "digit1") && c.digit === null) continue;
+      if (slotType === "digit1" && c.key === "black") continue;
+      if (slotType === "mult" && c.mult === null) continue;
+      if (slotType === "tol" && c.tol === null) continue;
+
+      let penalty = 0;
+      if (slotType === "mult" && (c.key === "gold" || c.key === "silver")) {
+        penalty += 10;
+      }
+      if (slotType === "tol" && (c.key === "gold" || c.key === "silver")) {
+        penalty -= 6;
+      }
+      if ((c.key === "grey" || c.key === "silver" || c.key === "white") && chroma > 18) {
+        penalty += (chroma - 18) * 1.1;
+      }
+      if (c.key === "yellow" && v < 0.72 && s < 0.72) {
+        penalty += 12;
+      }
+      if (c.key === "gold" && v > 0.88 && s > 0.82) {
+        penalty += 14;
+      }
+
+      const dL = (L - c.lab[0]) * 0.85;
+      const da = a - c.lab[1];
+      const db = b - c.lab[2];
+      const dist = Math.sqrt(dL * dL + da * da + db * db) + penalty;
+      scored.push({ color: COLOR_BY_KEY[c.key], key: c.key, dist });
+    }
+    scored.sort((x, y) => x.dist - y.dist);
+    return scored;
+  }
+
+  function goldSilverAnchorMargin(rgb, bodyRgb) {
+    const allRanked = rankBandColors(rgb, bodyRgb, "any");
+    let bestGoldSilver = Infinity;
+    let bestValidFirstDigit = Infinity;
+    for (const entry of allRanked) {
+      if (entry.key === "gold" || entry.key === "silver") {
+        if (entry.dist < bestGoldSilver) bestGoldSilver = entry.dist;
+      } else if (entry.color.digit !== null && entry.key !== "black") {
+        if (entry.dist < bestValidFirstDigit) bestValidFirstDigit = entry.dist;
+      }
+    }
+    // Additional metallic luster cue for gold vs bright yellow
+    const [, s, v] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+    let metallicBonus = 0;
+    if (s >= 0.25 && s <= 0.83 && v >= 0.42 && v <= 0.84) {
+      metallicBonus = 4;
+    } else if (s < 0.22 && v >= 0.48 && v <= 0.84) {
+      metallicBonus = 4;
+    }
+    return bestValidFirstDigit - bestGoldSilver + metallicBonus;
+  }
+
+  function classifyHsvBand(rgb, isToleranceSlot = false, bodyRgb = null) {
+    if (bodyRgb) {
+      const ranked = rankBandColors(rgb, bodyRgb, isToleranceSlot ? "tol" : "any");
+      if (ranked.length > 0) {
+        if (!isToleranceSlot && (ranked[0].key === "gold" || ranked[0].key === "silver")) {
+          const [, s, v] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+          if (ranked[0].key === "gold" && (s > 0.80 || v > 0.86)) {
+            return COLOR_BY_KEY.yellow;
+          }
+        }
+        return ranked[0].color;
+      }
+    }
     const [r, g, b] = rgb;
     const [h, s, v] = rgbToHsv(r, g, b);
 
@@ -391,75 +560,211 @@
   function analyzeHorizontalStripImageData(rgbaData, targetW, targetH, centerPct = 0.5) {
     const yMin = Math.max(4, Math.round(targetH * (centerPct - 0.16)));
     const yMax = Math.min(targetH - 4, Math.round(targetH * (centerPct + 0.16)));
+    const rowCount = Math.max(1, yMax - yMin);
 
     const profile = new Array(targetW);
     const hsvProfile = new Array(targetW);
+    const colIsGlare = new Uint8Array(targetW);
 
     for (let x = 0; x < targetW; x++) {
-      const rList = [];
-      const gList = [];
-      const bList = [];
+      const rClean = [];
+      const gClean = [];
+      const bClean = [];
+      const rAll = [];
+      const gAll = [];
+      const bAll = [];
+      let glarePixels = 0;
+
       for (let y = yMin; y < yMax; y++) {
         const idx = (y * targetW + x) * 4;
-        rList.push(rgbaData[idx]);
-        gList.push(rgbaData[idx + 1]);
-        bList.push(rgbaData[idx + 2]);
+        const r = rgbaData[idx];
+        const g = rgbaData[idx + 1];
+        const b = rgbaData[idx + 2];
+        rAll.push(r);
+        gAll.push(g);
+        bAll.push(b);
+        if (isSpecularHighlight(r, g, b)) {
+          glarePixels++;
+        } else {
+          rClean.push(r);
+          gClean.push(g);
+          bClean.push(b);
+        }
       }
-      rList.sort((a, b) => a - b);
-      gList.sort((a, b) => a - b);
-      bList.sort((a, b) => a - b);
-      const m = Math.floor(rList.length / 2);
-      const rgb = [rList[m] || 0, gList[m] || 0, bList[m] || 0];
+
+      // Suppress specular highlight pixels (V > 0.88 && S < 0.22) whenever underlying pigment rows exist
+      const useClean = rClean.length >= Math.max(2, Math.ceil(rowCount * 0.18));
+      const rSrc = useClean ? rClean : rAll;
+      const gSrc = useClean ? gClean : gAll;
+      const bSrc = useClean ? bClean : bAll;
+      if (!useClean && glarePixels > rowCount * 0.7) {
+        colIsGlare[x] = 1;
+      }
+
+      rSrc.sort((a, b) => a - b);
+      gSrc.sort((a, b) => a - b);
+      bSrc.sort((a, b) => a - b);
+      const m = Math.floor(rSrc.length / 2);
+      const rgb = [rSrc[m] || 0, gSrc[m] || 0, bSrc[m] || 0];
       profile[x] = rgb;
       hsvProfile[x] = rgbToHsv(rgb[0], rgb[1], rgb[2]);
+      if (isSpecularHighlight(rgb[0], rgb[1], rgb[2])) {
+        colIsGlare[x] = 1;
+      }
     }
 
-    const xStart = Math.round(targetW * 0.08);
-    const xEnd = Math.round(targetW * 0.92);
+    // Estimate resistor body color from central 50% core first (avoids padded wire leads/bench at crop ends)
+    const coreStart = Math.round(targetW * 0.24);
+    const coreEnd = Math.round(targetW * 0.76);
     const bgR = [];
     const bgG = [];
     const bgB = [];
-    for (let x = xStart; x <= xEnd; x++) {
+    for (let x = coreStart; x <= coreEnd; x++) {
+      if (colIsGlare[x]) continue;
       bgR.push(profile[x][0]);
       bgG.push(profile[x][1]);
       bgB.push(profile[x][2]);
+    }
+    if (!bgR.length) {
+      for (let x = coreStart; x <= coreEnd; x++) {
+        bgR.push(profile[x][0]);
+        bgG.push(profile[x][1]);
+        bgB.push(profile[x][2]);
+      }
     }
     bgR.sort((a, b) => a - b);
     bgG.sort((a, b) => a - b);
     bgB.sort((a, b) => a - b);
     const mid = Math.floor(bgR.length / 2);
-    const bodyRgb = [bgR[mid] || 215, bgG[mid] || 185, bgB[mid] || 145];
+    let bodyRgb = [bgR[mid] || 215, bgG[mid] || 185, bgB[mid] || 145];
     const [bgH, bgS] = rgbToHsv(bodyRgb[0], bodyRgb[1], bodyRgb[2]);
+
+    // Trim outer neutral wire-lead / bench-background margins when scanning a padded bounding box
+    const isBodyColumn = (x) => {
+      const [r, g, b] = profile[x];
+      const [, s, v] = hsvProfile[x];
+      if (v < 0.16) return false;
+      const warmBeige = r > b + 14 && s > 0.17;
+      const coolBlue = b > r + 14 && s > 0.20;
+      const drB = r - bodyRgb[0];
+      const dgB = g - bodyRgb[1];
+      const dbB = b - bodyRgb[2];
+      const nearCoreBody = bgS > 0.16 && Math.sqrt(drB * drB + dgB * dgB + dbB * dbB) <= 38;
+      return warmBeige || coolBlue || nearCoreBody;
+    };
+
+    let bodyLeft = -1;
+    let bodyRight = -1;
+    for (let x = 0; x < targetW; x++) {
+      if (isBodyColumn(x)) {
+        bodyLeft = x;
+        break;
+      }
+    }
+    for (let x = targetW - 1; x >= 0; x--) {
+      if (isBodyColumn(x)) {
+        bodyRight = x;
+        break;
+      }
+    }
+
+    let xStart = Math.round(targetW * 0.08);
+    let xEnd = Math.round(targetW * 0.92);
+    if (bodyLeft >= 0 && bodyRight - bodyLeft >= targetW * 0.38) {
+      const bodySpan = bodyRight - bodyLeft + 1;
+      const bodyInset = Math.max(6, Math.round(bodySpan * 0.06));
+      xStart = Math.max(xStart, bodyLeft + bodyInset);
+      xEnd = Math.min(xEnd, bodyRight - bodyInset);
+    }
+    const bodyLabInit = rgbToLab(bodyRgb[0], bodyRgb[1], bodyRgb[2]);
 
     const isBandCol = new Uint8Array(targetW);
     for (let x = xStart; x <= xEnd; x++) {
+      if (colIsGlare[x]) {
+        // Only treat a full-height bright neutral column as a candidate White band if it stands out strongly from body
+        const drG = profile[x][0] - bodyRgb[0];
+        const dgG = profile[x][1] - bodyRgb[1];
+        const dbG = profile[x][2] - bodyRgb[2];
+        const distG = Math.sqrt(drG * drG + dgG * dgG + dbG * dbG);
+        if (distG > 52 && bgS > 0.24) {
+          isBandCol[x] = 1;
+        }
+        continue;
+      }
       const [r, g, b] = profile[x];
       const [ph, ps, pv] = hsvProfile[x];
       const dr = r - bodyRgb[0];
       const dg = g - bodyRgb[1];
       const db = b - bodyRgb[2];
       const rgbDist = Math.sqrt(dr * dr + dg * dg + db * db);
+      const pLab = rgbToLab(r, g, b);
+      const labDist = Math.hypot(
+        pLab[0] - bodyLabInit[0],
+        pLab[1] - bodyLabInit[1],
+        pLab[2] - bodyLabInit[2]
+      );
       const hueDiff = Math.min(Math.abs(ph - bgH), 360 - Math.abs(ph - bgH));
 
       const isSaturatedRing = ps > bgS + 0.16;
-      const isDistinctHueRing = (hueDiff > 18 && ps > 0.34) || (hueDiff > 26 && ps > 0.22 && rgbDist > 42);
-      const isDarkRing = pv < 0.28;
+      const isDistinctHueRing =
+        (hueDiff > 18 && ps > 0.34) ||
+        (hueDiff > 24 && ps > 0.18 && (rgbDist > 40 || labDist > 22));
+      const isDarkRing = pv < 0.28 || (labDist > 26 && pLab[0] < bodyLabInit[0] - 20);
       const isBrightYellowOrWhite = pv > 0.78 && (ps > 0.55 || ps < 0.15) && rgbDist > 34;
-      const isNeutralRingOnBlueBody = bgS > 0.32 && ps < bgS - 0.20 && rgbDist > 36;
+      const isNeutralRingOnColoredBody = bgS > 0.26 && ps < bgS - 0.16 && (rgbDist > 36 || labDist > 22);
 
       if (
-        rgbDist > 32 &&
-        (isSaturatedRing || isDistinctHueRing || isDarkRing || isBrightYellowOrWhite || isNeutralRingOnBlueBody)
+        (rgbDist > 30 || labDist > 21) &&
+        (isSaturatedRing ||
+          isDistinctHueRing ||
+          isDarkRing ||
+          isBrightYellowOrWhite ||
+          isNeutralRingOnColoredBody)
       ) {
         isBandCol[x] = 1;
       }
     }
 
-    // Close 1px specular highlight gaps inside a ring
-    for (let x = xStart + 1; x < xEnd - 1; x++) {
-      if (!isBandCol[x] && isBandCol[x - 1] && isBandCol[x + 1]) {
-        isBandCol[x] = 1;
+    // Close specular highlight gaps (up to 4px wide) inside a ring along the scan axis
+    for (let gap = 1; gap <= 4; gap++) {
+      for (let x = xStart + 1; x <= xEnd - gap; x++) {
+        if (isBandCol[x - 1] && isBandCol[x + gap]) {
+          let allGlareOrGap = true;
+          for (let k = x; k < x + gap; k++) {
+            if (gap > 1 && !colIsGlare[k] && isBandCol[k]) continue;
+            if (gap > 2 && !colIsGlare[k]) {
+              allGlareOrGap = false;
+              break;
+            }
+          }
+          if (allGlareOrGap) {
+            for (let k = x; k < x + gap; k++) {
+              isBandCol[k] = 1;
+            }
+          }
+        }
       }
+    }
+
+    // Refine local body RGB mean from clean non-band, non-highlight resistor body columns
+    let bodySumR = 0;
+    let bodySumG = 0;
+    let bodySumB = 0;
+    let bodyCount = 0;
+    for (let x = xStart; x <= xEnd; x++) {
+      if (!isBandCol[x] && !colIsGlare[x]) {
+        bodySumR += profile[x][0];
+        bodySumG += profile[x][1];
+        bodySumB += profile[x][2];
+        bodyCount++;
+      }
+    }
+    if (bodyCount >= 8) {
+      bodyRgb = [
+        bodySumR / bodyCount,
+        bodySumG / bodyCount,
+        bodySumB / bodyCount,
+      ];
     }
 
     const rawSegments = [];
@@ -474,7 +779,14 @@
         const segEnd = isBandCol[x] && x === xEnd ? x : x - 1;
         const w = segEnd - segStart + 1;
         if (w >= 4 && w <= targetW * 0.18) {
-          rawSegments.push({ x1: segStart, x2: segEnd });
+          // Reject isolated pure-glare blotches on beige carbon bodies that have zero pigment columns
+          let nonGlareCols = 0;
+          for (let k = segStart; k <= segEnd; k++) {
+            if (!colIsGlare[k]) nonGlareCols++;
+          }
+          if (nonGlareCols > 0 || bgS > 0.28) {
+            rawSegments.push({ x1: segStart, x2: segEnd });
+          }
         }
       }
     }
@@ -490,25 +802,50 @@
 
     const segments = merged.map((seg) => {
       const w = seg.x2 - seg.x1 + 1;
-      const c1 = seg.x1 + Math.floor(w * 0.2);
-      const c2 = Math.max(c1, seg.x2 - Math.floor(w * 0.2));
+      const c1 = seg.x1 + Math.floor(w * 0.15);
+      const c2 = Math.max(c1, seg.x2 - Math.floor(w * 0.15));
+
+      // Suppress specular highlight columns (V > 0.88 && S < 0.22) inside the segment
       let sr = 0;
       let sg = 0;
       let sb = 0;
       let n = 0;
       for (let k = c1; k <= c2; k++) {
-        sr += profile[k][0];
-        sg += profile[k][1];
-        sb += profile[k][2];
-        n++;
+        if (!colIsGlare[k] && !isSpecularHighlight(profile[k][0], profile[k][1], profile[k][2])) {
+          sr += profile[k][0];
+          sg += profile[k][1];
+          sb += profile[k][2];
+          n++;
+        }
       }
+      // If inner core was covered by specular glare, check full segment width for non-glare pigment columns
+      if (n === 0) {
+        for (let k = seg.x1; k <= seg.x2; k++) {
+          if (!colIsGlare[k] && !isSpecularHighlight(profile[k][0], profile[k][1], profile[k][2])) {
+            sr += profile[k][0];
+            sg += profile[k][1];
+            sb += profile[k][2];
+            n++;
+          }
+        }
+      }
+      // Only fall back to glare-damped pixels if the entire band is genuinely bright neutral (e.g. White band)
+      if (n === 0) {
+        for (let k = c1; k <= c2; k++) {
+          sr += profile[k][0];
+          sg += profile[k][1];
+          sb += profile[k][2];
+          n++;
+        }
+      }
+
       const avgRgb = [sr / Math.max(1, n), sg / Math.max(1, n), sb / Math.max(1, n)];
       return {
         x1: seg.x1,
         x2: seg.x2,
         centerX: Math.round((seg.x1 + seg.x2) / 2),
         rgb: avgRgb,
-        previewColor: classifyHsvBand(avgRgb, false),
+        previewColor: classifyHsvBand(avgRgb, false, bodyRgb),
       };
     });
 
@@ -530,7 +867,8 @@
       };
     }
 
-    const use5Bands = segments.length >= 5 || (isBlueBody && segments.length >= 4);
+    const use5Bands =
+      (isBlueBody && segments.length >= 4) || (!isBlueBody && segments.length >= 5);
     let bandMode = use5Bands ? 5 : 4;
     let bodyType = use5Bands ? "metal" : isBlueBody ? "metal" : "carbon";
     let bands = ["yellow", "violet", "red", "gold", "brown"];
@@ -544,30 +882,47 @@
           picked = picked.slice().reverse();
         }
       }
-      const c1 = classifyHsvBand(picked[0].rgb, false);
-      const c2 = classifyHsvBand(picked[1].rgb, false);
-      const c3 = classifyHsvBand(picked[2].rgb, false);
-      const c4 = picked[3] ? classifyHsvBand(picked[3].rgb, false) : COLOR_BY_KEY.brown;
-      const c5 = picked[4]
-        ? classifyHsvBand(picked[4].rgb, true)
-        : isBlueBody
-          ? COLOR_BY_KEY.brown
-          : COLOR_BY_KEY.gold;
+      const r1 = rankBandColors(picked[0].rgb, bodyRgb, "digit1");
+      const r2 = rankBandColors(picked[1].rgb, bodyRgb, "digit");
+      const r3 = rankBandColors(picked[2].rgb, bodyRgb, "digit");
+      const r4 = picked[3] ? rankBandColors(picked[3].rgb, bodyRgb, "mult") : [{ key: "brown" }];
+      const r5 = picked[4]
+        ? rankBandColors(picked[4].rgb, bodyRgb, "tol")
+        : [{ key: isBlueBody ? "brown" : "gold" }];
 
       bands = [
-        c1.digit !== null && c1.key !== "black" ? c1.key : "brown",
-        c2.digit !== null ? c2.key : "black",
-        c3.digit !== null ? c3.key : "black",
-        c4.mult !== null ? c4.key : "brown",
-        c5.tol !== null ? c5.key : "brown",
+        r1[0]?.key || "brown",
+        r2[0]?.key || "black",
+        r3[0]?.key || "black",
+        r4[0]?.key || "brown",
+        r5[0]?.key || "brown",
       ];
     } else {
       let picked = segments.slice(0, 4);
       if (picked.length === 4) {
         const gapLeft = picked[1].centerX - picked[0].centerX;
         const gapRight = picked[3].centerX - picked[2].centerX;
-        if (gapLeft > gapRight * 1.35) {
+        const leftAnchor = goldSilverAnchorMargin(picked[0].rgb, bodyRgb);
+        const rightAnchor = goldSilverAnchorMargin(picked[3].rgb, bodyRgb);
+
+        // Prefer Gold / Silver on Band 4 as primary direction anchor for 4-band resistors
+        if (leftAnchor > 1.5 && leftAnchor > rightAnchor + 5) {
           picked = picked.slice().reverse();
+        } else if (rightAnchor > 1.5 && rightAnchor > leftAnchor + 5) {
+          // Keep forward: Band 4 already holds the Gold/Silver tolerance anchor
+        } else if (gapLeft > gapRight * 1.35) {
+          picked = picked.slice().reverse();
+        } else if (Math.abs(gapLeft - gapRight) <= Math.max(gapLeft, gapRight) * 0.25) {
+          // Symmetric gaps without distinct metallic anchor: prefer direction yielding an E24 mantissa
+          const fwdD1 = rankBandColors(picked[0].rgb, bodyRgb, "digit1")[0]?.color?.digit ?? 0;
+          const fwdD2 = rankBandColors(picked[1].rgb, bodyRgb, "digit")[0]?.color?.digit ?? 0;
+          const revD1 = rankBandColors(picked[3].rgb, bodyRgb, "digit1")[0]?.color?.digit ?? 0;
+          const revD2 = rankBandColors(picked[2].rgb, bodyRgb, "digit")[0]?.color?.digit ?? 0;
+          const fwdIsE24 = E24_MANTISSAS.has(fwdD1 * 10 + fwdD2);
+          const revIsE24 = E24_MANTISSAS.has(revD1 * 10 + revD2);
+          if (!fwdIsE24 && revIsE24) {
+            picked = picked.slice().reverse();
+          }
         }
       } else if (picked.length === 3) {
         const distLeft = picked[0].centerX - xStart;
@@ -577,18 +932,61 @@
         }
       }
 
-      const c1 = classifyHsvBand(picked[0].rgb, false);
-      const c2 = classifyHsvBand(picked[1].rgb, false);
-      const c3 = classifyHsvBand(picked[2].rgb, false);
-      const c4 = picked[3] ? classifyHsvBand(picked[3].rgb, true) : COLOR_BY_KEY.gold;
+      const r1 = rankBandColors(picked[0].rgb, bodyRgb, "digit1");
+      const r2 = rankBandColors(picked[1].rgb, bodyRgb, "digit");
+      const r3 = rankBandColors(picked[2].rgb, bodyRgb, "mult");
+      const r4 = picked[3] ? rankBandColors(picked[3].rgb, bodyRgb, "tol") : [{ key: "gold", dist: 0 }];
 
-      bands = [
-        c1.digit !== null && c1.key !== "black" ? c1.key : "red",
-        c2.digit !== null ? c2.key : "red",
-        c3.mult !== null ? c3.key : "brown",
-        c4.tol !== null ? c4.key : "gold",
-        "brown",
-      ];
+      let b0Key = r1[0]?.key || "red";
+      let b1Key = r2[0]?.key || "red";
+      let b2Key = r3[0]?.key || "brown";
+      const b3Key = r4[0]?.key || "gold";
+
+      // E24 Plausibility Snapping when decoded mantissa is non-E24 and color distance is close
+      const d0Top = COLOR_BY_KEY[b0Key]?.digit ?? 2;
+      const d1Top = COLOR_BY_KEY[b1Key]?.digit ?? 2;
+      const rawMantissa = d0Top * 10 + d1Top;
+
+      if (!E24_MANTISSAS.has(rawMantissa)) {
+        const margin0 = (r1[1]?.dist ?? 99) - (r1[0]?.dist ?? 0);
+        const margin1 = (r2[1]?.dist ?? 99) - (r2[0]?.dist ?? 0);
+        const uncertain =
+          margin0 < 22 || margin1 < 22 || (r1[0]?.dist ?? 0) > 18 || (r2[0]?.dist ?? 0) > 18;
+
+        if (uncertain) {
+          let bestPairScore = Infinity;
+          let bestPair = null;
+          const cands0 = r1.filter((c) => c.dist - (r1[0]?.dist ?? 0) <= 24).slice(0, 4);
+          const cands1 = r2.filter((c) => c.dist - (r2[0]?.dist ?? 0) <= 24).slice(0, 4);
+          for (const c0 of cands0) {
+            for (const c1 of cands1) {
+              const m = (c0.color.digit ?? 0) * 10 + (c1.color.digit ?? 0);
+              if (E24_MANTISSAS.has(m)) {
+                const score = c0.dist + c1.dist;
+                if (score < bestPairScore) {
+                  bestPairScore = score;
+                  bestPair = [c0.key, c1.key];
+                }
+              }
+            }
+          }
+          if (bestPair) {
+            b0Key = bestPair[0];
+            b1Key = bestPair[1];
+          } else {
+            const rawOhms = rawMantissa * (COLOR_BY_KEY[b2Key]?.mult ?? 1);
+            const e24Info = findNearestESeries(rawOhms, 4);
+            if (e24Info.nearestOhms > 0) {
+              const snapped = encodeOhmsToBands(e24Info.nearestOhms, 4, [b0Key, b1Key, b2Key, b3Key, "brown"]);
+              b0Key = snapped[0];
+              b1Key = snapped[1];
+              b2Key = snapped[2];
+            }
+          }
+        }
+      }
+
+      bands = [b0Key, b1Key, b2Key, b3Key, "brown"];
     }
 
     const calc = calculateFromBands(bands, bandMode, bodyType);
@@ -911,11 +1309,248 @@
   }
 
   /**
-   * Stage 0 + Stage 3 Pre-Scan on full uploaded/captured image.
-   * Returns individual normalized bounding boxes + decoded resistor values for every
-   * axial resistor detected in the image (horizontal or vertical, single or taped row).
+   * Computes a majority-vote resistor decoding across multiple detected resistor entries
+   * (e.g. an aligned row or E24-bucketed group) so isolated specular-highlight outliers
+   * do not corrupt the group's color bands or nominal E24 resistance value.
    */
-  function preScanImageElement(sourceEl, explicitLocale = null) {
+  function majorityVoteResistors(entries, explicitLocale = null) {
+    const locale = resolveLocale(explicitLocale);
+    const valid = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+    if (!valid.length) {
+      return calculateFromBands(["yellow", "violet", "red", "gold"], 4, "carbon", locale);
+    }
+
+    let count5 = 0;
+    let countMetal = 0;
+    for (const e of valid) {
+      if (Number(e.bandMode) === 5) count5++;
+      if (e.bodyType === "metal") countMetal++;
+    }
+    const bandMode = count5 > valid.length / 2 ? 5 : 4;
+    const bodyType = countMetal > valid.length / 2 ? "metal" : (bandMode === 5 ? "metal" : "carbon");
+
+    // 1) E24-snapped ohms majority vote across individual entries
+    const e24Buckets = new Map();
+    for (const e of valid) {
+      const rawOhms = Number(e.ohms) || parseResistanceString(e.value) || 0;
+      const e24Ohms = rawOhms > 0 ? findNearestESeries(rawOhms, 4).nearestOhms : 0;
+      const key = String(e24Ohms);
+      if (!e24Buckets.has(key)) {
+        e24Buckets.set(key, { e24Ohms, members: [] });
+      }
+      e24Buckets.get(key).members.push(e);
+    }
+
+    let dominantBucket = null;
+    for (const bucket of e24Buckets.values()) {
+      if (!dominantBucket || bucket.members.length > dominantBucket.members.length) {
+        dominantBucket = bucket;
+      }
+    }
+
+    // 2) Per-slot majority vote over bands (preferring members matching dominant E24 when >=2 agree)
+    const votePool =
+      dominantBucket && dominantBucket.members.length >= 2 ? dominantBucket.members : valid;
+    const votedBands = [];
+    for (let slot = 0; slot < bandMode; slot++) {
+      const counts = new Map();
+      for (const m of votePool) {
+        const bArr = Array.isArray(m.bands) ? m.bands : [];
+        const colorKey = bArr[slot];
+        if (colorKey && isColorValidForSlot(colorKey, bandMode, slot)) {
+          counts.set(colorKey, (counts.get(colorKey) || 0) + 1);
+        }
+      }
+      let bestColor = null;
+      let bestCnt = -1;
+      for (const [k, cnt] of counts.entries()) {
+        if (cnt > bestCnt) {
+          bestCnt = cnt;
+          bestColor = k;
+        }
+      }
+      votedBands.push(bestColor);
+    }
+
+    let finalBands = sanitizeBands(votedBands, bandMode, bodyType);
+    let calc = calculateFromBands(finalBands, bandMode, bodyType, locale);
+
+    // Ensure 4-band majority result snaps cleanly to dominant E24 value if slot-wise vote landed off-grid
+    if (bandMode === 4 && calc.ohms > 0 && !calc.eSeries.exact) {
+      const targetE24 =
+        dominantBucket && dominantBucket.e24Ohms > 0
+          ? dominantBucket.e24Ohms
+          : calc.eSeries.nearestOhms;
+      if (targetE24 > 0) {
+        finalBands = encodeOhmsToBands(targetE24, 4, finalBands);
+        calc = calculateFromBands(finalBands, bandMode, bodyType, locale);
+      }
+    }
+
+    return calc;
+  }
+
+  /**
+   * Groups pre-scanned individual axial resistor detections by identical / E24-rounded
+   * resistance value (with row-level outlier absorption via Majority Vote).
+   * Default output has 1 group per value (`boxes: [...]`, `quantity = boxes.length`).
+   */
+  function groupPreScannedResistors(rawDetections, explicitLocale = null) {
+    const locale = resolveLocale(explicitLocale);
+    const list = Array.isArray(rawDetections)
+      ? rawDetections.filter((d) => d && typeof d === "object")
+      : [];
+    if (!list.length) return [];
+
+    const normalized = list.map((d) => {
+      const mode = Number(d.bandMode) === 5 ? 5 : 4;
+      const body = d.bodyType === "metal" ? "metal" : (mode === 5 ? "metal" : "carbon");
+      const rawOhms =
+        Number(d.ohms) > 0
+          ? Number(d.ohms)
+          : parseResistanceString(d.value) ||
+            (Array.isArray(d.bands) && d.bands.length >= 3
+              ? calculateFromBands(d.bands, mode, body, locale).ohms
+              : 0);
+      const e24Ohms = rawOhms > 0 ? findNearestESeries(rawOhms, 4).nearestOhms : 0;
+      const bands = Array.isArray(d.bands) && d.bands.length >= 3
+        ? sanitizeBands(d.bands, mode, body).slice(0, mode)
+        : encodeOhmsToBands(e24Ohms || 4700, mode).slice(0, mode);
+      return {
+        ...d,
+        bandMode: mode,
+        bodyType: body,
+        bands,
+        ohms: rawOhms,
+        e24Ohms,
+      };
+    });
+
+    // Step 1: Row-level Majority Vote for aligned parallel resistor strips (absorbs 1-band glare outliers)
+    if (normalized.length >= 3) {
+      const rowClusters = [];
+      for (let i = 0; i < normalized.length; i++) {
+        const item = normalized[i];
+        const cy = ((Number(item.ymin) || 0) + (Number(item.ymax) || 0)) / 2;
+        const cx = ((Number(item.xmin) || 0) + (Number(item.xmax) || 0)) / 2;
+        const isVert = Boolean(item.vertical);
+        let placed = false;
+        for (const rc of rowClusters) {
+          if (rc.vertical !== isVert || rc.bodyType !== item.bodyType) continue;
+          const aligned = isVert ? Math.abs(cy - rc.avgCy) <= 0.14 : Math.abs(cx - rc.avgCx) <= 0.14;
+          if (aligned) {
+            rc.indices.push(i);
+            rc.avgCy = (rc.avgCy * (rc.indices.length - 1) + cy) / rc.indices.length;
+            rc.avgCx = (rc.avgCx * (rc.indices.length - 1) + cx) / rc.indices.length;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) {
+          rowClusters.push({
+            vertical: isVert,
+            bodyType: item.bodyType,
+            avgCy: cy,
+            avgCx: cx,
+            indices: [i],
+          });
+        }
+      }
+
+      for (const rc of rowClusters) {
+        if (rc.indices.length < 3) continue;
+        const members = rc.indices.map((idx) => normalized[idx]);
+        const e24Counts = new Map();
+        for (const m of members) {
+          e24Counts.set(m.e24Ohms, (e24Counts.get(m.e24Ohms) || 0) + 1);
+        }
+        let topE24 = 0;
+        let topCnt = 0;
+        for (const [val, cnt] of e24Counts.entries()) {
+          if (cnt > topCnt) {
+            topCnt = cnt;
+            topE24 = val;
+          }
+        }
+        // If >=55% of an aligned row share the same E24 value, absorb single-band glare outliers in that row
+        if (topE24 > 0 && topCnt >= 2 && topCnt / members.length >= 0.55) {
+          const majCalc = majorityVoteResistors(
+            members.filter((m) => m.e24Ohms === topE24),
+            locale
+          );
+          const majBands = majCalc.bands.slice(0, majCalc.bandMode);
+          for (const idx of rc.indices) {
+            const cand = normalized[idx];
+            if (cand.e24Ohms === topE24 || cand.bandMode !== majCalc.bandMode) continue;
+            let matchingBands = 0;
+            for (let s = 0; s < majBands.length; s++) {
+              if (cand.bands[s] === majBands[s]) matchingBands++;
+            }
+            if (matchingBands >= majBands.length - 1) {
+              cand.e24Ohms = topE24;
+            }
+          }
+        }
+      }
+    }
+
+    // Step 2: Group by identical E24-rounded resistance value & bodyMode, preserving first-seen order
+    const groupsByKey = new Map();
+    for (const item of normalized) {
+      const groupKey = `${item.bandMode}:${item.e24Ohms || item.ohms || 0}`;
+      if (!groupsByKey.has(groupKey)) {
+        groupsByKey.set(groupKey, []);
+      }
+      groupsByKey.get(groupKey).push(item);
+    }
+
+    const groupedOut = [];
+    for (const members of groupsByKey.values()) {
+      const voted = majorityVoteResistors(members, locale);
+      const boxes = members.map((m) => ({
+        xmin: m.xmin,
+        ymin: m.ymin,
+        xmax: m.xmax,
+        ymax: m.ymax,
+        vertical: Boolean(m.vertical),
+        bands: m.bands,
+        ohms: m.ohms,
+        value: m.value,
+      }));
+      const first = boxes[0];
+      groupedOut.push({
+        xmin: first.xmin,
+        ymin: first.ymin,
+        xmax: first.xmax,
+        ymax: first.ymax,
+        vertical: first.vertical,
+        quantity: boxes.length,
+        boxes,
+        bandMode: voted.bandMode,
+        bodyType: voted.bodyType,
+        bands: voted.bands.slice(0, voted.bandMode),
+        ohms: voted.ohms,
+        e24Ohms: findNearestESeries(voted.ohms, 4).nearestOhms,
+        tolerance: voted.tolerance,
+        value: voted.formattedValue,
+        name: voted.componentName,
+        description: voted.description,
+        categoryPath: ["Electronics", "Resistors"],
+        package: "Axial",
+        footprint: DEFAULT_AXIAL_FOOTPRINT,
+        componentClass: "resistor",
+      });
+    }
+
+    return groupedOut;
+  }
+
+  /**
+   * Stage 0 + Stage 3 Pre-Scan on full uploaded/captured image.
+   * By default (`options.groupByValue !== false`), groups detected resistors by identical / E24-snapped
+   * resistance value using Majority Vote across individual boxes (`boxes: [...]`, `quantity = boxes.length`).
+   */
+  function preScanImageElement(sourceEl, explicitLocale = null, options = {}) {
     const srcW = sourceEl && (sourceEl.naturalWidth || sourceEl.videoWidth || sourceEl.width || 0);
     const srcH = sourceEl && (sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height || 0);
     if (!srcW || !srcH) return [];
@@ -924,7 +1559,7 @@
     if (!clusters.length) return [];
 
     const locale = resolveLocale(explicitLocale);
-    const out = [];
+    const rawDetections = [];
 
     for (const cluster of clusters) {
       const bw = Math.max(8, cluster.x2 - cluster.x1);
@@ -955,7 +1590,7 @@
       const ymax = Math.max(ymin + 0.015, Math.min(1, (cluster.y2 + padAlongY) / srcH));
 
       const round4 = (v) => Math.round(v * 10000) / 10000;
-      out.push({
+      rawDetections.push({
         xmin: round4(xmin),
         ymin: round4(ymin),
         xmax: round4(xmax),
@@ -976,7 +1611,10 @@
       });
     }
 
-    return out;
+    if (options && options.groupByValue === false) {
+      return rawDetections;
+    }
+    return groupPreScannedResistors(rawDetections, locale);
   }
 
   return {
@@ -984,6 +1622,10 @@
     COLOR_BY_KEY,
     DEFAULT_AXIAL_FOOTPRINT,
     rgbToHsv,
+    rgbToLab,
+    isSpecularHighlight,
+    normalizeRingAgainstBody,
+    rankBandColors,
     classifyHsvBand,
     formatOhms,
     formatAsciiOhms,
@@ -1000,6 +1642,8 @@
     locateResistorBodiesInRgba,
     locateAllResistorBodies,
     scanResistorBoxCrop,
+    majorityVoteResistors,
+    groupPreScannedResistors,
     preScanImageElement,
   };
 });
