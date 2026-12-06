@@ -173,6 +173,10 @@
           >
         </label>
 
+        <p class="capture-dropzone-tip" data-testid="capture-dropzone-tip">
+          {{ t("capture.dropzone_bundle_tip") }}
+        </p>
+
         <!-- Live Browser Webcam Stream (getUserMedia) -->
         <div class="webcam-stage" x-show="webcamActive" x-cloak style="margin-top: 0;">
           <video x-ref="webcamVideo" autoplay playsinline muted></video>

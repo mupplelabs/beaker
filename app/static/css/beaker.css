@@ -1896,6 +1896,28 @@ dialog.kiosk-dialog::backdrop {
   font-weight: 700;
 }
 
+.chip-clear-boxes-btn {
+  border-color: rgba(244, 63, 94, 0.42);
+  color: var(--rose, #fb7185);
+}
+
+.chip-clear-boxes-btn:hover {
+  border-color: rgba(244, 63, 94, 0.75);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+.chip-undo-clear-btn {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--cyan);
+}
+
+@media (pointer: coarse), (max-width: 767px) {
+  .chip-bulk-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+
 .kiosk-mode .chip-bulk-btn {
   min-block-size: var(--touch-min);
   min-inline-size: var(--touch-min);
@@ -3083,6 +3105,13 @@ progress.beaker-progress::-moz-progress-bar {
 
 .capture-dropzone-sub {
   font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.capture-dropzone-tip {
+  margin: 7px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.38;
   color: var(--text-secondary);
 }
 

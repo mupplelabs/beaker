@@ -1276,6 +1276,7 @@ document.addEventListener("alpine:init", () => {
     boxCursorByUid: {},
     stageViewMode: "overview",
     drawBoxMode: false,
+    clearedBoxesUndoSnapshot: null,
     boxTransformInFlight: false,
     boxModifiedBeforeDrag: false,
     macroRotation: 0,
@@ -2059,7 +2060,13 @@ document.addEventListener("alpine:init", () => {
           accordionOpen: Boolean(it.accordionOpen),
           name: it.name || "",
           mpn: it.mpn || "",
-          quantity: typeof it.quantity === "number" ? it.quantity : Number(it.quantity) || 0,
+          quantity:
+            typeof it.quantity === "number" && Number.isFinite(it.quantity)
+              ? it.quantity
+              : Number.isFinite(Number(it.quantity))
+                ? Number(it.quantity)
+                : 0,
+          quantityManualOverride: Boolean(it.quantityManualOverride),
           categoryPath: it.categoryPath || "Electronics",
           isNewCategory: Boolean(it.isNewCategory),
           approveNewCategory: it.approveNewCategory !== false,
@@ -2293,6 +2300,7 @@ document.addEventListener("alpine:init", () => {
             name: it.name ?? "",
             mpn: it.mpn ?? "",
             quantity: Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 1,
+            quantityManualOverride: Boolean(it.quantityManualOverride),
             categoryPath: it.categoryPath || "Electronics",
             isNewCategory: Boolean(it.isNewCategory),
             approveNewCategory: it.approveNewCategory !== false,
@@ -2915,6 +2923,84 @@ document.addEventListener("alpine:init", () => {
       this.scheduleSaveState(true);
     },
 
+    markQuantityManual(idx) {
+      const it = this.items[idx];
+      if (!it) return;
+      it.quantityManualOverride = true;
+      this.scheduleSaveState(false);
+    },
+
+    totalBoxCount() {
+      return this.items.reduce(
+        (sum, it) => sum + (it && Array.isArray(it.boxes) ? it.boxes.length : 0),
+        0
+      );
+    },
+
+    canUndoClearBoxes() {
+      return Boolean(this.clearedBoxesUndoSnapshot);
+    },
+
+    clearAllBoxes() {
+      if (this.totalBoxCount() === 0) return;
+      this.endInspectorBoxTransform();
+      this.clearedBoxesUndoSnapshot = this.serializeInspectorState();
+
+      const anchorIdx =
+        this.currentIndex >= 0 && this.currentIndex < this.initialServerCount
+          ? this.currentIndex
+          : 0;
+      if (this.items.length > this.initialServerCount) {
+        this.items.splice(this.initialServerCount);
+      }
+
+      const anchor = this.items[anchorIdx] || this.items[0];
+      if (!anchor) return;
+      const realAnchorIdx = this.items.indexOf(anchor);
+      const prevBoxCount = Array.isArray(anchor.boxes) ? anchor.boxes.length : 0;
+
+      anchor.included = true;
+      anchor.mergedIntoUid = "";
+      if (
+        !anchor.quantityManualOverride &&
+        prevBoxCount > 1 &&
+        Number(anchor.quantity) === prevBoxCount
+      ) {
+        anchor.quantity = 1;
+      }
+      anchor.boxes = [];
+
+      const nextExcluded = {};
+      this.items.forEach((it, idx) => {
+        if (!it || idx === realAnchorIdx) return;
+        it.included = false;
+        it.mergedIntoUid = anchor.uid;
+        it.boxes = [];
+        nextExcluded[idx] = true;
+      });
+      this.excludedMap = nextExcluded;
+      this.boxCursorByUid = { ...this.boxCursorByUid, [anchor.uid]: 0 };
+      this.batchTotal = this.items.length;
+      this.drawBoxMode = false;
+      if (this.stageViewMode === "loupe") {
+        this.stageViewMode = "overview";
+      }
+      this.selectItem(realAnchorIdx);
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.scheduleSaveState(true);
+    },
+
+    undoClearBoxes() {
+      if (!this.clearedBoxesUndoSnapshot) return;
+      const snap = this.clearedBoxesUndoSnapshot;
+      this.clearedBoxesUndoSnapshot = null;
+      this.endInspectorBoxTransform();
+      this.applySavedSnapshot(snap);
+      this.$nextTick(() => this.renderMacroCrop());
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.scheduleSaveState(true);
+    },
+
     itemBoxCount(idx) {
       const it = this.items[idx];
       return it && Array.isArray(it.boxes) ? it.boxes.length : 0;
@@ -3011,10 +3097,50 @@ document.addEventListener("alpine:init", () => {
     },
 
     commitDrawnBox(rect) {
-      const refItem = this.items[this.currentIndex] || this.items[0] || null;
+      const curIdx = this.currentIndex;
+      const curItem = this.items[curIdx] || null;
+      const refItem = curItem || this.items[0] || null;
+      const clampedRect = window.beakerClampNormalizedBox(rect, window.BEAKER_BBOX_MIN_SIZE);
+
+      // If the active included item has no bounding boxes yet (e.g. after Clear Boxes or offline scan),
+      // attach the newly drawn reference box directly to it without resetting any manual Quantity override.
+      if (
+        curItem &&
+        this.isIncluded(curIdx) &&
+        !curItem.mergedIntoUid &&
+        (!Array.isArray(curItem.boxes) || curItem.boxes.length === 0)
+      ) {
+        const attachBox = {
+          id: `box-${curItem.uid || "item-" + curIdx}-${++this.uidSeq}`,
+          x: clampedRect.x,
+          y: clampedRect.y,
+          w: clampedRect.w,
+          h: clampedRect.h,
+          original_bbox: { ...clampedRect },
+          label: curItem.name || "",
+          ocr: curItem.ocrText || "",
+          color_bands_locked: false,
+        };
+        curItem.boxes = [attachBox];
+        curItem.isManualBox = true;
+        this.boxCursorByUid = { ...this.boxCursorByUid, [curItem.uid]: 0 };
+        this.drawBoxMode = false;
+        this.selectItem(curIdx);
+        if (this.macroImageLoaded && this.isResistorItem(curIdx)) {
+          this.setColorBandsLocked(curIdx, false);
+          this.scanResistorItemCrop(curIdx, {
+            applyToFields: true,
+            renderPreview: false,
+            singleActiveBox: true,
+          });
+        }
+        this.$nextTick(() => this.renderMacroCrop());
+        this.scheduleSaveState(true);
+        return;
+      }
+
       const nextNum = this.items.length + 1;
       const uid = `manual-${Date.now()}-${++this.uidSeq}`;
-      const clampedRect = window.beakerClampNormalizedBox(rect, window.BEAKER_BBOX_MIN_SIZE);
       const newBox = {
         id: `box-${uid}`,
         x: clampedRect.x,
@@ -3038,6 +3164,7 @@ document.addEventListener("alpine:init", () => {
         name: window.beakerT("capture.manual_part_default_name", { num: nextNum }),
         mpn: "",
         quantity: 1,
+        quantityManualOverride: false,
         categoryPath: refItem ? refItem.categoryPath || "Electronics" : "Electronics",
         isNewCategory: false,
         approveNewCategory: true,
@@ -3114,6 +3241,7 @@ document.addEventListener("alpine:init", () => {
         name: src.name || window.beakerT("capture.manual_part_default_name", { num: idx + 2 }),
         mpn: src.mpn || "",
         quantity: 1,
+        quantityManualOverride: false,
         categoryPath: src.categoryPath || "Electronics",
         isNewCategory: Boolean(src.isNewCategory),
         approveNewCategory: src.approveNewCategory !== false,
@@ -3166,7 +3294,9 @@ document.addEventListener("alpine:init", () => {
         const bIdx = this.activeBoxIndexFor(idx);
         const remaining = boxes.filter((_, i) => i !== bIdx);
         src.boxes = remaining;
-        src.quantity = remaining.length;
+        if (!src.quantityManualOverride) {
+          src.quantity = remaining.length;
+        }
         const nextBoxIdx = Math.min(bIdx, Math.max(0, remaining.length - 1));
         this.boxCursorByUid = {
           ...this.boxCursorByUid,
@@ -3346,8 +3476,10 @@ document.addEventListener("alpine:init", () => {
                     ]
                   : null,
               };
+              const parsedQty = Number(it.quantity);
+              const baseQty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
               const defaultQty =
-                normBoxes.length > 0 ? normBoxes.length : Math.max(1, Number(it.quantity) || 1);
+                normBoxes.length > 1 ? Math.max(normBoxes.length, baseQty) : baseQty;
               return {
                 uid: it.uid || `item-${idx}`,
                 included: it.included !== false,
@@ -3360,6 +3492,7 @@ document.addEventListener("alpine:init", () => {
                 name: it.name || "",
                 mpn: it.mpn || "",
                 quantity: defaultQty,
+                quantityManualOverride: Boolean(it.quantityManualOverride),
                 categoryPath: it.categoryPath || "Electronics",
                 isNewCategory: Boolean(it.isNewCategory),
                 approveNewCategory: it.approveNewCategory !== false,

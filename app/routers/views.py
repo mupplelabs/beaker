@@ -2115,7 +2115,7 @@ async def create_items_batch_form(
     should_contribute = contribute_raw.lower() in ("true", "1", "on", "yes")
 
     try:
-        item_count = max(0, min(50, int(str(form.get("item_count") or "0"))))
+        item_count = max(0, min(250, int(str(form.get("item_count") or "0"))))
     except ValueError:
         item_count = 0
 

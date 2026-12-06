@@ -38,7 +38,7 @@
   <!-- =====================================================================
        STATE 2: PartLens-Inspired Scroll-Free 100vh Single-Item Inspector
        ===================================================================== -->
-  {% set ns = namespace(fp_init=[], det_init=[]) %}
+  {% set ns = namespace(fp_init=[], det_init=[], total_boxes=0) %}
   {% for b in box_list %}
     {% set ns.det_init = ns.det_init + [{
       "idx": loop.index0,
@@ -104,7 +104,9 @@
         "ocr": (ditem.ocr_text or "")
       }] %}
     {% endif %}
-    {% set eff_qty = (item_ns.boxes | length) if (item_ns.boxes | length) > 0 else (ditem.detected_quantity if ditem.detected_quantity else 1) %}
+    {% set raw_det_qty = ditem.detected_quantity if ditem.detected_quantity else 1 %}
+    {% set eff_qty = (item_ns.boxes | length) if (item_ns.boxes | length) > raw_det_qty else raw_det_qty %}
+    {% set ns.total_boxes = ns.total_boxes + (item_ns.boxes | length) %}
     {% set ns.fp_init = ns.fp_init + [{
       "uid": "item-" ~ idx,
       "included": true,
@@ -113,6 +115,7 @@
       "name": ditem.suggested_name,
       "mpn": dattrs.get("mpn", ""),
       "quantity": eff_qty,
+      "quantityManualOverride": false,
       "categoryPath": (ditem.category_path | join(" > ")),
       "isNewCategory": (true if ditem.is_new_category else false),
       "approveNewCategory": true,
@@ -619,12 +622,14 @@
 
               <div
                 class="inspector-chip-bulk-pills"
-                x-show="items.length > 1"
-                {% if not is_multi %}x-cloak{% endif %}
+                x-show="visibleItemIndices().length > 1 || (Boolean(stagedImageUrl) && (totalBoxCount() > 0 || canUndoClearBoxes()))"
+                {% if not is_multi and (not eff_staged_url or ns.total_boxes == 0) %}x-cloak{% endif %}
               >
                 <button
                   type="button"
                   class="btn chip-bulk-btn"
+                  x-show="visibleItemIndices().length > 1"
+                  {% if not is_multi %}x-cloak{% endif %}
                   @click="selectAllBatch()"
                 >
                   {{ t("capture.chip_all_btn") }}
@@ -632,9 +637,35 @@
                 <button
                   type="button"
                   class="btn chip-bulk-btn"
+                  x-show="visibleItemIndices().length > 1"
+                  {% if not is_multi %}x-cloak{% endif %}
                   @click="deselectAllBatch()"
                 >
                   {{ t("capture.chip_none_btn") }}
+                </button>
+                <button
+                  type="button"
+                  id="inspector-clear-boxes-btn"
+                  data-testid="clear-boxes-btn"
+                  class="btn chip-bulk-btn chip-clear-boxes-btn"
+                  x-show="Boolean(stagedImageUrl) && totalBoxCount() > 0"
+                  {% if not eff_staged_url or ns.total_boxes == 0 %}x-cloak{% endif %}
+                  @click="clearAllBoxes()"
+                  title="{{ t('capture.clear_boxes_hint') }}"
+                >
+                  {{ t("capture.clear_boxes_btn") }}
+                </button>
+                <button
+                  type="button"
+                  id="inspector-undo-clear-boxes-btn"
+                  data-testid="undo-clear-boxes-btn"
+                  class="btn chip-bulk-btn chip-undo-clear-btn"
+                  x-show="Boolean(stagedImageUrl) && canUndoClearBoxes()"
+                  x-cloak
+                  @click="undoClearBoxes()"
+                  title="{{ t('capture.undo_clear_boxes_hint') }}"
+                >
+                  {{ t("capture.undo_clear_boxes_btn") }}
                 </button>
               </div>
             </div>
@@ -818,6 +849,8 @@
                           class="mono"
                           value="{{ ns.fp_init[idx].quantity }}"
                           x-model.number="items[{{ idx }}].quantity"
+                          @input="markQuantityManual({{ idx }})"
+                          @change="markQuantityManual({{ idx }})"
                         >
                       </div>
                     </div>
@@ -1213,6 +1246,8 @@
                           :name="fieldName('initial_quantity', initialServerCount + dOff)"
                           class="mono"
                           x-model.number="dynIt.quantity"
+                          @input="markQuantityManual(initialServerCount + dOff)"
+                          @change="markQuantityManual(initialServerCount + dOff)"
                         >
                       </div>
                     </div>
