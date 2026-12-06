@@ -223,205 +223,202 @@
                =============================================================== -->
           <div class="capture-visual-pane">
             {% if eff_staged_url %}
-              <!-- Unified Top Image Toolbar: Left [ Overview | Marking Loupe ] · Center [ Box X/Y, Split, Zoom/Loupe ] · Right [ + Draw Box ] -->
+              <!-- Compact 2-Row Image Toolbar: Row 1 [ View Tabs | Canvas Tools ] · Row 2 [ Box Switcher | Split / Reset / Delete ] -->
               <div class="visual-stage-header" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
-                <div class="visual-toolbar-left">
-                  <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
-                    <button
-                      type="button"
-                      role="tab"
-                      id="stage-tab-overview"
-                      class="visual-seg-btn"
-                      :class="stageViewMode === 'overview' ? 'is-active' : ''"
-                      :aria-selected="stageViewMode === 'overview' ? 'true' : 'false'"
-                      @click="setStageViewMode('overview')"
-                      title="{{ t('capture.tab_loupe_hint') }}"
-                    >
-                      <span aria-hidden="true">🖼</span>
-                      <span>{{ t("capture.tab_overview") }}</span>
-                    </button>
+                <!-- Row 1: View Switch & Mode-Specific Canvas Controls (single non-wrapping line) -->
+                <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
+                  <div class="visual-toolbar-left">
+                    <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
+                      <button
+                        type="button"
+                        role="tab"
+                        id="stage-tab-overview"
+                        class="visual-seg-btn"
+                        :class="stageViewMode === 'overview' ? 'is-active' : ''"
+                        :aria-selected="stageViewMode === 'overview' ? 'true' : 'false'"
+                        @click="setStageViewMode('overview')"
+                        title="{{ t('capture.tab_loupe_hint') }}"
+                      >
+                        <span>{{ t("capture.tab_overview") }}</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      role="tab"
-                      id="stage-tab-loupe"
-                      class="visual-seg-btn"
-                      :class="stageViewMode === 'loupe' ? 'is-active' : ''"
-                      :aria-selected="stageViewMode === 'loupe' ? 'true' : 'false'"
-                      @click="setStageViewMode('loupe')"
-                      title="{{ t('capture.tab_loupe_hint') }}"
+                      <button
+                        type="button"
+                        role="tab"
+                        id="stage-tab-loupe"
+                        class="visual-seg-btn"
+                        :class="stageViewMode === 'loupe' ? 'is-active' : ''"
+                        :aria-selected="stageViewMode === 'loupe' ? 'true' : 'false'"
+                        @click="setStageViewMode('loupe')"
+                        title="{{ t('capture.tab_loupe_hint') }}"
+                      >
+                        <span>{{ t("capture.tab_loupe") }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="visual-toolbar-right">
+                    <!-- Overview Canvas Controls: - 100% + · Fit · + Draw Box -->
+                    <div
+                      class="visual-overview-tools"
+                      x-show="stageViewMode === 'overview'"
+                      {% if init_view_mode != 'overview' %}x-cloak{% endif %}
                     >
-                      <span aria-hidden="true">🔬</span>
-                      <span>{{ t("capture.tab_loupe") }}</span>
-                    </button>
+                      <div class="visual-zoom-cluster">
+                        <button
+                          type="button"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(-1)"
+                          :disabled="stageZoomScaleVal() <= 1.01"
+                          aria-label="{{ t('capture.zoom_out_btn') }}"
+                          title="{{ t('capture.zoom_out_btn') }}"
+                        >−</button>
+
+                        <button
+                          type="button"
+                          class="btn visual-tool-btn visual-zoom-readout mono"
+                          @click="resetStageZoom()"
+                          :disabled="stageZoomScaleVal() <= 1.01"
+                          aria-label="{{ t('capture.zoom_reset_btn') }}"
+                          title="{{ t('capture.zoom_reset_btn') }}"
+                          x-text="stageZoomLabel()"
+                        >100%</button>
+
+                        <button
+                          type="button"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(1)"
+                          :disabled="stageZoomScaleVal() >= 7.95"
+                          aria-label="{{ t('capture.zoom_in_btn') }}"
+                          title="{{ t('capture.zoom_in_btn') }}"
+                        >+</button>
+                      </div>
+
+                      <button
+                        type="button"
+                        class="btn visual-tool-btn visual-zoom-fit-btn"
+                        @click="resetStageZoom()"
+                        :disabled="stageZoomScaleVal() <= 1.01"
+                        aria-label="{{ t('capture.zoom_fit_hint') }}"
+                        title="{{ t('capture.zoom_fit_hint') }}"
+                      >{{ t("capture.zoom_fit_btn") }}</button>
+
+                      <button
+                        type="button"
+                        id="stage-draw-box-btn"
+                        class="btn visual-tool-btn visual-draw-box-btn"
+                        :class="drawBoxMode ? 'btn-accent is-active' : ''"
+                        :aria-pressed="drawBoxMode ? 'true' : 'false'"
+                        @click="toggleDrawBoxMode()"
+                        title="{{ t('capture.draw_box_hint') }}"
+                      >
+                        <span x-text="drawBoxMode ? '✕ {{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_btn') }}'">
+                          {{ t("capture.draw_box_btn") }}
+                        </span>
+                      </button>
+                    </div>
+
+                    <!-- Marking Loupe Controls: ↻ 90° & ◐ Contrast -->
+                    <div
+                      class="visual-loupe-tools"
+                      x-show="stageViewMode === 'loupe'"
+                      {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
+                    >
+                      <button
+                        type="button"
+                        class="btn visual-tool-btn mono"
+                        :class="macroRotation !== 0 ? 'is-active' : ''"
+                        @click="rotateMacroCrop()"
+                        title="{{ t('capture.macro_rotate_hint') }}"
+                      >
+                        <span aria-hidden="true">↻</span>
+                        <span x-text="macroRotation !== 0 ? macroRotation + '°' : '{{ t('capture.macro_rotate_btn') }}'">{{ t("capture.macro_rotate_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        class="btn visual-tool-btn"
+                        :class="macroHighContrast ? 'is-active' : ''"
+                        :aria-pressed="macroHighContrast ? 'true' : 'false'"
+                        @click="toggleMacroContrast()"
+                        title="{{ t('capture.macro_contrast_hint') }}"
+                      >
+                        <span aria-hidden="true">◐</span>
+                        <span>{{ t("capture.macro_contrast_btn") }}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div class="visual-toolbar-center">
-                  <!-- Multi-Instance Box Switcher + Split 1 Part + Delete Active Box -->
+                <!-- Row 2: Active Box Bar (only visible when a box is selected) -->
+                <div
+                  class="visual-toolbar-row visual-toolbar-row-box"
+                  data-testid="visual-toolbar-row-2"
+                  x-show="hasActiveBox(currentIndex)"
+                  x-cloak
+                >
                   <div
                     class="macro-instance-cluster"
-                    x-show="hasActiveBox(currentIndex)"
+                    x-show="itemBoxCount(currentIndex) > 1"
                     x-cloak
                   >
                     <button
                       type="button"
-                      class="btn visual-tool-btn mono"
-                      x-show="itemBoxCount(currentIndex) > 1"
-                      x-cloak
+                      class="btn visual-tool-btn visual-box-step-btn mono"
                       @click="stepMacroBox(-1)"
                       aria-label="{{ t('capture.macro_prev_box') }}"
                       title="{{ t('capture.macro_prev_box') }}"
                     >◀</button>
                     <span
                       class="macro-instance-pill mono"
-                      x-show="itemBoxCount(currentIndex) > 1"
-                      x-cloak
                       x-text="macroInstanceLabel()"
                     >Box 1/2</span>
                     <button
                       type="button"
-                      class="btn visual-tool-btn mono"
-                      x-show="itemBoxCount(currentIndex) > 1"
-                      x-cloak
+                      class="btn visual-tool-btn visual-box-step-btn mono"
                       @click="stepMacroBox(1)"
                       aria-label="{{ t('capture.macro_next_box') }}"
                       title="{{ t('capture.macro_next_box') }}"
                     >▶</button>
-
-                    <span class="macro-instance-actions">
-                      <button
-                        type="button"
-                        id="inspector-split-part-btn"
-                        class="btn visual-tool-btn bbox-split-stage-btn"
-                        x-show="itemBoxCount(currentIndex) > 1"
-                        x-cloak
-                        @click="splitActiveBox()"
-                        title="{{ t('capture.split_part_hint') }}"
-                      >
-                        <span aria-hidden="true">⑂</span>
-                        <span>{{ t("capture.split_part_btn") }}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        id="inspector-delete-box-btn"
-                        class="btn visual-tool-btn bbox-delete-stage-btn"
-                        @click="deleteActiveBox()"
-                        aria-label="{{ t('capture.delete_box_btn') }}"
-                        title="{{ t('capture.delete_box_hint') }}"
-                      >
-                        <span aria-hidden="true">🗑</span>
-                        <span>{{ t("capture.delete_box_btn") }}</span>
-                      </button>
-                    </span>
                   </div>
 
-                  <!-- Overview Zoom Controls: - 100% + Fit -->
-                  <div
-                    class="visual-zoom-cluster"
-                    x-show="stageViewMode === 'overview'"
-                    {% if init_view_mode != 'overview' %}x-cloak{% endif %}
-                  >
+                  <div class="macro-instance-actions">
                     <button
                       type="button"
-                      class="btn visual-tool-btn mono"
-                      @click="stepStageZoom(-1)"
-                      :disabled="stageZoomScaleVal() <= 1.01"
-                      aria-label="{{ t('capture.zoom_out_btn') }}"
-                      title="{{ t('capture.zoom_out_btn') }}"
-                    >−</button>
-
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn visual-zoom-readout mono"
-                      @click="resetStageZoom()"
-                      :disabled="stageZoomScaleVal() <= 1.01"
-                      aria-label="{{ t('capture.zoom_reset_btn') }}"
-                      title="{{ t('capture.zoom_reset_btn') }}"
-                      x-text="stageZoomLabel()"
-                    >100%</button>
-
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn mono"
-                      @click="stepStageZoom(1)"
-                      :disabled="stageZoomScaleVal() >= 7.95"
-                      aria-label="{{ t('capture.zoom_in_btn') }}"
-                      title="{{ t('capture.zoom_in_btn') }}"
-                    >+</button>
-
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn"
-                      @click="resetStageZoom()"
-                      :disabled="stageZoomScaleVal() <= 1.01"
-                      aria-label="{{ t('capture.zoom_fit_hint') }}"
-                      title="{{ t('capture.zoom_fit_hint') }}"
-                    >{{ t("capture.zoom_fit_btn") }}</button>
-                  </div>
-
-                  <!-- Marking Loupe Controls: ↻ 90° & ◐ Contrast -->
-                  <div
-                    class="visual-loupe-tools"
-                    x-show="stageViewMode === 'loupe'"
-                    {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
-                  >
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn mono"
-                      :class="macroRotation !== 0 ? 'is-active' : ''"
-                      @click="rotateMacroCrop()"
-                      title="{{ t('capture.macro_rotate_hint') }}"
+                      id="inspector-split-part-btn"
+                      class="btn visual-tool-btn bbox-split-stage-btn"
+                      x-show="itemBoxCount(currentIndex) > 1"
+                      x-cloak
+                      @click="splitActiveBox()"
+                      title="{{ t('capture.split_part_hint') }}"
                     >
-                      <span aria-hidden="true">↻</span>
-                      <span x-text="macroRotation !== 0 ? macroRotation + '°' : '{{ t('capture.macro_rotate_btn') }}'">{{ t("capture.macro_rotate_btn") }}</span>
+                      <span aria-hidden="true">⑂</span>
+                      <span>{{ t("capture.split_part_btn") }}</span>
                     </button>
 
                     <button
                       type="button"
-                      class="btn visual-tool-btn"
-                      :class="macroHighContrast ? 'is-active' : ''"
-                      :aria-pressed="macroHighContrast ? 'true' : 'false'"
-                      @click="toggleMacroContrast()"
-                      title="{{ t('capture.macro_contrast_hint') }}"
+                      id="stage-reset-box-btn"
+                      class="btn visual-tool-btn bbox-reset-stage-btn"
+                      x-show="isActiveBoxModified() && !drawBoxMode"
+                      x-cloak
+                      @click="resetActiveBox()"
+                      title="{{ t('capture.reset_box_hint') }}"
                     >
-                      <span aria-hidden="true">◐</span>
-                      <span>{{ t("capture.macro_contrast_btn") }}</span>
+                      <span>{{ t("capture.reset_box_btn") }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="inspector-delete-box-btn"
+                      class="btn visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
+                      @click="deleteActiveBox()"
+                      aria-label="{{ t('capture.delete_box_btn') }}"
+                      title="{{ t('capture.delete_box_title') }}"
+                    >
+                      <span aria-hidden="true">🗑</span>
                     </button>
                   </div>
-                </div>
-
-                <div class="visual-toolbar-right">
-                  <!-- Reset Active Box (appears once active box was moved or resized) -->
-                  <button
-                    type="button"
-                    id="stage-reset-box-btn"
-                    class="btn visual-tool-btn bbox-reset-stage-btn"
-                    x-show="isActiveBoxModified() && !drawBoxMode"
-                    x-cloak
-                    @click="resetActiveBox()"
-                    title="{{ t('capture.reset_box_hint') }}"
-                  >
-                    <span>{{ t("capture.reset_box_btn") }}</span>
-                  </button>
-
-                  <!-- Overview Tool: + Draw Box (Shortcut N) -->
-                  <button
-                    type="button"
-                    id="stage-draw-box-btn"
-                    class="btn visual-tool-btn"
-                    x-show="stageViewMode === 'overview'"
-                    {% if init_view_mode != 'overview' %}x-cloak{% endif %}
-                    :class="drawBoxMode ? 'btn-accent is-active' : ''"
-                    :aria-pressed="drawBoxMode ? 'true' : 'false'"
-                    @click="toggleDrawBoxMode()"
-                    title="{{ t('capture.draw_box_hint') }}"
-                  >
-                    <span x-text="drawBoxMode ? '✕ {{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_btn') }}'">
-                      {{ t("capture.draw_box_btn") }}
-                    </span>
-                  </button>
                 </div>
               </div>
 

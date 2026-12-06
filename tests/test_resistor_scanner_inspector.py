@@ -1386,3 +1386,252 @@ async def test_delete_active_box_toolbar_shortcut_and_10_of_10_taped_resistors_c
     assert res["selectedCountAfterSingleDel"] == 2
 
 
+def test_row_majority_body_color_and_band_count_prevents_5band_metal_glare_flip() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+
+    function makeBuffer(w, h, bgRgb) {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = bgRgb[0];
+        buf[i * 4 + 1] = bgRgb[1];
+        buf[i * 4 + 2] = bgRgb[2];
+        buf[i * 4 + 3] = 255;
+      }
+      return buf;
+    }
+
+    function fillRect(buf, w, h, x1, y1, rw, rh, rgb) {
+      const xEnd = Math.min(w, Math.max(0, x1 + rw));
+      const yEnd = Math.min(h, Math.max(0, y1 + rh));
+      for (let y = Math.max(0, y1); y < yEnd; y++) {
+        for (let x = Math.max(0, x1); x < xEnd; x++) {
+          const idx = (y * w + x) * 4;
+          buf[idx] = rgb[0];
+          buf[idx + 1] = rgb[1];
+          buf[idx + 2] = rgb[2];
+          buf[idx + 3] = 255;
+        }
+      }
+    }
+
+    function sampleBilinear(srcBuf, sw, sh, sx, sy) {
+      const cx = Math.max(0, Math.min(sw - 1, Math.round(sx)));
+      const cy = Math.max(0, Math.min(sh - 1, Math.round(sy)));
+      const idx = (cy * sw + cx) * 4;
+      return [srcBuf[idx], srcBuf[idx + 1], srcBuf[idx + 2], srcBuf[idx + 3]];
+    }
+
+    function makeMockCanvas(initW, initH) {
+      const canvas = {
+        width: initW || 16,
+        height: initH || 16,
+        _buf: new Uint8ClampedArray((initW || 16) * (initH || 16) * 4),
+        _rot90CCW: false,
+        _tx: 0,
+        _ty: 0,
+        getContext() {
+          const self = this;
+          return {
+            strokeStyle: "",
+            fillStyle: "",
+            lineWidth: 1,
+            save() {},
+            restore() {
+              self._rot90CCW = false;
+              self._tx = 0;
+              self._ty = 0;
+            },
+            translate(tx, ty) {
+              self._tx = tx;
+              self._ty = ty;
+            },
+            rotate(rad) {
+              if (Math.abs(rad + Math.PI / 2) < 0.05) self._rot90CCW = true;
+            },
+            strokeRect() {},
+            fillRect() {},
+            drawImage(src) {
+              const sw = src.naturalWidth || src.width;
+              const sh = src.naturalHeight || src.height;
+              const sBuf = src._buf;
+              if (!sBuf) return;
+              if (self._buf.length !== self.width * self.height * 4) {
+                self._buf = new Uint8ClampedArray(self.width * self.height * 4);
+              }
+              let sx = 0, sy = 0, sWidth = sw, sHeight = sh;
+              let dx = 0, dy = 0, dWidth = self.width, dHeight = self.height;
+              if (arguments.length === 5) {
+                dx = arguments[1]; dy = arguments[2]; dWidth = arguments[3]; dHeight = arguments[4];
+              } else if (arguments.length === 9) {
+                sx = arguments[1]; sy = arguments[2]; sWidth = arguments[3]; sHeight = arguments[4];
+                dx = arguments[5]; dy = arguments[6]; dWidth = arguments[7]; dHeight = arguments[8];
+              }
+              if (!self._rot90CCW) {
+                for (let y = 0; y < self.height; y++) {
+                  const v = (y - dy + 0.5) / Math.max(1, dHeight);
+                  if (v < 0 || v > 1) continue;
+                  const srcY = sy + v * sHeight;
+                  for (let x = 0; x < self.width; x++) {
+                    const u = (x - dx + 0.5) / Math.max(1, dWidth);
+                    if (u < 0 || u > 1) continue;
+                    const srcX = sx + u * sWidth;
+                    const rgba = sampleBilinear(sBuf, sw, sh, srcX, srcY);
+                    const o = (y * self.width + x) * 4;
+                    self._buf[o] = rgba[0];
+                    self._buf[o + 1] = rgba[1];
+                    self._buf[o + 2] = rgba[2];
+                    self._buf[o + 3] = rgba[3];
+                  }
+                }
+              } else {
+                for (let cy = 0; cy < self.height; cy++) {
+                  for (let cx = 0; cx < self.width; cx++) {
+                    const lx = -(cy - self._ty);
+                    const ly = cx - self._tx;
+                    const u = (lx - dx + 0.5) / Math.max(1, dWidth);
+                    const v = (ly - dy + 0.5) / Math.max(1, dHeight);
+                    if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+                    const srcX = sx + u * sWidth;
+                    const srcY = sy + v * sHeight;
+                    const rgba = sampleBilinear(sBuf, sw, sh, srcX, srcY);
+                    const o = (cy * self.width + cx) * 4;
+                    self._buf[o] = rgba[0];
+                    self._buf[o + 1] = rgba[1];
+                    self._buf[o + 2] = rgba[2];
+                    self._buf[o + 3] = rgba[3];
+                  }
+                }
+              }
+            },
+            getImageData(x, y, gw, gh) {
+              if (self._buf.length !== self.width * self.height * 4) {
+                self._buf = new Uint8ClampedArray(self.width * self.height * 4);
+              }
+              return { data: self._buf, width: gw, height: gh };
+            },
+          };
+        },
+      };
+      return canvas;
+    }
+
+    global.window = {};
+    global.document = {
+      documentElement: { getAttribute: (k) => (k === "lang" ? "en" : null) },
+      createElement: (tag) => (tag === "canvas" ? makeMockCanvas(16, 16) : {}),
+    };
+    delete require.cache[require.resolve("./app/static/js/resistor_scanner.js")];
+    const LiveScanner = require("./app/static/js/resistor_scanner.js");
+
+    // 1) 6 Vertical Taped Beige (Carbon, 4-band) 4.7 kΩ resistors where:
+    //    - #1 has an extra specular/tinted 5th artifact stripe (which alone would trigger 5-band Metal!)
+    //    - #4 has a cool bluish reflection wash across its central body (which alone would trigger isBlueBody -> 5-band Metal!)
+    const vW = 280, vH = 240;
+    const vBuf = makeBuffer(vW, vH, [238, 241, 245]);
+    fillRect(vBuf, vW, vH, 10, 6, 260, 12, [212, 186, 146]);
+    fillRect(vBuf, vW, vH, 10, 222, 260, 12, [212, 186, 146]);
+
+    for (let i = 0; i < 6; i++) {
+      const rx = 24 + i * 42;
+      const ry = 74;
+      const rw = 16;
+      const rh = 92;
+      fillRect(vBuf, vW, vH, rx + 6, 18, 3, 56, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 6, 166, 3, 56, [172, 178, 185]);
+
+      // #4 gets a cool reflection tint on the central core while keeping resistor contour
+      const bodyRgb = i === 4 ? [142, 158, 176] : [215, 184, 138];
+      fillRect(vBuf, vW, vH, rx, ry, rw, rh, bodyRgb);
+
+      // 4 real bands: Yellow - Violet - Red - Gold (4.7 kΩ ±5%)
+      fillRect(vBuf, vW, vH, rx, ry + 14, rw, 7, [238, 198, 24]);
+      fillRect(vBuf, vW, vH, rx, ry + 29, rw, 7, [138, 48, 212]);
+      fillRect(vBuf, vW, vH, rx, ry + 44, rw, 7, [216, 36, 36]);
+      fillRect(vBuf, vW, vH, rx, ry + 68, rw, 7, [196, 152, 42]);
+
+      // #1 gets an extra reflection artifact stripe at ry + 56 (5th segment on beige body!)
+      if (i === 1) {
+        fillRect(vBuf, vW, vH, rx, ry + 56, rw, 5, [232, 236, 246]);
+      }
+    }
+
+    const vSource = { naturalWidth: vW, naturalHeight: vH, width: vW, height: vH, _buf: vBuf };
+    // Verify that #1 or #4 in isolation WOULD have flipped to 5-band metal without row majority vote
+    const isolatedBox1 = LiveScanner.scanResistorBoxCrop(
+      vSource,
+      { x: (24 + 1 * 42) / vW, y: 74 / vH, w: 16 / vW, h: 92 / vH },
+      { vertical: true, refineBody: false, locale: "en" }
+    );
+    const isolatedBox4 = LiveScanner.scanResistorBoxCrop(
+      vSource,
+      { x: (24 + 4 * 42) / vW, y: 74 / vH, w: 16 / vW, h: 92 / vH },
+      { vertical: true, refineBody: false, locale: "en" }
+    );
+
+    const rawPreScan = LiveScanner.preScanImageElement(vSource, "en", { groupByValue: false });
+    const groupedPreScan = LiveScanner.preScanImageElement(vSource, "en", { groupByValue: true });
+
+    // 2) Direct groupPreScannedResistors test with 2 reflection-flipped 5-band "metal" outliers in a 6-part Beige row
+    const mixedRow = [
+      { xmin: 0.05, ymin: 0.2, xmax: 0.11, ymax: 0.72, vertical: true, bandMode: 4, bodyType: "carbon", bands: ["yellow", "violet", "red", "gold"], ohms: 4700, value: "4.7 kΩ ±5%" },
+      { xmin: 0.17, ymin: 0.2, xmax: 0.23, ymax: 0.72, vertical: true, bandMode: 5, bodyType: "metal", bands: ["white", "yellow", "violet", "red", "gold"], ohms: 94700, value: "94.7 kΩ ±5%" },
+      { xmin: 0.29, ymin: 0.2, xmax: 0.35, ymax: 0.72, vertical: true, bandMode: 4, bodyType: "carbon", bands: ["yellow", "violet", "red", "gold"], ohms: 4700, value: "4.7 kΩ ±5%" },
+      { xmin: 0.41, ymin: 0.2, xmax: 0.47, ymax: 0.72, vertical: true, bandMode: 4, bodyType: "carbon", bands: ["yellow", "violet", "red", "gold"], ohms: 4700, value: "4.7 kΩ ±5%" },
+      { xmin: 0.53, ymin: 0.2, xmax: 0.59, ymax: 0.72, vertical: true, bandMode: 5, bodyType: "metal", bands: ["yellow", "violet", "red", "gold", "brown"], ohms: 47.2, value: "47.2 Ω ±1%" },
+      { xmin: 0.65, ymin: 0.2, xmax: 0.71, ymax: 0.72, vertical: true, bandMode: 4, bodyType: "carbon", bands: ["yellow", "violet", "red", "gold"], ohms: 4700, value: "4.7 kΩ ±5%" },
+    ];
+    const mixedGrouped = LiveScanner.groupPreScannedResistors(mixedRow, "en");
+
+    console.log(JSON.stringify({
+      isolatedFlippedToMetal: isolatedBox1.bodyType === "metal" || isolatedBox4.bodyType === "metal",
+      rawCount: rawPreScan.length,
+      rawAllCarbon4: rawPreScan.every((r) => r.bodyType === "carbon" && r.bandMode === 4),
+      groupedCount: groupedPreScan.length,
+      groupedQty: groupedPreScan[0] ? groupedPreScan[0].quantity : 0,
+      groupedBody: groupedPreScan[0] ? groupedPreScan[0].bodyType : "",
+      groupedMode: groupedPreScan[0] ? groupedPreScan[0].bandMode : 0,
+      groupedValue: groupedPreScan[0] ? groupedPreScan[0].value : "",
+      groupedBoxesAllCarbon4: groupedPreScan[0]
+        ? groupedPreScan[0].boxes.every((b) => b.bodyType === "carbon" && b.bandMode === 4)
+        : false,
+      mixedGroupCount: mixedGrouped.length,
+      mixedGroupQty: mixedGrouped[0] ? mixedGrouped[0].quantity : 0,
+      mixedGroupBody: mixedGrouped[0] ? mixedGrouped[0].bodyType : "",
+      mixedGroupMode: mixedGrouped[0] ? mixedGrouped[0].bandMode : 0,
+      mixedGroupValue: mixedGrouped[0] ? mixedGrouped[0].value : "",
+      mixedBoxesAllCarbon4: mixedGrouped[0]
+        ? mixedGrouped[0].boxes.every((b) => b.bodyType === "carbon" && b.bandMode === 4)
+        : false,
+    }));
+    """
+
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    assert res["isolatedFlippedToMetal"] is True
+    assert res["rawCount"] == 6
+    assert res["rawAllCarbon4"] is True
+    assert res["groupedCount"] == 1
+    assert res["groupedQty"] == 6
+    assert res["groupedBody"] == "carbon"
+    assert res["groupedMode"] == 4
+    assert res["groupedValue"] == "4.7 kΩ ±5%"
+    assert res["groupedBoxesAllCarbon4"] is True
+    assert res["mixedGroupCount"] == 1
+    assert res["mixedGroupQty"] == 6
+    assert res["mixedGroupBody"] == "carbon"
+    assert res["mixedGroupMode"] == 4
+    assert res["mixedGroupValue"] == "4.7 kΩ ±5%"
+    assert res["mixedBoxesAllCarbon4"] is True
+
+
+

@@ -1727,13 +1727,27 @@ document.addEventListener("alpine:init", () => {
         it.boxes.length > 1 &&
         typeof S.majorityVoteResistors === "function"
       ) {
-        const boxScans = [];
+        const rawBoxScans = [];
         for (const b of it.boxes) {
           const bRes = S.scanResistorBoxCrop(this.macroSourceImg, b, { refineBody: true });
           if (bRes && bRes.detected) {
-            boxScans.push(bRes);
+            rawBoxScans.push({ box: b, res: bRes });
           }
         }
+        const rowMaj =
+          rawBoxScans.length >= 2 && typeof S.resolveRowBodyMajority === "function"
+            ? S.resolveRowBodyMajority(rawBoxScans.map((x) => x.res))
+            : null;
+        const boxScans = rawBoxScans.map(({ box, res }) => {
+          if (rowMaj && (res.bodyType !== rowMaj.bodyType || res.bandMode !== rowMaj.bandMode)) {
+            const forced = S.scanResistorBoxCrop(this.macroSourceImg, box, {
+              refineBody: true,
+              forcedBodyType: rowMaj.bodyType,
+            });
+            if (forced && forced.detected) return forced;
+          }
+          return res;
+        });
         if (boxScans.length >= 2) {
           const voted = S.majorityVoteResistors(boxScans);
           scan = {

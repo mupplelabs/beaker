@@ -1640,41 +1640,80 @@ dialog.kiosk-dialog::backdrop {
   pointer-events: none;
 }
 
-/* Unified Top Image Toolbar: Left [ Overview | Marking Loupe ] · Center [ Controls ] · Right [ + Draw Box ] */
+/* Compact 2-Row Image Toolbar: Row 1 [ Overview | Marking Loupe · Canvas ] + Row 2 [ Box X/Y · Split / Reset / Delete ] */
 .visual-stage-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   flex-shrink: 0;
 }
 
+.visual-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+
 .visual-toolbar-left,
-.visual-toolbar-center,
 .visual-toolbar-right,
+.visual-overview-tools,
 .visual-loupe-tools,
-.visual-zoom-cluster,
 .macro-instance-cluster,
 .macro-instance-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
-.visual-toolbar-center {
-  gap: 8px;
+.macro-instance-actions {
+  margin-inline-start: auto;
+}
+
+.visual-zoom-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.visual-zoom-cluster .visual-zoom-step-btn {
+  min-inline-size: 30px;
+  padding-inline: 6px;
+}
+
+.visual-zoom-cluster .visual-zoom-step-btn:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.visual-zoom-cluster .visual-zoom-readout {
+  border-radius: 0;
+  margin-inline: -1px;
+  min-inline-size: 46px;
+  padding-inline: 5px;
+}
+
+.visual-zoom-cluster .visual-zoom-step-btn:last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
 }
 
 .visual-segmented-switch {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   border-radius: var(--radius-md);
   background: var(--bg-editor);
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .visual-seg-btn {
@@ -1683,16 +1722,17 @@ dialog.kiosk-dialog::backdrop {
   background: transparent;
   color: var(--text-secondary);
   border-radius: var(--radius-sm);
-  min-block-size: 44px;
-  min-inline-size: 44px;
-  padding: 5px 10px;
+  min-block-size: 32px;
+  min-inline-size: 36px;
+  padding: 4px 9px;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 700;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
@@ -1709,19 +1749,42 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .visual-tool-btn {
-  min-block-size: 44px;
-  min-inline-size: 44px;
-  padding: 5px 10px;
-  font-size: 0.78rem;
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.visual-icon-only-btn {
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .visual-zoom-readout {
-  min-inline-size: 56px;
+  min-inline-size: 46px;
+}
+
+@media (pointer: coarse) {
+  .visual-seg-btn,
+  .visual-tool-btn {
+    min-block-size: 44px;
+  }
+
+  .visual-icon-only-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
 }
 
 .kiosk-mode .visual-seg-btn,
-.kiosk-mode .visual-tool-btn {
+.kiosk-mode .visual-tool-btn,
+.kiosk-mode .visual-icon-only-btn {
   min-block-size: var(--touch-min);
   min-inline-size: var(--touch-min);
 }
@@ -4047,21 +4110,65 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   body:has(.capture-review-workspace) .app-main {
+    padding-inline: 8px;
     padding-bottom: 12px;
   }
 
   .capture-visual-pane {
-    padding: 8px;
+    padding: 6px;
     gap: 6px;
   }
 
-  .visual-seg-btn,
+  .visual-toolbar-row,
+  .visual-toolbar-left,
+  .visual-toolbar-right,
+  .visual-overview-tools,
+  .visual-loupe-tools,
+  .macro-instance-cluster,
+  .macro-instance-actions {
+    gap: 4px;
+  }
+
+  .visual-seg-btn {
+    min-block-size: 40px;
+    min-inline-size: 0;
+    padding: 4px 6px;
+    font-size: 0.7rem;
+  }
+
   .visual-tool-btn,
   .bbox-zoom-btn {
     min-block-size: 44px;
+    min-inline-size: 0;
+    padding: 4px 6px;
+    font-size: 0.7rem;
+  }
+
+  .visual-zoom-cluster .visual-zoom-step-btn {
+    min-inline-size: 25px;
+    padding-inline: 4px;
+  }
+
+  .visual-zoom-cluster .visual-zoom-readout {
+    min-inline-size: 36px;
+    padding-inline: 3px;
+    font-size: 0.68rem;
+  }
+
+  .visual-zoom-fit-btn {
+    min-inline-size: 28px;
+    padding-inline: 5px;
+  }
+
+  .visual-box-step-btn {
+    min-inline-size: 36px;
+    padding-inline: 6px;
+  }
+
+  .visual-icon-only-btn {
+    min-block-size: 44px;
     min-inline-size: 44px;
-    padding: 4px 8px;
-    font-size: 0.75rem;
+    padding: 0;
   }
 
   .inspector-nav-bar {

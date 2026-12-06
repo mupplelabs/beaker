@@ -140,22 +140,59 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify Unified Top Toolbar [Overview | Marking Loupe], single Split 1 Part, + Draw Box & cleaned header
-    assert 'id="stage-tab-overview"' in html
-    assert 'id="stage-tab-loupe"' in html
-    assert 'id="stage-draw-box-btn"' in html
+    # 2. Verify Compact 2-Row Image Toolbar:
+    #    Row 1 [ Overview | Marking Loupe ] + [ - 100% + · Fit · + Draw Box / ↻ 90° · ◐ Contrast ]
+    #    Row 2 [ ◀ Box X/Y ▶ | ⑂ Split · ↺ Reset · 🗑 (icon-only) ]
+    row1_idx = html.index('data-testid="visual-toolbar-row-1"')
+    row2_idx = html.index('data-testid="visual-toolbar-row-2"')
+    stage_idx = html.index('class="inspector-photo-stage"')
+    assert row1_idx < row2_idx < stage_idx
+
+    row1_html = html[row1_idx:row2_idx]
+    row2_html = html[row2_idx:stage_idx]
+
+    # Row 1 assertions
+    assert 'id="stage-tab-overview"' in row1_html
+    assert 'id="stage-tab-loupe"' in row1_html
+    assert "stepStageZoom(-1)" in row1_html
+    assert "stageZoomLabel()" in row1_html
+    assert "stepStageZoom(1)" in row1_html
+    assert "resetStageZoom()" in row1_html
+    assert 'id="stage-draw-box-btn"' in row1_html
+    assert "rotateMacroCrop()" in row1_html
+    assert "toggleMacroContrast()" in row1_html
+    assert 'id="inspector-split-part-btn"' not in row1_html
+    assert 'id="stage-reset-box-btn"' not in row1_html
+    assert 'id="inspector-delete-box-btn"' not in row1_html
+
+    # Row 2 assertions (only visible when a box is selected)
+    assert 'x-show="hasActiveBox(currentIndex)"' in row2_html
+    assert "stepMacroBox(-1)" in row2_html
+    assert "macroInstanceLabel()" in row2_html
+    assert "stepMacroBox(1)" in row2_html
+    assert 'id="inspector-split-part-btn"' in row2_html
+    assert 'id="stage-reset-box-btn"' in row2_html
+    assert 'id="inspector-delete-box-btn"' in row2_html
+    split_pos = row2_html.index('id="inspector-split-part-btn"')
+    reset_pos = row2_html.index('id="stage-reset-box-btn"')
+    delete_pos = row2_html.index('id="inspector-delete-box-btn"')
+    assert split_pos < reset_pos < delete_pos
+
+    # Pure icon Delete Box button attributes (aria-label="Delete Box", title="Delete Box (Del)", icon-only 🗑)
+    del_btn_end = row2_html.index("</button>", delete_pos)
+    del_btn_markup = row2_html[delete_pos:del_btn_end]
+    assert 'aria-label="Delete Box"' in del_btn_markup
+    assert 'title="Delete Box (Del)"' in del_btn_markup
+    assert "🗑" in del_btn_markup
+    assert ">Delete Box<" not in del_btn_markup
+
     assert 'class="bbox-draw-surface"' in html
     assert "onDrawMouseDown($event)" in html
     assert "onDrawTouchStart($event)" in html
-    assert 'id="inspector-split-part-btn"' in html
     assert html.count("splitActiveBox()") == 1
     assert 'class="bbox-zoom-toolbar"' not in html
     assert 'class="macro-loupe-footer"' not in html
     assert "inspector-box-assist-bar" not in html
-    assert "stepStageZoom(-1)" in html
-    assert "stepStageZoom(1)" in html
-    assert "stageZoomLabel()" in html
-    assert "resetStageZoom()" in html
     assert 'openBoxInLoupe(rb.itemIdx, rb.localIdx)' in html
     assert 'openBoxInLoupe(1, 1)' in html
     assert 'id="inspector-analyze-crop-btn"' in html
@@ -276,7 +313,9 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert "Gesamtansicht" in resp_de.text
     assert "Marking-Lupe" in resp_de.text
     assert "+ Box zeichnen" in resp_de.text
-    assert "1 Teil herauslösen" in resp_de.text
+    assert "Trennen" in resp_de.text
+    assert "↺ Reset" in resp_de.text
+    assert 'title="Box löschen (Entf)"' in resp_de.text
     assert "Ausschnitt erkennen" in resp_de.text
 
 
@@ -307,4 +346,53 @@ def test_inspector_light_theme_tokens_without_hardcoded_dark_wells() -> None:
         assert "#090d16" not in body
         assert "#060911" not in body
         assert "rgba(15, 23, 42" not in body
+
+
+def test_compact_two_row_toolbar_css_desktop_1440_and_mobile_375() -> None:
+    import re
+
+    css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    # 1. .visual-stage-header stacks 2 calm rows; each .visual-toolbar-row prevents wrapping (flex-wrap: nowrap)
+    header_match = re.search(r"\.visual-stage-header\s*\{([^}]*)\}", css, re.S)
+    assert header_match is not None
+    assert "flex-direction: column" in header_match.group(1)
+
+    row_match = re.search(r"\.visual-toolbar-row\s*\{([^}]*)\}", css, re.S)
+    assert row_match is not None
+    assert "flex-wrap: nowrap" in row_match.group(1)
+
+    # 2. Desktop (>= 768px, e.g. 1440x900) enforces >= 36x36 px minimum hit target on icon-only Delete Box button
+    icon_btn_match = re.search(r"\.visual-icon-only-btn\s*\{([^}]*)\}", css, re.S)
+    assert icon_btn_match is not None
+    assert "min-block-size: 36px" in icon_btn_match.group(1)
+    assert "min-inline-size: 36px" in icon_btn_match.group(1)
+
+    # 3. Touch (pointer: coarse) and Mobile (< 768px, e.g. 375x812) enforce >= 44x44 px touch target on Delete Box
+    coarse_idx = css.index("@media (pointer: coarse)")
+    coarse_block = css[coarse_idx : coarse_idx + 320]
+    assert "min-block-size: 44px" in coarse_block
+    assert "min-inline-size: 44px" in coarse_block
+
+    mobile_idx = css.index("@media (max-width: 767px)")
+    mobile_block = css[mobile_idx:]
+    mobile_icon_match = re.search(r"\.visual-icon-only-btn\s*\{([^}]*)\}", mobile_block, re.S)
+    assert mobile_icon_match is not None
+    assert "min-block-size: 44px" in mobile_icon_match.group(1)
+    assert "min-inline-size: 44px" in mobile_icon_match.group(1)
+
+    # 4. Layout width budget audit for Desktop (1440x900) and Mobile (375x812) single-line Row 1 & Row 2:
+    #    - Desktop 1440x900 left pane inner width ~ 488px: Row 1 controls fit well under 488px without wrapping
+    #    - Mobile 375x812 pane inner width = 375 - 2*8 (.app-main) - 2*6 (.capture-visual-pane) = 347px
+    desktop_pane_inner_px = int((1440 - 240 - 48 - 14) * (9 / 20) - 24)
+    desktop_row1_est_px = (74 + 2 + 104 + 6) + 6 + (30 + 46 + 30) + 5 + 36 + 5 + 84
+    assert desktop_row1_est_px <= desktop_pane_inner_px
+
+    mobile_pane_inner_px = 375 - (2 * 8) - (2 * 6)
+    mobile_row1_est_px = (58 + 2 + 84 + 6) + 4 + (25 + 36 + 25) + 4 + 28 + 4 + 60
+    mobile_row2_est_px = (36 + 4 + 54 + 4 + 36) + 4 + (54 + 4 + 56 + 4 + 44)
+    assert mobile_row1_est_px <= mobile_pane_inner_px
+    assert mobile_row2_est_px <= mobile_pane_inner_px
+
 

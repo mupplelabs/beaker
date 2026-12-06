@@ -114,11 +114,11 @@ async def test_capture_inspector_renders_8_handles_pointer_events_and_reset_box(
     assert "onBoxTransformPointerMove($event)" in html
     assert "onBoxTransformPointerUp($event)" in html
 
-    # 2. Reset Box button in unified top image toolbar right cluster
+    # 2. Reset button in Row 2 active-box bar of the 2-row image toolbar
     assert 'id="stage-reset-box-btn"' in html
     assert 'x-show="isActiveBoxModified() && !drawBoxMode"' in html
     assert '@click="resetActiveBox()"' in html
-    assert "↺ Reset Box" in html
+    assert "↺ Reset" in html
 
     # 3. Initial boxes carry original_bbox matching initial coordinates
     items_marker = 'data-inspector-items="'

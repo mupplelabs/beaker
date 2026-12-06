@@ -557,7 +557,11 @@
    * Core Stage-3 pixel profile band scanner operating directly on an RGBA pixel buffer
    * of size targetW x targetH (already horizontally oriented).
    */
-  function analyzeHorizontalStripImageData(rgbaData, targetW, targetH, centerPct = 0.5) {
+  function analyzeHorizontalStripImageData(rgbaData, targetW, targetH, centerPct = 0.5, options = {}) {
+    const forcedBodyType =
+      options && (options.forcedBodyType === "carbon" || options.forcedBodyType === "metal")
+        ? options.forcedBodyType
+        : null;
     const yMin = Math.max(4, Math.round(targetH * (centerPct - 0.16)));
     const yMax = Math.min(targetH - 4, Math.round(targetH * (centerPct + 0.16)));
     const rowCount = Math.max(1, yMax - yMin);
@@ -785,7 +789,12 @@
             if (!colIsGlare[k]) nonGlareCols++;
           }
           if (nonGlareCols > 0 || bgS > 0.28) {
-            rawSegments.push({ x1: segStart, x2: segEnd, pureGlare: nonGlareCols === 0 });
+            rawSegments.push({
+              x1: segStart,
+              x2: segEnd,
+              nonGlareCols,
+              pureGlare: nonGlareCols === 0,
+            });
           }
         }
       }
@@ -795,6 +804,8 @@
     for (const seg of rawSegments) {
       if (merged.length > 0 && seg.x1 - merged[merged.length - 1].x2 <= 5) {
         merged[merged.length - 1].x2 = seg.x2;
+        merged[merged.length - 1].nonGlareCols =
+          (merged[merged.length - 1].nonGlareCols || 0) + (seg.nonGlareCols || 0);
         merged[merged.length - 1].pureGlare =
           Boolean(merged[merged.length - 1].pureGlare) && Boolean(seg.pureGlare);
       } else {
@@ -802,11 +813,13 @@
       }
     }
 
-    const bodyPrelimBlue =
+    const rawBlueBody =
       (bodyRgb[2] > bodyRgb[0] * 0.82 && bodyRgb[1] > 110 && bodyRgb[2] > bodyRgb[0] + 6) ||
       (bodyRgb[2] > 120 && bodyRgb[0] < 160);
+    const bodyPrelimBlue = forcedBodyType ? forcedBodyType === "metal" : rawBlueBody;
+    const minKeepBands = bodyPrelimBlue ? 5 : 4;
     const filteredMerged =
-      !bodyPrelimBlue && merged.length > 4 && merged.filter((s) => !s.pureGlare).length >= 4
+      merged.length > minKeepBands && merged.filter((s) => !s.pureGlare).length >= minKeepBands
         ? merged.filter((s) => !s.pureGlare)
         : merged;
 
@@ -850,20 +863,31 @@
       }
 
       const avgRgb = [sr / Math.max(1, n), sg / Math.max(1, n), sb / Math.max(1, n)];
+      const [, segS, segV] = rgbToHsv(avgRgb[0], avgRgb[1], avgRgb[2]);
+      const bodyContrast = Math.hypot(
+        avgRgb[0] - bodyRgb[0],
+        avgRgb[1] - bodyRgb[1],
+        avgRgb[2] - bodyRgb[2]
+      );
+      const glarePenalty = seg.pureGlare || (segV > 0.84 && segS < 0.22) ? 0.25 : 1;
+      const pigmentWeight = Math.max(1, seg.nonGlareCols || 0);
+      const bandStrength = bodyContrast * (1 + segS) * Math.min(2.2, 0.7 + pigmentWeight * 0.2) * glarePenalty;
       return {
         x1: seg.x1,
         x2: seg.x2,
         centerX: Math.round((seg.x1 + seg.x2) / 2),
         rgb: avgRgb,
+        pureGlare: Boolean(seg.pureGlare),
+        bandStrength,
         previewColor: classifyHsvBand(avgRgb, false, bodyRgb),
       };
     });
 
-    const isBlueBody =
-      (bodyRgb[2] > bodyRgb[0] * 0.82 && bodyRgb[1] > 110 && bodyRgb[2] > bodyRgb[0] + 6) ||
-      (bodyRgb[2] > 120 && bodyRgb[0] < 160);
+    const isBlueBody = rawBlueBody;
+    const effectiveBlueBody = forcedBodyType ? forcedBodyType === "metal" : isBlueBody;
+    const minSegmentsRequired = forcedBodyType === "metal" ? 4 : 3;
 
-    if (segments.length < 3) {
+    if (segments.length < minSegmentsRequired) {
       return {
         detected: false,
         segmentCount: segments.length,
@@ -878,13 +902,26 @@
     }
 
     const use5Bands =
-      (isBlueBody && segments.length >= 4) || (!isBlueBody && segments.length >= 5);
+      forcedBodyType === "carbon"
+        ? false
+        : forcedBodyType === "metal"
+          ? true
+          : (effectiveBlueBody && segments.length >= 4) || (!effectiveBlueBody && segments.length >= 5);
     let bandMode = use5Bands ? 5 : 4;
-    let bodyType = use5Bands ? "metal" : isBlueBody ? "metal" : "carbon";
+    let bodyType = forcedBodyType || (use5Bands ? "metal" : effectiveBlueBody ? "metal" : "carbon");
     let bands = ["yellow", "violet", "red", "gold", "brown"];
 
+    const selectTopSegmentsInOrder = (segs, limit) => {
+      if (segs.length <= limit) return segs.slice();
+      return segs
+        .slice()
+        .sort((a, b) => (b.bandStrength || 0) - (a.bandStrength || 0))
+        .slice(0, limit)
+        .sort((a, b) => a.x1 - b.x1);
+    };
+
     if (use5Bands) {
-      let picked = segments.slice(0, 5);
+      let picked = selectTopSegmentsInOrder(segments, 5);
       if (picked.length === 5) {
         const gapLeft = picked[1].centerX - picked[0].centerX;
         const gapRight = picked[4].centerX - picked[3].centerX;
@@ -898,7 +935,7 @@
       const r4 = picked[3] ? rankBandColors(picked[3].rgb, bodyRgb, "mult") : [{ key: "brown" }];
       const r5 = picked[4]
         ? rankBandColors(picked[4].rgb, bodyRgb, "tol")
-        : [{ key: isBlueBody ? "brown" : "gold" }];
+        : [{ key: effectiveBlueBody ? "brown" : "gold" }];
 
       bands = [
         r1[0]?.key || "brown",
@@ -908,7 +945,7 @@
         r5[0]?.key || "brown",
       ];
     } else {
-      let picked = segments.slice(0, 4);
+      let picked = selectTopSegmentsInOrder(segments, 4);
       if (picked.length === 4) {
         const gapLeft = picked[1].centerX - picked[0].centerX;
         const gapRight = picked[3].centerX - picked[2].centerX;
@@ -1536,17 +1573,23 @@
 
       let nextRowId = 0;
       for (const row of tapeRows) {
-        if (row.items.length < 3) continue;
+        if (row.items.length < 2) continue;
         const rowId = nextRowId++;
         row.items.sort((a, b) => a.stepCenter - b.stepCenter);
+        const blueCount = row.items.filter((x) => x.c.isBlue).length;
+        const rowIsBlue = blueCount > row.items.length / 2;
+        const hasStrictBodyMajority = blueCount !== row.items.length / 2;
         for (const it of row.items) {
           it.c.rowId = rowId;
+          if (hasStrictBodyMajority) {
+            it.c.isBlue = rowIsBlue;
+          }
         }
+        if (row.items.length < 3) continue;
 
         const isVert = row.isVert;
         const medThick = row.medThick;
         const medLen = row.medLen;
-        const rowIsBlue = row.items.filter((x) => x.c.isBlue).length > row.items.length / 2;
 
         const diffs = [];
         for (let i = 0; i < row.items.length - 1; i++) {
@@ -1904,6 +1947,7 @@
       x2: Math.min(srcW, Math.round((c.maxX + 1) / scaleX)),
       y2: Math.min(srcH, Math.round((c.maxY + 1) / scaleY)),
       vertical: c.isVert,
+      isBlue: Boolean(c.isBlue),
       score: c.score,
       rowId: c.rowId,
       fromPitchGrid: Boolean(c.fromPitchGrid),
@@ -2029,7 +2073,9 @@
 
     const rgba = sctx.getImageData(0, 0, targetW, targetH).data;
     const centerPct = typeof options.centerPct === "number" ? options.centerPct : 0.5;
-    const res = analyzeHorizontalStripImageData(rgba, targetW, targetH, centerPct);
+    const res = analyzeHorizontalStripImageData(rgba, targetW, targetH, centerPct, {
+      forcedBodyType: options.forcedBodyType,
+    });
 
     if (options.previewCanvas) {
       sctx.strokeStyle = "rgba(56, 189, 248, 0.8)";
@@ -2136,8 +2182,136 @@
   }
 
   /**
+   * Determines the unified body type ("carbon" -> 4 bands vs. "metal" -> 5 bands)
+   * across a parallel row/group of resistors via Majority Vote so isolated reflections
+   * on single resistors never flip individual boxes to 5-band Metal Film (or vice versa).
+   */
+  function resolveRowBodyMajority(entries) {
+    const valid = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+    if (valid.length < 2) return null;
+
+    let metalModeVotes = 0;
+    let bluePixelVotes = 0;
+    let hasPixelSignal = false;
+
+    for (const e of valid) {
+      const hasExplicitPixel =
+        typeof e.pixelIsBlue === "boolean" || typeof e.isBlueBody === "boolean";
+      if (hasExplicitPixel) {
+        hasPixelSignal = true;
+        if (e.pixelIsBlue === true || e.isBlueBody === true) {
+          bluePixelVotes++;
+        }
+      }
+      if (e.bodyType === "metal" || Number(e.bandMode) === 5) {
+        metalModeVotes++;
+      }
+    }
+
+    let isMetal = false;
+    if (hasPixelSignal && bluePixelVotes !== valid.length / 2) {
+      // Physical body color across the row clearly separates Beige (Carbon) from Blue (Metal)
+      isMetal = bluePixelVotes > valid.length / 2;
+    } else if (metalModeVotes !== valid.length / 2) {
+      isMetal = metalModeVotes > valid.length / 2;
+    } else if (hasPixelSignal) {
+      isMetal = bluePixelVotes > valid.length / 2;
+    }
+
+    return {
+      bodyType: isMetal ? "metal" : "carbon",
+      bandMode: isMetal ? 5 : 4,
+    };
+  }
+
+  function convertBandsToRowBodyMode(candBands, candOhms, targetMode, targetBody, refBands, locale) {
+    const src = Array.isArray(candBands) ? candBands.slice() : [];
+    if (targetMode === 4) {
+      let chosen4 = null;
+      if (src.length >= 5) {
+        const five = src.slice(0, 5);
+        let bestScore = -1;
+        for (let dropIdx = 0; dropIdx < 5; dropIdx++) {
+          const sub4 = five.filter((_, k) => k !== dropIdx);
+          let score = 0;
+          if (Array.isArray(refBands) && refBands.length >= 4) {
+            for (let s = 0; s < 4; s++) {
+              if (sub4[s] === refBands[s]) score += 10;
+            }
+          }
+          for (let s = 0; s < 4; s++) {
+            if (isColorValidForSlot(sub4[s], 4, s)) score += 2;
+          }
+          if (sub4[3] === "gold" || sub4[3] === "silver") score += 3;
+          const d0 = COLOR_BY_KEY[sub4[0]]?.digit;
+          const d1 = COLOR_BY_KEY[sub4[1]]?.digit;
+          if (typeof d0 === "number" && typeof d1 === "number" && E24_MANTISSAS.has(d0 * 10 + d1)) {
+            score += 2;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            chosen4 = sub4;
+          }
+        }
+      }
+      const clean4 = sanitizeBands(
+        chosen4 || (src.length >= 3 ? src : encodeOhmsToBands(candOhms || 4700, 4)),
+        4,
+        "carbon"
+      ).slice(0, 4);
+      const calc4 = calculateFromBands(clean4, 4, "carbon", locale);
+      return {
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: clean4,
+        ohms: calc4.ohms,
+        e24Ohms: calc4.ohms > 0 ? findNearestESeries(calc4.ohms, 4).nearestOhms : 0,
+        tolerance: calc4.tolerance,
+        value: calc4.formattedValue,
+        name: calc4.componentName,
+        description: calc4.description,
+      };
+    }
+
+    // targetMode === 5 ("metal")
+    let chosen5 = null;
+    if (Array.isArray(refBands) && refBands.length >= 5 && src.length >= 3) {
+      // Check if 4-band outlier matches >= 3 ordered slots of the 5-band row consensus
+      let rPtr = 0;
+      let orderedMatches = 0;
+      for (let s = 0; s < Math.min(4, src.length); s++) {
+        while (rPtr < 5 && refBands[rPtr] !== src[s]) rPtr++;
+        if (rPtr < 5 && refBands[rPtr] === src[s]) {
+          orderedMatches++;
+          rPtr++;
+        }
+      }
+      if (orderedMatches >= 3) {
+        chosen5 = refBands.slice(0, 5);
+      }
+    }
+    const clean5 = sanitizeBands(
+      chosen5 || encodeOhmsToBands(candOhms || 10000, 5, src),
+      5,
+      "metal"
+    ).slice(0, 5);
+    const calc5 = calculateFromBands(clean5, 5, "metal", locale);
+    return {
+      bandMode: 5,
+      bodyType: "metal",
+      bands: clean5,
+      ohms: calc5.ohms,
+      e24Ohms: calc5.ohms > 0 ? findNearestESeries(calc5.ohms, 4).nearestOhms : 0,
+      tolerance: calc5.tolerance,
+      value: calc5.formattedValue,
+      name: calc5.componentName,
+      description: calc5.description,
+    };
+  }
+
+  /**
    * Groups pre-scanned individual axial resistor detections by identical / E24-rounded
-   * resistance value (with row-level outlier absorption via Majority Vote).
+   * resistance value (with row-level body-color & outlier absorption via Majority Vote).
    * Default output has 1 group per value (`boxes: [...]`, `quantity = boxes.length`).
    */
   function groupPreScannedResistors(rawDetections, explicitLocale = null) {
@@ -2171,8 +2345,9 @@
       };
     });
 
-    // Step 1: Row-level Majority Vote for aligned parallel resistor strips (absorbs 1-band glare outliers)
-    if (normalized.length >= 3) {
+    // Step 1: Row-level Majority Vote for aligned parallel resistor strips
+    // (1a: unify Beige Carbon [4 bands] vs. Blue Metal [5 bands]; 1b: absorb 1-band glare outliers)
+    if (normalized.length >= 2) {
       const rowClusters = [];
       for (let i = 0; i < normalized.length; i++) {
         const item = normalized[i];
@@ -2202,10 +2377,45 @@
       }
 
       for (const rc of rowClusters) {
-        if (rc.indices.length < 3) continue;
+        if (rc.indices.length < 2) continue;
         const members = rc.indices.map((idx) => normalized[idx]);
+        const rowBodyMaj = resolveRowBodyMajority(members);
+
+        if (rowBodyMaj) {
+          const matchingModeMembers = members.filter(
+            (m) => m.bandMode === rowBodyMaj.bandMode && m.bodyType === rowBodyMaj.bodyType
+          );
+          const refCalc = matchingModeMembers.length
+            ? majorityVoteResistors(matchingModeMembers, locale)
+            : null;
+          const refBands = refCalc ? refCalc.bands.slice(0, rowBodyMaj.bandMode) : null;
+
+          for (const idx of rc.indices) {
+            const cand = normalized[idx];
+            if (cand.bandMode !== rowBodyMaj.bandMode || cand.bodyType !== rowBodyMaj.bodyType) {
+              const converted = convertBandsToRowBodyMode(
+                cand.bands,
+                cand.ohms,
+                rowBodyMaj.bandMode,
+                rowBodyMaj.bodyType,
+                refBands,
+                locale
+              );
+              cand.bandMode = converted.bandMode;
+              cand.bodyType = converted.bodyType;
+              cand.bands = converted.bands;
+              cand.ohms = converted.ohms;
+              cand.e24Ohms = converted.e24Ohms;
+              cand.tolerance = converted.tolerance;
+              cand.value = converted.value;
+            }
+          }
+        }
+
+        if (rc.indices.length < 3) continue;
+        const unifiedMembers = rc.indices.map((idx) => normalized[idx]);
         const e24Counts = new Map();
-        for (const m of members) {
+        for (const m of unifiedMembers) {
           e24Counts.set(m.e24Ohms, (e24Counts.get(m.e24Ohms) || 0) + 1);
         }
         let topE24 = 0;
@@ -2217,9 +2427,9 @@
           }
         }
         // If >=55% of an aligned row share the same E24 value, absorb single-band glare outliers in that row
-        if (topE24 > 0 && topCnt >= 2 && topCnt / members.length >= 0.55) {
+        if (topE24 > 0 && topCnt >= 2 && topCnt / unifiedMembers.length >= 0.55) {
           const majCalc = majorityVoteResistors(
-            members.filter((m) => m.e24Ohms === topE24),
+            unifiedMembers.filter((m) => m.e24Ohms === topE24),
             locale
           );
           const majBands = majCalc.bands.slice(0, majCalc.bandMode);
@@ -2232,21 +2442,10 @@
                 if (cand.bands[s] === majBands[s]) matchingBands++;
               }
               if (matchingBands >= majBands.length - 1) {
-                cand.e24Ohms = topE24;
-              }
-            } else if (topCnt >= 3 && topCnt / members.length >= 0.65) {
-              // Glare-washed member in homogeneous strip lost or gained 1 band (e.g. 5-band read as 4-band)
-              let prefixMatches = 0;
-              const minDigits = Math.min(2, cand.bands.length, majBands.length);
-              for (let s = 0; s < minDigits; s++) {
-                if (cand.bands[s] === majBands[s]) prefixMatches++;
-              }
-              if (prefixMatches >= 2) {
-                cand.bandMode = majCalc.bandMode;
-                cand.bodyType = majCalc.bodyType;
                 cand.bands = majBands.slice();
                 cand.ohms = majCalc.ohms;
                 cand.e24Ohms = topE24;
+                cand.value = majCalc.formattedValue;
               }
             }
           }
@@ -2273,7 +2472,9 @@
         xmax: m.xmax,
         ymax: m.ymax,
         vertical: Boolean(m.vertical),
-        bands: m.bands,
+        bandMode: voted.bandMode,
+        bodyType: voted.bodyType,
+        bands: sanitizeBands(m.bands, voted.bandMode, voted.bodyType).slice(0, voted.bandMode),
         ohms: m.ohms,
         value: m.value,
       }));
@@ -2366,6 +2567,7 @@
       stagedEntries.push({
         order: cIdx,
         cluster,
+        bodyNorm,
         scan,
         xmin: round4(xmin),
         ymin: round4(ymin),
@@ -2374,11 +2576,104 @@
       });
     }
 
+    // Group parallel aligned entries into rows (using cluster.rowId when >= 0, or spatial alignment fallback)
+    const rowBuckets = new Map();
+    let fallbackRowSeq = 10000;
+    const spatialRows = [];
+    for (const entry of stagedEntries) {
+      let rId = typeof entry.cluster.rowId === "number" ? entry.cluster.rowId : -1;
+      if (rId < 0) {
+        const cy = (entry.ymin + entry.ymax) / 2;
+        const cx = (entry.xmin + entry.xmax) / 2;
+        const isVert = Boolean(entry.cluster.vertical);
+        let matched = null;
+        for (const sr of spatialRows) {
+          if (sr.vertical !== isVert) continue;
+          const aligned = isVert ? Math.abs(cy - sr.avgCy) <= 0.14 : Math.abs(cx - sr.avgCx) <= 0.14;
+          if (aligned) {
+            matched = sr;
+            sr.count++;
+            sr.avgCy = (sr.avgCy * (sr.count - 1) + cy) / sr.count;
+            sr.avgCx = (sr.avgCx * (sr.count - 1) + cx) / sr.count;
+            break;
+          }
+        }
+        if (!matched) {
+          matched = {
+            rowId: fallbackRowSeq++,
+            vertical: isVert,
+            avgCy: cy,
+            avgCx: cx,
+            count: 1,
+          };
+          spatialRows.push(matched);
+        }
+        rId = matched.rowId;
+      }
+      entry.effectiveRowId = rId;
+      if (!rowBuckets.has(rId)) rowBuckets.set(rId, []);
+      rowBuckets.get(rId).push(entry);
+    }
+
+    // Row-level Majority Vote for body color & band count: Beige (Carbon, 4 bands) vs. Blue (Metal, 5 bands).
+    // Re-scans any reflection-skewed box in the row with forcedBodyType so every box uses the row's body type.
+    const rowBodyMajorityMap = new Map();
+    for (const [rId, rowEntries] of rowBuckets.entries()) {
+      if (rowEntries.length < 2) continue;
+      const primaryEntries = rowEntries.filter((e) => !e.cluster.fromPitchGrid && e.scan.detected);
+      const votePool = primaryEntries.length >= 2 ? primaryEntries : rowEntries;
+      const voteInputs = votePool.map((e) => ({
+        pixelIsBlue:
+          typeof e.cluster.isBlue === "boolean"
+            ? Boolean(e.cluster.isBlue || (e.scan.detected && e.scan.isBlueBody))
+            : undefined,
+        isBlueBody: e.scan.detected ? Boolean(e.scan.isBlueBody) : undefined,
+        bodyType: e.scan.detected ? e.scan.bodyType : e.cluster.isBlue ? "metal" : "carbon",
+        bandMode: e.scan.detected ? e.scan.bandMode : e.cluster.isBlue ? 5 : 4,
+      }));
+      const rowMaj = resolveRowBodyMajority(voteInputs);
+      if (!rowMaj) continue;
+      rowBodyMajorityMap.set(rId, rowMaj);
+
+      for (const entry of rowEntries) {
+        if (
+          !entry.scan.detected ||
+          entry.scan.bodyType !== rowMaj.bodyType ||
+          entry.scan.bandMode !== rowMaj.bandMode
+        ) {
+          let rescan = scanResistorBoxCrop(sourceEl, entry.bodyNorm, {
+            vertical: entry.cluster.vertical,
+            refineBody: false,
+            forcedBodyType: rowMaj.bodyType,
+            locale,
+          });
+          if (!rescan.detected) {
+            for (const altCenter of [0.32, 0.68]) {
+              const altRescan = scanResistorBoxCrop(sourceEl, entry.bodyNorm, {
+                vertical: entry.cluster.vertical,
+                refineBody: false,
+                centerPct: altCenter,
+                forcedBodyType: rowMaj.bodyType,
+                locale,
+              });
+              if (altRescan.detected) {
+                rescan = altRescan;
+                break;
+              }
+            }
+          }
+          if (rescan.detected || (rowMaj.bodyType === "metal" && (entry.scan.segmentCount || 0) < 4)) {
+            entry.scan = rescan;
+          }
+        }
+      }
+    }
+
     // Build row consensus from primary (!fromPitchGrid) resistors in aligned parallel tape strips
     // so glare-washed members recovered via Pitch-Interpolation inherit homogeneous strip consensus
     const decodedByRow = new Map();
     for (const entry of stagedEntries) {
-      const rId = typeof entry.cluster.rowId === "number" ? entry.cluster.rowId : -1;
+      const rId = entry.effectiveRowId;
       if (rId >= 0 && entry.scan.detected && !entry.cluster.fromPitchGrid) {
         if (!decodedByRow.has(rId)) decodedByRow.set(rId, []);
         decodedByRow.get(rId).push({
@@ -2410,19 +2705,35 @@
 
     const rawDetections = [];
     for (const entry of stagedEntries) {
-      const rId = typeof entry.cluster.rowId === "number" ? entry.cluster.rowId : -1;
+      const rId = entry.effectiveRowId;
+      const rowMaj = rowBodyMajorityMap.get(rId) || null;
+      const consensus = rId >= 0 && rowConsensus.has(rId) ? rowConsensus.get(rId) : null;
       let localized = null;
-      if (entry.cluster.fromPitchGrid && rId >= 0 && rowConsensus.has(rId)) {
-        localized = rowConsensus.get(rId);
+      if (entry.cluster.fromPitchGrid && consensus) {
+        localized = consensus;
       } else if (entry.scan.detected) {
-        localized = calculateFromBands(
-          entry.scan.bands,
-          entry.scan.bandMode,
-          entry.scan.bodyType,
-          locale
-        );
-      } else if (rId >= 0 && rowConsensus.has(rId)) {
-        localized = rowConsensus.get(rId);
+        const targetMode = rowMaj ? rowMaj.bandMode : entry.scan.bandMode;
+        const targetBody = rowMaj ? rowMaj.bodyType : entry.scan.bodyType;
+        if (entry.scan.bandMode !== targetMode || entry.scan.bodyType !== targetBody) {
+          const converted = convertBandsToRowBodyMode(
+            entry.scan.bands,
+            entry.scan.ohms,
+            targetMode,
+            targetBody,
+            consensus ? consensus.bands : null,
+            locale
+          );
+          localized = calculateFromBands(converted.bands, targetMode, targetBody, locale);
+        } else {
+          localized = calculateFromBands(
+            entry.scan.bands,
+            targetMode,
+            targetBody,
+            locale
+          );
+        }
+      } else if (consensus) {
+        localized = consensus;
       }
       if (!localized) continue;
 
@@ -2478,6 +2789,7 @@
     locateResistorBodiesInRgba,
     locateAllResistorBodies,
     scanResistorBoxCrop,
+    resolveRowBodyMajority,
     majorityVoteResistors,
     groupPreScannedResistors,
     preScanImageElement,
