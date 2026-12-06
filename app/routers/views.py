@@ -1379,6 +1379,153 @@ async def save_capture_inspector_state_route(
     }
 
 
+@router.post("/items/capture/jobs/reanalyze-ai", response_class=HTMLResponse)
+async def reanalyze_capture_with_ai_route(
+    request: Request,
+    job_id: str = Form(default=""),
+    staged_image_url: str = Form(default=""),
+    prompt_text: str = Form(default=""),
+    storage_location_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    target_lang = "de" if locale == "de" else "en"
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    existing_running = AiJobService.get_running_job_for_user(current_user.id)
+    if existing_running is not None:
+        if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_job=existing_running,
+                active_ai_job=existing_running,
+                ai_job_running=True,
+                prompt_text=existing_running.prompt_text,
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                preselected_location_id=existing_running.storage_location_id,
+            )
+            resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+            resp.headers["HX-Trigger"] = json.dumps(
+                {"beakerAiJobState": {"running": True, "jobId": existing_running.job_id}}
+            )
+            return resp
+        return RedirectResponse(url=f"/items/capture?job_id={existing_running.job_id}", status_code=303)
+
+    prev_job = None
+    if job_id.strip():
+        prev_job = await AiJobService.get_or_restore_job(session, job_id.strip(), current_user.id)
+    if prev_job is None:
+        prev_job = await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
+
+    eff_staged_url = staged_image_url.strip() or (
+        prev_job.staged_image_url if (prev_job and prev_job.staged_image_url) else ""
+    )
+    eff_prompt = prompt_text.strip() or (
+        prev_job.prompt_text if (prev_job and prev_job.prompt_text) else ""
+    )
+    loc_int = (
+        int(storage_location_id)
+        if storage_location_id.strip().isdigit()
+        else (prev_job.storage_location_id if prev_job else None)
+    )
+
+    staged_path = ImageService.resolve_upload_url(eff_staged_url) if eff_staged_url else None
+    raw_bytes = staged_path.read_bytes() if staged_path is not None else None
+
+    if not raw_bytes and not eff_prompt:
+        if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            cat_paths = await InventoryService.build_category_paths(session)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_error=t_fn("capture.error_empty_input"),
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths,
+                preselected_location_id=loc_int,
+            )
+            return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+        return RedirectResponse(url="/items/capture?error=empty", status_code=303)
+
+    processed_img: ProcessedCaptureImage | None = None
+    if raw_bytes:
+        try:
+            processed_img = ImageService.normalize_and_compress(raw_bytes)
+        except Exception:
+            if not eff_prompt:
+                if is_htmx:
+                    locations = await InventoryService.list_locations(session)
+                    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+                    cat_paths = await InventoryService.build_category_paths(session)
+                    ctx = await _base_context(
+                        request,
+                        session,
+                        current_user,
+                        active_nav="capture",
+                        capture_error=t_fn("capture.error_invalid_image"),
+                        locations=locations,
+                        loc_crumbs=loc_crumbs,
+                        cat_paths=cat_paths,
+                        preselected_location_id=loc_int,
+                    )
+                    return templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+                return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
+
+    await AiJobService.consume_for_user(session, current_user.id)
+    await AiJobService.clear_persisted_session_for_user(session, current_user.id)
+
+    job = AiJobService.start_job(
+        user_id=current_user.id,
+        prompt_text=eff_prompt,
+        storage_location_id=loc_int,
+        target_language=target_lang,  # type: ignore[arg-type]
+        staged_image_url=eff_staged_url or None,
+        image_meta=processed_img,
+        image_bytes=processed_img.jpeg_bytes if processed_img else None,
+    )
+
+    if is_htmx:
+        locations = await InventoryService.list_locations(session)
+        loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            capture_job=job,
+            active_ai_job=job,
+            ai_job_running=True,
+            prompt_text=eff_prompt,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            preselected_location_id=loc_int,
+        )
+        resp = templates.TemplateResponse(request, "partials/capture_job_progress.html", ctx)
+        resp.headers["HX-Trigger"] = json.dumps(
+            {"beakerAiJobState": {"running": True, "jobId": job.job_id}}
+        )
+        return resp
+    return RedirectResponse(url=f"/items/capture?job_id={job.job_id}", status_code=303)
+
+
 @router.post("/items/capture/jobs/dismiss")
 async def dismiss_capture_review_route(
     request: Request,

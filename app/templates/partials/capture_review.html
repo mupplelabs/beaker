@@ -316,6 +316,23 @@
                           {{ t("capture.draw_box_btn") }}
                         </span>
                       </button>
+
+                      {% if outcome is defined and outcome and outcome.provider_used == "client-resistor-prescan" %}
+                        <button
+                          type="button"
+                          id="stage-analyze-full-ai-btn"
+                          data-testid="analyze-full-ai-toolbar-btn"
+                          class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
+                          @click="discardPreScanForFullAi()"
+                          hx-post="/items/capture/jobs/reanalyze-ai"
+                          hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url, "prompt_text": eff_prompt, "storage_location_id": ((preselected_location_id | string) if preselected_location_id else "")} | tojson }}'
+                          hx-target="#capture-review-stage"
+                          hx-swap="innerHTML"
+                          title="{{ t('capture.analyze_full_ai_hint') }}"
+                        >
+                          {{ t("capture.analyze_full_ai_btn") }}
+                        </button>
+                      {% endif %}
                     </div>
 
                     <!-- Marking Loupe Controls: ↻ 90° & ◐ Contrast -->
@@ -1389,6 +1406,22 @@
                 {% if outcome.latency_ms %} · {{ outcome.latency_ms }} ms{% endif %}
                 {% if outcome.total_tokens %} · {{ outcome.total_tokens }} tok{% endif %}
               </span>
+              {% if outcome.provider_used == "client-resistor-prescan" %}
+                <button
+                  type="button"
+                  id="telemetry-analyze-full-ai-btn"
+                  data-testid="analyze-full-ai-status-btn"
+                  class="btn btn-sm btn-accent inspector-prescan-ai-btn"
+                  @click="discardPreScanForFullAi()"
+                  hx-post="/items/capture/jobs/reanalyze-ai"
+                  hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url, "prompt_text": eff_prompt, "storage_location_id": ((preselected_location_id | string) if preselected_location_id else "")} | tojson }}'
+                  hx-target="#capture-review-stage"
+                  hx-swap="innerHTML"
+                  title="{{ t('capture.analyze_full_ai_hint') }}"
+                >
+                  {{ t("capture.analyze_full_ai_btn") }}
+                </button>
+              {% endif %}
               {% if outcome.used_fallback %}
                 <span class="badge badge-warn" title="{{ outcome.warning or t('capture.fallback_notice') }}">
                   ▲ {{ t("capture.fallback_short") }}

@@ -1081,11 +1081,11 @@ async def test_delete_active_box_toolbar_shortcut_and_10_of_10_taped_resistors_c
     for (let i = 0; i < 10; i++) {
       const rx = 20 + i * 39; // Δx = 39 px across 10 vertical resistors
       const ry = 74;
-      const rw = 15;
+      const rw = 18;
       const rh = 90;
       // Silver wire leads
-      fillRect(vBuf, vW, vH, rx + 6, 18, 3, 56, [172, 178, 185]);
-      fillRect(vBuf, vW, vH, rx + 6, 164, 3, 58, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 7, 18, 3, 56, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 7, 164, 3, 58, [172, 178, 185]);
 
       const isWashedOut = i === 0 || i === 4 || i === 9;
       // Strict mask needs r > b + 15 && s > 0.18; washed-out uses r - b = 11, s ≈ 0.11!
@@ -1123,9 +1123,9 @@ async def test_delete_active_box_toolbar_shortcut_and_10_of_10_taped_resistors_c
       const rx = 82;
       const ry = 22 + i * 38;
       const rw = 94;
-      const rh = 15;
-      fillRect(hBuf, hW, hH, 18, ry + 6, 64, 3, [172, 178, 185]);
-      fillRect(hBuf, hW, hH, 176, ry + 6, 66, 3, [172, 178, 185]);
+      const rh = 18;
+      fillRect(hBuf, hW, hH, 18, ry + 7, 64, 3, [172, 178, 185]);
+      fillRect(hBuf, hW, hH, 176, ry + 7, 66, 3, [172, 178, 185]);
 
       const isWashedOut = i === 5 || i === 9;
       // Strict blue mask needs b > r + 15 && s > 0.22; washed-out uses b - r = 11, s ≈ 0.13!
@@ -1538,10 +1538,10 @@ def test_row_majority_body_color_and_band_count_prevents_5band_metal_glare_flip(
     for (let i = 0; i < 6; i++) {
       const rx = 24 + i * 42;
       const ry = 74;
-      const rw = 16;
+      const rw = 18;
       const rh = 92;
-      fillRect(vBuf, vW, vH, rx + 6, 18, 3, 56, [172, 178, 185]);
-      fillRect(vBuf, vW, vH, rx + 6, 166, 3, 56, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 7, 18, 3, 56, [172, 178, 185]);
+      fillRect(vBuf, vW, vH, rx + 7, 166, 3, 56, [172, 178, 185]);
 
       // #4 gets a cool reflection tint on the central core while keeping resistor contour
       const bodyRgb = i === 4 ? [142, 158, 176] : [215, 184, 138];
@@ -1563,12 +1563,12 @@ def test_row_majority_body_color_and_band_count_prevents_5band_metal_glare_flip(
     // Verify that #1 or #4 in isolation WOULD have flipped to 5-band metal without row majority vote
     const isolatedBox1 = LiveScanner.scanResistorBoxCrop(
       vSource,
-      { x: (24 + 1 * 42) / vW, y: 74 / vH, w: 16 / vW, h: 92 / vH },
+      { x: (24 + 1 * 42) / vW, y: 74 / vH, w: 18 / vW, h: 92 / vH },
       { vertical: true, refineBody: false, locale: "en" }
     );
     const isolatedBox4 = LiveScanner.scanResistorBoxCrop(
       vSource,
-      { x: (24 + 4 * 42) / vW, y: 74 / vH, w: 16 / vW, h: 92 / vH },
+      { x: (24 + 4 * 42) / vW, y: 74 / vH, w: 18 / vW, h: 92 / vH },
       { vertical: true, refineBody: false, locale: "en" }
     );
 
@@ -1632,6 +1632,510 @@ def test_row_majority_body_color_and_band_count_prevents_5band_metal_glare_flip(
     assert res["mixedGroupMode"] == 4
     assert res["mixedGroupValue"] == "4.7 kΩ ±5%"
     assert res["mixedBoxesAllCarbon4"] is True
+
+
+def test_prescan_dark_and_green_cutting_mats_vs_esp32_pin_headers_and_e24_gate() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    function makeBuffer(w, h, bgRgb) {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = bgRgb[0];
+        buf[i * 4 + 1] = bgRgb[1];
+        buf[i * 4 + 2] = bgRgb[2];
+        buf[i * 4 + 3] = 255;
+      }
+      return buf;
+    }
+
+    function fillRect(buf, w, h, x1, y1, rw, rh, rgb) {
+      const xEnd = Math.min(w, Math.round(x1 + rw));
+      const yEnd = Math.min(h, Math.round(y1 + rh));
+      for (let y = Math.max(0, Math.round(y1)); y < yEnd; y++) {
+        for (let x = Math.max(0, Math.round(x1)); x < xEnd; x++) {
+          const p = (y * w + x) * 4;
+          buf[p] = rgb[0];
+          buf[p + 1] = rgb[1];
+          buf[p + 2] = rgb[2];
+          buf[p + 3] = 255;
+        }
+      }
+    }
+
+    function sampleBilinear(srcBuf, sw, sh, fx, fy) {
+      const x0 = Math.max(0, Math.min(sw - 1, Math.floor(fx)));
+      const y0 = Math.max(0, Math.min(sh - 1, Math.floor(fy)));
+      const x1 = Math.max(0, Math.min(sw - 1, x0 + 1));
+      const y1 = Math.max(0, Math.min(sh - 1, y0 + 1));
+      const wx = Math.max(0, Math.min(1, fx - x0));
+      const wy = Math.max(0, Math.min(1, fy - y0));
+      const out = [0, 0, 0, 255];
+      for (let c = 0; c < 3; c++) {
+        const v00 = srcBuf[(y0 * sw + x0) * 4 + c];
+        const v10 = srcBuf[(y0 * sw + x1) * 4 + c];
+        const v01 = srcBuf[(y1 * sw + x0) * 4 + c];
+        const v11 = srcBuf[(y1 * sw + x1) * 4 + c];
+        out[c] = Math.round((v00 * (1 - wx) + v10 * wx) * (1 - wy) + (v01 * (1 - wx) + v11 * wx) * wy);
+      }
+      return out;
+    }
+
+    function makeMockCanvas(initW, initH) {
+      const canvas = {
+        width: initW || 16,
+        height: initH || 16,
+        _buf: new Uint8ClampedArray((initW || 16) * (initH || 16) * 4),
+        _tx: 0,
+        _ty: 0,
+        _rot: 0,
+        getContext() {
+          const self = this;
+          return {
+            save() {},
+            restore() {
+              self._tx = 0;
+              self._ty = 0;
+              self._rot = 0;
+            },
+            translate(tx, ty) {
+              self._tx += tx;
+              self._ty += ty;
+            },
+            rotate(rad) {
+              self._rot += rad;
+            },
+            strokeRect() {},
+            fillRect() {},
+            drawImage(src, ...args) {
+              if (self._buf.length !== self.width * self.height * 4) {
+                self._buf = new Uint8ClampedArray(self.width * self.height * 4);
+              }
+              const sw = src.naturalWidth || src.width;
+              const sh = src.naturalHeight || src.height;
+              const sBuf = src._buf;
+              let sx = 0, sy = 0, sWidth = sw, sHeight = sh;
+              let dx = 0, dy = 0, dWidth = self.width, dHeight = self.height;
+              if (args.length === 2) {
+                [dx, dy] = args;
+              } else if (args.length === 4) {
+                [dx, dy, dWidth, dHeight] = args;
+              } else if (args.length === 8) {
+                [sx, sy, sWidth, sHeight, dx, dy, dWidth, dHeight] = args;
+              }
+
+              if (Math.abs(self._rot) < 1e-3) {
+                for (let y = 0; y < self.height; y++) {
+                  const v = (y - dy + 0.5) / Math.max(1, dHeight);
+                  if (v < 0 || v > 1) continue;
+                  const srcY = sy + v * sHeight;
+                  for (let x = 0; x < self.width; x++) {
+                    const u = (x - dx + 0.5) / Math.max(1, dWidth);
+                    if (u < 0 || u > 1) continue;
+                    const srcX = sx + u * sWidth;
+                    const rgba = sampleBilinear(sBuf, sw, sh, srcX, srcY);
+                    const o = (y * self.width + x) * 4;
+                    self._buf[o] = rgba[0];
+                    self._buf[o + 1] = rgba[1];
+                    self._buf[o + 2] = rgba[2];
+                    self._buf[o + 3] = 255;
+                  }
+                }
+              } else {
+                for (let cy = 0; cy < self.height; cy++) {
+                  for (let cx = 0; cx < self.width; cx++) {
+                    const lx = -(cy - self._ty);
+                    const ly = cx - self._tx;
+                    const u = (lx - dx + 0.5) / Math.max(1, dWidth);
+                    const v = (ly - dy + 0.5) / Math.max(1, dHeight);
+                    if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+                    const srcX = sx + u * sWidth;
+                    const srcY = sy + v * sHeight;
+                    const rgba = sampleBilinear(sBuf, sw, sh, srcX, srcY);
+                    const o = (cy * self.width + cx) * 4;
+                    self._buf[o] = rgba[0];
+                    self._buf[o + 1] = rgba[1];
+                    self._buf[o + 2] = rgba[2];
+                    self._buf[o + 3] = 255;
+                  }
+                }
+              }
+            },
+            getImageData(x, y, gw, gh) {
+              if (self._buf.length !== self.width * self.height * 4) {
+                self._buf = new Uint8ClampedArray(self.width * self.height * 4);
+              }
+              return { data: self._buf, width: gw, height: gh };
+            },
+          };
+        },
+      };
+      return canvas;
+    }
+
+    global.window = {};
+    global.document = {
+      documentElement: { getAttribute: (k) => (k === "lang" ? "en" : null) },
+      createElement: (tag) => (tag === "canvas" ? makeMockCanvas(16, 16) : {}),
+    };
+    delete require.cache[require.resolve("./app/static/js/resistor_scanner.js")];
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+
+    // -------------------------------------------------------------------------
+    // (A1) 6 Taped Resistors on a GREEN Cutting Mat (with grid lines + Green band!)
+    //      5.1 kΩ ±5% (Green - Brown - Red - Gold) on green cutting mat [38, 118, 74]
+    // -------------------------------------------------------------------------
+    const gW = 320, gH = 240;
+    const greenBuf = makeBuffer(gW, gH, [38, 118, 74]);
+    // Subtle cutting-mat grid lines every 60 px
+    for (let gx = 60; gx < gW; gx += 60) fillRect(greenBuf, gW, gH, gx, 0, 1, gH, [68, 146, 102]);
+    for (let gy = 60; gy < gH; gy += 60) fillRect(greenBuf, gW, gH, 0, gy, gW, 1, [68, 146, 102]);
+    for (let i = 0; i < 6; i++) {
+      const rx = 32 + i * 44;
+      const ry = 74;
+      const rw = 19;
+      const rh = 88;
+      fillRect(greenBuf, gW, gH, rx + 8, 22, 3, 52, [175, 180, 186]);
+      fillRect(greenBuf, gW, gH, rx + 8, 162, 3, 54, [175, 180, 186]);
+      fillRect(greenBuf, gW, gH, rx, ry, rw, rh, [215, 184, 138]);
+      fillRect(greenBuf, gW, gH, rx, ry + 14, rw, 7, [22, 163, 74]);   // Green (5)
+      fillRect(greenBuf, gW, gH, rx, ry + 28, rw, 7, [124, 63, 28]);   // Brown (1)
+      fillRect(greenBuf, gW, gH, rx, ry + 42, rw, 7, [215, 34, 34]);   // Red (x100)
+      fillRect(greenBuf, gW, gH, rx, ry + 66, rw, 7, [201, 158, 42]);  // Gold (±5%)
+    }
+    const greenRes = Scanner.preScanImageElement(
+      { naturalWidth: gW, naturalHeight: gH, width: gW, height: gH, _buf: greenBuf },
+      "en"
+    );
+
+    // -------------------------------------------------------------------------
+    // (A2) 6 Taped Blue 5-Band Resistors on a DARK / BLACK ESD Mat [26, 28, 32]
+    //      10 kΩ ±1% (Brown - Black - Black - Red - Brown)
+    // -------------------------------------------------------------------------
+    const dW = 320, dH = 240;
+    const darkBuf = makeBuffer(dW, dH, [26, 28, 32]);
+    for (let i = 0; i < 6; i++) {
+      const rx = 32 + i * 44;
+      const ry = 74;
+      const rw = 19;
+      const rh = 88;
+      fillRect(darkBuf, dW, dH, rx + 8, 22, 3, 52, [178, 184, 190]);
+      fillRect(darkBuf, dW, dH, rx + 8, 162, 3, 54, [178, 184, 190]);
+      fillRect(darkBuf, dW, dH, rx, ry, rw, rh, [68, 158, 218]);
+      fillRect(darkBuf, dW, dH, rx, ry + 12, rw, 6, [124, 63, 28]);   // Brown (1)
+      fillRect(darkBuf, dW, dH, rx, ry + 25, rw, 6, [20, 20, 22]);    // Black (0)
+      fillRect(darkBuf, dW, dH, rx, ry + 38, rw, 6, [20, 20, 22]);    // Black (0)
+      fillRect(darkBuf, dW, dH, rx, ry + 51, rw, 6, [215, 32, 32]);   // Red (x100)
+      fillRect(darkBuf, dW, dH, rx, ry + 70, rw, 6, [124, 63, 28]);   // Brown (±1%)
+    }
+    const darkRes = Scanner.preScanImageElement(
+      { naturalWidth: dW, naturalHeight: dH, width: dW, height: dH, _buf: darkBuf },
+      "en"
+    );
+
+    // -------------------------------------------------------------------------
+    // (B1) ESP32-C3 Dev-Board on a Green Cutting Mat:
+    //      - Black PCB body with two 9-pin gold header strips along left & right edges
+    //        (> 6 transitions + > 5.5:1 aspect + asymmetric PCB/mat flanks)
+    //      - Silkscreen labels ("BOOT", "PWR", "IO8") as sharp white micro-strokes on PCB
+    //      - Short 4-pin debug header & SMD components inside PCB
+    // -------------------------------------------------------------------------
+    const pcbW = 360, pcbH = 280;
+    const espBuf = makeBuffer(pcbW, pcbH, [38, 118, 74]);
+    // Black ESP32-C3 PCB rectangle in center
+    fillRect(espBuf, pcbW, pcbH, 105, 34, 150, 212, [28, 31, 36]);
+    // Metallic RF shield + USB-C port
+    fillRect(espBuf, pcbW, pcbH, 138, 44, 84, 68, [176, 182, 188]);
+    fillRect(espBuf, pcbW, pcbH, 156, 222, 48, 30, [186, 190, 196]);
+    // Left & right 9-pin gold header strips along PCB edges + white silkscreen ("IO8", "BOOT", "PWR")
+    for (let pin = 0; pin < 9; pin++) {
+      const py = 54 + pin * 19;
+      // Left header gold pad & dark housing
+      fillRect(espBuf, pcbW, pcbH, 107, py, 14, 11, [206, 166, 52]);
+      // Right header gold pad
+      fillRect(espBuf, pcbW, pcbH, 239, py, 14, 11, [206, 166, 52]);
+      // High-contrast white silkscreen strokes ("IO8", "GND", "PWR", "BOOT") next to headers
+      for (let st = 0; st < 4; st++) {
+        fillRect(espBuf, pcbW, pcbH, 125 + st * 4, py + (st % 2) * 3, 2, 7, [238, 242, 246]);
+        fillRect(espBuf, pcbW, pcbH, 220 + st * 4, py + ((st + 1) % 2) * 3, 2, 7, [238, 242, 246]);
+      }
+    }
+    // Also place a compact 8-pad strip with aspect <= 5.0 (22x96 -> 4.36:1) to test > 6 transitions gate directly
+    const hdrStrip = makeBuffer(360, 90, [28, 30, 34]);
+    for (let p = 0; p < 8; p++) {
+      fillRect(hdrStrip, 360, 90, 36 + p * 38, 12, 20, 66, [206, 166, 52]);
+    }
+    const hdrScan = Scanner.analyzeHorizontalStripImageData(hdrStrip, 360, 90, 0.5);
+    const espPreScan = Scanner.preScanImageElement(
+      { naturalWidth: pcbW, naturalHeight: pcbH, width: pcbW, height: pcbH, _buf: espBuf },
+      "en"
+    );
+
+    // -------------------------------------------------------------------------
+    // (B2) Asymmetric PCB Edge + Silkscreen Check on an otherwise resistor-sized candidate:
+    //      One longitudinal end has mat background [236, 240, 245], the other end has dark PCB
+    //      with high-contrast silkscreen text strokes ("BOOT" / "IO8").
+    // -------------------------------------------------------------------------
+    const asymW = 240, asymH = 240;
+    const asymBuf = makeBuffer(asymW, asymH, [236, 240, 245]);
+    // Bottom half is dark PCB with silkscreen characters
+    fillRect(asymBuf, asymW, asymH, 40, 148, 160, 84, [26, 30, 35]);
+    for (let sx = 92; sx <= 144; sx += 5) {
+      fillRect(asymBuf, asymW, asymH, sx, 152, 2, 10, [242, 244, 248]);
+      fillRect(asymBuf, asymW, asymH, sx + 1, 166, 2, 8, [242, 244, 248]);
+    }
+    // Resistor-sized warm component straddling mat (top) and noisy PCB (bottom)
+    fillRect(asymBuf, asymW, asymH, 108, 66, 20, 80, [214, 182, 138]);
+    fillRect(asymBuf, asymW, asymH, 108, 78, 20, 7, [242, 204, 15]);
+    fillRect(asymBuf, asymW, asymH, 108, 93, 20, 7, [128, 42, 168]);
+    fillRect(asymBuf, asymW, asymH, 108, 108, 20, 7, [215, 34, 34]);
+    fillRect(asymBuf, asymW, asymH, 108, 128, 20, 7, [201, 158, 42]);
+    const asymPreScan = Scanner.preScanImageElement(
+      { naturalWidth: asymW, naturalHeight: asymH, width: asymW, height: asymH, _buf: asymBuf },
+      "en"
+    );
+
+    // -------------------------------------------------------------------------
+    // (B3) E24 Plausibility Gate (< 50% valid E24 candidates -> reject entire pre-scan!):
+    //      4 separated candidates: 3 decode to non-E24 values (1.4 kΩ, 25 kΩ, 440 kΩ)
+    //      and only 1 decodes to valid E24 (4.7 kΩ) -> 1/4 = 25% < 50% -> []
+    // -------------------------------------------------------------------------
+    const eW = 340, eH = 240;
+    const nonE24Buf = makeBuffer(eW, eH, [236, 240, 245]);
+    const testPatterns = [
+      // 1) Brown (1) - Yellow (4) - Red (x100) - Gold = 1.4 kΩ (non-E24)
+      [[124, 63, 28], [242, 204, 15], [215, 34, 34], [201, 158, 42]],
+      // 2) Red (2) - Green (5) - Orange (x1k) - Gold = 25 kΩ (non-E24)
+      [[215, 34, 34], [22, 163, 74], [234, 88, 12], [201, 158, 42]],
+      // 3) Yellow (4) - Yellow (4) - Yellow (x10k) - Gold = 440 kΩ (non-E24)
+      [[242, 204, 15], [242, 204, 15], [242, 204, 15], [201, 158, 42]],
+      // 4) Yellow (4) - Violet (7) - Red (x100) - Gold = 4.7 kΩ (valid E24, only 1 of 4!)
+      [[242, 204, 15], [128, 42, 168], [215, 34, 34], [201, 158, 42]],
+    ];
+    for (let i = 0; i < testPatterns.length; i++) {
+      const rx = 34 + i * 76;
+      const ry = 76;
+      const rw = 20;
+      const rh = 86;
+      fillRect(nonE24Buf, eW, eH, rx + 8, 26, 3, 50, [172, 178, 185]);
+      fillRect(nonE24Buf, eW, eH, rx + 8, 162, 3, 50, [172, 178, 185]);
+      fillRect(nonE24Buf, eW, eH, rx, ry, rw, rh, [215, 184, 138]);
+      const p = testPatterns[i];
+      fillRect(nonE24Buf, eW, eH, rx, ry + 14, rw, 7, p[0]);
+      fillRect(nonE24Buf, eW, eH, rx, ry + 28, rw, 7, p[1]);
+      fillRect(nonE24Buf, eW, eH, rx, ry + 42, rw, 7, p[2]);
+      fillRect(nonE24Buf, eW, eH, rx, ry + 66, rw, 7, p[3]);
+    }
+    const nonE24GateRes = Scanner.preScanImageElement(
+      { naturalWidth: eW, naturalHeight: eH, width: eW, height: eH, _buf: nonE24Buf },
+      "en"
+    );
+
+    console.log(JSON.stringify({
+      greenCount: greenRes.length,
+      greenQty: greenRes[0] ? greenRes[0].quantity : 0,
+      greenValue: greenRes[0] ? greenRes[0].value : "",
+      darkCount: darkRes.length,
+      darkQty: darkRes[0] ? darkRes[0].quantity : 0,
+      darkValue: darkRes[0] ? darkRes[0].value : "",
+      hdrDetected: hdrScan.detected,
+      hdrTooManyBands: Boolean(hdrScan.tooManyBands),
+      espPreScanCount: espPreScan.length,
+      asymPreScanCount: asymPreScan.length,
+      nonE24GateCount: nonE24GateRes.length,
+    }));
+    """
+
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    # (a) Resistors on green cutting mat and dark ESD mat continue to be detected accurately
+    assert res["greenCount"] == 1
+    assert res["greenQty"] == 6
+    assert res["greenValue"] == "5.1 kΩ ±5%"
+    assert res["darkCount"] == 1
+    assert res["darkQty"] == 6
+    assert res["darkValue"] == "10 kΩ ±1%"
+    # (b) Pin headers (> 6 transitions / > 5.5:1), PCB+silkscreen asymmetry, and <50% E24 false alarms are rejected
+    assert res["hdrDetected"] is False
+    assert res["hdrTooManyBands"] is True
+    assert res["espPreScanCount"] == 0
+    assert res["asymPreScanCount"] == 0
+    assert res["nonE24GateCount"] == 0
+
+
+async def test_inspector_analyze_full_image_with_ai_escape_hatch_starts_vision_job(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.schemas.llm import DetectedBox, LLMCaptureResult
+    from app.services.ai_job_service import AiJobService
+    from app.services.llm_service import CaptureInferenceOutcome, LLMService
+
+    await AiJobService.clear_all_jobs()
+
+    prescan_payload = [
+        {
+            "xmin": 0.14,
+            "ymin": 0.20,
+            "xmax": 0.24,
+            "ymax": 0.72,
+            "vertical": True,
+            "bandMode": 4,
+            "bodyType": "carbon",
+            "bands": ["yellow", "violet", "red", "gold"],
+            "ohms": 4700,
+            "tolerance": "±5%",
+            "value": "4.7 kΩ ±5%",
+            "name": "4.7 kOhm Resistor",
+            "description": "Axial Carbon Film Resistor",
+            "categoryPath": ["Electronics", "Resistors"],
+            "package": "Axial",
+            "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+            "componentClass": "resistor",
+        }
+    ]
+
+    # 1. Render pre-scan Inspector in English & verify both escape-hatch buttons exist
+    await client.get("/lang/en")
+    resp_en = await client.post(
+        "/items/capture/jobs",
+        data={
+            "prompt_text": "",
+            "prescan_resistors_json": json.dumps(prescan_payload),
+            "prescan_only": "true",
+        },
+        files={"upload_image": ("esp32_c3_false_alarm.png", _make_png_bytes(), "image/png")},
+        headers={"HX-Request": "true"},
+    )
+    assert resp_en.status_code == 200
+    html_en = resp_en.text
+    assert "client-resistor-prescan" in html_en
+    assert 'id="stage-analyze-full-ai-btn"' in html_en
+    assert 'id="telemetry-analyze-full-ai-btn"' in html_en
+    assert html_en.count("✨ Analyze Full Image with AI") >= 2
+
+    # Extract job_id & staged_image_url from rendered Inspector
+    job_marker = 'data-job-id="'
+    j_start = html_en.index(job_marker) + len(job_marker)
+    prescan_job_id = html_en[j_start : html_en.index('"', j_start)]
+    img_marker = 'data-staged-image="'
+    i_start = html_en.index(img_marker) + len(img_marker)
+    staged_url = html_en[i_start : html_en.index('"', i_start)]
+    assert prescan_job_id
+    assert staged_url.startswith("/uploads/staged_")
+
+    # Verify German i18n rendering of the Inspector escape-hatch buttons via GET /items/capture?job_id=...
+    await client.get("/lang/de")
+    resp_de = await client.get(f"/items/capture?job_id={prescan_job_id}")
+    assert resp_de.status_code == 200
+    assert resp_de.text.count("✨ Gesamtes Bild mit KI analysieren") >= 2
+    await client.get("/lang/en")
+
+    # 2. Click `✨ Analyze Full Image with AI` -> POST /items/capture/jobs/reanalyze-ai
+    captured_calls: list[dict[str, object]] = []
+
+    async def _fake_vision_analyze(
+        cls_or_self: object,
+        *,
+        session: object,
+        prompt_text: str = "",
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
+        target_language: str = "en",
+        job_id: str | None = None,
+        record_usage: bool = True,
+    ) -> CaptureInferenceOutcome:
+        captured_calls.append(
+            {
+                "has_bytes": bool(image_bytes and len(image_bytes) > 100),
+                "prompt_text": prompt_text,
+            }
+        )
+        esp_item = LLMCaptureResult(
+            suggested_name="ESP32-C3 SuperMini Development Board",
+            category_path=["Electronics", "Microcontrollers"],
+            is_new_category=False,
+            description="RISC-V Wi-Fi / BLE development board with USB-C and pin headers",
+            detected_quantity=1,
+            suggested_unit="pcs",
+            confidence=0.96,
+            ocr_text="ESP32-C3 BOOT PWR IO8",
+            bbox=[0.12, 0.25, 0.88, 0.75],
+            attributes={
+                "mpn": "ESP32-C3-SuperMini",
+                "package": "Module",
+                "component_class": "ic",
+            },
+        )
+        return CaptureInferenceOutcome(
+            result=esp_item,
+            items=[esp_item],
+            detections=[
+                DetectedBox(
+                    label="ESP32-C3 SuperMini Development Board",
+                    xmin=0.25,
+                    ymin=0.12,
+                    xmax=0.75,
+                    ymax=0.88,
+                    ocr_text="ESP32-C3 BOOT PWR IO8",
+                    group_index=1,
+                )
+            ],
+            provider_used="mock-vision-llm",
+            latency_ms=42,
+            total_tokens=310,
+        )
+
+    monkeypatch.setattr(LLMService, "capture_multimodal", classmethod(_fake_vision_analyze))
+
+    reanalyze_resp = await client.post(
+        "/items/capture/jobs/reanalyze-ai",
+        data={
+            "job_id": prescan_job_id,
+            "staged_image_url": staged_url,
+        },
+        headers={"HX-Request": "true", "Accept-Language": "en"},
+    )
+    assert reanalyze_resp.status_code == 200
+    progress_html = reanalyze_resp.text
+    assert 'id="ai-job-progress-bar"' in progress_html
+
+    hx_trig = json.loads(reanalyze_resp.headers["HX-Trigger"])
+    assert hx_trig["beakerAiJobState"]["running"] is True
+    vision_job_id = hx_trig["beakerAiJobState"]["jobId"]
+    assert vision_job_id != prescan_job_id
+
+    # Wait briefly for background Vision-LLM task to finish and poll the result
+    import asyncio
+
+    for _ in range(30):
+        job_obj = AiJobService.get_job(vision_job_id)
+        if job_obj is not None and job_obj.status == "completed":
+            break
+        await asyncio.sleep(0.05)
+
+    assert len(captured_calls) == 1
+    assert captured_calls[0]["has_bytes"] is True
+
+    poll_resp = await client.get(
+        f"/items/capture/jobs/{vision_job_id}/poll",
+        headers={"HX-Request": "true", "Accept-Language": "en"},
+    )
+    assert poll_resp.status_code == 200
+    final_html = poll_resp.text
+    assert "ESP32-C3 SuperMini Development Board" in final_html
+    assert "mock-vision-llm" in final_html
+    assert "client-resistor-prescan" not in final_html
+    assert 'id="stage-analyze-full-ai-btn"' not in final_html
+    assert 'id="telemetry-analyze-full-ai-btn"' not in final_html
+
 
 
 

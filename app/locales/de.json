@@ -331,7 +331,9 @@
     "split_part_badge": "Herausgelöst",
     "manual_box_badge": "Manuelle Box",
     "prescan_resistors_badge": "⚡ {count}× Widerstand erkannt ({sample})",
-    "prescan_open_btn": "Direkt im Inspektor öffnen →"
+    "prescan_open_btn": "Direkt im Inspektor öffnen →",
+    "analyze_full_ai_btn": "✨ Gesamtes Bild mit KI analysieren",
+    "analyze_full_ai_hint": "Pre-Scan-Boxen verwerfen und das gesamte Bild mit der Vision-KI analysieren"
   },
   "resistor": {
     "drawer_title": "Werkbank-Tools",

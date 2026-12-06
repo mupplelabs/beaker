@@ -1757,6 +1757,25 @@ dialog.kiosk-dialog::backdrop {
   white-space: nowrap;
 }
 
+.visual-toolbar-row:has(.visual-analyze-ai-btn),
+.visual-overview-tools:has(.visual-analyze-ai-btn) {
+  flex-wrap: wrap;
+}
+
+.inspector-prescan-ai-btn {
+  padding: 3px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.kiosk-mode .inspector-prescan-ai-btn {
+  min-block-size: 48px;
+  min-inline-size: 48px;
+  padding: 8px 14px;
+  font-size: 0.88rem;
+}
+
 .visual-icon-only-btn {
   min-block-size: 36px;
   min-inline-size: 36px;

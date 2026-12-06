@@ -2160,6 +2160,17 @@ document.addEventListener("alpine:init", () => {
       window.beakerClearCaptureInspectorState(this.userId);
     },
 
+    discardPreScanForFullAi() {
+      this.clearPersistedState();
+      this.drawBoxMode = false;
+      this.detections = [];
+      for (const it of this.items) {
+        if (it && Array.isArray(it.boxes)) {
+          it.boxes = [];
+        }
+      }
+    },
+
     onReviewFormSubmit() {
       this.isSubmitting = true;
       if (this.saveTimer) {

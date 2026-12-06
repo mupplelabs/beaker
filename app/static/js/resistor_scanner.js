@@ -403,9 +403,33 @@
     }
     return {
       exact: minRelErr < 0.004,
+      relError: minRelErr,
       series,
       nearestOhms: bestVal,
     };
+  }
+
+  function isValidE24Ohms(ohms, tolerancePct = 0.08) {
+    if (!ohms || ohms <= 0 || !Number.isFinite(ohms)) return false;
+    const info = findNearestESeries(ohms, 4);
+    if (!info.nearestOhms || info.nearestOhms <= 0) return false;
+    return Math.abs(info.nearestOhms - ohms) / info.nearestOhms <= tolerancePct;
+  }
+
+  function isPlausiblePreScanE24(ohms, bandMode = 4, isBlueBody = false) {
+    if (!isValidE24Ohms(ohms, 0.08)) return false;
+    const e24Info = findNearestESeries(ohms, 4);
+    const relErrE24 =
+      e24Info.nearestOhms > 0 ? Math.abs(e24Info.nearestOhms - ohms) / e24Info.nearestOhms : Infinity;
+    if (bandMode === 5) {
+      if (relErrE24 <= 0.015) return true;
+      if (isBlueBody) {
+        const e96Info = findNearestESeries(ohms, 5);
+        return Boolean(e96Info.exact) && relErrE24 <= 0.08;
+      }
+      return false;
+    }
+    return relErrE24 <= 0.015;
   }
 
   function encodeOhmsToBands(targetOhms, bandMode = 4, prevBands = null) {
@@ -887,10 +911,68 @@
     const effectiveBlueBody = forcedBodyType ? forcedBodyType === "metal" : isBlueBody;
     const minSegmentsRequired = forcedBodyType === "metal" ? 4 : 3;
 
-    if (segments.length < minSegmentsRequired) {
+    // Count distinct band/pad excursions with hysteresis (immune to bilinear upscale ramps)
+    // to reject multi-pin headers (> 6 bands / pad cycles along the longitudinal axis)
+    let bandExcursions = 0;
+    let inExcursion = false;
+    for (let x = xStart; x <= xEnd; x++) {
+      if (colIsGlare[x]) continue;
+      const [r, g, b] = profile[x];
+      const distBody = Math.hypot(r - bodyRgb[0], g - bodyRgb[1], b - bodyRgb[2]);
+      if (!inExcursion && distBody > 36) {
+        inExcursion = true;
+        bandExcursions++;
+      } else if (inExcursion && distBody < 22) {
+        inExcursion = false;
+      }
+    }
+
+    const rawNonGlareCount = rawSegments.filter((s) => !s.pureGlare).length;
+    const tooManyTransitions =
+      segments.length > 6 || rawNonGlareCount > 6 || bandExcursions > 6;
+
+    // Reject dark plastic pin-header housings with uniform gold/silver pads
+    const bodyLum = 0.299 * bodyRgb[0] + 0.587 * bodyRgb[1] + 0.114 * bodyRgb[2];
+    const [, bodySatFinal] = rgbToHsv(bodyRgb[0], bodyRgb[1], bodyRgb[2]);
+    let darkHousingCols = 0;
+    const spanCols = Math.max(1, xEnd - xStart + 1);
+    for (let x = xStart; x <= xEnd; x++) {
+      if (hsvProfile[x][2] < 0.30 && hsvProfile[x][1] < 0.34) {
+        darkHousingCols++;
+      }
+    }
+    const darkHousingFrac = darkHousingCols / spanCols;
+    const brightSegs = segments.filter((s) => {
+      const [, , sv] = rgbToHsv(s.rgb[0], s.rgb[1], s.rgb[2]);
+      return sv >= 0.32;
+    });
+    let uniformMetallicPads = false;
+    if (brightSegs.length >= 3) {
+      let maxPairDist = 0;
+      for (let i = 0; i < brightSegs.length; i++) {
+        for (let j = i + 1; j < brightSegs.length; j++) {
+          const d = Math.hypot(
+            brightSegs[i].rgb[0] - brightSegs[j].rgb[0],
+            brightSegs[i].rgb[1] - brightSegs[j].rgb[1],
+            brightSegs[i].rgb[2] - brightSegs[j].rgb[2]
+          );
+          if (d > maxPairDist) maxPairDist = d;
+        }
+      }
+      uniformMetallicPads = maxPairDist <= 30;
+    }
+    const isPinHeaderPattern =
+      tooManyTransitions ||
+      (bodyLum < 75 && bodySatFinal < 0.28) ||
+      (darkHousingFrac >= 0.32 && uniformMetallicPads);
+
+    if (segments.length < minSegmentsRequired || isPinHeaderPattern) {
       return {
         detected: false,
+        tooManyBands: tooManyTransitions,
+        pinHeaderRejected: isPinHeaderPattern,
         segmentCount: segments.length,
+        bandExcursions,
         segments,
         bodyRgb,
         isBlueBody,
@@ -989,22 +1071,24 @@
       let b2Key = r3[0]?.key || "brown";
       const b3Key = r4[0]?.key || "gold";
 
-      // E24 Plausibility Snapping when decoded mantissa is non-E24 and color distance is close
+      // E24 Plausibility Snapping ONLY when color match is genuinely close to an exact E24 pair
       const d0Top = COLOR_BY_KEY[b0Key]?.digit ?? 2;
       const d1Top = COLOR_BY_KEY[b1Key]?.digit ?? 2;
       const rawMantissa = d0Top * 10 + d1Top;
 
       if (!E24_MANTISSAS.has(rawMantissa)) {
-        const margin0 = (r1[1]?.dist ?? 99) - (r1[0]?.dist ?? 0);
-        const margin1 = (r2[1]?.dist ?? 99) - (r2[0]?.dist ?? 0);
+        const topDist0 = r1[0]?.dist ?? 99;
+        const topDist1 = r2[0]?.dist ?? 99;
+        const margin0 = (r1[1]?.dist ?? 99) - topDist0;
+        const margin1 = (r2[1]?.dist ?? 99) - topDist1;
         const uncertain =
-          margin0 < 22 || margin1 < 22 || (r1[0]?.dist ?? 0) > 18 || (r2[0]?.dist ?? 0) > 18;
+          margin0 < 22 || margin1 < 22 || topDist0 > 18 || topDist1 > 18;
 
         if (uncertain) {
           let bestPairScore = Infinity;
           let bestPair = null;
-          const cands0 = r1.filter((c) => c.dist - (r1[0]?.dist ?? 0) <= 24).slice(0, 4);
-          const cands1 = r2.filter((c) => c.dist - (r2[0]?.dist ?? 0) <= 24).slice(0, 4);
+          const cands0 = r1.filter((c) => c.dist - topDist0 <= 20).slice(0, 4);
+          const cands1 = r2.filter((c) => c.dist - topDist1 <= 20).slice(0, 4);
           for (const c0 of cands0) {
             for (const c1 of cands1) {
               const m = (c0.color.digit ?? 0) * 10 + (c1.color.digit ?? 0);
@@ -1020,15 +1104,6 @@
           if (bestPair) {
             b0Key = bestPair[0];
             b1Key = bestPair[1];
-          } else {
-            const rawOhms = rawMantissa * (COLOR_BY_KEY[b2Key]?.mult ?? 1);
-            const e24Info = findNearestESeries(rawOhms, 4);
-            if (e24Info.nearestOhms > 0) {
-              const snapped = encodeOhmsToBands(e24Info.nearestOhms, 4, [b0Key, b1Key, b2Key, b3Key, "brown"]);
-              b0Key = snapped[0];
-              b1Key = snapped[1];
-              b2Key = snapped[2];
-            }
           }
         }
       }
@@ -1040,6 +1115,7 @@
     return {
       detected: true,
       segmentCount: segments.length,
+      bandExcursions,
       segments,
       bodyRgb,
       isBlueBody,
@@ -1047,6 +1123,7 @@
       xEnd,
       yMin,
       yMax,
+      plausibleE24: isPlausiblePreScanE24(calc.ohms, bandMode, effectiveBlueBody),
       ...calc,
     };
   }
@@ -1201,7 +1278,7 @@
             const uMaxY = Math.max(top.maxY, bot.maxY);
             const uW = uMaxX - uMinX + 1;
             const uH = uMaxY - uMinY + 1;
-            if (uH / Math.max(1, uW) <= 7.4) {
+            if (uH / Math.max(1, uW) <= 12.0) {
               let bridgeOk = gapY === 0;
               if (!bridgeOk) {
                 const gx0 = Math.max(top.minX, bot.minX);
@@ -1257,7 +1334,7 @@
             const uMaxY = Math.max(left.maxY, right.maxY);
             const uW = uMaxX - uMinX + 1;
             const uH = uMaxY - uMinY + 1;
-            if (uW / Math.max(1, uH) <= 7.4) {
+            if (uW / Math.max(1, uH) <= 12.0) {
               let bridgeOk = gapX === 0;
               if (!bridgeOk) {
                 const gy0 = Math.max(left.minY, right.minY);
@@ -1316,20 +1393,127 @@
    * Locates individual beige (4-band carbon) and blue (5-band metal) resistor bodies,
    * whether horizontal or vertical, loose or parallel in a tape strip.
    */
+  function sampleZoneContext(rgbaData, lumArr, satArr, w, h, x0, y0, x1, y1) {
+    const cx0 = Math.max(0, Math.min(w - 1, Math.round(x0)));
+    const cy0 = Math.max(0, Math.min(h - 1, Math.round(y0)));
+    const cx1 = Math.max(0, Math.min(w - 1, Math.round(x1)));
+    const cy1 = Math.max(0, Math.min(h - 1, Math.round(y1)));
+    if (cx1 < cx0 || cy1 < cy0) return null;
+
+    const rVals = [];
+    const gVals = [];
+    const bVals = [];
+    const lumVals = [];
+    let darkCount = 0;
+    let brightAchromaticCount = 0;
+    const total = (cx1 - cx0 + 1) * (cy1 - cy0 + 1);
+    if (total < 6) return null;
+
+    for (let yy = cy0; yy <= cy1; yy++) {
+      for (let xx = cx0; xx <= cx1; xx++) {
+        const p = yy * w + xx;
+        const idx = p * 4;
+        rVals.push(rgbaData[idx]);
+        gVals.push(rgbaData[idx + 1]);
+        bVals.push(rgbaData[idx + 2]);
+        const lum = lumArr[p];
+        const sat = satArr[p];
+        lumVals.push(lum);
+        if (lum < 95) darkCount++;
+        if (lum > 165 && sat < 0.26) brightAchromaticCount++;
+      }
+    }
+
+    rVals.sort((a, b) => a - b);
+    gVals.sort((a, b) => a - b);
+    bVals.sort((a, b) => a - b);
+    lumVals.sort((a, b) => a - b);
+    const mid = Math.floor(lumVals.length / 2);
+    const p10 = lumVals[Math.floor(lumVals.length * 0.1)] || 0;
+    const p90 = lumVals[Math.min(lumVals.length - 1, Math.floor(lumVals.length * 0.9))] || 0;
+
+    let horizJumpPx = 0;
+    let horizPairs = 0;
+    let multiJumpRows = 0;
+    const rowCount = cy1 - cy0 + 1;
+    for (let yy = cy0; yy <= cy1; yy++) {
+      let rowJumps = 0;
+      for (let xx = cx0; xx < cx1; xx++) {
+        horizPairs++;
+        if (Math.abs(lumArr[yy * w + xx + 1] - lumArr[yy * w + xx]) > 40) {
+          horizJumpPx++;
+          rowJumps++;
+        }
+      }
+      if (rowJumps >= 3) multiJumpRows++;
+    }
+
+    let vertJumpPx = 0;
+    let vertPairs = 0;
+    let multiJumpCols = 0;
+    const colCount = cx1 - cx0 + 1;
+    for (let xx = cx0; xx <= cx1; xx++) {
+      let colJumps = 0;
+      for (let yy = cy0; yy < cy1; yy++) {
+        vertPairs++;
+        if (Math.abs(lumArr[(yy + 1) * w + xx] - lumArr[yy * w + xx]) > 40) {
+          vertJumpPx++;
+          colJumps++;
+        }
+      }
+      if (colJumps >= 3) multiJumpCols++;
+    }
+
+    const horizEdges = horizPairs > 0 ? horizJumpPx / horizPairs : 0;
+    const vertEdges = vertPairs > 0 ? vertJumpPx / vertPairs : 0;
+    const multiJumpLines =
+      rowCount + colCount > 0 ? (multiJumpRows + multiJumpCols) / (rowCount + colCount) : 0;
+    const lumSpread = p90 - p10;
+    const darkFrac = darkCount / total;
+    const brightTextFrac = brightAchromaticCount / total;
+    const hasSilkNoise =
+      (horizEdges > 0.12 && vertEdges > 0.08 && lumSpread > 70) ||
+      (multiJumpLines >= 0.18 && lumSpread > 75);
+
+    return {
+      medR: rVals[mid] || 0,
+      medG: gVals[mid] || 0,
+      medB: bVals[mid] || 0,
+      medLum: lumVals[mid] || 0,
+      lumSpread,
+      horizEdges,
+      vertEdges,
+      multiJumpLines,
+      darkFrac,
+      brightTextFrac,
+      hasSilkNoise,
+    };
+  }
+
   function locateResistorBodiesInRgba(rgbaData, w, h, srcW, srcH) {
     const scaleX = w / Math.max(1, srcW);
     const scaleY = h / Math.max(1, srcH);
     const scaleRef = Math.max(1, Math.max(w, h) / 320);
 
     const rawMask = new Uint8Array(w * h);
+    const isGreenMat = new Uint8Array(w * h);
     const lumArr = new Float32Array(w * h);
     const satArr = new Float32Array(w * h);
     const hueArr = new Float32Array(w * h);
     const valArr = new Float32Array(w * h);
-    const neutralLums = [];
-    let neutralBgCount = 0;
+    const bgLums = [];
+
+    const borderX = Math.max(4, Math.round(w * 0.07));
+    const borderY = Math.max(4, Math.round(h * 0.07));
+    let greenCandCount = 0;
+    let borderGreenCount = 0;
+    let borderTotal = 0;
+    const greenSampleR = [];
+    const greenSampleG = [];
+    const greenSampleB = [];
 
     for (let y = 0; y < h; y++) {
+      const onBorderY = y < borderY || y >= h - borderY;
       for (let x = 0; x < w; x++) {
         const p = y * w + x;
         const idx = p * 4;
@@ -1342,21 +1526,70 @@
         satArr[p] = s;
         hueArr[p] = hv;
         valArr[p] = v;
-        if (lum > 135 && s < 0.26) {
-          neutralBgCount++;
-          if ((p & 7) === 0) neutralLums.push(lum);
-        }
-        const isWarmBeigeBody = r > b + 15 && s > 0.18;
-        const isBlueMetalBody = b > r + 15 && s > 0.22;
-        if (v > 0.22 && (isWarmBeigeBody || isBlueMetalBody || s > 0.35)) {
-          rawMask[p] = 1;
+
+        const onBorder = onBorderY || x < borderX || x >= w - borderX;
+        if (onBorder) borderTotal++;
+        if (hv >= 72 && hv <= 175 && g > r + 8 && g > b + 4 && v >= 0.12 && v <= 0.84) {
+          greenCandCount++;
+          if (onBorder) borderGreenCount++;
+          if ((p & 15) === 0) {
+            greenSampleR.push(r);
+            greenSampleG.push(g);
+            greenSampleB.push(b);
+          }
         }
       }
     }
 
-    if (neutralBgCount / Math.max(1, w * h) < 0.22) {
-      return [];
+    // Cutting-mat safe background modeling: NEVER ban dark ESD mats or green cutting mats globally,
+    // while preventing a green cutting mat surface from flooding rawMask via s > 0.35.
+    const totalPixels = Math.max(1, w * h);
+    const hasGreenMatBg =
+      greenCandCount / totalPixels >= 0.14 ||
+      (borderTotal > 0 && borderGreenCount / borderTotal >= 0.24);
+    const greenMedR = hasGreenMatBg ? medianNumeric(greenSampleR) : 0;
+    const greenMedG = hasGreenMatBg ? medianNumeric(greenSampleG) : 0;
+    const greenMedB = hasGreenMatBg ? medianNumeric(greenSampleB) : 0;
+
+    for (let p = 0; p < w * h; p++) {
+      const idx = p * 4;
+      const r = rgbaData[idx];
+      const g = rgbaData[idx + 1];
+      const b = rgbaData[idx + 2];
+      const hv = hueArr[p];
+      const s = satArr[p];
+      const v = valArr[p];
+      const lum = lumArr[p];
+
+      if (hasGreenMatBg) {
+        const distGreen = Math.hypot(r - greenMedR, g - greenMedG, b - greenMedB);
+        if (
+          distGreen <= 42 ||
+          (hv >= 72 && hv <= 175 && g > r + 8 && g > b + 4 && v >= 0.12 && v <= 0.84)
+        ) {
+          isGreenMat[p] = 1;
+        }
+      }
+
+      const isWarmBeigeBody = r > b + 15 && s > 0.18;
+      const isBlueMetalBody = b > r + 15 && s > 0.22;
+      if (!isGreenMat[p] && v > 0.22 && (isWarmBeigeBody || isBlueMetalBody || s > 0.35)) {
+        rawMask[p] = 1;
+      }
+
+      const isLightNeutralBg = lum > 110 && s < 0.28;
+      const isDarkNeutralBg = lum <= 110 && s < 0.35 && !rawMask[p];
+      if (isLightNeutralBg || isDarkNeutralBg || isGreenMat[p]) {
+        if ((p & 7) === 0) bgLums.push(lum);
+      }
     }
+
+    const isCleanBgPx = (p) =>
+      Boolean(
+        isGreenMat[p] ||
+          (lumArr[p] > 110 && satArr[p] < 0.28) ||
+          (lumArr[p] <= 110 && satArr[p] < 0.35 && !rawMask[p])
+      );
 
     const maxCloseGap = Math.max(4, Math.min(8, Math.round(5 * scaleRef)));
     const maxCrossThickness = Math.max(18, Math.round(24 * scaleRef));
@@ -1427,6 +1660,7 @@
 
     const minClusterArea = Math.max(55, Math.round(w * h * 0.0011));
     const internalClusters = [];
+    let pcbAsymmetryRejects = 0;
 
     for (const blob of mergedBlobs) {
       const { minX, maxX, minY, maxY, area } = blob;
@@ -1436,11 +1670,13 @@
       const areaFrac = area / (w * h);
       const touchesBorder = minX <= 0 || maxX >= w - 1 || minY <= 0 || maxY >= h - 1;
 
-      if (!touchesBorder && area >= minClusterArea && areaFrac <= 0.32 && aspect >= 1.42 && aspect <= 9.2) {
+      if (!touchesBorder && area >= minClusterArea && areaFrac <= 0.32 && aspect >= 1.42 && aspect <= 5.5) {
         const isVert = bh > bw * 1.15;
-        const pad = Math.max(3, Math.round(Math.min(bw, bh) * 0.35));
+        const bodyLen = isVert ? bh : bw;
+        const bodyThick = isVert ? bw : bh;
+        const pad = Math.max(3, Math.round(bodyThick * 0.35));
         let flankTotal = 0;
-        let flankNeutral = 0;
+        let flankBg = 0;
         if (isVert) {
           const y0 = minY + Math.floor(bh * 0.2);
           const y1 = maxY - Math.floor(bh * 0.2);
@@ -1448,12 +1684,12 @@
             for (let xx = Math.max(0, minX - pad); xx < minX; xx++) {
               const p = yy * w + xx;
               flankTotal++;
-              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+              if (isCleanBgPx(p)) flankBg++;
             }
             for (let xx = maxX + 1; xx <= Math.min(w - 1, maxX + pad); xx++) {
               const p = yy * w + xx;
               flankTotal++;
-              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+              if (isCleanBgPx(p)) flankBg++;
             }
           }
         } else {
@@ -1463,16 +1699,153 @@
             for (let yy = Math.max(0, minY - pad); yy < minY; yy++) {
               const p = yy * w + xx;
               flankTotal++;
-              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+              if (isCleanBgPx(p)) flankBg++;
             }
             for (let yy = maxY + 1; yy <= Math.min(h - 1, maxY + pad); yy++) {
               const p = yy * w + xx;
               flankTotal++;
-              if (lumArr[p] > 130 && satArr[p] < 0.28) flankNeutral++;
+              if (isCleanBgPx(p)) flankBg++;
             }
           }
         }
-        if (flankTotal > 0 && flankNeutral / flankTotal < 0.35) continue;
+        if (flankTotal > 0 && flankBg / flankTotal < 0.35) continue;
+
+        // Background-Symmetry & PCB Silkscreen Check (both longitudinal ends + lateral PCB-edge flanks)
+        const endSpan = Math.max(6, Math.min(28, Math.round(bodyLen * 0.30)));
+        const endCrossPad = Math.max(2, Math.round(bodyThick * 0.25));
+        const endA = isVert
+          ? sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX - endCrossPad,
+              minY - endSpan,
+              maxX + endCrossPad,
+              minY - 1
+            )
+          : sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX - endSpan,
+              minY - endCrossPad,
+              minX - 1,
+              maxY + endCrossPad
+            );
+        const endB = isVert
+          ? sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX - endCrossPad,
+              maxY + 1,
+              maxX + endCrossPad,
+              maxY + endSpan
+            )
+          : sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              maxX + 1,
+              minY - endCrossPad,
+              maxX + endSpan,
+              maxY + endCrossPad
+            );
+
+        if (endA && endB) {
+          const endRgbDiff = Math.hypot(
+            endA.medR - endB.medR,
+            endA.medG - endB.medG,
+            endA.medB - endB.medB
+          );
+          const asymmetricEndPcb =
+            endRgbDiff > 60 ||
+            (endRgbDiff > 26 && (endA.hasSilkNoise || endB.hasSilkNoise)) ||
+            (endA.hasSilkNoise !== endB.hasSilkNoise &&
+              Math.max(endA.multiJumpLines, endB.multiJumpLines) >= 0.20 &&
+              Math.max(endA.lumSpread, endB.lumSpread) > 80);
+          if (asymmetricEndPcb) {
+            pcbAsymmetryRejects++;
+            continue;
+          }
+        }
+
+        const sideSpan = Math.max(6, Math.min(24, Math.round(bodyThick * 0.90)));
+        const sideInset = Math.floor(bodyLen * 0.1);
+        const sideA = isVert
+          ? sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX - sideSpan,
+              minY + sideInset,
+              minX - 1,
+              maxY - sideInset
+            )
+          : sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX + sideInset,
+              minY - sideSpan,
+              maxX - sideInset,
+              minY - 1
+            );
+        const sideB = isVert
+          ? sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              maxX + 1,
+              minY + sideInset,
+              maxX + sideSpan,
+              maxY - sideInset
+            )
+          : sampleZoneContext(
+              rgbaData,
+              lumArr,
+              satArr,
+              w,
+              h,
+              minX + sideInset,
+              maxY + 1,
+              maxX - sideInset,
+              maxY + sideSpan
+            );
+
+        if (sideA && sideB) {
+          const sideRgbDiff = Math.hypot(
+            sideA.medR - sideB.medR,
+            sideA.medG - sideB.medG,
+            sideA.medB - sideB.medB
+          );
+          const isResNeighbor = (st) =>
+            (st.medR > st.medB + 15 && st.medLum > 110) || (st.medB > st.medR + 15 && st.medLum > 95);
+          const sideASilkPcb = sideA.hasSilkNoise && (sideA.brightTextFrac >= 0.04 || sideA.darkFrac >= 0.30);
+          const sideBSilkPcb = sideB.hasSilkNoise && (sideB.brightTextFrac >= 0.04 || sideB.darkFrac >= 0.30);
+          const asymmetricFlankPcb =
+            (sideASilkPcb !== sideBSilkPcb &&
+              (sideRgbDiff > 26 || Math.max(sideA.darkFrac, sideB.darkFrac) >= 0.35)) ||
+            (sideRgbDiff > 68 && !isResNeighbor(sideA) && !isResNeighbor(sideB));
+          if (asymmetricFlankPcb) {
+            pcbAsymmetryRejects++;
+            continue;
+          }
+        }
 
         let boxTotal = 0;
         let bandLikePixels = 0;
@@ -1521,12 +1894,16 @@
       }
     }
 
+    if (pcbAsymmetryRejects > 0 && internalClusters.length <= pcbAsymmetryRejects) {
+      return [];
+    }
+
     // Gurt-/Raster-Check (Pitch-Interpolation):
     // When >= 3 parallel resistors of similar size are detected, compute median pitch
     // (Δx for vertical, Δy for horizontal) and probe internal gaps + steps before/after
     // the row with slightly relaxed body thresholds while fitting tight body boxes.
     if (internalClusters.length >= 3) {
-      const bgLum = neutralLums.length ? medianNumeric(neutralLums) : 210;
+      const bgLum = bgLums.length ? medianNumeric(bgLums) : 210;
       const metricsOf = (c) => ({
         c,
         stepCenter: c.isVert ? (c.minX + c.maxX) / 2 : (c.minY + c.maxY) / 2,
@@ -1632,6 +2009,7 @@
         const idxAt = (u, t) => (isVert ? t * w + u : u * w + t);
 
         const isRelaxedResistorPx = (p) => {
+          if (isGreenMat[p]) return false;
           const idx = p * 4;
           const r = rgbaData[idx];
           const b = rgbaData[idx + 2];
@@ -1817,12 +2195,12 @@
             for (let u = Math.max(0, u1 - flankPad); u < u1; u++) {
               const p = idxAt(u, t);
               flankTot++;
-              if (lumArr[p] > 110 && satArr[p] < 0.30) flankNeut++;
+              if (isCleanBgPx(p)) flankNeut++;
             }
             for (let u = u2 + 1; u <= Math.min(stepDim - 1, u2 + flankPad); u++) {
               const p = idxAt(u, t);
               flankTot++;
-              if (lumArr[p] > 110 && satArr[p] < 0.30) flankNeut++;
+              if (isCleanBgPx(p)) flankNeut++;
             }
           }
           if (flankTot > 0 && flankNeut / flankTot < 0.20) return null;
@@ -1886,11 +2264,24 @@
 
         const commitProbedCluster = (found) => {
           if (!found) return false;
-          if (typeof found.replacesIdx === "number" && found.replacesIdx >= 0) {
-            internalClusters[found.replacesIdx] = found;
-          } else {
-            internalClusters.push(found);
+          // Absorb any partial single-band fragments enclosed within the recovered full resistor body
+          const fArea = (found.maxX - found.minX + 1) * (found.maxY - found.minY + 1);
+          for (let idx = internalClusters.length - 1; idx >= 0; idx--) {
+            const ex = internalClusters[idx];
+            if (ex.rowId === rowId) continue;
+            const ix0 = Math.max(found.minX, ex.minX);
+            const iy0 = Math.max(found.minY, ex.minY);
+            const ix1 = Math.min(found.maxX, ex.maxX);
+            const iy1 = Math.min(found.maxY, ex.maxY);
+            if (ix1 >= ix0 && iy1 >= iy0) {
+              const inter = (ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+              const exArea = Math.max(1, (ex.maxX - ex.minX + 1) * (ex.maxY - ex.minY + 1));
+              if (exArea < fArea * 0.65 && inter / exArea >= 0.75) {
+                internalClusters.splice(idx, 1);
+              }
+            }
           }
+          internalClusters.push(found);
           return true;
         };
 
@@ -2692,6 +3083,7 @@
         const e24Freq = new Map();
         let topCnt = 0;
         for (const m of members) {
+          if (!isPlausiblePreScanE24(m.ohms || 0, m.bandMode, m.bodyType === "metal")) continue;
           const e24 = findNearestESeries(m.ohms || 0, 4).nearestOhms;
           const nextCnt = (e24Freq.get(e24) || 0) + 1;
           e24Freq.set(e24, nextCnt);
@@ -2703,14 +3095,17 @@
       }
     }
 
+    let validE24Candidates = 0;
     const rawDetections = [];
     for (const entry of stagedEntries) {
       const rId = entry.effectiveRowId;
       const rowMaj = rowBodyMajorityMap.get(rId) || null;
       const consensus = rId >= 0 && rowConsensus.has(rId) ? rowConsensus.get(rId) : null;
       let localized = null;
+      let usedConsensus = false;
       if (entry.cluster.fromPitchGrid && consensus) {
         localized = consensus;
+        usedConsensus = true;
       } else if (entry.scan.detected) {
         const targetMode = rowMaj ? rowMaj.bandMode : entry.scan.bandMode;
         const targetBody = rowMaj ? rowMaj.bodyType : entry.scan.bodyType;
@@ -2734,8 +3129,18 @@
         }
       } else if (consensus) {
         localized = consensus;
+        usedConsensus = true;
       }
       if (!localized) continue;
+
+      const isBlueCand = Boolean(
+        localized.bodyType === "metal" &&
+          (entry.cluster.isBlue || (entry.scan.detected && entry.scan.isBlueBody))
+      );
+      const isValidE24 =
+        usedConsensus || isPlausiblePreScanE24(localized.ohms, localized.bandMode, isBlueCand);
+      if (!isValidE24) continue;
+      validE24Candidates++;
 
       rawDetections.push({
         xmin: entry.xmin,
@@ -2756,6 +3161,12 @@
         footprint: DEFAULT_AXIAL_FOOTPRINT,
         componentClass: "resistor",
       });
+    }
+
+    // E24 Plausibility Gate: reject the pre-scan and fall back to Vision AI whenever fewer than half
+    // of detected candidate boxes resolve to a valid E24 standard value (within ±8%).
+    if (!stagedEntries.length || validE24Candidates < stagedEntries.length * 0.5) {
+      return [];
     }
 
     if (options && options.groupByValue === false) {
@@ -2782,6 +3193,8 @@
     isColorValidForSlot,
     sanitizeBands,
     findNearestESeries,
+    isValidE24Ohms,
+    isPlausiblePreScanE24,
     encodeOhmsToBands,
     flipBands,
     calculateFromBands,
