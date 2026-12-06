@@ -2977,6 +2977,147 @@ progress.beaker-progress::-moz-progress-bar {
   box-shadow: var(--shadow-card);
 }
 
+.capture-step1-header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-block-end: 16px;
+}
+
+.capture-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  inline-size: 100%;
+  gap: 4px;
+}
+
+.capture-mode-tabs .segmented-pill {
+  justify-content: center;
+  text-align: center;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+@media (max-width: 500px) {
+  .capture-mode-tabs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.capture-dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 118px;
+  padding: 18px 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--border-hover);
+  background: var(--bg-editor);
+  color: var(--text-bright);
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.capture-dropzone:hover,
+.capture-dropzone.is-dragover {
+  background: var(--surface-elevated);
+  border-color: var(--cyan);
+}
+
+.capture-dropzone:focus-within {
+  outline: 3px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.capture-dropzone.is-submitting {
+  pointer-events: none;
+  border-color: var(--cyan);
+  background: var(--surface-elevated);
+}
+
+.capture-dropzone-busy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.capture-dropzone input[type="file"] {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  opacity: 0;
+  cursor: pointer;
+  min-block-size: 0;
+  padding: 0;
+}
+
+.capture-dropzone-icon {
+  font-size: 1.45rem;
+  line-height: 1;
+}
+
+.capture-dropzone-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.capture-dropzone-sub {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.capture-photo-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-block-start: 10px;
+}
+
+.capture-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 36px;
+  padding: 4px 10px;
+  margin-inline-start: -6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--cyan);
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.capture-note-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.capture-webcam-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 36px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+}
+
+body.kiosk-mode .capture-mode-tabs .segmented-pill,
+body.kiosk-mode .capture-note-toggle,
+body.kiosk-mode .capture-webcam-mini-btn {
+  min-block-size: var(--touch-min);
+}
+
 .capture-review-workspace {
   display: flex;
   flex-direction: column;

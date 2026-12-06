@@ -150,12 +150,29 @@
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
     data-detections="{{ ns.det_init | tojson | forceescape }}"
     data-staged-image="{{ eff_staged_url }}"
+    data-prompt-text="{{ eff_prompt }}"
     data-preselected-location="{{ preselected_location_id or '' }}"
     data-explicit-location="{{ explicit_location_id if (explicit_location_id is defined and explicit_location_id is not none) else '' }}"
     data-prefill-value="{{ prefill_value if (prefill_value is defined and prefill_value) else '' }}"
     data-saved-inspector-state="{{ (eff_saved_state | tojson | forceescape) if eff_saved_state else '' }}"
     @keydown.window="onInspectorKeydown($event)"
   >
+    {% if outcome is defined and outcome and outcome.provider_used == "client-resistor-prescan" %}
+      <input
+        type="hidden"
+        id="inspector-ai-prompt-hidden"
+        name="prompt_text"
+        value="{{ eff_prompt }}"
+        :value="aiPromptHint"
+      >
+      <input
+        type="hidden"
+        id="inspector-ai-loc-hidden"
+        name="storage_location_id"
+        value="{{ (preselected_location_id | string) if preselected_location_id else '' }}"
+        :value="(items[currentIndex] && items[currentIndex].storageLocationId) ? items[currentIndex].storageLocationId : preselectedLocationId"
+      >
+    {% endif %}
     <!-- Zone A: Compact Top Navigation Strip (Input Form Collapsed Away) -->
     <div class="capture-review-topbar">
       <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -325,7 +342,8 @@
                           class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
                           @click="discardPreScanForFullAi()"
                           hx-post="/items/capture/jobs/reanalyze-ai"
-                          hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url, "prompt_text": eff_prompt, "storage_location_id": ((preselected_location_id | string) if preselected_location_id else "")} | tojson }}'
+                          hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+                          hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
                           hx-target="#capture-review-stage"
                           hx-swap="innerHTML"
                           title="{{ t('capture.analyze_full_ai_hint') }}"
@@ -1414,13 +1432,41 @@
                   class="btn btn-sm btn-accent inspector-prescan-ai-btn"
                   @click="discardPreScanForFullAi()"
                   hx-post="/items/capture/jobs/reanalyze-ai"
-                  hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url, "prompt_text": eff_prompt, "storage_location_id": ((preselected_location_id | string) if preselected_location_id else "")} | tojson }}'
+                  hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+                  hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
                   hx-target="#capture-review-stage"
                   hx-swap="innerHTML"
                   title="{{ t('capture.analyze_full_ai_hint') }}"
                 >
                   {{ t("capture.analyze_full_ai_btn") }}
                 </button>
+                <button
+                  type="button"
+                  id="inspector-ai-note-toggle-btn"
+                  class="capture-note-toggle"
+                  style="min-block-size: 28px; padding: 2px 8px; margin-inline-start: 0; font-size: 0.76rem;"
+                  :aria-expanded="aiNoteOpen.toString()"
+                  @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
+                >
+                  <span aria-hidden="true" x-text="aiNoteOpen ? '−' : '+'">+</span>
+                  <span x-text="aiNoteOpen ? beakerT('capture.hide_note_toggle') : beakerT('capture.add_note_toggle')">
+                    {{ t("capture.add_note_toggle") }}
+                  </span>
+                </button>
+                <input
+                  type="text"
+                  id="inspector-ai-prompt-input"
+                  x-ref="inspectorAiHintInput"
+                  x-show="aiNoteOpen"
+                  {% if not eff_prompt %}x-cloak{% endif %}
+                  x-model="aiPromptHint"
+                  @input.stop
+                  @change.stop
+                  @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
+                  placeholder="{{ t('capture.note_hint_placeholder') }}"
+                  aria-label="{{ t('capture.note_hint_label') }}"
+                  style="min-block-size: 30px; max-inline-size: 210px; padding: 3px 8px; font-size: 0.78rem;"
+                >
               {% endif %}
               {% if outcome.used_fallback %}
                 <span class="badge badge-warn" title="{{ outcome.warning or t('capture.fallback_notice') }}">

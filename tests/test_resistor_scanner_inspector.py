@@ -382,7 +382,9 @@ async def test_prescan_capture_flow_batch_import_and_responsive_1440x900_375x812
     s1_html = step1.text
     assert "/static/js/resistor_scanner.js" in s1_html
     assert 'name="prescan_resistors_json"' in s1_html
-    assert 'id="capture-prescan-open-btn"' in s1_html
+    assert 'data-auto-submit-photo="true"' in s1_html
+    assert 'id="capture-prescan-open-btn"' not in s1_html
+    assert 'class="capture-preview-card"' not in s1_html
 
     # 2. Submit 8 pre-scanned taped axial resistors to POST /items/capture/jobs (HTMX)
     #    Verifies zero LLM collective-box / inductor misclassification and instant individual boxes!

@@ -263,12 +263,13 @@ async def test_issue10_cancellable_background_ai_job_ui_lock_and_token_telemetry
         assert inv_while_running.status_code == 200
         assert "ai-job-global-bar" in inv_while_running.text
 
-        # Navigate back to /items/capture (without job_id query!) -> job progress & fieldset disabled lock restored!
+        # Navigate back to /items/capture (without job_id query!) -> clean progress card restored without locked input card!
         cap_while_running = await client.get("/items/capture")
         assert cap_while_running.status_code == 200
         assert 'id="ai-job-progress-bar"' in cap_while_running.text
-        assert 'class="capture-locked-fieldset"' in cap_while_running.text
-        assert "disabled" in cap_while_running.text
+        assert "/cancel" in cap_while_running.text
+        assert 'class="capture-step1-card"' not in cap_while_running.text
+        assert 'id="capture-analyze-form"' not in cap_while_running.text
 
         running_job = AiJobService.get_running_job_for_user(1)
         assert running_job is not None

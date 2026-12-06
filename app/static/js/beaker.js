@@ -1266,6 +1266,8 @@ document.addEventListener("alpine:init", () => {
     loading: false,
     stagedImageUrl: "",
     preselectedLocationId: "",
+    aiPromptHint: "",
+    aiNoteOpen: false,
     detections: [],
     itemMetaMap: {},
     macroSourceImg: null,
@@ -2161,6 +2163,14 @@ document.addEventListener("alpine:init", () => {
     },
 
     discardPreScanForFullAi() {
+      const promptEl = document.getElementById("inspector-ai-prompt-hidden");
+      if (promptEl) promptEl.value = this.aiPromptHint || "";
+      const locEl = document.getElementById("inspector-ai-loc-hidden");
+      if (locEl) {
+        const curLoc =
+          this.items[this.currentIndex] && this.items[this.currentIndex].storageLocationId;
+        locEl.value = curLoc || this.preselectedLocationId || "";
+      }
       this.clearPersistedState();
       this.drawBoxMode = false;
       this.detections = [];
@@ -2169,6 +2179,14 @@ document.addEventListener("alpine:init", () => {
           it.boxes = [];
         }
       }
+    },
+
+    triggerFullAiReanalyze() {
+      const btn =
+        (this.$el && this.$el.querySelector("#stage-analyze-full-ai-btn")) ||
+        document.getElementById("stage-analyze-full-ai-btn") ||
+        document.getElementById("telemetry-analyze-full-ai-btn");
+      if (btn) btn.click();
     },
 
     onReviewFormSubmit() {
@@ -3271,6 +3289,8 @@ document.addEventListener("alpine:init", () => {
       this.userId = (this.$el.dataset.userId || "1").trim() || "1";
       this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
+      this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
+      this.aiNoteOpen = Boolean(this.aiPromptHint);
       try {
         const rawDet = this.$el.dataset.detections;
         if (rawDet) {
@@ -3884,6 +3904,10 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   Alpine.data("multimodalCapture", () => ({
     inputMode: "photo",
+    autoSubmitPhoto: false,
+    photoSubmitting: false,
+    noteExpanded: false,
+    dragOver: false,
     previewUrl: "",
     previewLabel: "",
     objectUrl: null,
@@ -3894,31 +3918,172 @@ document.addEventListener("alpine:init", () => {
     preScanResistors: [],
     preScanJson: "",
     preScanOnlyFlag: "",
+    manualFootprint: "",
+    manualFpImg: "",
+    manualFpLib: "",
+    manualFpOptions: [],
+    manualPreviewUrl: "",
+    manualPreviewLabel: "",
+    manualObjectUrl: null,
 
     init() {
-      const uid = (this.$el && this.$el.dataset && this.$el.dataset.userId) || "1";
+      const ds = (this.$el && this.$el.dataset) || {};
+      const uid = ds.userId || "1";
       window.beakerClearCaptureInspectorState(uid);
+      this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
+      if (ds.initialMode === "text" || ds.initialMode === "manual" || ds.initialMode === "photo") {
+        this.inputMode = ds.initialMode;
+      }
+      if (ds.initialNoteOpen === "true") {
+        this.noteExpanded = true;
+      }
+      if (this.$el) {
+        const resetBusy = () => {
+          this.photoSubmitting = false;
+        };
+        this.$el.addEventListener("htmx:responseError", resetBusy);
+        this.$el.addEventListener("htmx:sendError", resetBusy);
+      }
+    },
+
+    setInputMode(mode) {
+      this.inputMode = mode;
+      this.photoSubmitting = false;
+      if (mode !== "photo") {
+        this.stopWebcam();
+        this.dragOver = false;
+      }
+    },
+
+    onDropFile(event) {
+      this.dragOver = false;
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (!file) return;
+      if (this.$refs.uploadInput && typeof DataTransfer !== "undefined") {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          this.$refs.uploadInput.files = dt.files;
+          this.onUploadFile({ target: this.$refs.uploadInput });
+          return;
+        } catch (_err) {}
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === "string" ? reader.result : "";
+        if (!dataUrl) return;
+        if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+        if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+        this.revokeObjectUrl();
+        this.webcamDataUrl = dataUrl;
+        this.previewUrl = dataUrl;
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        this.previewLabel = `${file.name} (${kb} KB)`;
+        this.webcamError = "";
+        this.handlePhotoAcquired(dataUrl);
+      };
+      reader.readAsDataURL(file);
     },
 
     runClientPreScan(url) {
       this.preScanResistors = [];
       this.preScanJson = "";
       this.preScanOnlyFlag = "";
-      if (!url || !window.BeakerResistorScanner) return;
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const found = window.BeakerResistorScanner.preScanImageElement(img);
-          if (Array.isArray(found) && found.length > 0) {
-            this.preScanResistors = found;
-            this.preScanJson = JSON.stringify(found);
+      if (
+        !url ||
+        !window.BeakerResistorScanner ||
+        typeof window.BeakerResistorScanner.preScanImageElement !== "function"
+      ) {
+        return Promise.resolve([]);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (foundList) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(foundList);
+        };
+        const timer = setTimeout(() => finish([]), 1500);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const found = window.BeakerResistorScanner.preScanImageElement(img);
+            if (Array.isArray(found) && found.length > 0) {
+              this.preScanResistors = found;
+              this.preScanJson = JSON.stringify(found);
+              this.preScanOnlyFlag = "true";
+              finish(found);
+              return;
+            }
+          } catch (_err) {
+            this.preScanResistors = [];
+            this.preScanJson = "";
+            this.preScanOnlyFlag = "";
           }
-        } catch (_err) {
-          this.preScanResistors = [];
-          this.preScanJson = "";
-        }
+          finish([]);
+        };
+        img.onerror = () => finish([]);
+        img.src = url;
+      });
+    },
+
+    submitCaptureForm() {
+      const form =
+        (this.$el && this.$el.querySelector("#capture-analyze-form")) ||
+        document.getElementById("capture-analyze-form");
+      if (!form) {
+        this.photoSubmitting = false;
+        return;
+      }
+      const syncHidden = (name, val) => {
+        const el = form.querySelector(`input[name="${name}"]`);
+        if (el) el.value = val;
       };
-      img.src = url;
+      syncHidden("webcam_image_base64", this.inputMode === "photo" ? this.webcamDataUrl : "");
+      syncHidden("prescan_resistors_json", this.inputMode === "photo" ? this.preScanJson : "");
+      syncHidden("prescan_only", this.inputMode === "photo" ? this.preScanOnlyFlag : "");
+
+      if (window.htmx && typeof window.htmx.trigger === "function") {
+        window.htmx.trigger(form, "submit");
+      } else if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        form.submit();
+      }
+    },
+
+    async handlePhotoAcquired(url) {
+      if (!this.autoSubmitPhoto) {
+        await this.runClientPreScan(url);
+        return;
+      }
+      this.photoSubmitting = true;
+      await this.runClientPreScan(url);
+      this.$nextTick(() => {
+        this.submitCaptureForm();
+      });
+    },
+
+    onPromptKeydown(event) {
+      if (
+        !event ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (this.inputMode === "text") {
+        event.preventDefault();
+        const val = event.target && typeof event.target.value === "string" ? event.target.value : "";
+        if (!val.trim() || this.aiJobRunning) return;
+        this.submitCaptureForm();
+      } else if (this.inputMode === "photo") {
+        event.preventDefault();
+      }
     },
 
     preScanBadgeLabel() {
@@ -3938,15 +4103,7 @@ document.addEventListener("alpine:init", () => {
       if (!this.preScanResistors.length) return;
       this.preScanOnlyFlag = "true";
       this.$nextTick(() => {
-        const form = document.getElementById("capture-analyze-form");
-        if (!form) return;
-        if (window.htmx && typeof window.htmx.trigger === "function") {
-          window.htmx.trigger(form, "submit");
-        } else if (typeof form.requestSubmit === "function") {
-          form.requestSubmit();
-        } else {
-          form.submit();
-        }
+        this.submitCaptureForm();
       });
     },
 
@@ -3971,7 +4128,7 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
-      this.runClientPreScan(this.previewUrl);
+      this.handlePhotoAcquired(this.previewUrl);
     },
 
     onUploadFile(event) {
@@ -3986,7 +4143,7 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
-      this.runClientPreScan(this.previewUrl);
+      this.handlePhotoAcquired(this.previewUrl);
     },
 
     async startWebcam() {
@@ -4046,7 +4203,7 @@ document.addEventListener("alpine:init", () => {
       this.previewUrl = dataUrl;
       this.previewLabel = `Webcam ${w}×${h} px JPEG`;
       this.stopWebcam();
-      this.runClientPreScan(dataUrl);
+      this.handlePhotoAcquired(dataUrl);
     },
 
     stopWebcam() {
@@ -4071,13 +4228,76 @@ document.addEventListener("alpine:init", () => {
       this.preScanResistors = [];
       this.preScanJson = "";
       this.preScanOnlyFlag = "";
+      this.photoSubmitting = false;
       if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
       if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+    },
+
+    revokeManualObjectUrl() {
+      if (this.manualObjectUrl) {
+        try {
+          URL.revokeObjectURL(this.manualObjectUrl);
+        } catch (_err) {}
+        this.manualObjectUrl = null;
+      }
+    },
+
+    onManualPhotoChange(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      this.revokeManualObjectUrl();
+      this.manualObjectUrl = URL.createObjectURL(file);
+      this.manualPreviewUrl = this.manualObjectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.manualPreviewLabel = `${file.name} (${kb} KB)`;
+    },
+
+    clearManualPhoto() {
+      this.revokeManualObjectUrl();
+      this.manualPreviewUrl = "";
+      this.manualPreviewLabel = "";
+      if (this.$refs.manualPhotoInput) {
+        this.$refs.manualPhotoInput.value = "";
+      }
+    },
+
+    async onManualFootprintInput(rawVal) {
+      const q = (rawVal || "").trim();
+      this.manualFootprint = rawVal || "";
+      if (!q) {
+        this.manualFpImg = "";
+        this.manualFpLib = "";
+        this.manualFpOptions = [];
+        return;
+      }
+      try {
+        const [resResp, searchResp] = await Promise.all([
+          fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`),
+          q.length >= 2
+            ? fetch(`/api/footprints/search?q=${encodeURIComponent(q)}&limit=25`)
+            : Promise.resolve(null),
+        ]);
+        if (resResp && resResp.ok) {
+          const resData = await resResp.json();
+          if (resData && resData.found && resData.footprint) {
+            this.manualFpImg = resData.footprint.image_url || "";
+            this.manualFpLib = resData.footprint.library || "";
+          } else {
+            this.manualFpImg = "";
+            this.manualFpLib = "";
+          }
+        }
+        if (searchResp && searchResp.ok) {
+          const sData = await searchResp.json();
+          this.manualFpOptions = Array.isArray(sData.footprints) ? sData.footprints : [];
+        }
+      } catch (_err) {}
     },
 
     destroy() {
       this.stopWebcam();
       this.revokeObjectUrl();
+      this.revokeManualObjectUrl();
     },
   }));
 

@@ -2,45 +2,78 @@
 {% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
 {% set eff_locs = locations if (locations is defined and locations) else [] %}
 {% set eff_crumbs = loc_crumbs if (loc_crumbs is defined and loc_crumbs) else {} %}
+{% set eff_cats = cat_paths if (cat_paths is defined and cat_paths) else {} %}
+{% set has_initial_note = true if (eff_prompt or eff_prefill) else false %}
+{% set eff_has_staged = true if (staged_image_url is defined and staged_image_url) else false %}
+{% set eff_initial_mode = "text" if (has_initial_note and not eff_has_staged) else "photo" %}
 
 <section
   class="capture-step1-card"
   aria-labelledby="ai-capture-heading"
   x-data="multimodalCapture()"
+  x-show="!aiJobRunning"
+  {% if ai_job_running %}x-cloak{% endif %}
   data-user-id="{{ current_user.id if current_user is defined else 1 }}"
+  data-auto-submit-photo="true"
+  data-initial-mode="{{ eff_initial_mode }}"
+  data-initial-note-open="{{ 'true' if has_initial_note else 'false' }}"
 >
-  <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+  <div class="capture-step1-header">
     <div>
-      <h1 id="ai-capture-heading" style="margin: 0; font-size: 1.25rem; color: var(--text-bright);">
+      <h1 id="ai-capture-heading" style="margin: 0; font-size: 1.22rem; color: var(--text-bright);">
         ✨ {{ t("capture.step1_title") }}
       </h1>
-      <p style="margin: 4px 0 0; font-size: 0.86rem; color: var(--text-secondary);">
+      <p style="margin: 4px 0 0; font-size: 0.85rem; color: var(--text-secondary);">
         {{ t("capture.step1_subtitle") }}
       </p>
     </div>
 
-    <div class="segmented-pills">
+    <div class="segmented-pills capture-mode-tabs" role="tablist" aria-label="{{ t('capture.step1_title') }}">
       <button
         type="button"
+        id="capture-tab-photo"
+        role="tab"
         class="segmented-pill"
+        :aria-selected="(inputMode === 'photo').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'photo' ? 'is-active' : ''"
-        @click="inputMode = 'photo'"
+        @click="setInputMode('photo')"
       >
-        📷 {{ t("dashboard.tab_photo") }}
+        <span aria-hidden="true">📷</span>
+        <span>{{ t("dashboard.tab_photo") }}</span>
       </button>
       <button
         type="button"
+        id="capture-tab-text"
+        role="tab"
         class="segmented-pill"
+        :aria-selected="(inputMode === 'text').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'text' ? 'is-active' : ''"
-        @click="inputMode = 'text'"
+        @click="setInputMode('text')"
       >
-        ⌨️ {{ t("dashboard.tab_text") }}
+        <span aria-hidden="true">⌨️</span>
+        <span>{{ t("dashboard.tab_text") }}</span>
+      </button>
+      <button
+        type="button"
+        id="capture-tab-manual"
+        role="tab"
+        class="segmented-pill"
+        :aria-selected="(inputMode === 'manual').toString()"
+        :disabled="aiJobRunning"
+        :class="inputMode === 'manual' ? 'is-active' : ''"
+        @click="setInputMode('manual')"
+      >
+        <span aria-hidden="true">✏️</span>
+        <span>{{ t("capture.tab_manual") }}</span>
       </button>
     </div>
   </div>
 
+  <!-- =======================================================================
+       Tabs 1 & 2: AI Capture (Photo / Webcam OR Text / MPN Lookup)
+       ======================================================================= -->
   <form
     id="capture-analyze-form"
     action="/items/capture/jobs"
@@ -51,60 +84,67 @@
     hx-target="#capture-review-stage"
     hx-swap="innerHTML"
     hx-indicator="#ai-analyze-spinner"
+    x-show="inputMode !== 'manual'"
   >
     <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
-      <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
-      <input type="hidden" name="prescan_resistors_json" :value="preScanJson">
-      <input type="hidden" name="prescan_only" :value="preScanOnlyFlag">
+      <input type="hidden" name="webcam_image_base64" :value="inputMode === 'photo' ? webcamDataUrl : ''">
+      <input type="hidden" name="prescan_resistors_json" :value="inputMode === 'photo' ? preScanJson : ''">
+      <input type="hidden" name="prescan_only" :value="inputMode === 'photo' ? preScanOnlyFlag : ''">
 
-      <div class="field-group" x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
-        <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-bright);">
-          {{ t("capture.photo_section_label") }}
-        </span>
-        <span class="field-hint">{{ t("capture.photo_section_hint") }}</span>
+      <!-- Tab 1: Compact Dropzone + Live Webcam + Collapsed Note Toggle -->
+      <div x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
+        <input
+          type="file"
+          id="capture-camera-input"
+          name="camera_image"
+          accept="image/*"
+          capture="environment"
+          class="visually-hidden"
+          tabindex="-1"
+          :disabled="inputMode !== 'photo'"
+          x-ref="cameraInput"
+          @change="onCameraFile($event)"
+        >
 
-        <div class="capture-media-grid">
-          <label class="file-btn-label" for="capture-camera-input">
-            <span aria-hidden="true">📷</span>
-            <span>{{ t("capture.btn_camera") }}</span>
-            <input
-              type="file"
-              id="capture-camera-input"
-              name="camera_image"
-              accept="image/*"
-              capture="environment"
-              x-ref="cameraInput"
-              @change="onCameraFile($event)"
-            >
-          </label>
-
-          <label class="file-btn-label" for="capture-file-input">
-            <span aria-hidden="true">🖼</span>
-            <span>{{ t("capture.btn_file_upload") }}</span>
-            <input
-              type="file"
-              id="capture-file-input"
-              name="upload_image"
-              accept="image/*"
-              x-ref="uploadInput"
-              @change="onUploadFile($event)"
-            >
-          </label>
-
-          <button
-            type="button"
-            class="btn btn-scan"
-            @click="webcamActive ? stopWebcam() : startWebcam()"
-          >
-            <span aria-hidden="true">🎥</span>
-            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
-              {{ t("capture.btn_webcam_open") }}
+        <label
+          class="capture-dropzone"
+          for="capture-file-input"
+          x-show="!webcamActive"
+          :class="{ 'is-dragover': dragOver, 'is-submitting': photoSubmitting }"
+          @dragover.prevent="dragOver = true"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="onDropFile($event)"
+        >
+          <template x-if="!photoSubmitting">
+            <span style="display: contents;">
+              <span class="capture-dropzone-icon" aria-hidden="true">📷</span>
+              <span class="capture-dropzone-title">{{ t("capture.dropzone_title") }}</span>
+              <span class="capture-dropzone-sub">{{ t("capture.dropzone_formats") }}</span>
             </span>
-          </button>
-        </div>
+          </template>
+          <div
+            class="capture-dropzone-busy"
+            role="status"
+            aria-live="polite"
+            x-show="photoSubmitting"
+            x-cloak
+          >
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="capture-dropzone-title">{{ t("capture.analyzing_status") }}</span>
+          </div>
+          <input
+            type="file"
+            id="capture-file-input"
+            name="upload_image"
+            accept="image/*"
+            :disabled="inputMode !== 'photo'"
+            x-ref="uploadInput"
+            @change="onUploadFile($event)"
+          >
+        </label>
 
         <!-- Live Browser Webcam Stream (getUserMedia) -->
-        <div class="webcam-stage" x-show="webcamActive" x-cloak>
+        <div class="webcam-stage" x-show="webcamActive" x-cloak style="margin-top: 0;">
           <video x-ref="webcamVideo" autoplay playsinline muted></video>
           <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
             <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
@@ -119,55 +159,60 @@
         <div class="alert-banner alert-banner-amber" role="alert" x-show="webcamError" x-cloak style="margin-top: 10px; margin-bottom: 0;">
           <strong x-text="webcamError"></strong>
         </div>
-      </div>
 
-      <!-- Selected / Captured Photo Live Preview -->
-      <div class="capture-preview-card" x-show="previewUrl" x-cloak style="margin-bottom: 14px; flex-wrap: wrap;">
-        <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 220px;">
-          <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
-          <div style="min-width: 0;">
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
-              <span
-                class="badge badge-info mono"
-                data-testid="prescan-resistors-badge"
-                x-show="preScanResistors.length > 0"
-                x-cloak
-                x-text="preScanBadgeLabel()"
-              ></span>
-            </div>
-            <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; word-break: break-all;" x-text="previewLabel"></div>
-          </div>
-        </div>
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <div class="capture-photo-subbar">
           <button
             type="button"
-            id="capture-prescan-open-btn"
-            class="btn btn-accent"
-            x-show="preScanResistors.length > 0"
-            x-cloak
-            @click="openPreScanInInspector()"
+            id="capture-note-toggle-btn"
+            class="capture-note-toggle"
+            :aria-expanded="noteExpanded.toString()"
+            aria-controls="capture-prompt-group"
+            @click="noteExpanded = !noteExpanded"
           >
-            {{ t("capture.prescan_open_btn") }}
+            <span aria-hidden="true" x-text="noteExpanded ? '−' : '+'">+</span>
+            <span x-text="noteExpanded ? beakerT('capture.hide_note_toggle') : beakerT('capture.add_note_toggle')">
+              {{ t("capture.add_note_toggle") }}
+            </span>
           </button>
-          <button type="button" class="btn" @click="clearPhoto()">
-            ✕ {{ t("capture.btn_clear_photo") }}
+
+          <button
+            type="button"
+            id="capture-webcam-btn"
+            class="btn capture-webcam-mini-btn"
+            @click="webcamActive ? stopWebcam() : startWebcam()"
+          >
+            <span aria-hidden="true">🎥</span>
+            <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
+              {{ t("capture.btn_webcam_open") }}
+            </span>
           </button>
         </div>
       </div>
 
-      <div class="field-group" style="margin-block-end: 14px;">
-        <label for="capture-prompt-input">{{ t("capture.prompt_label") }}</label>
+      <!-- Shared Single Prompt Field (expanded in Text / MPN mode, toggled in Photo mode) -->
+      <div
+        id="capture-prompt-group"
+        class="field-group"
+        x-show="inputMode === 'text' || (inputMode === 'photo' && noteExpanded)"
+        {% if not has_initial_note %}x-cloak{% endif %}
+        style="margin-block-end: 14px;"
+      >
+        <label
+          for="capture-prompt-input"
+          x-text="inputMode === 'text' ? beakerT('capture.text_lookup_label') : beakerT('capture.note_hint_label')"
+        >{{ t("capture.note_hint_label") }}</label>
         <textarea
           id="capture-prompt-input"
           name="prompt_text"
           :rows="inputMode === 'text' ? 4 : 2"
           style="min-height: 64px;"
-          placeholder="{{ t('capture.prompt_placeholder') }}"
+          :placeholder="inputMode === 'text' ? beakerT('capture.text_lookup_placeholder') : beakerT('capture.note_hint_placeholder')"
+          placeholder="{{ t('capture.note_hint_placeholder') }}"
+          @keydown.enter="onPromptKeydown($event)"
         >{% if eff_prompt %}{{ eff_prompt }}{% elif eff_prefill %}Resistor {{ eff_prefill }}{% endif %}</textarea>
       </div>
 
-      <div class="field-group" style="margin-block-end: 18px;">
+      <div class="field-group" :style="inputMode === 'photo' ? 'margin-block-end: 0;' : 'margin-block-end: 18px;'">
         <label for="capture-target-bin">{{ t("capture.target_bin_label") }}</label>
         <select id="capture-target-bin" name="storage_location_id">
           <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
@@ -179,10 +224,164 @@
         </select>
       </div>
 
-      <button type="submit" id="capture-analyze-btn" class="btn btn-primary" style="width: 100%; font-size: 0.98rem;">
+      <button
+        type="submit"
+        id="capture-analyze-btn"
+        class="btn btn-primary"
+        style="width: 100%; font-size: 0.98rem;"
+        x-show="inputMode === 'text'"
+        {% if eff_initial_mode != 'text' %}x-cloak{% endif %}
+        :disabled="inputMode !== 'text' || aiJobRunning"
+      >
         <span id="ai-analyze-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
         <span>✨ {{ t("capture.step1_analyze_btn") }}</span>
       </button>
     </fieldset>
   </form>
+
+  <!-- =======================================================================
+       Tab 3: Manual Entry (Direct Single-Item Creation without AI)
+       ======================================================================= -->
+  <div x-show="inputMode === 'manual'" x-cloak>
+    {% if eff_cats %}
+      <datalist id="capture-manual-categories-datalist">
+        {% for _cid, parts in eff_cats.items() %}
+          <option value="{{ parts | join(' > ') }}"></option>
+        {% endfor %}
+      </datalist>
+    {% endif %}
+
+    <datalist id="capture-manual-footprints-datalist">
+      <template x-for="fp in manualFpOptions" :key="fp.id">
+        <option :value="fp.id" :label="fp.name"></option>
+      </template>
+    </datalist>
+
+    <form
+      id="capture-manual-form"
+      action="/items/create"
+      method="POST"
+      enctype="multipart/form-data"
+    >
+      <input type="hidden" name="approve_new_category" value="true">
+
+      <div class="field-group" style="margin-block-end: 12px;">
+        <label for="manual-item-name">{{ t("capture.field_name") }} *</label>
+        <input
+          type="text"
+          id="manual-item-name"
+          name="name"
+          required
+          placeholder="e.g. 10kΩ 0805 SMD Resistor"
+        >
+      </div>
+
+      <div class="field-group" style="margin-block-end: 12px;">
+        <label for="manual-item-category">{{ t("capture.field_category_short") }}</label>
+        <input
+          type="text"
+          id="manual-item-category"
+          name="category_path_str"
+          {% if eff_cats %}list="capture-manual-categories-datalist"{% endif %}
+          class="mono"
+          placeholder="Electronics > Resistors"
+        >
+      </div>
+
+      <div class="footprint-light-card" style="margin-block-end: 12px;">
+        <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
+          <img
+            x-show="manualFpImg"
+            x-cloak
+            :src="manualFpImg"
+            :alt="manualFootprint || 'Footprint'"
+          >
+          <span
+            x-show="!manualFpImg"
+            class="mono"
+            style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+          >KiCad</span>
+        </div>
+
+        <div style="flex: 1; min-inline-size: 0;">
+          <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px;">
+            <label for="manual-item-footprint" style="margin: 0; font-size: 0.82rem; font-weight: 600; color: var(--text-bright);">
+              {{ t("capture.field_footprint") }}
+            </label>
+            <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);" x-text="manualFpLib"></span>
+          </div>
+          <input
+            type="text"
+            id="manual-item-footprint"
+            name="attr_footprint"
+            list="capture-manual-footprints-datalist"
+            class="mono"
+            x-model="manualFootprint"
+            @input.debounce.250ms="onManualFootprintInput($event.target.value)"
+            placeholder="Resistor_SMD:R_0805_2012Metric"
+            autocorrect="off"
+            spellcheck="false"
+          >
+        </div>
+      </div>
+
+      <div class="field-row-2" style="margin-block-end: 12px;">
+        <div class="field-group">
+          <label for="manual-item-qty">{{ t("capture.field_qty_short") }}</label>
+          <input
+            type="number"
+            inputmode="decimal"
+            step="any"
+            min="0"
+            id="manual-item-qty"
+            name="initial_quantity"
+            value="1"
+            class="mono"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="manual-item-location">{{ t("capture.field_location") }}</label>
+          <select id="manual-item-location" name="storage_location_id">
+            <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+            {% for loc in eff_locs %}
+              <option value="{{ loc.id }}" {% if preselected_location_id is defined and preselected_location_id == loc.id %}selected{% endif %}>
+                {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="field-group" style="margin-block-end: 18px;">
+        <label for="manual-item-photo">{{ t("capture.field_photo") }}</label>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <label class="file-btn-label" for="manual-item-photo" style="padding: 8px 14px; font-size: 0.85rem;">
+            <span aria-hidden="true">📷</span>
+            <span>{{ t("capture.manual_photo_btn") }}</span>
+            <input
+              type="file"
+              id="manual-item-photo"
+              name="photo"
+              accept="image/*"
+              x-ref="manualPhotoInput"
+              @change="onManualPhotoChange($event)"
+            >
+          </label>
+
+          <div style="display: flex; align-items: center; gap: 8px;" x-show="manualPreviewUrl" x-cloak>
+            <img :src="manualPreviewUrl" alt="Manual photo preview" class="capture-preview-thumb" style="width: 44px; height: 44px;">
+            <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" x-text="manualPreviewLabel"></span>
+            <button type="button" class="btn" style="padding: 4px 10px; font-size: 0.8rem;" @click="clearManualPhoto()">
+              ✕
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" id="capture-manual-save-btn" class="btn btn-primary" style="width: 100%; font-size: 0.98rem;">
+        <span>✓ {{ t("capture.manual_save_btn") }}</span>
+      </button>
+    </form>
+  </div>
 </section>
