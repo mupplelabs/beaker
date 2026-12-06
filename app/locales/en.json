@@ -342,7 +342,8 @@
     "prescan_resistors_badge": "⚡ {count}× axial resistor detected ({sample})",
     "prescan_open_btn": "Open in Inspector →",
     "analyze_full_ai_btn": "✨ Analyze Full Image with AI",
-    "analyze_full_ai_hint": "Discard pre-scan boxes and analyze the full image with Vision AI"
+    "analyze_full_ai_hint": "Discard pre-scan boxes and analyze the full image with Vision AI",
+    "auto_llm_empty_toggle": "Auto-run Vision AI if 0 resistors detected"
   },
   "resistor": {
     "drawer_title": "Workbench Tools",
@@ -512,6 +513,8 @@
     "api_key_label": "API Key (stored masked per provider with is_secret=true)",
     "api_key_hint": "Leave as •••••••• to keep the currently stored secret unchanged.",
     "clear_api_key": "Clear stored API key and fall back to .env",
+    "auto_llm_empty_prescan_label": "Auto-run Vision AI when offline resistor scan detects 0 components",
+    "auto_llm_empty_prescan_hint": "When disabled, photos with 0 offline resistor hits still open directly in the Inspector without calling the LLM.",
     "save_llm_btn": "Save LLM Configuration",
     "test_llm_btn": "Test Connection",
     "test_ok_badge": "Connection Verified",

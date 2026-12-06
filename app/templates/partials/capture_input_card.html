@@ -6,6 +6,7 @@
 {% set has_initial_note = true if (eff_prompt or eff_prefill) else false %}
 {% set eff_has_staged = true if (staged_image_url is defined and staged_image_url) else false %}
 {% set eff_initial_mode = "text" if (has_initial_note and not eff_has_staged) else "photo" %}
+{% set eff_auto_llm_empty = auto_llm_on_empty_prescan if (auto_llm_on_empty_prescan is defined) else true %}
 
 <section
   class="capture-step1-card"
@@ -15,6 +16,7 @@
   {% if ai_job_running %}x-cloak{% endif %}
   data-user-id="{{ current_user.id if current_user is defined else 1 }}"
   data-auto-submit-photo="true"
+  data-auto-llm-empty="{{ 'true' if eff_auto_llm_empty else 'false' }}"
   data-initial-mode="{{ eff_initial_mode }}"
   data-initial-note-open="{{ 'true' if has_initial_note else 'false' }}"
 >
@@ -90,6 +92,7 @@
       <input type="hidden" name="webcam_image_base64" :value="inputMode === 'photo' ? webcamDataUrl : ''">
       <input type="hidden" name="prescan_resistors_json" :value="inputMode === 'photo' ? preScanJson : ''">
       <input type="hidden" name="prescan_only" :value="inputMode === 'photo' ? preScanOnlyFlag : ''">
+      <input type="hidden" name="auto_llm_on_empty" :value="inputMode === 'photo' ? (autoLlmOnEmpty ? 'true' : 'false') : ''">
 
       <!-- Tab 1: Compact Dropzone + Live Webcam + Collapsed Note Toggle -->
       <div x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
@@ -187,6 +190,21 @@
             </span>
           </button>
         </div>
+
+        <label
+          for="capture-auto-llm-toggle"
+          style="display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.81rem; color: var(--text-secondary); cursor: pointer; user-select: none;"
+        >
+          <input
+            type="checkbox"
+            id="capture-auto-llm-toggle"
+            x-model="autoLlmOnEmpty"
+            @change="onAutoLlmToggleChange()"
+            {% if eff_auto_llm_empty %}checked{% endif %}
+            style="width: 17px; height: 17px; min-height: 17px; margin: 0; accent-color: var(--cyan);"
+          >
+          <span>{{ t("capture.auto_llm_empty_toggle") }}</span>
+        </label>
       </div>
 
       <!-- Shared Single Prompt Field (expanded in Text / MPN mode, toggled in Photo mode) -->

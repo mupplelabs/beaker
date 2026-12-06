@@ -549,3 +549,72 @@ def test_capture_responsive_desktop_1440x900_and_mobile_375x812_css_contracts() 
     assert ".capture-dropzone.is-submitting" in css
     assert ".capture-dropzone-busy" in css
     assert "min-block-size: 118px;" in css
+
+
+async def test_configurable_auto_llm_on_empty_prescan_admin_and_capture_toggle(
+    client: AsyncClient,
+) -> None:
+    # 1. Default is enabled (auto_llm_on_empty_prescan = True) on both /items/capture and /admin
+    cap_default = await client.get("/items/capture")
+    assert cap_default.status_code == 200
+    assert 'id="capture-auto-llm-toggle"' in cap_default.text
+    assert 'data-auto-llm-empty="true"' in cap_default.text
+
+    admin_page = await client.get("/admin?tab=llm")
+    assert admin_page.status_code == 200
+    assert 'id="llm-auto-analyze-empty-prescan"' in admin_page.text
+
+    # 2. Disable automatic Vision AI for 0-hit photos via /admin/settings/llm
+    save_admin = await client.post(
+        "/admin/settings/llm",
+        data={
+            "provider": "openai_compatible",
+            "base_url": "http://localhost:1234/v1",
+            "model": "qwen2.5-vl",
+            "api_key": "",
+            # unchecked checkbox omits auto_llm_on_empty_prescan
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_admin.status_code == 200
+
+    cap_disabled = await client.get("/items/capture")
+    assert cap_disabled.status_code == 200
+    assert 'data-auto-llm-empty="false"' in cap_disabled.text
+
+    # 3. Upload a photo with 0 offline resistor hits while auto-LLM is disabled:
+    #    MUST open immediately in Component Review Inspector with 0 LLM calls and `✨ Analyze Full Image with AI` ready!
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=AssertionError("LLM must NOT be called automatically when auto_llm_on_empty_prescan is disabled"),
+    ):
+        no_ai_resp = await client.post(
+            "/items/capture/jobs",
+            data={
+                "prompt_text": "",
+                "storage_location_id": "",
+                "prescan_resistors_json": "",
+                "prescan_only": "",
+            },
+            files={"upload_image": ("esp32_c3_board.png", _make_png_bytes(), "image/png")},
+            headers={"HX-Request": "true"},
+        )
+
+    assert no_ai_resp.status_code == 200
+    assert 'class="capture-review-workspace"' in no_ai_resp.text
+    assert "client-offline-prescan" in no_ai_resp.text
+    assert 'id="stage-analyze-full-ai-btn"' in no_ai_resp.text
+    assert 'id="telemetry-analyze-full-ai-btn"' in no_ai_resp.text
+    assert no_ai_resp.text.count("✨ Analyze Full Image with AI") >= 2
+
+    # 4. Re-enable via /items/capture quick toggle endpoint and verify persistence
+    toggle_resp = await client.post(
+        "/items/capture/settings/auto-llm",
+        json={"enabled": True},
+    )
+    assert toggle_resp.status_code == 200
+    assert toggle_resp.json()["auto_llm_on_empty_prescan"] is True
+
+    await client.post("/items/capture/jobs/dismiss", headers={"HX-Request": "true"})
+    cap_reenabled = await client.get("/items/capture")
+    assert 'data-auto-llm-empty="true"' in cap_reenabled.text

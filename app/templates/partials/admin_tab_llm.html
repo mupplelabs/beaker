@@ -159,6 +159,27 @@
       </label>
     </div>
 
+    <div
+      style="display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
+    >
+      <input
+        type="checkbox"
+        id="llm-auto-analyze-empty-prescan"
+        name="auto_llm_on_empty_prescan"
+        value="true"
+        {% if llm_cfg.auto_llm_on_empty_prescan %}checked{% endif %}
+        style="width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0;"
+      >
+      <div style="min-width: 0;">
+        <label for="llm-auto-analyze-empty-prescan" style="margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text-bright); cursor: pointer;">
+          {{ t("admin.auto_llm_empty_prescan_label") }}
+        </label>
+        <div class="field-hint" style="margin-top: 3px;">
+          {{ t("admin.auto_llm_empty_prescan_hint") }}
+        </div>
+      </div>
+    </div>
+
     <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
       <button type="submit" class="btn btn-accent">
         <span id="llm-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>

@@ -64,6 +64,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "llm.gemini.api_key",
         "llm.anthropic.model",
         "llm.anthropic.api_key",
+        "capture.auto_llm_on_empty_prescan",
         "label.default_format",
         "kiosk.default_theme",
         "kiosk.default_locale",
@@ -97,6 +98,7 @@ class EffectiveLLMConfig:
     has_secret_key: bool
     masked_api_key: str
     timeout_seconds: float
+    auto_llm_on_empty_prescan: bool = True
 
 
 @dataclass
@@ -304,6 +306,7 @@ class SettingsService:
         model: str,
         api_key: str | None = None,
         clear_api_key: bool = False,
+        auto_llm_on_empty_prescan: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveLLMConfig:
         prov: LLMProviderName = (
@@ -347,6 +350,9 @@ class SettingsService:
             else:
                 updates["llm.api_key"] = "not-needed" if prov == "openai_compatible" else ""
 
+        if auto_llm_on_empty_prescan is not None:
+            updates["capture.auto_llm_on_empty_prescan"] = bool(auto_llm_on_empty_prescan)
+
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_llm_config(session)
 
@@ -356,6 +362,16 @@ class SettingsService:
         rows = await cls.get_all_db_rows(session)
         provider = cls._resolve_active_provider(rows)
         prof = cls._build_profile_from_rows(rows, provider)
+        auto_raw = (
+            rows["capture.auto_llm_on_empty_prescan"].value_json
+            if "capture.auto_llm_on_empty_prescan" in rows
+            else True
+        )
+        auto_llm = (
+            auto_raw
+            if isinstance(auto_raw, bool)
+            else str(auto_raw).strip().lower() not in ("false", "0", "no", "off")
+        )
         return EffectiveLLMConfig(
             provider=provider,
             base_url=prof.base_url,
@@ -364,6 +380,7 @@ class SettingsService:
             has_secret_key=prof.has_secret_key,
             masked_api_key=prof.masked_api_key,
             timeout_seconds=env.llm_timeout_seconds,
+            auto_llm_on_empty_prescan=bool(auto_llm),
         )
 
     @classmethod
@@ -432,6 +449,7 @@ class SettingsService:
                 "llm.model": llm.model,
                 "llm.api_key": llm.masked_api_key,
                 "llm.has_api_key": llm.has_secret_key,
+                "capture.auto_llm_on_empty_prescan": llm.auto_llm_on_empty_prescan,
                 "label.default_format": kiosk.label_default_format,
                 "kiosk.default_theme": kiosk.kiosk_default_theme,
                 "kiosk.default_locale": kiosk.kiosk_default_locale,

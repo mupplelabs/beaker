@@ -99,7 +99,9 @@
       enctype="multipart/form-data"
     >
       <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
-        <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
+        <input type="hidden" name="webcam_image_base64" :value="inputMode === 'photo' ? webcamDataUrl : ''">
+        <input type="hidden" name="prescan_resistors_json" :value="inputMode === 'photo' ? preScanJson : ''">
+        <input type="hidden" name="prescan_only" :value="inputMode === 'photo' ? preScanOnlyFlag : ''">
 
         <div class="segmented-pills" style="margin-bottom: 14px;">
           <button

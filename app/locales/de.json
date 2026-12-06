@@ -342,7 +342,8 @@
     "prescan_resistors_badge": "⚡ {count}× Widerstand erkannt ({sample})",
     "prescan_open_btn": "Direkt im Inspektor öffnen →",
     "analyze_full_ai_btn": "✨ Gesamtes Bild mit KI analysieren",
-    "analyze_full_ai_hint": "Pre-Scan-Boxen verwerfen und das gesamte Bild mit der Vision-KI analysieren"
+    "analyze_full_ai_hint": "Pre-Scan-Boxen verwerfen und das gesamte Bild mit der Vision-KI analysieren",
+    "auto_llm_empty_toggle": "Vision-KI automatisch starten, falls 0 Widerstände erkannt"
   },
   "resistor": {
     "drawer_title": "Werkbank-Tools",
@@ -512,6 +513,8 @@
     "api_key_label": "API-Schlüssel (pro Provider maskiert gespeichert mit is_secret=true)",
     "api_key_hint": "Bei •••••••• belassen, um den gespeicherten Schlüssel unverändert zu behalten.",
     "clear_api_key": "Gespeicherten API-Key löschen und auf .env zurückfallen",
+    "auto_llm_empty_prescan_label": "Vision-KI automatisch starten, wenn Offline-Widerstands-Scan 0 Bauteile erkennt",
+    "auto_llm_empty_prescan_hint": "Wenn deaktiviert, öffnen Fotos ohne Offline-Treffer ebenfalls direkt ohne KI-Call im Inspektor (KI jederzeit per Klick startbar).",
     "save_llm_btn": "LLM-Konfiguration speichern",
     "test_llm_btn": "Verbindung testen",
     "test_ok_badge": "Verbindung erfolgreich",

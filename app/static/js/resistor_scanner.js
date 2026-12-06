@@ -738,8 +738,21 @@
         (hueDiff > 18 && ps > 0.34) ||
         (hueDiff > 24 && ps > 0.18 && (rgbDist > 40 || labDist > 22));
       const isDarkRing = pv < 0.28 || (labDist > 26 && pLab[0] < bodyLabInit[0] - 20);
-      const isBrightYellowOrWhite = pv > 0.78 && (ps > 0.55 || ps < 0.15) && rgbDist > 34;
-      const isNeutralRingOnColoredBody = bgS > 0.26 && ps < bgS - 0.16 && (rgbDist > 36 || labDist > 22);
+      const isWarmBodyGloss =
+        bodyRgb[0] > bodyRgb[2] + 18 &&
+        r > bodyRgb[0] + 10 &&
+        g > bodyRgb[1] + 10 &&
+        b > bodyRgb[2] + 12 &&
+        hueDiff < 16 &&
+        r - b >= 18 &&
+        ps >= 0.08;
+      const isBrightYellowOrWhite =
+        !isWarmBodyGloss && pv > 0.78 && (ps > 0.55 || ps < 0.15) && rgbDist > 34;
+      const isNeutralRingOnColoredBody =
+        !isWarmBodyGloss &&
+        bgS > 0.26 &&
+        ps < bgS - 0.16 &&
+        (rgbDist > 36 || labDist > 22);
 
       if (
         (rgbDist > 30 || labDist > 21) &&
@@ -3137,10 +3150,9 @@
         localized.bodyType === "metal" &&
           (entry.cluster.isBlue || (entry.scan.detected && entry.scan.isBlueBody))
       );
-      const isValidE24 =
-        usedConsensus || isPlausiblePreScanE24(localized.ohms, localized.bandMode, isBlueCand);
-      if (!isValidE24) continue;
-      validE24Candidates++;
+      if (usedConsensus || isPlausiblePreScanE24(localized.ohms, localized.bandMode, isBlueCand)) {
+        validE24Candidates++;
+      }
 
       rawDetections.push({
         xmin: entry.xmin,
@@ -3163,9 +3175,9 @@
       });
     }
 
-    // E24 Plausibility Gate: reject the pre-scan and fall back to Vision AI whenever fewer than half
-    // of detected candidate boxes resolve to a valid E24 standard value (within ±8%).
-    if (!stagedEntries.length || validE24Candidates < stagedEntries.length * 0.5) {
+    // As soon as >= 1 genuine resistor component (past PCB/pin-header guards) is detected,
+    // open it directly in the Inspector so the user decides instead of forcing an LLM call.
+    if (!rawDetections.length) {
       return [];
     }
 

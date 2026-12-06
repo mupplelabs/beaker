@@ -157,7 +157,7 @@
     data-saved-inspector-state="{{ (eff_saved_state | tojson | forceescape) if eff_saved_state else '' }}"
     @keydown.window="onInspectorKeydown($event)"
   >
-    {% if outcome is defined and outcome and outcome.provider_used == "client-resistor-prescan" %}
+    {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
       <input
         type="hidden"
         id="inspector-ai-prompt-hidden"
@@ -334,7 +334,7 @@
                         </span>
                       </button>
 
-                      {% if outcome is defined and outcome and outcome.provider_used == "client-resistor-prescan" %}
+                      {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
                         <button
                           type="button"
                           id="stage-analyze-full-ai-btn"
@@ -1424,7 +1424,7 @@
                 {% if outcome.latency_ms %} · {{ outcome.latency_ms }} ms{% endif %}
                 {% if outcome.total_tokens %} · {{ outcome.total_tokens }} tok{% endif %}
               </span>
-              {% if outcome.provider_used == "client-resistor-prescan" %}
+              {% if outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
                 <button
                   type="button"
                   id="telemetry-analyze-full-ai-btn"

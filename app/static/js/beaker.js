@@ -3905,6 +3905,7 @@ document.addEventListener("alpine:init", () => {
   Alpine.data("multimodalCapture", () => ({
     inputMode: "photo",
     autoSubmitPhoto: false,
+    autoLlmOnEmpty: true,
     photoSubmitting: false,
     noteExpanded: false,
     dragOver: false,
@@ -3931,6 +3932,11 @@ document.addEventListener("alpine:init", () => {
       const uid = ds.userId || "1";
       window.beakerClearCaptureInspectorState(uid);
       this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
+      if (ds.autoLlmEmpty === "false") {
+        this.autoLlmOnEmpty = false;
+      } else if (ds.autoLlmEmpty === "true") {
+        this.autoLlmOnEmpty = true;
+      }
       if (ds.initialMode === "text" || ds.initialMode === "manual" || ds.initialMode === "photo") {
         this.inputMode = ds.initialMode;
       }
@@ -4043,6 +4049,10 @@ document.addEventListener("alpine:init", () => {
       syncHidden("webcam_image_base64", this.inputMode === "photo" ? this.webcamDataUrl : "");
       syncHidden("prescan_resistors_json", this.inputMode === "photo" ? this.preScanJson : "");
       syncHidden("prescan_only", this.inputMode === "photo" ? this.preScanOnlyFlag : "");
+      syncHidden(
+        "auto_llm_on_empty",
+        this.inputMode === "photo" ? (this.autoLlmOnEmpty ? "true" : "false") : ""
+      );
 
       if (window.htmx && typeof window.htmx.trigger === "function") {
         window.htmx.trigger(form, "submit");
@@ -4051,6 +4061,16 @@ document.addEventListener("alpine:init", () => {
       } else {
         form.submit();
       }
+    },
+
+    async onAutoLlmToggleChange() {
+      try {
+        await fetch("/items/capture/settings/auto-llm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(this.autoLlmOnEmpty) }),
+        });
+      } catch (_err) {}
     },
 
     async handlePhotoAcquired(url) {

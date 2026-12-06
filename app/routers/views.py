@@ -16,7 +16,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,6 +75,7 @@ async def _base_context(
 ) -> dict[str, Any]:
     settings = get_settings()
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    llm_cfg = await SettingsService.get_effective_llm_config(session)
     i18n = get_i18n_service()
     locale = i18n.resolve_locale(
         request=request,
@@ -139,6 +140,7 @@ async def _base_context(
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
+        "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
@@ -942,6 +944,48 @@ def _build_prescan_resistor_outcome(
     )
 
 
+def _build_empty_offline_inspector_outcome(t_fn: Any) -> CaptureInferenceOutcome:
+    starter = LLMCaptureResult(
+        ocr_text=None,
+        suggested_name=t_fn("capture.manual_part_default_name", num=1),
+        description="",
+        category_path=["Electronics"],
+        is_new_category=False,
+        suggested_unit="pcs",
+        detected_quantity=1,
+        attributes={
+            "component_class": "other",
+            "value": "",
+            "package": "",
+            "footprint": "",
+        },
+        bbox=None,
+        boxes=[],
+        confidence=0.0,
+    )
+    return CaptureInferenceOutcome(
+        result=starter,
+        provider_used="client-offline-prescan",
+        items=[starter],
+        detections=[],
+        latency_ms=4,
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        used_fallback=False,
+    )
+
+
+async def _resolve_auto_llm_on_empty(session: AsyncSession, raw_flag: str) -> bool:
+    cleaned = (raw_flag or "").strip().lower()
+    if cleaned in ("false", "0", "no", "off"):
+        return False
+    if cleaned in ("true", "1", "yes", "on"):
+        return True
+    llm_cfg = await SettingsService.get_effective_llm_config(session)
+    return bool(llm_cfg.auto_llm_on_empty_prescan)
+
+
 def _merge_prescan_with_llm_outcome(
     prescan: CaptureInferenceOutcome,
     llm_outcome: CaptureInferenceOutcome,
@@ -999,6 +1043,32 @@ def _merge_prescan_with_llm_outcome(
     )
 
 
+@router.post("/items/capture/settings/auto-llm")
+async def toggle_capture_auto_llm_setting_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    enabled = True
+    try:
+        payload = await request.json()
+        if isinstance(payload, dict) and "enabled" in payload:
+            raw_val = payload["enabled"]
+            enabled = (
+                raw_val
+                if isinstance(raw_val, bool)
+                else str(raw_val).strip().lower() not in ("false", "0", "no", "off")
+            )
+    except Exception:
+        pass
+    await SettingsService.update_many(
+        session,
+        {"capture.auto_llm_on_empty_prescan": bool(enabled)},
+        user_id=current_user.id,
+    )
+    return JSONResponse({"ok": True, "auto_llm_on_empty_prescan": bool(enabled)})
+
+
 @router.post("/items/capture/jobs", response_class=HTMLResponse)
 async def start_capture_job_route(
     request: Request,
@@ -1006,6 +1076,7 @@ async def start_capture_job_route(
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
+    auto_llm_on_empty: str = Form(default=""),
     camera_image: UploadFile | None = File(default=None),
     upload_image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
@@ -1131,25 +1202,35 @@ async def start_capture_job_route(
                 return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
 
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
+    eff_auto_llm_empty = await _resolve_auto_llm_on_empty(session, auto_llm_on_empty)
+    need_offline_inspector = bool(prescan_resistors_json.strip()) or (
+        bool(staged_image_url) and not eff_auto_llm_empty
+    )
     cat_paths_prescan = (
         await InventoryService.build_category_paths(session)
-        if prescan_resistors_json.strip()
+        if need_offline_inspector
         else None
     )
     prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
-    if prescan_outcome is not None and (
-        prescan_only.strip().lower() in ("true", "1", "yes") or not prompt_text.strip()
-    ):
+    direct_inspector_outcome: CaptureInferenceOutcome | None = None
+    if prescan_outcome is not None:
+        # As soon as >= 1 component is detected by the offline resistor scan, ALWAYS open the Inspector so the user decides!
+        direct_inspector_outcome = prescan_outcome
+    elif staged_image_url and not eff_auto_llm_empty:
+        # 0 offline hits + automatic LLM disabled -> load photo directly into Inspector without calling the LLM!
+        direct_inspector_outcome = _build_empty_offline_inspector_outcome(t_fn)
+
+    if direct_inspector_outcome is not None:
         fp_srv = get_footprint_service()
         fp_resolved = fp_srv.resolve_one(
-            prescan_outcome.result.attributes.get("footprint")
-            or prescan_outcome.result.attributes.get("package")
+            direct_inspector_outcome.result.attributes.get("footprint")
+            or direct_inspector_outcome.result.attributes.get("package")
         )
         fp_map: dict[int, dict[str, Any] | None] = {
             idx: fp_srv.resolve_one(
                 ditem.attributes.get("footprint") or ditem.attributes.get("package")
             )
-            for idx, ditem in enumerate(prescan_outcome.items)
+            for idx, ditem in enumerate(direct_inspector_outcome.items)
         }
         fast_job = await AiJobService.register_completed_job(
             session,
@@ -1159,7 +1240,7 @@ async def start_capture_job_route(
             target_language=target_lang,  # type: ignore[arg-type]
             staged_image_url=staged_image_url,
             image_meta=processed_img,
-            outcome=prescan_outcome,
+            outcome=direct_inspector_outcome,
             fp_resolved=fp_resolved,
             fp_map=fp_map,
         )
@@ -1173,17 +1254,17 @@ async def start_capture_job_route(
                 active_nav="capture",
                 capture_job=fast_job,
                 prompt_text=prompt_text,
-                outcome=prescan_outcome,
-                draft=prescan_outcome.result,
-                draft_items=prescan_outcome.items,
-                detections=prescan_outcome.detections,
+                outcome=direct_inspector_outcome,
+                draft=direct_inspector_outcome.result,
+                draft_items=direct_inspector_outcome.items,
+                detections=direct_inspector_outcome.detections,
                 fp_resolved=fp_resolved,
                 fp_map=fp_map,
                 staged_image_url=staged_image_url,
                 image_meta=processed_img,
                 locations=locations,
                 loc_crumbs=loc_crumbs,
-                cat_paths=cat_paths_prescan or [],
+                cat_paths=cat_paths_prescan or {},
                 preselected_location_id=loc_int,
                 prefill_value="",
             )
@@ -1567,6 +1648,7 @@ async def analyze_capture_htmx(
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
+    auto_llm_on_empty: str = Form(default=""),
     camera_image: UploadFile | None = File(default=None),
     upload_image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
@@ -1625,11 +1707,12 @@ async def analyze_capture_htmx(
     fp_map: dict[int, dict[str, Any] | None] = {}
 
     if not capture_error or prompt_text.strip():
+        eff_auto_llm_sync = await _resolve_auto_llm_on_empty(session, auto_llm_on_empty)
         prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
-        if prescan_outcome is not None and (
-            prescan_only.strip().lower() in ("true", "1", "yes") or not prompt_text.strip()
-        ):
+        if prescan_outcome is not None:
             outcome = prescan_outcome
+        elif staged_image_url and not eff_auto_llm_sync:
+            outcome = _build_empty_offline_inspector_outcome(t_fn)
         else:
             llm_outcome = await LLMService.capture_multimodal(
                 session=session,
@@ -1638,11 +1721,7 @@ async def analyze_capture_htmx(
                 mime_type="image/jpeg",
                 target_language=target_lang,  # type: ignore[arg-type]
             )
-            outcome = (
-                _merge_prescan_with_llm_outcome(prescan_outcome, llm_outcome)
-                if prescan_outcome is not None
-                else llm_outcome
-            )
+            outcome = llm_outcome
         draft = outcome.result
         draft_items = outcome.items
         detections = outcome.detections
@@ -2510,6 +2589,7 @@ async def save_llm_settings_form(
     model: str = Form(...),
     api_key: str = Form(default=""),
     clear_api_key: str = Form(default=""),
+    auto_llm_on_empty_prescan: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -2521,6 +2601,7 @@ async def save_llm_settings_form(
         model=model,
         api_key=api_key,
         clear_api_key=clear_api_key.lower() in ("true", "1", "on", "yes"),
+        auto_llm_on_empty_prescan=auto_llm_on_empty_prescan.lower() in ("true", "1", "on", "yes"),
         user_id=current_user.id,
     )
 

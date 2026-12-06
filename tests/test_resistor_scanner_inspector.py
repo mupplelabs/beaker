@@ -1899,9 +1899,9 @@ def test_prescan_dark_and_green_cutting_mats_vs_esp32_pin_headers_and_e24_gate()
     );
 
     // -------------------------------------------------------------------------
-    // (B3) E24 Plausibility Gate (< 50% valid E24 candidates -> reject entire pre-scan!):
-    //      4 separated candidates: 3 decode to non-E24 values (1.4 kΩ, 25 kΩ, 440 kΩ)
-    //      and only 1 decodes to valid E24 (4.7 kΩ) -> 1/4 = 25% < 50% -> []
+    // (B3) User-Decides Policy: as soon as >= 1 genuine resistor component (past PCB/pin-header
+    //      guards) is detected by offline resistor scan, keep detected components for the Inspector
+    //      rather than silently discarding them into an automatic LLM call!
     // -------------------------------------------------------------------------
     const eW = 340, eH = 240;
     const nonE24Buf = makeBuffer(eW, eH, [236, 240, 245]);
@@ -1964,12 +1964,13 @@ def test_prescan_dark_and_green_cutting_mats_vs_esp32_pin_headers_and_e24_gate()
     assert res["darkCount"] == 1
     assert res["darkQty"] == 6
     assert res["darkValue"] == "10 kΩ ±1%"
-    # (b) Pin headers (> 6 transitions / > 5.5:1), PCB+silkscreen asymmetry, and <50% E24 false alarms are rejected
+    # (b) Pin headers (> 6 transitions / > 5.5:1) and PCB+silkscreen asymmetry are rejected,
+    #     while >= 1 genuine detected resistor component opens in the Inspector so the user decides
     assert res["hdrDetected"] is False
     assert res["hdrTooManyBands"] is True
     assert res["espPreScanCount"] == 0
     assert res["asymPreScanCount"] == 0
-    assert res["nonE24GateCount"] == 0
+    assert res["nonE24GateCount"] >= 1
 
 
 async def test_inspector_analyze_full_image_with_ai_escape_hatch_starts_vision_job(
