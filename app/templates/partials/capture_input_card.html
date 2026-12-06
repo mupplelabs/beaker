@@ -54,6 +54,8 @@
   >
     <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
       <input type="hidden" name="webcam_image_base64" :value="webcamDataUrl">
+      <input type="hidden" name="prescan_resistors_json" :value="preScanJson">
+      <input type="hidden" name="prescan_only" :value="preScanOnlyFlag">
 
       <div class="field-group" x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
         <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-bright);">
@@ -120,17 +122,38 @@
       </div>
 
       <!-- Selected / Captured Photo Live Preview -->
-      <div class="capture-preview-card" x-show="previewUrl" x-cloak style="margin-bottom: 14px;">
-        <div style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+      <div class="capture-preview-card" x-show="previewUrl" x-cloak style="margin-bottom: 14px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 220px;">
           <img :src="previewUrl" alt="Selected component preview" class="capture-preview-thumb">
           <div style="min-width: 0;">
-            <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span class="badge badge-ok">✓ {{ t("capture.photo_ready_badge") }}</span>
+              <span
+                class="badge badge-info mono"
+                data-testid="prescan-resistors-badge"
+                x-show="preScanResistors.length > 0"
+                x-cloak
+                x-text="preScanBadgeLabel()"
+              ></span>
+            </div>
             <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 4px; word-break: break-all;" x-text="previewLabel"></div>
           </div>
         </div>
-        <button type="button" class="btn" @click="clearPhoto()">
-          ✕ {{ t("capture.btn_clear_photo") }}
-        </button>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <button
+            type="button"
+            id="capture-prescan-open-btn"
+            class="btn btn-accent"
+            x-show="preScanResistors.length > 0"
+            x-cloak
+            @click="openPreScanInInspector()"
+          >
+            {{ t("capture.prescan_open_btn") }}
+          </button>
+          <button type="button" class="btn" @click="clearPhoto()">
+            ✕ {{ t("capture.btn_clear_photo") }}
+          </button>
+        </div>
       </div>
 
       <div class="field-group" style="margin-block-end: 14px;">

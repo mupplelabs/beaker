@@ -1,0 +1,265 @@
+<!-- Context-Sensitive Resistor Color-Code Analysis Widget (Electronics > Resistors) -->
+<section
+  class="resistor-analyzer-card"
+  data-testid="color-code-analysis"
+  aria-label="{{ t('resistor.analyzer_title') }}"
+>
+  <div class="resistor-analyzer-header">
+    <div class="resistor-analyzer-title-wrap">
+      <span class="resistor-analyzer-title">{{ t("resistor.analyzer_title") }}</span>
+      <button
+        type="button"
+        class="btn resistor-body-pill"
+        @click="toggleResistorBodyType(currentIndex)"
+        :title="resistorBodyTypeFor(currentIndex) === 'metal' ? '{{ t('resistor.body_blue') }}' : '{{ t('resistor.body_beige') }}'"
+        x-text="resistorBodyTypeFor(currentIndex) === 'metal' ? '{{ t('resistor.body_blue') }}' : '{{ t('resistor.body_beige') }}'"
+      ></button>
+    </div>
+
+    <div class="resistor-analyzer-actions">
+      <div class="resistor-band-mode-switch" role="group" aria-label="{{ t('resistor.analyzer_title') }}">
+        <button
+          type="button"
+          class="resistor-mode-pill"
+          data-testid="resistor-mode-4-btn"
+          :class="resistorBandModeFor(currentIndex) === 4 ? 'is-active' : ''"
+          :aria-pressed="resistorBandModeFor(currentIndex) === 4 ? 'true' : 'false'"
+          @click="setResistorMode(currentIndex, 4)"
+        >
+          {{ t("resistor.mode_4_bands") }}
+        </button>
+        <button
+          type="button"
+          class="resistor-mode-pill"
+          data-testid="resistor-mode-5-btn"
+          :class="resistorBandModeFor(currentIndex) === 5 ? 'is-active' : ''"
+          :aria-pressed="resistorBandModeFor(currentIndex) === 5 ? 'true' : 'false'"
+          @click="setResistorMode(currentIndex, 5)"
+        >
+          {{ t("resistor.mode_5_bands") }}
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="btn resistor-tool-btn"
+        data-testid="resistor-scan-btn"
+        :disabled="!stagedImageUrl"
+        @click="rescanResistorCrop(currentIndex)"
+        title="{{ t('resistor.scan_hint') }}"
+      >
+        ↻ {{ t("resistor.scan_btn") }}
+      </button>
+
+      <button
+        type="button"
+        class="btn resistor-tool-btn"
+        data-testid="resistor-flip-btn"
+        @click="flipResistorBands(currentIndex)"
+        title="{{ t('resistor.flip_hint') }}"
+      >
+        ⇄ {{ t("resistor.flip_btn") }}
+      </button>
+    </div>
+  </div>
+
+  <!-- Optional Live Pixel-Corridor Preview Canvas when Image is Present -->
+  <div
+    class="resistor-scan-corridor-wrap"
+    x-show="Boolean(stagedImageUrl && resistorScanPreviewVisible)"
+    x-cloak
+  >
+    <canvas class="resistor-scan-corridor-canvas"></canvas>
+  </div>
+
+  <!-- Visual Axial SVG Preview + Live Calculated Value & E-Series Badge -->
+  <div class="resistor-analyzer-stage-row">
+    <div class="resistor-analyzer-svg-box">
+      <svg
+        role="img"
+        aria-label="{{ t('resistor.analyzer_title') }}"
+        viewBox="0 0 320 74"
+        width="100%"
+        style="max-width: 280px; height: auto; display: block;"
+      >
+        <defs>
+          <linearGradient id="inspLeadGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#e2e8f0"/>
+            <stop offset="50%" stop-color="#94a3b8"/>
+            <stop offset="100%" stop-color="#475569"/>
+          </linearGradient>
+          <linearGradient id="inspCarbonBody" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#f3dfc1"/>
+            <stop offset="50%" stop-color="#dab987"/>
+            <stop offset="100%" stop-color="#a8844c"/>
+          </linearGradient>
+          <linearGradient id="inspMetalBody" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#bae6fd"/>
+            <stop offset="50%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#0369a1"/>
+          </linearGradient>
+        </defs>
+
+        <!-- Axial Wire Leads -->
+        <rect x="6" y="33" width="56" height="8" rx="2" fill="url(#inspLeadGrad)"/>
+        <rect x="258" y="33" width="56" height="8" rx="2" fill="url(#inspLeadGrad)"/>
+
+        <!-- Resistor Body (Beige Carbon vs. Blue Metal) -->
+        <rect
+          x="58"
+          y="13"
+          width="204"
+          height="48"
+          rx="15"
+          :fill="resistorBodyTypeFor(currentIndex) === 'metal' ? 'url(#inspMetalBody)' : 'url(#inspCarbonBody)'"
+          stroke="#475569"
+          stroke-width="2"
+        />
+
+        <!-- Clickable Color Bands -->
+        <rect
+          x="82" y="13" width="16" height="48"
+          :fill="resistorBandHex(currentIndex, 0)"
+          :stroke="resistorActiveSlotFor(currentIndex) === 0 ? '#38bdf8' : 'rgba(0,0,0,0.48)'"
+          :stroke-width="resistorActiveSlotFor(currentIndex) === 0 ? 3 : 1"
+          style="cursor: pointer;"
+          @click="setResistorActiveSlot(currentIndex, 0)"
+        />
+        <rect
+          x="112" y="13" width="16" height="48"
+          :fill="resistorBandHex(currentIndex, 1)"
+          :stroke="resistorActiveSlotFor(currentIndex) === 1 ? '#38bdf8' : 'rgba(0,0,0,0.48)'"
+          :stroke-width="resistorActiveSlotFor(currentIndex) === 1 ? 3 : 1"
+          style="cursor: pointer;"
+          @click="setResistorActiveSlot(currentIndex, 1)"
+        />
+        <rect
+          x="142" y="13" width="16" height="48"
+          :fill="resistorBandHex(currentIndex, 2)"
+          :stroke="resistorActiveSlotFor(currentIndex) === 2 ? '#38bdf8' : 'rgba(0,0,0,0.48)'"
+          :stroke-width="resistorActiveSlotFor(currentIndex) === 2 ? 3 : 1"
+          style="cursor: pointer;"
+          @click="setResistorActiveSlot(currentIndex, 2)"
+        />
+        <rect
+          :x="resistorBandModeFor(currentIndex) === 5 ? 172 : 218"
+          y="13" width="16" height="48"
+          :fill="resistorBandHex(currentIndex, 3)"
+          :stroke="resistorActiveSlotFor(currentIndex) === 3 ? '#38bdf8' : 'rgba(0,0,0,0.48)'"
+          :stroke-width="resistorActiveSlotFor(currentIndex) === 3 ? 3 : 1"
+          style="cursor: pointer;"
+          @click="setResistorActiveSlot(currentIndex, 3)"
+        />
+        <rect
+          x="222" y="13" width="16" height="48"
+          x-show="resistorBandModeFor(currentIndex) === 5"
+          :fill="resistorBandHex(currentIndex, 4)"
+          :stroke="resistorActiveSlotFor(currentIndex) === 4 ? '#38bdf8' : 'rgba(0,0,0,0.48)'"
+          :stroke-width="resistorActiveSlotFor(currentIndex) === 4 ? 3 : 1"
+          style="cursor: pointer;"
+          @click="setResistorActiveSlot(currentIndex, 4)"
+        />
+      </svg>
+    </div>
+
+    <div class="resistor-analyzer-readout">
+      <div
+        class="resistor-analyzer-ohm-value mono"
+        data-testid="resistor-calculated-value"
+        x-text="resistorCalcFor(currentIndex).formattedValue"
+      ></div>
+      <div class="resistor-analyzer-eseries-row">
+        <span
+          class="badge"
+          :class="resistorCalcFor(currentIndex).eSeries.exact ? 'badge-ok' : 'badge-warn'"
+          x-text="(resistorCalcFor(currentIndex).eSeries.exact ? '✓ ' : '▲ ') + resistorESeriesMessage(currentIndex)"
+        ></span>
+        <button
+          type="button"
+          class="btn resistor-esnap-btn"
+          x-show="!resistorCalcFor(currentIndex).eSeries.exact"
+          @click="snapResistorToESeries(currentIndex)"
+          x-text="resistorSnapLabel(currentIndex)"
+        ></button>
+      </div>
+    </div>
+  </div>
+
+  <div
+    class="resistor-scan-status-line mono"
+    x-show="Boolean(resistorScanStatusFor(currentIndex))"
+    x-text="resistorScanStatusFor(currentIndex)"
+  ></div>
+
+  <!-- Clickable Band Slots (Color + Text + Value: WCAG 1.4.1 Safe) -->
+  <div class="resistor-slot-strip" role="group" aria-label="{{ t('resistor.analyzer_title') }}">
+    <template x-for="sIdx in resistorSlotIndicesFor(currentIndex)" :key="sIdx">
+      <button
+        type="button"
+        class="resistor-slot-card"
+        :data-testid="'resistor-band-slot-' + sIdx"
+        :class="resistorActiveSlotFor(currentIndex) === sIdx ? 'is-active' : ''"
+        :aria-pressed="resistorActiveSlotFor(currentIndex) === sIdx ? 'true' : 'false'"
+        @click="setResistorActiveSlot(currentIndex, sIdx)"
+      >
+        <span class="resistor-slot-role" x-text="resistorSlotLabel(currentIndex, sIdx)"></span>
+        <span class="resistor-slot-val-row">
+          <span class="resistor-slot-dot" :style="'background:' + resistorBandHex(currentIndex, sIdx)"></span>
+          <span class="resistor-slot-color-name" x-text="resistorBandColorName(currentIndex, sIdx)"></span>
+          <span class="mono resistor-slot-val" x-text="resistorSlotDisplayVal(currentIndex, sIdx)"></span>
+        </span>
+      </button>
+    </template>
+  </div>
+
+  <!-- 1-Click Color Swatch Palette for Active Band -->
+  <div class="resistor-palette-caption" x-text="resistorSelectedBandCaption(currentIndex)"></div>
+  <div class="resistor-palette-grid">
+    <template x-for="col in resistorPaletteColors()" :key="col.key">
+      <button
+        type="button"
+        class="resistor-palette-swatch"
+        :data-testid="'resistor-swatch-' + col.key"
+        :disabled="!isResistorColorValid(currentIndex, col.key)"
+        @click="pickResistorBandColor(currentIndex, col.key)"
+      >
+        <span class="resistor-swatch-chip" :style="'background:' + col.hex"></span>
+        <span class="resistor-swatch-label" x-text="resistorColorLabel(col.key)"></span>
+        <span class="mono resistor-swatch-sub" x-text="resistorColorSlotHint(currentIndex, col)"></span>
+      </button>
+    </template>
+  </div>
+
+  <!-- Batch Taped-Resistor Actions (shown when >= 2 resistors detected in image) -->
+  <div
+    class="resistor-batch-bar"
+    data-testid="resistor-batch-bar"
+    x-show="resistorItemCount() > 1"
+    x-cloak
+  >
+    <button
+      type="button"
+      class="btn btn-primary resistor-batch-apply-btn"
+      data-testid="resistor-apply-all-btn"
+      @click="applyToAllResistors(currentIndex)"
+      x-text="applyAllResistorsLabel()"
+    ></button>
+    <button
+      type="button"
+      class="btn resistor-batch-merge-btn"
+      data-testid="resistor-merge-group-btn"
+      @click="mergeResistorsAsGroup(currentIndex)"
+      x-text="mergeResistorsGroupLabel()"
+    ></button>
+  </div>
+
+  <div
+    class="resistor-batch-feedback mono"
+    data-testid="resistor-batch-feedback"
+    role="status"
+    aria-live="polite"
+    x-show="Boolean(resistorBatchFeedback)"
+    x-cloak
+    x-text="resistorBatchFeedback"
+  ></div>
+</section>

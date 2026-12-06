@@ -1302,6 +1302,621 @@ document.addEventListener("alpine:init", () => {
     _onVisChangeBound: null,
     _onMacroSyncBound: null,
     _onApplyValBound: null,
+    resistorScanPreviewVisible: false,
+    resistorBatchFeedback: "",
+    _resistorFeedbackTimer: null,
+
+    buildInitialResistorAnalyzer(it) {
+      const S = window.BeakerResistorScanner;
+      if (it && it.resistorAnalyzer && typeof it.resistorAnalyzer === "object") {
+        const ra = it.resistorAnalyzer;
+        const mode = ra.bandMode === 5 ? 5 : 4;
+        const body = ra.bodyType === "metal" || ra.bodyType === "carbon"
+          ? ra.bodyType
+          : (mode === 5 ? "metal" : "carbon");
+        const bands = S
+          ? S.sanitizeBands(ra.bands, mode, body)
+          : ["yellow", "violet", "red", "gold", "brown"];
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands,
+          activeSlot: Math.max(0, Math.min(mode - 1, Number(ra.activeSlot) || 0)),
+          scannedOnce: Boolean(ra.scannedOnce),
+          scanStatus: String(ra.scanStatus || ""),
+          scanDetected: Boolean(ra.scanDetected),
+        };
+      }
+      if (it && Array.isArray(it.resistorBands) && it.resistorBands.length >= 3 && S) {
+        const mode = it.resistorBandMode === 5 ? 5 : 4;
+        const body = it.resistorBodyType === "metal" || it.resistorBodyType === "carbon"
+          ? it.resistorBodyType
+          : (mode === 5 ? "metal" : "carbon");
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands: S.sanitizeBands(it.resistorBands, mode, body),
+          activeSlot: 0,
+          scannedOnce: true,
+          scanStatus: "",
+          scanDetected: true,
+        };
+      }
+      if (it && it.value && S) {
+        const parsedOhms = S.parseResistanceString(it.value);
+        const isPrecision = /±\s*(?:1|0[.,]\d+)\s*%/.test(String(it.value));
+        const mode = isPrecision ? 5 : 4;
+        const body = mode === 5 ? "metal" : "carbon";
+        const bands = parsedOhms && parsedOhms > 0
+          ? S.encodeOhmsToBands(parsedOhms, mode)
+          : S.sanitizeBands(null, mode, body);
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands,
+          activeSlot: 0,
+          scannedOnce: false,
+          scanStatus: "",
+          scanDetected: false,
+        };
+      }
+      return {
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: ["yellow", "violet", "red", "gold", "brown"],
+        activeSlot: 0,
+        scannedOnce: false,
+        scanStatus: "",
+        scanDetected: false,
+      };
+    },
+
+    ensureResistorAnalyzer(idx) {
+      const it = this.items[idx];
+      if (!it) return null;
+      if (!it.resistorAnalyzer || typeof it.resistorAnalyzer !== "object") {
+        it.resistorAnalyzer = this.createInitialResistorFallback(it);
+      }
+      return it.resistorAnalyzer;
+    },
+
+    createInitialResistorFallback(it) {
+      return this.buildInitialResistorAnalyzer(it);
+    },
+
+    isResistorItem(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it || it.mergedIntoUid) return false;
+      const cat = String(it.categoryPath || "").trim();
+      if (/\b(?:resistors?|widerst(?:and|ände|aende))\b/i.test(cat)) {
+        return true;
+      }
+      if (
+        /\b(?:capacitors?|kondensator|inductors?|induktiv|spule|transistors?|integrated circuits?|microcontrollers?|diodes?|leds?|connectors?|boards?|relays?|switches|displays?|potentiometers?)\b/i.test(
+          cat
+        )
+      ) {
+        return false;
+      }
+      return String(it.componentClass || "").trim().toLowerCase() === "resistor";
+    },
+
+    onCategoryPathEdited(idx) {
+      const it = this.items[idx];
+      if (!it) return;
+      if (this.isResistorItem(idx)) {
+        this.ensureResistorAnalyzer(idx);
+        if (this.macroImageLoaded && !it.resistorAnalyzer.scannedOnce) {
+          this.$nextTick(() =>
+            this.scanResistorItemCrop(idx, { applyToFields: true, renderPreview: idx === this.currentIndex })
+          );
+        }
+      }
+      this.scheduleSaveState(false);
+    },
+
+    resistorPaletteColors() {
+      const S = window.BeakerResistorScanner;
+      return S ? S.IEC_COLORS : [];
+    },
+
+    resistorBandModeFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra && ra.bandMode === 5 ? 5 : 4;
+    },
+
+    resistorBodyTypeFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra && ra.bodyType === "metal" ? "metal" : "carbon";
+    },
+
+    resistorActiveSlotFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return 0;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      return Math.max(0, Math.min(mode - 1, Number(ra.activeSlot) || 0));
+    },
+
+    resistorSlotIndicesFor(idx) {
+      return this.resistorBandModeFor(idx) === 5 ? [0, 1, 2, 3, 4] : [0, 1, 2, 3];
+    },
+
+    resistorBandKey(idx, slotIdx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra || !Array.isArray(ra.bands)) return "brown";
+      return ra.bands[slotIdx] || "brown";
+    },
+
+    resistorBandHex(idx, slotIdx) {
+      const S = window.BeakerResistorScanner;
+      const key = this.resistorBandKey(idx, slotIdx);
+      return (S && S.COLOR_BY_KEY[key] && S.COLOR_BY_KEY[key].hex) || "#7c3f1c";
+    },
+
+    resistorColorLabel(key) {
+      return window.beakerT(`resistor.colors.${key}`);
+    },
+
+    resistorBandColorName(idx, slotIdx) {
+      return this.resistorColorLabel(this.resistorBandKey(idx, slotIdx));
+    },
+
+    resistorSlotLabel(idx, slotIdx) {
+      if (this.resistorBandModeFor(idx) === 5) {
+        const keys = [
+          "resistor.band_1",
+          "resistor.band_2",
+          "resistor.band_3_digit",
+          "resistor.band_mult",
+          "resistor.band_tol",
+        ];
+        return window.beakerT(keys[slotIdx] || "resistor.band_1");
+      }
+      const keys = [
+        "resistor.band_1",
+        "resistor.band_2",
+        "resistor.band_mult",
+        "resistor.band_tol",
+      ];
+      return window.beakerT(keys[slotIdx] || "resistor.band_1");
+    },
+
+    resistorSlotDisplayVal(idx, slotIdx) {
+      const S = window.BeakerResistorScanner;
+      if (!S) return "";
+      const mode = this.resistorBandModeFor(idx);
+      const key = this.resistorBandKey(idx, slotIdx);
+      const c = S.COLOR_BY_KEY[key] || S.COLOR_BY_KEY.brown;
+      const st = S.getSlotType(mode, slotIdx);
+      if (st === "digit") return String(c.digit ?? 0);
+      if (st === "mult") return S.formatMultiplier(c.mult ?? 1);
+      return c.tol || "±5%";
+    },
+
+    resistorColorSlotHint(idx, colObj) {
+      const S = window.BeakerResistorScanner;
+      if (!S || !colObj) return "";
+      const mode = this.resistorBandModeFor(idx);
+      const slot = this.resistorActiveSlotFor(idx);
+      const st = S.getSlotType(mode, slot);
+      if (st === "digit") {
+        if (slot === 0 && colObj.key === "black") return "—";
+        return colObj.digit !== null ? String(colObj.digit) : "—";
+      }
+      if (st === "mult") {
+        return colObj.mult !== null ? S.formatMultiplier(colObj.mult) : "—";
+      }
+      return colObj.tol || "—";
+    },
+
+    resistorSelectedBandCaption(idx) {
+      const slot = this.resistorActiveSlotFor(idx);
+      return window.beakerT("resistor.selected_band", {
+        band: slot + 1,
+        label: this.resistorSlotLabel(idx, slot),
+      });
+    },
+
+    isResistorColorValid(idx, colorKey) {
+      const S = window.BeakerResistorScanner;
+      if (!S) return true;
+      return S.isColorValidForSlot(
+        colorKey,
+        this.resistorBandModeFor(idx),
+        this.resistorActiveSlotFor(idx)
+      );
+    },
+
+    resistorCalcFor(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) {
+        return {
+          ohms: 4700,
+          tolerance: "±5%",
+          formattedOhms: "4.7 kΩ",
+          formattedValue: "4.7 kΩ ±5%",
+          componentName: "4.7 kOhm Resistor",
+          description: "",
+          eSeries: { exact: true, series: "E24", nearestOhms: 4700 },
+        };
+      }
+      return S.calculateFromBands(ra.bands, ra.bandMode, ra.bodyType);
+    },
+
+    resistorESeriesMessage(idx) {
+      const S = window.BeakerResistorScanner;
+      const info = this.resistorCalcFor(idx).eSeries;
+      if (info.exact) {
+        return window.beakerT("resistor.e_series_exact", { series: info.series });
+      }
+      return window.beakerT("resistor.e_series_nearest", {
+        series: info.series,
+        nearest: S ? S.formatOhms(info.nearestOhms) : String(info.nearestOhms),
+      });
+    },
+
+    resistorSnapLabel(idx) {
+      const S = window.BeakerResistorScanner;
+      const info = this.resistorCalcFor(idx).eSeries;
+      return window.beakerT("resistor.snap_nearest", {
+        nearest: S ? S.formatOhms(info.nearestOhms) : String(info.nearestOhms),
+      });
+    },
+
+    resistorScanStatusFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra ? ra.scanStatus || "" : "";
+    },
+
+    setResistorActiveSlot(idx, slotIdx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      ra.activeSlot = Math.max(0, Math.min(mode - 1, Number(slotIdx) || 0));
+      this.scheduleSaveState(false);
+    },
+
+    applyResistorCalcToItem(idx, clearBatchMsg = true) {
+      const it = this.items[idx];
+      const S = window.BeakerResistorScanner;
+      if (!it || !S) return;
+      const calc = this.resistorCalcFor(idx);
+      it.value = calc.formattedValue;
+      it.name = calc.componentName;
+      it.description = calc.description;
+      it.componentClass = "resistor";
+      if (!it.package) {
+        it.package = "Axial";
+      }
+      if (!it.categoryPath || it.categoryPath.trim().toLowerCase() === "electronics") {
+        it.categoryPath = "Electronics > Resistors";
+      }
+      if (!it.footprint) {
+        it.footprint = S.DEFAULT_AXIAL_FOOTPRINT;
+        this.lookupForIndex(idx, it.footprint);
+      }
+      if (clearBatchMsg) {
+        this.resistorBatchFeedback = "";
+      }
+      this.scheduleSaveState(false);
+    },
+
+    setResistorMode(idx, mode) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      const nextMode = mode === 5 ? 5 : 4;
+      const prevOhms = this.resistorCalcFor(idx).ohms;
+      ra.bandMode = nextMode;
+      ra.bodyType = nextMode === 5 ? "metal" : "carbon";
+      if (ra.activeSlot >= nextMode) {
+        ra.activeSlot = nextMode - 1;
+      }
+      ra.bands = S.encodeOhmsToBands(prevOhms, nextMode, ra.bands);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    toggleResistorBodyType(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return;
+      ra.bodyType = ra.bodyType === "metal" ? "carbon" : "metal";
+      this.applyResistorCalcToItem(idx);
+    },
+
+    flipResistorBands(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      ra.bands = S.flipBands(ra.bands, ra.bandMode);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    pickResistorBandColor(idx, colorKey) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra || !this.isResistorColorValid(idx, colorKey)) return;
+      const slot = this.resistorActiveSlotFor(idx);
+      const nextBands = ra.bands.slice();
+      nextBands[slot] = colorKey;
+      ra.bands = nextBands;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      ra.activeSlot = (slot + 1) % mode;
+      this.applyResistorCalcToItem(idx);
+    },
+
+    snapResistorToESeries(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      const info = this.resistorCalcFor(idx).eSeries;
+      if (info && info.nearestOhms > 0) {
+        ra.bands = S.encodeOhmsToBands(info.nearestOhms, ra.bandMode, ra.bands);
+        this.applyResistorCalcToItem(idx);
+      }
+    },
+
+    scanResistorItemCrop(idx, opts = {}) {
+      const S = window.BeakerResistorScanner;
+      const it = this.items[idx];
+      if (!S || !it || !this.macroSourceImg || !this.macroImageLoaded) return false;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return false;
+
+      const boxObj = this.activeBoxObjectFor(idx) || { x: 0, y: 0, w: 1, h: 1 };
+      const previewCanvas = opts.renderPreview
+        ? this.$el.querySelector(".resistor-scan-corridor-canvas")
+        : null;
+
+      const scan = S.scanResistorBoxCrop(this.macroSourceImg, boxObj, {
+        previewCanvas,
+        refineBody: true,
+      });
+
+      ra.scannedOnce = true;
+      if (scan.detected) {
+        ra.bandMode = scan.bandMode;
+        ra.bodyType = scan.bodyType;
+        ra.bands = scan.bands.slice();
+        ra.scanDetected = true;
+        const calc = this.resistorCalcFor(idx);
+        const orientText = scan.vertical
+          ? window.beakerT("resistor.orient_vertical")
+          : window.beakerT("resistor.orient_horizontal");
+        const bandsStr = ra.bands
+          .slice(0, ra.bandMode)
+          .map((k) => this.resistorColorLabel(k))
+          .join("–");
+        ra.scanStatus = window.beakerT("resistor.scan_status_ok", {
+          mode: ra.bandMode,
+          orient: orientText,
+          bands: bandsStr,
+          value: calc.formattedValue,
+        });
+        if (opts.renderPreview && previewCanvas) {
+          this.resistorScanPreviewVisible = true;
+        }
+        if (opts.applyToFields !== false) {
+          this.applyResistorCalcToItem(idx, false);
+        } else {
+          this.scheduleSaveState(false);
+        }
+        return true;
+      }
+
+      ra.scanDetected = false;
+      ra.scanStatus = window.beakerT("resistor.scan_status_few", {
+        count: scan.segmentCount || 0,
+      });
+      if (opts.renderPreview && previewCanvas) {
+        this.resistorScanPreviewVisible = true;
+      }
+      this.scheduleSaveState(false);
+      return false;
+    },
+
+    rescanResistorCrop(idx) {
+      this.$nextTick(() => {
+        this.scanResistorItemCrop(idx, { applyToFields: true, renderPreview: true });
+      });
+    },
+
+    resistorItemIndices() {
+      const indices = [];
+      for (let i = 0; i < this.items.length; i++) {
+        const it = this.items[i];
+        if (!it || it.mergedIntoUid) continue;
+        if (this.isIncluded(i) && this.isResistorItem(i)) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    },
+
+    resistorItemCount() {
+      return this.resistorItemIndices().length;
+    },
+
+    applyAllResistorsLabel() {
+      return window.beakerT("resistor.apply_all_resistors_btn", {
+        count: this.resistorItemCount(),
+      });
+    },
+
+    mergeResistorsGroupLabel() {
+      return window.beakerT("resistor.merge_resistors_group_btn", {
+        count: this.resistorItemCount(),
+      });
+    },
+
+    showResistorBatchFeedback(msg) {
+      this.resistorBatchFeedback = msg;
+      if (this._resistorFeedbackTimer) {
+        clearTimeout(this._resistorFeedbackTimer);
+      }
+      this._resistorFeedbackTimer = setTimeout(() => {
+        this.resistorBatchFeedback = "";
+        this._resistorFeedbackTimer = null;
+      }, 4500);
+    },
+
+    applyToAllResistors(sourceIdx = this.currentIndex) {
+      const src = this.items[sourceIdx];
+      if (!src) return;
+      const srcRa = this.ensureResistorAnalyzer(sourceIdx);
+      const calc = this.resistorCalcFor(sourceIdx);
+      if (!src.value) {
+        this.applyResistorCalcToItem(sourceIdx, false);
+      }
+      const indices = this.resistorItemIndices();
+      if (indices.length <= 1) return;
+
+      indices.forEach((i) => {
+        const target = this.items[i];
+        if (!target) return;
+        target.value = src.value || calc.formattedValue;
+        target.name = src.name || calc.componentName;
+        target.description = src.description || calc.description;
+        target.categoryPath = src.categoryPath || "Electronics > Resistors";
+        target.isNewCategory = Boolean(src.isNewCategory);
+        target.package = src.package || "Axial";
+        target.componentClass = "resistor";
+        if (src.footprint) {
+          target.footprint = src.footprint;
+          target.imageUrl = src.imageUrl || "";
+          target.library = src.library || "";
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [i]: {
+              id: target.footprint,
+              imageUrl: target.imageUrl,
+              library: target.library,
+            },
+          };
+        }
+        if (srcRa) {
+          target.resistorAnalyzer = {
+            bandMode: srcRa.bandMode,
+            bodyType: srcRa.bodyType,
+            bands: srcRa.bands.slice(),
+            activeSlot: srcRa.activeSlot,
+            scannedOnce: true,
+            scanStatus: srcRa.scanStatus,
+            scanDetected: srcRa.scanDetected,
+          };
+        }
+      });
+
+      this.showResistorBatchFeedback(
+        window.beakerT("resistor.batch_applied_feedback", {
+          value: src.value || calc.formattedValue,
+          count: indices.length,
+        })
+      );
+      this.scheduleSaveState(true);
+    },
+
+    mergeResistorsAsGroup(sourceIdx = this.currentIndex) {
+      const indices = this.resistorItemIndices();
+      if (indices.length <= 1) return;
+
+      const src = this.items[sourceIdx] || this.items[indices[0]];
+      if (!src) return;
+      if (!src.value) {
+        this.applyResistorCalcToItem(sourceIdx, false);
+      }
+      const srcRa = this.ensureResistorAnalyzer(sourceIdx);
+      const calc = this.resistorCalcFor(sourceIdx);
+
+      const anchorIdx = indices.includes(sourceIdx) ? sourceIdx : indices[0];
+      const anchor = this.items[anchorIdx];
+      if (!anchor) return;
+
+      let totalQty = 0;
+      const mergedBoxes = [];
+      indices.forEach((i) => {
+        const it = this.items[i];
+        if (!it) return;
+        totalQty += Math.max(1, Number(it.quantity) || 1);
+        if (Array.isArray(it.boxes)) {
+          it.boxes.forEach((b, bLocalIdx) => {
+            mergedBoxes.push(
+              this.normalizeInspectorBox(
+                { ...b, id: `box-merged-${anchor.uid}-${mergedBoxes.length}` },
+                `box-merged-${anchor.uid}-${bLocalIdx}`
+              )
+            );
+          });
+        }
+      });
+
+      anchor.included = true;
+      anchor.mergedIntoUid = "";
+      anchor.quantity = totalQty;
+      anchor.value = src.value || calc.formattedValue;
+      anchor.name = src.name || calc.componentName;
+      anchor.description = src.description || calc.description;
+      anchor.categoryPath = src.categoryPath || "Electronics > Resistors";
+      anchor.package = src.package || "Axial";
+      anchor.componentClass = "resistor";
+      if (src.footprint) {
+        anchor.footprint = src.footprint;
+        anchor.imageUrl = src.imageUrl || "";
+        anchor.library = src.library || "";
+        this.itemFootprints = {
+          ...this.itemFootprints,
+          [anchorIdx]: {
+            id: anchor.footprint,
+            imageUrl: anchor.imageUrl,
+            library: anchor.library,
+          },
+        };
+      }
+      if (srcRa) {
+        anchor.resistorAnalyzer = {
+          bandMode: srcRa.bandMode,
+          bodyType: srcRa.bodyType,
+          bands: srcRa.bands.slice(),
+          activeSlot: srcRa.activeSlot,
+          scannedOnce: true,
+          scanStatus: srcRa.scanStatus,
+          scanDetected: srcRa.scanDetected,
+        };
+      }
+      anchor.boxes = mergedBoxes;
+
+      const dynamicToRemove = [];
+      indices.forEach((i) => {
+        if (i === anchorIdx) return;
+        if (i >= this.initialServerCount) {
+          dynamicToRemove.push(i);
+        } else {
+          const ghost = this.items[i];
+          if (ghost) {
+            ghost.included = false;
+            ghost.mergedIntoUid = anchor.uid;
+            ghost.boxes = [];
+          }
+          this.excludedMap = { ...this.excludedMap, [i]: true };
+        }
+      });
+
+      let adjustedAnchorIdx = anchorIdx;
+      dynamicToRemove
+        .sort((a, b) => b - a)
+        .forEach((remIdx) => {
+          this.items.splice(remIdx, 1);
+          if (remIdx < adjustedAnchorIdx) {
+            adjustedAnchorIdx--;
+          }
+        });
+
+      this.batchTotal = this.items.length;
+      this.selectItem(adjustedAnchorIdx);
+      this.showResistorBatchFeedback(
+        window.beakerT("resistor.batch_merged_feedback", { count: totalQty })
+      );
+      this.scheduleSaveState(true);
+    },
 
     serializeInspectorState() {
       return {
@@ -1358,6 +1973,8 @@ document.addEventListener("alpine:init", () => {
           unit: it.unit || "pcs",
           datasheetUrl: it.datasheetUrl || "",
           componentClass: it.componentClass || "",
+          mergedIntoUid: it.mergedIntoUid || "",
+          resistorAnalyzer: it.resistorAnalyzer ? { ...it.resistorAnalyzer, bands: [...(it.resistorAnalyzer.bands || [])] } : null,
           ocrText: it.ocrText || it.detected_ocr || "",
           detected_ocr: it.ocrText || it.detected_ocr || "",
           boxes: Array.isArray(it.boxes)
@@ -1546,6 +2163,8 @@ document.addEventListener("alpine:init", () => {
             unit: it.unit || "pcs",
             datasheetUrl: it.datasheetUrl ?? "",
             componentClass: it.componentClass ?? "",
+            mergedIntoUid: it.mergedIntoUid || "",
+            resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
             ocrText: it.ocrText ?? it.detected_ocr ?? "",
             detected_ocr: it.ocrText ?? it.detected_ocr ?? "",
             boxes: normBoxes,
@@ -1840,9 +2459,17 @@ document.addEventListener("alpine:init", () => {
 
     selectAllBatch() {
       this.items.forEach((it) => {
-        it.included = true;
+        if (!it.mergedIntoUid) {
+          it.included = true;
+        }
       });
-      this.excludedMap = {};
+      const nextExcluded = {};
+      this.items.forEach((it, idx) => {
+        if (it && it.mergedIntoUid) {
+          nextExcluded[idx] = true;
+        }
+      });
+      this.excludedMap = nextExcluded;
       this.scheduleSaveState(false);
     },
 
@@ -1866,8 +2493,19 @@ document.addEventListener("alpine:init", () => {
       this.activeGroup = clamped + 1;
       if (changed) {
         this.macroRotation = 0;
+        this.resistorScanPreviewVisible = false;
       }
-      this.$nextTick(() => this.renderMacroCrop());
+      this.$nextTick(() => {
+        this.renderMacroCrop();
+        if (
+          this.macroImageLoaded &&
+          this.isResistorItem(clamped) &&
+          this.items[clamped] &&
+          (!this.items[clamped].resistorAnalyzer || !this.items[clamped].resistorAnalyzer.scannedOnce)
+        ) {
+          this.scanResistorItemCrop(clamped, { applyToFields: true, renderPreview: false });
+        }
+      });
       window.dispatchEvent(
         new CustomEvent("beaker-stage-select-group", {
           detail: { group: this.activeGroup, box: this.currentMacroBox() },
@@ -1922,22 +2560,39 @@ document.addEventListener("alpine:init", () => {
       window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
     },
 
-    prevItem() {
+    visibleItemIndices() {
+      const out = [];
       const total = this.totalItems;
-      if (total <= 1) return;
-      this.selectItem((this.currentIndex - 1 + total) % total);
+      for (let i = 0; i < total; i++) {
+        if (!this.items[i] || !this.items[i].mergedIntoUid) {
+          out.push(i);
+        }
+      }
+      return out.length ? out : [0];
+    },
+
+    prevItem() {
+      const vis = this.visibleItemIndices();
+      if (vis.length <= 1) return;
+      const pos = vis.indexOf(this.currentIndex);
+      const nextPos = pos >= 0 ? (pos - 1 + vis.length) % vis.length : vis.length - 1;
+      this.selectItem(vis[nextPos]);
     },
 
     nextItem() {
-      const total = this.totalItems;
-      if (total <= 1) return;
-      this.selectItem((this.currentIndex + 1) % total);
+      const vis = this.visibleItemIndices();
+      if (vis.length <= 1) return;
+      const pos = vis.indexOf(this.currentIndex);
+      const nextPos = pos >= 0 ? (pos + 1) % vis.length : 0;
+      this.selectItem(vis[nextPos]);
     },
 
     stepCounterLabel() {
+      const vis = this.visibleItemIndices();
+      const pos = Math.max(0, vis.indexOf(this.currentIndex));
       return window.beakerT("capture.inspector_part_of", {
-        current: this.currentIndex + 1,
-        total: this.totalItems,
+        current: pos + 1,
+        total: vis.length,
       });
     },
 
@@ -2068,9 +2723,15 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    commitInspectorBoxTransform(_itemIdx, _localIdx) {
+    commitInspectorBoxTransform(itemIdx, _localIdx) {
       this.endInspectorBoxTransform();
       this.renderMacroCrop();
+      if (typeof itemIdx === "number" && this.macroImageLoaded && this.isResistorItem(itemIdx)) {
+        this.scanResistorItemCrop(itemIdx, {
+          applyToFields: true,
+          renderPreview: itemIdx === this.currentIndex && this.resistorScanPreviewVisible,
+        });
+      }
       this.scheduleSaveState(true);
     },
 
@@ -2362,6 +3023,13 @@ document.addEventListener("alpine:init", () => {
         if (typeof attrs.voltage === "string") it.voltage = attrs.voltage;
         if (typeof attrs.datasheet_url === "string") it.datasheetUrl = attrs.datasheet_url;
         if (typeof attrs.component_class === "string") it.componentClass = attrs.component_class;
+        it.resistorAnalyzer = this.buildInitialResistorAnalyzer(it);
+        if (this.macroImageLoaded && this.isResistorItem(targetIdx)) {
+          this.scanResistorItemCrop(targetIdx, {
+            applyToFields: true,
+            renderPreview: targetIdx === this.currentIndex,
+          });
+        }
 
         const fpId = fpRes.id || attrs.footprint || "";
         if (fpId) {
@@ -2465,6 +3133,8 @@ document.addEventListener("alpine:init", () => {
                 unit: it.unit || "pcs",
                 datasheetUrl: it.datasheetUrl || "",
                 componentClass: it.componentClass || "",
+                mergedIntoUid: "",
+                resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
                 ocrText: it.ocrText || it.detected_ocr || "",
                 detected_ocr: it.ocrText || it.detected_ocr || "",
                 boxes: normBoxes,
@@ -2543,6 +3213,16 @@ document.addEventListener("alpine:init", () => {
         const img = new Image();
         img.onload = () => {
           this.macroImageLoaded = true;
+          for (let i = 0; i < this.items.length; i++) {
+            const item = this.items[i];
+            if (
+              item &&
+              this.isResistorItem(i) &&
+              (!item.resistorAnalyzer || !item.resistorAnalyzer.scannedOnce)
+            ) {
+              this.scanResistorItemCrop(i, { applyToFields: true, renderPreview: false });
+            }
+          }
           this.$nextTick(() => this.renderMacroCrop());
         };
         img.src = this.stagedImageUrl;
@@ -2984,10 +3664,58 @@ document.addEventListener("alpine:init", () => {
     webcamActive: false,
     webcamError: "",
     mediaStream: null,
+    preScanResistors: [],
+    preScanJson: "",
+    preScanOnlyFlag: "",
 
     init() {
       const uid = (this.$el && this.$el.dataset && this.$el.dataset.userId) || "1";
       window.beakerClearCaptureInspectorState(uid);
+    },
+
+    runClientPreScan(url) {
+      this.preScanResistors = [];
+      this.preScanJson = "";
+      this.preScanOnlyFlag = "";
+      if (!url || !window.BeakerResistorScanner) return;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const found = window.BeakerResistorScanner.preScanImageElement(img);
+          if (Array.isArray(found) && found.length > 0) {
+            this.preScanResistors = found;
+            this.preScanJson = JSON.stringify(found);
+          }
+        } catch (_err) {
+          this.preScanResistors = [];
+          this.preScanJson = "";
+        }
+      };
+      img.src = url;
+    },
+
+    preScanBadgeLabel() {
+      if (!this.preScanResistors.length) return "";
+      return window.beakerT("capture.prescan_resistors_badge", {
+        count: this.preScanResistors.length,
+        sample: this.preScanResistors[0]?.value || "",
+      });
+    },
+
+    openPreScanInInspector() {
+      if (!this.preScanResistors.length) return;
+      this.preScanOnlyFlag = "true";
+      this.$nextTick(() => {
+        const form = document.getElementById("capture-analyze-form");
+        if (!form) return;
+        if (window.htmx && typeof window.htmx.trigger === "function") {
+          window.htmx.trigger(form, "submit");
+        } else if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          form.submit();
+        }
+      });
     },
 
     revokeObjectUrl() {
@@ -3011,6 +3739,7 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
+      this.runClientPreScan(this.previewUrl);
     },
 
     onUploadFile(event) {
@@ -3025,6 +3754,7 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
+      this.runClientPreScan(this.previewUrl);
     },
 
     async startWebcam() {
@@ -3084,6 +3814,7 @@ document.addEventListener("alpine:init", () => {
       this.previewUrl = dataUrl;
       this.previewLabel = `Webcam ${w}×${h} px JPEG`;
       this.stopWebcam();
+      this.runClientPreScan(dataUrl);
     },
 
     stopWebcam() {
@@ -3105,6 +3836,9 @@ document.addEventListener("alpine:init", () => {
       this.previewUrl = "";
       this.previewLabel = "";
       this.webcamDataUrl = "";
+      this.preScanResistors = [];
+      this.preScanJson = "";
+      this.preScanOnlyFlag = "";
       if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
       if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
     },

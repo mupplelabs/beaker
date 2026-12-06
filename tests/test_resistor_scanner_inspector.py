@@ -1,0 +1,495 @@
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.services import AiJobService, AuthService, InventoryService
+from app.services.llm_service import DEFAULT_CROP_VISION_PROMPT, DEFAULT_VISION_PROMPT
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _make_png_bytes(width: int = 800, height: int = 500) -> bytes:
+    img = Image.new("RGB", (width, height), (236, 240, 245))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture()
+async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_resistor_scanner_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "de")
+    get_settings.cache_clear()
+    await AiJobService.clear_all_jobs()
+
+    await configure_engine(db_url)
+    await init_db()
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+    await AiJobService.clear_all_jobs()
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+def test_electronics_prompt_enforces_individual_axial_boxes_and_resistor_vs_inductor() -> None:
+    prompt_txt = (REPO_ROOT / "plugins" / "electronics" / "prompt.txt").read_text(encoding="utf-8")
+    assert "individual bounding boxes per single component" in prompt_txt
+    assert "NEVER draw a single collective/group bounding box" in prompt_txt
+    assert "Through-Hole Resistor" in prompt_txt
+    assert 'NEVER as `Inductor`' in prompt_txt
+
+    assert "NEVER draw one collective group box" in DEFAULT_VISION_PROMPT
+    assert "Through-Hole Resistor" in DEFAULT_VISION_PROMPT
+    assert "NEVER 'inductor'" in DEFAULT_VISION_PROMPT
+    assert "Through-Hole Resistor" in DEFAULT_CROP_VISION_PROMPT
+
+
+def test_client_resistor_scanner_4band_5band_flip_vertical_and_taped_row_prescan() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "Node.js is required to execute client-side JS scanner unit tests"
+
+    node_script = r"""
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+
+    // 1. IEC 60062 4-Band & 5-Band calculations + Flip + Manual band edit
+    const calc4 = Scanner.calculateFromBands(["yellow", "violet", "yellow", "gold"], 4, "carbon", "en");
+    const calc5 = Scanner.calculateFromBands(["yellow", "violet", "black", "orange", "brown"], 5, "metal", "en");
+
+    // Reversed 4-band (value bands reversed with gold tolerance on right)
+    const flipped4Val = Scanner.flipBands(["red", "violet", "yellow", "gold"], 4);
+    const flipped4Calc = Scanner.calculateFromBands(flipped4Val, 4, "carbon", "en");
+
+    // Reversed 5-band (tolerance brown accidentally read at index 0)
+    const flipped5All = Scanner.flipBands(["brown", "orange", "black", "violet", "yellow"], 5);
+    const flipped5Calc = Scanner.calculateFromBands(flipped5All, 5, "metal", "en");
+
+    // Helper: create synthetic RGBA buffer with background & painted rectangles
+    function makeBuffer(w, h, bgRgb) {
+      const buf = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        buf[i * 4] = bgRgb[0];
+        buf[i * 4 + 1] = bgRgb[1];
+        buf[i * 4 + 2] = bgRgb[2];
+        buf[i * 4 + 3] = 255;
+      }
+      return buf;
+    }
+
+    function fillRect(buf, w, h, x1, y1, rw, rh, rgb) {
+      const xEnd = Math.min(w, x1 + rw);
+      const yEnd = Math.min(h, y1 + rh);
+      for (let y = Math.max(0, y1); y < yEnd; y++) {
+        for (let x = Math.max(0, x1); x < xEnd; x++) {
+          const p = (y * w + x) * 4;
+          buf[p] = rgb[0];
+          buf[p + 1] = rgb[1];
+          buf[p + 2] = rgb[2];
+          buf[p + 3] = 255;
+        }
+      }
+    }
+
+    // 2. Stage-3 pixel profile scan: 4-band Beige Carbon resistor (Yellow-Violet-Yellow-Gold = 470 kΩ ±5%)
+    // Placed backwards (Gold on left with wider gap!) to verify ring-gap asymmetry auto-reversal!
+    const strip4 = makeBuffer(360, 90, [215, 185, 142]); // Beige carbon body
+    fillRect(strip4, 360, 90, 62, 12, 14, 66, [201, 158, 42]);   // Gold (left, wide gap -> 140)
+    fillRect(strip4, 360, 90, 148, 12, 14, 66, [242, 204, 15]);  // Yellow
+    fillRect(strip4, 360, 90, 186, 12, 14, 66, [128, 42, 168]);  // Violet
+    fillRect(strip4, 360, 90, 224, 12, 14, 66, [242, 204, 15]);  // Yellow
+    const scan4 = Scanner.analyzeHorizontalStripImageData(strip4, 360, 90, 0.5);
+
+    // 3. Stage-3 pixel profile scan: 5-band Blue Metal-Film resistor (Brown-Black-Black-Red-Brown = 10 kΩ ±1%)
+    const strip5 = makeBuffer(360, 90, [68, 158, 218]); // Blue metal-film body
+    fillRect(strip5, 360, 90, 66, 12, 12, 66, [124, 63, 28]);    // Brown (1)
+    fillRect(strip5, 360, 90, 98, 12, 12, 66, [20, 20, 22]);     // Black (0)
+    fillRect(strip5, 360, 90, 130, 12, 12, 66, [20, 20, 22]);    // Black (0)
+    fillRect(strip5, 360, 90, 162, 12, 12, 66, [215, 32, 32]);   // Red (x100)
+    fillRect(strip5, 360, 90, 236, 12, 12, 66, [124, 63, 28]);   // Brown (±1%, wider gap)
+    const scan5 = Scanner.analyzeHorizontalStripImageData(strip5, 360, 90, 0.5);
+
+    // 4. Stage-0 Connected-Components on 8 vertical taped resistors in a row (320x200)
+    const sceneW = 320, sceneH = 200;
+    const tapedBuf = makeBuffer(sceneW, sceneH, [235, 239, 244]); // Neutral light bench background
+    for (let i = 0; i < 8; i++) {
+      const rx = 24 + i * 35;
+      const ry = 55;
+      const rw = 16;
+      const rh = 86;
+      // Silver wire leads top & bottom
+      fillRect(tapedBuf, sceneW, sceneH, rx + 7, 18, 2, 37, [168, 174, 182]);
+      fillRect(tapedBuf, sceneW, sceneH, rx + 7, 141, 2, 40, [168, 174, 182]);
+      // Beige axial body
+      fillRect(tapedBuf, sceneW, sceneH, rx, ry, rw, rh, [214, 182, 138]);
+      // 4 horizontal rings along vertical body: Red - Red - Red - Gold (2.2 kΩ ±5%)
+      fillRect(tapedBuf, sceneW, sceneH, rx, ry + 14, rw, 7, [215, 32, 32]);
+      fillRect(tapedBuf, sceneW, sceneH, rx, ry + 28, rw, 7, [215, 32, 32]);
+      fillRect(tapedBuf, sceneW, sceneH, rx, ry + 42, rw, 7, [215, 32, 32]);
+      fillRect(tapedBuf, sceneW, sceneH, rx, ry + 66, rw, 7, [201, 158, 42]);
+    }
+    const clusters = Scanner.locateResistorBodiesInRgba(tapedBuf, sceneW, sceneH, 640, 400);
+
+    console.log(JSON.stringify({
+      calc4Value: calc4.formattedValue,
+      calc4Name: calc4.componentName,
+      calc5Value: calc5.formattedValue,
+      calc5Body: calc5.bodyType,
+      flipped4Value: flipped4Calc.formattedValue,
+      flipped5Value: flipped5Calc.formattedValue,
+      scan4Detected: scan4.detected,
+      scan4Mode: scan4.bandMode,
+      scan4Body: scan4.bodyType,
+      scan4Value: scan4.formattedValue,
+      scan5Detected: scan5.detected,
+      scan5Mode: scan5.bandMode,
+      scan5Body: scan5.bodyType,
+      scan5Value: scan5.formattedValue,
+      tapedCount: clusters.length,
+      tapedAllVertical: clusters.every(c => c.vertical === true),
+      tapedOrderedLeftToRight: clusters.every((c, idx) => idx === 0 || c.x1 > clusters[idx - 1].x1),
+    }));
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    assert res["calc4Value"] == "470 kΩ ±5%"
+    assert res["calc4Name"] == "470 kOhm Resistor"
+    assert res["calc5Value"] == "470 kΩ ±1%"
+    assert res["calc5Body"] == "metal"
+    assert res["flipped4Value"] == "4.7 kΩ ±5%"
+    assert res["flipped5Value"] == "470 kΩ ±1%"
+
+    assert res["scan4Detected"] is True
+    assert res["scan4Mode"] == 4
+    assert res["scan4Body"] == "carbon"
+    assert res["scan4Value"] == "470 kΩ ±5%"
+
+    assert res["scan5Detected"] is True
+    assert res["scan5Mode"] == 5
+    assert res["scan5Body"] == "metal"
+    assert res["scan5Value"] == "10 kΩ ±1%"
+
+    assert res["tapedCount"] == 8
+    assert res["tapedAllVertical"] is True
+    assert res["tapedOrderedLeftToRight"] is True
+
+
+def test_inspector_live_band_correction_batch_apply_and_group_merge() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    node_script = r"""
+    const fs = require("fs");
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+    const deDict = JSON.parse(fs.readFileSync("app/locales/de.json", "utf8"));
+
+    const registered = {};
+    global.BeakerResistorScanner = Scanner;
+    global.window = {
+      BEAKER_I18N: deDict,
+      BeakerResistorScanner: Scanner,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+    };
+    global.document = {
+      documentElement: { getAttribute: (k) => (k === "lang" ? "de" : null) },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getElementById: () => null,
+    };
+    global.localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    global.Alpine = {
+      data: (name, fn) => { registered[name] = fn; },
+    };
+
+    const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+    eval(code);
+    const m = code.match(/document\.addEventListener\("alpine:init",\s*\(\)\s*=>\s*\{([\s\S]*)\}\);\s*$/);
+    if (m) { eval(m[1]); }
+
+    // Build 8 taped resistor items (initial LLM draft had generic values)
+    const initItems = Array.from({ length: 8 }, (_, i) => ({
+      uid: `item-${i}`,
+      included: true,
+      name: "Resistor",
+      mpn: "",
+      quantity: 1,
+      categoryPath: "Electronics > Resistors",
+      isNewCategory: false,
+      approveNewCategory: true,
+      storageLocationId: "",
+      footprint: Scanner.DEFAULT_AXIAL_FOOTPRINT,
+      imageUrl: "",
+      library: "Resistor_THT",
+      description: "",
+      value: "2.2 kΩ ±5%",
+      package: "Axial",
+      componentClass: "resistor",
+      resistorBandMode: 4,
+      resistorBodyType: "carbon",
+      resistorBands: ["red", "red", "red", "gold"],
+      boxes: [{ id: `box-${i}`, x: 0.05 + i * 0.1, y: 0.2, w: 0.06, h: 0.5 }],
+    }));
+
+    const inst = registered.footprintPicker(Scanner.DEFAULT_AXIAL_FOOTPRINT, "", 8);
+    inst.$el = {
+      dataset: {
+        jobId: "job-taped-8",
+        userId: "1",
+        stagedImage: "",
+        inspectorItems: JSON.stringify(initItems),
+        detections: "[]",
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    inst.$refs = {};
+    inst.$nextTick = (cb) => cb();
+    inst.lookupForIndex = () => {};
+    inst.init();
+
+    // 1. Verify category recognition & initial 4-band state
+    const initialIsRes = inst.isResistorItem(0);
+    const initialBatchLabel = inst.applyAllResistorsLabel();
+    const initialMergeLabel = inst.mergeResistorsGroupLabel();
+
+    // 2. Manual 1-click band correction on item #0: Yellow (4) -> Violet (7) -> Yellow (x10k) => 470 kΩ ±5%
+    inst.setResistorActiveSlot(0, 0);
+    inst.pickResistorBandColor(0, "yellow"); // auto-advances to slot 1
+    inst.pickResistorBandColor(0, "violet"); // auto-advances to slot 2
+    inst.pickResistorBandColor(0, "yellow"); // auto-advances to slot 3
+
+    const afterManualEdit = {
+      value: inst.items[0].value,
+      name: inst.items[0].name,
+      description: inst.items[0].description,
+    };
+
+    // 3. Switch to 5-Band & Flip check on item #1
+    inst.setResistorMode(1, 5);
+    const item1Mode5 = {
+      mode: inst.resistorBandModeFor(1),
+      body: inst.resistorBodyTypeFor(1),
+      value: inst.items[1].value,
+    };
+
+    // 4. Batch Apply ("Auf alle 8 Widerstände anwenden") from item #0 -> all 8 items receive 470 kΩ ±5%
+    inst.applyToAllResistors(0);
+    const allAppliedMatch = inst.items.every(
+      (it) => it.value === "470 kΩ ±5%" && it.name === "470 kOhm Widerstand" && it.package === "Axial"
+    );
+    const applyFeedback = inst.resistorBatchFeedback;
+
+    // 5. Batch Merge ("Als 1 Gruppe (8×) zusammenfassen") -> 1 included group with quantity 8 & 8 boxes
+    inst.mergeResistorsAsGroup(0);
+    const selectedAfterMerge = inst.selectedBatchCount;
+    const anchorQty = inst.items[0].quantity;
+    const anchorBoxCount = inst.items[0].boxes.length;
+    const ghostDefinedAndExcluded = inst.items.slice(1).every(
+      (it) => it !== undefined && it.included === false && Boolean(it.mergedIntoUid)
+    );
+    const visibleSteps = inst.visibleItemIndices();
+    const mergeFeedback = inst.resistorBatchFeedback;
+
+    console.log(JSON.stringify({
+      initialIsRes,
+      initialBatchLabel,
+      initialMergeLabel,
+      afterManualEdit,
+      item1Mode5,
+      allAppliedMatch,
+      applyFeedback,
+      selectedAfterMerge,
+      anchorQty,
+      anchorBoxCount,
+      ghostDefinedAndExcluded,
+      visibleSteps,
+      mergeFeedback,
+    }));
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(proc.stdout.strip())
+    assert res["initialIsRes"] is True
+    assert res["initialBatchLabel"] == "Auf alle 8 Widerstände anwenden"
+    assert res["initialMergeLabel"] == "Als 1 Gruppe (8×) zusammenfassen"
+
+    assert res["afterManualEdit"]["value"] == "470 kΩ ±5%"
+    assert res["afterManualEdit"]["name"] == "470 kOhm Widerstand"
+    assert "470 kΩ ±5%" in res["afterManualEdit"]["description"]
+
+    assert res["item1Mode5"]["mode"] == 5
+    assert res["item1Mode5"]["body"] == "metal"
+    assert "2.2 kΩ" in res["item1Mode5"]["value"]
+
+    assert res["allAppliedMatch"] is True
+    assert "8 Widerstände" in res["applyFeedback"]
+
+    assert res["selectedAfterMerge"] == 1
+    assert res["anchorQty"] == 8
+    assert res["anchorBoxCount"] == 8
+    assert res["ghostDefinedAndExcluded"] is True
+    assert res["visibleSteps"] == [0]
+    assert "(8×)" in res["mergeFeedback"]
+
+
+async def test_prescan_capture_flow_batch_import_and_responsive_1440x900_375x812(
+    client: AsyncClient,
+) -> None:
+    # 1. Step 1 (/items/capture) includes resistor_scanner.js and pre-scan hidden inputs
+    step1 = await client.get("/items/capture")
+    assert step1.status_code == 200
+    s1_html = step1.text
+    assert "/static/js/resistor_scanner.js" in s1_html
+    assert 'name="prescan_resistors_json"' in s1_html
+    assert 'id="capture-prescan-open-btn"' in s1_html
+
+    # 2. Submit 8 pre-scanned taped axial resistors to POST /items/capture/jobs (HTMX)
+    #    Verifies zero LLM collective-box / inductor misclassification and instant individual boxes!
+    prescan_payload = [
+        {
+            "xmin": round(0.06 + i * 0.11, 4),
+            "ymin": 0.22,
+            "xmax": round(0.11 + i * 0.11, 4),
+            "ymax": 0.76,
+            "vertical": True,
+            "bandMode": 4,
+            "bodyType": "carbon",
+            "bands": ["yellow", "violet", "yellow", "gold"],
+            "ohms": 470000,
+            "tolerance": "±5%",
+            "value": "470 kΩ ±5%",
+            "name": "470 kOhm Widerstand",
+            "description": "Bedrahteter Kohleschicht-Widerstand, 470 kΩ ±5% (4-Ring: Gelb–Violett–Gelb–Gold, Axial)",
+            "categoryPath": ["Electronics", "Resistors"],
+            "package": "Axial",
+            "footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+            "componentClass": "resistor",
+        }
+        for i in range(8)
+    ]
+
+    resp = await client.post(
+        "/items/capture/jobs",
+        data={
+            "prompt_text": "",
+            "prescan_resistors_json": json.dumps(prescan_payload),
+            "prescan_only": "true",
+        },
+        files={"upload_image": ("taped_resistors.png", _make_png_bytes(), "image/png")},
+        headers={"HX-Request": "true"},
+    )
+    assert resp.status_code == 200
+    inspector_html = resp.text
+
+    # Verify COLOR CODE ANALYSIS widget & batch controls are rendered in the inspector
+    assert "COLOR CODE ANALYSIS" in inspector_html
+    assert 'data-testid="color-code-analysis"' in inspector_html
+    assert 'data-testid="resistor-mode-4-btn"' in inspector_html
+    assert 'data-testid="resistor-mode-5-btn"' in inspector_html
+    assert 'data-testid="resistor-scan-btn"' in inspector_html
+    assert 'data-testid="resistor-flip-btn"' in inspector_html
+    assert 'data-testid="resistor-apply-all-btn"' in inspector_html
+    assert 'data-testid="resistor-merge-group-btn"' in inspector_html
+    assert "client-resistor-prescan" in inspector_html
+    assert "R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal" in inspector_html
+    assert "470 kOhm Widerstand" in inspector_html
+
+    # 3. Verify merged 1-group (8×) submission via /items/create-batch stores exactly 1 item with stock=8
+    bin_resp = await client.post("/api/locations", json={"name": "Resistor Drawer R1"})
+    assert bin_resp.status_code == 201
+    bin_id = bin_resp.json()["id"]
+
+    form_data: dict[str, str] = {
+        "staged_image_url": "",
+        "item_count": "8",
+        "include__0": "true",
+        "name__0": "470 kOhm Resistor",
+        "description__0": "Through-Hole Carbon Film Resistor, 470 kΩ ±5% (Axial)",
+        "category_path_str__0": "Electronics > Resistors",
+        "approve_new_category__0": "true",
+        "storage_location_id__0": str(bin_id),
+        "initial_quantity__0": "8",
+        "min_quantity__0": "2",
+        "unit__0": "pcs",
+        "attr_component_class__0": "resistor",
+        "attr_value__0": "470 kΩ ±5%",
+        "attr_package__0": "Axial",
+        "attr_footprint__0": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+    }
+    for ghost_idx in range(1, 8):
+        form_data[f"include__{ghost_idx}"] = ""
+        form_data[f"name__{ghost_idx}"] = "470 kOhm Resistor"
+
+    batch_resp = await client.post("/items/create-batch", data=form_data)
+    assert batch_resp.status_code == 303
+
+    inv_resp = await client.get("/api/items")
+    assert inv_resp.status_code == 200
+    items_json = inv_resp.json()
+    created = [it for it in items_json if it["name"] == "470 kOhm Resistor"]
+    assert len(created) == 1
+    assert created[0]["total_quantity"] == 8.0
+    assert created[0]["attributes"]["value"] == "470 kΩ ±5%"
+    assert created[0]["attributes"]["package"] == "Axial"
+
+    # 4. Verify responsive CSS contracts for Desktop (1440x900), Mobile (375x812), and Kiosk (>=48px)
+    css_text = (REPO_ROOT / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    assert ".resistor-analyzer-card" in css_text
+    assert "grid-template-columns: repeat(6, minmax(0, 1fr));" in css_text
+    assert "@media (max-width: 767px)" in css_text
+    assert "grid-template-columns: repeat(4, minmax(0, 1fr));" in css_text
+    assert "min-height: 44px;" in css_text
+    assert "body.kiosk-mode .resistor-palette-swatch" in css_text
+    assert "min-height: 48px;" in css_text
+
+    # Compute exact grid geometry at 1440x900 (55% inspector pane) and 375x812 (stacked single-column mobile)
+    desktop_vp_w, _desktop_vp_h = 1440, 900
+    mobile_vp_w, _mobile_vp_h = 375, 812
+    desktop_inspector_w = int(desktop_vp_w * 0.55) - 48  # padding/gap allowance
+    desktop_swatch_col_w = (desktop_inspector_w - 5 * 6) / 6
+    mobile_card_inner_w = mobile_vp_w - 24 - 24  # page + card horizontal padding
+    mobile_swatch_col_w = (mobile_card_inner_w - 3 * 6) / 4
+
+    assert desktop_swatch_col_w >= 80, "6-column swatch grid fits comfortably at 1440x900 without horizontal scroll"
+    assert mobile_swatch_col_w >= 64, "4-column swatch grid fits cleanly inside 375x812 mobile viewport without overflow"

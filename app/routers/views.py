@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.models import Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
-from app.schemas.llm import CropAnalyzeRequest
+from app.schemas.llm import CropAnalyzeRequest, DetectedBox, LLMCaptureResult
+from app.services.llm_service import CaptureInferenceOutcome
 from app.services import (
     AiJobService,
     BackupService,
@@ -724,11 +725,188 @@ async def capture_item_view(
     return templates.TemplateResponse(request, "capture.html", ctx)
 
 
+def _build_prescan_resistor_outcome(
+    raw_json: str,
+    existing_cat_paths: Any = None,
+) -> CaptureInferenceOutcome | None:
+    cleaned = (raw_json or "").strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        return None
+    if not isinstance(parsed, list) or not parsed:
+        return None
+
+    raw_paths = (
+        existing_cat_paths.values()
+        if isinstance(existing_cat_paths, dict)
+        else (existing_cat_paths or [])
+    )
+    known_norm: set[str] = set()
+    for path in raw_paths:
+        if isinstance(path, str):
+            parts = [p.strip().lower() for p in path.replace("›", ">").split(">") if p.strip()]
+        elif isinstance(path, (list, tuple)):
+            parts = [str(p).strip().lower() for p in path if str(p).strip()]
+        else:
+            continue
+        if parts:
+            known_norm.add(" > ".join(parts))
+    resistor_cat = ["Electronics", "Resistors"]
+    is_new_cat = bool(known_norm) and ("electronics > resistors" not in known_norm)
+
+    items: list[LLMCaptureResult] = []
+    detections: list[DetectedBox] = []
+    default_fp = "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal"
+
+    for entry in parsed[:40]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            xmin = max(0.0, min(1.0, float(entry.get("xmin", 0.0))))
+            ymin = max(0.0, min(1.0, float(entry.get("ymin", 0.0))))
+            xmax = max(xmin + 0.01, min(1.0, float(entry.get("xmax", 1.0))))
+            ymax = max(ymin + 0.01, min(1.0, float(entry.get("ymax", 1.0))))
+        except (TypeError, ValueError):
+            continue
+
+        val_str = str(entry.get("value") or "").strip()
+        name_str = str(entry.get("name") or "").strip() or (
+            f"{val_str.split('±')[0].strip().replace('Ω', 'Ohm')} Resistor"
+            if val_str
+            else "Through-Hole Resistor"
+        )
+        desc_str = str(entry.get("description") or "").strip()
+        pkg_str = str(entry.get("package") or "Axial").strip() or "Axial"
+        fp_str = str(entry.get("footprint") or default_fp).strip() or default_fp
+        band_mode = 5 if entry.get("bandMode") == 5 else 4
+        body_type = "metal" if entry.get("bodyType") == "metal" else "carbon"
+        raw_bands = entry.get("bands")
+        bands_list = (
+            [str(b) for b in raw_bands if isinstance(b, str)][:5]
+            if isinstance(raw_bands, list)
+            else []
+        )
+
+        grp_idx = len(items) + 1
+        box = DetectedBox(
+            group_index=grp_idx,
+            label=name_str,
+            ymin=round(ymin, 4),
+            xmin=round(xmin, 4),
+            ymax=round(ymax, 4),
+            xmax=round(xmax, 4),
+            ocr_text=None,
+            package=pkg_str,
+            confidence=0.95,
+        )
+        detections.append(box)
+        items.append(
+            LLMCaptureResult(
+                ocr_text=None,
+                suggested_name=name_str,
+                description=desc_str,
+                category_path=list(resistor_cat),
+                is_new_category=is_new_cat,
+                suggested_unit="pcs",
+                detected_quantity=1,
+                attributes={
+                    "component_class": "resistor",
+                    "value": val_str,
+                    "package": pkg_str,
+                    "footprint": fp_str,
+                    "resistor_band_mode": band_mode,
+                    "resistor_body_type": body_type,
+                    "resistor_bands": bands_list,
+                },
+                bbox=[round(ymin, 4), round(xmin, 4), round(ymax, 4), round(xmax, 4)],
+                boxes=[box],
+                confidence=0.95,
+            )
+        )
+
+    if not items:
+        return None
+
+    return CaptureInferenceOutcome(
+        result=items[0],
+        provider_used="client-resistor-prescan",
+        items=items,
+        detections=detections,
+        latency_ms=8,
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        used_fallback=False,
+    )
+
+
+def _merge_prescan_with_llm_outcome(
+    prescan: CaptureInferenceOutcome,
+    llm_outcome: CaptureInferenceOutcome,
+) -> CaptureInferenceOutcome:
+    """Keep individual pre-scanned axial resistor boxes while retaining non-overlapping non-resistor LLM items."""
+
+    def _overlaps_any_prescan(bbox: list[float] | None) -> bool:
+        if not bbox or len(bbox) != 4:
+            return False
+        by0, bx0, by1, bx1 = bbox
+        b_area = max(1e-6, (bx1 - bx0) * (by1 - by0))
+        for p_det in prescan.detections:
+            ix0 = max(bx0, p_det.xmin)
+            iy0 = max(by0, p_det.ymin)
+            ix1 = min(bx1, p_det.xmax)
+            iy1 = min(by1, p_det.ymax)
+            if ix1 > ix0 and iy1 > iy0:
+                inter = (ix1 - ix0) * (iy1 - iy0)
+                p_area = max(1e-6, (p_det.xmax - p_det.xmin) * (p_det.ymax - p_det.ymin))
+                if inter / min(b_area, p_area) >= 0.25:
+                    return True
+        return False
+
+    merged_items: list[LLMCaptureResult] = list(prescan.items)
+    merged_dets: list[DetectedBox] = list(prescan.detections)
+
+    for llm_it in llm_outcome.items:
+        cls_lower = str((llm_it.attributes or {}).get("component_class") or "").lower()
+        cat_joined = " > ".join(llm_it.category_path).lower()
+        is_res_or_ind = cls_lower in ("resistor", "inductor") or any(
+            kw in cat_joined for kw in ("resistor", "widerst", "inductor", "induktiv")
+        )
+        if is_res_or_ind or _overlaps_any_prescan(llm_it.bbox):
+            continue
+        new_grp = len(merged_items) + 1
+        reindexed_boxes: list[DetectedBox] = []
+        for b in llm_it.boxes:
+            nb = b.model_copy(update={"group_index": new_grp})
+            reindexed_boxes.append(nb)
+            merged_dets.append(nb)
+        merged_items.append(llm_it.model_copy(update={"boxes": reindexed_boxes}))
+
+    return CaptureInferenceOutcome(
+        result=merged_items[0],
+        provider_used=llm_outcome.provider_used,
+        items=merged_items,
+        detections=merged_dets,
+        latency_ms=llm_outcome.latency_ms,
+        prompt_tokens=llm_outcome.prompt_tokens,
+        completion_tokens=llm_outcome.completion_tokens,
+        total_tokens=llm_outcome.total_tokens,
+        job_id=llm_outcome.job_id,
+        used_fallback=llm_outcome.used_fallback,
+        warning=llm_outcome.warning,
+    )
+
+
 @router.post("/items/capture/jobs", response_class=HTMLResponse)
 async def start_capture_job_route(
     request: Request,
     prompt_text: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    prescan_resistors_json: str = Form(default=""),
+    prescan_only: str = Form(default=""),
     camera_image: UploadFile | None = File(default=None),
     upload_image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
@@ -854,6 +1032,69 @@ async def start_capture_job_route(
                 return RedirectResponse(url="/items/capture?error=invalid_image", status_code=303)
 
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
+    cat_paths_prescan = (
+        await InventoryService.build_category_paths(session)
+        if prescan_resistors_json.strip()
+        else None
+    )
+    prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
+    if prescan_outcome is not None and (
+        prescan_only.strip().lower() in ("true", "1", "yes") or not prompt_text.strip()
+    ):
+        fp_srv = get_footprint_service()
+        fp_resolved = fp_srv.resolve_one(
+            prescan_outcome.result.attributes.get("footprint")
+            or prescan_outcome.result.attributes.get("package")
+        )
+        fp_map: dict[int, dict[str, Any] | None] = {
+            idx: fp_srv.resolve_one(
+                ditem.attributes.get("footprint") or ditem.attributes.get("package")
+            )
+            for idx, ditem in enumerate(prescan_outcome.items)
+        }
+        fast_job = await AiJobService.register_completed_job(
+            session,
+            user_id=current_user.id,
+            prompt_text=prompt_text,
+            storage_location_id=loc_int,
+            target_language=target_lang,  # type: ignore[arg-type]
+            staged_image_url=staged_image_url,
+            image_meta=processed_img,
+            outcome=prescan_outcome,
+            fp_resolved=fp_resolved,
+            fp_map=fp_map,
+        )
+        if is_htmx:
+            locations = await InventoryService.list_locations(session)
+            loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                active_nav="capture",
+                capture_job=fast_job,
+                prompt_text=prompt_text,
+                outcome=prescan_outcome,
+                draft=prescan_outcome.result,
+                draft_items=prescan_outcome.items,
+                detections=prescan_outcome.detections,
+                fp_resolved=fp_resolved,
+                fp_map=fp_map,
+                staged_image_url=staged_image_url,
+                image_meta=processed_img,
+                locations=locations,
+                loc_crumbs=loc_crumbs,
+                cat_paths=cat_paths_prescan or [],
+                preselected_location_id=loc_int,
+                prefill_value="",
+            )
+            resp = templates.TemplateResponse(request, "partials/capture_review.html", ctx)
+            resp.headers["HX-Trigger"] = json.dumps(
+                {"beakerAiJobState": {"running": False, "jobId": fast_job.job_id}}
+            )
+            return resp
+        return RedirectResponse(url=f"/items/capture?job_id={fast_job.job_id}", status_code=303)
+
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=prompt_text,
@@ -1078,6 +1319,8 @@ async def analyze_capture_htmx(
     request: Request,
     prompt_text: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    prescan_resistors_json: str = Form(default=""),
+    prescan_only: str = Form(default=""),
     camera_image: UploadFile | None = File(default=None),
     upload_image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
@@ -1136,13 +1379,24 @@ async def analyze_capture_htmx(
     fp_map: dict[int, dict[str, Any] | None] = {}
 
     if not capture_error or prompt_text.strip():
-        outcome = await LLMService.capture_multimodal(
-            session=session,
-            prompt_text=prompt_text,
-            image_bytes=processed_img.jpeg_bytes if processed_img else None,
-            mime_type="image/jpeg",
-            target_language=target_lang,  # type: ignore[arg-type]
-        )
+        prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
+        if prescan_outcome is not None and (
+            prescan_only.strip().lower() in ("true", "1", "yes") or not prompt_text.strip()
+        ):
+            outcome = prescan_outcome
+        else:
+            llm_outcome = await LLMService.capture_multimodal(
+                session=session,
+                prompt_text=prompt_text,
+                image_bytes=processed_img.jpeg_bytes if processed_img else None,
+                mime_type="image/jpeg",
+                target_language=target_lang,  # type: ignore[arg-type]
+            )
+            outcome = (
+                _merge_prescan_with_llm_outcome(prescan_outcome, llm_outcome)
+                if prescan_outcome is not None
+                else llm_outcome
+            )
         draft = outcome.result
         draft_items = outcome.items
         detections = outcome.detections

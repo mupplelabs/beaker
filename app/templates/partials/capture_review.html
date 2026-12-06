@@ -128,6 +128,9 @@
       "unit": (ditem.suggested_unit or "pcs"),
       "datasheetUrl": dattrs.get("datasheet_url", ""),
       "componentClass": dattrs.get("component_class", ""),
+      "resistorBandMode": dattrs.get("resistor_band_mode", none),
+      "resistorBodyType": dattrs.get("resistor_body_type", ""),
+      "resistorBands": dattrs.get("resistor_bands", []),
       "ocrText": (ditem.ocr_text or ""),
       "detected_ocr": (ditem.ocr_text or ""),
       "boxes": item_ns.boxes
@@ -467,6 +470,7 @@
                   <div
                     role="listitem"
                     class="inspector-part-chip"
+                    x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
                     :class="{
                       'is-selected': currentIndex === {{ c_idx }},
                       'is-excluded': !isIncluded({{ c_idx }})
@@ -817,6 +821,8 @@
                           class="mono"
                           value="{{ ditem.category_path | join(' > ') }}"
                           x-model="items[{{ idx }}].categoryPath"
+                          @input="onCategoryPathEdited({{ idx }})"
+                          @change="onCategoryPathEdited({{ idx }})"
                           placeholder="Electronics > Integrated Circuits"
                         >
                         <label
@@ -857,6 +863,10 @@
                         </select>
                       </div>
                     </div>
+
+                    <template x-if="currentIndex === {{ idx }} && isResistorItem({{ idx }})">
+                      {% include "partials/capture_resistor_widget.html" %}
+                    </template>
 
                     <!-- Core Field 4: Footprint Preview on High-Contrast Light Box + Picker -->
                     <div class="footprint-light-card">
@@ -1202,6 +1212,8 @@
                           list="existing-categories-datalist"
                           class="mono"
                           x-model="dynIt.categoryPath"
+                          @input="onCategoryPathEdited(initialServerCount + dOff)"
+                          @change="onCategoryPathEdited(initialServerCount + dOff)"
                           placeholder="Electronics > Integrated Circuits"
                         >
                         <input
@@ -1225,6 +1237,10 @@
                         </select>
                       </div>
                     </div>
+
+                    <template x-if="currentIndex === (initialServerCount + dOff) && isResistorItem(initialServerCount + dOff)">
+                      {% include "partials/capture_resistor_widget.html" %}
+                    </template>
 
                     <div class="footprint-light-card">
                       <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">

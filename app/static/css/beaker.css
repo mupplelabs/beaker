@@ -4219,6 +4219,336 @@ details.inspector-accordion:not([open])::details-content {
   }
 }
 
+/* =========================================================================
+   Interactive COLOR CODE ANALYSIS Widget (Capture Review Single-Item Inspector)
+   ========================================================================= */
+.resistor-analyzer-card {
+  margin-block: 10px 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, var(--bg-editor) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.resistor-analyzer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resistor-analyzer-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resistor-analyzer-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+
+.resistor-body-pill {
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.resistor-analyzer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.resistor-band-mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.resistor-mode-pill {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-height: 36px;
+  padding: 4px 11px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.resistor-mode-pill.is-active {
+  background: var(--accent);
+  color: #0f172a;
+}
+
+.resistor-tool-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.resistor-scan-corridor-wrap {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0f172a;
+}
+
+.resistor-scan-corridor-canvas {
+  width: 100%;
+  max-height: 68px;
+  display: block;
+}
+
+.resistor-analyzer-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.resistor-analyzer-svg-box {
+  flex: 1 1 200px;
+  min-inline-size: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.resistor-analyzer-readout {
+  flex: 1 1 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.resistor-analyzer-ohm-value {
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: var(--text-bright);
+  line-height: 1.2;
+}
+
+.resistor-analyzer-eseries-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.resistor-esnap-btn {
+  min-height: 36px;
+  padding: 3px 9px;
+  font-size: 0.74rem;
+}
+
+.resistor-scan-status-line {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.resistor-slot-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 6px;
+}
+
+.resistor-slot-card {
+  appearance: none;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.resistor-slot-card.is-active {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.24);
+  background: var(--surface-elevated, var(--surface));
+}
+
+.resistor-slot-role {
+  font-size: 0.68rem;
+  color: var(--text-secondary);
+  line-height: 1.15;
+}
+
+.resistor-slot-val-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  max-width: 100%;
+}
+
+.resistor-slot-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.45);
+  flex-shrink: 0;
+}
+
+.resistor-slot-color-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resistor-slot-val {
+  color: var(--amber);
+  font-size: 0.72rem;
+}
+
+.resistor-palette-caption {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--cyan);
+}
+
+.resistor-palette-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.resistor-palette-swatch {
+  appearance: none;
+  min-height: 44px;
+  padding: 5px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  font-size: 0.7rem;
+  font-weight: 600;
+  min-inline-size: 0;
+}
+
+.resistor-palette-swatch:hover:not(:disabled) {
+  border-color: var(--cyan);
+}
+
+.resistor-palette-swatch:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.resistor-swatch-chip {
+  width: 100%;
+  max-width: 36px;
+  height: 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(0, 0, 0, 0.4);
+}
+
+.resistor-swatch-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resistor-swatch-sub {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+
+.resistor-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.resistor-batch-apply-btn {
+  flex: 1 1 200px;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.resistor-batch-merge-btn {
+  flex: 1 1 180px;
+  justify-content: center;
+  min-height: 40px;
+}
+
+.resistor-batch-feedback {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--emerald);
+}
+
+body.kiosk-mode .resistor-mode-pill,
+body.kiosk-mode .resistor-tool-btn,
+body.kiosk-mode .resistor-body-pill,
+body.kiosk-mode .resistor-slot-card,
+body.kiosk-mode .resistor-palette-swatch,
+body.kiosk-mode .resistor-batch-apply-btn,
+body.kiosk-mode .resistor-batch-merge-btn {
+  min-height: 48px;
+  min-width: 48px;
+}
+
+@media (max-width: 767px) {
+  .resistor-palette-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .resistor-slot-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .resistor-mode-pill,
+  .resistor-tool-btn,
+  .resistor-body-pill,
+  .resistor-batch-apply-btn,
+  .resistor-batch-merge-btn {
+    min-height: 44px;
+  }
+}
+
 @media print {
   @page {
     size: 62mm 29mm;

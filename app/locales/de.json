@@ -326,7 +326,9 @@
     "analyze_crop_hint": "Sendet nur den aktiven Box-Ausschnitt an die Vision-KI und füllt MPN, Bauform und Werte vor",
     "manual_part_default_name": "Bauteil #{num}",
     "split_part_badge": "Herausgelöst",
-    "manual_box_badge": "Manuelle Box"
+    "manual_box_badge": "Manuelle Box",
+    "prescan_resistors_badge": "⚡ {count}× Widerstand erkannt ({sample})",
+    "prescan_open_btn": "Direkt im Inspektor öffnen →"
   },
   "resistor": {
     "drawer_title": "Werkbank-Tools",
@@ -365,7 +367,24 @@
       "white": "Weiß",
       "gold": "Gold",
       "silver": "Silber"
-    }
+    },
+    "analyzer_title": "COLOR CODE ANALYSIS",
+    "mode_4_bands": "4 Bands",
+    "mode_5_bands": "5 Bands",
+    "scan_btn": "Scan",
+    "scan_hint": "Farbring-Scan auf dem aktiven Box-Ausschnitt erneut ausführen",
+    "flip_btn": "Flip",
+    "flip_hint": "Ring-Reihenfolge umkehren",
+    "body_beige": "Beige (Kohle)",
+    "body_blue": "Blau (Metall)",
+    "scan_status_ok": "{mode}-Ring erkannt ({orient}): {bands} → {value}",
+    "scan_status_few": "{count} Farbring(e) im Ausschnitt erkannt — Box anpassen oder Ringe antippen",
+    "orient_vertical": "vertikal → gedreht",
+    "orient_horizontal": "horizontal",
+    "apply_all_resistors_btn": "Auf alle {count} Widerstände anwenden",
+    "merge_resistors_group_btn": "Als 1 Gruppe ({count}×) zusammenfassen",
+    "batch_applied_feedback": "✓ {value} auf alle {count} Widerstände angewendet",
+    "batch_merged_feedback": "✓ {count} Widerstände als 1 Gruppe ({count}×) zusammengefasst"
   },
   "footprints": {
     "modal_title": "Offline Part-DB / KiCad Footprint-Katalog",

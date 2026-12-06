@@ -59,8 +59,10 @@ DEFAULT_VISION_PROMPT = (
     "BOARD-LEVEL RULE: If the photo shows a complete development board or assembled PCB module "
     "(e.g. ESP32 DevKit, NodeMCU, Arduino, Raspberry Pi Pico, sensor/breakout module), return the ENTIRE board as a SINGLE "
     "'board' entry and DO NOT list soldered onboard SMD passives, regulators, headers, or bridge chips. "
-    "Otherwise, locate every loose discrete component, count pins carefully for package/footprint, "
-    "and return the JSON `components` array with `ocr_text` first."
+    "Otherwise, locate every loose discrete component with an individual bounding box per single part "
+    "(for parallel or taped axial components, NEVER draw one collective group box across a row; "
+    "classify horizontal or vertical axial parts with 4-5 color bands as 'Through-Hole Resistor' / 'resistor' with package 'Axial', NEVER 'inductor'), "
+    "count pins carefully for package/footprint, and return the JSON `components` array with `ocr_text` first."
 )
 
 DEFAULT_CROP_VISION_PROMPT = (
@@ -73,6 +75,7 @@ DEFAULT_CROP_VISION_PROMPT = (
     "Decode narrow DIP-8/SOIC-8 manufacturer short codes (e.g. Texas Instruments 'L072CP'/'L072' -> 'TL072CP', "
     "'L082CP'/'L082' -> 'TL082CP', 'L062CP'/'L062' -> 'TL062CP'). "
     "NEVER guess or default to 'NE555' or 'NE555P' unless '555' literally appears in `ocr_text`. "
+    "Classify cylindrical axial parts with 4-5 color stripe bands (horizontal or vertical) as 'Through-Hole Resistor' ('resistor', package 'Axial'), NEVER 'inductor'. "
     "Identify package, pin count, KiCad footprint, manufacturer, and electrical value accurately."
 )
 

@@ -326,7 +326,9 @@
     "analyze_crop_hint": "Send only this bounding-box crop to Vision AI to pre-fill MPN, package, and values",
     "manual_part_default_name": "Component #{num}",
     "split_part_badge": "Split Box",
-    "manual_box_badge": "Manual Box"
+    "manual_box_badge": "Manual Box",
+    "prescan_resistors_badge": "⚡ {count}× axial resistor detected ({sample})",
+    "prescan_open_btn": "Open in Inspector →"
   },
   "resistor": {
     "drawer_title": "Workbench Tools",
@@ -365,7 +367,24 @@
       "white": "White",
       "gold": "Gold",
       "silver": "Silver"
-    }
+    },
+    "analyzer_title": "COLOR CODE ANALYSIS",
+    "mode_4_bands": "4 Bands",
+    "mode_5_bands": "5 Bands",
+    "scan_btn": "Scan",
+    "scan_hint": "Re-run pixel color-band scan on the active bounding box crop",
+    "flip_btn": "Flip",
+    "flip_hint": "Reverse color-band reading order",
+    "body_beige": "Beige (Carbon)",
+    "body_blue": "Blue (Metal)",
+    "scan_status_ok": "Scanned {mode}-band ({orient}): {bands} → {value}",
+    "scan_status_few": "Detected {count} ring(s) in crop — adjust box or click a band slot below",
+    "orient_vertical": "vertical → auto-rotated",
+    "orient_horizontal": "horizontal",
+    "apply_all_resistors_btn": "Apply to all {count} resistors",
+    "merge_resistors_group_btn": "Merge as 1 group ({count}×)",
+    "batch_applied_feedback": "✓ Applied {value} to all {count} resistors",
+    "batch_merged_feedback": "✓ Merged {count} resistors into 1 group ({count}×)"
   },
   "footprints": {
     "modal_title": "Offline Part-DB / KiCad Footprint Catalog",
