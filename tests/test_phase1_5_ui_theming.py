@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.routers.views import templates
+from app.services import (
+    AuthService,
+    InventoryService,
+    get_theme_loader_service,
+    parse_theme_header,
+    render_icon,
+)
+
+EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF]")
+
+
+@pytest.fixture()
+async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_phase15_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "en")
+
+    get_settings.cache_clear()
+    await configure_engine(db_url)
+    await init_db()
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+def test_flat_svg_icon_helper_macro_and_local_branding_assets() -> None:
+    svg = str(render_icon("package", size=20, css_class="nav-ic"))
+    assert 'stroke="currentColor"' in svg
+    assert 'stroke-width="1.75"' in svg
+    assert 'fill="none"' in svg
+    assert 'viewBox="0 0 24 24"' in svg
+    assert 'width="20"' in svg
+    assert 'data-icon="package"' in svg
+    assert 'aria-hidden="true"' in svg
+
+    labelled = str(render_icon("electronics", aria_label="Electronics module"))
+    assert 'data-icon="cpu"' in labelled
+    assert 'role="img"' in labelled
+    assert 'aria-label="Electronics module"' in labelled
+
+    # Verify reusable Jinja2 macro {% from "macros/icons.html" import icon %}
+    tmpl = templates.env.from_string(
+        '{% from "macros/icons.html" import icon %}{{ icon("sparkles", size=16) }}'
+    )
+    rendered_macro = tmpl.render()
+    assert 'data-icon="sparkles"' in rendered_macro
+    assert 'stroke="currentColor"' in rendered_macro
+    assert 'stroke-width="1.75"' in rendered_macro
+    assert 'fill="none"' in rendered_macro
+
+    # Verify bundled branding assets & 180x180 opaque RGB Apple Touch Icons
+    branding_dir = get_settings().repo_root / "app" / "static" / "branding"
+    for svg_name in (
+        "beaker-logo-light.svg",
+        "beaker-logo-dark.svg",
+        "favicon-light.svg",
+        "favicon-dark.svg",
+        "icons.svg",
+    ):
+        p = branding_dir / svg_name
+        assert p.is_file(), f"Missing {svg_name}"
+        assert "<svg" in p.read_text(encoding="utf-8")
+
+    for png_name in (
+        "apple-touch-icon.png",
+        "apple-touch-icon-light.png",
+        "apple-touch-icon-dark.png",
+    ):
+        png_path = branding_dir / png_name
+        assert png_path.is_file(), f"Missing {png_name}"
+        with Image.open(png_path) as im:
+            assert im.format == "PNG"
+            assert im.size == (180, 180)
+            assert im.mode == "RGB"  # Opaque PNG without alpha transparency
+
+
+def test_clean_studio_light_and_deep_slate_dark_css_tokens() -> None:
+    css_path = get_settings().repo_root / "app" / "static" / "css" / "beaker.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    assert "--bg-dark: #0f172a;" in css
+    assert "--surface-dark: #1e293b;" in css
+    assert "--bg-light: #fafafa;" in css
+    assert "--surface-light: #ffffff;" in css
+    assert "--bg-canvas:" in css
+    assert "--bg-surface:" in css
+    assert "--border-subtle:" in css
+    assert "--accent-primary:" in css
+    assert "--footprint-badge-bg: #f8fafc;" in css
+
+
+def test_parse_theme_header_single_line_and_multiline_branding() -> None:
+    single = "/* @theme-name: Compact Slate @base: dark */ :root { --bg-canvas: #111827; }"
+    parsed_single = parse_theme_header(single)
+    assert parsed_single.theme_name == "Compact Slate"
+    assert parsed_single.base == "dark"
+    assert parsed_single.app_logo is None
+    assert parsed_single.favicon is None
+    assert parsed_single.apple_touch_icon is None
+
+    multi = """/*
+     * @theme-name: Acme Lab Light
+     * @base: light
+     * @app-logo: /custom-themes/assets/acme-logo.svg
+     * @favicon: assets/acme-fav.svg
+     * @apple-touch-icon: /data/custom_themes/assets/acme-180.png
+     */
+    :root { --accent-primary: #0ea5e9; }
+    """
+    parsed_multi = parse_theme_header(multi)
+    assert parsed_multi.theme_name == "Acme Lab Light"
+    assert parsed_multi.base == "light"
+    assert parsed_multi.app_logo == "/custom-themes/assets/acme-logo.svg"
+    assert parsed_multi.favicon == "assets/acme-fav.svg"
+    assert parsed_multi.apple_touch_icon == "/data/custom_themes/assets/acme-180.png"
+
+
+async def test_views_emoji_free_svg_icons_and_three_way_theme_switcher(client: AsyncClient) -> None:
+    # Seed a bin and low-stock item so KPI badges, rows, and drawers render full UI elements
+    bin_resp = await client.post("/api/locations", json={"name": "Studio Shelf A1"})
+    assert bin_resp.status_code == 201
+    loc_id = bin_resp.json()["id"]
+
+    item_resp = await client.post(
+        "/api/items",
+        json={
+            "name": "STM32G031F8P6 MCU",
+            "plugin_type": "electronics",
+            "category_path": ["Electronics", "Microcontrollers"],
+            "storage_location_id": loc_id,
+            "initial_quantity": 1,
+            "min_quantity": 5,
+            "attributes": {"mpn": "STM32G031F8P6", "package": "TSSOP-20", "component_class": "mcu"},
+        },
+    )
+    assert item_resp.status_code == 201
+    item_id = item_resp.json()["id"]
+
+    for route in (
+        "/",
+        "/inventory",
+        f"/locations/{loc_id}",
+        f"/items/{item_id}",
+        f"/items/{item_id}/drawer",
+        "/items/capture",
+        "/projects",
+        "/restock",
+        "/admin",
+    ):
+        resp = await client.get(route)
+        assert resp.status_code == 200, f"Failed GET {route}"
+        html = resp.text
+        # Zero emojis across rendered HTML (⌘ in ⌘K shortcut is allowed)
+        stripped = html.replace("⌘K", "")
+        found_emojis = EMOJI_RE.findall(stripped)
+        assert not found_emojis, f"Found unexpected emoji/glyph {set(found_emojis)} on {route}"
+        assert 'stroke="currentColor"' in html
+        assert 'stroke-width="1.75"' in html
+
+    dash_html = (await client.get("/")).text
+    assert 'id="beaker-theme-switcher"' in dash_html
+    assert 'data-theme-option="system"' in dash_html
+    assert 'data-theme-option="light"' in dash_html
+    assert 'data-theme-option="dark"' in dash_html
+    assert 'data-theme-mode="system"' in dash_html
+    assert '<meta name="apple-mobile-web-app-capable" content="yes">' in dash_html
+    assert 'rel="apple-touch-icon" sizes="180x180"' in dash_html
+    assert 'id="beaker-favicon"' in dash_html
+    assert 'id="beaker-brand-logo"' in dash_html
+
+
+async def test_custom_theme_discovery_branding_fallbacks_and_admin_reload(client: AsyncClient) -> None:
+    settings = get_settings()
+    themes_dir = settings.custom_themes_dir
+    assets_dir = settings.custom_theme_assets_dir
+    themes_dir.mkdir(parents=True, exist_ok=True)
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    # Initially zero custom themes
+    init_list = await client.get("/api/admin/themes")
+    assert init_list.status_code == 200
+    assert init_list.json()["custom"] == []
+
+    # Create valid custom branding assets on disk
+    (assets_dir / "nord-logo.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>',
+        encoding="utf-8",
+    )
+    (assets_dir / "nord-fav.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/></svg>',
+        encoding="utf-8",
+    )
+    Image.new("RGB", (180, 180), (46, 52, 64)).save(assets_dir / "nord-180.png", format="PNG")
+
+    # Theme 1: Valid custom dark theme with custom branding assets
+    (themes_dir / "nord-workbench.css").write_text(
+        """/*
+         * @theme-name: Nord Workbench
+         * @base: dark
+         * @app-logo: /custom-themes/assets/nord-logo.svg
+         * @favicon: assets/nord-fav.svg
+         * @apple-touch-icon: /data/custom_themes/assets/nord-180.png
+         */
+        :root {
+          --bg-canvas: #242933;
+          --bg-surface: #2e3440;
+          --accent-primary: #88c0d0;
+        }
+        """,
+        encoding="utf-8",
+    )
+
+    # Theme 2: Custom light theme with missing/unsafe branding paths -> must fall back cleanly to built-ins
+    (themes_dir / " unsafe_fallback.css").write_text(
+        """/*
+         * @theme-name: Safe Studio Fallback
+         * @base: light
+         * @app-logo: https://evil.example.com/logo.svg
+         * @favicon: ../../etc/passwd.svg
+         * @apple-touch-icon: assets/does-not-exist.png
+         */
+        :root { --accent-primary: #0284c7; }
+        """,
+        encoding="utf-8",
+    )
+
+    # Trigger HTMX Reload Custom Themes in /admin
+    reload_htmx = await client.post(
+        "/admin/themes/reload",
+        headers={"HX-Request": "true"},
+    )
+    assert reload_htmx.status_code == 200
+    assert "Nord Workbench" in reload_htmx.text
+    assert "Safe Studio Fallback" in reload_htmx.text
+    assert "@app-logo" in reload_htmx.text
+    assert "@favicon" in reload_htmx.text
+    assert "@apple-touch-icon" in reload_htmx.text
+
+    # Verify JSON API reload & parsed branding metadata + fallbacks
+    api_reload = await client.post("/api/admin/themes/reload")
+    assert api_reload.status_code == 200
+    payload = api_reload.json()
+    assert payload["count"] == 2
+    by_id = {t["id"]: t for t in payload["custom"]}
+
+    nord = by_id["nord-workbench"]
+    assert nord["name"] == "Nord Workbench"
+    assert nord["base"] == "dark"
+    assert nord["branding"]["app_logo"].startswith("/custom-themes/assets/nord-logo.svg")
+    assert nord["branding"]["favicon"].startswith("/custom-themes/assets/nord-fav.svg")
+    assert nord["branding"]["apple_touch_icon"].startswith("/custom-themes/assets/nord-180.png")
+
+    fallback_theme = by_id["unsafe_fallback"]
+    assert fallback_theme["base"] == "light"
+    assert fallback_theme["branding"]["app_logo"] == "/static/branding/beaker-logo-light.svg"
+    assert fallback_theme["branding"]["favicon"] == "/static/branding/favicon-light.svg"
+    assert fallback_theme["branding"]["apple_touch_icon"] == "/static/branding/apple-touch-icon-light.png"
+
+    # Static mounts serve both the custom CSS and custom branding assets
+    css_resp = await client.get("/custom-themes/nord-workbench.css")
+    assert css_resp.status_code == 200
+    assert "--bg-canvas: #242933;" in css_resp.text
+
+    asset_resp = await client.get("/custom-themes/assets/nord-logo.svg")
+    assert asset_resp.status_code == 200
+    assert "<svg" in asset_resp.text
+
+    # Setting Nord Workbench as the default terminal theme via /admin renders its CSS & branding in base.html
+    set_default = await client.post(
+        "/api/admin/settings/kiosk",
+        json={
+            "label_default_format": "62x29mm",
+            "kiosk_default_theme": "nord-workbench",
+            "kiosk_default_locale": "en",
+            "kiosk_auto_logout_seconds": 90,
+            "kiosk_force_touch_mode": False,
+        },
+    )
+    assert set_default.status_code == 200
+    assert set_default.json()["runtime"]["kiosk.default_theme"] == "nord-workbench"
+
+    home = await client.get("/")
+    assert home.status_code == 200
+    home_html = home.text
+    assert 'data-theme="dark"' in home_html
+    assert 'data-theme-mode="nord-workbench"' in home_html
+    assert 'data-custom-theme="nord-workbench"' in home_html
+    assert "/custom-themes/nord-workbench.css" in home_html
+    assert "/custom-themes/assets/nord-logo.svg" in home_html
+    assert "/custom-themes/assets/nord-fav.svg" in home_html
+    assert "/custom-themes/assets/nord-180.png" in home_html
+    assert 'id="topbar-custom-theme-select"' in home_html
+
+    # Unknown custom theme ID is rejected cleanly by API with HTTP 400
+    bad_theme = await client.post(
+        "/api/admin/settings/kiosk",
+        json={
+            "label_default_format": "62x29mm",
+            "kiosk_default_theme": "nonexistent-theme",
+            "kiosk_default_locale": "en",
+            "kiosk_auto_logout_seconds": 60,
+            "kiosk_force_touch_mode": False,
+        },
+    )
+    assert bad_theme.status_code == 400
+
+    # Reset singleton cache for subsequent tests
+    get_theme_loader_service().reload_themes()
+
+
+async def test_admin_form_theme_modes_and_german_locale_switcher(client: AsyncClient) -> None:
+    # Standard POST /admin/themes/reload redirects cleanly to /admin?tab=kiosk&saved=themes_reloaded
+    redir = await client.post("/admin/themes/reload", follow_redirects=False)
+    assert redir.status_code == 303
+    assert "/admin?tab=kiosk&saved=themes_reloaded" in redir.headers["location"]
+
+    # Form POST /admin/settings/kiosk supports system, light, and dark modes + DE locale
+    save_de = await client.post(
+        "/admin/settings/kiosk",
+        data={
+            "label_default_format": "62x29mm",
+            "kiosk_default_theme": "light",
+            "kiosk_default_locale": "de",
+            "kiosk_auto_logout_seconds": "60",
+        },
+        follow_redirects=False,
+    )
+    assert save_de.status_code == 303
+
+    dash_de = await client.get("/")
+    assert dash_de.status_code == 200
+    assert 'lang="de"' in dash_de.text
+    assert 'data-theme="light"' in dash_de.text
+    assert 'data-theme-mode="light"' in dash_de.text
+    assert "Hell" in dash_de.text
+    assert "Dunkel" in dash_de.text
+    stripped_de = dash_de.text.replace("⌘K", "")
+    assert not EMOJI_RE.findall(stripped_de)
+

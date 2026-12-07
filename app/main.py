@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import api_router, views_router
-from app.services import AuthService, InventoryService
+from app.services import AuthService, InventoryService, get_theme_loader_service
 
 
 @asynccontextmanager
@@ -17,6 +17,9 @@ async def lifespan(_app: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
+    get_theme_loader_service().reload_themes()
 
     await init_db()
     session_factory = get_session_factory()
@@ -31,6 +34,8 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
 
     application = FastAPI(
         title="BEAKER — Workshop Inventory & Smart-Shelf Kiosk",
@@ -42,6 +47,16 @@ def create_app() -> FastAPI:
     static_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     application.mount("/uploads", StaticFiles(directory=str(settings.uploads_dir)), name="uploads")
+    application.mount(
+        "/custom-themes/assets",
+        StaticFiles(directory=str(settings.custom_theme_assets_dir)),
+        name="custom_theme_assets",
+    )
+    application.mount(
+        "/custom-themes",
+        StaticFiles(directory=str(settings.custom_themes_dir)),
+        name="custom_themes",
+    )
 
     application.include_router(api_router)
     application.include_router(views_router)

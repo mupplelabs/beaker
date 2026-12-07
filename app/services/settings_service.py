@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import SystemSetting, utcnow
 from app.services.footprint_service import get_footprint_service
+from app.services.theme_service import get_theme_loader_service
 
 SECRET_MASK = "••••••••"
 
@@ -104,7 +105,7 @@ class EffectiveLLMConfig:
 @dataclass
 class EffectiveKioskConfig:
     label_default_format: Literal["62x29mm", "a4"]
-    kiosk_default_theme: Literal["dark", "light"]
+    kiosk_default_theme: str
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
@@ -398,9 +399,9 @@ class SettingsService:
         theme_raw = str(
             rows["kiosk.default_theme"].value_json
             if "kiosk.default_theme" in rows
-            else "dark"
-        ).lower()
-        theme: Literal["dark", "light"] = "light" if theme_raw == "light" else "dark"
+            else "system"
+        ).strip().lower()
+        theme = get_theme_loader_service().normalize_theme_choice(theme_raw, fallback="system")
 
         loc_raw = str(
             rows["kiosk.default_locale"].value_json
@@ -442,6 +443,7 @@ class SettingsService:
         llm = await cls.get_effective_llm_config(session)
         kiosk = await cls.get_effective_kiosk_config(session)
         profiles = await cls.get_all_llm_profiles_public(session)
+        theme_loader = get_theme_loader_service()
         return {
             "runtime": {
                 "llm.provider": llm.provider,
@@ -456,6 +458,10 @@ class SettingsService:
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
             },
+            "themes": {
+                "builtin": [t.to_dict() for t in theme_loader.builtin_themes()],
+                "custom": [t.to_dict() for t in theme_loader.get_custom_themes()],
+            },
             "llm_profiles": profiles,
             "readonly_env": cls.get_readonly_env_info(),
         }
@@ -464,13 +470,16 @@ class SettingsService:
     def get_readonly_env_info() -> dict[str, Any]:
         env = get_settings()
         fp_service = get_footprint_service()
+        theme_loader = get_theme_loader_service()
         is_default_secret = env.secret_key in ("", "beaker-dev-secret-change-me", "changeme")
         return {
             "AUTH_MODE": env.auth_mode,
             "DATABASE_URL": _sanitize_database_url(env.database_url),
             "DATA_DIR": str(env.data_dir),
+            "CUSTOM_THEMES_DIR": str(env.custom_themes_dir),
             "SECRET_KEY": f"{SECRET_MASK} (default)" if is_default_secret else SECRET_MASK,
             "PARTLENS_ENABLED": env.partlens_enabled,
             "footprints_indexed": fp_service.total_count,
             "footprints_with_graphics": fp_service.image_count,
+            "custom_themes_loaded": len(theme_loader.get_custom_themes()),
         }

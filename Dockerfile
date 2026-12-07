@@ -17,7 +17,7 @@ COPY plugins ./plugins
 COPY scripts ./scripts
 COPY THIRD_PARTY_NOTICES.md README.md ./
 
-RUN mkdir -p /data/uploads /data/backups
+RUN mkdir -p /data/uploads /data/backups /data/custom_themes/assets
 
 EXPOSE 8000
 

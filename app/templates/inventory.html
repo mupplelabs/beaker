@@ -20,7 +20,7 @@
     class="admin-tab-btn"
     style="text-decoration: none;"
   >
-    <span>🔌 {{ t("nav.domain_electronics") }}</span>
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("cpu", size=16) }} <span>{{ t("nav.domain_electronics") }}</span></span>
     <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
   </a>
 
@@ -31,7 +31,7 @@
     class="admin-tab-btn"
     style="text-decoration: none;"
   >
-    <span>🧵 {{ t("nav.domain_filaments") }}</span>
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("spool", size=16) }} <span>{{ t("nav.domain_filaments") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
     <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
   </a>
@@ -43,7 +43,7 @@
     class="admin-tab-btn"
     style="text-decoration: none;"
   >
-    <span>🔩 {{ t("nav.domain_fasteners") }}</span>
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("wrench", size=16) }} <span>{{ t("nav.domain_fasteners") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
     <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
   </a>
@@ -55,7 +55,7 @@
     class="admin-tab-btn"
     style="text-decoration: none;"
   >
-    <span>📚 {{ t("nav.domain_literature") }}</span>
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("book-open", size=16) }} <span>{{ t("nav.domain_literature") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
     <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
   </a>

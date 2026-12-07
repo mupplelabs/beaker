@@ -64,7 +64,7 @@
 >
   {% if item_saved is defined and item_saved %}
     <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 16px;">
-      <strong>✓ {{ t("item.saved_msg") }}</strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("item.saved_msg") }}</span></strong>
     </div>
   {% endif %}
 
@@ -90,9 +90,9 @@
       <h1>
         {{ item.name }}
         {% if summary.is_low_stock %}
-          <span class="badge badge-warn" style="vertical-align: middle;">▲ {{ t("dashboard.low_stock_badge") }}</span>
+          <span class="badge badge-warn" style="vertical-align: middle;">{{ icon("alert-triangle", size=14) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
         {% else %}
-          <span class="badge badge-ok" style="vertical-align: middle;">✓ {{ summary.total_quantity | qty }} {{ item.unit }}</span>
+          <span class="badge badge-ok" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ summary.total_quantity | qty }} {{ item.unit }}</span></span>
         {% endif %}
       </h1>
       {% if item.description %}
@@ -110,7 +110,8 @@
           {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
           @click="startDetailEdit()"
         >
-          ✏️ {{ t("item.edit_btn") }}
+          {{ icon("edit", size=16) }}
+          <span>{{ t("item.edit_btn") }}</span>
         </button>
 
         <div
@@ -122,7 +123,8 @@
             {{ t("common.cancel") }}
           </button>
           <button type="submit" form="item-detail-edit-form" id="detail-edit-save-top-btn" class="btn btn-accent">
-            ✓ {{ t("item.save_btn") }}
+            {{ icon("check", size=16) }}
+            <span>{{ t("item.save_btn") }}</span>
           </button>
         </div>
       {% endif %}
@@ -153,7 +155,7 @@
 
       {% if fp_resolved and fp_resolved.get("image_url") %}
         <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
-          <div style="width: 68px; height: 68px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; padding: 4px; flex-shrink: 0;">
+          <div class="footprint-preview-badge" style="width: 68px; height: 68px;">
             <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
           </div>
           <div style="min-inline-size: 0;">
@@ -379,7 +381,8 @@
                 {{ t("common.cancel") }}
               </button>
               <button type="submit" class="btn btn-accent">
-                ✓ {{ t("item.save_btn") }}
+                {{ icon("check", size=16) }}
+                <span>{{ t("item.save_btn") }}</span>
               </button>
             </div>
           </form>

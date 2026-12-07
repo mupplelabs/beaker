@@ -29,7 +29,7 @@ class LLMModelsQueryRequest(BaseModel):
 
 class KioskSettingsUpdateRequest(BaseModel):
     label_default_format: Literal["62x29mm", "a4"] = "62x29mm"
-    kiosk_default_theme: Literal["dark", "light"] = "dark"
+    kiosk_default_theme: str = Field(default="system", min_length=1, max_length=120)
     kiosk_default_locale: Literal["en", "de"] = "en"
     kiosk_auto_logout_seconds: int = Field(default=60, ge=10, le=86400)
     kiosk_force_touch_mode: bool = False

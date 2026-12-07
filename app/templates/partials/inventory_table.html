@@ -41,7 +41,7 @@
   <div class="empty-state">
     <h2>{{ dom_lbl }} · {{ phase_lbl }}</h2>
     <p>{{ t("inventory.domain_empty_phase2", domain=dom_lbl, phase=phase_lbl) }}</p>
-    <a href="/inventory?domain=electronics" class="btn btn-primary">🔌 {{ t("nav.domain_electronics") }}</a>
+    <a href="/inventory?domain=electronics" class="btn btn-primary">{{ icon("cpu", size=16) }} <span>{{ t("nav.domain_electronics") }}</span></a>
   </div>
 {% else %}
   <div class="empty-state">

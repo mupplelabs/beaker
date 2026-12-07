@@ -34,7 +34,7 @@
         :tabindex="activeTab === 'llm' ? '0' : '-1'"
         @click.prevent="selectTab('llm', false)"
       >
-        <span>✨ {{ t("admin.tab_llm") }}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("sparkles", size=16) }} <span>{{ t("admin.tab_llm") }}</span></span>
       </button>
     {% endif %}
 
@@ -52,7 +52,7 @@
         :tabindex="activeTab === 'kiosk' ? '0' : '-1'"
         @click.prevent="selectTab('kiosk', false)"
       >
-        <span>🏷 {{ t("admin.tab_kiosk") }}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("tag", size=16) }} <span>{{ t("admin.tab_kiosk") }}</span></span>
       </button>
     {% endif %}
 
@@ -70,7 +70,7 @@
         :tabindex="activeTab === 'categories' ? '0' : '-1'"
         @click.prevent="selectTab('categories', false)"
       >
-        <span>🗂 {{ t("admin.tab_categories") }}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("folder-tree", size=16) }} <span>{{ t("admin.tab_categories") }}</span></span>
       </button>
     {% endif %}
 
@@ -88,7 +88,7 @@
         :tabindex="activeTab === 'backup' ? '0' : '-1'"
         @click.prevent="selectTab('backup', false)"
       >
-        <span>💾 {{ t("admin.tab_backup") }}</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("hard-drive", size=16) }} <span>{{ t("admin.tab_backup") }}</span></span>
       </button>
     {% endif %}
   </div>

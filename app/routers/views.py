@@ -43,6 +43,8 @@ from app.services import (
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    get_theme_loader_service,
+    render_icon,
     require_any_permission,
     require_permission,
 )
@@ -65,6 +67,8 @@ def _format_qty(val: float | int | None) -> str:
 
 
 templates.env.filters["qty"] = _format_qty
+templates.env.globals["icon"] = render_icon
+templates.env.globals["render_svg_icon"] = render_icon
 
 
 async def _base_context(
@@ -133,6 +137,9 @@ async def _base_context(
     else:
         force_kiosk_mode = kiosk_cfg.kiosk_force_touch_mode
 
+    theme_loader = get_theme_loader_service()
+    theme_ctx = theme_loader.resolve_theme_context(kiosk_cfg.kiosk_default_theme)
+
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
@@ -141,6 +148,10 @@ async def _base_context(
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
+        "theme_ctx": theme_ctx,
+        "theme_registry_json": json.dumps(theme_ctx["theme_registry"], ensure_ascii=False),
+        "custom_themes": theme_ctx["custom_themes"],
+        "builtin_themes": theme_ctx["builtin_themes"],
         "llm_model_label": llm_cfg.model,
         "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
@@ -2781,7 +2792,7 @@ async def test_llm_connection_htmx(
 async def save_kiosk_settings_form(
     request: Request,
     label_default_format: str = Form(default="62x29mm"),
-    kiosk_default_theme: str = Form(default="dark"),
+    kiosk_default_theme: str = Form(default="system"),
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
@@ -2789,11 +2800,15 @@ async def save_kiosk_settings_form(
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     force_touch_bool = kiosk_force_touch_mode.strip().lower() in ("true", "1", "yes", "on")
+    theme_choice = get_theme_loader_service().normalize_theme_choice(
+        kiosk_default_theme,
+        fallback="system",
+    )
     await SettingsService.update_many(
         session,
         {
             "label.default_format": "a4" if label_default_format.lower() == "a4" else "62x29mm",
-            "kiosk.default_theme": "light" if kiosk_default_theme.lower() == "light" else "dark",
+            "kiosk.default_theme": theme_choice,
             "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
             "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
             "kiosk.force_touch_mode": force_touch_bool,
@@ -2804,6 +2819,25 @@ async def save_kiosk_settings_form(
         ctx = await _admin_context(request, session, current_user, tab="kiosk", saved="kiosk")
         return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
     return RedirectResponse(url="/admin?tab=kiosk&saved=kiosk", status_code=303)
+
+
+@router.post("/admin/themes/reload")
+async def reload_custom_themes_admin_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    get_theme_loader_service().reload_themes()
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="kiosk",
+            saved="themes_reloaded",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
+    return RedirectResponse(url="/admin?tab=kiosk&saved=themes_reloaded", status_code=303)
 
 
 @router.post("/admin/categories/create")

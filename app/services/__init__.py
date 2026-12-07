@@ -9,6 +9,7 @@ from app.services.auth_service import (
 from app.services.backup_service import BackupService
 from app.services.footprint_service import FootprintService, get_footprint_service
 from app.services.i18n_service import I18nService, get_i18n_service
+from app.services.icon_service import build_svg_sprite, render_icon, resolve_icon_name
 from app.services.image_service import ImageService, ProcessedCaptureImage
 from app.services.inventory_service import (
     CategoryStatView,
@@ -22,6 +23,14 @@ from app.services.project_service import ProjectService
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
 from app.services.settings_service import SECRET_MASK, ImmutableSettingError, SettingsService
+from app.services.theme_service import (
+    ParsedThemeHeader,
+    ThemeBranding,
+    ThemeDefinition,
+    ThemeLoaderService,
+    get_theme_loader_service,
+    parse_theme_header,
+)
 
 __all__ = [
     "AiCaptureJob",
@@ -39,6 +48,7 @@ __all__ = [
     "LLMService",
     "LocationHasStockError",
     "ParsedSearchQuery",
+    "ParsedThemeHeader",
     "PartLensSyncService",
     "ProcessedCaptureImage",
     "ProjectService",
@@ -47,9 +57,17 @@ __all__ = [
     "RestockService",
     "SECRET_MASK",
     "SettingsService",
+    "ThemeBranding",
+    "ThemeDefinition",
+    "ThemeLoaderService",
+    "build_svg_sprite",
     "get_current_user",
     "get_footprint_service",
     "get_i18n_service",
+    "get_theme_loader_service",
+    "parse_theme_header",
+    "render_icon",
     "require_any_permission",
     "require_permission",
+    "resolve_icon_name",
 ]

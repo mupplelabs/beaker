@@ -172,8 +172,11 @@
         <span
           class="badge"
           :class="resistorCalcFor(currentIndex).eSeries.exact ? 'badge-ok' : 'badge-warn'"
-          x-text="(resistorCalcFor(currentIndex).eSeries.exact ? '✓ ' : '▲ ') + resistorESeriesMessage(currentIndex)"
-        ></span>
+        >
+          <span x-show="resistorCalcFor(currentIndex).eSeries.exact">{{ icon("check", size=13) }}</span>
+          <span x-show="!resistorCalcFor(currentIndex).eSeries.exact" x-cloak>{{ icon("alert-triangle", size=13) }}</span>
+          <span x-text="resistorESeriesMessage(currentIndex)"></span>
+        </span>
         <button
           type="button"
           class="btn resistor-esnap-btn"

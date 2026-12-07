@@ -1,18 +1,18 @@
 {% if backup_created %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("data.backup_created_msg", name=backup_created) }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("data.backup_created_msg", name=backup_created) }}</span></strong>
   </div>
 {% endif %}
 
 {% if imported_count is not none %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("data.import_success", imported=imported_count, skipped=skipped_count or 0) }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("data.import_success", imported=imported_count, skipped=skipped_count or 0) }}</span></strong>
   </div>
 {% endif %}
 
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
-    <strong>▲ {{ error_msg }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
 

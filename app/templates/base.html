@@ -1,31 +1,94 @@
+{% from "macros/icons.html" import icon %}
 <!DOCTYPE html>
-<html lang="{{ locale }}" data-theme="{{ kiosk_cfg.kiosk_default_theme }}">
+<html
+  lang="{{ locale }}"
+  data-theme="{{ theme_ctx.initial_base_theme }}"
+  data-theme-mode="{{ theme_ctx.default_theme_mode }}"
+  {% if theme_ctx.active_custom_theme %}data-custom-theme="{{ theme_ctx.active_custom_theme.id }}"{% endif %}
+>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="{{ kiosk_cfg.kiosk_default_theme }}">
+  <meta name="color-scheme" content="{{ theme_ctx.initial_base_theme }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="{{ t('app.title') }}">
   <title>{% block title %}{{ t("app.title") }} — {{ t("app.subtitle") }}{% endblock %}</title>
 
+  <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
+  <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=34">
+  <link
+    id="beaker-custom-theme-css"
+    rel="stylesheet"
+    href="{{ theme_ctx.active_custom_theme.css_url if theme_ctx.active_custom_theme else '' }}"
+    {% if not theme_ctx.active_custom_theme %}disabled{% endif %}
+  >
+
   <script>
+    window.BEAKER_DEFAULT_THEME = {{ theme_ctx.default_theme_mode | tojson }};
+    window.BEAKER_THEMES = {{ theme_registry_json | safe }};
     (function () {
       try {
-        var saved = localStorage.getItem("beaker_theme") || "{{ kiosk_cfg.kiosk_default_theme }}";
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.setAttribute("data-theme", saved);
-          var meta = document.querySelector('meta[name="color-scheme"]');
-          if (meta) meta.setAttribute("content", saved);
+        var registry = window.BEAKER_THEMES || {};
+        var fallbackMode = window.BEAKER_DEFAULT_THEME || "system";
+        var rawSaved = null;
+        try {
+          rawSaved = localStorage.getItem("beaker_theme");
+        } catch (_storageErr) {}
+        var mode = String(rawSaved || fallbackMode).trim().toLowerCase();
+        if (mode !== "system" && mode !== "light" && mode !== "dark" && !(mode in registry)) {
+          mode = fallbackMode;
+        }
+        var customEntry = (mode !== "system" && mode !== "light" && mode !== "dark") ? registry[mode] : null;
+        var base = "light";
+        if (mode === "system") {
+          base = (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+        } else if (mode === "dark") {
+          base = "dark";
+        } else if (customEntry) {
+          base = customEntry.base === "dark" ? "dark" : "light";
+        }
+        var root = document.documentElement;
+        root.setAttribute("data-theme", base);
+        root.setAttribute("data-theme-mode", mode);
+        if (customEntry) {
+          root.setAttribute("data-custom-theme", customEntry.id);
+        } else {
+          root.removeAttribute("data-custom-theme");
+        }
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.setAttribute("content", base);
+
+        var customLink = document.getElementById("beaker-custom-theme-css");
+        if (customLink) {
+          if (customEntry && customEntry.css_url) {
+            customLink.removeAttribute("disabled");
+            customLink.setAttribute("href", customEntry.css_url);
+          } else {
+            customLink.setAttribute("disabled", "disabled");
+            customLink.setAttribute("href", "");
+          }
+        }
+
+        var branding = (customEntry && customEntry.branding) || (registry[base] && registry[base].branding);
+        if (branding) {
+          var fav = document.getElementById("beaker-favicon");
+          if (fav && branding.favicon) fav.setAttribute("href", branding.favicon);
+          var touch = document.getElementById("beaker-apple-touch-icon");
+          if (touch && branding.apple_touch_icon) touch.setAttribute("href", branding.apple_touch_icon);
+          window.__BEAKER_INITIAL_LOGO = branding.app_logo || "";
         }
       } catch (_e) {}
     })();
     window.BEAKER_I18N = {{ i18n_json | safe }};
   </script>
 
-  <link rel="stylesheet" href="/static/css/beaker.css?v=33">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
-  <script src="/static/js/resistor_scanner.js?v=33" defer></script>
-  <script src="/static/js/beaker.js?v=33" defer></script>
-  <script src="/static/js/resistor_tool.js?v=26" defer></script>
+  <script src="/static/js/resistor_scanner.js?v=34" defer></script>
+  <script src="/static/js/beaker.js?v=34" defer></script>
+  <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
 <body
@@ -49,18 +112,28 @@
         aria-label="{{ t('nav.sidebar_toggle') }}"
         title="{{ t('nav.sidebar_toggle') }}"
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true">
-          <path d="M4 6h16M4 12h16M4 18h16"/>
-        </svg>
+        {{ icon("menu", size=18) }}
       </button>
 
       <a href="/" class="brand-link" aria-label="{{ t('app.title') }}">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M10 2v7.31L4.85 18.5A2 2 0 0 0 6.6 21.5h10.8a2 2 0 0 0 1.75-3L14 9.31V2"/>
-            <path d="M8.5 2h7"/>
-            <path d="M7 15h10"/>
-          </svg>
+          <img
+            id="beaker-brand-logo"
+            class="brand-logo-img"
+            src="{{ theme_ctx.initial_branding.app_logo }}"
+            alt=""
+            width="34"
+            height="34"
+            onerror="this.onerror=null;this.src=(document.documentElement.getAttribute('data-theme')==='dark'?'/static/branding/beaker-logo-dark.svg':'/static/branding/beaker-logo-light.svg');"
+          >
+          <script>
+            if (window.__BEAKER_INITIAL_LOGO) {
+              var _el = document.getElementById("beaker-brand-logo");
+              if (_el && _el.getAttribute("src") !== window.__BEAKER_INITIAL_LOGO) {
+                _el.setAttribute("src", window.__BEAKER_INITIAL_LOGO);
+              }
+            }
+          </script>
         </span>
         <span class="brand-wordmark">{{ t("app.title") }}</span>
       </a>
@@ -70,7 +143,10 @@
       {% else %}
         <span class="badge badge-info mono hide-on-mobile hide-on-tablet-compact" x-show="!kioskMode">{{ current_user.username }}</span>
       {% endif %}
-      <span class="badge badge-warn hide-on-mobile" x-show="kioskMode" x-cloak>👆 {{ t("app.kiosk_badge") }}</span>
+      <span class="badge badge-warn hide-on-mobile" x-show="kioskMode" x-cloak>
+        {{ icon("pointer", size=14) }}
+        <span>{{ t("app.kiosk_badge") }}</span>
+      </span>
     </div>
 
     <!-- Center Zone: Global HTMX Omni-Search (Fullscreen Focus Overlay on < 768px) -->
@@ -82,10 +158,7 @@
       <div class="omni-mobile-bar">
         <form action="/inventory" method="GET" class="omni-input-wrap" role="search">
           <span class="omni-search-icon" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <circle cx="11" cy="11" r="8"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
+            {{ icon("search", size=16) }}
           </span>
           <label for="omni-search-input" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
           <input
@@ -138,7 +211,7 @@
       </div>
     </div>
 
-    <!-- Right Zone: Mobile Search Icon, + Capture, Scan QR (Desktop/Tablet), Tools, Theme, EN/DE, Admin -->
+    <!-- Right Zone: Mobile Search Icon, + Capture, Scan QR, Tools, 3-Way Theme Switcher, EN/DE, Admin -->
     <div class="topbar-right">
       <button
         type="button"
@@ -148,14 +221,11 @@
         aria-label="{{ t('nav.omni_open_mobile') }}"
         title="{{ t('nav.omni_open_mobile') }}"
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
-          <circle cx="11" cy="11" r="8"/>
-          <path d="m21 21-4.3-4.3"/>
-        </svg>
+        {{ icon("search", size=18) }}
       </button>
 
       <a href="/items/capture" class="btn btn-primary topbar-action-btn" aria-label="{{ t('nav.capture') }}">
-        <span aria-hidden="true">+</span>
+        {{ icon("plus", size=16) }}
         <span class="topbar-btn-label">{{ t("nav.capture") }}</span>
       </a>
 
@@ -166,7 +236,7 @@
         aria-label="{{ t('nav.scan_qr') }}"
         title="{{ t('nav.scan_qr') }}"
       >
-        <span aria-hidden="true">⛶</span>
+        {{ icon("scan", size=16) }}
         <span class="topbar-btn-label">{{ t("nav.scan_qr") }}</span>
       </button>
 
@@ -177,22 +247,68 @@
         aria-label="{{ t('nav.tools_drawer') }}"
         title="{{ t('nav.tools_drawer') }}"
       >
-        <span aria-hidden="true">⚡</span>
+        {{ icon("zap", size=16) }}
         <span class="topbar-btn-label hide-on-tablet-compact">{{ t("nav.tools_drawer") }}</span>
       </button>
 
-      <button
-        type="button"
-        class="btn btn-icon-compact"
-        onclick="window.toggleBeakerTheme()"
-        aria-label="{{ t('nav.theme_toggle') }}"
-        title="{{ t('nav.theme_toggle') }}"
-      >
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-          <circle cx="12" cy="12" r="4"/>
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-        </svg>
-      </button>
+      <!-- Flicker-Free 3-Way Theme Switcher (System / Light / Dark) + Custom User Themes -->
+      <div class="theme-switcher-wrap">
+        <div id="beaker-theme-switcher" class="theme-switcher" role="group" aria-label="{{ t('nav.theme_toggle') }}">
+          <button
+            type="button"
+            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'system' %}is-active{% endif %}"
+            data-theme-option="system"
+            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'system' else 'false' }}"
+            onclick="window.setBeakerTheme('system')"
+            title="{{ t('nav.theme_system') }}"
+            aria-label="{{ t('nav.theme_system') }}"
+          >
+            {{ icon("monitor", size=15) }}
+            <span class="theme-seg-label">{{ t("nav.theme_system") }}</span>
+          </button>
+          <button
+            type="button"
+            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'light' %}is-active{% endif %}"
+            data-theme-option="light"
+            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'light' else 'false' }}"
+            onclick="window.setBeakerTheme('light')"
+            title="{{ t('nav.theme_light') }}"
+            aria-label="{{ t('nav.theme_light') }}"
+          >
+            {{ icon("sun", size=15) }}
+            <span class="theme-seg-label">{{ t("nav.theme_light") }}</span>
+          </button>
+          <button
+            type="button"
+            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'dark' %}is-active{% endif %}"
+            data-theme-option="dark"
+            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'dark' else 'false' }}"
+            onclick="window.setBeakerTheme('dark')"
+            title="{{ t('nav.theme_dark') }}"
+            aria-label="{{ t('nav.theme_dark') }}"
+          >
+            {{ icon("moon", size=15) }}
+            <span class="theme-seg-label">{{ t("nav.theme_dark") }}</span>
+          </button>
+        </div>
+
+        {% if custom_themes %}
+          <label for="topbar-custom-theme-select" class="visually-hidden">{{ t("nav.theme_custom_group") }}</label>
+          <select
+            id="topbar-custom-theme-select"
+            class="theme-custom-select"
+            aria-label="{{ t('nav.theme_custom_group') }}"
+            onchange="if (this.value) { window.setBeakerTheme(this.value); } else { window.setBeakerTheme('system'); }"
+          >
+            <option value="">{{ t("nav.theme_custom_group") }}…</option>
+            {% for ct in custom_themes %}
+              <option value="{{ ct.id }}" {% if theme_ctx.default_theme_mode == ct.id %}selected{% endif %}>
+                {{ ct.name }}
+              </option>
+            {% endfor %}
+          </select>
+        {% endif %}
+      </div>
 
       {% set target_lang = "de" if locale == "en" else "en" %}
       <a
@@ -212,7 +328,7 @@
           title="{{ t('nav.admin') }}"
           {% if active_nav == "admin" %}aria-current="page"{% endif %}
         >
-          <span aria-hidden="true">⚙️</span>
+          {{ icon("settings", size=18) }}
         </a>
       {% endif %}
     </div>
@@ -223,20 +339,25 @@
        ======================================================================= -->
   <nav class="kiosk-quickbar no-print" aria-label="{{ t('nav.mode_kiosk') }}">
     <a href="/" class="btn {% if active_nav == 'dashboard' %}btn-primary{% endif %}">
-      🏠 {{ t("nav.kiosk_home") }}
+      {{ icon("layout-dashboard", size=18) }}
+      <span>{{ t("nav.kiosk_home") }}</span>
     </a>
     <a href="/inventory" class="btn {% if active_nav == 'inventory' %}btn-primary{% endif %}">
-      📦 {{ t("nav.inventory") }}
+      {{ icon("package", size=18) }}
+      <span>{{ t("nav.inventory") }}</span>
     </a>
     <a href="/locations" class="btn {% if active_nav == 'locations' %}btn-primary{% endif %}">
-      🗄️ {{ t("nav.locations") }}
+      {{ icon("archive", size=18) }}
+      <span>{{ t("nav.locations") }}</span>
     </a>
     <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
-      📋 {{ t("nav.projects") }}
+      {{ icon("clipboard-list", size=18) }}
+      <span>{{ t("nav.projects") }}</span>
       <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
     </a>
     <a href="/restock" class="btn {% if active_nav == 'restock' %}btn-primary{% endif %}">
-      🛒 {{ t("nav.restock") }}
+      {{ icon("shopping-cart", size=18) }}
+      <span>{{ t("nav.restock") }}</span>
       {% if restock_count > 0 %}
         <span class="nav-count-pill">{{ restock_count }}</span>
       {% endif %}
@@ -272,7 +393,7 @@
             title="{{ t('nav.dashboard') }}"
           >
             <span class="sidebar-link-main">
-              <span aria-hidden="true">🏠</span>
+              {{ icon("layout-dashboard", size=18) }}
               <span class="sidebar-text">{{ t("nav.dashboard") }}</span>
             </span>
           </a>
@@ -288,7 +409,7 @@
                 title="{{ t('nav.inventory') }}"
               >
                 <span class="sidebar-link-main">
-                  <span aria-hidden="true">📦</span>
+                  {{ icon("package", size=18) }}
                   <span class="sidebar-text">{{ t("nav.inventory") }}</span>
                 </span>
                 <span class="badge mono sidebar-badge">{{ electronics_item_count | default(0) }}</span>
@@ -301,7 +422,8 @@
                 :aria-expanded="inventoryMenuOpen.toString()"
                 aria-label="Toggle inventory modules"
               >
-                <span class="mono" x-text="inventoryMenuOpen ? '▾' : '▸'">▾</span>
+                <span x-show="inventoryMenuOpen">{{ icon("chevron-down", size=16) }}</span>
+                <span x-show="!inventoryMenuOpen" x-cloak>{{ icon("chevron-right", size=16) }}</span>
               </button>
             </div>
 
@@ -310,28 +432,40 @@
                 href="/inventory?domain=electronics"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
               >
-                <span>🔌 {{ t("nav.domain_electronics") }}</span>
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                  {{ icon("cpu", size=15) }}
+                  <span>{{ t("nav.domain_electronics") }}</span>
+                </span>
                 <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
               </a>
               <a
                 href="/inventory?domain=filament"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
               >
-                <span>🧵 {{ t("nav.domain_filaments") }}</span>
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                  {{ icon("spool", size=15) }}
+                  <span>{{ t("nav.domain_filaments") }}</span>
+                </span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
               </a>
               <a
                 href="/inventory?domain=fasteners"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
               >
-                <span>🔩 {{ t("nav.domain_fasteners") }}</span>
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                  {{ icon("wrench", size=15) }}
+                  <span>{{ t("nav.domain_fasteners") }}</span>
+                </span>
                 <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
               </a>
               <a
                 href="/inventory?domain=literature"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
               >
-                <span>📚 {{ t("nav.domain_literature") }}</span>
+                <span style="display: inline-flex; align-items: center; gap: 6px;">
+                  {{ icon("book-open", size=15) }}
+                  <span>{{ t("nav.domain_literature") }}</span>
+                </span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
               </a>
             </div>
@@ -345,7 +479,7 @@
             title="{{ t('nav.locations') }}"
           >
             <span class="sidebar-link-main">
-              <span aria-hidden="true">🗄️</span>
+              {{ icon("archive", size=18) }}
               <span class="sidebar-text">{{ t("nav.locations") }}</span>
             </span>
             <span class="badge mono sidebar-badge">{{ global_bin_count | default(0) }}</span>
@@ -359,7 +493,7 @@
             title="{{ t('nav.capture_full') }}"
           >
             <span class="sidebar-link-main">
-              <span aria-hidden="true">✨</span>
+              {{ icon("sparkles", size=18) }}
               <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
             </span>
           </a>
@@ -372,7 +506,7 @@
             title="{{ t('nav.projects') }}"
           >
             <span class="sidebar-link-main">
-              <span aria-hidden="true">📋</span>
+              {{ icon("clipboard-list", size=18) }}
               <span class="sidebar-text">{{ t("nav.projects") }}</span>
             </span>
             <span class="phase-pill sidebar-badge">{{ t("nav.phase2_badge") }}</span>
@@ -386,7 +520,7 @@
             title="{{ t('nav.restock') }}"
           >
             <span class="sidebar-link-main">
-              <span aria-hidden="true">🛒</span>
+              {{ icon("shopping-cart", size=18) }}
               <span class="sidebar-text">{{ t("nav.restock") }}</span>
             </span>
             {% if restock_count > 0 %}
@@ -405,7 +539,7 @@
               title="{{ t('nav.admin') }}"
             >
               <span class="sidebar-link-main">
-                <span aria-hidden="true">⚙️</span>
+                {{ icon("settings", size=18) }}
                 <span class="sidebar-text">{{ t("nav.admin") }}</span>
               </span>
             </a>
@@ -441,11 +575,13 @@
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
             <a href="/items/capture?job_id={{ active_ai_job.job_id }}" class="btn btn-primary" style="padding: 6px 12px;">
-              {{ t("nav.ai_job_view_btn") }} →
+              <span>{{ t("nav.ai_job_view_btn") }}</span>
+              {{ icon("arrow-right", size=15) }}
             </a>
             <form action="/items/capture/jobs/{{ active_ai_job.job_id }}/cancel" method="POST">
               <button type="submit" class="btn btn-danger" style="padding: 6px 12px;">
-                ✕ {{ t("nav.ai_job_cancel_btn") }}
+                {{ icon("x", size=15) }}
+                <span>{{ t("nav.ai_job_cancel_btn") }}</span>
               </button>
             </form>
           </div>
@@ -453,14 +589,15 @@
       {% elif pending_review_job and active_nav != "capture" %}
         <div id="review-resume-global-bar" class="review-resume-global-bar no-print" role="status" aria-live="polite">
           <div style="display: flex; align-items: center; gap: 10px;">
-            <span class="badge badge-ok mono" aria-hidden="true">↺</span>
+            <span class="badge badge-ok mono" aria-hidden="true">{{ icon("rotate-ccw", size=14) }}</span>
             <strong style="color: var(--text-bright);">
               {{ t("nav.review_resume_banner", count=pending_review_count) }}
             </strong>
           </div>
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
             <a href="/items/capture" class="btn btn-primary">
-              {{ t("nav.review_resume_btn") }} →
+              <span>{{ t("nav.review_resume_btn") }}</span>
+              {{ icon("arrow-right", size=15) }}
             </a>
             <form
               action="/items/capture/jobs/dismiss"
@@ -473,7 +610,8 @@
                 value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}"
               >
               <button type="submit" class="btn">
-                ✕ {{ t("nav.review_dismiss_btn") }}
+                {{ icon("x", size=15) }}
+                <span>{{ t("nav.review_dismiss_btn") }}</span>
               </button>
             </form>
           </div>
@@ -562,11 +700,12 @@
       x-transition:leave="transition ease-in duration-100"
     >
       <div class="slide-drawer-header">
-        <h2 id="item-detail-drawer-title" style="margin: 0; font-size: 1.02rem; color: var(--text-bright);">
-          📦 {{ t("item.drawer_label") }}
+        <h2 id="item-detail-drawer-title" style="margin: 0; font-size: 1.02rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+          {{ icon("package", size=18) }}
+          <span>{{ t("item.drawer_label") }}</span>
         </h2>
         <button type="button" class="btn btn-icon-compact" @click="closeItemDrawer()" aria-label="{{ t('common.close') }}">
-          ✕
+          {{ icon("x", size=18) }}
         </button>
       </div>
 
@@ -592,7 +731,7 @@
       class="mobile-tab-item {% if active_nav == 'dashboard' %}is-active{% endif %}"
       {% if active_nav == "dashboard" %}aria-current="page"{% endif %}
     >
-      <span class="mobile-tab-icon" aria-hidden="true">🏠</span>
+      <span class="mobile-tab-icon" aria-hidden="true">{{ icon("layout-dashboard", size=19) }}</span>
       <span class="mobile-tab-label">{{ t("nav.dashboard") }}</span>
     </a>
 
@@ -601,7 +740,7 @@
       class="mobile-tab-item {% if active_nav == 'inventory' %}is-active{% endif %}"
       {% if active_nav == "inventory" %}aria-current="page"{% endif %}
     >
-      <span class="mobile-tab-icon" aria-hidden="true">📦</span>
+      <span class="mobile-tab-icon" aria-hidden="true">{{ icon("package", size=19) }}</span>
       <span class="mobile-tab-label">{{ t("nav.inventory") }}</span>
     </a>
 
@@ -612,7 +751,7 @@
       @click="openQrScanner()"
       aria-label="{{ t('nav.scan_qr') }}"
     >
-      <span class="mobile-tab-scan-ring" aria-hidden="true">⛶</span>
+      <span class="mobile-tab-scan-ring" aria-hidden="true">{{ icon("scan", size=20) }}</span>
       <span class="mobile-tab-label">{{ t("nav.scan_qr") }}</span>
     </button>
 
@@ -621,7 +760,7 @@
       class="mobile-tab-item {% if active_nav == 'locations' %}is-active{% endif %}"
       {% if active_nav == "locations" %}aria-current="page"{% endif %}
     >
-      <span class="mobile-tab-icon" aria-hidden="true">🗄️</span>
+      <span class="mobile-tab-icon" aria-hidden="true">{{ icon("archive", size=19) }}</span>
       <span class="mobile-tab-label">{{ t("nav.locations_short") }}</span>
     </a>
 
@@ -631,7 +770,7 @@
       {% if active_nav == "restock" %}aria-current="page"{% endif %}
     >
       <span class="mobile-tab-icon-wrap" aria-hidden="true">
-        <span>🛒</span>
+        <span>{{ icon("shopping-cart", size=19) }}</span>
         {% if restock_count > 0 %}
           <span class="mobile-tab-badge">{{ restock_count }}</span>
         {% endif %}

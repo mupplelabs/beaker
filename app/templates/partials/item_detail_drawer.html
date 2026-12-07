@@ -16,7 +16,7 @@
   <div class="drawer-detail-scroll">
     {% if item_saved is defined and item_saved %}
       <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 12px; padding: 8px 12px;">
-        <strong>✓ {{ t("item.saved_msg") }}</strong>
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=15) }} <span>{{ t("item.saved_msg") }}</span></strong>
       </div>
     {% endif %}
 
@@ -61,9 +61,9 @@
           <span class="badge mono" style="color: var(--text-secondary);">{{ item.code }}</span>
 
           {% if summary.is_low_stock %}
-            <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+            <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
           {% else %}
-            <span class="badge badge-ok">✓ {{ t("dashboard.in_stock_badge") }}</span>
+            <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
           {% endif %}
         </div>
       </div>
@@ -150,8 +150,9 @@
           {% set p_st, p_loc, p_crumb = summary.stocks[0] %}
           <div class="drawer-location-row">
             <div style="min-inline-size: 0; flex: 1;">
-              <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 2px;">
-                🗄️ {{ t("item.primary_bin_label") }}
+              <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 2px; display: inline-flex; align-items: center; gap: 4px;">
+                {{ icon("archive", size=13) }}
+                <span>{{ t("item.primary_bin_label") }}</span>
               </div>
               <a
                 href="/locations/{{ p_loc.id }}"
@@ -175,7 +176,8 @@
               title="{{ t('item.pick_by_light_phase2') }}"
               style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
             >
-              💡 {{ t("locations.pick_by_light_btn") }}
+              {{ icon("lightbulb", size=15) }}
+              <span>{{ t("locations.pick_by_light_btn") }}</span>
               <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
             </button>
           </div>
@@ -240,7 +242,8 @@
               title="{{ t('item.pick_by_light_phase2') }}"
               style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
             >
-              💡 {{ t("locations.pick_by_light_btn") }}
+              {{ icon("lightbulb", size=15) }}
+              <span>{{ t("locations.pick_by_light_btn") }}</span>
               <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
             </button>
           </div>
@@ -350,7 +353,8 @@
         class="btn drawer-footer-btn"
         title="{{ t('item.print_label') }}"
       >
-        🖨️ {{ t("item.print_short") }}
+        {{ icon("printer", size=15) }}
+        <span>{{ t("item.print_short") }}</span>
       </a>
     </div>
 
@@ -360,7 +364,8 @@
           href="/items/{{ item.id }}?edit=1"
           class="btn drawer-footer-btn"
         >
-          ✏️ {{ t("item.edit_btn") }}
+          {{ icon("edit", size=15) }}
+          <span>{{ t("item.edit_btn") }}</span>
         </a>
       {% endif %}
 

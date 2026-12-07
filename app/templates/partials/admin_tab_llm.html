@@ -6,12 +6,12 @@
 >
   {% if saved == "llm" %}
     <div class="alert-banner alert-banner-emerald" role="status">
-      <strong>✓ {{ t("admin.saved_llm") }}</strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_llm") }}</span></strong>
     </div>
   {% endif %}
   {% if error_msg %}
     <div class="alert-banner alert-banner-amber" role="alert">
-      <strong>▲ {{ error_msg }}</strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
     </div>
   {% endif %}
 
@@ -82,10 +82,12 @@
             {{ t("admin.models_loading") }}
           </span>
           <span class="badge badge-ok" x-show="!loadingModels && modelsSource === 'live'" x-cloak>
-            ✓ <span x-text="beakerT('admin.models_live_badge', { count: models.length })"></span>
+            {{ icon("check", size=14) }}
+            <span x-text="beakerT('admin.models_live_badge', { count: models.length })"></span>
           </span>
           <span class="badge badge-warn" x-show="!loadingModels && modelsSource === 'fallback'" x-cloak>
-            ▲ {{ t("admin.models_fallback_badge") }}
+            {{ icon("alert-triangle", size=14) }}
+            <span>{{ t("admin.models_fallback_badge") }}</span>
           </span>
         </div>
       </div>
@@ -111,7 +113,7 @@
           :disabled="loadingModels"
         >
           <span class="spinner" x-show="loadingModels" x-cloak aria-hidden="true"></span>
-          <span x-show="!loadingModels" aria-hidden="true">↻</span>
+          <span x-show="!loadingModels" aria-hidden="true">{{ icon("refresh-cw", size=15) }}</span>
           <span>{{ t("admin.refresh_models_btn") }}</span>
         </button>
       </div>
@@ -183,7 +185,8 @@
     <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
       <button type="submit" class="btn btn-accent">
         <span id="llm-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        <span>✓ {{ t("admin.save_llm_btn") }}</span>
+        {{ icon("check", size=16) }}
+        <span>{{ t("admin.save_llm_btn") }}</span>
       </button>
 
       <button
@@ -196,7 +199,8 @@
         hx-indicator="#llm-test-spinner"
       >
         <span id="llm-test-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        <span>⚡ {{ t("admin.test_llm_btn") }}</span>
+        {{ icon("zap", size=16) }}
+        <span>{{ t("admin.test_llm_btn") }}</span>
       </button>
     </div>
   </form>
@@ -207,8 +211,9 @@
 {% if ai_telemetry is defined and ai_telemetry %}
   <section class="panel" style="max-width: 1020px; margin-top: 20px;" aria-labelledby="ai-telemetry-heading">
     <div style="margin-bottom: 14px;">
-      <h2 id="ai-telemetry-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
-        📊 {{ t("admin.telemetry_heading") }}
+      <h2 id="ai-telemetry-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+        {{ icon("bar-chart", size=18) }}
+        <span>{{ t("admin.telemetry_heading") }}</span>
       </h2>
       <p style="margin: 4px 0 0; font-size: 0.86rem; color: var(--text-secondary);">
         {{ t("admin.telemetry_desc") }}

@@ -1,11 +1,24 @@
 {% if saved == "kiosk" %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_kiosk") }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_kiosk") }}</span>
+    </strong>
+  </div>
+{% elif saved == "themes_reloaded" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.themes_reloaded_msg", count=custom_themes | length) }}</span>
+    </strong>
   </div>
 {% endif %}
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
-    <strong>▲ {{ error_msg }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
   </div>
 {% endif %}
 
@@ -38,12 +51,26 @@
       <div class="field-group">
         <label for="kiosk-default-theme">{{ t("admin.theme_default_label") }}</label>
         <select id="kiosk-default-theme" name="kiosk_default_theme">
-          <option value="dark" {% if kiosk_cfg.kiosk_default_theme == "dark" %}selected{% endif %}>
-            {{ t("admin.theme_dark") }}
-          </option>
-          <option value="light" {% if kiosk_cfg.kiosk_default_theme == "light" %}selected{% endif %}>
-            {{ t("admin.theme_light") }}
-          </option>
+          <optgroup label="{{ t('admin.theme_builtin_group') }}">
+            <option value="system" {% if kiosk_cfg.kiosk_default_theme == "system" %}selected{% endif %}>
+              {{ t("admin.theme_system") }}
+            </option>
+            <option value="light" {% if kiosk_cfg.kiosk_default_theme == "light" %}selected{% endif %}>
+              {{ t("admin.theme_light") }}
+            </option>
+            <option value="dark" {% if kiosk_cfg.kiosk_default_theme == "dark" %}selected{% endif %}>
+              {{ t("admin.theme_dark") }}
+            </option>
+          </optgroup>
+          {% if custom_themes %}
+            <optgroup label="{{ t('admin.theme_custom_group') }}">
+              {% for ct in custom_themes %}
+                <option value="{{ ct.id }}" {% if kiosk_cfg.kiosk_default_theme == ct.id %}selected{% endif %}>
+                  {{ ct.name }} ({{ ct.base }})
+                </option>
+              {% endfor %}
+            </optgroup>
+          {% endif %}
         </select>
       </div>
 
@@ -87,8 +114,9 @@
             style="width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0;"
           >
           <span>
-            <span style="display: block; font-weight: 700; color: var(--text-bright);">
-              👆 {{ t("admin.force_kiosk_label") }}
+            <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text-bright);">
+              {{ icon("pointer", size=16) }}
+              <span>{{ t("admin.force_kiosk_label") }}</span>
             </span>
             <span class="field-hint" style="display: block; margin-top: 2px; font-weight: 400;">
               {{ t("admin.force_kiosk_hint") }}
@@ -99,14 +127,75 @@
 
       <button type="submit" class="btn btn-accent" style="width: 100%;">
         <span id="kiosk-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        <span>✓ {{ t("admin.save_kiosk_btn") }}</span>
+        {{ icon("check", size=16) }}
+        <span>{{ t("admin.save_kiosk_btn") }}</span>
       </button>
     </form>
+
+    <!-- Custom User Themes Discovery & Live Reload -->
+    <div style="margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border);">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <h3 style="margin: 0; font-size: 1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 7px;">
+          {{ icon("palette", size=17) }}
+          <span>{{ t("admin.custom_themes_heading") }}</span>
+        </h3>
+        <form
+          action="/admin/themes/reload"
+          method="POST"
+          hx-post="/admin/themes/reload"
+          hx-target="#admin-pane-kiosk"
+          hx-swap="innerHTML"
+          hx-indicator="#themes-reload-spinner"
+        >
+          <button type="submit" id="reload-custom-themes-btn" class="btn" style="padding: 8px 14px;">
+            <span id="themes-reload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+            {{ icon("refresh-cw", size=15) }}
+            <span>{{ t("admin.reload_themes_btn") }}</span>
+          </button>
+        </form>
+      </div>
+
+      <p class="field-hint" style="margin: 6px 0 10px;">
+        {{ t("admin.custom_themes_desc") }}
+      </p>
+
+      {% if custom_themes %}
+        <div class="custom-theme-list">
+          {% for ct in custom_themes %}
+            <div class="custom-theme-item">
+              <div>
+                <strong style="color: var(--text-bright);">{{ ct.name }}</strong>
+                <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary); margin-inline-start: 6px;">
+                  {{ ct.filename }}
+                </span>
+              </div>
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span class="badge mono">{{ ct.base }}</span>
+                {% if ct.branding.is_custom_logo %}
+                  <span class="badge badge-info mono">@app-logo</span>
+                {% endif %}
+                {% if ct.branding.is_custom_favicon %}
+                  <span class="badge badge-info mono">@favicon</span>
+                {% endif %}
+                {% if ct.branding.is_custom_apple_touch_icon %}
+                  <span class="badge badge-info mono">@apple-touch-icon</span>
+                {% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius-md);">
+          {{ t("admin.custom_themes_empty") }}
+        </div>
+      {% endif %}
+    </div>
   </div>
 
   <div class="panel">
-    <h2 style="margin-top: 0; font-size: 1.1rem; color: var(--text-bright);">
-      🔒 {{ t("admin.env_readonly_heading") }}
+    <h2 style="margin-top: 0; font-size: 1.1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+      {{ icon("lock", size=17) }}
+      <span>{{ t("admin.env_readonly_heading") }}</span>
     </h2>
     <p style="color: var(--text-secondary); font-size: 0.88rem;">
       {{ t("admin.env_readonly_desc") }}

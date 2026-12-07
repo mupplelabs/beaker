@@ -52,6 +52,7 @@ from app.services import (
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    get_theme_loader_service,
     require_any_permission,
     require_permission,
 )
@@ -898,11 +899,18 @@ async def update_kiosk_settings_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
+    theme_loader = get_theme_loader_service()
+    raw_choice = body.kiosk_default_theme.strip().lower()
+    if not theme_loader.is_valid_theme_choice(raw_choice):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+        )
     await SettingsService.update_many(
         session,
         {
             "label.default_format": body.label_default_format,
-            "kiosk.default_theme": body.kiosk_default_theme,
+            "kiosk.default_theme": raw_choice,
             "kiosk.default_locale": body.kiosk_default_locale,
             "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
             "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
@@ -1000,3 +1008,29 @@ async def get_admin_ai_usage_api(
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
     return await LLMService.get_usage_telemetry(session)
+
+
+@router.get("/admin/themes")
+async def list_admin_themes_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    return {
+        "builtin": [t.to_dict() for t in loader.builtin_themes()],
+        "custom": [t.to_dict() for t in loader.get_custom_themes()],
+        "custom_themes_dir": str(loader.settings.custom_themes_dir),
+    }
+
+
+@router.post("/admin/themes/reload")
+async def reload_admin_themes_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    custom = loader.reload_themes()
+    return {
+        "reloaded": True,
+        "count": len(custom),
+        "builtin": [t.to_dict() for t in loader.builtin_themes()],
+        "custom": [t.to_dict() for t in custom],
+    }

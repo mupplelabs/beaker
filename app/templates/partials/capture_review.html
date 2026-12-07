@@ -19,7 +19,7 @@
     {% if capture_cancelled is defined and capture_cancelled %}
       <div class="alert-banner" role="status" style="margin-bottom: 0;">
         <div>
-          <strong>✕ {{ t("capture.job_cancelled_msg") }}</strong>
+          <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("x", size=15) }} <span>{{ t("capture.job_cancelled_msg") }}</span></strong>
         </div>
       </div>
     {% endif %}
@@ -27,7 +27,7 @@
     {% if capture_error is defined and capture_error %}
       <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 0;">
         <div>
-          <strong>▲ {{ capture_error }}</strong>
+          <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
         </div>
       </div>
     {% endif %}
@@ -214,20 +214,22 @@
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         {% if is_multi %}
           <span class="badge badge-ok mono">
-            ✓ {{ t("capture.multi_detected_banner", count=items_list | length, boxes=(box_list | length) or (items_list | length)) }}
+            {{ icon("check", size=14) }}
+            <span>{{ t("capture.multi_detected_banner", count=items_list | length, boxes=(box_list | length) or (items_list | length)) }}</span>
           </span>
         {% elif draft.detected_quantity > 1 and eff_staged_url %}
           <span class="badge badge-info mono">
-            ✓ {{ t("capture.detected_qty_badge", qty=draft.detected_quantity) }}
+            {{ icon("check", size=14) }}
+            <span>{{ t("capture.detected_qty_badge", qty=draft.detected_quantity) }}</span>
           </span>
         {% endif %}
 
         {% if capture_cancelled is defined and capture_cancelled %}
-          <span class="badge badge-info">✕ {{ t("capture.job_cancelled_msg") }}</span>
+          <span class="badge badge-info">{{ icon("x", size=14) }} <span>{{ t("capture.job_cancelled_msg") }}</span></span>
         {% endif %}
 
         {% if capture_error is defined and capture_error %}
-          <span class="badge badge-warn">▲ {{ capture_error }}</span>
+          <span class="badge badge-warn">{{ icon("alert-triangle", size=14) }} <span>{{ capture_error }}</span></span>
         {% endif %}
       </div>
     </div>
@@ -276,7 +278,7 @@
               >
                 <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
                   <div class="visual-toolbar-left">
-                    <!-- Segmented Icon Switch: [ 🖼 Overview | 🔍 Marking Loupe ] -->
+                    <!-- Segmented Icon Switch: [ Overview | Marking Loupe ] -->
                     <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
                       <button
                         type="button"
@@ -315,7 +317,7 @@
                       </button>
                     </div>
 
-                    <!-- Mode Tool & General Zoom Controls beside Switch: [ ⬚ Draw ] | [ − 100% + ] [ ⛶ Fit ] in Overview -->
+                    <!-- Mode Tool & General Zoom Controls beside Switch: [ Draw ] | [ - 100% + ] [ Fit ] in Overview -->
                     <div
                       class="visual-overview-tools"
                       x-show="stageViewMode === 'overview'"
@@ -436,7 +438,7 @@
                     </div>
                   </div>
 
-                  <!-- Right Side (exact L->R order): 1. ◀ 1/4 ▶ + [⑂] · 2. [↺] · 3. ✨ KI · 4. [📝] · 5. | [🗑] -->
+                  <!-- Right Side (exact L->R order): 1. Prev 1/4 Next + [Split] · 2. [Reset] · 3. AI · 4. [Note] · 5. | [Delete] -->
                   <div class="visual-toolbar-right">
                     <div
                       class="macro-instance-cluster"
@@ -744,8 +746,10 @@
                 <div class="inspector-header-title-row">
                   <span
                     class="inspector-header-index mono"
-                    x-text="fullImageSelected ? '🖼️' : ('#' + (currentIndex + 1))"
-                  >#1</span>
+                  >
+                    <span x-show="fullImageSelected" x-cloak>{{ icon("image", size=15) }}</span>
+                    <span x-show="!fullImageSelected" x-text="'#' + (currentIndex + 1)">#1</span>
+                  </span>
                   <span
                     class="inspector-header-title"
                     x-text="fullImageSelected ? beakerT('capture.full_image_item') : (itemField(currentIndex, 'name') || '')"
@@ -795,7 +799,7 @@
                       x-cloak
                       aria-hidden="true"
                     ></span>
-                    <span x-show="!itemField(currentIndex, 'analyzingCrop')" aria-hidden="true">✨</span>
+                    <span x-show="!itemField(currentIndex, 'analyzingCrop')" aria-hidden="true">{{ icon("sparkles", size=15) }}</span>
                     <span x-text="itemField(currentIndex, 'analyzingCrop') ? '{{ t('capture.analyze_crop_running') }}' : '{{ t('capture.analyze_crop_btn') }}'">
                       {{ t("capture.analyze_crop_btn") }}
                     </span>
@@ -810,8 +814,10 @@
                   :class="isIncluded(currentIndex) ? 'btn-danger' : ''"
                   @click="toggleBatchItem(currentIndex)"
                 >
-                  <span x-text="isIncluded(currentIndex) ? '✕ {{ t('capture.ignore_part_btn') }}' : '↺ {{ t('capture.quick_include_btn') }}'">
-                    ✕ {{ t("capture.ignore_part_btn") }}
+                  <span x-show="isIncluded(currentIndex)">{{ icon("x", size=14) }}</span>
+                  <span x-show="!isIncluded(currentIndex)" x-cloak>{{ icon("rotate-ccw", size=14) }}</span>
+                  <span x-text="isIncluded(currentIndex) ? '{{ t('capture.ignore_part_btn') }}' : '{{ t('capture.quick_include_btn') }}'">
+                    {{ t("capture.ignore_part_btn") }}
                   </span>
                 </button>
 
@@ -826,7 +832,8 @@
                   hx-swap="innerHTML"
                   hx-push-url="/items/capture"
                 >
-                  ✕ {{ t("capture.ignore_part_btn") }}
+                  {{ icon("x", size=14) }}
+                  <span>{{ t("capture.ignore_part_btn") }}</span>
                 </button>
               </div>
             </div>
@@ -1020,7 +1027,7 @@
                             style="width: 18px; height: 18px;"
                             x-model="items[{{ idx }}].approveNewCategory"
                           >
-                          <span>★ {{ t("capture.new_category_alert") }}</span>
+                          <span style="display: inline-flex; align-items: center; gap: 5px;">{{ icon("star", size=14) }} <span>{{ t("capture.new_category_alert") }}</span></span>
                         </label>
                         <input
                           type="hidden"
@@ -1095,7 +1102,8 @@
                             style="flex-shrink: 0; font-size: 0.82rem;"
                             @click="openCatalogForBatch({{ idx }})"
                           >
-                            📐 {{ t("capture.browse_footprints") }}
+                            {{ icon("ruler", size=15) }}
+                            <span>{{ t("capture.browse_footprints") }}</span>
                           </button>
                         </div>
                       </div>
@@ -1468,7 +1476,8 @@
                             style="flex-shrink: 0; font-size: 0.82rem;"
                             @click="openCatalogForBatch(initialServerCount + dOff)"
                           >
-                            📐 {{ t("capture.browse_footprints") }}
+                            {{ icon("ruler", size=15) }}
+                            <span>{{ t("capture.browse_footprints") }}</span>
                           </button>
                         </div>
                       </div>
@@ -1695,7 +1704,7 @@
                           class="inspector-object-select-btn"
                           @click="selectFullImageOverview()"
                         >
-                          <span class="inspector-object-idx mono" aria-hidden="true">🖼️</span>
+                          <span class="inspector-object-idx mono" aria-hidden="true">{{ icon("image", size=14) }}</span>
                           <span class="inspector-object-label">{{ t("capture.full_image_item") }}</span>
                           {% if image_meta is defined and image_meta %}
                             <span
@@ -1729,7 +1738,7 @@
               x-show="drawBoxMode && stageViewMode === 'overview'"
               x-cloak
               role="status"
-            >✏️ {{ t("capture.draw_box_banner") }}</span>
+            >{{ icon("edit", size=14) }} <span>{{ t("capture.draw_box_banner") }}</span></span>
 
             <span
               class="inspector-idle-telemetry"
@@ -1759,7 +1768,7 @@
 
               {% if outcome is defined and outcome and outcome.used_fallback %}
                 <span class="inspector-telemetry-fallback" title="{{ outcome.warning or t('capture.fallback_notice') }}">
-                  · ▲ {{ t("capture.fallback_short") }}
+                  · {{ icon("alert-triangle", size=13) }} {{ t("capture.fallback_short") }}
                 </span>
               {% endif %}
             </span>
@@ -1783,8 +1792,9 @@
               class="btn btn-accent review-primary-save-btn"
               :disabled="selectedBatchCount === 0 || aiJobRunning"
             >
-              <span x-text="'✓ ' + saveSelectedLabel()">
-                ✓ {{ t("capture.save_n_parts_btn", count=items_list | length) if is_multi else t("capture.save_one_part_btn") }}
+              {{ icon("check", size=16) }}
+              <span x-text="saveSelectedLabel()">
+                {{ t("capture.save_n_parts_btn", count=items_list | length) if is_multi else t("capture.save_one_part_btn") }}
               </span>
             </button>
           </div>

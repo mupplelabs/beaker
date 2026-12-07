@@ -1,22 +1,22 @@
 {% if saved == "category_renamed" %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_renamed") }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_renamed") }}</span></strong>
   </div>
 {% elif saved == "category_created" %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_created") }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_created") }}</span></strong>
   </div>
 {% endif %}
 
 {% if merged_count is not none %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_merged", count=merged_count) }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_merged", count=merged_count) }}</span></strong>
   </div>
 {% endif %}
 
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
-    <strong>▲ {{ error_msg }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
 

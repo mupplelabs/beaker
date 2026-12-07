@@ -20,27 +20,180 @@ window.beakerT = function beakerT(dottedKey, vars = {}) {
   return out;
 };
 
-window.toggleBeakerTheme = function toggleBeakerTheme() {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  const root = document.documentElement;
-  const current = root.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
-  root.setAttribute("data-theme", next);
-  if (meta) {
-    meta.setAttribute("content", next);
+window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode) {
+  const registry = window.BEAKER_THEMES || {};
+  const adminDefault = window.BEAKER_DEFAULT_THEME || "system";
+  let mode = String(requestedMode || "").trim().toLowerCase();
+  if (mode !== "system" && mode !== "light" && mode !== "dark" && !(mode in registry)) {
+    mode =
+      adminDefault === "system" ||
+      adminDefault === "light" ||
+      adminDefault === "dark" ||
+      adminDefault in registry
+        ? adminDefault
+        : "system";
   }
-  try {
-    localStorage.setItem("beaker_theme", next);
-  } catch (_err) {
-    // Ignore storage block in restricted kiosk browsers
+
+  let base = "light";
+  let customTheme = null;
+  if (mode === "system") {
+    const prefersDark =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    base = prefersDark ? "dark" : "light";
+  } else if (mode === "dark") {
+    base = "dark";
+  } else if (mode === "light") {
+    base = "light";
+  } else if (registry[mode]) {
+    customTheme = registry[mode];
+    base = customTheme.base === "dark" ? "dark" : "light";
+  }
+
+  const fallbackEntry = registry[base] || {};
+  const branding = (customTheme && customTheme.branding) || fallbackEntry.branding || {
+    app_logo:
+      base === "dark"
+        ? "/static/branding/beaker-logo-dark.svg"
+        : "/static/branding/beaker-logo-light.svg",
+    favicon:
+      base === "dark"
+        ? "/static/branding/favicon-dark.svg"
+        : "/static/branding/favicon-light.svg",
+    apple_touch_icon:
+      base === "dark"
+        ? "/static/branding/apple-touch-icon-dark.png"
+        : "/static/branding/apple-touch-icon-light.png",
+  };
+
+  return { mode, base, customTheme, branding };
+};
+
+window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
+  const segBtns = document.querySelectorAll("[data-theme-option]");
+  segBtns.forEach((btn) => {
+    const opt = btn.getAttribute("data-theme-option");
+    const isActive = opt === activeMode;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+
+  const customSelect = document.getElementById("topbar-custom-theme-select");
+  if (customSelect) {
+    const isCustom = activeMode !== "system" && activeMode !== "light" && activeMode !== "dark";
+    customSelect.value = isCustom ? activeMode : "";
+  }
+
+  const brandImg = document.getElementById("beaker-brand-logo");
+  if (brandImg && brandImg.dataset.pendingSrc) {
+    brandImg.src = brandImg.dataset.pendingSrc;
+    delete brandImg.dataset.pendingSrc;
+  } else if (brandImg) {
+    const st = window.resolveBeakerThemeState(activeMode);
+    if (st.branding && st.branding.app_logo && brandImg.getAttribute("src") !== st.branding.app_logo) {
+      brandImg.setAttribute("src", st.branding.app_logo);
+    }
+    brandImg.dataset.fallbackBase = activeBase;
   }
 };
 
+window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
+  const persist = options.persist !== false;
+  const state = window.resolveBeakerThemeState(nextMode);
+  const root = document.documentElement;
+  root.setAttribute("data-theme", state.base);
+  root.setAttribute("data-theme-mode", state.mode);
+  if (state.customTheme) {
+    root.setAttribute("data-custom-theme", state.customTheme.id);
+  } else {
+    root.removeAttribute("data-custom-theme");
+  }
+
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute("content", state.base);
+  }
+
+  let customLink = document.getElementById("beaker-custom-theme-css");
+  if (state.customTheme && state.customTheme.css_url) {
+    if (!customLink) {
+      customLink = document.createElement("link");
+      customLink.id = "beaker-custom-theme-css";
+      customLink.rel = "stylesheet";
+      document.head.appendChild(customLink);
+    }
+    customLink.removeAttribute("disabled");
+    if (customLink.getAttribute("href") !== state.customTheme.css_url) {
+      customLink.setAttribute("href", state.customTheme.css_url);
+    }
+  } else if (customLink) {
+    customLink.setAttribute("disabled", "disabled");
+    customLink.setAttribute("href", "");
+  }
+
+  const fav = document.getElementById("beaker-favicon");
+  if (fav && state.branding.favicon) {
+    fav.setAttribute("href", state.branding.favicon);
+  }
+  const touch = document.getElementById("beaker-apple-touch-icon");
+  if (touch && state.branding.apple_touch_icon) {
+    touch.setAttribute("href", state.branding.apple_touch_icon);
+  }
+  const brandImg = document.getElementById("beaker-brand-logo");
+  if (brandImg && state.branding.app_logo) {
+    brandImg.setAttribute("src", state.branding.app_logo);
+  }
+
+  if (persist) {
+    try {
+      localStorage.setItem("beaker_theme", state.mode);
+    } catch (_err) {
+      // Ignore storage block in restricted kiosk browsers
+    }
+  }
+
+  window.syncBeakerThemeControls(state.mode, state.base);
+  document.dispatchEvent(
+    new CustomEvent("beaker-theme-changed", {
+      detail: { mode: state.mode, base: state.base, customTheme: state.customTheme },
+    })
+  );
+  return state;
+};
+
+window.toggleBeakerTheme = function toggleBeakerTheme() {
+  const currentMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  const order = ["system", "light", "dark"];
+  const idx = order.indexOf(currentMode);
+  const next = order[(idx + 1) % order.length];
+  return window.setBeakerTheme(next, { persist: true });
+};
+
+if (typeof window.matchMedia === "function") {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onOsSchemeChange = () => {
+    const activeMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+    if (activeMode === "system") {
+      window.setBeakerTheme("system", { persist: false });
+    }
+  };
+  if (typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", onOsSchemeChange);
+  } else if (typeof mq.addListener === "function") {
+    mq.addListener(onOsSchemeChange);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const mode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  window.setBeakerTheme(mode, { persist: false });
+});
+
 window.addEventListener("storage", (event) => {
-  if (event.key === "beaker_theme" && event.newValue) {
-    document.documentElement.setAttribute("data-theme", event.newValue);
-    const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.setAttribute("content", event.newValue);
+  if (event.key === "beaker_theme") {
+    window.setBeakerTheme(event.newValue || window.BEAKER_DEFAULT_THEME || "system", {
+      persist: false,
+    });
   }
 });
 
@@ -3467,9 +3620,9 @@ document.addEventListener("alpine:init", () => {
         }
         const tel = data.telemetry || {};
         if (tel.total_tokens) {
-          it.cropTelemetry = `✨ ${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
+          it.cropTelemetry = `${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
         } else {
-          it.cropTelemetry = `✨ ${tel.provider_used || "AI"}`;
+          it.cropTelemetry = `${tel.provider_used || "AI"}`;
         }
       } catch (err) {
         it.cropError = String(err && err.message ? err.message : err);

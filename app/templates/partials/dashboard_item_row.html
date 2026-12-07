@@ -52,9 +52,9 @@
   <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if s.item.restock_status.value == "ORDERED" %}
-      <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+      <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
     {% elif s.is_low_stock %}
-      <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
     {% endif %}
   </td>
 

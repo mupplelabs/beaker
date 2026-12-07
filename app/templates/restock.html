@@ -49,10 +49,10 @@
             <td class="td-restock-status">
               <form action="/restock/{{ it.id }}/status" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 {% if it.restock_status.value == "ORDERED" %}
-                  <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+                  <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
                   <input type="hidden" name="restock_status" value="NEEDED">
                 {% else %}
-                  <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+                  <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
                   <input type="hidden" name="restock_status" value="ORDERED">
                 {% endif %}
                 <label for="note-{{ it.id }}" class="visually-hidden">{{ t("restock.col_status") }}</label>
@@ -108,7 +108,7 @@
   </div>
 {% else %}
   <div class="empty-state">
-    <h2>✓ {{ t("restock.empty_title") }}</h2>
+    <h2 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center;">{{ icon("check-circle", size=20) }} <span>{{ t("restock.empty_title") }}</span></h2>
     <p>{{ t("restock.empty_body") }}</p>
     <a href="/" class="btn btn-primary">{{ t("nav.dashboard") }}</a>
   </div>
