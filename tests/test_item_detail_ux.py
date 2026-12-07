@@ -163,15 +163,30 @@ async def test_inline_edit_drawer_full_view_hide_and_footprint_picker(client: As
     ).json()
     item_id = created["id"]
 
-    # 1. Full detail view uses inline edit toggle (NOT openItemDrawer) and embeds footprintPicker
+    # 1. Full detail view keeps left specs card permanently visible and swaps right column between Stock/Audit and Edit Card
     detail = await client.get(f"/items/{item_id}")
     assert detail.status_code == 200
     dhtml = detail.text
     assert f"openItemDrawer({item_id})" not in dhtml
     assert 'id="detail-edit-toggle-btn"' in dhtml
-    assert 'id="item-detail-edit-form"' in dhtml
-    assert 'x-data="itemFootprintAutocomplete()"' in dhtml
-    assert 'class="footprint-light-box"' in dhtml
+    assert 'id="detail-edit-cancel-top-btn"' in dhtml
+    assert 'id="detail-edit-save-top-btn"' in dhtml
+
+    specs_aside = dhtml.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    assert 'x-show="!isEditing"' not in specs_aside
+    assert 'id="item-detail-edit-form"' not in specs_aside
+    assert 'class="qr-box"' in specs_aside
+
+    right_col = dhtml.split('id="item-detail-right-col"', 1)[1].split("</section>", 1)[0]
+    assert 'id="item-detail-edit-card"' in right_col
+    assert "Bauteil bearbeiten" in right_col
+    assert 'id="item-detail-edit-form"' in right_col
+    assert f'id="detail-edit-name-{item_id}"' in right_col
+    assert f'id="detail-edit-desc-{item_id}"' in right_col
+    assert 'x-data="itemFootprintAutocomplete()"' in right_col
+    assert 'class="footprint-light-box"' in right_col
+    assert 'id="item-detail-stock-audit-pane"' in right_col
+    assert 'x-show="!isEditing"' in right_col
     assert "Speichern" in dhtml
     assert "Abbrechen" in dhtml
 

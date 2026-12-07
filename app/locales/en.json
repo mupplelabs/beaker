@@ -426,6 +426,7 @@
   "item": {
     "drawer_label": "Component Detail",
     "edit_btn": "Edit Item",
+    "edit_card_title": "Edit Component",
     "cancel_edit_btn": "Cancel Edit",
     "save_btn": "Save",
     "save_changes_btn": "Save Item Changes",

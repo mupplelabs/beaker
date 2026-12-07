@@ -426,6 +426,7 @@
   "item": {
     "drawer_label": "Bauteil-Details",
     "edit_btn": "Edit Item",
+    "edit_card_title": "Bauteil bearbeiten",
     "cancel_edit_btn": "Abbrechen",
     "save_btn": "Speichern",
     "save_changes_btn": "Änderungen speichern",
