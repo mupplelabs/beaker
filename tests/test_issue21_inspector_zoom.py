@@ -140,31 +140,34 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify Single Unified Top Toolbar + Floating Canvas Zoom Mini-Pill + Direct Selection Pills:
-    #    - Top 1-Row Toolbar: [ Overview | Marking Loupe ] + [ ◀ Box X/Y ▶ · ⑂ Split · ↺ Reset · 🗑 · + Draw Box / ↻ 90° · ◐ Contrast ]
-    #    - Photo Stage with Floating Bottom-Right Zoom Mini-Pill (- 100% + | Fit)
-    #    - Compact Selection Pills (#1 ..., Full Image) directly below Photo Stage (NO bottom dark toolbar block)
+    # 2. Verify Unified Top Studio Toolbar (View + Draw + Zoom + Box/AI Tools) + Unobstructed Photo Stage + Flush Object Strip:
     row1_idx = html.index('data-testid="visual-toolbar-row-1"')
+    zoom_grp_idx = html.index('data-testid="visual-toolbar-zoom"')
     stage_idx = html.index('class="inspector-photo-stage"')
-    zoom_pill_idx = html.index('data-testid="visual-floating-zoom-pill"')
     pills_idx = html.index('data-testid="visual-selection-pills"')
     header_card_idx = html.index('data-testid="inspector-header-card"')
-    assert row1_idx < stage_idx < zoom_pill_idx < pills_idx < header_card_idx
+    assert row1_idx < zoom_grp_idx < stage_idx < pills_idx < header_card_idx
 
     assert 'class="visual-canvas-footer"' not in html
     assert 'data-testid="visual-canvas-footer"' not in html
+    assert 'data-testid="visual-floating-zoom-pill"' not in html
     assert 'data-testid="visual-toolbar-row-2"' not in html
 
     row1_html = html[row1_idx:stage_idx]
     stage_html = html[stage_idx:pills_idx]
     pills_html = html[pills_idx:header_card_idx]
 
-    # Single Unified Top Row assertions (1.75px SVG outline icons + native title/aria-label, exact L->R order)
+    # Single Unified Top Row assertions (1.75px SVG outline icons + general zoom controls + native title/aria-label)
     assert 'stroke-width="1.75"' in row1_html
     assert 'stroke="currentColor"' in row1_html
     assert 'id="stage-tab-overview"' in row1_html
     assert 'id="stage-tab-loupe"' in row1_html
     assert 'id="stage-draw-box-btn"' in row1_html
+    assert "stepStageZoom(-1)" in row1_html
+    assert "stageZoomLabel()" in row1_html
+    assert "stepStageZoom(1)" in row1_html
+    assert 'id="stage-zoom-fit-btn"' in row1_html
+    assert "resetStageZoom()" in row1_html
     assert "rotateMacroCrop()" in row1_html
     assert "toggleMacroContrast()" in row1_html
     assert "stepMacroBox(-1)" in row1_html
@@ -178,11 +181,12 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     tab_ov_pos = row1_html.index('id="stage-tab-overview"')
     tab_lp_pos = row1_html.index('id="stage-tab-loupe"')
     draw_pos = row1_html.index('id="stage-draw-box-btn"')
+    zoom_fit_pos = row1_html.index('id="stage-zoom-fit-btn"')
     split_pos = row1_html.index('id="inspector-split-part-btn"')
     reset_pos = row1_html.index('id="stage-reset-box-btn"')
-    divider_pos = row1_html.index('class="visual-toolbar-divider"')
     delete_pos = row1_html.index('id="inspector-delete-box-btn"')
-    assert tab_ov_pos < tab_lp_pos < draw_pos < split_pos < reset_pos < divider_pos < delete_pos
+    divider_pos = row1_html.rindex('class="visual-toolbar-divider"', 0, delete_pos)
+    assert tab_ov_pos < tab_lp_pos < draw_pos < zoom_fit_pos < split_pos < reset_pos < divider_pos < delete_pos
 
     # Pure SVG outline Delete Box button attributes (rightmost danger icon button)
     del_btn_end = row1_html.index("</button>", delete_pos)
@@ -193,14 +197,12 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert 'stroke-width="1.75"' in del_btn_markup
     assert ">Delete Active Box<" not in del_btn_markup
 
-    # Floating Zoom Mini-Pill inside .inspector-photo-stage + Compact Selection Pills directly underneath
-    assert "stepStageZoom(-1)" in stage_html
-    assert "stageZoomLabel()" in stage_html
-    assert "stepStageZoom(1)" in stage_html
-    assert "resetStageZoom()" in stage_html
+    # Unobstructed Photo Stage (no zoom controls inside stage_html) + Flush Selection Strip underneath
+    assert "stepStageZoom(" not in stage_html
     assert "selectItem(0)" in pills_html
     assert "selectFullImageOverview()" in pills_html
     assert "Full Image" in pills_html
+    assert 'class="visual-pill-dot"' in pills_html
 
     assert 'class="inspector-chip-strip"' not in html
     assert 'class="bbox-draw-surface"' in html

@@ -1645,8 +1645,11 @@ dialog.kiosk-dialog::backdrop {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
+  padding: 8px 12px;
+  background: var(--surface-elevated);
+  border-bottom: 1px solid var(--border);
 }
 
 .visual-toolbar-row {
@@ -1660,6 +1663,7 @@ dialog.kiosk-dialog::backdrop {
 
 .visual-toolbar-left,
 .visual-toolbar-right,
+.visual-toolbar-zoom-group,
 .visual-active-box-cluster,
 .visual-overview-tools,
 .visual-loupe-tools,
@@ -1762,9 +1766,9 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .visual-seg-btn.is-active {
-  background: var(--primary-muted);
-  border-color: rgba(56, 189, 248, 0.5);
-  color: var(--cyan);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-bright);
 }
 
 .visual-seg-icon-btn {
@@ -1782,14 +1786,32 @@ dialog.kiosk-dialog::backdrop {
   white-space: nowrap;
 }
 
+.visual-draw-box-btn:not(.is-active) {
+  border-style: dashed;
+  border-color: var(--border-hover);
+}
+
 .visual-analyze-ai-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding-inline: 10px;
+  padding-inline: 11px;
   font-size: 0.78rem;
   font-weight: 800;
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #052e16;
+}
+
+.visual-analyze-ai-btn:hover {
+  filter: brightness(1.06);
+  color: #052e16;
+}
+
+[data-theme="light"] .visual-analyze-ai-btn,
+[data-theme="light"] .visual-analyze-ai-btn:hover {
+  color: #ffffff;
 }
 
 .visual-toolbar-divider {
@@ -1814,51 +1836,17 @@ dialog.kiosk-dialog::backdrop {
   font-size: 0.82rem;
 }
 
-.visual-floating-zoom-pill {
-  position: absolute;
-  inset-block-end: 10px;
-  inset-inline-end: 10px;
-  z-index: 24;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 5px;
-  border-radius: var(--radius-md);
-  background: var(--surface-glass);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border-hover);
-  box-shadow: var(--shadow-popover);
-}
-
-.visual-floating-zoom-pill .visual-tool-btn {
-  min-block-size: 28px;
-  min-inline-size: 28px;
-  padding: 2px 6px;
-  font-size: 0.72rem;
-}
-
-.visual-floating-zoom-pill .visual-zoom-readout {
-  min-inline-size: 42px;
-  padding-inline: 4px;
-}
-
-.visual-zoom-divider {
-  color: var(--border-hover);
-  font-size: 0.8rem;
-  user-select: none;
-  padding-inline: 1px;
-}
-
 .visual-selection-pills {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: nowrap;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
-  padding: 1px 0 2px;
+  padding: 8px 12px;
+  background: var(--surface-elevated);
+  border-top: 1px solid var(--border);
   flex-shrink: 0;
   min-inline-size: 0;
 }
@@ -1867,31 +1855,32 @@ dialog.kiosk-dialog::backdrop {
   appearance: none;
   border: 1px solid var(--border);
   background: var(--bg-editor);
-  color: var(--text-bright);
-  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
   min-block-size: 30px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   font: inherit;
   font-size: 0.76rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   cursor: pointer;
   flex-shrink: 0;
-  max-inline-size: 210px;
-  transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+  max-inline-size: 220px;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease, opacity 0.14s ease;
 }
 
 .visual-selection-pill:hover {
   border-color: var(--border-hover);
   background: var(--surface-hover);
+  color: var(--text-bright);
 }
 
 .visual-selection-pill.is-selected {
-  border-color: var(--accent);
-  background: var(--accent-muted);
-  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28);
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+  color: var(--text-bright);
 }
 
 .visual-selection-pill.is-excluded {
@@ -1904,9 +1893,19 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .visual-pill-idx {
-  font-weight: 800;
-  color: var(--cyan);
+  font-weight: 700;
+  color: var(--text-bright);
   flex-shrink: 0;
+}
+
+.visual-pill-dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--emerald);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.55);
+  flex-shrink: 0;
+  margin-inline-start: 2px;
 }
 
 .visual-pill-label {
@@ -1921,8 +1920,7 @@ dialog.kiosk-dialog::backdrop {
   flex-shrink: 0;
 }
 
-.kiosk-mode .visual-selection-pill,
-.kiosk-mode .visual-floating-zoom-pill .visual-tool-btn {
+.kiosk-mode .visual-selection-pill {
   min-block-size: var(--touch-min);
   min-inline-size: var(--touch-min);
 }
@@ -1982,8 +1980,9 @@ dialog.kiosk-dialog::backdrop {
 
 .draw-mode-banner {
   padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(16, 185, 129, 0.45);
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid rgba(16, 185, 129, 0.38);
   background: var(--accent-muted);
   color: var(--emerald);
   font-size: 0.8rem;
@@ -3462,17 +3461,18 @@ body.kiosk-mode .capture-webcam-mini-btn {
   }
 }
 
-/* Left Column (~62%): Large Interactive Photo Canvas + 1-Row Toolbar + Bottom Zoom Bar */
+/* Left Column (~62%): Flush 3-Band Studio Card (Top Icon/Zoom Bar + Edge-to-Edge Stage + Bottom Object Strip) */
 .capture-visual-pane {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-block-size: 0;
   min-inline-size: 0;
+  overflow: clip;
 }
 
 .inspector-photo-stage {
@@ -3480,9 +3480,9 @@ body.kiosk-mode .capture-webcam-mini-btn {
   flex: 1 1 auto;
   min-block-size: 240px;
   background: var(--stage-well-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3501,7 +3501,7 @@ body.kiosk-mode .capture-webcam-mini-btn {
 
 .inspector-photo-stage .photo-bbox-stage img {
   max-inline-size: 100%;
-  max-block-size: min(61dvh, 575px);
+  max-block-size: min(54dvh, 515px);
   inline-size: auto;
   block-size: auto;
   object-fit: contain;
@@ -5021,8 +5021,16 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .capture-visual-pane {
-    padding: 6px;
-    gap: 6px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .visual-stage-header {
+    padding: 8px;
+  }
+
+  .visual-selection-pills {
+    padding: 8px;
   }
 
   .visual-toolbar-row,
@@ -5056,19 +5064,19 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .visual-zoom-cluster .visual-zoom-step-btn {
-    min-inline-size: 28px;
-    padding-inline: 4px;
+    min-inline-size: 36px;
+    padding-inline: 6px;
   }
 
   .visual-zoom-cluster .visual-zoom-readout {
-    min-inline-size: 38px;
-    padding-inline: 3px;
-    font-size: 0.68rem;
+    min-inline-size: 46px;
+    padding-inline: 4px;
+    font-size: 0.72rem;
   }
 
   .visual-zoom-fit-btn {
-    min-inline-size: 32px;
-    padding-inline: 5px;
+    min-inline-size: 44px;
+    padding: 0;
   }
 
   .visual-box-step-btn {
@@ -5087,22 +5095,12 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .visual-toolbar-row-primary,
+  .visual-toolbar-left,
   .visual-toolbar-right,
+  .visual-overview-tools,
   .visual-active-box-cluster,
   .visual-loupe-tools {
     flex-wrap: wrap;
-  }
-
-  .visual-floating-zoom-pill {
-    inset-block-end: 6px;
-    inset-inline-end: 6px;
-    padding: 2px 4px;
-  }
-
-  .visual-floating-zoom-pill .visual-tool-btn {
-    min-block-size: 36px;
-    min-inline-size: 28px;
-    padding: 2px 6px;
   }
 
   .visual-selection-pill {
