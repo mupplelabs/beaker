@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
+from app.models import Category, Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
 from app.schemas.llm import CropAnalyzeRequest, DetectedBox, LLMCaptureResult
 from app.services.llm_service import CaptureInferenceOutcome
 from app.services import (
@@ -447,18 +447,26 @@ async def inventory_master_view(
     elif raw_dom == "fastener":
         raw_dom = "fasteners"
 
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
+    loc_int = int(location_id) if location_id.strip().isdigit() else None
+    only_low = low_only.strip().lower() in ("1", "true", "on", "yes")
+    clean_class = (class_filter or "").strip().lower()
+
     # Strict per-item-class inventory view: never render a mixed 'all' table
     if raw_dom in VALID_INVENTORY_DOMAINS:
         clean_domain = raw_dom
     elif parsed_q.type_filters and parsed_q.type_filters[0] in VALID_INVENTORY_DOMAINS:
         clean_domain = parsed_q.type_filters[0]
+    elif cat_int is not None:
+        selected_cat = await session.get(Category, cat_int)
+        cat_dom = (selected_cat.plugin_type or "").strip().lower() if selected_cat else ""
+        if cat_dom == "filaments":
+            cat_dom = "filament"
+        elif cat_dom == "fastener":
+            cat_dom = "fasteners"
+        clean_domain = cat_dom if cat_dom in VALID_INVENTORY_DOMAINS else "electronics"
     else:
         clean_domain = "electronics"
-
-    cat_int = int(category_id) if category_id.strip().isdigit() else None
-    loc_int = int(location_id) if location_id.strip().isdigit() else None
-    only_low = low_only.strip().lower() in ("1", "true", "on", "yes")
-    clean_class = (class_filter or "").strip().lower()
 
     items = await InventoryService.search_items(
         session,
@@ -2270,6 +2278,7 @@ async def _render_item_drawer_response(
         border=1,
     )
     cat_paths = await InventoryService.build_category_paths(session)
+    category_path = await InventoryService.resolve_category_chain(session, summary.item.category_id)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
@@ -2281,6 +2290,7 @@ async def _render_item_drawer_response(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        category_path=category_path,
         fp_resolved=fp_resolved,
         item_qr_svg=item_qr_svg,
         cat_paths=cat_paths,
@@ -2400,6 +2410,7 @@ async def item_detail_view(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session)
+    category_path = await InventoryService.resolve_category_chain(session, summary.item.category_id)
     fp_resolved = get_footprint_service().resolve_one(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
@@ -2414,6 +2425,7 @@ async def item_detail_view(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        category_path=category_path,
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,

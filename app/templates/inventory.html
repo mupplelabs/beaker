@@ -156,7 +156,7 @@
 <section
   id="inventory-table-stage"
   aria-live="polite"
-  hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+  hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
   hx-trigger="beakerItemUpdated from:body"
   hx-target="#inventory-table-stage"
   hx-swap="innerHTML"

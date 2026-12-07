@@ -42,8 +42,22 @@
 
   <div class="page-header">
     <div style="flex: 1 1 260px; min-inline-size: 0;">
-      <div class="mono" style="font-size: 0.85rem; color: var(--cyan); margin-bottom: 4px;">
-        {{ summary.category_path }} · {{ item.code }}
+      <div class="item-header-crumb-row mono">
+        {% if category_path %}
+          <nav aria-label="{{ t('inventory.col_category') }}" class="cat-crumb-trail">
+            {%- for cat in category_path -%}
+              {%- if not loop.first %}<span class="cat-crumb-sep" aria-hidden="true">›</span>{% endif -%}
+              <a
+                href="/inventory?category_id={{ cat.id }}"
+                class="cat-crumb-link text-sky-400 hover:text-sky-300 hover:underline transition-colors"
+                title="{{ t('item.filter_by_category_tooltip', name=cat.name) }}"
+              >{{ cat.name }}</a>
+            {%- endfor -%}
+          </nav>
+        {% else %}
+          <span class="cat-crumb-empty">{{ summary.category_path }}</span>
+        {% endif %}
+        <span class="badge mono item-code-badge">{{ item.code }}</span>
       </div>
       <h1>
         {{ item.name }}

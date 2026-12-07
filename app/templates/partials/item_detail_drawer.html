@@ -36,8 +36,21 @@
       </div>
 
       <div class="drawer-hero-meta">
-        <div class="drawer-hero-crumb" title="{{ summary.category_path }}">
-          {{ summary.category_path }}
+        <div class="drawer-hero-crumb">
+          {% if category_path %}
+            <nav aria-label="{{ t('inventory.col_category') }}" class="cat-crumb-trail">
+              {%- for cat in category_path -%}
+                {%- if not loop.first %}<span class="cat-crumb-sep" aria-hidden="true">›</span>{% endif -%}
+                <a
+                  href="/inventory?category_id={{ cat.id }}"
+                  class="cat-crumb-link text-sky-400 hover:text-sky-300 hover:underline transition-colors"
+                  title="{{ t('item.filter_by_category_tooltip', name=cat.name) }}"
+                >{{ cat.name }}</a>
+              {%- endfor -%}
+            </nav>
+          {% else %}
+            <span class="cat-crumb-empty">{{ summary.category_path }}</span>
+          {% endif %}
         </div>
 
         <h3 class="drawer-hero-title">{{ item.name }}</h3>

@@ -440,6 +440,48 @@ class InventoryService:
         return paths
 
     @classmethod
+    async def resolve_category_chain(
+        cls,
+        session: AsyncSession,
+        category_id: int | None,
+    ) -> list[dict[str, Any]]:
+        if category_id is None:
+            return []
+        cats = await cls.list_categories(session)
+        by_id = {c.id: c for c in cats if c.id is not None}
+        chain: list[dict[str, Any]] = []
+        visited: set[int] = set()
+        curr = by_id.get(category_id)
+        while curr is not None and curr.id is not None and curr.id not in visited:
+            visited.add(curr.id)
+            chain.append(
+                {
+                    "id": curr.id,
+                    "name": curr.name,
+                    "plugin_type": curr.plugin_type or "electronics",
+                }
+            )
+            curr = by_id.get(curr.parent_id) if curr.parent_id else None
+        chain.reverse()
+        return chain
+
+    @classmethod
+    async def get_descendant_category_ids(cls, session: AsyncSession, category_id: int) -> set[int]:
+        cats = await cls.list_categories(session)
+        children_map: dict[int, list[int]] = {}
+        for c in cats:
+            if c.id is not None and c.parent_id is not None:
+                children_map.setdefault(c.parent_id, []).append(c.id)
+        descendants: set[int] = set()
+        stack = list(children_map.get(category_id, []))
+        while stack:
+            cid = stack.pop()
+            if cid not in descendants:
+                descendants.add(cid)
+                stack.extend(children_map.get(cid, []))
+        return descendants
+
+    @classmethod
     async def category_path_exists(cls, session: AsyncSession, path_parts: list[str]) -> int | None:
         clean = [p.strip() for p in path_parts if p and p.strip()]
         if not clean:
@@ -978,7 +1020,8 @@ class InventoryService:
 
         items_stmt = select(Item).order_by(Item.updated_at.desc(), Item.id.desc())
         if category_id is not None:
-            items_stmt = items_stmt.where(Item.category_id == category_id)
+            subtree_ids = {category_id} | await cls.get_descendant_category_ids(session, category_id)
+            items_stmt = items_stmt.where(Item.category_id.in_(subtree_ids))
         if plugin_type and plugin_type.strip().lower() not in ("", "all"):
             norm_plugin = _DOMAIN_TYPE_ALIASES.get(
                 plugin_type.strip().lower(),

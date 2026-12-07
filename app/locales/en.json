@@ -425,6 +425,7 @@
   },
   "item": {
     "drawer_label": "Component Detail",
+    "filter_by_category_tooltip": "Filter inventory by category: {name}",
     "edit_btn": "Edit Item",
     "edit_card_title": "Edit Component",
     "cancel_edit_btn": "Cancel Edit",

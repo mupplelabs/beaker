@@ -234,3 +234,132 @@ async def test_inline_edit_drawer_full_view_hide_and_footprint_picker(client: As
     )
     assert drawer_from_self.status_code == 200
     assert "Vollansicht öffnen ↗" not in drawer_from_self.text
+
+
+async def test_clickable_category_breadcrumbs_and_recursive_inventory_filter(
+    client: AsyncClient,
+) -> None:
+    mcu_item = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "ESP32-S3-WROOM-1",
+                "description": "Dual-core Wi-Fi & BLE MCU",
+                "category_path": ["Electronics", "Integrated Circuits", "Microcontrollers"],
+                "unit": "pcs",
+                "min_quantity": 2,
+                "initial_quantity": 5,
+                "attributes": {"mpn": "ESP32-S3-WROOM-1", "package": "Module"},
+            },
+        )
+    ).json()
+    resistor_item = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "4.7k Through-Hole Resistor",
+                "description": "1/4W Metal Film",
+                "category_path": ["Electronics", "Passive Components", "Resistors"],
+                "unit": "pcs",
+                "min_quantity": 10,
+                "initial_quantity": 50,
+                "attributes": {"value": "4.7kΩ", "package": "Axial"},
+            },
+        )
+    ).json()
+    filament_item = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "Prusament PETG Jet Black",
+                "description": "1.75mm 1kg Spool",
+                "plugin_type": "filament",
+                "category_path": ["Filaments", "PETG"],
+                "unit": "spool",
+                "min_quantity": 1,
+                "initial_quantity": 2,
+                "attributes": {},
+            },
+        )
+    ).json()
+
+    cats_res = await client.get("/api/admin/categories")
+    assert cats_res.status_code == 200
+    cats = cats_res.json()
+    by_path = {c["path"]: c["id"] for c in cats}
+    elec_id = by_path["Electronics"]
+    ic_id = by_path["Electronics › Integrated Circuits"]
+    mcu_id = by_path["Electronics › Integrated Circuits › Microcontrollers"]
+    filaments_root_id = by_path["Filaments"]
+
+    mcu_item_id = mcu_item["id"]
+    mcu_code = mcu_item["code"]
+
+    # 1. Full Item Detail View (/items/{id}) renders all hierarchy segments as clickable filter links + static monospace item badge
+    detail_res = await client.get(f"/items/{mcu_item_id}")
+    assert detail_res.status_code == 200
+    dhtml = detail_res.text
+    header_crumb = dhtml.split('class="item-header-crumb-row mono"', 1)[1].split("</div>", 1)[0]
+
+    for cid, cname in [
+        (elec_id, "Electronics"),
+        (ic_id, "Integrated Circuits"),
+        (mcu_id, "Microcontrollers"),
+    ]:
+        assert f'href="/inventory?category_id={cid}"' in header_crumb
+        assert "text-sky-400 hover:text-sky-300 hover:underline transition-colors" in header_crumb
+        assert f'title="Bestand nach Kategorie filtern: {cname}"' in header_crumb
+        assert f">{cname}</a>" in header_crumb
+
+    assert '<span class="cat-crumb-sep" aria-hidden="true">›</span>' in header_crumb
+    assert f'<span class="badge mono item-code-badge">{mcu_code}</span>' in header_crumb
+    assert f">{mcu_code}</a>" not in header_crumb
+
+    # 2. Component Detail Drawer (/items/{id}/drawer) renders identical clickable hierarchy links + static item badge
+    drawer_res = await client.get(
+        f"/items/{mcu_item_id}/drawer",
+        headers={"HX-Request": "true", "HX-Current-URL": "http://testserver/inventory"},
+    )
+    assert drawer_res.status_code == 200
+    dr_html = drawer_res.text
+    drawer_crumb = dr_html.split('class="drawer-hero-crumb"', 1)[1].split("</div>", 1)[0]
+
+    for cid, cname in [
+        (elec_id, "Electronics"),
+        (ic_id, "Integrated Circuits"),
+        (mcu_id, "Microcontrollers"),
+    ]:
+        assert f'href="/inventory?category_id={cid}"' in drawer_crumb
+        assert f'title="Bestand nach Kategorie filtern: {cname}"' in drawer_crumb
+        assert f">{cname}</a>" in drawer_crumb
+
+    assert '<span class="cat-crumb-sep" aria-hidden="true">›</span>' in drawer_crumb
+    assert f">{mcu_code}</span>" in dr_html
+    assert f">{mcu_code}</a>" not in dr_html
+
+    # 3. Recursive /inventory?category_id=... filtering:
+    # Leaf category filters to Microcontrollers only
+    inv_leaf = await client.get(f"/inventory?category_id={mcu_id}")
+    assert inv_leaf.status_code == 200
+    assert "ESP32-S3-WROOM-1" in inv_leaf.text
+    assert "4.7k Through-Hole Resistor" not in inv_leaf.text
+    assert "Prusament PETG Jet Black" not in inv_leaf.text
+
+    # Intermediate parent category includes child Microcontrollers, excludes Resistors
+    inv_mid = await client.get(f"/inventory?category_id={ic_id}")
+    assert inv_mid.status_code == 200
+    assert "ESP32-S3-WROOM-1" in inv_mid.text
+    assert "4.7k Through-Hole Resistor" not in inv_mid.text
+
+    # Root category (Electronics) recursively includes both Microcontrollers and Resistors
+    inv_root = await client.get(f"/inventory?category_id={elec_id}")
+    assert inv_root.status_code == 200
+    assert mcu_item["name"] in inv_root.text
+    assert resistor_item["name"] in inv_root.text
+    assert filament_item["name"] not in inv_root.text
+
+    # Non-default domain root category (Filaments) automatically switches domain tab and includes PETG child items
+    inv_fil = await client.get(f"/inventory?category_id={filaments_root_id}")
+    assert inv_fil.status_code == 200
+    assert filament_item["name"] in inv_fil.text
+    assert mcu_item["name"] not in inv_fil.text

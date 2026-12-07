@@ -425,6 +425,7 @@
   },
   "item": {
     "drawer_label": "Bauteil-Details",
+    "filter_by_category_tooltip": "Bestand nach Kategorie filtern: {name}",
     "edit_btn": "Edit Item",
     "edit_card_title": "Bauteil bearbeiten",
     "cancel_edit_btn": "Abbrechen",
