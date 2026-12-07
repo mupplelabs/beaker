@@ -301,6 +301,74 @@
                   </div>
 
                   <div class="visual-toolbar-right">
+                    <!-- Contextual Active-Box Controls in Unified Top Bar: ◀ Box X/Y ▶ · ⑂ Split · ↺ Reset · 🗑 -->
+                    <div
+                      class="visual-active-box-cluster"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
+                      x-cloak
+                    >
+                      <div
+                        class="macro-instance-cluster"
+                        x-show="itemBoxCount(currentIndex) > 1"
+                        x-cloak
+                      >
+                        <button
+                          type="button"
+                          class="btn visual-tool-btn visual-box-step-btn mono"
+                          @click="stepMacroBox(-1)"
+                          aria-label="{{ t('capture.macro_prev_box') }}"
+                          title="{{ t('capture.macro_prev_box') }}"
+                        >◀</button>
+                        <span
+                          class="macro-instance-pill mono"
+                          x-text="macroInstanceLabel()"
+                        >Box 1/2</span>
+                        <button
+                          type="button"
+                          class="btn visual-tool-btn visual-box-step-btn mono"
+                          @click="stepMacroBox(1)"
+                          aria-label="{{ t('capture.macro_next_box') }}"
+                          title="{{ t('capture.macro_next_box') }}"
+                        >▶</button>
+                      </div>
+
+                      <button
+                        type="button"
+                        id="inspector-split-part-btn"
+                        class="btn visual-tool-btn bbox-split-stage-btn"
+                        x-show="itemBoxCount(currentIndex) > 1"
+                        x-cloak
+                        @click="splitActiveBox()"
+                        title="{{ t('capture.split_part_hint') }}"
+                      >
+                        <span aria-hidden="true">⑂</span>
+                        <span>{{ t("capture.split_part_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="stage-reset-box-btn"
+                        class="btn visual-tool-btn bbox-reset-stage-btn"
+                        x-show="isActiveBoxModified() && !drawBoxMode"
+                        x-cloak
+                        @click="resetActiveBox()"
+                        title="{{ t('capture.reset_box_hint') }}"
+                      >
+                        <span>{{ t("capture.reset_box_btn") }}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="inspector-delete-box-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
+                        @click="deleteActiveBox()"
+                        aria-label="{{ t('capture.delete_box_btn') }}"
+                        title="{{ t('capture.delete_box_title') }}"
+                      >
+                        <span aria-hidden="true">🗑</span>
+                      </button>
+                    </div>
+
                     <!-- Overview Canvas Tool: + Draw Box -->
                     <div
                       class="visual-overview-tools"
@@ -456,27 +524,11 @@
                     ></canvas>
                   </div>
                 </div>
-              {% else %}
-                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
-                  <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
-                    {{ t("dashboard.tab_text") }}
-                  </div>
-                  {% if eff_prompt %}
-                    <pre class="mono" style="white-space: pre-wrap; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem; color: var(--text-bright);">{{ eff_prompt }}</pre>
-                  {% else %}
-                    <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
-                      {{ t("capture.manual_toggle") }}
-                    </p>
-                  {% endif %}
-                </div>
-              {% endif %}
-            </div>
 
-            {% if eff_staged_url %}
-              <!-- Bottom Canvas Controls: Compact Zoom (- 100% + | Fit) + Contextual Active-Box Tools -->
-              <div class="visual-canvas-footer" data-testid="visual-canvas-footer">
+                <!-- PartLens-Style Floating Bottom-Right Zoom Mini-Pill (- 100% + | Fit) -->
                 <div
-                  class="visual-canvas-zoom-bar"
+                  class="visual-floating-zoom-pill"
+                  data-testid="visual-floating-zoom-pill"
                   x-show="stageViewMode === 'overview'"
                   {% if init_view_mode != 'overview' %}x-cloak{% endif %}
                 >
@@ -521,78 +573,83 @@
                     title="{{ t('capture.zoom_fit_hint') }}"
                   >{{ t("capture.zoom_fit_btn") }}</button>
                 </div>
-
-                <div
-                  class="visual-toolbar-row visual-toolbar-row-box"
-                  data-testid="visual-toolbar-row-2"
-                  x-show="hasActiveBox(currentIndex) && !fullImageSelected"
-                  x-cloak
-                >
-                  <div
-                    class="macro-instance-cluster"
-                    x-show="itemBoxCount(currentIndex) > 1"
-                    x-cloak
-                  >
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn visual-box-step-btn mono"
-                      @click="stepMacroBox(-1)"
-                      aria-label="{{ t('capture.macro_prev_box') }}"
-                      title="{{ t('capture.macro_prev_box') }}"
-                    >◀</button>
-                    <span
-                      class="macro-instance-pill mono"
-                      x-text="macroInstanceLabel()"
-                    >Box 1/2</span>
-                    <button
-                      type="button"
-                      class="btn visual-tool-btn visual-box-step-btn mono"
-                      @click="stepMacroBox(1)"
-                      aria-label="{{ t('capture.macro_next_box') }}"
-                      title="{{ t('capture.macro_next_box') }}"
-                    >▶</button>
+              {% else %}
+                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
+                  <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
+                    {{ t("dashboard.tab_text") }}
                   </div>
-
-                  <div class="macro-instance-actions">
-                    <button
-                      type="button"
-                      id="inspector-split-part-btn"
-                      class="btn visual-tool-btn bbox-split-stage-btn"
-                      x-show="itemBoxCount(currentIndex) > 1"
-                      x-cloak
-                      @click="splitActiveBox()"
-                      title="{{ t('capture.split_part_hint') }}"
-                    >
-                      <span aria-hidden="true">⑂</span>
-                      <span>{{ t("capture.split_part_btn") }}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      id="stage-reset-box-btn"
-                      class="btn visual-tool-btn bbox-reset-stage-btn"
-                      x-show="isActiveBoxModified() && !drawBoxMode"
-                      x-cloak
-                      @click="resetActiveBox()"
-                      title="{{ t('capture.reset_box_hint') }}"
-                    >
-                      <span>{{ t("capture.reset_box_btn") }}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      id="inspector-delete-box-btn"
-                      class="btn visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
-                      @click="deleteActiveBox()"
-                      aria-label="{{ t('capture.delete_box_btn') }}"
-                      title="{{ t('capture.delete_box_title') }}"
-                    >
-                      <span aria-hidden="true">🗑</span>
-                    </button>
-                  </div>
+                  {% if eff_prompt %}
+                    <pre class="mono" style="white-space: pre-wrap; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem; color: var(--text-bright);">{{ eff_prompt }}</pre>
+                  {% else %}
+                    <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
+                      {{ t("capture.manual_toggle") }}
+                    </p>
+                  {% endif %}
                 </div>
-              </div>
-            {% endif %}
+              {% endif %}
+            </div>
+
+            <!-- Compact Selection Pills (#1 ..., Full Image) Directly Beneath Image Stage -->
+            <div class="visual-selection-pills" data-testid="visual-selection-pills" role="list">
+              {% for d_item in items_list %}
+                {% set c_idx = loop.index0 %}
+                <button
+                  type="button"
+                  role="listitem"
+                  class="visual-selection-pill"
+                  x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
+                  :class="{
+                    'is-selected': !fullImageSelected && currentIndex === {{ c_idx }},
+                    'is-excluded': !isIncluded({{ c_idx }})
+                  }"
+                  @click="selectItem({{ c_idx }})"
+                  :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
+                >
+                  <span class="visual-pill-idx mono">#{{ loop.index }}</span>
+                  <span class="visual-pill-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
+                  <span
+                    class="visual-pill-qty mono"
+                    x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
+                    x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
+                  >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
+                </button>
+              {% endfor %}
+
+              <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
+                <button
+                  type="button"
+                  role="listitem"
+                  class="visual-selection-pill"
+                  :class="{
+                    'is-selected': !fullImageSelected && currentIndex === (initialServerCount + dOff),
+                    'is-excluded': !isIncluded(initialServerCount + dOff)
+                  }"
+                  @click="selectItem(initialServerCount + dOff)"
+                  :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
+                >
+                  <span class="visual-pill-idx mono" x-text="'#' + (initialServerCount + dOff + 1)"></span>
+                  <span class="visual-pill-label" x-text="dynIt.name"></span>
+                  <span
+                    class="visual-pill-qty mono"
+                    x-show="Number(dynIt.quantity || 1) > 1"
+                    x-text="'(' + dynIt.quantity + 'x)'"
+                  ></span>
+                </button>
+              </template>
+
+              {% if eff_staged_url %}
+                <button
+                  type="button"
+                  role="listitem"
+                  class="visual-selection-pill visual-selection-pill-full"
+                  :class="fullImageSelected ? 'is-selected' : ''"
+                  @click="selectFullImageOverview()"
+                >
+                  <span aria-hidden="true">🖼️</span>
+                  <span class="visual-pill-label">{{ t("capture.full_image_item") }}</span>
+                </button>
+              {% endif %}
+            </div>
           </div>
 
           <!-- ===============================================================

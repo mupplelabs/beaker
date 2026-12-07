@@ -1660,6 +1660,7 @@ dialog.kiosk-dialog::backdrop {
 
 .visual-toolbar-left,
 .visual-toolbar-right,
+.visual-active-box-cluster,
 .visual-overview-tools,
 .visual-loupe-tools,
 .macro-instance-cluster,
@@ -1669,6 +1670,12 @@ dialog.kiosk-dialog::backdrop {
   gap: 5px;
   flex-wrap: nowrap;
   flex-shrink: 0;
+}
+
+.visual-toolbar-right {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  min-inline-size: 0;
 }
 
 .macro-instance-actions {
@@ -1800,39 +1807,117 @@ dialog.kiosk-dialog::backdrop {
   font-size: 0.82rem;
 }
 
-.visual-canvas-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
-  padding: 4px 6px;
-  border-radius: var(--radius-md);
-  background: var(--bg-editor);
-  border: 1px solid var(--border);
-  min-inline-size: 0;
-}
-
-.visual-canvas-zoom-bar {
+.visual-floating-zoom-pill {
+  position: absolute;
+  inset-block-end: 10px;
+  inset-inline-end: 10px;
+  z-index: 24;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-hover);
+  box-shadow: var(--shadow-popover);
+}
+
+.visual-floating-zoom-pill .visual-tool-btn {
+  min-block-size: 28px;
+  min-inline-size: 28px;
+  padding: 2px 6px;
+  font-size: 0.72rem;
+}
+
+.visual-floating-zoom-pill .visual-zoom-readout {
+  min-inline-size: 42px;
+  padding-inline: 4px;
 }
 
 .visual-zoom-divider {
   color: var(--border-hover);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   user-select: none;
   padding-inline: 1px;
 }
 
-.visual-canvas-footer .visual-toolbar-row-box {
-  margin-inline-start: auto;
-  justify-content: flex-end;
+.visual-selection-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding: 1px 0 2px;
+  flex-shrink: 0;
+  min-inline-size: 0;
+}
+
+.visual-selection-pill {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  color: var(--text-bright);
+  border-radius: var(--radius-full);
+  min-block-size: 30px;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  max-inline-size: 210px;
+  transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
+}
+
+.visual-selection-pill:hover {
+  border-color: var(--border-hover);
+  background: var(--surface-hover);
+}
+
+.visual-selection-pill.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28);
+}
+
+.visual-selection-pill.is-excluded {
+  opacity: 0.5;
+  border-style: dashed;
+}
+
+.visual-selection-pill.is-excluded .visual-pill-label {
+  text-decoration: line-through;
+}
+
+.visual-pill-idx {
+  font-weight: 800;
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+
+.visual-pill-label {
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-pill-qty {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.kiosk-mode .visual-selection-pill,
+.kiosk-mode .visual-floating-zoom-pill .visual-tool-btn {
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
 }
 
 .inspector-prescan-ai-btn {
@@ -3383,6 +3468,7 @@ body.kiosk-mode .capture-webcam-mini-btn {
 }
 
 .inspector-photo-stage {
+  position: relative;
   flex: 1 1 auto;
   min-block-size: 240px;
   background: var(--stage-well-bg);
@@ -3407,7 +3493,7 @@ body.kiosk-mode .capture-webcam-mini-btn {
 
 .inspector-photo-stage .photo-bbox-stage img {
   max-inline-size: 100%;
-  max-block-size: min(68dvh, 660px);
+  max-block-size: min(61dvh, 575px);
   inline-size: auto;
   block-size: auto;
   object-fit: contain;
@@ -4391,7 +4477,8 @@ details.inspector-accordion:not([open])::details-content {
 
 .capture-review-workspace.is-ai-analyzing .capture-review-topbar,
 .capture-review-workspace.is-ai-analyzing .visual-stage-header,
-.capture-review-workspace.is-ai-analyzing .visual-canvas-footer,
+.capture-review-workspace.is-ai-analyzing .visual-floating-zoom-pill,
+.capture-review-workspace.is-ai-analyzing .visual-selection-pills,
 .capture-review-workspace.is-ai-analyzing .inspector-chip-strip,
 .capture-review-workspace.is-ai-analyzing .capture-inspector-pane,
 .capture-review-workspace.is-ai-analyzing .capture-sticky-bar {
@@ -4991,8 +5078,28 @@ details.inspector-accordion:not([open])::details-content {
     padding-inline: 8px;
   }
 
-  .visual-toolbar-row-primary {
+  .visual-toolbar-row-primary,
+  .visual-toolbar-right,
+  .visual-active-box-cluster,
+  .visual-loupe-tools {
     flex-wrap: wrap;
+  }
+
+  .visual-floating-zoom-pill {
+    inset-block-end: 6px;
+    inset-inline-end: 6px;
+    padding: 2px 4px;
+  }
+
+  .visual-floating-zoom-pill .visual-tool-btn {
+    min-block-size: 36px;
+    min-inline-size: 28px;
+    padding: 2px 6px;
+  }
+
+  .visual-selection-pill {
+    min-block-size: 38px;
+    padding: 4px 10px;
   }
 
   .inspector-telemetry-line {

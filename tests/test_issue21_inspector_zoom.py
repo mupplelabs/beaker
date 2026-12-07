@@ -140,56 +140,61 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify PartLens-Style Canvas Toolbars & Right Inspector Structure:
-    #    - Top 1-Row Toolbar: [ Overview | Marking Loupe ] + [ + Draw Box / ↻ 90° · ◐ Contrast ]
-    #    - Photo Stage in the middle
-    #    - Bottom Canvas Footer: [ - 100% + | Fit ] + [ ◀ Box X/Y ▶ | ⑂ Split · ↺ Reset · 🗑 ]
+    # 2. Verify Single Unified Top Toolbar + Floating Canvas Zoom Mini-Pill + Direct Selection Pills:
+    #    - Top 1-Row Toolbar: [ Overview | Marking Loupe ] + [ ◀ Box X/Y ▶ · ⑂ Split · ↺ Reset · 🗑 · + Draw Box / ↻ 90° · ◐ Contrast ]
+    #    - Photo Stage with Floating Bottom-Right Zoom Mini-Pill (- 100% + | Fit)
+    #    - Compact Selection Pills (#1 ..., Full Image) directly below Photo Stage (NO bottom dark toolbar block)
     row1_idx = html.index('data-testid="visual-toolbar-row-1"')
     stage_idx = html.index('class="inspector-photo-stage"')
-    footer_idx = html.index('data-testid="visual-canvas-footer"')
-    row2_idx = html.index('data-testid="visual-toolbar-row-2"')
+    zoom_pill_idx = html.index('data-testid="visual-floating-zoom-pill"')
+    pills_idx = html.index('data-testid="visual-selection-pills"')
     header_card_idx = html.index('data-testid="inspector-header-card"')
-    assert row1_idx < stage_idx < footer_idx < row2_idx < header_card_idx
+    assert row1_idx < stage_idx < zoom_pill_idx < pills_idx < header_card_idx
+
+    assert 'class="visual-canvas-footer"' not in html
+    assert 'data-testid="visual-canvas-footer"' not in html
+    assert 'data-testid="visual-toolbar-row-2"' not in html
 
     row1_html = html[row1_idx:stage_idx]
-    footer_html = html[footer_idx:header_card_idx]
-    row2_html = html[row2_idx:header_card_idx]
+    stage_html = html[stage_idx:pills_idx]
+    pills_html = html[pills_idx:header_card_idx]
 
-    # Top Row 1 assertions (single compact row without zoom controls)
+    # Single Unified Top Row assertions (all canvas & active-box actions consolidated in Row 1)
     assert 'id="stage-tab-overview"' in row1_html
     assert 'id="stage-tab-loupe"' in row1_html
+    assert 'x-show="hasActiveBox(currentIndex) && !fullImageSelected"' in row1_html
+    assert "stepMacroBox(-1)" in row1_html
+    assert "macroInstanceLabel()" in row1_html
+    assert "stepMacroBox(1)" in row1_html
+    assert 'id="inspector-split-part-btn"' in row1_html
+    assert 'id="stage-reset-box-btn"' in row1_html
+    assert 'id="inspector-delete-box-btn"' in row1_html
     assert 'id="stage-draw-box-btn"' in row1_html
     assert "rotateMacroCrop()" in row1_html
     assert "toggleMacroContrast()" in row1_html
-    assert "stepStageZoom(-1)" not in row1_html
-    assert 'id="inspector-split-part-btn"' not in row1_html
-    assert 'id="stage-reset-box-btn"' not in row1_html
-    assert 'id="inspector-delete-box-btn"' not in row1_html
 
-    # Bottom Canvas Footer zoom & contextual active-box tools
-    assert "stepStageZoom(-1)" in footer_html
-    assert "stageZoomLabel()" in footer_html
-    assert "stepStageZoom(1)" in footer_html
-    assert "resetStageZoom()" in footer_html
-    assert 'x-show="hasActiveBox(currentIndex) && !fullImageSelected"' in row2_html
-    assert "stepMacroBox(-1)" in row2_html
-    assert "macroInstanceLabel()" in row2_html
-    assert "stepMacroBox(1)" in row2_html
-    assert 'id="inspector-split-part-btn"' in row2_html
-    assert 'id="stage-reset-box-btn"' in row2_html
-    assert 'id="inspector-delete-box-btn"' in row2_html
-    split_pos = row2_html.index('id="inspector-split-part-btn"')
-    reset_pos = row2_html.index('id="stage-reset-box-btn"')
-    delete_pos = row2_html.index('id="inspector-delete-box-btn"')
-    assert split_pos < reset_pos < delete_pos
+    split_pos = row1_html.index('id="inspector-split-part-btn"')
+    reset_pos = row1_html.index('id="stage-reset-box-btn"')
+    delete_pos = row1_html.index('id="inspector-delete-box-btn"')
+    draw_pos = row1_html.index('id="stage-draw-box-btn"')
+    assert split_pos < reset_pos < delete_pos < draw_pos
 
     # Pure icon Delete Box button attributes (aria-label="Delete Box", title="Delete Box (Del)", icon-only 🗑)
-    del_btn_end = row2_html.index("</button>", delete_pos)
-    del_btn_markup = row2_html[delete_pos:del_btn_end]
+    del_btn_end = row1_html.index("</button>", delete_pos)
+    del_btn_markup = row1_html[delete_pos:del_btn_end]
     assert 'aria-label="Delete Box"' in del_btn_markup
     assert 'title="Delete Box (Del)"' in del_btn_markup
     assert "🗑" in del_btn_markup
     assert ">Delete Box<" not in del_btn_markup
+
+    # Floating Zoom Mini-Pill inside .inspector-photo-stage + Compact Selection Pills directly underneath
+    assert "stepStageZoom(-1)" in stage_html
+    assert "stageZoomLabel()" in stage_html
+    assert "stepStageZoom(1)" in stage_html
+    assert "resetStageZoom()" in stage_html
+    assert "selectItem(0)" in pills_html
+    assert "selectFullImageOverview()" in pills_html
+    assert "Full Image" in pills_html
 
     assert 'class="inspector-chip-strip"' not in html
     assert 'class="bbox-draw-surface"' in html
