@@ -276,10 +276,10 @@ async def test_zero_click_photo_flow_prescan_hit_vs_zero_hit_ai_and_reanalyze_es
     assert f'data-preselected-location="{bin_id}"' in inspector_html
     assert f'value="{bin_id}" selected' in inspector_html
     assert 'id="stage-analyze-full-ai-btn"' in inspector_html
-    assert 'id="telemetry-analyze-full-ai-btn"' in inspector_html
+    assert 'id="telemetry-analyze-full-ai-btn"' not in inspector_html
     assert 'id="inspector-ai-prompt-hidden"' in inspector_html
     assert 'id="inspector-ai-note-toggle-btn"' in inspector_html
-    assert inspector_html.count("✨ Analyze Full Image with AI") >= 2
+    assert inspector_html.count("✨ Analyze with AI") == 1
 
     # Extract job_id & staged_image_url for 1-click `✨ Analyze Full Image with AI` escape hatch
     j_marker = 'data-job-id="'
@@ -691,8 +691,8 @@ async def test_configurable_auto_llm_on_empty_prescan_admin_and_capture_toggle(
     assert 'class="capture-review-workspace"' in no_ai_resp.text
     assert "client-offline-prescan" in no_ai_resp.text
     assert 'id="stage-analyze-full-ai-btn"' in no_ai_resp.text
-    assert 'id="telemetry-analyze-full-ai-btn"' in no_ai_resp.text
-    assert no_ai_resp.text.count("✨ Analyze Full Image with AI") >= 2
+    assert 'id="telemetry-analyze-full-ai-btn"' not in no_ai_resp.text
+    assert no_ai_resp.text.count("✨ Analyze with AI") == 1
 
     # 4. Re-enable via /items/capture quick toggle endpoint and verify persistence
     toggle_resp = await client.post(

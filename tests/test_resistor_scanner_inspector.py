@@ -2021,8 +2021,8 @@ async def test_inspector_analyze_full_image_with_ai_escape_hatch_starts_vision_j
     html_en = resp_en.text
     assert "client-resistor-prescan" in html_en
     assert 'id="stage-analyze-full-ai-btn"' in html_en
-    assert 'id="telemetry-analyze-full-ai-btn"' in html_en
-    assert html_en.count("✨ Analyze Full Image with AI") >= 2
+    assert 'id="telemetry-analyze-full-ai-btn"' not in html_en
+    assert html_en.count("✨ Analyze with AI") == 1
 
     # Extract job_id & staged_image_url from rendered Inspector
     job_marker = 'data-job-id="'
@@ -2038,7 +2038,9 @@ async def test_inspector_analyze_full_image_with_ai_escape_hatch_starts_vision_j
     await client.get("/lang/de")
     resp_de = await client.get(f"/items/capture?job_id={prescan_job_id}")
     assert resp_de.status_code == 200
-    assert resp_de.text.count("✨ Gesamtes Bild mit KI analysieren") >= 2
+    ws_de = resp_de.text[resp_de.text.index('class="capture-review-workspace"') :]
+    assert ws_de.count("✨ Mit KI analysieren") == 1
+    assert 'id="telemetry-analyze-full-ai-btn"' not in ws_de
     await client.get("/lang/en")
 
     # 2. Click `✨ Analyze Full Image with AI` -> POST /items/capture/jobs/reanalyze-ai

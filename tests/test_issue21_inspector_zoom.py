@@ -140,33 +140,38 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     with Image.open(staged_path) as staged_img:
         assert staged_img.size == (3200, 2400)
 
-    # 2. Verify Compact 2-Row Image Toolbar:
-    #    Row 1 [ Overview | Marking Loupe ] + [ - 100% + · Fit · + Draw Box / ↻ 90° · ◐ Contrast ]
-    #    Row 2 [ ◀ Box X/Y ▶ | ⑂ Split · ↺ Reset · 🗑 (icon-only) ]
+    # 2. Verify PartLens-Style Canvas Toolbars & Right Inspector Structure:
+    #    - Top 1-Row Toolbar: [ Overview | Marking Loupe ] + [ + Draw Box / ↻ 90° · ◐ Contrast ]
+    #    - Photo Stage in the middle
+    #    - Bottom Canvas Footer: [ - 100% + | Fit ] + [ ◀ Box X/Y ▶ | ⑂ Split · ↺ Reset · 🗑 ]
     row1_idx = html.index('data-testid="visual-toolbar-row-1"')
-    row2_idx = html.index('data-testid="visual-toolbar-row-2"')
     stage_idx = html.index('class="inspector-photo-stage"')
-    assert row1_idx < row2_idx < stage_idx
+    footer_idx = html.index('data-testid="visual-canvas-footer"')
+    row2_idx = html.index('data-testid="visual-toolbar-row-2"')
+    header_card_idx = html.index('data-testid="inspector-header-card"')
+    assert row1_idx < stage_idx < footer_idx < row2_idx < header_card_idx
 
-    row1_html = html[row1_idx:row2_idx]
-    row2_html = html[row2_idx:stage_idx]
+    row1_html = html[row1_idx:stage_idx]
+    footer_html = html[footer_idx:header_card_idx]
+    row2_html = html[row2_idx:header_card_idx]
 
-    # Row 1 assertions
+    # Top Row 1 assertions (single compact row without zoom controls)
     assert 'id="stage-tab-overview"' in row1_html
     assert 'id="stage-tab-loupe"' in row1_html
-    assert "stepStageZoom(-1)" in row1_html
-    assert "stageZoomLabel()" in row1_html
-    assert "stepStageZoom(1)" in row1_html
-    assert "resetStageZoom()" in row1_html
     assert 'id="stage-draw-box-btn"' in row1_html
     assert "rotateMacroCrop()" in row1_html
     assert "toggleMacroContrast()" in row1_html
+    assert "stepStageZoom(-1)" not in row1_html
     assert 'id="inspector-split-part-btn"' not in row1_html
     assert 'id="stage-reset-box-btn"' not in row1_html
     assert 'id="inspector-delete-box-btn"' not in row1_html
 
-    # Row 2 assertions (only visible when a box is selected)
-    assert 'x-show="hasActiveBox(currentIndex)"' in row2_html
+    # Bottom Canvas Footer zoom & contextual active-box tools
+    assert "stepStageZoom(-1)" in footer_html
+    assert "stageZoomLabel()" in footer_html
+    assert "stepStageZoom(1)" in footer_html
+    assert "resetStageZoom()" in footer_html
+    assert 'x-show="hasActiveBox(currentIndex) && !fullImageSelected"' in row2_html
     assert "stepMacroBox(-1)" in row2_html
     assert "macroInstanceLabel()" in row2_html
     assert "stepMacroBox(1)" in row2_html
@@ -186,6 +191,7 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert "🗑" in del_btn_markup
     assert ">Delete Box<" not in del_btn_markup
 
+    assert 'class="inspector-chip-strip"' not in html
     assert 'class="bbox-draw-surface"' in html
     assert "onDrawMouseDown($event)" in html
     assert "onDrawTouchStart($event)" in html
@@ -197,18 +203,31 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert 'openBoxInLoupe(1, 1)' in html
     assert 'id="inspector-analyze-crop-btn"' in html
     assert "analyzeActiveCrop(currentIndex)" in html
-    # Identify Crop sits inside .inspector-nav-actions directly left of Ignore Part, before Component Name
-    nav_idx = html.index('class="inspector-nav-bar"')
+    # Header-Card (crop preview + Identify Crop + Ignore Part) -> Fields -> Stepper & OBJECTS IN IMAGE -> Sticky Bar
+    crop_canvas_idx = html.index('x-ref="headerCropCanvas"')
     crop_btn_idx = html.index('id="inspector-analyze-crop-btn"')
     ignore_btn_idx = html.index("toggleBatchItem(currentIndex)", crop_btn_idx)
     comp_name_idx = html.index('id="inspector-name-0"')
-    assert nav_idx < crop_btn_idx < ignore_btn_idx < comp_name_idx
-    # Image metadata moved from chip strip to bottom telemetry line next to Confidence
-    chip_strip_idx = html.index('class="inspector-chip-strip"')
+    nav_idx = html.index('data-testid="inspector-stepper-bar"')
+    objects_idx = html.index('data-testid="inspector-objects-list"')
+    full_img_obj_idx = html.index('data-testid="inspector-object-full-image"')
     sticky_idx = html.index('class="review-sticky-bar"')
-    meta_badge_idx = html.index('class="badge mono inspector-image-meta-badge"')
-    assert chip_strip_idx < sticky_idx < meta_badge_idx
-    assert "Detected Parts" not in html[chip_strip_idx:nav_idx]
+    telemetry_idx = html.index('class="inspector-telemetry-line mono"')
+    assert (
+        header_card_idx
+        < crop_canvas_idx
+        < crop_btn_idx
+        < ignore_btn_idx
+        < comp_name_idx
+        < nav_idx
+        < objects_idx
+        < full_img_obj_idx
+        < sticky_idx
+        < telemetry_idx
+    )
+    assert "Objects in Image" in html[objects_idx:sticky_idx]
+    assert "Full Image" in html[objects_idx:sticky_idx]
+    assert "1600×1200 px" in html[sticky_idx:]
     assert 'x-ref="macroCanvas"' in html
     assert "rotateMacroCrop()" in html
     assert "toggleMacroContrast()" in html
@@ -317,6 +336,8 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert "↺ Reset" in resp_de.text
     assert 'title="Box löschen (Entf)"' in resp_de.text
     assert "Ausschnitt erkennen" in resp_de.text
+    assert "Objekte im Bild" in resp_de.text
+    assert "Gesamtbild" in resp_de.text
 
 
 def test_inspector_light_theme_tokens_without_hardcoded_dark_wells() -> None:
@@ -382,17 +403,19 @@ def test_compact_two_row_toolbar_css_desktop_1440_and_mobile_375() -> None:
     assert "min-block-size: 44px" in mobile_icon_match.group(1)
     assert "min-inline-size: 44px" in mobile_icon_match.group(1)
 
-    # 4. Layout width budget audit for Desktop (1440x900) and Mobile (375x812) single-line Row 1 & Row 2:
-    #    - Desktop 1440x900 left pane inner width ~ 488px: Row 1 controls fit well under 488px without wrapping
-    #    - Mobile 375x812 pane inner width = 375 - 2*8 (.app-main) - 2*6 (.capture-visual-pane) = 347px
-    desktop_pane_inner_px = int((1440 - 240 - 48 - 14) * (9 / 20) - 24)
-    desktop_row1_est_px = (74 + 2 + 104 + 6) + 6 + (30 + 46 + 30) + 5 + 36 + 5 + 84
+    # 4. Verify 62% / 38% Split-Screen Grid & Layout width budget for Desktop (1440x900) and Mobile (375x812):
+    grid_match = re.search(r"\.capture-inspector-grid\s*\{([^}]*)\}", css, re.S)
+    assert grid_match is not None
+    assert "minmax(0, 62fr) minmax(0, 38fr)" in grid_match.group(1)
+
+    desktop_pane_inner_px = int((1440 - 240 - 48 - 14) * (62 / 100) - 24)
+    desktop_row1_est_px = (74 + 2 + 104 + 6) + 6 + 84 + 6 + 150 + 38
     assert desktop_row1_est_px <= desktop_pane_inner_px
 
     mobile_pane_inner_px = 375 - (2 * 8) - (2 * 6)
-    mobile_row1_est_px = (58 + 2 + 84 + 6) + 4 + (25 + 36 + 25) + 4 + 28 + 4 + 60
-    mobile_row2_est_px = (36 + 4 + 54 + 4 + 36) + 4 + (54 + 4 + 56 + 4 + 44)
+    mobile_row1_est_px = (58 + 2 + 84 + 6) + 4 + 60 + 4 + 108 + 20
+    mobile_footer_est_px = (25 + 36 + 25) + 4 + 28 + 8 + (54 + 4 + 44)
     assert mobile_row1_est_px <= mobile_pane_inner_px
-    assert mobile_row2_est_px <= mobile_pane_inner_px
+    assert mobile_footer_est_px <= mobile_pane_inner_px
 
 

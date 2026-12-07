@@ -214,6 +214,8 @@
     "manual_photo_btn": "Choose Photo",
     "back_new_scan_btn": "New Image / Back",
     "chips_label": "Detected Parts",
+    "objects_in_image_label": "Objects in Image",
+    "full_image_item": "Full Image",
     "chip_all_btn": "All",
     "chip_none_btn": "None",
     "inspector_prev_btn": "Previous",
@@ -346,7 +348,7 @@
     "manual_box_badge": "Manual Box",
     "prescan_resistors_badge": "⚡ {count}× axial resistor detected ({sample})",
     "prescan_open_btn": "Open in Inspector →",
-    "analyze_full_ai_btn": "✨ Analyze Full Image with AI",
+    "analyze_full_ai_btn": "✨ Analyze with AI",
     "analyze_full_ai_hint": "Discard pre-scan boxes and analyze the full image with Vision AI",
     "auto_llm_empty_toggle": "Auto-run Vision AI if 0 resistors detected"
   },

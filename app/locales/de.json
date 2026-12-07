@@ -214,6 +214,8 @@
     "manual_photo_btn": "Foto wählen",
     "back_new_scan_btn": "Neues Bild / Zurück",
     "chips_label": "Erkannte Teile",
+    "objects_in_image_label": "Objekte im Bild",
+    "full_image_item": "Gesamtbild",
     "chip_all_btn": "Alle",
     "chip_none_btn": "Keine",
     "inspector_prev_btn": "Vorheriges",
@@ -346,7 +348,7 @@
     "manual_box_badge": "Manuelle Box",
     "prescan_resistors_badge": "⚡ {count}× Widerstand erkannt ({sample})",
     "prescan_open_btn": "Direkt im Inspektor öffnen →",
-    "analyze_full_ai_btn": "✨ Gesamtes Bild mit KI analysieren",
+    "analyze_full_ai_btn": "✨ Mit KI analysieren",
     "analyze_full_ai_hint": "Pre-Scan-Boxen verwerfen und das gesamte Bild mit der Vision-KI analysieren",
     "auto_llm_empty_toggle": "Vision-KI automatisch starten, falls 0 Widerstände erkannt"
   },

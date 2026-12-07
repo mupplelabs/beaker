@@ -138,6 +138,7 @@
       "color_bands_locked": false,
       "ocrText": (ditem.ocr_text or ""),
       "detected_ocr": (ditem.ocr_text or ""),
+      "confidence": ((ditem.confidence | float) if (ditem.confidence is defined and ditem.confidence is not none) else (draft.confidence | float)),
       "boxes": item_ns.boxes
     }] %}
   {% endfor %}
@@ -155,6 +156,9 @@
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
     data-detections="{{ ns.det_init | tojson | forceescape }}"
     data-staged-image="{{ eff_staged_url }}"
+    data-image-width="{{ image_meta.width if (image_meta is defined and image_meta) else 0 }}"
+    data-image-height="{{ image_meta.height if (image_meta is defined and image_meta) else 0 }}"
+    data-default-confidence="{{ draft.confidence | float }}"
     data-prompt-text="{{ eff_prompt }}"
     data-preselected-location="{{ preselected_location_id or '' }}"
     data-explicit-location="{{ explicit_location_id if (explicit_location_id is defined and explicit_location_id is not none) else '' }}"
@@ -256,16 +260,15 @@
         <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
         <input type="hidden" name="item_count" value="{{ items_list | length }}" :value="items.length">
 
-        <!-- Zone B: 45% Left Visual Stage + 55% Right Focused Single-Item Inspector -->
+        <!-- Zone B: 62% Left Visual Stage + 38% Right PartLens-Style Inspector -->
         <div class="capture-inspector-grid">
           <!-- ===============================================================
-               Left Column (~45% / ~42vh on Mobile): Segmented Header + Stage + Chips
+               Left Column (~62%): 1-Row Top Toolbar + Large Canvas + Bottom Zoom Bar
                =============================================================== -->
           <div class="capture-visual-pane">
             {% if eff_staged_url %}
-              <!-- Compact 2-Row Image Toolbar: Row 1 [ View Tabs | Canvas Tools ] · Row 2 [ Box Switcher | Split / Reset / Delete ] -->
+              {# Top Image Toolbar (1 Compact Row): Segmented View Switch + Draw Box + Single AI Analyze Action #}
               <div class="visual-stage-header" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
-                <!-- Row 1: View Switch & Mode-Specific Canvas Controls (single non-wrapping line) -->
                 <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
                   <div class="visual-toolbar-left">
                     <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
@@ -298,51 +301,12 @@
                   </div>
 
                   <div class="visual-toolbar-right">
-                    <!-- Overview Canvas Controls: - 100% + · Fit · + Draw Box -->
+                    <!-- Overview Canvas Tool: + Draw Box -->
                     <div
                       class="visual-overview-tools"
                       x-show="stageViewMode === 'overview'"
                       {% if init_view_mode != 'overview' %}x-cloak{% endif %}
                     >
-                      <div class="visual-zoom-cluster">
-                        <button
-                          type="button"
-                          class="btn visual-tool-btn visual-zoom-step-btn mono"
-                          @click="stepStageZoom(-1)"
-                          :disabled="stageZoomScaleVal() <= 1.01"
-                          aria-label="{{ t('capture.zoom_out_btn') }}"
-                          title="{{ t('capture.zoom_out_btn') }}"
-                        >−</button>
-
-                        <button
-                          type="button"
-                          class="btn visual-tool-btn visual-zoom-readout mono"
-                          @click="resetStageZoom()"
-                          :disabled="stageZoomScaleVal() <= 1.01"
-                          aria-label="{{ t('capture.zoom_reset_btn') }}"
-                          title="{{ t('capture.zoom_reset_btn') }}"
-                          x-text="stageZoomLabel()"
-                        >100%</button>
-
-                        <button
-                          type="button"
-                          class="btn visual-tool-btn visual-zoom-step-btn mono"
-                          @click="stepStageZoom(1)"
-                          :disabled="stageZoomScaleVal() >= 7.95"
-                          aria-label="{{ t('capture.zoom_in_btn') }}"
-                          title="{{ t('capture.zoom_in_btn') }}"
-                        >+</button>
-                      </div>
-
-                      <button
-                        type="button"
-                        class="btn visual-tool-btn visual-zoom-fit-btn"
-                        @click="resetStageZoom()"
-                        :disabled="stageZoomScaleVal() <= 1.01"
-                        aria-label="{{ t('capture.zoom_fit_hint') }}"
-                        title="{{ t('capture.zoom_fit_hint') }}"
-                      >{{ t("capture.zoom_fit_btn") }}</button>
-
                       <button
                         type="button"
                         id="stage-draw-box-btn"
@@ -356,24 +320,6 @@
                           {{ t("capture.draw_box_btn") }}
                         </span>
                       </button>
-
-                      {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-                        <button
-                          type="button"
-                          id="stage-analyze-full-ai-btn"
-                          data-testid="analyze-full-ai-toolbar-btn"
-                          class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
-                          @click="discardPreScanForFullAi()"
-                          hx-post="/items/capture/jobs/reanalyze-ai"
-                          hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
-                          hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
-                          hx-target="#capture-review-stage"
-                          hx-swap="innerHTML"
-                          title="{{ t('capture.analyze_full_ai_hint') }}"
-                        >
-                          {{ t("capture.analyze_full_ai_btn") }}
-                        </button>
-                      {% endif %}
                     </div>
 
                     <!-- Marking Loupe Controls: ↻ 90° & ◐ Contrast -->
@@ -405,14 +351,181 @@
                         <span>{{ t("capture.macro_contrast_btn") }}</span>
                       </button>
                     </div>
+
+                    {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
+                      <div class="visual-ai-popover-wrap" @click.outside="aiNoteOpen = false">
+                        <div class="visual-ai-btn-cluster">
+                          <button
+                            type="button"
+                            id="stage-analyze-full-ai-btn"
+                            data-testid="analyze-full-ai-toolbar-btn"
+                            class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
+                            @click="discardPreScanForFullAi()"
+                            hx-post="/items/capture/jobs/reanalyze-ai"
+                            hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+                            hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
+                            hx-target="#capture-review-stage"
+                            hx-swap="innerHTML"
+                            title="{{ t('capture.analyze_full_ai_hint') }}"
+                          >
+                            {{ t("capture.analyze_full_ai_btn") }}
+                          </button>
+
+                          <button
+                            type="button"
+                            id="inspector-ai-note-toggle-btn"
+                            class="btn visual-tool-btn visual-ai-note-btn"
+                            :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
+                            :aria-expanded="aiNoteOpen.toString()"
+                            @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
+                            title="{{ t('capture.add_note_toggle') }}"
+                          >
+                            <span aria-hidden="true" x-text="aiNoteOpen ? '−' : '+'">+</span>
+                            <span class="visual-ai-note-label">{{ t("capture.add_note_toggle") }}</span>
+                          </button>
+                        </div>
+
+                        <div
+                          class="visual-ai-note-popover"
+                          x-show="aiNoteOpen"
+                          {% if not eff_prompt %}x-cloak{% endif %}
+                        >
+                          <label for="inspector-ai-prompt-input" class="visual-ai-popover-label">
+                            {{ t("capture.note_hint_label") }}
+                          </label>
+                          <input
+                            type="text"
+                            id="inspector-ai-prompt-input"
+                            x-ref="inspectorAiHintInput"
+                            x-model="aiPromptHint"
+                            @input.stop
+                            @change.stop
+                            @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
+                            @keydown.escape.prevent.stop="aiNoteOpen = false"
+                            placeholder="{{ t('capture.note_hint_placeholder') }}"
+                            aria-label="{{ t('capture.note_hint_label') }}"
+                          >
+                        </div>
+                      </div>
+                    {% endif %}
                   </div>
                 </div>
+              </div>
 
-                <!-- Row 2: Active Box Bar (only visible when a box is selected) -->
+              <!-- Draw Mode Active Guidance Banner -->
+              <div
+                class="draw-mode-banner"
+                x-show="drawBoxMode && stageViewMode === 'overview'"
+                x-cloak
+                role="status"
+              >
+                <span>✏️ {{ t("capture.draw_box_banner") }}</span>
+              </div>
+            {% endif %}
+
+            <div class="inspector-photo-stage">
+              {% if eff_staged_url %}
+                <!-- Tab 1: Full Overview + Interactive Boxes + Draw Layer -->
+                <div
+                  class="stage-pane-wrap"
+                  x-show="stageViewMode === 'overview'"
+                  {% if init_view_mode != 'overview' %}x-cloak{% endif %}
+                >
+                  {% with
+                    image_url=eff_staged_url,
+                    image_alt=draft.suggested_name,
+                    boxes=box_list,
+                    inspector_mode=true,
+                    stage_id="capture-review"
+                  %}
+                    {% include "partials/bbox_photo_stage.html" %}
+                  {% endwith %}
+                </div>
+
+                <!-- Tab 2: Centered High-Res Marking-Lupe (Box Crop) -->
+                <div
+                  class="macro-loupe-stage"
+                  x-show="stageViewMode === 'loupe'"
+                  {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
+                >
+                  <div class="macro-crop-well">
+                    <canvas
+                      x-ref="macroCanvas"
+                      class="macro-crop-canvas"
+                      :class="macroHighContrast ? 'is-high-contrast' : ''"
+                    ></canvas>
+                  </div>
+                </div>
+              {% else %}
+                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
+                  <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
+                    {{ t("dashboard.tab_text") }}
+                  </div>
+                  {% if eff_prompt %}
+                    <pre class="mono" style="white-space: pre-wrap; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem; color: var(--text-bright);">{{ eff_prompt }}</pre>
+                  {% else %}
+                    <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
+                      {{ t("capture.manual_toggle") }}
+                    </p>
+                  {% endif %}
+                </div>
+              {% endif %}
+            </div>
+
+            {% if eff_staged_url %}
+              <!-- Bottom Canvas Controls: Compact Zoom (- 100% + | Fit) + Contextual Active-Box Tools -->
+              <div class="visual-canvas-footer" data-testid="visual-canvas-footer">
+                <div
+                  class="visual-canvas-zoom-bar"
+                  x-show="stageViewMode === 'overview'"
+                  {% if init_view_mode != 'overview' %}x-cloak{% endif %}
+                >
+                  <div class="visual-zoom-cluster">
+                    <button
+                      type="button"
+                      class="btn visual-tool-btn visual-zoom-step-btn mono"
+                      @click="stepStageZoom(-1)"
+                      :disabled="stageZoomScaleVal() <= 1.01"
+                      aria-label="{{ t('capture.zoom_out_btn') }}"
+                      title="{{ t('capture.zoom_out_btn') }}"
+                    >−</button>
+
+                    <button
+                      type="button"
+                      class="btn visual-tool-btn visual-zoom-readout mono"
+                      @click="resetStageZoom()"
+                      :disabled="stageZoomScaleVal() <= 1.01"
+                      aria-label="{{ t('capture.zoom_reset_btn') }}"
+                      title="{{ t('capture.zoom_reset_btn') }}"
+                      x-text="stageZoomLabel()"
+                    >100%</button>
+
+                    <button
+                      type="button"
+                      class="btn visual-tool-btn visual-zoom-step-btn mono"
+                      @click="stepStageZoom(1)"
+                      :disabled="stageZoomScaleVal() >= 7.95"
+                      aria-label="{{ t('capture.zoom_in_btn') }}"
+                      title="{{ t('capture.zoom_in_btn') }}"
+                    >+</button>
+                  </div>
+
+                  <span class="visual-zoom-divider" aria-hidden="true">|</span>
+
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn visual-zoom-fit-btn"
+                    @click="resetStageZoom()"
+                    :disabled="stageZoomScaleVal() <= 1.01"
+                    aria-label="{{ t('capture.zoom_fit_hint') }}"
+                    title="{{ t('capture.zoom_fit_hint') }}"
+                  >{{ t("capture.zoom_fit_btn") }}</button>
+                </div>
+
                 <div
                   class="visual-toolbar-row visual-toolbar-row-box"
                   data-testid="visual-toolbar-row-2"
-                  x-show="hasActiveBox(currentIndex)"
+                  x-show="hasActiveBox(currentIndex) && !fullImageSelected"
                   x-cloak
                 >
                   <div
@@ -479,226 +592,69 @@
                   </div>
                 </div>
               </div>
-
-              <!-- Draw Mode Active Guidance Banner -->
-              <div
-                class="draw-mode-banner"
-                x-show="drawBoxMode && stageViewMode === 'overview'"
-                x-cloak
-                role="status"
-              >
-                <span>✏️ {{ t("capture.draw_box_banner") }}</span>
-              </div>
             {% endif %}
-
-            <div class="inspector-photo-stage">
-              {% if eff_staged_url %}
-                <!-- Tab 1: Full Overview + Interactive Boxes + Draw Layer -->
-                <div
-                  class="stage-pane-wrap"
-                  x-show="stageViewMode === 'overview'"
-                  {% if init_view_mode != 'overview' %}x-cloak{% endif %}
-                >
-                  {% with
-                    image_url=eff_staged_url,
-                    image_alt=draft.suggested_name,
-                    boxes=box_list,
-                    inspector_mode=true,
-                    stage_id="capture-review"
-                  %}
-                    {% include "partials/bbox_photo_stage.html" %}
-                  {% endwith %}
-                </div>
-
-                <!-- Tab 2: Centered High-Res Marking-Lupe (Box Crop) -->
-                <div
-                  class="macro-loupe-stage"
-                  x-show="stageViewMode === 'loupe'"
-                  {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
-                >
-                  <div class="macro-crop-well">
-                    <canvas
-                      x-ref="macroCanvas"
-                      class="macro-crop-canvas"
-                      :class="macroHighContrast ? 'is-high-contrast' : ''"
-                    ></canvas>
-                  </div>
-                </div>
-              {% else %}
-                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
-                  <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
-                    {{ t("dashboard.tab_text") }}
-                  </div>
-                  {% if eff_prompt %}
-                    <pre class="mono" style="white-space: pre-wrap; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem; color: var(--text-bright);">{{ eff_prompt }}</pre>
-                  {% else %}
-                    <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
-                      {{ t("capture.manual_toggle") }}
-                    </p>
-                  {% endif %}
-                </div>
-              {% endif %}
-            </div>
-
-            <!-- Compact Selection Pills (#1, #2, All, None) -->
-            <div class="inspector-chip-strip">
-              <div class="inspector-chip-list" role="list">
-                {% for d_item in items_list %}
-                  {% set c_idx = loop.index0 %}
-                  <div
-                    role="listitem"
-                    class="inspector-part-chip"
-                    x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
-                    :class="{
-                      'is-selected': currentIndex === {{ c_idx }},
-                      'is-excluded': !isIncluded({{ c_idx }})
-                    }"
-                  >
-                    <button
-                      type="button"
-                      class="inspector-chip-select-btn"
-                      @click="selectItem({{ c_idx }})"
-                      :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
-                    >
-                      <span class="mono" style="font-weight: 800; color: var(--cyan);">#{{ loop.index }}</span>
-                      <span class="inspector-chip-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
-                      <span
-                        class="mono"
-                        style="font-size: 0.72rem; color: var(--text-secondary);"
-                        x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
-                        x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
-                      >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="inspector-chip-toggle-btn batch-quick-deselect-btn"
-                      x-show="items.length > 1 || !isIncluded({{ c_idx }})"
-                      {% if not is_multi %}x-cloak{% endif %}
-                      @click.stop="toggleBatchItem({{ c_idx }})"
-                      :aria-label="isIncluded({{ c_idx }}) ? '{{ t('capture.quick_exclude_btn') }} #{{ loop.index }}' : '{{ t('capture.quick_include_btn') }} #{{ loop.index }}'"
-                      :title="isIncluded({{ c_idx }}) ? '{{ t('capture.quick_exclude_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
-                    >
-                      <span x-text="isIncluded({{ c_idx }}) ? '×' : '↺'">×</span>
-                    </button>
-                  </div>
-                {% endfor %}
-
-                <!-- Dynamically Split or Manually Drawn Chips -->
-                <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
-                  <div
-                    role="listitem"
-                    class="inspector-part-chip"
-                    :class="{
-                      'is-selected': currentIndex === (initialServerCount + dOff),
-                      'is-excluded': !isIncluded(initialServerCount + dOff)
-                    }"
-                  >
-                    <button
-                      type="button"
-                      class="inspector-chip-select-btn"
-                      @click="selectItem(initialServerCount + dOff)"
-                      :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
-                    >
-                      <span class="mono" style="font-weight: 800; color: var(--cyan);" x-text="'#' + (initialServerCount + dOff + 1)"></span>
-                      <span class="inspector-chip-label" x-text="dynIt.name"></span>
-                      <span
-                        class="mono"
-                        style="font-size: 0.72rem; color: var(--text-secondary);"
-                        x-show="Number(dynIt.quantity || 1) > 1"
-                        x-text="'(' + dynIt.quantity + 'x)'"
-                      ></span>
-                    </button>
-                    <button
-                      type="button"
-                      class="inspector-chip-toggle-btn batch-quick-deselect-btn"
-                      @click.stop="toggleBatchItem(initialServerCount + dOff)"
-                      :aria-label="isIncluded(initialServerCount + dOff) ? '{{ t('capture.quick_exclude_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
-                    >
-                      <span x-text="isIncluded(initialServerCount + dOff) ? '×' : '↺'">×</span>
-                    </button>
-                  </div>
-                </template>
-              </div>
-
-              <div
-                class="inspector-chip-bulk-pills"
-                x-show="visibleItemIndices().length > 1 || (Boolean(stagedImageUrl) && (totalBoxCount() > 0 || canUndoClearBoxes()))"
-                {% if not is_multi and (not eff_staged_url or ns.total_boxes == 0) %}x-cloak{% endif %}
-              >
-                <button
-                  type="button"
-                  class="btn chip-bulk-btn"
-                  x-show="visibleItemIndices().length > 1"
-                  {% if not is_multi %}x-cloak{% endif %}
-                  @click="selectAllBatch()"
-                >
-                  {{ t("capture.chip_all_btn") }}
-                </button>
-                <button
-                  type="button"
-                  class="btn chip-bulk-btn"
-                  x-show="visibleItemIndices().length > 1"
-                  {% if not is_multi %}x-cloak{% endif %}
-                  @click="deselectAllBatch()"
-                >
-                  {{ t("capture.chip_none_btn") }}
-                </button>
-                <button
-                  type="button"
-                  id="inspector-clear-boxes-btn"
-                  data-testid="clear-boxes-btn"
-                  class="btn chip-bulk-btn chip-clear-boxes-btn"
-                  x-show="Boolean(stagedImageUrl) && totalBoxCount() > 0"
-                  {% if not eff_staged_url or ns.total_boxes == 0 %}x-cloak{% endif %}
-                  @click="clearAllBoxes()"
-                  title="{{ t('capture.clear_boxes_hint') }}"
-                >
-                  {{ t("capture.clear_boxes_btn") }}
-                </button>
-                <button
-                  type="button"
-                  id="inspector-undo-clear-boxes-btn"
-                  data-testid="undo-clear-boxes-btn"
-                  class="btn chip-bulk-btn chip-undo-clear-btn"
-                  x-show="Boolean(stagedImageUrl) && canUndoClearBoxes()"
-                  x-cloak
-                  @click="undoClearBoxes()"
-                  title="{{ t('capture.undo_clear_boxes_hint') }}"
-                >
-                  {{ t("capture.undo_clear_boxes_btn") }}
-                </button>
-              </div>
-            </div>
           </div>
 
           <!-- ===============================================================
-               Right Column (~55%): Focused Single-Item Inspector
+               Right Column (~38%): PartLens-Style Compact Inspector
                =============================================================== -->
           <div class="capture-inspector-pane">
-            <!-- Inspector Stepper Bar: <- Previous | Part X of Y | Next -> + Ignore Part -->
-            <div class="inspector-nav-bar">
-              <div class="inspector-stepper">
+            <!-- Header-Card: Active Crop Thumbnail + Title + Dimensions/Confidence + Ignore Part -->
+            <div class="inspector-header-card" data-testid="inspector-header-card">
+              {% if eff_staged_url %}
                 <button
                   type="button"
-                  class="btn inspector-step-btn"
-                  :disabled="totalItems <= 1"
-                  @click="prevItem()"
+                  class="inspector-header-crop-well"
+                  @click="fullImageSelected ? setStageViewMode('overview') : toggleStageViewMode()"
+                  title="{{ t('capture.tab_loupe_hint') }}"
                 >
-                  ← {{ t("capture.inspector_prev_btn") }}
+                  <canvas
+                    x-ref="headerCropCanvas"
+                    class="inspector-header-crop-canvas"
+                    :class="macroHighContrast ? 'is-high-contrast' : ''"
+                  ></canvas>
                 </button>
+              {% else %}
+                <div class="inspector-header-crop-well inspector-header-crop-placeholder mono" aria-hidden="true">
+                  TXT
+                </div>
+              {% endif %}
 
-                <span class="inspector-step-counter" x-text="stepCounterLabel()">
-                  {{ t("capture.inspector_part_of", current=1, total=items_list | length) }}
-                </span>
+              <div class="inspector-header-meta">
+                <div class="inspector-header-title-row">
+                  <span
+                    class="inspector-header-index mono"
+                    x-text="fullImageSelected ? '🖼️' : ('#' + (currentIndex + 1))"
+                  >#1</span>
+                  <span
+                    class="inspector-header-title"
+                    x-text="fullImageSelected ? beakerT('capture.full_image_item') : (itemField(currentIndex, 'name') || '')"
+                  >{{ items_list[0].suggested_name if items_list else draft.suggested_name }}</span>
+                </div>
 
-                <button
-                  type="button"
-                  class="btn inspector-step-btn"
-                  :disabled="totalItems <= 1"
-                  @click="nextItem()"
-                >
-                  {{ t("capture.inspector_next_btn") }} →
-                </button>
+                <div class="inspector-header-badges">
+                  {% if image_meta is defined and image_meta %}
+                    <span
+                      class="badge mono inspector-crop-dim-badge"
+                      x-show="Boolean(activeCropDimensionsLabel())"
+                      x-text="activeCropDimensionsLabel()"
+                    >{{ image_meta.width }}×{{ image_meta.height }} px</span>
+                  {% else %}
+                    <span
+                      class="badge mono inspector-crop-dim-badge"
+                      x-show="Boolean(activeCropDimensionsLabel())"
+                      x-cloak
+                      x-text="activeCropDimensionsLabel()"
+                    ></span>
+                  {% endif %}
+
+                  <span
+                    class="badge mono {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }}"
+                    :class="activeConfidencePct() >= 80 ? 'badge-ok' : 'badge-warn'"
+                    title="{{ t('capture.confidence_label') }}"
+                    x-text="activeConfidencePct() + '%'"
+                  >{{ (draft.confidence * 100) | round | int }}%</span>
+                </div>
               </div>
 
               <div class="inspector-nav-actions">
@@ -706,9 +662,9 @@
                   <button
                     type="button"
                     id="inspector-analyze-crop-btn"
-                    class="btn inspector-step-btn inspector-identify-crop-btn"
+                    class="btn inspector-header-btn inspector-identify-crop-btn"
                     :class="(itemField(currentIndex, 'isManualBox') || itemField(currentIndex, 'isSplitChild')) ? 'btn-primary' : ''"
-                    x-show="canAnalyzeCrop(currentIndex)"
+                    x-show="canAnalyzeCrop(currentIndex) && !fullImageSelected"
                     :disabled="Boolean(itemField(currentIndex, 'analyzingCrop'))"
                     @click="analyzeActiveCrop(currentIndex)"
                     title="{{ t('capture.analyze_crop_hint') }}"
@@ -728,7 +684,7 @@
 
                 <button
                   type="button"
-                  class="btn inspector-step-btn"
+                  class="btn inspector-header-btn"
                   x-show="items.length > 1"
                   {% if not is_multi %}x-cloak{% endif %}
                   :class="isIncluded(currentIndex) ? 'btn-danger' : ''"
@@ -741,7 +697,7 @@
 
                 <button
                   type="button"
-                  class="btn inspector-step-btn btn-danger"
+                  class="btn inspector-header-btn btn-danger"
                   x-show="items.length <= 1"
                   {% if is_multi %}x-cloak{% endif %}
                   @click="clearPersistedState()"
@@ -755,7 +711,7 @@
               </div>
             </div>
 
-            <!-- Single-Item Inspector Body (Component Name, MPN & Quantity Start Directly Below Header) -->
+            <!-- Compact Inspector Fields + Navigation & OBJECTS IN IMAGE List -->
             <div
               class="inspector-body-scroll"
               x-ref="inspectorScrollEl"
@@ -802,24 +758,25 @@
                   </div>
 
                   <div :style="isIncluded({{ idx }}) ? '' : 'opacity: 0.45; pointer-events: none;'">
-                    <!-- Core Fields 1 & 2: Name / MPN + Quantity -->
-                    <div class="inspector-core-grid-row1">
-                      <div class="field-group">
-                        <label for="inspector-name-{{ idx }}">
-                          {{ t("capture.field_name") }} *
-                        </label>
-                        <input
-                          type="text"
-                          id="inspector-name-{{ idx }}"
-                          name="name{{ sfx }}"
-                          :name="fieldName('name', {{ idx }})"
-                          {% if not is_multi %}required{% endif %}
-                          :required="isIncluded({{ idx }})"
-                          value="{{ ditem.suggested_name }}"
-                          x-model="items[{{ idx }}].name"
-                        >
-                      </div>
+                    <!-- Core Field 1: Component Name (full width) -->
+                    <div class="field-group inspector-field-name-row">
+                      <label for="inspector-name-{{ idx }}">
+                        {{ t("capture.field_name") }} *
+                      </label>
+                      <input
+                        type="text"
+                        id="inspector-name-{{ idx }}"
+                        name="name{{ sfx }}"
+                        :name="fieldName('name', {{ idx }})"
+                        {% if not is_multi %}required{% endif %}
+                        :required="isIncluded({{ idx }})"
+                        value="{{ ditem.suggested_name }}"
+                        x-model="items[{{ idx }}].name"
+                      >
+                    </div>
 
+                    <!-- Core Fields 2 & 3: MPN & Quantity -->
+                    <div class="inspector-core-grid-row1">
                       <div class="field-group">
                         <label for="inspector-mpn-{{ idx }}">{{ t("capture.field_mpn_short") }}</label>
                         <input
@@ -1209,18 +1166,18 @@
                   </div>
 
                   <div :style="isIncluded(initialServerCount + dOff) ? '' : 'opacity: 0.45; pointer-events: none;'">
-                    <div class="inspector-core-grid-row1">
-                      <div class="field-group">
-                        <label :for="'inspector-name-' + (initialServerCount + dOff)">{{ t("capture.field_name") }} *</label>
-                        <input
-                          type="text"
-                          :id="'inspector-name-' + (initialServerCount + dOff)"
-                          :name="fieldName('name', initialServerCount + dOff)"
-                          :required="isIncluded(initialServerCount + dOff)"
-                          x-model="dynIt.name"
-                        >
-                      </div>
+                    <div class="field-group inspector-field-name-row">
+                      <label :for="'inspector-name-' + (initialServerCount + dOff)">{{ t("capture.field_name") }} *</label>
+                      <input
+                        type="text"
+                        :id="'inspector-name-' + (initialServerCount + dOff)"
+                        :name="fieldName('name', initialServerCount + dOff)"
+                        :required="isIncluded(initialServerCount + dOff)"
+                        x-model="dynIt.name"
+                      >
+                    </div>
 
+                    <div class="inspector-core-grid-row1">
                       <div class="field-group">
                         <label :for="'inspector-mpn-' + (initialServerCount + dOff)">{{ t("capture.field_mpn_short") }}</label>
                         <input
@@ -1449,89 +1406,233 @@
                   </div>
                 </div>
               </template>
+
+              <!-- PartLens-Style Stepper Navigation & OBJECTS IN IMAGE List Directly Below Fields -->
+              <div class="inspector-objects-section" data-testid="inspector-objects-section">
+                <div class="inspector-nav-bar" data-testid="inspector-stepper-bar">
+                  <button
+                    type="button"
+                    class="btn inspector-step-btn"
+                    :disabled="visibleItemIndices().length <= 1"
+                    @click="prevItem()"
+                  >
+                    ‹ {{ t("capture.inspector_prev_btn") }}
+                  </button>
+
+                  <span class="inspector-step-counter" x-text="stepCounterLabel()">
+                    {{ t("capture.inspector_part_of", current=1, total=items_list | length) }}
+                  </span>
+
+                  <button
+                    type="button"
+                    class="btn inspector-step-btn"
+                    :disabled="visibleItemIndices().length <= 1"
+                    @click="nextItem()"
+                  >
+                    {{ t("capture.inspector_next_btn") }} ›
+                  </button>
+                </div>
+
+                <div class="inspector-objects-panel" data-testid="inspector-objects-list">
+                  <div class="inspector-objects-header">
+                    <span class="inspector-objects-heading">
+                      {{ t("capture.objects_in_image_label") }}
+                    </span>
+
+                    <div
+                      class="inspector-chip-bulk-pills"
+                      x-show="visibleItemIndices().length > 1 || (Boolean(stagedImageUrl) && (totalBoxCount() > 0 || canUndoClearBoxes()))"
+                      {% if not is_multi and (not eff_staged_url or ns.total_boxes == 0) %}x-cloak{% endif %}
+                    >
+                      <button
+                        type="button"
+                        class="btn chip-bulk-btn"
+                        x-show="visibleItemIndices().length > 1"
+                        {% if not is_multi %}x-cloak{% endif %}
+                        @click="selectAllBatch()"
+                      >
+                        {{ t("capture.chip_all_btn") }}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn chip-bulk-btn"
+                        x-show="visibleItemIndices().length > 1"
+                        {% if not is_multi %}x-cloak{% endif %}
+                        @click="deselectAllBatch()"
+                      >
+                        {{ t("capture.chip_none_btn") }}
+                      </button>
+                      <button
+                        type="button"
+                        id="inspector-clear-boxes-btn"
+                        data-testid="clear-boxes-btn"
+                        class="btn chip-bulk-btn chip-clear-boxes-btn"
+                        x-show="Boolean(stagedImageUrl) && totalBoxCount() > 0"
+                        {% if not eff_staged_url or ns.total_boxes == 0 %}x-cloak{% endif %}
+                        @click="clearAllBoxes()"
+                        title="{{ t('capture.clear_boxes_hint') }}"
+                      >
+                        {{ t("capture.clear_boxes_btn") }}
+                      </button>
+                      <button
+                        type="button"
+                        id="inspector-undo-clear-boxes-btn"
+                        data-testid="undo-clear-boxes-btn"
+                        class="btn chip-bulk-btn chip-undo-clear-btn"
+                        x-show="Boolean(stagedImageUrl) && canUndoClearBoxes()"
+                        x-cloak
+                        @click="undoClearBoxes()"
+                        title="{{ t('capture.undo_clear_boxes_hint') }}"
+                      >
+                        {{ t("capture.undo_clear_boxes_btn") }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="inspector-objects-rows" role="list">
+                    {% for d_item in items_list %}
+                      {% set c_idx = loop.index0 %}
+                      <div
+                        role="listitem"
+                        class="inspector-object-row"
+                        x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
+                        :class="{
+                          'is-selected': !fullImageSelected && currentIndex === {{ c_idx }},
+                          'is-excluded': !isIncluded({{ c_idx }})
+                        }"
+                      >
+                        <button
+                          type="button"
+                          class="inspector-object-select-btn"
+                          @click="selectItem({{ c_idx }})"
+                          :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
+                        >
+                          <span class="inspector-object-idx mono">#{{ loop.index }}</span>
+                          <span class="inspector-object-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
+                          <span
+                            class="inspector-object-qty mono"
+                            x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
+                            x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
+                          >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="inspector-object-toggle-btn batch-quick-deselect-btn"
+                          x-show="items.length > 1 || !isIncluded({{ c_idx }})"
+                          {% if not is_multi %}x-cloak{% endif %}
+                          @click.stop="toggleBatchItem({{ c_idx }})"
+                          :aria-label="isIncluded({{ c_idx }}) ? '{{ t('capture.quick_exclude_btn') }} #{{ loop.index }}' : '{{ t('capture.quick_include_btn') }} #{{ loop.index }}'"
+                          :title="isIncluded({{ c_idx }}) ? '{{ t('capture.quick_exclude_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
+                        >
+                          <span x-text="isIncluded({{ c_idx }}) ? '×' : '↺'">×</span>
+                        </button>
+                      </div>
+                    {% endfor %}
+
+                    <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
+                      <div
+                        role="listitem"
+                        class="inspector-object-row"
+                        :class="{
+                          'is-selected': !fullImageSelected && currentIndex === (initialServerCount + dOff),
+                          'is-excluded': !isIncluded(initialServerCount + dOff)
+                        }"
+                      >
+                        <button
+                          type="button"
+                          class="inspector-object-select-btn"
+                          @click="selectItem(initialServerCount + dOff)"
+                          :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
+                        >
+                          <span class="inspector-object-idx mono" x-text="'#' + (initialServerCount + dOff + 1)"></span>
+                          <span class="inspector-object-label" x-text="dynIt.name"></span>
+                          <span
+                            class="inspector-object-qty mono"
+                            x-show="Number(dynIt.quantity || 1) > 1"
+                            x-text="'(' + dynIt.quantity + 'x)'"
+                          ></span>
+                        </button>
+                        <button
+                          type="button"
+                          class="inspector-object-toggle-btn batch-quick-deselect-btn"
+                          @click.stop="toggleBatchItem(initialServerCount + dOff)"
+                          :aria-label="isIncluded(initialServerCount + dOff) ? '{{ t('capture.quick_exclude_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
+                        >
+                          <span x-text="isIncluded(initialServerCount + dOff) ? '×' : '↺'">×</span>
+                        </button>
+                      </div>
+                    </template>
+
+                    {% if eff_staged_url %}
+                      <div
+                        role="listitem"
+                        class="inspector-object-row inspector-object-full-row"
+                        data-testid="inspector-object-full-image"
+                        :class="fullImageSelected ? 'is-selected' : ''"
+                      >
+                        <button
+                          type="button"
+                          class="inspector-object-select-btn"
+                          @click="selectFullImageOverview()"
+                        >
+                          <span class="inspector-object-idx mono" aria-hidden="true">🖼️</span>
+                          <span class="inspector-object-label">{{ t("capture.full_image_item") }}</span>
+                          {% if image_meta is defined and image_meta %}
+                            <span
+                              class="inspector-object-qty mono"
+                              x-text="fullImageDimensionsLabel() || '{{ image_meta.width }}×{{ image_meta.height }} px'"
+                            >{{ image_meta.width }}×{{ image_meta.height }} px</span>
+                          {% else %}
+                            <span
+                              class="inspector-object-qty mono"
+                              x-show="Boolean(fullImageDimensionsLabel())"
+                              x-cloak
+                              x-text="fullImageDimensionsLabel()"
+                            ></span>
+                          {% endif %}
+                        </button>
+                      </div>
+                    {% endif %}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Zone C: Sticky Bottom Footer Bar & Single-Line Telemetry -->
+        <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Telemetry Left | Cancel & Primary Import CTA Right) -->
         <div class="review-sticky-bar">
-          <div class="inspector-telemetry-line">
-            <span class="badge {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }} mono">
-              {{ t("capture.confidence_label") }}: {{ (draft.confidence * 100) | round | int }}%
-            </span>
-
-            {% if image_meta is defined and image_meta %}
-              <span class="badge mono inspector-image-meta-badge">
-                {{ t("capture.compressed_badge", w=image_meta.width, h=image_meta.height, kb=image_meta.size_kb) }}
-              </span>
+          <div class="inspector-telemetry-line mono">
+            {% set tele_parts = [] %}
+            {% if outcome is defined and outcome and outcome.provider_used %}
+              {% set _ = tele_parts.append(outcome.provider_used) %}
+              {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
+                {% set _ = tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
+              {% endif %}
+              {% if outcome.total_tokens %}
+                {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
+              {% endif %}
             {% endif %}
+            {% if image_meta is defined and image_meta %}
+              {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
+            {% endif %}
+            <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
 
             <span
-              class="badge badge-ok mono"
+              class="inspector-telemetry-crop"
               x-show="Boolean(itemField(currentIndex, 'cropTelemetry'))"
               x-cloak
-              x-text="itemField(currentIndex, 'cropTelemetry')"
+              x-text="' · ' + itemField(currentIndex, 'cropTelemetry')"
             ></span>
 
-            {% if outcome is defined and outcome %}
-              <span class="mono">
-                {{ outcome.provider_used }}
-                {% if outcome.latency_ms %} · {{ outcome.latency_ms }} ms{% endif %}
-                {% if outcome.total_tokens %} · {{ outcome.total_tokens }} tok{% endif %}
+            {% if outcome is defined and outcome and outcome.used_fallback %}
+              <span class="inspector-telemetry-fallback" title="{{ outcome.warning or t('capture.fallback_notice') }}">
+                · ▲ {{ t("capture.fallback_short") }}
               </span>
-              {% if outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-                <button
-                  type="button"
-                  id="telemetry-analyze-full-ai-btn"
-                  data-testid="analyze-full-ai-status-btn"
-                  class="btn btn-sm btn-accent inspector-prescan-ai-btn"
-                  @click="discardPreScanForFullAi()"
-                  hx-post="/items/capture/jobs/reanalyze-ai"
-                  hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
-                  hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
-                  hx-target="#capture-review-stage"
-                  hx-swap="innerHTML"
-                  title="{{ t('capture.analyze_full_ai_hint') }}"
-                >
-                  {{ t("capture.analyze_full_ai_btn") }}
-                </button>
-                <button
-                  type="button"
-                  id="inspector-ai-note-toggle-btn"
-                  class="capture-note-toggle"
-                  style="min-block-size: 28px; padding: 2px 8px; margin-inline-start: 0; font-size: 0.76rem;"
-                  :aria-expanded="aiNoteOpen.toString()"
-                  @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
-                >
-                  <span aria-hidden="true" x-text="aiNoteOpen ? '−' : '+'">+</span>
-                  <span x-text="aiNoteOpen ? beakerT('capture.hide_note_toggle') : beakerT('capture.add_note_toggle')">
-                    {{ t("capture.add_note_toggle") }}
-                  </span>
-                </button>
-                <input
-                  type="text"
-                  id="inspector-ai-prompt-input"
-                  x-ref="inspectorAiHintInput"
-                  x-show="aiNoteOpen"
-                  {% if not eff_prompt %}x-cloak{% endif %}
-                  x-model="aiPromptHint"
-                  @input.stop
-                  @change.stop
-                  @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
-                  placeholder="{{ t('capture.note_hint_placeholder') }}"
-                  aria-label="{{ t('capture.note_hint_label') }}"
-                  style="min-block-size: 30px; max-inline-size: 210px; padding: 3px 8px; font-size: 0.78rem;"
-                >
-              {% endif %}
-              {% if outcome.used_fallback %}
-                <span class="badge badge-warn" title="{{ outcome.warning or t('capture.fallback_notice') }}">
-                  ▲ {{ t("capture.fallback_short") }}
-                </span>
-              {% endif %}
             {% endif %}
           </div>
 
-          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div class="review-sticky-actions">
             <button
               type="button"
               class="btn"
@@ -1546,8 +1647,7 @@
 
             <button
               type="submit"
-              class="btn btn-accent"
-              style="padding-inline: 22px; font-size: 0.96rem;"
+              class="btn btn-accent review-primary-save-btn"
               :disabled="selectedBatchCount === 0 || aiJobRunning"
             >
               <span x-text="'✓ ' + saveSelectedLabel()">

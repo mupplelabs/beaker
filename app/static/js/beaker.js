@@ -1272,6 +1272,10 @@ document.addEventListener("alpine:init", () => {
     itemMetaMap: {},
     macroSourceImg: null,
     macroImageLoaded: false,
+    imageNaturalWidth: 0,
+    imageNaturalHeight: 0,
+    defaultConfidence: 0.85,
+    fullImageSelected: false,
     macroCursorMap: {},
     boxCursorByUid: {},
     stageViewMode: "overview",
@@ -2206,8 +2210,7 @@ document.addEventListener("alpine:init", () => {
     triggerFullAiReanalyze() {
       const btn =
         (this.$el && this.$el.querySelector("#stage-analyze-full-ai-btn")) ||
-        document.getElementById("stage-analyze-full-ai-btn") ||
-        document.getElementById("telemetry-analyze-full-ai-btn");
+        document.getElementById("stage-analyze-full-ai-btn");
       if (btn) btn.click();
     },
 
@@ -2649,6 +2652,7 @@ document.addEventListener("alpine:init", () => {
       const total = this.totalItems;
       const clamped = Math.max(0, Math.min(total - 1, Number(idx) || 0));
       const changed = this.currentIndex !== clamped;
+      this.fullImageSelected = false;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
       if (changed) {
@@ -2688,6 +2692,7 @@ document.addEventListener("alpine:init", () => {
       const clampedItem = Math.max(0, Math.min(total - 1, Number(itemIdx) || 0));
       const it = this.items[clampedItem];
       const changed = this.currentIndex !== clampedItem;
+      this.fullImageSelected = false;
       this.currentIndex = clampedItem;
       this.activeGroup = clampedItem + 1;
       if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
@@ -2718,6 +2723,50 @@ document.addEventListener("alpine:init", () => {
 
     resetStageZoom() {
       window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
+    },
+
+    selectFullImageOverview() {
+      this.fullImageSelected = true;
+      this.drawBoxMode = false;
+      if (this.stageViewMode !== "overview") {
+        this.stageViewMode = "overview";
+      }
+      this.resetStageZoom();
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.$nextTick(() => this.renderHeaderCrop());
+    },
+
+    activeConfidencePct() {
+      const it = this.items[this.currentIndex];
+      const raw =
+        it && typeof it.confidence === "number" && !Number.isNaN(it.confidence)
+          ? it.confidence
+          : this.defaultConfidence;
+      return Math.round(Math.max(0, Math.min(1, raw)) * 100);
+    },
+
+    fullImageDimensionsLabel() {
+      const iw = Number(this.imageNaturalWidth) || 0;
+      const ih = Number(this.imageNaturalHeight) || 0;
+      return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+    },
+
+    activeCropDimensionsLabel() {
+      const iw = Number(this.imageNaturalWidth) || 0;
+      const ih = Number(this.imageNaturalHeight) || 0;
+      if (this.fullImageSelected || this.itemBoxCount(this.currentIndex) === 0) {
+        return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+      }
+      const box = this.currentMacroBox();
+      if (!box) {
+        return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+      }
+      const bw = Math.max(0.01, (Number(box.xmax) || 1) - (Number(box.xmin) || 0));
+      const bh = Math.max(0.01, (Number(box.ymax) || 1) - (Number(box.ymin) || 0));
+      if (iw > 0 && ih > 0) {
+        return `${Math.max(1, Math.round(bw * iw))}×${Math.max(1, Math.round(bh * ih))} px`;
+      }
+      return `${Math.round(bw * 100)}×${Math.round(bh * 100)}%`;
     },
 
     visibleItemIndices() {
@@ -3380,6 +3429,7 @@ document.addEventListener("alpine:init", () => {
         const data = await resp.json();
         const attrs = data.attributes || {};
         const fpRes = data.footprint_resolved || {};
+        if (typeof data.confidence === "number") it.confidence = data.confidence;
         if (data.suggested_name) it.name = data.suggested_name;
         if (typeof data.description === "string") it.description = data.description;
         if (data.category_path_str) it.categoryPath = data.category_path_str;
@@ -3433,6 +3483,12 @@ document.addEventListener("alpine:init", () => {
       this.jobId = (this.$el.dataset.jobId || "").trim();
       this.userId = (this.$el.dataset.userId || "1").trim() || "1";
       this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
+      this.imageNaturalWidth = Math.max(0, Number(this.$el.dataset.imageWidth) || 0);
+      this.imageNaturalHeight = Math.max(0, Number(this.$el.dataset.imageHeight) || 0);
+      const rawConf = Number(this.$el.dataset.defaultConfidence);
+      if (!Number.isNaN(rawConf) && rawConf >= 0) {
+        this.defaultConfidence = rawConf;
+      }
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
       this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
       this.aiNoteOpen = Boolean(this.aiPromptHint);
@@ -3596,6 +3652,10 @@ document.addEventListener("alpine:init", () => {
         const img = new Image();
         img.onload = () => {
           this.macroImageLoaded = true;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            this.imageNaturalWidth = img.naturalWidth;
+            this.imageNaturalHeight = img.naturalHeight;
+          }
           for (let i = 0; i < this.items.length; i++) {
             const item = this.items[i];
             if (
@@ -3785,7 +3845,61 @@ document.addEventListener("alpine:init", () => {
       );
     },
 
+    renderHeaderCrop() {
+      const canvas = this.$refs.headerCropCanvas;
+      const img = this.macroSourceImg;
+      if (!canvas || !img || !this.macroImageLoaded) return;
+
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+
+      const box = this.fullImageSelected
+        ? { xmin: 0, ymin: 0, xmax: 1, ymax: 1 }
+        : this.currentMacroBox() || { xmin: 0, ymin: 0, xmax: 1, ymax: 1 };
+
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
+
+      const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.08;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.08;
+
+      const x0 = Math.max(0, xmin - padX);
+      const y0 = Math.max(0, ymin - padY);
+      const x1 = Math.min(1, xmax + padX);
+      const y1 = Math.min(1, ymax + padY);
+
+      const sx = x0 * iw;
+      const sy = y0 * ih;
+      const sw = Math.max(1, (x1 - x0) * iw);
+      const sh = Math.max(1, (y1 - y0) * ih);
+
+      const cssSize = 54;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pxSize = Math.round(cssSize * dpr);
+      canvas.width = pxSize;
+      canvas.height = pxSize;
+      canvas.style.width = `${cssSize}px`;
+      canvas.style.height = `${cssSize}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, pxSize, pxSize);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      const scale = Math.min(pxSize / sw, pxSize / sh);
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+      const dx = Math.round((pxSize - dw) / 2);
+      const dy = Math.round((pxSize - dh) / 2);
+      ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    },
+
     renderMacroCrop() {
+      this.renderHeaderCrop();
       const canvas = this.$refs.macroCanvas;
       const img = this.macroSourceImg;
       const box = this.currentMacroBox();
