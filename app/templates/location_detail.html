@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}{{ location.name }} ({{ location.code }}) | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="mono" style="font-size: 0.85rem; color: var(--cyan); margin-bottom: 4px;">
+      <a href="/locations" style="color: var(--text-secondary); text-decoration: none;">{{ t("nav.locations") }}</a>
+      › {{ breadcrumb }}
+    </div>
+    <h1>{{ location.name }} <span class="badge mono" style="vertical-align: middle;">{{ location.code }}</span></h1>
+    {% if location.description %}
+      <p class="page-subtitle">{{ location.description }}</p>
+    {% endif %}
+  </div>
+
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+      + {{ t("locations.store_here_btn") }}
+    </a>
+    <a href="/labels/print?type=location&id={{ location.id }}" class="btn">
+      {{ t("locations.print_label_btn") }}
+    </a>
+  </div>
+</div>
+
+<div class="split-layout">
+  <aside class="panel">
+    <div style="display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 16px;">
+      <div class="qr-box">
+        {{ qr_svg | safe }}
+      </div>
+      <div>
+        <div class="mono" style="font-weight: 800; font-size: 1.05rem; color: var(--text-bright);">
+          {{ location.code }}
+        </div>
+        <p style="margin: 4px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+          {{ breadcrumb }}
+        </p>
+      </div>
+    </div>
+
+    {% if location.image_path %}
+      <figure style="margin: 0 0 14px;">
+        <img
+          src="{{ location.image_path }}"
+          alt="{{ location.name }}"
+          style="width: 100%; max-height: 220px; object-fit: cover; border-radius: var(--radius-md); border: 1px solid var(--border);"
+        >
+      </figure>
+    {% endif %}
+
+    <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data">
+      <div class="field-group" style="margin-block-end: 10px;">
+        <label for="update-loc-photo">{{ t("locations.update_photo_label") }}</label>
+        <input type="file" id="update-loc-photo" name="photo" accept="image/*" required>
+      </div>
+      <button type="submit" class="btn" style="width: 100%;">{{ t("locations.upload_photo_btn") }}</button>
+    </form>
+
+    {% if child_locations %}
+      <hr style="border: none; border-top: 1px solid var(--border); margin: 18px 0;">
+      <h2 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("locations.sublocations_title") }}</h2>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        {% for child in child_locations %}
+          <a href="/locations/{{ child.id }}" class="btn" style="justify-content: space-between;">
+            <span>{{ child.name }}</span>
+            <span class="mono" style="font-size: 0.78rem; color: var(--cyan);">{{ child.code }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </aside>
+
+  <section aria-labelledby="bin-contents-heading">
+    <h2 id="bin-contents-heading" style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+      {{ t("locations.bin_contents_title") }}
+    </h2>
+
+    {% if stock_rows %}
+      <div class="data-table-wrap" style="margin-bottom: 24px;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t("restock.col_item") }}</th>
+              <th scope="col" class="num-col">{{ t("capture.field_initial_qty") }}</th>
+              <th scope="col" style="text-align: right;">+/−</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in stock_rows %}
+              {% include "partials/location_stock_row.html" %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state" style="margin-bottom: 24px;">
+        <h3>{{ t("locations.bin_empty_title") }}</h3>
+        <p>{{ t("locations.bin_empty_body") }}</p>
+        <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+          + {{ t("locations.store_here_btn") }}
+        </a>
+      </div>
+    {% endif %}
+
+    {% if recent_transactions %}
+      <div class="panel">
+        <h3 style="margin-top: 0; font-size: 1rem;">{{ t("locations.recent_activity") }}</h3>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          {% for tx, it, _loc, usr in recent_transactions %}
+            <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.85rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px;">
+              <span>
+                <strong>{{ it.name }}</strong>
+                <span style="color: var(--text-secondary);">({{ tx.reason.value }} · {{ usr.display_name }})</span>
+              </span>
+              <span class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
+                {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ it.unit }}
+              </span>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

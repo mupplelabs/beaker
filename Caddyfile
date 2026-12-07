@@ -1,0 +1,5 @@
+beaker.local, localhost {
+    tls internal
+    encode gzip
+    reverse_proxy beaker:8000
+}

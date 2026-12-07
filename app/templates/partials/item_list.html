@@ -1,0 +1,22 @@
+{% if items %}
+  <div class="items-grid">
+    {% for s in items %}
+      {% include "partials/item_card.html" %}
+    {% endfor %}
+  </div>
+{% elif q or selected_location_id or selected_category_id %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
+    <p>{{ t("dashboard.empty_no_results_body") }}</p>
+    <a href="/" class="btn btn-primary">{{ t("dashboard.clear_filters") }}</a>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h2>{{ t("dashboard.empty_first_title") }}</h2>
+    <p>{{ t("dashboard.empty_first_body") }}</p>
+    <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+    </div>
+  </div>
+{% endif %}

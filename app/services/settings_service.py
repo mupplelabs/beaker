@@ -1,0 +1,476 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import SystemSetting, utcnow
+from app.services.footprint_service import get_footprint_service
+
+SECRET_MASK = "••••••••"
+
+LLMProviderName = Literal["openai_compatible", "gemini", "anthropic"]
+LLM_PROVIDERS: tuple[LLMProviderName, ...] = ("openai_compatible", "gemini", "anthropic")
+
+DEFAULT_PROVIDER_MODELS: dict[LLMProviderName, str] = {
+    "openai_compatible": "qwen2.5-14b-instruct",
+    "gemini": "gemini-2.5-flash",
+    "anthropic": "claude-3-5-sonnet-latest",
+}
+
+IMMUTABLE_ENV_KEYS = frozenset(
+    {
+        "AUTH_MODE",
+        "DATABASE_URL",
+        "DATA_DIR",
+        "SECRET_KEY",
+        "ADMIN_INITIAL_USER",
+        "ADMIN_INITIAL_PASSWORD",
+        "auth_mode",
+        "database_url",
+        "data_dir",
+        "secret_key",
+        "auth.mode",
+        "database.url",
+        "data.dir",
+        "secret.key",
+    }
+)
+
+SECRET_SETTING_KEYS = frozenset(
+    {
+        "llm.api_key",
+        "llm.openai_compatible.api_key",
+        "llm.gemini.api_key",
+        "llm.anthropic.api_key",
+        "partlens.api_key",
+    }
+)
+
+ALLOWED_RUNTIME_KEYS = frozenset(
+    {
+        "llm.provider",
+        "llm.base_url",
+        "llm.model",
+        "llm.api_key",
+        "llm.openai_compatible.base_url",
+        "llm.openai_compatible.model",
+        "llm.openai_compatible.api_key",
+        "llm.gemini.model",
+        "llm.gemini.api_key",
+        "llm.anthropic.model",
+        "llm.anthropic.api_key",
+        "capture.auto_llm_on_empty_prescan",
+        "label.default_format",
+        "kiosk.default_theme",
+        "kiosk.default_locale",
+        "kiosk.auto_logout_seconds",
+        "kiosk.force_touch_mode",
+    }
+)
+
+
+class ImmutableSettingError(ValueError):
+    """Raised when attempting to override an infrastructure .env-only key at runtime."""
+
+
+@dataclass
+class ProviderLLMProfile:
+    provider: LLMProviderName
+    base_url: str
+    model: str
+    has_saved_model: bool
+    api_key: str
+    has_secret_key: bool
+    masked_api_key: str
+
+
+@dataclass
+class EffectiveLLMConfig:
+    provider: LLMProviderName
+    base_url: str
+    model: str
+    api_key: str
+    has_secret_key: bool
+    masked_api_key: str
+    timeout_seconds: float
+    auto_llm_on_empty_prescan: bool = True
+
+
+@dataclass
+class EffectiveKioskConfig:
+    label_default_format: Literal["62x29mm", "a4"]
+    kiosk_default_theme: Literal["dark", "light"]
+    kiosk_default_locale: Literal["en", "de"]
+    kiosk_auto_logout_seconds: int
+    kiosk_force_touch_mode: bool = False
+
+
+def _sanitize_database_url(url: str | None) -> str:
+    if not url:
+        return ""
+    return re.sub(r"(://[^:/@]+:)([^@]+)(@)", rf"\1{SECRET_MASK}\3", url)
+
+
+def _is_legacy_model_compatible(provider: LLMProviderName, model_id: str) -> bool:
+    low = (model_id or "").strip().lower()
+    if not low:
+        return False
+    if provider == "gemini":
+        return low.startswith("gemini") or low.startswith("gemma") or "gemini" in low
+    if provider == "anthropic":
+        return low.startswith("claude") or "claude" in low
+    return True
+
+
+class SettingsService:
+    """Dynamic runtime configuration stored in SystemSetting overriding .env defaults."""
+
+    @staticmethod
+    def validate_mutable_key(key: str) -> str:
+        clean = (key or "").strip()
+        if not clean:
+            raise ValueError("Setting key must not be empty.")
+        upper = clean.upper()
+        if (
+            clean in IMMUTABLE_ENV_KEYS
+            or upper in IMMUTABLE_ENV_KEYS
+            or upper.startswith("ADMIN_INITIAL_")
+            or clean.lower().startswith("admin_initial_")
+        ):
+            raise ImmutableSettingError(
+                f"Setting '{clean}' is controlled exclusively by .env and cannot be modified at runtime."
+            )
+        if clean not in ALLOWED_RUNTIME_KEYS:
+            raise ValueError(f"Unsupported runtime setting key: '{clean}'.")
+        return clean
+
+    @staticmethod
+    async def get_all_db_rows(session: AsyncSession) -> dict[str, SystemSetting]:
+        rows = (await session.execute(select(SystemSetting))).scalars().all()
+        return {row.key: row for row in rows}
+
+    @classmethod
+    async def set_setting(
+        cls,
+        session: AsyncSession,
+        *,
+        key: str,
+        value: Any,
+        user_id: int | None,
+        is_secret: bool | None = None,
+    ) -> SystemSetting | None:
+        clean_key = cls.validate_mutable_key(key)
+        secret_flag = bool(is_secret) if is_secret is not None else (clean_key in SECRET_SETTING_KEYS)
+
+        existing = await session.get(SystemSetting, clean_key)
+
+        # When is_secret=True and the masked placeholder is submitted, keep existing value untouched
+        if secret_flag and isinstance(value, str) and value.strip() == SECRET_MASK:
+            return existing
+
+        if existing is None:
+            row = SystemSetting(
+                key=clean_key,
+                value_json=value,
+                is_secret=secret_flag,
+                updated_by_user_id=user_id if (user_id and user_id > 0) else None,
+                updated_at=utcnow(),
+            )
+            session.add(row)
+            return row
+
+        existing.value_json = value
+        existing.is_secret = secret_flag
+        existing.updated_by_user_id = user_id if (user_id and user_id > 0) else None
+        existing.updated_at = utcnow()
+        return existing
+
+    @classmethod
+    async def update_many(
+        cls,
+        session: AsyncSession,
+        updates: dict[str, Any],
+        user_id: int | None,
+    ) -> None:
+        for k, v in updates.items():
+            await cls.set_setting(session, key=k, value=v, user_id=user_id)
+        await session.commit()
+
+    @classmethod
+    def _resolve_active_provider(cls, rows: dict[str, SystemSetting]) -> LLMProviderName:
+        env = get_settings()
+        raw_provider = str(
+            rows["llm.provider"].value_json if "llm.provider" in rows else env.llm_provider
+        ).strip()
+        if raw_provider in LLM_PROVIDERS:
+            return raw_provider  # type: ignore[return-value]
+        return "openai_compatible"
+
+    @classmethod
+    def _build_profile_from_rows(
+        cls,
+        rows: dict[str, SystemSetting],
+        provider: LLMProviderName,
+    ) -> ProviderLLMProfile:
+        env = get_settings()
+        active_prov = cls._resolve_active_provider(rows)
+
+        # Base URL (relevant for openai_compatible, preserved cleanly across switches)
+        if "llm.openai_compatible.base_url" in rows and rows["llm.openai_compatible.base_url"].value_json:
+            base_url = str(rows["llm.openai_compatible.base_url"].value_json).strip()
+        elif "llm.base_url" in rows and rows["llm.base_url"].value_json:
+            base_url = str(rows["llm.base_url"].value_json).strip()
+        else:
+            base_url = env.llm_base_url.strip()
+        base_url = base_url or "http://localhost:1234/v1"
+
+        # Per-provider saved model with clean migration fallback
+        prov_model_key = f"llm.{provider}.model"
+        has_saved_model = False
+        model = ""
+        if prov_model_key in rows and str(rows[prov_model_key].value_json or "").strip():
+            model = str(rows[prov_model_key].value_json).strip()
+            has_saved_model = True
+        elif active_prov == provider and "llm.model" in rows and str(rows["llm.model"].value_json or "").strip():
+            legacy_model = str(rows["llm.model"].value_json).strip()
+            if _is_legacy_model_compatible(provider, legacy_model):
+                model = legacy_model
+                has_saved_model = True
+
+        if not model:
+            if provider == "openai_compatible":
+                model = (env.llm_model or DEFAULT_PROVIDER_MODELS["openai_compatible"]).strip()
+            else:
+                model = DEFAULT_PROVIDER_MODELS[provider]
+
+        # Per-provider API key (with seamless fallback to legacy llm.api_key if active_prov matches)
+        prov_secret_key = f"llm.{provider}.api_key"
+        if prov_secret_key in rows and rows[prov_secret_key].value_json is not None:
+            api_key = str(rows[prov_secret_key].value_json)
+        elif active_prov == provider and "llm.api_key" in rows and rows["llm.api_key"].value_json is not None:
+            api_key = str(rows["llm.api_key"].value_json)
+        elif env.llm_provider == provider:
+            api_key = env.llm_api_key
+        else:
+            api_key = ""
+
+        has_real_secret = bool(api_key and api_key.strip() and api_key.strip() != "not-needed")
+        return ProviderLLMProfile(
+            provider=provider,
+            base_url=base_url,
+            model=model,
+            has_saved_model=has_saved_model,
+            api_key=api_key,
+            has_secret_key=has_real_secret,
+            masked_api_key=SECRET_MASK if has_real_secret else "",
+        )
+
+    @classmethod
+    async def get_provider_profile(
+        cls,
+        session: AsyncSession,
+        provider: LLMProviderName,
+    ) -> ProviderLLMProfile:
+        rows = await cls.get_all_db_rows(session)
+        prov: LLMProviderName = provider if provider in LLM_PROVIDERS else "openai_compatible"
+        return cls._build_profile_from_rows(rows, prov)
+
+    @classmethod
+    async def get_all_llm_profiles_public(cls, session: AsyncSession) -> dict[str, dict[str, Any]]:
+        rows = await cls.get_all_db_rows(session)
+        out: dict[str, dict[str, Any]] = {}
+        for prov in LLM_PROVIDERS:
+            prof = cls._build_profile_from_rows(rows, prov)
+            out[prov] = {
+                "provider": prof.provider,
+                "base_url": prof.base_url,
+                "model": prof.model,
+                "has_saved_model": prof.has_saved_model,
+                "has_secret_key": prof.has_secret_key,
+                "masked_api_key": prof.masked_api_key,
+            }
+        return out
+
+    @classmethod
+    async def save_llm_provider_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        provider: str,
+        base_url: str,
+        model: str,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        auto_llm_on_empty_prescan: bool | None = None,
+        user_id: int | None = None,
+    ) -> EffectiveLLMConfig:
+        prov: LLMProviderName = (
+            provider  # type: ignore[assignment]
+            if provider in LLM_PROVIDERS
+            else "openai_compatible"
+        )
+        rows = await cls.get_all_db_rows(session)
+        existing_prof = cls._build_profile_from_rows(rows, prov)
+
+        clean_model = (model or "").strip() or existing_prof.model or DEFAULT_PROVIDER_MODELS[prov]
+        clean_base_url = (base_url or "").strip() or existing_prof.base_url or "http://localhost:1234/v1"
+
+        updates: dict[str, Any] = {
+            "llm.provider": prov,
+            f"llm.{prov}.model": clean_model,
+            "llm.model": clean_model,
+        }
+        if prov == "openai_compatible":
+            updates["llm.openai_compatible.base_url"] = clean_base_url
+            updates["llm.base_url"] = clean_base_url
+
+        if clear_api_key:
+            updates[f"llm.{prov}.api_key"] = ""
+            updates["llm.api_key"] = ""
+        elif api_key is not None and api_key.strip() != "":
+            submitted = api_key.strip()
+            if submitted == SECRET_MASK:
+                # Preserve existing secret for this provider and sync active llm.api_key
+                if existing_prof.has_secret_key:
+                    updates[f"llm.{prov}.api_key"] = existing_prof.api_key
+                    updates["llm.api_key"] = existing_prof.api_key
+            else:
+                updates[f"llm.{prov}.api_key"] = submitted
+                updates["llm.api_key"] = submitted
+        else:
+            # Keep provider's stored secret if any, and sync active llm.api_key
+            if existing_prof.has_secret_key:
+                updates[f"llm.{prov}.api_key"] = existing_prof.api_key
+                updates["llm.api_key"] = existing_prof.api_key
+            else:
+                updates["llm.api_key"] = "not-needed" if prov == "openai_compatible" else ""
+
+        if auto_llm_on_empty_prescan is not None:
+            updates["capture.auto_llm_on_empty_prescan"] = bool(auto_llm_on_empty_prescan)
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_llm_config(session)
+
+    @classmethod
+    async def get_effective_llm_config(cls, session: AsyncSession) -> EffectiveLLMConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        provider = cls._resolve_active_provider(rows)
+        prof = cls._build_profile_from_rows(rows, provider)
+        auto_raw = (
+            rows["capture.auto_llm_on_empty_prescan"].value_json
+            if "capture.auto_llm_on_empty_prescan" in rows
+            else True
+        )
+        auto_llm = (
+            auto_raw
+            if isinstance(auto_raw, bool)
+            else str(auto_raw).strip().lower() not in ("false", "0", "no", "off")
+        )
+        return EffectiveLLMConfig(
+            provider=provider,
+            base_url=prof.base_url,
+            model=prof.model,
+            api_key=prof.api_key,
+            has_secret_key=prof.has_secret_key,
+            masked_api_key=prof.masked_api_key,
+            timeout_seconds=env.llm_timeout_seconds,
+            auto_llm_on_empty_prescan=bool(auto_llm),
+        )
+
+    @classmethod
+    async def get_effective_kiosk_config(cls, session: AsyncSession) -> EffectiveKioskConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+
+        fmt_raw = str(
+            rows["label.default_format"].value_json
+            if "label.default_format" in rows
+            else "62x29mm"
+        ).lower()
+        label_fmt: Literal["62x29mm", "a4"] = "a4" if fmt_raw == "a4" else "62x29mm"
+
+        theme_raw = str(
+            rows["kiosk.default_theme"].value_json
+            if "kiosk.default_theme" in rows
+            else "dark"
+        ).lower()
+        theme: Literal["dark", "light"] = "light" if theme_raw == "light" else "dark"
+
+        loc_raw = str(
+            rows["kiosk.default_locale"].value_json
+            if "kiosk.default_locale" in rows
+            else env.default_locale
+        ).lower()
+        locale: Literal["en", "de"] = "de" if loc_raw == "de" else "en"
+
+        try:
+            logout_sec = int(
+                rows["kiosk.auto_logout_seconds"].value_json
+                if "kiosk.auto_logout_seconds" in rows
+                else env.kiosk_auto_logout_seconds
+            )
+        except (TypeError, ValueError):
+            logout_sec = env.kiosk_auto_logout_seconds
+
+        force_raw = (
+            rows["kiosk.force_touch_mode"].value_json
+            if "kiosk.force_touch_mode" in rows
+            else False
+        )
+        force_touch = (
+            force_raw
+            if isinstance(force_raw, bool)
+            else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
+        )
+
+        return EffectiveKioskConfig(
+            label_default_format=label_fmt,
+            kiosk_default_theme=theme,
+            kiosk_default_locale=locale,
+            kiosk_auto_logout_seconds=max(10, logout_sec),
+            kiosk_force_touch_mode=bool(force_touch),
+        )
+
+    @classmethod
+    async def get_public_admin_snapshot(cls, session: AsyncSession) -> dict[str, Any]:
+        llm = await cls.get_effective_llm_config(session)
+        kiosk = await cls.get_effective_kiosk_config(session)
+        profiles = await cls.get_all_llm_profiles_public(session)
+        return {
+            "runtime": {
+                "llm.provider": llm.provider,
+                "llm.base_url": llm.base_url,
+                "llm.model": llm.model,
+                "llm.api_key": llm.masked_api_key,
+                "llm.has_api_key": llm.has_secret_key,
+                "capture.auto_llm_on_empty_prescan": llm.auto_llm_on_empty_prescan,
+                "label.default_format": kiosk.label_default_format,
+                "kiosk.default_theme": kiosk.kiosk_default_theme,
+                "kiosk.default_locale": kiosk.kiosk_default_locale,
+                "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
+                "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
+            },
+            "llm_profiles": profiles,
+            "readonly_env": cls.get_readonly_env_info(),
+        }
+
+    @staticmethod
+    def get_readonly_env_info() -> dict[str, Any]:
+        env = get_settings()
+        fp_service = get_footprint_service()
+        is_default_secret = env.secret_key in ("", "beaker-dev-secret-change-me", "changeme")
+        return {
+            "AUTH_MODE": env.auth_mode,
+            "DATABASE_URL": _sanitize_database_url(env.database_url),
+            "DATA_DIR": str(env.data_dir),
+            "SECRET_KEY": f"{SECRET_MASK} (default)" if is_default_secret else SECRET_MASK,
+            "PARTLENS_ENABLED": env.partlens_enabled,
+            "footprints_indexed": fp_service.total_count,
+            "footprints_with_graphics": fp_service.image_count,
+        }

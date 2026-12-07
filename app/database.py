@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlmodel import SQLModel
+
+from app.config import get_settings
+
+_engine: AsyncEngine | None = None
+_session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+def _attach_sqlite_pragmas(engine: AsyncEngine, database_url: str) -> None:
+    if not database_url.startswith("sqlite"):
+        return
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA busy_timeout=5000;")
+        cursor.close()
+
+
+def get_engine() -> AsyncEngine:
+    global _engine
+    if _engine is None:
+        settings = get_settings()
+        if settings.sqlite_file_path is not None:
+            settings.sqlite_file_path.parent.mkdir(parents=True, exist_ok=True)
+        connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+        _engine = create_async_engine(
+            settings.database_url,
+            echo=False,
+            future=True,
+            connect_args=connect_args,
+        )
+        _attach_sqlite_pragmas(_engine, settings.database_url)
+    return _engine
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    global _session_factory
+    if _session_factory is None:
+        _session_factory = async_sessionmaker(
+            bind=get_engine(),
+            class_=AsyncSession,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+    return _session_factory
+
+
+async def configure_engine(database_url: str) -> AsyncEngine:
+    """Reconfigure engine and session factory (used primarily in test fixtures)."""
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+    if database_url.startswith("sqlite") and ":///" in database_url and ":memory:" not in database_url:
+        from pathlib import Path
+
+        raw_path = database_url.split(":///", 1)[-1]
+        Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
+    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+    _engine = create_async_engine(
+        database_url,
+        echo=False,
+        future=True,
+        connect_args=connect_args,
+    )
+    _attach_sqlite_pragmas(_engine, database_url)
+    _session_factory = async_sessionmaker(
+        bind=_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    return _engine
+
+
+async def init_db() -> None:
+    """Ensure all SQLModel tables exist (safe idempotent fallback alongside Alembic)."""
+    import app.models  # noqa: F401
+
+    engine = get_engine()
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+
+
+async def dispose_engine() -> None:
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+    _engine = None
+    _session_factory = None
+
+
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        yield session

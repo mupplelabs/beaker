@@ -1,0 +1,160 @@
+{% if saved == "category_renamed" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_renamed") }}</strong>
+  </div>
+{% elif saved == "category_created" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_created") }}</strong>
+  </div>
+{% endif %}
+
+{% if merged_count is not none %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_cat_merged", count=merged_count) }}</strong>
+  </div>
+{% endif %}
+
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong>▲ {{ error_msg }}</strong>
+  </div>
+{% endif %}
+
+<div class="split-layout">
+  <div style="display: flex; flex-direction: column; gap: 20px;">
+    <!-- Merge Duplicate Categories -->
+    <div class="panel">
+      <h2 style="margin-top: 0; font-size: 1.08rem; color: var(--amber);">
+        ⇄ {{ t("admin.merge_heading") }}
+      </h2>
+      <p style="font-size: 0.86rem; color: var(--text-secondary);">
+        {{ t("admin.merge_desc") }}
+      </p>
+
+      <form
+        action="/admin/categories/merge"
+        method="POST"
+        hx-post="/admin/categories/merge"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+      >
+        <div class="field-group">
+          <label for="merge-source-cat">{{ t("admin.merge_source_label") }}</label>
+          <select id="merge-source-cat" name="source_category_id" required>
+            {% for v in category_stats %}
+              <option value="{{ v.category.id }}">
+                {{ v.path_str }} ({{ v.item_count }} pcs)
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label for="merge-target-cat">{{ t("admin.merge_target_label") }}</label>
+          <select id="merge-target-cat" name="target_category_id" required>
+            {% for v in category_stats %}
+              <option value="{{ v.category.id }}" {% if loop.index == 2 %}selected{% endif %}>
+                {{ v.path_str }} ({{ v.item_count }} pcs)
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <button type="submit" class="btn btn-merge-warn" style="width: 100%;">
+          ⇄ {{ t("admin.merge_btn") }}
+        </button>
+      </form>
+    </div>
+
+    <!-- Create Category + Read-Only Offline Footprint Catalog Status -->
+    <div class="panel">
+      <form
+        action="/admin/categories/create"
+        method="POST"
+        hx-post="/admin/categories/create"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+        style="margin-bottom: 18px;"
+      >
+        <div class="field-group">
+          <label for="new-cat-path">{{ t("admin.cat_add_label") }}</label>
+          <input
+            type="text"
+            id="new-cat-path"
+            name="category_path_str"
+            required
+            placeholder="Electronics > Sensors > Environmental"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%;">
+          + {{ t("admin.cat_add_btn") }}
+        </button>
+      </form>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>{{ t("admin.footprints_status_label") }}</span>
+          <span class="badge badge-ok">Offline</span>
+        </div>
+        <div class="readonly-env-val">
+          {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Category Tree Table with Inline Leaf Rename -->
+  <div class="panel">
+    <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+      {{ t("admin.cat_heading") }}
+    </h2>
+    <p style="font-size: 0.88rem; color: var(--text-secondary);">
+      {{ t("admin.cat_desc") }}
+    </p>
+
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ t("admin.cat_col_path") }}</th>
+            <th scope="col" class="num-col">{{ t("admin.cat_col_items") }}</th>
+            <th scope="col">{{ t("admin.cat_col_rename") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in category_stats %}
+            <tr>
+              <td>
+                <span class="mono" style="font-size: 0.88rem;">{{ v.path_str }}</span>
+              </td>
+              <td class="num-col">{{ v.item_count }}</td>
+              <td>
+                <form
+                  action="/admin/categories/{{ v.category.id }}/rename"
+                  method="POST"
+                  hx-post="/admin/categories/{{ v.category.id }}/rename"
+                  hx-target="#admin-pane-categories"
+                  hx-swap="innerHTML"
+                  style="display: flex; gap: 8px; align-items: center;"
+                >
+                  <label for="rename-cat-{{ v.category.id }}" class="visually-hidden">
+                    {{ t("admin.cat_col_rename") }} {{ v.category.name }}
+                  </label>
+                  <input
+                    type="text"
+                    id="rename-cat-{{ v.category.id }}"
+                    name="name"
+                    value="{{ v.category.name }}"
+                    required
+                    style="max-width: 210px;"
+                  >
+                  <button type="submit" class="btn">{{ t("admin.cat_rename_btn") }}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

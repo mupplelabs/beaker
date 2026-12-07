@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+
+from sqlalchemy import Column, JSON, Text, UniqueConstraint
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class RestockStatus(str, Enum):
+    OK = "OK"
+    NEEDED = "NEEDED"
+    ORDERED = "ORDERED"
+
+
+class FillLevel(str, Enum):
+    FULL = "FULL"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    EMPTY = "EMPTY"
+
+
+class TransactionReason(str, Enum):
+    USAGE = "usage"
+    RESTOCK = "restock"
+    INVENTORY = "inventory"
+    PROJECT_CHECKOUT = "project_checkout"
+
+
+class ProjectStatus(str, Enum):
+    PLANNING = "planning"
+    ACTIVE = "active"
+    COMPLETED = "completed"
+
+
+class ExportStatus(str, Enum):
+    PENDING = "pending"
+    SENT = "sent"
+    FAILED = "failed"
+
+
+class Role(SQLModel, table=True):
+    __tablename__ = "roles"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True, max_length=64)
+    description: str = Field(default="", max_length=255)
+    permissions: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    allowed_plugin_types: list[str] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+
+
+class User(SQLModel, table=True):
+    __tablename__ = "users"
+
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(index=True, unique=True, max_length=64)
+    display_name: str = Field(max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    locale: str | None = Field(default=None, max_length=8)
+    password_hash: str | None = Field(default=None, max_length=255)
+    kiosk_pin_hash: str | None = Field(default=None, max_length=255)
+    rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
+    role_id: int = Field(foreign_key="roles.id", index=True)
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class StorageLocation(SQLModel, table=True):
+    __tablename__ = "storage_locations"
+
+    id: int | None = Field(default=None, primary_key=True)
+    parent_id: int | None = Field(default=None, foreign_key="storage_locations.id", index=True)
+    name: str = Field(index=True, max_length=120)
+    code: str | None = Field(default=None, unique=True, index=True, max_length=64)
+    description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    image_path: str | None = Field(default=None, max_length=512)
+    hardware_config: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Category(SQLModel, table=True):
+    __tablename__ = "categories"
+
+    id: int | None = Field(default=None, primary_key=True)
+    parent_id: int | None = Field(default=None, foreign_key="categories.id", index=True)
+    name: str = Field(index=True, max_length=120)
+    plugin_type: str | None = Field(default="electronics", index=True, max_length=64)
+
+
+class Item(SQLModel, table=True):
+    __tablename__ = "items"
+
+    id: int | None = Field(default=None, primary_key=True)
+    plugin_type: str = Field(default="electronics", index=True, max_length=64)
+    code: str | None = Field(default=None, unique=True, index=True, max_length=64)
+    name: str = Field(index=True, max_length=200)
+    description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    category_id: int | None = Field(default=None, foreign_key="categories.id", index=True)
+    unit: str = Field(default="pcs", max_length=24)
+    min_quantity: float = Field(default=0.0)
+    restock_status: RestockStatus = Field(default=RestockStatus.OK, index=True)
+    restock_note: str | None = Field(default=None, max_length=512)
+    attributes: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False),
+    )
+    image_path: str | None = Field(default=None, max_length=512)
+    attachments: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    lent_to_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ItemStock(SQLModel, table=True):
+    __tablename__ = "item_stocks"
+    __table_args__ = (
+        UniqueConstraint("item_id", "storage_location_id", name="uq_item_location_stock"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    storage_location_id: int = Field(foreign_key="storage_locations.id", index=True)
+    quantity: float = Field(default=0.0)
+    fill_level: FillLevel | None = Field(default=None)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class StockTransaction(SQLModel, table=True):
+    __tablename__ = "stock_transactions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    storage_location_id: int = Field(foreign_key="storage_locations.id", index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    delta: float = Field(default=0.0)
+    reason: TransactionReason = Field(default=TransactionReason.USAGE)
+    note: str | None = Field(default=None, max_length=255)
+    timestamp: datetime = Field(default_factory=utcnow, index=True)
+
+
+class Project(SQLModel, table=True):
+    __tablename__ = "projects"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, max_length=160)
+    description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    owner_user_id: int = Field(foreign_key="users.id", index=True)
+    status: ProjectStatus = Field(default=ProjectStatus.PLANNING)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class ProjectBomItem(SQLModel, table=True):
+    __tablename__ = "project_bom_items"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    required_quantity: float = Field(default=1.0)
+    notes: str | None = Field(default=None, max_length=255)
+
+
+class PartLensExportQueue(SQLModel, table=True):
+    __tablename__ = "partlens_export_queue"
+
+    id: int | None = Field(default=None, primary_key=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    image_path: str | None = Field(default=None, max_length=512)
+    payload_json: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False),
+    )
+    status: ExportStatus = Field(default=ExportStatus.PENDING, index=True)
+    retry_count: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class SystemSetting(SQLModel, table=True):
+    __tablename__ = "system_settings"
+
+    key: str = Field(primary_key=True, max_length=120)
+    value_json: Any = Field(sa_column=Column(JSON, nullable=False))
+    is_secret: bool = Field(default=False)
+    updated_by_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AiUsageLog(SQLModel, table=True):
+    __tablename__ = "ai_usage_logs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: str | None = Field(default=None, index=True, max_length=64)
+    provider: str = Field(index=True, max_length=64)
+    model: str = Field(max_length=160)
+    prompt_tokens: int = Field(default=0)
+    completion_tokens: int = Field(default=0)
+    total_tokens: int = Field(default=0)
+    duration_ms: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utcnow, index=True)

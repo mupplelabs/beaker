@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}{{ t("inventory.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("inventory.heading") }}</h1>
+    <p class="page-subtitle">{{ t("inventory.subheading") }}</p>
+  </div>
+</div>
+
+<!-- =========================================================================
+     Strict Per-Item-Class Domain Tabs (No Mixed Cross-Domain Global List)
+     ========================================================================= -->
+<div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist" style="margin-bottom: 14px;">
+  <a
+    href="/inventory?domain=electronics"
+    role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}"
+    class="admin-tab-btn"
+    style="text-decoration: none;"
+  >
+    <span>🔌 {{ t("nav.domain_electronics") }}</span>
+    <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
+  </a>
+
+  <a
+    href="/inventory?domain=filament"
+    role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}"
+    class="admin-tab-btn"
+    style="text-decoration: none;"
+  >
+    <span>🧵 {{ t("nav.domain_filaments") }}</span>
+    <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
+    <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+  </a>
+
+  <a
+    href="/inventory?domain=fasteners"
+    role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}"
+    class="admin-tab-btn"
+    style="text-decoration: none;"
+  >
+    <span>🔩 {{ t("nav.domain_fasteners") }}</span>
+    <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
+    <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
+  </a>
+
+  <a
+    href="/inventory?domain=literature"
+    role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}"
+    class="admin-tab-btn"
+    style="text-decoration: none;"
+  >
+    <span>📚 {{ t("nav.domain_literature") }}</span>
+    <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
+    <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+  </a>
+</div>
+
+{% if selected_domain == "electronics" %}
+  <!-- Quick Electronics Sub-Class Filter Pills -->
+  <div class="segmented-pills" role="group" aria-label="Electronics component classes" style="margin-bottom: 14px;">
+    {% for cls_key, cls_lbl in [
+      ("", t("inventory.class_all")),
+      ("ic", t("inventory.class_ic")),
+      ("mcu", t("inventory.class_mcu")),
+      ("resistor", t("inventory.class_resistor")),
+      ("capacitor", t("inventory.class_capacitor")),
+      ("transistor", t("inventory.class_transistor")),
+      ("diode", t("inventory.class_diode")),
+      ("board", t("inventory.class_board")),
+      ("connector", t("inventory.class_connector"))
+    ] %}
+      <a
+        href="/inventory?domain=electronics{% if cls_key %}&class={{ cls_key }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+        class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}"
+      >
+        {{ cls_lbl }}
+      </a>
+    {% endfor %}
+  </div>
+{% endif %}
+
+<!-- Search & Facet Filter Panel -->
+<section class="panel" style="margin-bottom: 18px;" aria-label="{{ t('dashboard.search_label') }}">
+  <form
+    action="/inventory"
+    method="GET"
+    hx-get="/inventory"
+    hx-target="#inventory-table-stage"
+    hx-push-url="true"
+    hx-trigger="submit, change from:select, change from:#inv-low-only, input changed delay:240ms from:#inv-search-q"
+    class="search-bar-grid"
+  >
+    <input type="hidden" name="domain" value="{{ selected_domain }}">
+    <input type="hidden" name="class" value="{{ selected_class | default('') }}">
+
+    <div class="field-group" style="margin-block-end: 0;">
+      <label for="inv-search-q">{{ t("dashboard.search_label") }}</label>
+      <input
+        type="search"
+        id="inv-search-q"
+        name="q"
+        value="{{ q }}"
+        placeholder="{{ t('nav.omni_placeholder') }}"
+        autocorrect="off"
+        spellcheck="false"
+      >
+    </div>
+
+    <div class="field-group" style="margin-block-end: 0;">
+      <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>
+      <select id="inv-filter-location" name="location_id">
+        <option value="">{{ t("dashboard.filter_location") }}</option>
+        {% for loc in locations %}
+          <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
+            {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field-group" style="margin-block-end: 0;">
+      <label for="inv-filter-category">{{ t("dashboard.filter_category") }}</label>
+      <select id="inv-filter-category" name="category_id">
+        <option value="">{{ t("dashboard.filter_category") }}</option>
+        {% for cid, parts in cat_paths.items() %}
+          <option value="{{ cid }}" {% if selected_category_id == cid %}selected{% endif %}>
+            {{ parts | join(" › ") }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <label for="inv-low-only" class="btn" style="cursor: pointer; gap: 8px;">
+        <input
+          type="checkbox"
+          id="inv-low-only"
+          name="low_only"
+          value="1"
+          {% if low_only %}checked{% endif %}
+          style="width: 18px; height: 18px;"
+        >
+        <span>{{ t("inventory.low_only_label") }}</span>
+      </label>
+      <button type="submit" class="btn btn-primary">{{ t("dashboard.search_btn") }}</button>
+    </div>
+  </form>
+</section>
+
+<section
+  id="inventory-table-stage"
+  aria-live="polite"
+  hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+  hx-trigger="beakerItemUpdated from:body"
+  hx-target="#inventory-table-stage"
+  hx-swap="innerHTML"
+>
+  {% include "partials/inventory_table.html" %}
+</section>
+{% endblock %}

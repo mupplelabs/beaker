@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}{{ t("dashboard.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("dashboard.heading") }}</h1>
+    <p class="page-subtitle">{{ t("dashboard.subheading") }}</p>
+  </div>
+</div>
+
+{% if batch_created %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <div>
+      <strong>✓ {{ t("dashboard.batch_created_msg", count=batch_created) }}</strong>
+    </div>
+  </div>
+{% endif %}
+
+<!-- =========================================================================
+     4 Compact KPI Summary Cards (Tracked Parts, Storage Bins, Restock, Footprints)
+     ========================================================================= -->
+<section class="kpi-grid-4" aria-label="Workshop summary metrics">
+  <a href="/inventory?domain=electronics" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_items") }}</span>
+      <span class="badge badge-info">📦</span>
+    </div>
+    <span class="kpi-value">{{ global_item_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_items_sub") }}</span>
+  </a>
+
+  <a href="/locations" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_locations") }}</span>
+      <span class="badge">🗄️</span>
+    </div>
+    <span class="kpi-value">{{ global_bin_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_locations_sub") }}</span>
+  </a>
+
+  <a href="/restock" class="kpi-card {% if restock_count > 0 %}kpi-card-alert{% endif %}">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_restock") }}</span>
+      <span class="badge {{ 'badge-warn' if restock_count > 0 else 'badge-ok' }}">
+        {{ '▲' if restock_count > 0 else '✓' }}
+      </span>
+    </div>
+    <span class="kpi-value" style="{{ 'color: var(--amber);' if restock_count > 0 else '' }}">{{ restock_count }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_restock_sub") }}</span>
+  </a>
+
+  <a href="/items/capture" class="kpi-card">
+    <div class="kpi-top-row">
+      <span class="kpi-label">{{ t("dashboard.stat_footprints") }}</span>
+      <span class="badge badge-ok">🔌</span>
+    </div>
+    <span class="kpi-value">{{ footprint_total }}</span>
+    <span class="kpi-sub">{{ t("dashboard.stat_footprints_sub") }}</span>
+  </a>
+</section>
+
+<!-- =========================================================================
+     50/50 Split Workspace: Left = Quick Multimodal Capture & Scan,
+     Right = Recent & Low Stock Items with Direct -1 / +1 HTMX Booking
+     ========================================================================= -->
+<div class="split-50-50">
+  <!-- Left 50%: Unified 3-Tab Component Capture Card -->
+  {% include "partials/_capture_card.html" %}
+
+  <!-- Right 50%: Recent & Low Stock Items -->
+  <section class="panel" aria-labelledby="recent-low-heading">
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px;">
+      <div>
+        <h2 id="recent-low-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+          📦 {{ t("dashboard.recent_low_title") }}
+        </h2>
+        <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+          {{ t("dashboard.recent_low_sub") }}
+        </p>
+      </div>
+      <a href="/inventory?domain=electronics" class="btn" style="padding: 6px 12px; font-size: 0.84rem;">
+        {{ t("dashboard.view_all_inventory") }}
+      </a>
+    </div>
+
+    <form
+      action="/"
+      method="GET"
+      hx-get="/"
+      hx-target="#inventory-results"
+      hx-trigger="submit, input changed delay:240ms from:#dashboard-filter-q"
+      style="display: flex; gap: 8px; margin-bottom: 12px;"
+    >
+      <label for="dashboard-filter-q" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
+      <input
+        type="search"
+        id="dashboard-filter-q"
+        name="q"
+        value="{{ q }}"
+        placeholder="{{ t('dashboard.search_placeholder') }}"
+        autocorrect="off"
+        spellcheck="false"
+      >
+      <button type="submit" class="btn">{{ t("dashboard.search_btn") }}</button>
+    </form>
+
+    <div id="inventory-results">
+      {% include "partials/dashboard_items_table.html" %}
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,30 @@
+name: electronics
+version: "0.1.0"
+display_name: Electronics
+description: Electronic components, semiconductors, passives, modules, offline Part-DB footprints, and resistor color-code calculator.
+default_unit: pcs
+attributes:
+  - key: value
+    type: string
+    example: "4.7 kΩ ±5%"
+  - key: footprint
+    type: footprint
+    example: "Package_DIP:DIP-8_W7.62mm"
+  - key: package
+    type: string
+    example: "DIP-8"
+  - key: mpn
+    type: string
+    example: "NE555P"
+  - key: manufacturer
+    type: string
+    example: "Texas Instruments"
+  - key: voltage
+    type: string
+    example: "3.3V"
+  - key: datasheet_url
+    type: url
+    example: "https://www.ti.com/lit/ds/symlink/ne555.pdf"
+tools:
+  - resistor_color_calculator
+  - footprint_catalog

@@ -1,0 +1,34 @@
+{% if items %}
+  <div class="data-table-wrap">
+    <table class="data-table data-table-cards">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("dashboard.col_part") }}</th>
+          <th scope="col">{{ t("dashboard.col_bin") }}</th>
+          <th scope="col" class="num-col">{{ t("dashboard.col_stock") }}</th>
+          <th scope="col" style="text-align: right;">{{ t("dashboard.col_quick_book") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in items %}
+          {% include "partials/dashboard_item_row.html" %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% elif q or selected_category_id or selected_location_id %}
+  <div class="empty-state">
+    <h3>{{ t("dashboard.empty_no_results_title") }}</h3>
+    <p>{{ t("dashboard.empty_no_results_body") }}</p>
+    <a href="/" class="btn">{{ t("dashboard.clear_filters") }}</a>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h3>{{ t("dashboard.empty_first_title") }}</h3>
+    <p>{{ t("dashboard.empty_first_body") }}</p>
+    <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+    </div>
+  </div>
+{% endif %}

@@ -1,0 +1,4995 @@
+/* =========================================================================
+   BEAKER Kiosk Client Helpers — Theme Toggle, i18n Lookup, QR Scanner &
+   Offline Part-DB Footprint Picker
+   ========================================================================= */
+
+window.beakerT = function beakerT(dottedKey, vars = {}) {
+  const dict = window.BEAKER_I18N || {};
+  let node = dict;
+  for (const part of String(dottedKey).split(".")) {
+    if (node && typeof node === "object" && part in node) {
+      node = node[part];
+    } else {
+      return dottedKey;
+    }
+  }
+  let out = typeof node === "string" ? node : dottedKey;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.replaceAll(`{${k}}`, String(v));
+  }
+  return out;
+};
+
+window.toggleBeakerTheme = function toggleBeakerTheme() {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const root = document.documentElement;
+  const current = root.getAttribute("data-theme") || "dark";
+  const next = current === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  if (meta) {
+    meta.setAttribute("content", next);
+  }
+  try {
+    localStorage.setItem("beaker_theme", next);
+  } catch (_err) {
+    // Ignore storage block in restricted kiosk browsers
+  }
+};
+
+window.addEventListener("storage", (event) => {
+  if (event.key === "beaker_theme" && event.newValue) {
+    document.documentElement.setAttribute("data-theme", event.newValue);
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute("content", event.newValue);
+  }
+});
+
+window.beakerInspectorStorageKey = function beakerInspectorStorageKey(userId = "1") {
+  return `beaker.captureInspectorState.v1.${String(userId || "1")}`;
+};
+
+window.beakerClearCaptureInspectorState = function beakerClearCaptureInspectorState(userId = "1") {
+  try {
+    localStorage.removeItem(window.beakerInspectorStorageKey(userId));
+  } catch (_err) {
+    // Ignore restricted storage mode
+  }
+};
+
+document.addEventListener("beakerInspectorDismissed", (event) => {
+  const uid = event && event.detail && event.detail.userId ? event.detail.userId : "1";
+  window.beakerClearCaptureInspectorState(uid);
+});
+
+window.BEAKER_BBOX_MIN_SIZE = 0.015;
+
+window.beakerClampNormalizedBox = function beakerClampNormalizedBox(
+  raw,
+  minSize = window.BEAKER_BBOX_MIN_SIZE
+) {
+  const minDim = Math.max(0.005, Math.min(0.5, Number(minSize) || 0.015));
+  const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  let x = Math.max(0, Math.min(1 - minDim, Number(raw && raw.x) || 0));
+  let y = Math.max(0, Math.min(1 - minDim, Number(raw && raw.y) || 0));
+  let w = Math.max(minDim, Math.min(1 - x, Number(raw && raw.w) || minDim));
+  let h = Math.max(minDim, Math.min(1 - y, Number(raw && raw.h) || minDim));
+  x = round4(x);
+  y = round4(y);
+  w = Math.max(minDim, round4(w));
+  h = Math.max(minDim, round4(h));
+  if (x + w > 1) {
+    x = Math.max(0, round4(1 - w));
+    w = Math.max(minDim, round4(1 - x));
+  }
+  if (y + h > 1) {
+    y = Math.max(0, round4(1 - h));
+    h = Math.max(minDim, round4(1 - y));
+  }
+  return { x, y, w, h };
+};
+
+window.beakerPointerDeltaToNormalized = function beakerPointerDeltaToNormalized(
+  startClientX,
+  startClientY,
+  clientX,
+  clientY,
+  startRect,
+  currentRect
+) {
+  const rect = currentRect && currentRect.width > 0 && currentRect.height > 0 ? currentRect : startRect;
+  if (!rect || !rect.width || !rect.height) {
+    return { dx: 0, dy: 0 };
+  }
+  return {
+    dx: (Number(clientX) - Number(startClientX)) / rect.width,
+    dy: (Number(clientY) - Number(startClientY)) / rect.height,
+  };
+};
+
+window.beakerComputeBoxTransform = function beakerComputeBoxTransform(
+  startBox,
+  mode,
+  dxNorm,
+  dyNorm,
+  minSize = window.BEAKER_BBOX_MIN_SIZE
+) {
+  const minDim = Math.max(0.005, Math.min(0.5, Number(minSize) || 0.015));
+  const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+  const base = window.beakerClampNormalizedBox(startBox, minDim);
+  const x0 = base.x;
+  const y0 = base.y;
+  const x1 = Math.min(1, base.x + base.w);
+  const y1 = Math.min(1, base.y + base.h);
+  const dx = Number(dxNorm) || 0;
+  const dy = Number(dyNorm) || 0;
+  const op = String(mode || "move").toLowerCase();
+
+  if (op === "move") {
+    const nx = round4(Math.max(0, Math.min(1 - base.w, x0 + dx)));
+    const ny = round4(Math.max(0, Math.min(1 - base.h, y0 + dy)));
+    const nw = Math.max(minDim, round4(Math.min(1 - nx, base.w)));
+    const nh = Math.max(minDim, round4(Math.min(1 - ny, base.h)));
+    return { x: nx, y: ny, w: nw, h: nh };
+  }
+
+  let nx0 = x0;
+  let ny0 = y0;
+  let nx1 = x1;
+  let ny1 = y1;
+
+  if (op.includes("w")) {
+    nx0 = Math.max(0, Math.min(x1 - minDim, x0 + dx));
+  } else if (op.includes("e")) {
+    nx1 = Math.max(x0 + minDim, Math.min(1, x1 + dx));
+  }
+
+  if (op.includes("n")) {
+    ny0 = Math.max(0, Math.min(y1 - minDim, y0 + dy));
+  } else if (op.includes("s")) {
+    ny1 = Math.max(y0 + minDim, Math.min(1, y1 + dy));
+  }
+
+  let rx = round4(nx0);
+  let ry = round4(ny0);
+  const rx1 = round4(nx1);
+  const ry1 = round4(ny1);
+  let rw = Math.max(minDim, round4(rx1 - rx));
+  let rh = Math.max(minDim, round4(ry1 - ry));
+  if (rx + rw > 1) {
+    if (op.includes("w")) {
+      rw = Math.max(minDim, round4(1 - rx));
+    } else {
+      rx = Math.max(0, round4(1 - rw));
+    }
+  }
+  if (ry + rh > 1) {
+    if (op.includes("n")) {
+      rh = Math.max(minDim, round4(1 - ry));
+    } else {
+      ry = Math.max(0, round4(1 - rh));
+    }
+  }
+  return { x: rx, y: ry, w: rw, h: rh };
+};
+
+document.addEventListener("alpine:init", () => {
+  // -----------------------------------------------------------------------
+  // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
+  // -----------------------------------------------------------------------
+  Alpine.data("appShell", (initialAiRunning = false, initialJobId = "", serverForceKiosk = false) => ({
+    sidebarCollapsed: false,
+    kioskMode: Boolean(serverForceKiosk),
+    inventoryMenuOpen: true,
+    toolsDrawerOpen: false,
+    itemDrawerOpen: false,
+    itemDrawerLoading: false,
+    activeDrawerItemId: null,
+    omniOpen: false,
+    mobileOmniOpen: false,
+    omniQuery: "",
+    aiJobRunning: Boolean(initialAiRunning),
+    aiJobId: initialJobId || "",
+
+    init() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const qpKiosk = (params.get("kiosk") || "").trim().toLowerCase();
+        if (qpKiosk === "1" || qpKiosk === "true") {
+          this.kioskMode = true;
+          sessionStorage.setItem("beaker_kiosk_session", "true");
+        } else if (qpKiosk === "0" || qpKiosk === "false") {
+          this.kioskMode = false;
+          sessionStorage.setItem("beaker_kiosk_session", "false");
+        } else {
+          const sessKiosk = sessionStorage.getItem("beaker_kiosk_session");
+          if (sessKiosk === "true") {
+            this.kioskMode = true;
+          } else if (sessKiosk === "false") {
+            this.kioskMode = false;
+          } else {
+            this.kioskMode = Boolean(serverForceKiosk);
+          }
+        }
+
+        const storedSidebar = localStorage.getItem("beaker_sidebar_collapsed");
+        if (window.innerWidth <= 1024) {
+          this.sidebarCollapsed = true;
+        } else if (storedSidebar !== null) {
+          this.sidebarCollapsed = storedSidebar === "true";
+        }
+      } catch (_err) {}
+
+      this.applyKioskBodyClass();
+
+      window.addEventListener("beaker-close-drawers", () => {
+        this.toolsDrawerOpen = false;
+        this.itemDrawerOpen = false;
+        this.omniOpen = false;
+        this.mobileOmniOpen = false;
+      });
+
+      window.addEventListener("beaker-open-item-drawer", (ev) => {
+        if (ev.detail && ev.detail.itemId) {
+          this.openItemDrawer(ev.detail.itemId);
+        }
+      });
+
+      document.body.addEventListener("beakerAiJobState", (ev) => {
+        if (ev && ev.detail) {
+          this.aiJobRunning = Boolean(ev.detail.running);
+          this.aiJobId = ev.detail.jobId || "";
+        }
+      });
+    },
+
+    applyOmniToken(token) {
+      const cleanToken = String(token || "").trim();
+      if (!cleanToken) return;
+      const curr = (this.omniQuery || "").trim();
+      if (cleanToken.endsWith(":")) {
+        this.omniQuery = curr ? `${curr} ${cleanToken}` : cleanToken;
+      } else {
+        const parts = curr ? curr.split(/\s+/) : [];
+        const idx = parts.findIndex((p) => p.toLowerCase() === cleanToken.toLowerCase());
+        if (idx >= 0) {
+          parts.splice(idx, 1);
+        } else {
+          const prefix = cleanToken.split(":")[0].toLowerCase() + ":";
+          const filtered = parts.filter((p) => !p.toLowerCase().startsWith(prefix));
+          filtered.unshift(cleanToken);
+          this.omniQuery = filtered.join(" ");
+        }
+        if (idx >= 0) {
+          this.omniQuery = parts.join(" ");
+        }
+      }
+      this.omniOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          input.focus();
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          if (typeof htmx !== "undefined" && this.omniQuery.trim()) {
+            htmx.trigger(input, "search");
+          }
+        }
+      });
+    },
+
+    applyKioskBodyClass() {
+      document.body.classList.toggle("kiosk-mode", Boolean(this.kioskMode));
+    },
+
+    toggleSidebar() {
+      this.sidebarCollapsed = !this.sidebarCollapsed;
+      try {
+        localStorage.setItem("beaker_sidebar_collapsed", String(this.sidebarCollapsed));
+      } catch (_err) {}
+    },
+
+    toggleKioskMode() {
+      this.setKioskMode(!this.kioskMode);
+    },
+
+    setKioskMode(enabled) {
+      this.kioskMode = Boolean(enabled);
+      this.applyKioskBodyClass();
+      try {
+        sessionStorage.setItem("beaker_kiosk_session", String(this.kioskMode));
+      } catch (_err) {}
+    },
+
+    openQrScanner() {
+      this.mobileOmniOpen = false;
+      this.omniOpen = false;
+      window.dispatchEvent(new CustomEvent("open-qr-modal"));
+    },
+
+    openMobileOmni() {
+      this.toolsDrawerOpen = false;
+      this.itemDrawerOpen = false;
+      this.mobileOmniOpen = true;
+      this.omniOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          input.focus();
+          input.select();
+        }
+      });
+    },
+
+    closeMobileOmni() {
+      this.mobileOmniOpen = false;
+      this.omniOpen = false;
+    },
+
+    openToolsDrawer() {
+      this.itemDrawerOpen = false;
+      this.omniOpen = false;
+      this.mobileOmniOpen = false;
+      this.toolsDrawerOpen = true;
+    },
+
+    closeToolsDrawer() {
+      this.toolsDrawerOpen = false;
+    },
+
+    async openItemDrawer(itemId) {
+      if (!itemId) return;
+      this.toolsDrawerOpen = false;
+      this.omniOpen = false;
+      this.mobileOmniOpen = false;
+      this.activeDrawerItemId = itemId;
+      this.itemDrawerOpen = true;
+      this.itemDrawerLoading = true;
+
+      const container = document.getElementById("item-detail-drawer-body");
+      try {
+        if (typeof htmx !== "undefined" && container) {
+          await htmx.ajax("GET", `/items/${encodeURIComponent(itemId)}/drawer`, {
+            target: "#item-detail-drawer-body",
+            swap: "innerHTML",
+          });
+        } else if (container) {
+          const resp = await fetch(`/items/${encodeURIComponent(itemId)}/drawer`);
+          if (resp.ok) {
+            container.innerHTML = await resp.text();
+          }
+        }
+      } catch (_err) {
+        window.location.href = `/items/${encodeURIComponent(itemId)}`;
+      } finally {
+        this.itemDrawerLoading = false;
+      }
+    },
+
+    closeItemDrawer() {
+      this.itemDrawerOpen = false;
+    },
+
+    closeOmni() {
+      if (!this.mobileOmniOpen) {
+        this.omniOpen = false;
+      }
+    },
+
+    onGlobalKeydown(event) {
+      if (event.key === "Escape") {
+        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen || this.mobileOmniOpen) {
+          this.toolsDrawerOpen = false;
+          this.itemDrawerOpen = false;
+          this.omniOpen = false;
+          this.mobileOmniOpen = false;
+        }
+        return;
+      }
+      const isCmdK = (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k";
+      const tag = (event.target && event.target.tagName) || "";
+      const inEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(event.target && event.target.isContentEditable);
+
+      if (isCmdK || (event.key === "/" && !inEditable && !event.metaKey && !event.ctrlKey && !event.altKey)) {
+        event.preventDefault();
+        if (window.innerWidth < 768) {
+          this.openMobileOmni();
+        } else {
+          const input = document.getElementById("omni-search-input");
+          if (input) {
+            input.focus();
+            input.select();
+          }
+        }
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // In-Browser QR & Barcode Scanner Modal Controller (html5-qrcode)
+  // -----------------------------------------------------------------------
+  Alpine.data("qrScannerModal", () => ({
+    scanning: false,
+    manualCode: "",
+    statusText: window.beakerT("scanner.status_idle"),
+    errorText: "",
+    qrInstance: null,
+
+    init() {
+      window.addEventListener("open-qr-modal", () => this.openModal());
+    },
+
+    openModal() {
+      const dlg = this.$refs.dialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      this.errorText = "";
+    },
+
+    async closeModal() {
+      await this.stopCamera();
+      const dlg = this.$refs.dialog;
+      if (dlg && dlg.open) {
+        dlg.close();
+      }
+    },
+
+    async startCamera() {
+      this.errorText = "";
+      if (typeof Html5Qrcode === "undefined") {
+        this.errorText = window.beakerT("scanner.error_camera");
+        return;
+      }
+      try {
+        if (!this.qrInstance) {
+          this.qrInstance = new Html5Qrcode("beaker-qr-reader");
+        }
+        this.scanning = true;
+        this.statusText = window.beakerT("scanner.status_scanning");
+        await this.qrInstance.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 230, height: 230 } },
+          async (decodedText) => {
+            await this.resolveCode(decodedText);
+          },
+          () => {}
+        );
+      } catch (_err) {
+        this.scanning = false;
+        this.errorText = window.beakerT("scanner.error_camera");
+      }
+    },
+
+    async stopCamera() {
+      if (this.qrInstance && this.scanning) {
+        try {
+          await this.qrInstance.stop();
+        } catch (_err) {
+          // Ignore stop race
+        }
+      }
+      this.scanning = false;
+    },
+
+    async submitManual() {
+      if (!this.manualCode.trim()) return;
+      await this.resolveCode(this.manualCode.trim());
+    },
+
+    async resolveCode(raw) {
+      this.errorText = "";
+      try {
+        const resp = await fetch(`/api/qr/resolve?code=${encodeURIComponent(raw)}`);
+        if (!resp.ok) {
+          this.errorText = window.beakerT("scanner.error_not_found");
+          return;
+        }
+        const data = await resp.json();
+        this.statusText = window.beakerT("scanner.status_found", { code: data.code || raw });
+        await this.stopCamera();
+        window.location.href = data.redirect_url;
+      } catch (_err) {
+        this.errorText = window.beakerT("scanner.error_not_found");
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Reusable PartLens Bounding-Box Spotlight, Crosshair & Zoom-to-Box Stage
+  // -----------------------------------------------------------------------
+  Alpine.data("bboxPhotoStage", () => ({
+    hoveredBox: null,
+    spotlightRect: { x: 0, y: 0, w: 0, h: 0 },
+    crosshairVisible: false,
+    crosshairX: 500,
+    crosshairY: 500,
+    inspectorMode: false,
+    inspectorDynamicReady: false,
+    boxes: [],
+    zoomScale: 1,
+    minZoom: 1,
+    maxZoom: 8,
+    panX: 0,
+    panY: 0,
+    focusedBoxIdx: null,
+    groupCursorMap: {},
+    isAnimatingZoom: false,
+    isPanning: false,
+    suppressNextClick: false,
+    activePointers: null,
+    dragStart: null,
+    pinchStart: null,
+    animTimer: null,
+    drawDraft: null,
+    boxTransform: null,
+    pendingViewport: null,
+
+    init() {
+      this.activePointers = new Map();
+      this.inspectorMode = this.$el.dataset.inspectorMode === "true";
+      try {
+        const rawBoxes = this.$el.dataset.boxes;
+        if (rawBoxes) {
+          const parsed = JSON.parse(rawBoxes);
+          if (Array.isArray(parsed)) {
+            this.boxes = parsed;
+          }
+        }
+      } catch (_err) {
+        this.boxes = [];
+      }
+      if (this.inspectorMode) {
+        if (this.$refs.stageImg) {
+          this.$refs.stageImg.addEventListener("load", () => {
+            this.$nextTick(() => this.tryApplyPendingViewport());
+          });
+        }
+        this.$nextTick(() => {
+          this.inspectorDynamicReady = true;
+          this.tryApplyPendingViewport();
+        });
+      }
+    },
+
+    notifyInspectorViewport() {
+      if (!this.inspectorMode || typeof this.onStageViewportChange !== "function") return;
+      const { w, h } = this.baseDimensions();
+      const s = Number(this.zoomScale) || 1;
+      const panRatioX = w > 0 && s > 1.005 ? (Number(this.panX) || 0) / w : 0;
+      const panRatioY = h > 0 && s > 1.005 ? (Number(this.panY) || 0) / h : 0;
+      this.onStageViewportChange({
+        zoomScale: s,
+        panRatioX,
+        panRatioY,
+        focusedBoxIdx: this.focusedBoxIdx,
+        groupCursorMap: { ...(this.groupCursorMap || {}) },
+      });
+    },
+
+    onRestoreStageViewport(vp) {
+      if (!this.inspectorMode || !vp || typeof vp !== "object") return;
+      this.pendingViewport = vp;
+      this.tryApplyPendingViewport();
+    },
+
+    tryApplyPendingViewport() {
+      const vp = this.pendingViewport;
+      if (!vp) return;
+      if (vp.groupCursorMap && typeof vp.groupCursorMap === "object") {
+        this.groupCursorMap = { ...vp.groupCursorMap };
+      }
+      const scale = Math.max(this.minZoom, Math.min(this.maxZoom, Number(vp.zoomScale) || 1));
+      if (scale <= 1.005) {
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.focusedBoxIdx = null;
+        this.pendingViewport = null;
+        return;
+      }
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) {
+        // Stage is hidden (e.g. Loupe tab active) or image still loading; keep queued
+        return;
+      }
+      const rawPanX = (Number(vp.panRatioX) || 0) * w;
+      const rawPanY = (Number(vp.panRatioY) || 0) * h;
+      const clamped = this.clampPan(rawPanX, rawPanY, scale);
+      this.zoomScale = scale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+      this.focusedBoxIdx = typeof vp.focusedBoxIdx === "number" ? vp.focusedBoxIdx : null;
+      this.pendingViewport = null;
+      this.notifyInspectorViewport();
+    },
+
+    stageTransformStyle() {
+      const s = Number(this.zoomScale) || 1;
+      const x = Math.round((Number(this.panX) || 0) * 100) / 100;
+      const y = Math.round((Number(this.panY) || 0) * 100) / 100;
+      return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)}); --bbox-zoom: ${s.toFixed(4)};`;
+    },
+
+    tagTransform(bx, tagY) {
+      const inv = Math.max(0.2, Math.min(1, 1 / (Number(this.zoomScale) || 1)));
+      return `translate(${bx}, ${tagY}) scale(${inv.toFixed(4)})`;
+    },
+
+    triggerZoomTransition() {
+      this.isAnimatingZoom = true;
+      if (this.animTimer) clearTimeout(this.animTimer);
+      this.animTimer = setTimeout(() => {
+        this.isAnimatingZoom = false;
+      }, 240);
+    },
+
+    baseDimensions() {
+      const stage = this.$refs.stageEl;
+      if (!stage) return { w: 0, h: 0 };
+      return {
+        w: stage.offsetWidth || 0,
+        h: stage.offsetHeight || 0,
+      };
+    },
+
+    clampPan(nx, ny, scale) {
+      const { w, h } = this.baseDimensions();
+      if (!w || !h || scale <= 1.001) {
+        return { x: 0, y: 0 };
+      }
+      const minX = w * (1 - scale);
+      const minY = h * (1 - scale);
+      return {
+        x: Math.max(minX, Math.min(0, nx)),
+        y: Math.max(minY, Math.min(0, ny)),
+      };
+    },
+
+    zoomAboutPoint(targetScale, px, py, animate = false) {
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) return;
+      const oldScale = this.zoomScale || 1;
+      const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, targetScale));
+      if (nextScale <= 1.005) {
+        if (animate) this.triggerZoomTransition();
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.focusedBoxIdx = null;
+        this.notifyInspectorViewport();
+        return;
+      }
+      const ix = (px - this.panX) / oldScale;
+      const iy = (py - this.panY) / oldScale;
+      const clamped = this.clampPan(px - ix * nextScale, py - iy * nextScale, nextScale);
+      if (animate) this.triggerZoomTransition();
+      this.zoomScale = nextScale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+      this.notifyInspectorViewport();
+    },
+
+    stepZoom(direction) {
+      const { w, h } = this.baseDimensions();
+      const factor = direction > 0 ? 1.45 : 1 / 1.45;
+      this.focusedBoxIdx = null;
+      this.zoomAboutPoint(this.zoomScale * factor, w / 2, h / 2, true);
+    },
+
+    resetZoom() {
+      this.triggerZoomTransition();
+      this.zoomScale = 1;
+      this.panX = 0;
+      this.panY = 0;
+      this.focusedBoxIdx = null;
+      this.pendingViewport = null;
+      this.notifyInspectorViewport();
+    },
+
+    boxesForGroup(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const matched = this.boxes.filter((b) => Number(b.group) === g);
+      return matched.length ? matched : this.boxes.slice(0, 1);
+    },
+
+    groupBoxCount(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      return this.boxes.filter((b) => Number(b.group) === g).length;
+    },
+
+    groupBoxLabel(groupNum) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxes.filter((b) => Number(b.group) === g);
+      const cur = ((this.groupCursorMap[g] || 0) % Math.max(1, list.length)) + 1;
+      return `${cur}/${list.length}`;
+    },
+
+    zoomToBoxObject(box, animate = true) {
+      if (!box) return;
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) return;
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
+
+      const bw = Math.max(12, (xmax - xmin) * w);
+      const bh = Math.max(12, (ymax - ymin) * h);
+      const cx = ((xmin + xmax) / 2) * w;
+      const cy = ((ymin + ymax) / 2) * h;
+
+      const padFactor = 1.55;
+      const fitScale = Math.min(w / (bw * padFactor), h / (bh * padFactor));
+      const nextScale = Math.max(1.75, Math.min(this.maxZoom, fitScale));
+      const clamped = this.clampPan(w / 2 - cx * nextScale, h / 2 - cy * nextScale, nextScale);
+
+      if (animate) this.triggerZoomTransition();
+      this.zoomScale = nextScale;
+      this.panX = clamped.x;
+      this.panY = clamped.y;
+      this.focusedBoxIdx = typeof box.idx === "number" ? box.idx : 0;
+      this.notifyInspectorViewport();
+    },
+
+    toggleZoomBox(boxIdx) {
+      const idx = Number(boxIdx) || 0;
+      const box = this.boxes[idx];
+      if (!box) return;
+      if (this.focusedBoxIdx === idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(box, true);
+      }
+    },
+
+    zoomToActiveBox(groupNum = 1) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxesForGroup(g);
+      if (!list.length) return;
+      const cur = (this.groupCursorMap[g] || 0) % list.length;
+      const target = list[cur];
+      if (this.focusedBoxIdx === target.idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(target, true);
+      }
+    },
+
+    cycleGroupBoxZoom(groupNum = 1) {
+      const g = Math.max(1, Number(groupNum) || 1);
+      const list = this.boxesForGroup(g);
+      if (list.length <= 1) return;
+      const nextCur = ((this.groupCursorMap[g] || 0) + 1) % list.length;
+      this.groupCursorMap = { ...this.groupCursorMap, [g]: nextCur };
+      this.zoomToBoxObject(list[nextCur], true);
+      window.dispatchEvent(
+        new CustomEvent("beaker-macro-sync-cursor", {
+          detail: { group: g, cursor: nextCur },
+        })
+      );
+    },
+
+    onExternalStepZoom(detail) {
+      if (!this.inspectorMode) return;
+      const dir = detail && typeof detail.direction === "number" ? detail.direction : 1;
+      this.stepZoom(dir);
+    },
+
+    onExternalFocusBox(detail) {
+      if (!detail || !this.inspectorMode) return;
+      if (detail.box) {
+        if (detail.toggle && this.focusedBoxIdx === detail.box.idx && this.zoomScale > 1.15) {
+          this.resetZoom();
+        } else {
+          this.zoomToBoxObject(detail.box, true);
+        }
+      } else if (typeof detail.group === "number") {
+        this.zoomToActiveBox(detail.group);
+      }
+    },
+
+    onExternalGroupSelect(detail) {
+      if (!detail || !this.inspectorMode) return;
+      // When already zoomed onto a box, follow the newly selected part automatically
+      if (this.focusedBoxIdx !== null && this.zoomScale > 1.15) {
+        if (detail.box) {
+          this.zoomToBoxObject(detail.box, true);
+          return;
+        }
+        const g = Math.max(1, Number(detail.group) || 1);
+        const list = this.boxesForGroup(g);
+        const cur = (this.groupCursorMap[g] || 0) % Math.max(1, list.length);
+        if (list[cur]) {
+          this.zoomToBoxObject(list[cur], true);
+        }
+      }
+    },
+
+    onWheelZoom(event) {
+      const vp = this.$refs.viewportEl;
+      if (!vp) return;
+      const rect = vp.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const delta = -event.deltaY;
+      const factor = delta > 0 ? 1.18 : 1 / 1.18;
+      this.isAnimatingZoom = false;
+      this.focusedBoxIdx = null;
+      this.zoomAboutPoint(this.zoomScale * factor, px, py, false);
+    },
+
+    onPointerDown(event) {
+      if (this.drawBoxMode || this.boxTransform) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (!this.activePointers) this.activePointers = new Map();
+      this.activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (this.activePointers.size === 2) {
+        const pts = Array.from(this.activePointers.values());
+        const vpRect = this.$refs.viewportEl
+          ? this.$refs.viewportEl.getBoundingClientRect()
+          : { left: 0, top: 0 };
+        this.pinchStart = {
+          dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          scale: this.zoomScale,
+          midX: (pts[0].x + pts[1].x) / 2 - vpRect.left,
+          midY: (pts[0].y + pts[1].y) / 2 - vpRect.top,
+        };
+        this.dragStart = null;
+        this.isAnimatingZoom = false;
+      } else if (this.activePointers.size === 1 && this.zoomScale > 1.01) {
+        this.dragStart = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originPanX: this.panX,
+          originPanY: this.panY,
+          captured: false,
+        };
+        this.isAnimatingZoom = false;
+      }
+    },
+
+    onPointerMove(event) {
+      if (this.boxTransform && this.boxTransform.pointerId === event.pointerId) {
+        this.onBoxTransformPointerMove(event);
+        return;
+      }
+      if (!this.activePointers || !this.activePointers.has(event.pointerId)) return;
+      this.activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (this.activePointers.size === 2 && this.pinchStart) {
+        event.preventDefault();
+        const pts = Array.from(this.activePointers.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const nextScale = this.pinchStart.scale * (dist / this.pinchStart.dist);
+        this.focusedBoxIdx = null;
+        this.zoomAboutPoint(nextScale, this.pinchStart.midX, this.pinchStart.midY, false);
+        this.suppressNextClick = true;
+        return;
+      }
+
+      if (this.dragStart && this.dragStart.pointerId === event.pointerId && this.zoomScale > 1.01) {
+        const dx = event.clientX - this.dragStart.startX;
+        const dy = event.clientY - this.dragStart.startY;
+        if (!this.dragStart.captured && Math.hypot(dx, dy) > 5) {
+          this.dragStart.captured = true;
+          this.isPanning = true;
+          this.suppressNextClick = true;
+          if (this.$refs.viewportEl && this.$refs.viewportEl.setPointerCapture) {
+            try {
+              this.$refs.viewportEl.setPointerCapture(event.pointerId);
+            } catch (_err) {}
+          }
+        }
+        if (this.dragStart.captured) {
+          event.preventDefault();
+          const clamped = this.clampPan(
+            this.dragStart.originPanX + dx,
+            this.dragStart.originPanY + dy,
+            this.zoomScale
+          );
+          this.panX = clamped.x;
+          this.panY = clamped.y;
+          this.notifyInspectorViewport();
+        }
+      }
+    },
+
+    onPointerUp(event) {
+      if (this.boxTransform && this.boxTransform.pointerId === event.pointerId) {
+        this.onBoxTransformPointerUp(event);
+      }
+      if (this.activePointers) {
+        this.activePointers.delete(event.pointerId);
+      }
+      if (this.dragStart && this.dragStart.pointerId === event.pointerId) {
+        if (this.dragStart.captured && this.$refs.viewportEl && this.$refs.viewportEl.releasePointerCapture) {
+          try {
+            this.$refs.viewportEl.releasePointerCapture(event.pointerId);
+          } catch (_err) {}
+        }
+        this.dragStart = null;
+      }
+      if (!this.activePointers || this.activePointers.size < 2) {
+        this.pinchStart = null;
+      }
+      if (!this.activePointers || this.activePointers.size === 0) {
+        this.isPanning = false;
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 60);
+      }
+    },
+
+    onViewportClickCapture(event) {
+      if (this.suppressNextClick) {
+        event.stopPropagation();
+        event.preventDefault();
+        this.suppressNextClick = false;
+      }
+    },
+
+    setHoveredBox(x, y, w, h, idx) {
+      const nextRect = {
+        x: Number(x) || 0,
+        y: Number(y) || 0,
+        w: Number(w) || 0,
+        h: Number(h) || 0,
+      };
+      this.spotlightRect = nextRect;
+      this.hoveredBox = {
+        ...nextRect,
+        idx: Number(idx) || 0,
+      };
+    },
+
+    clearHoveredBox(idx) {
+      if (this.hoveredBox && (idx === undefined || this.hoveredBox.idx === idx)) {
+        this.hoveredBox = null;
+      }
+    },
+
+    onStageMouseMove(event) {
+      const el = this.$refs.stageEl || event.currentTarget;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = ((event.clientX - rect.left) / rect.width) * 1000;
+      const ny = ((event.clientY - rect.top) / rect.height) * 1000;
+      this.crosshairX = Math.max(0, Math.min(1000, Math.round(nx * 10) / 10));
+      this.crosshairY = Math.max(0, Math.min(1000, Math.round(ny * 10) / 10));
+      this.crosshairVisible = true;
+    },
+
+    zoomToActiveInspectorBox(toggle = true) {
+      if (typeof this.currentMacroBox !== "function") return;
+      const box = this.currentMacroBox();
+      if (!box) return;
+      if (toggle && this.focusedBoxIdx === box.idx && this.zoomScale > 1.15) {
+        this.resetZoom();
+      } else {
+        this.zoomToBoxObject(box, true);
+      }
+    },
+
+    stageNormalizedPoint(clientX, clientY) {
+      const el = this.$refs.stageEl;
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      return {
+        x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
+      };
+    },
+
+    onDrawMouseDown(event) {
+      if (event.button !== 0) return;
+      const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+      if (!pt) return;
+      this.drawDraft = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawMouseMove(event) {
+      if (!this.drawDraft) return;
+      const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+      if (!pt) return;
+      this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawMouseUp(event) {
+      if (!this.drawDraft) return;
+      if (event && typeof event.clientX === "number") {
+        const pt = this.stageNormalizedPoint(event.clientX, event.clientY);
+        if (pt) {
+          this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+        }
+      }
+      this.finalizeDrawBoxDraft();
+    },
+
+    onDrawTouchStart(event) {
+      const touch = event.touches && event.touches[0];
+      if (!touch) return;
+      const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+      if (!pt) return;
+      this.drawDraft = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawTouchMove(event) {
+      if (!this.drawDraft) return;
+      const touch = event.touches && event.touches[0];
+      if (!touch) return;
+      const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+      if (!pt) return;
+      this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+    },
+
+    onDrawTouchEnd(event) {
+      if (!this.drawDraft) return;
+      const touch = event.changedTouches && event.changedTouches[0];
+      if (touch) {
+        const pt = this.stageNormalizedPoint(touch.clientX, touch.clientY);
+        if (pt) {
+          this.drawDraft = { ...this.drawDraft, curX: pt.x, curY: pt.y };
+        }
+      }
+      this.finalizeDrawBoxDraft();
+    },
+
+    cancelDrawBoxGesture() {
+      this.drawDraft = null;
+    },
+
+    drawDraftStyle() {
+      if (!this.drawDraft) return "display: none;";
+      const x = Math.min(this.drawDraft.startX, this.drawDraft.curX) * 100;
+      const y = Math.min(this.drawDraft.startY, this.drawDraft.curY) * 100;
+      const w = Math.abs(this.drawDraft.curX - this.drawDraft.startX) * 100;
+      const h = Math.abs(this.drawDraft.curY - this.drawDraft.startY) * 100;
+      return `left: ${x.toFixed(2)}%; top: ${y.toFixed(2)}%; width: ${w.toFixed(2)}%; height: ${h.toFixed(2)}%;`;
+    },
+
+    finalizeDrawBoxDraft() {
+      const draft = this.drawDraft;
+      this.drawDraft = null;
+      if (!draft) return;
+      const x = Math.min(draft.startX, draft.curX);
+      const y = Math.min(draft.startY, draft.curY);
+      const w = Math.abs(draft.curX - draft.startX);
+      const h = Math.abs(draft.curY - draft.startY);
+      if (w < 0.015 || h < 0.015) {
+        return;
+      }
+      if (typeof this.commitDrawnBox === "function") {
+        this.commitDrawnBox({ x, y, w, h });
+      }
+    },
+
+    isTransformableBox(rb) {
+      if (!this.inspectorMode || !rb || this.drawBoxMode) return false;
+      const inc = typeof this.isIncluded === "function" ? this.isIncluded(rb.itemIdx) : true;
+      if (!inc) return false;
+      const activeLocal =
+        typeof this.activeBoxIndexFor === "function" ? this.activeBoxIndexFor(rb.itemIdx) : 0;
+      return this.currentIndex === rb.itemIdx && activeLocal === rb.localIdx;
+    },
+
+    isTransformingBox(rb) {
+      return Boolean(
+        this.boxTransform &&
+          rb &&
+          this.boxTransform.itemIdx === rb.itemIdx &&
+          this.boxTransform.localIdx === rb.localIdx &&
+          this.boxTransform.moved
+      );
+    },
+
+    onBoxHandlePointerDown(event, rb, dir) {
+      if (!this.isTransformableBox(rb)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const stage = this.$refs.stageEl;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const captureEl = event.currentTarget;
+      let captured = false;
+      if (captureEl && typeof captureEl.setPointerCapture === "function") {
+        try {
+          captureEl.setPointerCapture(event.pointerId);
+          captured = true;
+        } catch (_err) {}
+      }
+      this.boxTransform = {
+        pointerId: event.pointerId,
+        captureEl,
+        captured,
+        mode: String(dir || "se"),
+        itemIdx: rb.itemIdx,
+        localIdx: rb.localIdx,
+        flatIdx: rb.flatIdx,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        startBox: { x: rb.x, y: rb.y, w: rb.w, h: rb.h },
+        moved: false,
+      };
+      this.isAnimatingZoom = false;
+    },
+
+    onBoxBodyPointerDown(event, rb) {
+      if (!this.isTransformableBox(rb)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (
+        event.target &&
+        typeof event.target.closest === "function" &&
+        event.target.closest(".bbox-transform-handle")
+      ) {
+        return;
+      }
+      const stage = this.$refs.stageEl;
+      if (!stage) return;
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      event.stopPropagation();
+      const captureEl = event.currentTarget;
+      let captured = false;
+      if (captureEl && typeof captureEl.setPointerCapture === "function") {
+        try {
+          captureEl.setPointerCapture(event.pointerId);
+          captured = true;
+        } catch (_err) {}
+      }
+      this.boxTransform = {
+        pointerId: event.pointerId,
+        captureEl,
+        captured,
+        mode: "move",
+        itemIdx: rb.itemIdx,
+        localIdx: rb.localIdx,
+        flatIdx: rb.flatIdx,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        startBox: { x: rb.x, y: rb.y, w: rb.w, h: rb.h },
+        moved: false,
+      };
+      this.isAnimatingZoom = false;
+    },
+
+    onBoxTransformPointerMove(event) {
+      const bt = this.boxTransform;
+      if (!bt || bt.pointerId !== event.pointerId) return;
+      const dxPx = event.clientX - bt.startClientX;
+      const dyPx = event.clientY - bt.startClientY;
+      if (!bt.moved && bt.mode === "move" && Math.hypot(dxPx, dyPx) < 2) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const stage = this.$refs.stageEl;
+      const curRect = stage ? stage.getBoundingClientRect() : bt.startRect;
+      const { dx, dy } = window.beakerPointerDeltaToNormalized(
+        bt.startClientX,
+        bt.startClientY,
+        event.clientX,
+        event.clientY,
+        bt.startRect,
+        curRect
+      );
+      const nextRect = window.beakerComputeBoxTransform(
+        bt.startBox,
+        bt.mode,
+        dx,
+        dy,
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      if (!bt.moved && typeof this.beginInspectorBoxTransform === "function") {
+        this.beginInspectorBoxTransform(bt.itemIdx);
+      }
+      bt.moved = true;
+      this.suppressNextClick = true;
+      if (typeof this.updateInspectorBoxRect === "function") {
+        this.updateInspectorBoxRect(bt.itemIdx, bt.localIdx, nextRect, false);
+      }
+      if (this.hoveredBox !== null) {
+        this.setHoveredBox(
+          Math.round(nextRect.x * 10000) / 10,
+          Math.round(nextRect.y * 10000) / 10,
+          Math.round(nextRect.w * 10000) / 10,
+          Math.round(nextRect.h * 10000) / 10,
+          bt.flatIdx
+        );
+      }
+    },
+
+    onBoxTransformPointerUp(event) {
+      const bt = this.boxTransform;
+      if (!bt || bt.pointerId !== event.pointerId) return;
+      if (bt.captured && bt.captureEl && typeof bt.captureEl.releasePointerCapture === "function") {
+        try {
+          bt.captureEl.releasePointerCapture(event.pointerId);
+        } catch (_err) {}
+      }
+      const didMove = bt.moved;
+      const { itemIdx, localIdx } = bt;
+      this.boxTransform = null;
+      if (didMove) {
+        event.stopPropagation();
+        if (typeof this.commitInspectorBoxTransform === "function") {
+          this.commitInspectorBoxTransform(itemIdx, localIdx);
+        }
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 60);
+      } else if (typeof this.endInspectorBoxTransform === "function") {
+        this.endInspectorBoxTransform();
+      }
+    },
+
+    onStageMouseLeave() {
+      this.crosshairVisible = false;
+      if (!this.boxTransform || !this.boxTransform.moved) {
+        this.hoveredBox = null;
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Offline Part-DB / KiCad Footprint Picker & Single-Item Inspector State
+  // -----------------------------------------------------------------------
+  Alpine.data("footprintPicker", (initialId = "", initialImg = "", initialBatchCount = 0) => ({
+    footprintValue: initialId || "",
+    previewImageUrl: initialImg || "",
+    previewLibrary: "",
+    currentIndex: 0,
+    activeGroup: 1,
+    targetBatchIdx: null,
+    initialServerCount: Math.max(1, Number(initialBatchCount) || 1),
+    batchTotal: Math.max(1, Number(initialBatchCount) || 1),
+    items: [],
+    itemFootprints: {},
+    excludedMap: {},
+    query: "",
+    group: "all",
+    results: [],
+    loading: false,
+    stagedImageUrl: "",
+    preselectedLocationId: "",
+    aiPromptHint: "",
+    aiNoteOpen: false,
+    detections: [],
+    itemMetaMap: {},
+    macroSourceImg: null,
+    macroImageLoaded: false,
+    imageNaturalWidth: 0,
+    imageNaturalHeight: 0,
+    defaultConfidence: 0.85,
+    fullImageSelected: false,
+    macroCursorMap: {},
+    boxCursorByUid: {},
+    stageViewMode: "overview",
+    drawBoxMode: false,
+    clearedBoxesUndoSnapshot: null,
+    boxTransformInFlight: false,
+    boxModifiedBeforeDrag: false,
+    macroRotation: 0,
+    macroHighContrast: false,
+    ocrApplyTarget: "both",
+    ocrExpandedMap: {},
+    ocrPillsExpandedMap: {},
+    ocrMaxVisiblePills: 6,
+    uidSeq: 0,
+    jobId: "",
+    userId: "1",
+    contributeToPartlens: true,
+    inspectorScrollTop: 0,
+    stageViewport: {
+      zoomScale: 1,
+      panRatioX: 0,
+      panRatioY: 0,
+      focusedBoxIdx: null,
+      groupCursorMap: {},
+    },
+    inspectorHydrated: false,
+    isDismissing: false,
+    isSubmitting: false,
+    saveTimer: null,
+    _onPageHideBound: null,
+    _onVisChangeBound: null,
+    _onMacroSyncBound: null,
+    _onApplyValBound: null,
+    resistorScanPreviewVisible: false,
+    resistorBatchFeedback: "",
+    _resistorFeedbackTimer: null,
+
+    buildInitialResistorAnalyzer(it) {
+      const S = window.BeakerResistorScanner;
+      const initLocked = Boolean(
+        (it && it.color_bands_locked) ||
+          (it && it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+      );
+      if (it && it.resistorAnalyzer && typeof it.resistorAnalyzer === "object") {
+        const ra = it.resistorAnalyzer;
+        const mode = ra.bandMode === 5 ? 5 : 4;
+        const body = ra.bodyType === "metal" || ra.bodyType === "carbon"
+          ? ra.bodyType
+          : (mode === 5 ? "metal" : "carbon");
+        const bands = S
+          ? S.sanitizeBands(ra.bands, mode, body)
+          : ["yellow", "violet", "red", "gold", "brown"];
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands,
+          activeSlot: Math.max(0, Math.min(mode - 1, Number(ra.activeSlot) || 0)),
+          scannedOnce: Boolean(ra.scannedOnce),
+          scanStatus: String(ra.scanStatus || ""),
+          scanDetected: Boolean(ra.scanDetected),
+          color_bands_locked: initLocked,
+        };
+      }
+      if (it && Array.isArray(it.resistorBands) && it.resistorBands.length >= 3 && S) {
+        const mode = it.resistorBandMode === 5 ? 5 : 4;
+        const body = it.resistorBodyType === "metal" || it.resistorBodyType === "carbon"
+          ? it.resistorBodyType
+          : (mode === 5 ? "metal" : "carbon");
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands: S.sanitizeBands(it.resistorBands, mode, body),
+          activeSlot: 0,
+          scannedOnce: true,
+          scanStatus: "",
+          scanDetected: true,
+          color_bands_locked: initLocked,
+        };
+      }
+      if (it && it.value && S) {
+        const parsedOhms = S.parseResistanceString(it.value);
+        const isPrecision = /±\s*(?:1|0[.,]\d+)\s*%/.test(String(it.value));
+        const mode = isPrecision ? 5 : 4;
+        const body = mode === 5 ? "metal" : "carbon";
+        const bands = parsedOhms && parsedOhms > 0
+          ? S.encodeOhmsToBands(parsedOhms, mode)
+          : S.sanitizeBands(null, mode, body);
+        return {
+          bandMode: mode,
+          bodyType: body,
+          bands,
+          activeSlot: 0,
+          scannedOnce: false,
+          scanStatus: "",
+          scanDetected: false,
+          color_bands_locked: initLocked,
+        };
+      }
+      return {
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: ["yellow", "violet", "red", "gold", "brown"],
+        activeSlot: 0,
+        scannedOnce: false,
+        scanStatus: "",
+        scanDetected: false,
+        color_bands_locked: initLocked,
+      };
+    },
+
+    isColorBandsLocked(idx = this.currentIndex, localBoxIdx = null) {
+      const it = this.items[idx];
+      if (!it) return false;
+      if (it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)) {
+        return true;
+      }
+      if (Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const bIdx = typeof localBoxIdx === "number" ? localBoxIdx : this.activeBoxIndexFor(idx);
+        const b = it.boxes[bIdx];
+        if (b && b.color_bands_locked) return true;
+      }
+      return false;
+    },
+
+    setColorBandsLocked(idx, locked = true) {
+      const it = this.items[idx];
+      if (!it) return;
+      const flag = Boolean(locked);
+      it.color_bands_locked = flag;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (ra) {
+        ra.color_bands_locked = flag;
+      }
+      if (Array.isArray(it.boxes)) {
+        it.boxes.forEach((b) => {
+          if (b) b.color_bands_locked = flag;
+        });
+      }
+    },
+
+    ensureResistorAnalyzer(idx) {
+      const it = this.items[idx];
+      if (!it) return null;
+      if (!it.resistorAnalyzer || typeof it.resistorAnalyzer !== "object") {
+        it.resistorAnalyzer = this.createInitialResistorFallback(it);
+      }
+      return it.resistorAnalyzer;
+    },
+
+    createInitialResistorFallback(it) {
+      return this.buildInitialResistorAnalyzer(it);
+    },
+
+    isResistorItem(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it || it.mergedIntoUid) return false;
+      const cat = String(it.categoryPath || "").trim();
+      if (/\b(?:resistors?|widerst(?:and|ände|aende))\b/i.test(cat)) {
+        return true;
+      }
+      if (
+        /\b(?:capacitors?|kondensator|inductors?|induktiv|spule|transistors?|integrated circuits?|microcontrollers?|diodes?|leds?|connectors?|boards?|relays?|switches|displays?|potentiometers?)\b/i.test(
+          cat
+        )
+      ) {
+        return false;
+      }
+      return String(it.componentClass || "").trim().toLowerCase() === "resistor";
+    },
+
+    onCategoryPathEdited(idx) {
+      const it = this.items[idx];
+      if (!it) return;
+      if (this.isResistorItem(idx)) {
+        this.ensureResistorAnalyzer(idx);
+        if (this.macroImageLoaded && !it.resistorAnalyzer.scannedOnce) {
+          this.$nextTick(() =>
+            this.scanResistorItemCrop(idx, { applyToFields: true, renderPreview: idx === this.currentIndex })
+          );
+        }
+      }
+      this.scheduleSaveState(false);
+    },
+
+    resistorPaletteColors() {
+      const S = window.BeakerResistorScanner;
+      return S ? S.IEC_COLORS : [];
+    },
+
+    resistorBandModeFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra && ra.bandMode === 5 ? 5 : 4;
+    },
+
+    resistorBodyTypeFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra && ra.bodyType === "metal" ? "metal" : "carbon";
+    },
+
+    resistorActiveSlotFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return 0;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      return Math.max(0, Math.min(mode - 1, Number(ra.activeSlot) || 0));
+    },
+
+    resistorSlotIndicesFor(idx) {
+      return this.resistorBandModeFor(idx) === 5 ? [0, 1, 2, 3, 4] : [0, 1, 2, 3];
+    },
+
+    resistorBandKey(idx, slotIdx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra || !Array.isArray(ra.bands)) return "brown";
+      return ra.bands[slotIdx] || "brown";
+    },
+
+    resistorBandHex(idx, slotIdx) {
+      const S = window.BeakerResistorScanner;
+      const key = this.resistorBandKey(idx, slotIdx);
+      return (S && S.COLOR_BY_KEY[key] && S.COLOR_BY_KEY[key].hex) || "#7c3f1c";
+    },
+
+    resistorColorLabel(key) {
+      return window.beakerT(`resistor.colors.${key}`);
+    },
+
+    resistorBandColorName(idx, slotIdx) {
+      return this.resistorColorLabel(this.resistorBandKey(idx, slotIdx));
+    },
+
+    resistorSlotLabel(idx, slotIdx) {
+      if (this.resistorBandModeFor(idx) === 5) {
+        const keys = [
+          "resistor.band_1",
+          "resistor.band_2",
+          "resistor.band_3_digit",
+          "resistor.band_mult",
+          "resistor.band_tol",
+        ];
+        return window.beakerT(keys[slotIdx] || "resistor.band_1");
+      }
+      const keys = [
+        "resistor.band_1",
+        "resistor.band_2",
+        "resistor.band_mult",
+        "resistor.band_tol",
+      ];
+      return window.beakerT(keys[slotIdx] || "resistor.band_1");
+    },
+
+    resistorSlotDisplayVal(idx, slotIdx) {
+      const S = window.BeakerResistorScanner;
+      if (!S) return "";
+      const mode = this.resistorBandModeFor(idx);
+      const key = this.resistorBandKey(idx, slotIdx);
+      const c = S.COLOR_BY_KEY[key] || S.COLOR_BY_KEY.brown;
+      const st = S.getSlotType(mode, slotIdx);
+      if (st === "digit") return String(c.digit ?? 0);
+      if (st === "mult") return S.formatMultiplier(c.mult ?? 1);
+      return c.tol || "±5%";
+    },
+
+    resistorColorSlotHint(idx, colObj) {
+      const S = window.BeakerResistorScanner;
+      if (!S || !colObj) return "";
+      const mode = this.resistorBandModeFor(idx);
+      const slot = this.resistorActiveSlotFor(idx);
+      const st = S.getSlotType(mode, slot);
+      if (st === "digit") {
+        if (slot === 0 && colObj.key === "black") return "—";
+        return colObj.digit !== null ? String(colObj.digit) : "—";
+      }
+      if (st === "mult") {
+        return colObj.mult !== null ? S.formatMultiplier(colObj.mult) : "—";
+      }
+      return colObj.tol || "—";
+    },
+
+    resistorSelectedBandCaption(idx) {
+      const slot = this.resistorActiveSlotFor(idx);
+      return window.beakerT("resistor.selected_band", {
+        band: slot + 1,
+        label: this.resistorSlotLabel(idx, slot),
+      });
+    },
+
+    isResistorColorValid(idx, colorKey) {
+      const S = window.BeakerResistorScanner;
+      if (!S) return true;
+      return S.isColorValidForSlot(
+        colorKey,
+        this.resistorBandModeFor(idx),
+        this.resistorActiveSlotFor(idx)
+      );
+    },
+
+    resistorCalcFor(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) {
+        return {
+          ohms: 4700,
+          tolerance: "±5%",
+          formattedOhms: "4.7 kΩ",
+          formattedValue: "4.7 kΩ ±5%",
+          componentName: "4.7 kOhm Resistor",
+          description: "",
+          eSeries: { exact: true, series: "E24", nearestOhms: 4700 },
+        };
+      }
+      return S.calculateFromBands(ra.bands, ra.bandMode, ra.bodyType);
+    },
+
+    resistorESeriesMessage(idx) {
+      const S = window.BeakerResistorScanner;
+      const info = this.resistorCalcFor(idx).eSeries;
+      if (info.exact) {
+        return window.beakerT("resistor.e_series_exact", { series: info.series });
+      }
+      return window.beakerT("resistor.e_series_nearest", {
+        series: info.series,
+        nearest: S ? S.formatOhms(info.nearestOhms) : String(info.nearestOhms),
+      });
+    },
+
+    resistorSnapLabel(idx) {
+      const S = window.BeakerResistorScanner;
+      const info = this.resistorCalcFor(idx).eSeries;
+      return window.beakerT("resistor.snap_nearest", {
+        nearest: S ? S.formatOhms(info.nearestOhms) : String(info.nearestOhms),
+      });
+    },
+
+    resistorScanStatusFor(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      return ra ? ra.scanStatus || "" : "";
+    },
+
+    setResistorActiveSlot(idx, slotIdx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      ra.activeSlot = Math.max(0, Math.min(mode - 1, Number(slotIdx) || 0));
+      this.scheduleSaveState(false);
+    },
+
+    applyResistorCalcToItem(idx, clearBatchMsg = true) {
+      const it = this.items[idx];
+      const S = window.BeakerResistorScanner;
+      if (!it || !S) return;
+      const calc = this.resistorCalcFor(idx);
+      it.value = calc.formattedValue;
+      it.name = calc.componentName;
+      it.description = calc.description;
+      it.componentClass = "resistor";
+      if (!it.package) {
+        it.package = "Axial";
+      }
+      if (!it.categoryPath || it.categoryPath.trim().toLowerCase() === "electronics") {
+        it.categoryPath = "Electronics > Resistors";
+      }
+      if (!it.footprint) {
+        it.footprint = S.DEFAULT_AXIAL_FOOTPRINT;
+        this.lookupForIndex(idx, it.footprint);
+      }
+      if (clearBatchMsg) {
+        this.resistorBatchFeedback = "";
+      }
+      this.scheduleSaveState(false);
+    },
+
+    setResistorMode(idx, mode) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      const nextMode = mode === 5 ? 5 : 4;
+      const prevOhms = this.resistorCalcFor(idx).ohms;
+      ra.bandMode = nextMode;
+      ra.bodyType = nextMode === 5 ? "metal" : "carbon";
+      if (ra.activeSlot >= nextMode) {
+        ra.activeSlot = nextMode - 1;
+      }
+      ra.bands = S.encodeOhmsToBands(prevOhms, nextMode, ra.bands);
+      this.setColorBandsLocked(idx, true);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    toggleResistorBodyType(idx) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return;
+      ra.bodyType = ra.bodyType === "metal" ? "carbon" : "metal";
+      this.setColorBandsLocked(idx, true);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    flipResistorBands(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      ra.bands = S.flipBands(ra.bands, ra.bandMode);
+      this.setColorBandsLocked(idx, true);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    pickResistorBandColor(idx, colorKey) {
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra || !this.isResistorColorValid(idx, colorKey)) return;
+      const slot = this.resistorActiveSlotFor(idx);
+      const nextBands = ra.bands.slice();
+      nextBands[slot] = colorKey;
+      ra.bands = nextBands;
+      const mode = ra.bandMode === 5 ? 5 : 4;
+      ra.activeSlot = (slot + 1) % mode;
+      this.setColorBandsLocked(idx, true);
+      this.applyResistorCalcToItem(idx);
+    },
+
+    snapResistorToESeries(idx) {
+      const S = window.BeakerResistorScanner;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!S || !ra) return;
+      const info = this.resistorCalcFor(idx).eSeries;
+      if (info && info.nearestOhms > 0) {
+        ra.bands = S.encodeOhmsToBands(info.nearestOhms, ra.bandMode, ra.bands);
+        this.setColorBandsLocked(idx, true);
+        this.applyResistorCalcToItem(idx);
+      }
+    },
+
+    scanResistorItemCrop(idx, opts = {}) {
+      const S = window.BeakerResistorScanner;
+      const it = this.items[idx];
+      if (!S || !it || !this.macroSourceImg || !this.macroImageLoaded) return false;
+      if (!opts.forceOverrideLock && this.isColorBandsLocked(idx)) return false;
+      const ra = this.ensureResistorAnalyzer(idx);
+      if (!ra) return false;
+      if (opts.forceOverrideLock) {
+        this.setColorBandsLocked(idx, false);
+      }
+
+      const boxObj = this.activeBoxObjectFor(idx) || { x: 0, y: 0, w: 1, h: 1 };
+      const previewCanvas = opts.renderPreview
+        ? this.$el.querySelector(".resistor-scan-corridor-canvas")
+        : null;
+
+      let scan = S.scanResistorBoxCrop(this.macroSourceImg, boxObj, {
+        previewCanvas,
+        refineBody: true,
+      });
+
+      // On initial automatic scan of a multi-box resistor group, apply Majority Vote across all boxes
+      if (
+        !opts.singleActiveBox &&
+        !opts.forceOverrideLock &&
+        Array.isArray(it.boxes) &&
+        it.boxes.length > 1 &&
+        typeof S.majorityVoteResistors === "function"
+      ) {
+        const rawBoxScans = [];
+        for (const b of it.boxes) {
+          const bRes = S.scanResistorBoxCrop(this.macroSourceImg, b, { refineBody: true });
+          if (bRes && bRes.detected) {
+            rawBoxScans.push({ box: b, res: bRes });
+          }
+        }
+        const rowMaj =
+          rawBoxScans.length >= 2 && typeof S.resolveRowBodyMajority === "function"
+            ? S.resolveRowBodyMajority(rawBoxScans.map((x) => x.res))
+            : null;
+        const boxScans = rawBoxScans.map(({ box, res }) => {
+          if (rowMaj && (res.bodyType !== rowMaj.bodyType || res.bandMode !== rowMaj.bandMode)) {
+            const forced = S.scanResistorBoxCrop(this.macroSourceImg, box, {
+              refineBody: true,
+              forcedBodyType: rowMaj.bodyType,
+            });
+            if (forced && forced.detected) return forced;
+          }
+          return res;
+        });
+        if (boxScans.length >= 2) {
+          const voted = S.majorityVoteResistors(boxScans);
+          scan = {
+            ...scan,
+            detected: true,
+            bandMode: voted.bandMode,
+            bodyType: voted.bodyType,
+            bands: voted.bands.slice(),
+            vertical: boxScans[0].vertical,
+          };
+        } else if (boxScans.length === 1 && !scan.detected) {
+          scan = boxScans[0];
+        }
+      }
+
+      ra.scannedOnce = true;
+      if (scan.detected) {
+        ra.bandMode = scan.bandMode;
+        ra.bodyType = scan.bodyType;
+        ra.bands = scan.bands.slice();
+        ra.scanDetected = true;
+        const calc = this.resistorCalcFor(idx);
+        const orientText = scan.vertical
+          ? window.beakerT("resistor.orient_vertical")
+          : window.beakerT("resistor.orient_horizontal");
+        const bandsStr = ra.bands
+          .slice(0, ra.bandMode)
+          .map((k) => this.resistorColorLabel(k))
+          .join("–");
+        ra.scanStatus = window.beakerT("resistor.scan_status_ok", {
+          mode: ra.bandMode,
+          orient: orientText,
+          bands: bandsStr,
+          value: calc.formattedValue,
+        });
+        if (opts.renderPreview && previewCanvas) {
+          this.resistorScanPreviewVisible = true;
+        }
+        if (opts.applyToFields !== false) {
+          this.applyResistorCalcToItem(idx, false);
+        } else {
+          this.scheduleSaveState(false);
+        }
+        return true;
+      }
+
+      ra.scanDetected = false;
+      ra.scanStatus = window.beakerT("resistor.scan_status_few", {
+        count: scan.segmentCount || 0,
+      });
+      if (opts.renderPreview && previewCanvas) {
+        this.resistorScanPreviewVisible = true;
+      }
+      this.scheduleSaveState(false);
+      return false;
+    },
+
+    rescanResistorCrop(idx) {
+      this.setColorBandsLocked(idx, false);
+      this.$nextTick(() => {
+        this.scanResistorItemCrop(idx, {
+          applyToFields: true,
+          renderPreview: true,
+          forceOverrideLock: true,
+          singleActiveBox: true,
+        });
+      });
+    },
+
+    resistorItemIndices() {
+      const indices = [];
+      for (let i = 0; i < this.items.length; i++) {
+        const it = this.items[i];
+        if (!it || it.mergedIntoUid) continue;
+        if (this.isIncluded(i) && this.isResistorItem(i)) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    },
+
+    resistorItemCount() {
+      return this.resistorItemIndices().length;
+    },
+
+    applyAllResistorsLabel() {
+      return window.beakerT("resistor.apply_all_resistors_btn", {
+        count: this.resistorItemCount(),
+      });
+    },
+
+    mergeResistorsGroupLabel() {
+      return window.beakerT("resistor.merge_resistors_group_btn", {
+        count: this.resistorItemCount(),
+      });
+    },
+
+    showResistorBatchFeedback(msg) {
+      this.resistorBatchFeedback = msg;
+      if (this._resistorFeedbackTimer) {
+        clearTimeout(this._resistorFeedbackTimer);
+      }
+      this._resistorFeedbackTimer = setTimeout(() => {
+        this.resistorBatchFeedback = "";
+        this._resistorFeedbackTimer = null;
+      }, 4500);
+    },
+
+    applyToAllResistors(sourceIdx = this.currentIndex) {
+      const src = this.items[sourceIdx];
+      if (!src) return;
+      const srcRa = this.ensureResistorAnalyzer(sourceIdx);
+      const calc = this.resistorCalcFor(sourceIdx);
+      if (!src.value) {
+        this.applyResistorCalcToItem(sourceIdx, false);
+      }
+      const indices = this.resistorItemIndices();
+      if (indices.length <= 1) return;
+
+      indices.forEach((i) => {
+        const target = this.items[i];
+        if (!target) return;
+        target.value = src.value || calc.formattedValue;
+        target.name = src.name || calc.componentName;
+        target.description = src.description || calc.description;
+        target.categoryPath = src.categoryPath || "Electronics > Resistors";
+        target.isNewCategory = Boolean(src.isNewCategory);
+        target.package = src.package || "Axial";
+        target.componentClass = "resistor";
+        if (src.footprint) {
+          target.footprint = src.footprint;
+          target.imageUrl = src.imageUrl || "";
+          target.library = src.library || "";
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [i]: {
+              id: target.footprint,
+              imageUrl: target.imageUrl,
+              library: target.library,
+            },
+          };
+        }
+        if (srcRa) {
+          target.resistorAnalyzer = {
+            bandMode: srcRa.bandMode,
+            bodyType: srcRa.bodyType,
+            bands: srcRa.bands.slice(),
+            activeSlot: srcRa.activeSlot,
+            scannedOnce: true,
+            scanStatus: srcRa.scanStatus,
+            scanDetected: srcRa.scanDetected,
+            color_bands_locked: true,
+          };
+        }
+        this.setColorBandsLocked(i, true);
+      });
+
+      this.showResistorBatchFeedback(
+        window.beakerT("resistor.batch_applied_feedback", {
+          value: src.value || calc.formattedValue,
+          count: indices.length,
+        })
+      );
+      this.scheduleSaveState(true);
+    },
+
+    mergeResistorsAsGroup(sourceIdx = this.currentIndex) {
+      const indices = this.resistorItemIndices();
+      if (indices.length <= 1) return;
+
+      const src = this.items[sourceIdx] || this.items[indices[0]];
+      if (!src) return;
+      if (!src.value) {
+        this.applyResistorCalcToItem(sourceIdx, false);
+      }
+      const srcRa = this.ensureResistorAnalyzer(sourceIdx);
+      const calc = this.resistorCalcFor(sourceIdx);
+
+      const anchorIdx = indices.includes(sourceIdx) ? sourceIdx : indices[0];
+      const anchor = this.items[anchorIdx];
+      if (!anchor) return;
+
+      let totalQty = 0;
+      const mergedBoxes = [];
+      indices.forEach((i) => {
+        const it = this.items[i];
+        if (!it) return;
+        totalQty += Math.max(1, Number(it.quantity) || 1);
+        if (Array.isArray(it.boxes)) {
+          it.boxes.forEach((b, bLocalIdx) => {
+            mergedBoxes.push(
+              this.normalizeInspectorBox(
+                { ...b, id: `box-merged-${anchor.uid}-${mergedBoxes.length}` },
+                `box-merged-${anchor.uid}-${bLocalIdx}`
+              )
+            );
+          });
+        }
+      });
+
+      anchor.included = true;
+      anchor.mergedIntoUid = "";
+      anchor.quantity = totalQty;
+      anchor.value = src.value || calc.formattedValue;
+      anchor.name = src.name || calc.componentName;
+      anchor.description = src.description || calc.description;
+      anchor.categoryPath = src.categoryPath || "Electronics > Resistors";
+      anchor.package = src.package || "Axial";
+      anchor.componentClass = "resistor";
+      if (src.footprint) {
+        anchor.footprint = src.footprint;
+        anchor.imageUrl = src.imageUrl || "";
+        anchor.library = src.library || "";
+        this.itemFootprints = {
+          ...this.itemFootprints,
+          [anchorIdx]: {
+            id: anchor.footprint,
+            imageUrl: anchor.imageUrl,
+            library: anchor.library,
+          },
+        };
+      }
+      const mergedLocked = this.isColorBandsLocked(sourceIdx);
+      if (srcRa) {
+        anchor.resistorAnalyzer = {
+          bandMode: srcRa.bandMode,
+          bodyType: srcRa.bodyType,
+          bands: srcRa.bands.slice(),
+          activeSlot: srcRa.activeSlot,
+          scannedOnce: true,
+          scanStatus: srcRa.scanStatus,
+          scanDetected: srcRa.scanDetected,
+          color_bands_locked: mergedLocked,
+        };
+      }
+      anchor.boxes = mergedBoxes;
+      this.setColorBandsLocked(anchorIdx, mergedLocked);
+
+      const dynamicToRemove = [];
+      indices.forEach((i) => {
+        if (i === anchorIdx) return;
+        if (i >= this.initialServerCount) {
+          dynamicToRemove.push(i);
+        } else {
+          const ghost = this.items[i];
+          if (ghost) {
+            ghost.included = false;
+            ghost.mergedIntoUid = anchor.uid;
+            ghost.boxes = [];
+          }
+          this.excludedMap = { ...this.excludedMap, [i]: true };
+        }
+      });
+
+      let adjustedAnchorIdx = anchorIdx;
+      dynamicToRemove
+        .sort((a, b) => b - a)
+        .forEach((remIdx) => {
+          this.items.splice(remIdx, 1);
+          if (remIdx < adjustedAnchorIdx) {
+            adjustedAnchorIdx--;
+          }
+        });
+
+      this.batchTotal = this.items.length;
+      this.selectItem(adjustedAnchorIdx);
+      this.showResistorBatchFeedback(
+        window.beakerT("resistor.batch_merged_feedback", { count: totalQty })
+      );
+      this.scheduleSaveState(true);
+    },
+
+    serializeInspectorState() {
+      return {
+        jobId: this.jobId,
+        userId: this.userId,
+        updatedAt: Date.now(),
+        currentIndex: this.currentIndex,
+        stageViewMode: this.stageViewMode,
+        drawBoxMode: Boolean(this.drawBoxMode),
+        macroRotation: Number(this.macroRotation) || 0,
+        macroHighContrast: Boolean(this.macroHighContrast),
+        ocrApplyTarget: this.ocrApplyTarget === "mpn" ? "mpn" : "both",
+        boxCursorByUid: { ...(this.boxCursorByUid || {}) },
+        uidSeq: Number(this.uidSeq) || 0,
+        contributeToPartlens: Boolean(this.contributeToPartlens),
+        inspectorScrollTop: Number(this.inspectorScrollTop) || 0,
+        stageViewport: {
+          zoomScale: Number(this.stageViewport && this.stageViewport.zoomScale) || 1,
+          panRatioX: Number(this.stageViewport && this.stageViewport.panRatioX) || 0,
+          panRatioY: Number(this.stageViewport && this.stageViewport.panRatioY) || 0,
+          focusedBoxIdx:
+            this.stageViewport && typeof this.stageViewport.focusedBoxIdx === "number"
+              ? this.stageViewport.focusedBoxIdx
+              : null,
+          groupCursorMap: {
+            ...((this.stageViewport && this.stageViewport.groupCursorMap) || {}),
+          },
+        },
+        items: this.items.map((it) => ({
+          uid: it.uid,
+          included: Boolean(it.included),
+          isManualBox: Boolean(it.isManualBox),
+          isSplitChild: Boolean(it.isSplitChild),
+          cropError: it.cropError || "",
+          cropTelemetry: it.cropTelemetry || "",
+          accordionOpen: Boolean(it.accordionOpen),
+          name: it.name || "",
+          mpn: it.mpn || "",
+          quantity:
+            typeof it.quantity === "number" && Number.isFinite(it.quantity)
+              ? it.quantity
+              : Number.isFinite(Number(it.quantity))
+                ? Number(it.quantity)
+                : 0,
+          quantityManualOverride: Boolean(it.quantityManualOverride),
+          categoryPath: it.categoryPath || "Electronics",
+          isNewCategory: Boolean(it.isNewCategory),
+          approveNewCategory: it.approveNewCategory !== false,
+          storageLocationId: String(it.storageLocationId ?? ""),
+          footprint: it.footprint || "",
+          imageUrl: it.imageUrl || "",
+          library: it.library || "",
+          description: it.description || "",
+          value: it.value || "",
+          package: it.package || "",
+          manufacturer: it.manufacturer || "",
+          voltage: it.voltage || "",
+          minQuantity:
+            typeof it.minQuantity === "number" ? it.minQuantity : Number(it.minQuantity) || 0,
+          unit: it.unit || "pcs",
+          datasheetUrl: it.datasheetUrl || "",
+          componentClass: it.componentClass || "",
+          mergedIntoUid: it.mergedIntoUid || "",
+          color_bands_locked: Boolean(
+            it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+          ),
+          resistorAnalyzer: it.resistorAnalyzer ? { ...it.resistorAnalyzer, bands: [...(it.resistorAnalyzer.bands || [])] } : null,
+          ocrText: it.ocrText || it.detected_ocr || "",
+          detected_ocr: it.ocrText || it.detected_ocr || "",
+          boxes: Array.isArray(it.boxes)
+            ? it.boxes.map((b, bIdx) => this.normalizeInspectorBox(b, `box-${it.uid}-${bIdx}`))
+            : [],
+        })),
+      };
+    },
+
+    isAiAnalyzing() {
+      return Boolean(
+        this.aiJobRunning ||
+          (this.$el && this.$el.classList && this.$el.classList.contains("is-ai-analyzing"))
+      );
+    },
+
+    persistLocalSnapshot() {
+      if (!this.inspectorHydrated || this.isDismissing || !this.jobId || this.isAiAnalyzing()) {
+        return null;
+      }
+      const snap = this.serializeInspectorState();
+      try {
+        localStorage.setItem(
+          window.beakerInspectorStorageKey(this.userId),
+          JSON.stringify(snap)
+        );
+      } catch (_err) {
+        // Ignore storage quota / private kiosk restriction
+      }
+      return snap;
+    },
+
+    async syncStateToServer(useBeacon = false) {
+      if (
+        !this.inspectorHydrated ||
+        this.isDismissing ||
+        this.isSubmitting ||
+        !this.jobId ||
+        this.isAiAnalyzing()
+      ) {
+        return;
+      }
+      const snap = this.persistLocalSnapshot();
+      if (!snap) return;
+      const url = `/items/capture/jobs/${encodeURIComponent(this.jobId)}/state`;
+      const bodyStr = JSON.stringify(snap);
+      if (useBeacon && navigator && typeof navigator.sendBeacon === "function") {
+        try {
+          const blob = new Blob([bodyStr], { type: "application/json" });
+          if (navigator.sendBeacon(url, blob)) {
+            return;
+          }
+        } catch (_err) {}
+      }
+      try {
+        await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: bodyStr,
+          keepalive: Boolean(useBeacon),
+        });
+      } catch (_err) {
+        // LocalStorage retains full snapshot offline
+      }
+    },
+
+    scheduleSaveState(immediateRemote = false) {
+      if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return;
+      queueMicrotask(() => {
+        if (!this.inspectorHydrated || this.isDismissing || !this.jobId) return;
+        this.persistLocalSnapshot();
+        if (this.saveTimer) {
+          clearTimeout(this.saveTimer);
+          this.saveTimer = null;
+        }
+        if (immediateRemote) {
+          this.syncStateToServer(false);
+        } else {
+          this.saveTimer = setTimeout(() => {
+            this.saveTimer = null;
+            this.syncStateToServer(false);
+          }, 300);
+        }
+      });
+    },
+
+    clearPersistedState() {
+      this.isDismissing = true;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      window.beakerClearCaptureInspectorState(this.userId);
+    },
+
+    discardPreScanForFullAi() {
+      const promptEl = document.getElementById("inspector-ai-prompt-hidden");
+      if (promptEl) promptEl.value = this.aiPromptHint || "";
+      const locEl = document.getElementById("inspector-ai-loc-hidden");
+      if (locEl) {
+        const curLoc =
+          this.items[this.currentIndex] && this.items[this.currentIndex].storageLocationId;
+        locEl.value = curLoc || this.preselectedLocationId || "";
+      }
+      this.clearPersistedState();
+      this.drawBoxMode = false;
+      this.detections = [];
+      for (const it of this.items) {
+        if (it && Array.isArray(it.boxes)) {
+          it.boxes = [];
+        }
+      }
+    },
+
+    triggerFullAiReanalyze() {
+      const btn =
+        (this.$el && this.$el.querySelector("#stage-analyze-full-ai-btn")) ||
+        document.getElementById("stage-analyze-full-ai-btn");
+      if (btn) btn.click();
+    },
+
+    onReviewFormSubmit() {
+      this.isSubmitting = true;
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      this.persistLocalSnapshot();
+    },
+
+    onAccordionToggle(idx, isOpen) {
+      if (this.items[idx]) {
+        const nextOpen = Boolean(isOpen);
+        if (Boolean(this.items[idx].accordionOpen) !== nextOpen) {
+          this.items[idx].accordionOpen = nextOpen;
+          this.scheduleSaveState(false);
+        }
+      }
+    },
+
+    onDetailsCaptureToggle(event) {
+      if (!this.inspectorHydrated) return;
+      const tgt = event && event.target;
+      if (!tgt || !tgt.classList || !tgt.classList.contains("inspector-accordion")) return;
+      const allAccordions = Array.from(this.$el.querySelectorAll("details.inspector-accordion"));
+      const idx = allAccordions.indexOf(tgt);
+      if (idx >= 0) {
+        this.onAccordionToggle(idx, Boolean(tgt.open));
+      }
+    },
+
+    syncAccordionDomState() {
+      const allAccordions = Array.from(this.$el.querySelectorAll("details.inspector-accordion"));
+      allAccordions.forEach((el, idx) => {
+        if (this.items[idx]) {
+          el.open = Boolean(this.items[idx].accordionOpen);
+        }
+      });
+    },
+
+    onInspectorScroll(event) {
+      if (!this.inspectorHydrated) return;
+      const el = event && event.target ? event.target : this.$refs.inspectorScrollEl;
+      if (!el) return;
+      this.inspectorScrollTop = Math.max(0, Math.round(el.scrollTop || 0));
+      this.scheduleSaveState(false);
+    },
+
+    onStageViewportChange(vp) {
+      if (!vp || typeof vp !== "object") return;
+      this.stageViewport = {
+        zoomScale: Number(vp.zoomScale) || 1,
+        panRatioX: Number(vp.panRatioX) || 0,
+        panRatioY: Number(vp.panRatioY) || 0,
+        focusedBoxIdx: typeof vp.focusedBoxIdx === "number" ? vp.focusedBoxIdx : null,
+        groupCursorMap: { ...(vp.groupCursorMap || {}) },
+      };
+      this.scheduleSaveState(false);
+    },
+
+    applySavedSnapshot(snap) {
+      if (!snap || typeof snap !== "object") return;
+      if (Array.isArray(snap.items) && snap.items.length > 0) {
+        const map = {};
+        const excluded = {};
+        this.items = snap.items.map((it, idx) => {
+          const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
+          const normBoxes = rawBoxes.map((b, bIdx) =>
+            this.normalizeInspectorBox(b, `box-saved-${idx}-${bIdx}`)
+          );
+          const included = it.included !== false;
+          if (!included) excluded[idx] = true;
+          map[idx] = {
+            id: it.footprint || "",
+            imageUrl: it.imageUrl || "",
+            library: it.library || "",
+          };
+          const qtyNum = Number(it.quantity);
+          return {
+            uid: it.uid || `item-${idx}`,
+            included,
+            isManualBox: Boolean(it.isManualBox),
+            isSplitChild: Boolean(it.isSplitChild),
+            analyzingCrop: false,
+            cropError: it.cropError || "",
+            cropTelemetry: it.cropTelemetry || "",
+            accordionOpen: Boolean(it.accordionOpen),
+            name: it.name ?? "",
+            mpn: it.mpn ?? "",
+            quantity: Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 1,
+            quantityManualOverride: Boolean(it.quantityManualOverride),
+            categoryPath: it.categoryPath || "Electronics",
+            isNewCategory: Boolean(it.isNewCategory),
+            approveNewCategory: it.approveNewCategory !== false,
+            storageLocationId: String(it.storageLocationId ?? ""),
+            footprint: it.footprint || "",
+            imageUrl: it.imageUrl || "",
+            library: it.library || "",
+            description: it.description ?? "",
+            value: it.value ?? "",
+            package: it.package ?? "",
+            manufacturer: it.manufacturer ?? "",
+            voltage: it.voltage ?? "",
+            minQuantity:
+              typeof it.minQuantity === "number" && Number.isFinite(it.minQuantity)
+                ? it.minQuantity
+                : 2,
+            unit: it.unit || "pcs",
+            datasheetUrl: it.datasheetUrl ?? "",
+            componentClass: it.componentClass ?? "",
+            mergedIntoUid: it.mergedIntoUid || "",
+            color_bands_locked: Boolean(
+              it.color_bands_locked || (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+            ),
+            resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
+            ocrText: it.ocrText ?? it.detected_ocr ?? "",
+            detected_ocr: it.ocrText ?? it.detected_ocr ?? "",
+            boxes: normBoxes,
+          };
+        });
+        this.itemFootprints = map;
+        this.excludedMap = excluded;
+        this.batchTotal = this.items.length;
+        if (map[0]) {
+          this.footprintValue = map[0].id || "";
+          this.previewImageUrl = map[0].imageUrl || "";
+          this.previewLibrary = map[0].library || "";
+        }
+      }
+
+      const maxIdx = Math.max(0, this.items.length - 1);
+      this.currentIndex = Math.max(0, Math.min(maxIdx, Number(snap.currentIndex) || 0));
+      this.activeGroup = this.currentIndex + 1;
+      this.stageViewMode = snap.stageViewMode === "loupe" ? "loupe" : "overview";
+      this.drawBoxMode = Boolean(snap.drawBoxMode) && this.stageViewMode === "overview";
+      this.macroRotation = (((Number(snap.macroRotation) || 0) % 360) + 360) % 360;
+      this.macroHighContrast = Boolean(snap.macroHighContrast);
+      this.ocrApplyTarget = snap.ocrApplyTarget === "mpn" ? "mpn" : "both";
+      if (snap.boxCursorByUid && typeof snap.boxCursorByUid === "object") {
+        this.boxCursorByUid = { ...snap.boxCursorByUid };
+      }
+      this.uidSeq = Math.max(this.uidSeq, Number(snap.uidSeq) || 0);
+      this.contributeToPartlens = snap.contributeToPartlens !== false;
+      this.inspectorScrollTop = Math.max(0, Number(snap.inspectorScrollTop) || 0);
+      if (snap.stageViewport && typeof snap.stageViewport === "object") {
+        this.stageViewport = {
+          zoomScale: Number(snap.stageViewport.zoomScale) || 1,
+          panRatioX: Number(snap.stageViewport.panRatioX) || 0,
+          panRatioY: Number(snap.stageViewport.panRatioY) || 0,
+          focusedBoxIdx:
+            typeof snap.stageViewport.focusedBoxIdx === "number"
+              ? snap.stageViewport.focusedBoxIdx
+              : null,
+          groupCursorMap: { ...(snap.stageViewport.groupCursorMap || {}) },
+        };
+      }
+    },
+
+    get totalItems() {
+      return this.items.length > 0 ? this.items.length : this.batchTotal;
+    },
+
+    get selectedBatchCount() {
+      if (this.items.length > 0) {
+        return this.items.filter((it) => Boolean(it.included)).length;
+      }
+      let cnt = 0;
+      for (let i = 0; i < this.batchTotal; i++) {
+        if (!this.excludedMap[i]) cnt++;
+      }
+      return cnt;
+    },
+
+    dynamicItems() {
+      return this.items.slice(this.initialServerCount);
+    },
+
+    fieldName(base, idx) {
+      return this.totalItems > 1 ? `${base}__${idx}` : base;
+    },
+
+    itemField(idx, key) {
+      const it = this.items[idx];
+      return it && key in it ? it[key] : "";
+    },
+
+    effectiveOcrFor(idx) {
+      const it = this.items[idx];
+      if (!it) return "";
+      const direct = String(it.ocrText || it.detected_ocr || "").trim();
+      if (direct) return direct;
+      if (Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const b = it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0];
+        if (b && typeof b.ocr === "string" && b.ocr.trim()) {
+          return b.ocr.trim();
+        }
+      }
+      return "";
+    },
+
+    isOcrCollapsible(idx) {
+      const raw = this.effectiveOcrFor(idx);
+      return raw.length > 80 || /[\r\n]/.test(raw);
+    },
+
+    isOcrExpanded(idx) {
+      return Boolean(this.ocrExpandedMap[idx]);
+    },
+
+    toggleOcrExpanded(idx) {
+      this.ocrExpandedMap = {
+        ...this.ocrExpandedMap,
+        [idx]: !this.ocrExpandedMap[idx],
+      };
+    },
+
+    isOcrPillsExpanded(idx) {
+      return Boolean(this.ocrPillsExpandedMap[idx]);
+    },
+
+    toggleOcrPillsExpanded(idx) {
+      this.ocrPillsExpandedMap = {
+        ...this.ocrPillsExpandedMap,
+        [idx]: !this.ocrPillsExpandedMap[idx],
+      };
+    },
+
+    scoreOcrToken(tok, isExpanded = false) {
+      let score = isExpanded ? 50 : 0;
+      if (
+        /(?:\d+(?:\.\d+)?\s*(?:GHz|MHz|kHz|dBm|mA|mV)|^802\.11|\b(?:GHz|dBm)$)/i.test(tok) ||
+        /^(?:FCC|CE|ROHS|WIFI|ISM|VER)$/i.test(tok)
+      ) {
+        score -= 25;
+      } else if (/^[a-z]+$/.test(tok) || /^\d+(?:\.\d+)+$/.test(tok)) {
+        score -= 15;
+      } else if (/^(?:\d[A-Z]\d{3,4}[A-Z]?|(?:19|20)\d{2})$/.test(tok)) {
+        score -= 12;
+      } else if (
+        tok.length >= 5 &&
+        /[A-Za-z]/.test(tok) &&
+        /\d/.test(tok) &&
+        /^(?:[A-Za-z]|[12]N\d)/.test(tok)
+      ) {
+        score += 24;
+      } else if (tok.length >= 5 && /[A-Za-z]{3,}/.test(tok)) {
+        score += 18;
+      }
+      score += Math.min(tok.length, 20);
+      return score;
+    },
+
+    parseOcrTokens(rawText) {
+      const raw = String(rawText || "").trim();
+      if (!raw) return [];
+      const rawParts = raw.split(/\s+/).filter(Boolean);
+      if (!rawParts.length) return [];
+
+      const pinoutNoise = new Set([
+        "GND", "VIN", "VCC", "VDD", "VSS", "3V3", "3.3V", "5.0V",
+        "RST", "RESET", "RES", "AREF", "IOREF", "AGND", "DGND", "PGND",
+        "VBAT", "VBUS", "VOUT", "RAW", "RXD", "TXD", "RX0", "TX0",
+        "RX1", "TX1", "RX2", "TX2", "SDA", "SCL", "SCK", "SCLK",
+        "MISO", "MOSI", "CSN", "IRQ", "CMD", "CLK", "SD0", "SD1",
+        "SD2", "SD3", "SHD", "SWP", "CSC", "ADC", "ADC0", "DAC1",
+        "DAC2", "SVP", "SVN", "RSV", "BOOT", "FLASH", "WAKE",
+        "MODEL", "VERSION", "VENDOR",
+      ]);
+
+      const seen = new Set();
+      const candidates = [];
+      let seq = 0;
+
+      const pushCandidate = (val, isExpanded = false) => {
+        const cleanVal = String(val || "")
+          .replace(/^[,;|:()[\]]+|[,;|:()[\]]+$/g, "")
+          .trim();
+        if (!cleanVal || cleanVal.length < 3) return;
+        const norm = cleanVal.toUpperCase();
+        if (pinoutNoise.has(norm)) return;
+        if (/^(?:GPIO\d{1,2}|IO\d{1,2}|D1[0-9]|D[2-5][0-9]|A1[0-5]|PIN\d{1,2})$/i.test(cleanVal)) {
+          return;
+        }
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          candidates.push({
+            tok: cleanVal,
+            score: this.scoreOcrToken(cleanVal, isExpanded),
+            order: seq++,
+          });
+        }
+      };
+
+      rawParts.forEach((part) => {
+        let trimmed = part.replace(/^[,;|()[\]]+|[,;|()[\]]+$/g, "").trim();
+        if (!trimmed) return;
+        // Skip pure label keywords ending with a colon (e.g. MODEL:, VERSION:, ID:, VENDOR:)
+        if (/^[A-Za-z][A-Za-z0-9_/-]*:$/.test(trimmed)) return;
+        // Strip inline label prefixes like MODEL:ESP8266MOD -> ESP8266MOD
+        trimmed = trimmed.replace(
+          /^(?:MODEL|VERSION|VER|REV|ID|FCC[-_]?ID|CMIIT[-_]?ID|VENDOR|MFR|ISM|PA|TYPE|P\/?N|S\/?N):+/i,
+          ""
+        );
+        const cleanTok = trimmed.replace(/^[,;|:()[\]]+|[,;|:()[\]]+$/g, "").trim();
+        if (!cleanTok || cleanTok.length < 3) return;
+
+        const tiMatch = cleanTok.match(
+          /^L(0(?:6[124]|7[124]|8[124])(?:C|CP|CD|CDR|CN|IP|ID|IDR|IN|I|P|D|DR|N|AC|ACP|ACD|ACDR|BC|BCP)?|431(?:C|CP|CLP|I|ILP|LP|A|ACLP)?)$/i
+        );
+        if (tiMatch) {
+          pushCandidate(`TL${tiMatch[1].toUpperCase()}`, true);
+        }
+        pushCandidate(cleanTok, false);
+      });
+
+      candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+
+      const tokens = candidates.map((entry, i) => ({
+        key: `tok-${i}-${entry.tok}`,
+        value: entry.tok,
+        label: entry.tok,
+        isFull: false,
+      }));
+
+      if (candidates.length > 1) {
+        const fullSingleLine = raw.replace(/\s+/g, " ").trim();
+        if (
+          fullSingleLine &&
+          fullSingleLine.length <= 60 &&
+          !seen.has(fullSingleLine.toUpperCase())
+        ) {
+          tokens.push({
+            key: `full-${fullSingleLine}`,
+            value: fullSingleLine,
+            label: fullSingleLine,
+            isFull: true,
+          });
+        }
+      }
+      return tokens;
+    },
+
+    ocrTokensFor(idx) {
+      return this.parseOcrTokens(this.effectiveOcrFor(idx));
+    },
+
+    visibleOcrTokensFor(idx) {
+      const all = this.ocrTokensFor(idx);
+      if (this.isOcrPillsExpanded(idx)) return all;
+      return all.slice(0, this.ocrMaxVisiblePills);
+    },
+
+    hiddenOcrTokenCountFor(idx) {
+      const all = this.ocrTokensFor(idx);
+      return Math.max(0, all.length - this.ocrMaxVisiblePills);
+    },
+
+    formatMorePillsLabel(idx, templateStr) {
+      const count = this.hiddenOcrTokenCountFor(idx);
+      return String(templateStr || "+{count}").replace("{count}", String(count));
+    },
+
+    toggleOcrApplyTarget() {
+      this.ocrApplyTarget = this.ocrApplyTarget === "mpn" ? "both" : "mpn";
+      if (typeof this.scheduleSaveState === "function") {
+        this.scheduleSaveState(false);
+      }
+    },
+
+    applyOcrToken(idx, tokenValue) {
+      const it = this.items[idx];
+      const clean = String(tokenValue || "").trim();
+      if (!it || !clean) return;
+      it.mpn = clean;
+      if (this.ocrApplyTarget !== "mpn") {
+        it.name = clean;
+      }
+      if (typeof this.scheduleSaveState === "function") {
+        this.scheduleSaveState(false);
+      }
+    },
+
+    isOcrTokenApplied(idx, tokenValue) {
+      const it = this.items[idx];
+      const clean = String(tokenValue || "").trim();
+      if (!it || !clean) return false;
+      if (this.ocrApplyTarget === "mpn") {
+        return String(it.mpn || "").trim() === clean;
+      }
+      return String(it.name || "").trim() === clean && String(it.mpn || "").trim() === clean;
+    },
+
+    isIncluded(idx) {
+      if (this.items[idx]) {
+        return Boolean(this.items[idx].included);
+      }
+      return !this.excludedMap[idx];
+    },
+
+    toggleBatchItem(idx) {
+      if (this.items[idx]) {
+        this.items[idx].included = !this.items[idx].included;
+      }
+      this.excludedMap = { ...this.excludedMap, [idx]: !this.excludedMap[idx] };
+      this.scheduleSaveState(false);
+    },
+
+    selectAllBatch() {
+      this.items.forEach((it) => {
+        if (!it.mergedIntoUid) {
+          it.included = true;
+        }
+      });
+      const nextExcluded = {};
+      this.items.forEach((it, idx) => {
+        if (it && it.mergedIntoUid) {
+          nextExcluded[idx] = true;
+        }
+      });
+      this.excludedMap = nextExcluded;
+      this.scheduleSaveState(false);
+    },
+
+    deselectAllBatch() {
+      this.items.forEach((it) => {
+        it.included = false;
+      });
+      const next = {};
+      for (let i = 0; i < this.totalItems; i++) {
+        next[i] = true;
+      }
+      this.excludedMap = next;
+      this.scheduleSaveState(false);
+    },
+
+    selectItem(idx) {
+      const total = this.totalItems;
+      const clamped = Math.max(0, Math.min(total - 1, Number(idx) || 0));
+      const changed = this.currentIndex !== clamped;
+      this.fullImageSelected = false;
+      this.currentIndex = clamped;
+      this.activeGroup = clamped + 1;
+      if (changed) {
+        this.macroRotation = 0;
+        this.resistorScanPreviewVisible = false;
+      }
+      this.$nextTick(() => {
+        this.renderMacroCrop();
+        if (
+          this.macroImageLoaded &&
+          this.isResistorItem(clamped) &&
+          this.items[clamped] &&
+          (!this.items[clamped].resistorAnalyzer || !this.items[clamped].resistorAnalyzer.scannedOnce)
+        ) {
+          this.scanResistorItemCrop(clamped, { applyToFields: true, renderPreview: false });
+        }
+      });
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-select-group", {
+          detail: { group: this.activeGroup, box: this.currentMacroBox() },
+        })
+      );
+      this.scheduleSaveState(false);
+    },
+
+    selectBoxOnStage(itemIdx, localIdx) {
+      const it = this.items[itemIdx];
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const clampedLocal = Math.max(0, Math.min(it.boxes.length - 1, Number(localIdx) || 0));
+        this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
+      }
+      this.selectItem(itemIdx);
+    },
+
+    openBoxInLoupe(itemIdx, localIdx = 0) {
+      const total = this.totalItems;
+      const clampedItem = Math.max(0, Math.min(total - 1, Number(itemIdx) || 0));
+      const it = this.items[clampedItem];
+      const changed = this.currentIndex !== clampedItem;
+      this.fullImageSelected = false;
+      this.currentIndex = clampedItem;
+      this.activeGroup = clampedItem + 1;
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        const clampedLocal = Math.max(0, Math.min(it.boxes.length - 1, Number(localIdx) || 0));
+        this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
+      }
+      if (changed) {
+        this.macroRotation = 0;
+      }
+      this.setStageViewMode("loupe");
+    },
+
+    stageZoomScaleVal() {
+      return Math.max(1, Number(this.stageViewport && this.stageViewport.zoomScale) || 1);
+    },
+
+    stageZoomLabel() {
+      return `${Math.round(this.stageZoomScaleVal() * 100)}%`;
+    },
+
+    stepStageZoom(direction) {
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-step-zoom", {
+          detail: { direction: Number(direction) >= 0 ? 1 : -1 },
+        })
+      );
+    },
+
+    resetStageZoom() {
+      window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
+    },
+
+    selectFullImageOverview() {
+      this.fullImageSelected = true;
+      this.drawBoxMode = false;
+      if (this.stageViewMode !== "overview") {
+        this.stageViewMode = "overview";
+      }
+      this.resetStageZoom();
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.$nextTick(() => this.renderHeaderCrop());
+    },
+
+    activeConfidencePct() {
+      const it = this.items[this.currentIndex];
+      const raw =
+        it && typeof it.confidence === "number" && !Number.isNaN(it.confidence)
+          ? it.confidence
+          : this.defaultConfidence;
+      return Math.round(Math.max(0, Math.min(1, raw)) * 100);
+    },
+
+    fullImageDimensionsLabel() {
+      const iw = Number(this.imageNaturalWidth) || 0;
+      const ih = Number(this.imageNaturalHeight) || 0;
+      return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+    },
+
+    activeCropDimensionsLabel() {
+      const iw = Number(this.imageNaturalWidth) || 0;
+      const ih = Number(this.imageNaturalHeight) || 0;
+      if (this.fullImageSelected || this.itemBoxCount(this.currentIndex) === 0) {
+        return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+      }
+      const box = this.currentMacroBox();
+      if (!box) {
+        return iw > 0 && ih > 0 ? `${iw}×${ih} px` : "";
+      }
+      const bw = Math.max(0.01, (Number(box.xmax) || 1) - (Number(box.xmin) || 0));
+      const bh = Math.max(0.01, (Number(box.ymax) || 1) - (Number(box.ymin) || 0));
+      if (iw > 0 && ih > 0) {
+        return `${Math.max(1, Math.round(bw * iw))}×${Math.max(1, Math.round(bh * ih))} px`;
+      }
+      return `${Math.round(bw * 100)}×${Math.round(bh * 100)}%`;
+    },
+
+    visibleItemIndices() {
+      const out = [];
+      const total = this.totalItems;
+      for (let i = 0; i < total; i++) {
+        if (!this.items[i] || !this.items[i].mergedIntoUid) {
+          out.push(i);
+        }
+      }
+      return out.length ? out : [0];
+    },
+
+    prevItem() {
+      const vis = this.visibleItemIndices();
+      if (vis.length <= 1) return;
+      const pos = vis.indexOf(this.currentIndex);
+      const nextPos = pos >= 0 ? (pos - 1 + vis.length) % vis.length : vis.length - 1;
+      this.selectItem(vis[nextPos]);
+    },
+
+    nextItem() {
+      const vis = this.visibleItemIndices();
+      if (vis.length <= 1) return;
+      const pos = vis.indexOf(this.currentIndex);
+      const nextPos = pos >= 0 ? (pos + 1) % vis.length : 0;
+      this.selectItem(vis[nextPos]);
+    },
+
+    stepCounterLabel() {
+      const vis = this.visibleItemIndices();
+      const pos = Math.max(0, vis.indexOf(this.currentIndex));
+      return window.beakerT("capture.inspector_part_of", {
+        current: pos + 1,
+        total: vis.length,
+      });
+    },
+
+    saveSelectedLabel() {
+      const count = this.selectedBatchCount;
+      if (count === 1) {
+        return window.beakerT("capture.save_one_part_btn");
+      }
+      return window.beakerT("capture.save_n_parts_btn", { count });
+    },
+
+    fpIdFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].footprint === "string") {
+        return this.items[idx].footprint;
+      }
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.id === "string") return entry.id;
+      return idx === 0 ? this.footprintValue : "";
+    },
+
+    fpImgFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].imageUrl === "string") {
+        return this.items[idx].imageUrl;
+      }
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.imageUrl === "string") return entry.imageUrl;
+      return idx === 0 ? this.previewImageUrl : "";
+    },
+
+    fpLibFor(idx) {
+      if (this.items[idx] && typeof this.items[idx].library === "string") {
+        return this.items[idx].library;
+      }
+      const entry = this.itemFootprints[idx];
+      if (entry && typeof entry.library === "string") return entry.library;
+      return idx === 0 ? this.previewLibrary : "";
+    },
+
+    normalizeInspectorBox(b, fallbackId) {
+      const clamped = window.beakerClampNormalizedBox(
+        {
+          x: Number(b && b.x) || 0,
+          y: Number(b && b.y) || 0,
+          w: Number(b && b.w) || 0.1,
+          h: Number(b && b.h) || 0.1,
+        },
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      const rawOrig =
+        b && b.original_bbox && typeof b.original_bbox === "object" ? b.original_bbox : clamped;
+      const orig = window.beakerClampNormalizedBox(
+        {
+          x: rawOrig.x !== undefined ? Number(rawOrig.x) : clamped.x,
+          y: rawOrig.y !== undefined ? Number(rawOrig.y) : clamped.y,
+          w: rawOrig.w !== undefined ? Number(rawOrig.w) : clamped.w,
+          h: rawOrig.h !== undefined ? Number(rawOrig.h) : clamped.h,
+        },
+        window.BEAKER_BBOX_MIN_SIZE
+      );
+      return {
+        id: (b && b.id) || fallbackId,
+        x: clamped.x,
+        y: clamped.y,
+        w: clamped.w,
+        h: clamped.h,
+        original_bbox: { ...orig },
+        label: (b && b.label) || "",
+        ocr: (b && b.ocr) || "",
+        color_bands_locked: Boolean(b && b.color_bands_locked),
+      };
+    },
+
+    activeBoxObjectFor(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return null;
+      return it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0] || null;
+    },
+
+    hasBoxDivergedFromOriginal(idx = this.currentIndex) {
+      const b = this.activeBoxObjectFor(idx);
+      if (!b || !b.original_bbox) return false;
+      const orig = b.original_bbox;
+      const eps = 0.0002;
+      return (
+        Math.abs((Number(b.x) || 0) - (Number(orig.x) || 0)) > eps ||
+        Math.abs((Number(b.y) || 0) - (Number(orig.y) || 0)) > eps ||
+        Math.abs((Number(b.w) || 0) - (Number(orig.w) || 0)) > eps ||
+        Math.abs((Number(b.h) || 0) - (Number(orig.h) || 0)) > eps
+      );
+    },
+
+    isActiveBoxModified(idx = this.currentIndex) {
+      if (this.boxTransformInFlight && !this.boxModifiedBeforeDrag) {
+        return false;
+      }
+      return this.hasBoxDivergedFromOriginal(idx);
+    },
+
+    beginInspectorBoxTransform(itemIdx = this.currentIndex) {
+      this.boxModifiedBeforeDrag = this.hasBoxDivergedFromOriginal(itemIdx);
+      this.boxTransformInFlight = true;
+    },
+
+    endInspectorBoxTransform() {
+      this.boxTransformInFlight = false;
+      this.boxModifiedBeforeDrag = false;
+    },
+
+    updateInspectorBoxRect(itemIdx, localIdx, nextRect, persist = false) {
+      const it = this.items[itemIdx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes[localIdx]) return;
+      const clamped = window.beakerClampNormalizedBox(nextRect, window.BEAKER_BBOX_MIN_SIZE);
+      const targetBox = it.boxes[localIdx];
+      if (!targetBox.original_bbox) {
+        targetBox.original_bbox = {
+          x: targetBox.x,
+          y: targetBox.y,
+          w: targetBox.w,
+          h: targetBox.h,
+        };
+      }
+      targetBox.x = clamped.x;
+      targetBox.y = clamped.y;
+      targetBox.w = clamped.w;
+      targetBox.h = clamped.h;
+      this.renderMacroCrop();
+      if (persist) {
+        this.scheduleSaveState(true);
+      }
+    },
+
+    commitInspectorBoxTransform(itemIdx, localIdx) {
+      this.endInspectorBoxTransform();
+      this.renderMacroCrop();
+      if (
+        typeof itemIdx === "number" &&
+        this.macroImageLoaded &&
+        this.isResistorItem(itemIdx) &&
+        !this.isColorBandsLocked(itemIdx, localIdx)
+      ) {
+        this.scanResistorItemCrop(itemIdx, {
+          applyToFields: true,
+          renderPreview: itemIdx === this.currentIndex && this.resistorScanPreviewVisible,
+          singleActiveBox: true,
+        });
+      }
+      this.scheduleSaveState(true);
+    },
+
+    resetActiveBox(idx = this.currentIndex) {
+      this.endInspectorBoxTransform();
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return;
+      const bIdx = this.activeBoxIndexFor(idx);
+      const b = it.boxes[bIdx];
+      if (!b || !b.original_bbox) return;
+      const orig = window.beakerClampNormalizedBox(b.original_bbox, window.BEAKER_BBOX_MIN_SIZE);
+      b.x = orig.x;
+      b.y = orig.y;
+      b.w = orig.w;
+      b.h = orig.h;
+      this.$nextTick(() => this.renderMacroCrop());
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-box-reset", {
+          detail: { itemIdx: idx, localIdx: bIdx, box: { ...orig } },
+        })
+      );
+      this.scheduleSaveState(true);
+    },
+
+    markQuantityManual(idx) {
+      const it = this.items[idx];
+      if (!it) return;
+      it.quantityManualOverride = true;
+      this.scheduleSaveState(false);
+    },
+
+    totalBoxCount() {
+      return this.items.reduce(
+        (sum, it) => sum + (it && Array.isArray(it.boxes) ? it.boxes.length : 0),
+        0
+      );
+    },
+
+    canUndoClearBoxes() {
+      return Boolean(this.clearedBoxesUndoSnapshot);
+    },
+
+    clearAllBoxes() {
+      if (this.totalBoxCount() === 0) return;
+      this.endInspectorBoxTransform();
+      this.clearedBoxesUndoSnapshot = this.serializeInspectorState();
+
+      const anchorIdx =
+        this.currentIndex >= 0 && this.currentIndex < this.initialServerCount
+          ? this.currentIndex
+          : 0;
+      if (this.items.length > this.initialServerCount) {
+        this.items.splice(this.initialServerCount);
+      }
+
+      const anchor = this.items[anchorIdx] || this.items[0];
+      if (!anchor) return;
+      const realAnchorIdx = this.items.indexOf(anchor);
+      const prevBoxCount = Array.isArray(anchor.boxes) ? anchor.boxes.length : 0;
+
+      anchor.included = true;
+      anchor.mergedIntoUid = "";
+      if (
+        !anchor.quantityManualOverride &&
+        prevBoxCount > 1 &&
+        Number(anchor.quantity) === prevBoxCount
+      ) {
+        anchor.quantity = 1;
+      }
+      anchor.boxes = [];
+
+      const nextExcluded = {};
+      this.items.forEach((it, idx) => {
+        if (!it || idx === realAnchorIdx) return;
+        it.included = false;
+        it.mergedIntoUid = anchor.uid;
+        it.boxes = [];
+        nextExcluded[idx] = true;
+      });
+      this.excludedMap = nextExcluded;
+      this.boxCursorByUid = { ...this.boxCursorByUid, [anchor.uid]: 0 };
+      this.batchTotal = this.items.length;
+      this.drawBoxMode = false;
+      if (this.stageViewMode === "loupe") {
+        this.stageViewMode = "overview";
+      }
+      this.selectItem(realAnchorIdx);
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.scheduleSaveState(true);
+    },
+
+    undoClearBoxes() {
+      if (!this.clearedBoxesUndoSnapshot) return;
+      const snap = this.clearedBoxesUndoSnapshot;
+      this.clearedBoxesUndoSnapshot = null;
+      this.endInspectorBoxTransform();
+      this.applySavedSnapshot(snap);
+      this.$nextTick(() => this.renderMacroCrop());
+      window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+      this.scheduleSaveState(true);
+    },
+
+    itemBoxCount(idx) {
+      const it = this.items[idx];
+      return it && Array.isArray(it.boxes) ? it.boxes.length : 0;
+    },
+
+    hasActiveBox(idx = this.currentIndex) {
+      return Boolean(!this.drawBoxMode && this.isIncluded(idx) && this.itemBoxCount(idx) > 0);
+    },
+
+    activeBoxIndexFor(idx) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return 0;
+      const raw = Number(this.boxCursorByUid[it.uid] || 0);
+      return ((raw % it.boxes.length) + it.boxes.length) % it.boxes.length;
+    },
+
+    activeBoxIndexLabel(idx) {
+      const cnt = Math.max(1, this.itemBoxCount(idx));
+      return `${this.activeBoxIndexFor(idx) + 1}/${cnt}`;
+    },
+
+    itemBboxJson(idx) {
+      const it = this.items[idx];
+      if (!it || !Array.isArray(it.boxes) || !it.boxes.length) return "";
+      const b = it.boxes[this.activeBoxIndexFor(idx)] || it.boxes[0];
+      const round4 = (v) => Math.round((Number(v) || 0) * 10000) / 10000;
+      return JSON.stringify([round4(b.y), round4(b.x), round4(b.y + b.h), round4(b.x + b.w)]);
+    },
+
+    allFlatBoxes() {
+      const out = [];
+      let flatIdx = 0;
+      this.items.forEach((it, itemIdx) => {
+        const list = Array.isArray(it.boxes) ? it.boxes : [];
+        list.forEach((b, localIdx) => {
+          const x = Math.max(0, Math.min(1, Number(b.x) || 0));
+          const y = Math.max(0, Math.min(1, Number(b.y) || 0));
+          const w = Math.max(0.015, Math.min(1 - x, Number(b.w) || 0.1));
+          const h = Math.max(0.015, Math.min(1 - y, Number(b.h) || 0.1));
+          const svgX = Math.round(x * 10000) / 10;
+          const svgY = Math.round(y * 10000) / 10;
+          const svgW = Math.round(w * 10000) / 10;
+          const svgH = Math.round(h * 10000) / 10;
+          out.push({
+            id: b.id || `box-${itemIdx}-${localIdx}`,
+            flatIdx: flatIdx++,
+            itemIdx,
+            localIdx,
+            x,
+            y,
+            w,
+            h,
+            svgX,
+            svgY,
+            svgW,
+            svgH,
+            tagY: svgY >= 36 ? svgY : svgY + 4,
+          });
+        });
+      });
+      return out;
+    },
+
+    setStageViewMode(mode) {
+      const next = mode === "loupe" ? "loupe" : "overview";
+      this.stageViewMode = next;
+      if (next === "loupe") {
+        this.drawBoxMode = false;
+        this.$nextTick(() => this.renderMacroCrop());
+      } else {
+        this.$nextTick(() => {
+          if (this.stageViewport && this.stageViewport.zoomScale > 1.005) {
+            window.dispatchEvent(
+              new CustomEvent("beaker-stage-restore-viewport", {
+                detail: this.stageViewport,
+              })
+            );
+          }
+        });
+      }
+      this.scheduleSaveState(false);
+    },
+
+    toggleStageViewMode() {
+      this.setStageViewMode(this.stageViewMode === "loupe" ? "overview" : "loupe");
+    },
+
+    toggleDrawBoxMode() {
+      if (this.stageViewMode !== "overview") {
+        this.stageViewMode = "overview";
+      }
+      this.drawBoxMode = !this.drawBoxMode;
+      this.scheduleSaveState(false);
+    },
+
+    commitDrawnBox(rect) {
+      const curIdx = this.currentIndex;
+      const curItem = this.items[curIdx] || null;
+      const refItem = curItem || this.items[0] || null;
+      const clampedRect = window.beakerClampNormalizedBox(rect, window.BEAKER_BBOX_MIN_SIZE);
+
+      // If the active included item has no bounding boxes yet (e.g. after Clear Boxes or offline scan),
+      // attach the newly drawn reference box directly to it without resetting any manual Quantity override.
+      if (
+        curItem &&
+        this.isIncluded(curIdx) &&
+        !curItem.mergedIntoUid &&
+        (!Array.isArray(curItem.boxes) || curItem.boxes.length === 0)
+      ) {
+        const attachBox = {
+          id: `box-${curItem.uid || "item-" + curIdx}-${++this.uidSeq}`,
+          x: clampedRect.x,
+          y: clampedRect.y,
+          w: clampedRect.w,
+          h: clampedRect.h,
+          original_bbox: { ...clampedRect },
+          label: curItem.name || "",
+          ocr: curItem.ocrText || "",
+          color_bands_locked: false,
+        };
+        curItem.boxes = [attachBox];
+        curItem.isManualBox = true;
+        this.boxCursorByUid = { ...this.boxCursorByUid, [curItem.uid]: 0 };
+        this.drawBoxMode = false;
+        this.selectItem(curIdx);
+        if (this.macroImageLoaded && this.isResistorItem(curIdx)) {
+          this.setColorBandsLocked(curIdx, false);
+          this.scanResistorItemCrop(curIdx, {
+            applyToFields: true,
+            renderPreview: false,
+            singleActiveBox: true,
+          });
+        }
+        this.$nextTick(() => this.renderMacroCrop());
+        this.scheduleSaveState(true);
+        return;
+      }
+
+      const nextNum = this.items.length + 1;
+      const uid = `manual-${Date.now()}-${++this.uidSeq}`;
+      const newBox = {
+        id: `box-${uid}`,
+        x: clampedRect.x,
+        y: clampedRect.y,
+        w: clampedRect.w,
+        h: clampedRect.h,
+        original_bbox: { ...clampedRect },
+        label: "",
+        ocr: "",
+        color_bands_locked: false,
+      };
+
+      const newItem = {
+        uid,
+        included: true,
+        isManualBox: true,
+        isSplitChild: false,
+        analyzingCrop: false,
+        cropError: "",
+        cropTelemetry: "",
+        name: window.beakerT("capture.manual_part_default_name", { num: nextNum }),
+        mpn: "",
+        quantity: 1,
+        quantityManualOverride: false,
+        categoryPath: refItem ? refItem.categoryPath || "Electronics" : "Electronics",
+        isNewCategory: false,
+        approveNewCategory: true,
+        storageLocationId:
+          this.preselectedLocationId || (refItem ? refItem.storageLocationId || "" : ""),
+        footprint: "",
+        imageUrl: "",
+        library: "",
+        description: "",
+        value: "",
+        package: "",
+        manufacturer: "",
+        voltage: "",
+        minQuantity: 2,
+        unit: refItem ? refItem.unit || "pcs" : "pcs",
+        datasheetUrl: "",
+        componentClass: refItem && this.isResistorItem(this.currentIndex) ? "resistor" : "",
+        color_bands_locked: false,
+        resistorAnalyzer: null,
+        ocrText: "",
+        detected_ocr: "",
+        boxes: [newBox],
+      };
+      newItem.resistorAnalyzer = this.buildInitialResistorAnalyzer(newItem);
+
+      this.items.push(newItem);
+      const newIdx = this.items.length - 1;
+      this.batchTotal = this.items.length;
+      this.drawBoxMode = false;
+      this.selectItem(newIdx);
+      if (this.macroImageLoaded && this.isResistorItem(newIdx)) {
+        this.scanResistorItemCrop(newIdx, {
+          applyToFields: true,
+          renderPreview: false,
+          singleActiveBox: true,
+        });
+      }
+      this.scheduleSaveState(true);
+    },
+
+    splitActiveBox() {
+      const idx = this.currentIndex;
+      const src = this.items[idx];
+      if (!src || !Array.isArray(src.boxes) || src.boxes.length <= 1) return;
+
+      const bIdx = this.activeBoxIndexFor(idx);
+      const detached = src.boxes[bIdx];
+      const remaining = src.boxes.filter((_, i) => i !== bIdx);
+      src.boxes = remaining;
+      src.quantity = Math.max(1, (Number(src.quantity) || remaining.length + 1) - 1);
+      this.boxCursorByUid = {
+        ...this.boxCursorByUid,
+        [src.uid]: Math.min(bIdx, Math.max(0, remaining.length - 1)),
+      };
+
+      const splitLocked = this.isColorBandsLocked(idx, bIdx);
+      const uid = `split-${Date.now()}-${++this.uidSeq}`;
+      const splitRa = src.resistorAnalyzer
+        ? {
+            ...src.resistorAnalyzer,
+            bands: [...(src.resistorAnalyzer.bands || [])],
+            scannedOnce: splitLocked,
+            color_bands_locked: splitLocked,
+          }
+        : null;
+      const splitItem = {
+        uid,
+        included: true,
+        isManualBox: false,
+        isSplitChild: true,
+        analyzingCrop: false,
+        cropError: "",
+        cropTelemetry: "",
+        name: src.name || window.beakerT("capture.manual_part_default_name", { num: idx + 2 }),
+        mpn: src.mpn || "",
+        quantity: 1,
+        quantityManualOverride: false,
+        categoryPath: src.categoryPath || "Electronics",
+        isNewCategory: Boolean(src.isNewCategory),
+        approveNewCategory: src.approveNewCategory !== false,
+        storageLocationId: src.storageLocationId || this.preselectedLocationId || "",
+        footprint: src.footprint || "",
+        imageUrl: src.imageUrl || "",
+        library: src.library || "",
+        description: src.description || "",
+        value: src.value || "",
+        package: src.package || "",
+        manufacturer: src.manufacturer || "",
+        voltage: src.voltage || "",
+        minQuantity: typeof src.minQuantity === "number" ? src.minQuantity : 2,
+        unit: src.unit || "pcs",
+        datasheetUrl: src.datasheetUrl || "",
+        componentClass: src.componentClass || "",
+        color_bands_locked: splitLocked,
+        resistorAnalyzer: splitRa,
+        ocrText: detached.ocr || "",
+        detected_ocr: detached.ocr || "",
+        boxes: [
+          this.normalizeInspectorBox(
+            {
+              ...detached,
+              id: `box-${uid}`,
+              color_bands_locked: splitLocked,
+            },
+            `box-${uid}`
+          ),
+        ],
+      };
+      if (!splitItem.resistorAnalyzer) {
+        splitItem.resistorAnalyzer = this.buildInitialResistorAnalyzer(splitItem);
+      }
+
+      this.items.splice(idx + 1, 0, splitItem);
+      this.batchTotal = this.items.length;
+      this.selectItem(idx + 1);
+      this.scheduleSaveState(true);
+    },
+
+    deleteActiveBox() {
+      const idx = this.currentIndex;
+      const src = this.items[idx];
+      if (!src || this.drawBoxMode || !this.isIncluded(idx)) return;
+      this.endInspectorBoxTransform();
+
+      const boxes = Array.isArray(src.boxes) ? src.boxes : [];
+      if (boxes.length > 1) {
+        const bIdx = this.activeBoxIndexFor(idx);
+        const remaining = boxes.filter((_, i) => i !== bIdx);
+        src.boxes = remaining;
+        if (!src.quantityManualOverride) {
+          src.quantity = remaining.length;
+        }
+        const nextBoxIdx = Math.min(bIdx, Math.max(0, remaining.length - 1));
+        this.boxCursorByUid = {
+          ...this.boxCursorByUid,
+          [src.uid]: nextBoxIdx,
+        };
+        this.$nextTick(() => this.renderMacroCrop());
+        if (this.stageZoomScaleVal() > 1.05) {
+          const focusBox = this.currentMacroBox();
+          if (focusBox) {
+            window.dispatchEvent(
+              new CustomEvent("beaker-stage-focus-box", {
+                detail: { box: focusBox, toggle: false },
+              })
+            );
+          }
+        }
+        this.scheduleSaveState(true);
+        return;
+      }
+
+      src.included = false;
+      this.excludedMap = { ...this.excludedMap, [idx]: true };
+
+      const vis = this.visibleItemIndices();
+      const curPos = vis.indexOf(idx);
+      let nextIdx = -1;
+      if (vis.length > 1) {
+        const startPos = curPos >= 0 ? curPos : 0;
+        for (let step = 1; step < vis.length; step++) {
+          const cand = vis[(startPos + step) % vis.length];
+          if (this.isIncluded(cand)) {
+            nextIdx = cand;
+            break;
+          }
+        }
+      }
+      if (nextIdx >= 0) {
+        this.selectItem(nextIdx);
+      }
+      this.scheduleSaveState(true);
+    },
+
+    canAnalyzeCrop(idx) {
+      return Boolean(this.stagedImageUrl && this.itemBoxCount(idx) > 0);
+    },
+
+    async analyzeActiveCrop(idx) {
+      const targetIdx = typeof idx === "number" ? idx : this.currentIndex;
+      const it = this.items[targetIdx];
+      if (!it || !this.stagedImageUrl || !Array.isArray(it.boxes) || !it.boxes.length) return;
+      if (it.analyzingCrop) return;
+
+      const b = it.boxes[this.activeBoxIndexFor(targetIdx)] || it.boxes[0];
+      it.analyzingCrop = true;
+      it.cropError = "";
+
+      try {
+        const resp = await fetch("/items/capture/analyze-crop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            staged_image_url: this.stagedImageUrl,
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+            padding: 0.14,
+            rotation_deg: this.macroRotation || 0,
+            prompt_hint: "",
+          }),
+        });
+        if (!resp.ok) {
+          let msg = `HTTP ${resp.status}`;
+          try {
+            const errJson = await resp.json();
+            if (errJson && errJson.detail) msg = String(errJson.detail);
+          } catch (_e) {}
+          it.cropError = msg;
+          return;
+        }
+        const data = await resp.json();
+        const attrs = data.attributes || {};
+        const fpRes = data.footprint_resolved || {};
+        if (typeof data.confidence === "number") it.confidence = data.confidence;
+        if (data.suggested_name) it.name = data.suggested_name;
+        if (typeof data.description === "string") it.description = data.description;
+        if (data.category_path_str) it.categoryPath = data.category_path_str;
+        it.isNewCategory = Boolean(data.is_new_category);
+        if (data.suggested_unit) it.unit = data.suggested_unit;
+        if (typeof data.ocr_text === "string") {
+          it.ocrText = data.ocr_text;
+          it.detected_ocr = data.ocr_text;
+          if (b) b.ocr = data.ocr_text;
+        }
+        if (typeof attrs.mpn === "string") it.mpn = attrs.mpn;
+        if (typeof attrs.package === "string") it.package = attrs.package;
+        if (typeof attrs.value === "string") it.value = attrs.value;
+        if (typeof attrs.manufacturer === "string") it.manufacturer = attrs.manufacturer;
+        if (typeof attrs.voltage === "string") it.voltage = attrs.voltage;
+        if (typeof attrs.datasheet_url === "string") it.datasheetUrl = attrs.datasheet_url;
+        if (typeof attrs.component_class === "string") it.componentClass = attrs.component_class;
+        it.resistorAnalyzer = this.buildInitialResistorAnalyzer(it);
+        if (this.macroImageLoaded && this.isResistorItem(targetIdx)) {
+          this.scanResistorItemCrop(targetIdx, {
+            applyToFields: true,
+            renderPreview: targetIdx === this.currentIndex,
+          });
+        }
+
+        const fpId = fpRes.id || attrs.footprint || "";
+        if (fpId) {
+          it.footprint = fpId;
+          it.imageUrl = fpRes.image_url || "";
+          it.library = fpRes.library || "";
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [targetIdx]: { id: fpId, imageUrl: it.imageUrl, library: it.library },
+          };
+        }
+        const tel = data.telemetry || {};
+        if (tel.total_tokens) {
+          it.cropTelemetry = `✨ ${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
+        } else {
+          it.cropTelemetry = `✨ ${tel.provider_used || "AI"}`;
+        }
+      } catch (err) {
+        it.cropError = String(err && err.message ? err.message : err);
+      } finally {
+        it.analyzingCrop = false;
+        this.scheduleSaveState(true);
+      }
+    },
+
+    init() {
+      this.jobId = (this.$el.dataset.jobId || "").trim();
+      this.userId = (this.$el.dataset.userId || "1").trim() || "1";
+      this.stagedImageUrl = (this.$el.dataset.stagedImage || "").trim();
+      this.imageNaturalWidth = Math.max(0, Number(this.$el.dataset.imageWidth) || 0);
+      this.imageNaturalHeight = Math.max(0, Number(this.$el.dataset.imageHeight) || 0);
+      const rawConf = Number(this.$el.dataset.defaultConfidence);
+      if (!Number.isNaN(rawConf) && rawConf >= 0) {
+        this.defaultConfidence = rawConf;
+      }
+      this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
+      this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
+      this.aiNoteOpen = Boolean(this.aiPromptHint);
+      try {
+        const rawDet = this.$el.dataset.detections;
+        if (rawDet) {
+          const parsedDet = JSON.parse(rawDet);
+          if (Array.isArray(parsedDet)) {
+            this.detections = parsedDet;
+          }
+        }
+      } catch (_err) {
+        this.detections = [];
+      }
+
+      try {
+        const raw = this.$el.dataset.inspectorItems;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const map = {};
+            const meta = {};
+            this.items = parsed.map((it, idx) => {
+              const rawBoxes = Array.isArray(it.boxes) ? it.boxes : [];
+              const normBoxes = rawBoxes.map((b, bIdx) =>
+                this.normalizeInspectorBox(b, `box-init-${idx}-${bIdx}`)
+              );
+              map[idx] = {
+                id: it.footprint || "",
+                imageUrl: it.imageUrl || "",
+                library: it.library || "",
+              };
+              meta[idx] = {
+                ocrText: it.ocrText || "",
+                bbox: normBoxes.length
+                  ? [
+                      normBoxes[0].y,
+                      normBoxes[0].x,
+                      normBoxes[0].y + normBoxes[0].h,
+                      normBoxes[0].x + normBoxes[0].w,
+                    ]
+                  : null,
+              };
+              const parsedQty = Number(it.quantity);
+              const baseQty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
+              const defaultQty =
+                normBoxes.length > 1 ? Math.max(normBoxes.length, baseQty) : baseQty;
+              return {
+                uid: it.uid || `item-${idx}`,
+                included: it.included !== false,
+                isManualBox: Boolean(it.isManualBox),
+                isSplitChild: Boolean(it.isSplitChild),
+                analyzingCrop: false,
+                cropError: "",
+                cropTelemetry: "",
+                accordionOpen: false,
+                name: it.name || "",
+                mpn: it.mpn || "",
+                quantity: defaultQty,
+                quantityManualOverride: Boolean(it.quantityManualOverride),
+                categoryPath: it.categoryPath || "Electronics",
+                isNewCategory: Boolean(it.isNewCategory),
+                approveNewCategory: it.approveNewCategory !== false,
+                storageLocationId:
+                  it.storageLocationId !== undefined
+                    ? String(it.storageLocationId)
+                    : this.preselectedLocationId,
+                footprint: it.footprint || "",
+                imageUrl: it.imageUrl || "",
+                library: it.library || "",
+                description: it.description || "",
+                value: it.value || "",
+                package: it.package || "",
+                manufacturer: it.manufacturer || "",
+                voltage: it.voltage || "",
+                minQuantity: typeof it.minQuantity === "number" ? it.minQuantity : 2,
+                unit: it.unit || "pcs",
+                datasheetUrl: it.datasheetUrl || "",
+                componentClass: it.componentClass || "",
+                mergedIntoUid: "",
+                color_bands_locked: Boolean(
+                  it.color_bands_locked ||
+                    (it.resistorAnalyzer && it.resistorAnalyzer.color_bands_locked)
+                ),
+                resistorAnalyzer: this.buildInitialResistorAnalyzer(it),
+                ocrText: it.ocrText || it.detected_ocr || "",
+                detected_ocr: it.ocrText || it.detected_ocr || "",
+                boxes: normBoxes,
+              };
+            });
+            this.itemFootprints = map;
+            this.itemMetaMap = meta;
+            if (parsed.length > 0) {
+              this.initialServerCount = parsed.length;
+              this.batchTotal = parsed.length;
+              this.footprintValue = map[0].id || this.footprintValue;
+              this.previewImageUrl = map[0].imageUrl || this.previewImageUrl;
+              this.previewLibrary = map[0].library || this.previewLibrary;
+            }
+          }
+        }
+      } catch (_err) {}
+
+      let serverSnap = null;
+      try {
+        const rawSaved = this.$el.dataset.savedInspectorState;
+        if (rawSaved) {
+          const parsedSaved = JSON.parse(rawSaved);
+          if (
+            parsedSaved &&
+            typeof parsedSaved === "object" &&
+            (!this.jobId || !parsedSaved.jobId || parsedSaved.jobId === this.jobId)
+          ) {
+            serverSnap = parsedSaved;
+          }
+        }
+      } catch (_err) {}
+
+      let localSnap = null;
+      if (this.jobId) {
+        try {
+          const rawLocal = localStorage.getItem(
+            window.beakerInspectorStorageKey(this.userId)
+          );
+          if (rawLocal) {
+            const parsedLocal = JSON.parse(rawLocal);
+            if (
+              parsedLocal &&
+              typeof parsedLocal === "object" &&
+              parsedLocal.jobId === this.jobId
+            ) {
+              localSnap = parsedLocal;
+            }
+          }
+        } catch (_err) {}
+      }
+
+      const serverTs = serverSnap ? Number(serverSnap.updatedAt) || 0 : -1;
+      const localTs = localSnap ? Number(localSnap.updatedAt) || 0 : -1;
+      const chosenSnap = localTs >= serverTs ? localSnap || serverSnap : serverSnap;
+      const localWasNewer = Boolean(localSnap && localTs > serverTs);
+
+      if (chosenSnap) {
+        this.applySavedSnapshot(chosenSnap);
+      }
+
+      let contextMutated = false;
+      const explicitLoc = (this.$el.dataset.explicitLocation || "").trim();
+      if (explicitLoc && this.items[this.currentIndex] && !this.items[this.currentIndex].storageLocationId) {
+        this.items[this.currentIndex].storageLocationId = explicitLoc;
+        contextMutated = true;
+      }
+      const prefillVal = (this.$el.dataset.prefillValue || "").trim();
+      if (prefillVal && this.items[this.currentIndex] && !this.items[this.currentIndex].value) {
+        this.items[this.currentIndex].value = prefillVal;
+        this.items[this.currentIndex].accordionOpen = true;
+        contextMutated = true;
+      }
+
+      if (this.stagedImageUrl) {
+        const img = new Image();
+        img.onload = () => {
+          this.macroImageLoaded = true;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            this.imageNaturalWidth = img.naturalWidth;
+            this.imageNaturalHeight = img.naturalHeight;
+          }
+          for (let i = 0; i < this.items.length; i++) {
+            const item = this.items[i];
+            if (
+              item &&
+              this.isResistorItem(i) &&
+              (!item.resistorAnalyzer || !item.resistorAnalyzer.scannedOnce)
+            ) {
+              this.scanResistorItemCrop(i, { applyToFields: true, renderPreview: false });
+            }
+          }
+          this.$nextTick(() => this.renderMacroCrop());
+        };
+        img.src = this.stagedImageUrl;
+        this.macroSourceImg = img;
+      }
+
+      this._onMacroSyncBound = (ev) => {
+        if (!ev.detail || typeof ev.detail.group !== "number") return;
+        const g = ev.detail.group;
+        const it = this.items[g - 1];
+        if (it) {
+          this.boxCursorByUid = {
+            ...this.boxCursorByUid,
+            [it.uid]: Number(ev.detail.cursor) || 0,
+          };
+        }
+        this.$nextTick(() => this.renderMacroCrop());
+        this.scheduleSaveState(false);
+      };
+      window.addEventListener("beaker-macro-sync-cursor", this._onMacroSyncBound);
+
+      for (let i = 0; i < this.items.length; i++) {
+        const fid = this.fpIdFor(i);
+        const fimg = this.fpImgFor(i);
+        if (fid && !fimg) {
+          this.lookupForIndex(i, fid);
+        }
+      }
+
+      this._onApplyValBound = (ev) => {
+        if (!ev.detail || !ev.detail.value) return;
+        if (this.items[this.currentIndex]) {
+          this.items[this.currentIndex].value = ev.detail.value;
+          this.items[this.currentIndex].accordionOpen = true;
+        }
+        const activeValEl = document.getElementById(`inspector-val-${this.currentIndex}`);
+        if (activeValEl) {
+          activeValEl.value = ev.detail.value;
+          const detailsEl = activeValEl.closest("details");
+          if (detailsEl) detailsEl.open = true;
+        } else if (this.$refs.valueInput) {
+          this.$refs.valueInput.value = ev.detail.value;
+        }
+        this.scheduleSaveState(true);
+      };
+      window.addEventListener("beaker-apply-value", this._onApplyValBound);
+
+      this._onPageHideBound = () => {
+        this.syncStateToServer(true);
+      };
+      this._onVisChangeBound = () => {
+        if (document.visibilityState === "hidden") {
+          this.syncStateToServer(true);
+        }
+      };
+      window.addEventListener("pagehide", this._onPageHideBound);
+      document.addEventListener("visibilitychange", this._onVisChangeBound);
+
+      this.inspectorHydrated = true;
+      this.persistLocalSnapshot();
+      if (localWasNewer || contextMutated) {
+        this.syncStateToServer(false);
+      }
+
+      this.$nextTick(() => {
+        this.syncAccordionDomState();
+        if (this.$refs.inspectorScrollEl && this.inspectorScrollTop > 0) {
+          this.$refs.inspectorScrollEl.scrollTop = this.inspectorScrollTop;
+        }
+        if (this.stageViewport && (this.stageViewport.zoomScale > 1.005 || Object.keys(this.stageViewport.groupCursorMap || {}).length > 0)) {
+          window.dispatchEvent(
+            new CustomEvent("beaker-stage-restore-viewport", {
+              detail: this.stageViewport,
+            })
+          );
+        }
+      });
+    },
+
+    destroy() {
+      if (this.saveTimer) {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = null;
+      }
+      if (!this.isDismissing && !this.isSubmitting && this.inspectorHydrated) {
+        this.syncStateToServer(true);
+      }
+      if (this._onPageHideBound) {
+        window.removeEventListener("pagehide", this._onPageHideBound);
+      }
+      if (this._onVisChangeBound) {
+        document.removeEventListener("visibilitychange", this._onVisChangeBound);
+      }
+      if (this._onMacroSyncBound) {
+        window.removeEventListener("beaker-macro-sync-cursor", this._onMacroSyncBound);
+      }
+      if (this._onApplyValBound) {
+        window.removeEventListener("beaker-apply-value", this._onApplyValBound);
+      }
+    },
+
+    activeMacroBoxes() {
+      const it = this.items[this.currentIndex];
+      if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
+        return it.boxes.map((b, i) => ({
+          idx: i,
+          group: this.currentIndex + 1,
+          xmin: b.x,
+          ymin: b.y,
+          xmax: b.x + b.w,
+          ymax: b.y + b.h,
+        }));
+      }
+      if (this.stagedImageUrl) {
+        return [{ idx: 0, group: this.currentIndex + 1, xmin: 0, ymin: 0, xmax: 1, ymax: 1 }];
+      }
+      return [];
+    },
+
+    hasActiveMacroCrop() {
+      return Boolean(this.stagedImageUrl && this.activeMacroBoxes().length > 0);
+    },
+
+    currentMacroBox() {
+      const list = this.activeMacroBoxes();
+      if (!list.length) return null;
+      const cur = this.activeBoxIndexFor(this.currentIndex) % list.length;
+      return list[cur];
+    },
+
+    macroInstanceLabel() {
+      const list = this.activeMacroBoxes();
+      const cur = this.activeBoxIndexFor(this.currentIndex) % Math.max(1, list.length);
+      return window.beakerT("capture.macro_instance_badge", {
+        current: cur + 1,
+        total: list.length,
+      });
+    },
+
+    stepMacroBox(delta) {
+      const it = this.items[this.currentIndex];
+      const list = this.activeMacroBoxes();
+      if (!it || list.length <= 1) return;
+      const prev = this.activeBoxIndexFor(this.currentIndex);
+      const next = ((prev + delta) % list.length + list.length) % list.length;
+      this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: next };
+      this.$nextTick(() => this.renderMacroCrop());
+      const box = list[next];
+      if (box) {
+        window.dispatchEvent(
+          new CustomEvent("beaker-stage-focus-box", {
+            detail: { box, toggle: false },
+          })
+        );
+      }
+      this.scheduleSaveState(false);
+    },
+
+    rotateMacroCrop() {
+      this.macroRotation = (this.macroRotation + 90) % 360;
+      this.$nextTick(() => this.renderMacroCrop());
+      this.scheduleSaveState(false);
+    },
+
+    toggleMacroContrast() {
+      this.macroHighContrast = !this.macroHighContrast;
+      this.scheduleSaveState(false);
+    },
+
+    focusMacroInStage(toggle = false) {
+      const box = this.currentMacroBox();
+      if (!box) return;
+      window.dispatchEvent(
+        new CustomEvent("beaker-stage-focus-box", {
+          detail: { box, toggle },
+        })
+      );
+    },
+
+    renderHeaderCrop() {
+      const canvas = this.$refs.headerCropCanvas;
+      const img = this.macroSourceImg;
+      if (!canvas || !img || !this.macroImageLoaded) return;
+
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+
+      const box = this.fullImageSelected
+        ? { xmin: 0, ymin: 0, xmax: 1, ymax: 1 }
+        : this.currentMacroBox() || { xmin: 0, ymin: 0, xmax: 1, ymax: 1 };
+
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
+
+      const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.08;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.08;
+
+      const x0 = Math.max(0, xmin - padX);
+      const y0 = Math.max(0, ymin - padY);
+      const x1 = Math.min(1, xmax + padX);
+      const y1 = Math.min(1, ymax + padY);
+
+      const sx = x0 * iw;
+      const sy = y0 * ih;
+      const sw = Math.max(1, (x1 - x0) * iw);
+      const sh = Math.max(1, (y1 - y0) * ih);
+
+      const cssSize = 54;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const pxSize = Math.round(cssSize * dpr);
+      canvas.width = pxSize;
+      canvas.height = pxSize;
+      canvas.style.width = `${cssSize}px`;
+      canvas.style.height = `${cssSize}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, pxSize, pxSize);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      const scale = Math.min(pxSize / sw, pxSize / sh);
+      const dw = Math.max(1, Math.round(sw * scale));
+      const dh = Math.max(1, Math.round(sh * scale));
+      const dx = Math.round((pxSize - dw) / 2);
+      const dy = Math.round((pxSize - dh) / 2);
+      ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    },
+
+    renderMacroCrop() {
+      this.renderHeaderCrop();
+      const canvas = this.$refs.macroCanvas;
+      const img = this.macroSourceImg;
+      const box = this.currentMacroBox();
+      if (!canvas || !img || !this.macroImageLoaded || !box) return;
+
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
+
+      const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.14;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.14;
+
+      const x0 = Math.max(0, xmin - padX);
+      const y0 = Math.max(0, ymin - padY);
+      const x1 = Math.min(1, xmax + padX);
+      const y1 = Math.min(1, ymax + padY);
+
+      const sx = x0 * iw;
+      const sy = y0 * ih;
+      const sw = Math.max(1, (x1 - x0) * iw);
+      const sh = Math.max(1, (y1 - y0) * ih);
+
+      const rot = ((this.macroRotation % 360) + 360) % 360;
+      const swapped = rot === 90 || rot === 270;
+      const effW = swapped ? sh : sw;
+      const effH = swapped ? sw : sh;
+
+      const parentW = canvas.parentElement && canvas.parentElement.clientWidth > 60
+        ? canvas.parentElement.clientWidth - 20
+        : 420;
+      const maxCssW = Math.min(540, Math.max(200, parentW));
+      const maxCssH = window.innerWidth < 768 ? 200 : 340;
+      const fit = Math.min(maxCssW / effW, maxCssH / effH, 4.0);
+      const cssW = Math.max(80, Math.round(effW * fit));
+      const cssH = Math.max(64, Math.round(effH * fit));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.save();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rot * Math.PI) / 180);
+      const drawW = swapped ? canvas.height : canvas.width;
+      const drawH = swapped ? canvas.width : canvas.height;
+      ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
+    },
+
+    focusGroup(groupIdx) {
+      this.selectItem(Math.max(0, (Number(groupIdx) || 1) - 1));
+    },
+
+    onInspectorKeydown(event) {
+      if (this.isAiAnalyzing()) {
+        return;
+      }
+      if (event.key === "Escape" && this.drawBoxMode) {
+        event.preventDefault();
+        this.drawBoxMode = false;
+        return;
+      }
+
+      if (event.altKey) {
+        if (event.key === "ArrowLeft") {
+          event.preventDefault();
+          this.prevItem();
+        } else if (event.key === "ArrowRight") {
+          event.preventDefault();
+          this.nextItem();
+        }
+        return;
+      }
+
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        (event.target && event.target.isContentEditable) ||
+        event.metaKey ||
+        event.ctrlKey
+      ) {
+        return;
+      }
+
+      if (this.$refs && this.$refs.fpDialog && this.$refs.fpDialog.open) {
+        return;
+      }
+
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (this.hasActiveBox(this.currentIndex)) {
+          event.preventDefault();
+          this.deleteActiveBox();
+        }
+        return;
+      }
+
+      if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        this.toggleStageViewMode();
+      } else if (event.key === "n" || event.key === "N") {
+        event.preventDefault();
+        this.toggleDrawBoxMode();
+      } else if (event.key === "z" || event.key === "Z") {
+        event.preventDefault();
+        this.focusMacroInStage(true);
+      } else if (event.key === "r" || event.key === "R") {
+        event.preventDefault();
+        this.rotateMacroCrop();
+      } else if (event.key === "c" || event.key === "C") {
+        event.preventDefault();
+        this.toggleMacroContrast();
+      } else if (event.key === "0") {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
+      }
+    },
+
+    async onFootprintInput(idx, val) {
+      const clean = String(val || "");
+      if (this.items[idx]) {
+        this.items[idx].footprint = clean;
+      }
+      const prev = this.itemFootprints[idx] || { id: "", imageUrl: "", library: "" };
+      this.itemFootprints = {
+        ...this.itemFootprints,
+        [idx]: { ...prev, id: clean },
+      };
+      if (idx === 0) {
+        this.footprintValue = clean;
+      }
+      await this.lookupForIndex(idx, clean);
+    },
+
+    async lookupSingle(val) {
+      await this.onFootprintInput(0, val);
+    },
+
+    async lookupForIndex(idx, val) {
+      if (!val || !val.trim()) {
+        if (this.items[idx]) {
+          this.items[idx].imageUrl = "";
+          this.items[idx].library = "";
+        }
+        this.itemFootprints = {
+          ...this.itemFootprints,
+          [idx]: { id: "", imageUrl: "", library: "" },
+        };
+        if (idx === 0) {
+          this.previewImageUrl = "";
+          this.previewLibrary = "";
+        }
+        this.scheduleSaveState(false);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/footprints/resolve?id=${encodeURIComponent(val.trim())}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.found && data.footprint) {
+          const img = data.footprint.image_url || "";
+          const lib = data.footprint.library || "";
+          if (this.items[idx]) {
+            this.items[idx].footprint = val.trim();
+            this.items[idx].imageUrl = img;
+            this.items[idx].library = lib;
+          }
+          this.itemFootprints = {
+            ...this.itemFootprints,
+            [idx]: { id: val.trim(), imageUrl: img, library: lib },
+          };
+          if (idx === 0) {
+            this.previewImageUrl = img;
+            this.previewLibrary = lib;
+          }
+          this.scheduleSaveState(false);
+        }
+      } catch (_e) {
+        // Offline / ignore
+      }
+    },
+
+    async openCatalog() {
+      await this.openCatalogForBatch(0);
+    },
+
+    async openCatalogForBatch(idx) {
+      const safeIdx = Number(idx) || 0;
+      this.targetBatchIdx = safeIdx;
+      this.selectItem(safeIdx);
+      const currVal = this.fpIdFor(safeIdx).trim();
+      const dlg = this.$refs.fpDialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      this.query = currVal.includes(":") ? currVal.split(":")[1] : currVal;
+      await this.searchCatalog();
+    },
+
+    closeCatalog() {
+      const dlg = this.$refs.fpDialog;
+      if (dlg && dlg.open) {
+        dlg.close();
+      }
+    },
+
+    async setGroup(grp) {
+      this.group = grp;
+      await this.searchCatalog();
+    },
+
+    async searchCatalog() {
+      this.loading = true;
+      try {
+        const url = `/api/footprints/search?q=${encodeURIComponent(this.query)}&group=${encodeURIComponent(this.group)}&limit=60`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          this.results = data.footprints || [];
+        }
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    selectFootprint(fp) {
+      const idx = this.targetBatchIdx !== null ? this.targetBatchIdx : this.currentIndex;
+      if (this.items[idx]) {
+        this.items[idx].footprint = fp.id;
+        this.items[idx].imageUrl = fp.image_url || "";
+        this.items[idx].library = fp.library || "";
+      }
+      this.itemFootprints = {
+        ...this.itemFootprints,
+        [idx]: {
+          id: fp.id,
+          imageUrl: fp.image_url || "",
+          library: fp.library || "",
+        },
+      };
+      if (idx === 0) {
+        this.footprintValue = fp.id;
+        this.previewImageUrl = fp.image_url || "";
+        this.previewLibrary = fp.library || "";
+      }
+      this.closeCatalog();
+      this.scheduleSaveState(true);
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Multimodal Component Capture Controller (Camera, Upload & Live Webcam)
+  // -----------------------------------------------------------------------
+  Alpine.data("multimodalCapture", () => ({
+    inputMode: "photo",
+    autoSubmitPhoto: false,
+    autoLlmOnEmpty: true,
+    photoSubmitting: false,
+    noteExpanded: false,
+    dragOver: false,
+    previewUrl: "",
+    previewLabel: "",
+    objectUrl: null,
+    webcamDataUrl: "",
+    webcamActive: false,
+    webcamError: "",
+    mediaStream: null,
+    preScanResistors: [],
+    preScanJson: "",
+    preScanOnlyFlag: "",
+    manualFootprint: "",
+    manualFpImg: "",
+    manualFpLib: "",
+    manualFpOptions: [],
+    manualPreviewUrl: "",
+    manualPreviewLabel: "",
+    manualObjectUrl: null,
+
+    init() {
+      const ds = (this.$el && this.$el.dataset) || {};
+      const uid = ds.userId || "1";
+      if (ds.clearInspectorOnInit !== "false") {
+        window.beakerClearCaptureInspectorState(uid);
+      }
+      this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
+      if (ds.autoLlmEmpty === "false") {
+        this.autoLlmOnEmpty = false;
+      } else if (ds.autoLlmEmpty === "true") {
+        this.autoLlmOnEmpty = true;
+      }
+      if (ds.initialMode === "text" || ds.initialMode === "manual" || ds.initialMode === "photo") {
+        this.inputMode = ds.initialMode;
+      }
+      if (ds.initialNoteOpen === "true") {
+        this.noteExpanded = true;
+      }
+      const resetBusy = () => {
+        this.photoSubmitting = false;
+      };
+      if (this.$el) {
+        this.$el.addEventListener("htmx:responseError", resetBusy);
+        this.$el.addEventListener("htmx:sendError", resetBusy);
+      }
+      if (window && typeof window.addEventListener === "function") {
+        window.addEventListener("pageshow", resetBusy);
+      }
+    },
+
+    onCaptureFormSubmit() {
+      const ds = (this.$el && this.$el.dataset) || {};
+      const uid = ds.userId || "1";
+      window.beakerClearCaptureInspectorState(uid);
+    },
+
+    setInputMode(mode) {
+      this.inputMode = mode;
+      this.photoSubmitting = false;
+      if (mode !== "photo") {
+        this.stopWebcam();
+        this.dragOver = false;
+      }
+    },
+
+    onDropFile(event) {
+      this.dragOver = false;
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (!file) return;
+      if (this.$refs.uploadInput && typeof DataTransfer !== "undefined") {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          this.$refs.uploadInput.files = dt.files;
+          this.onUploadFile({ target: this.$refs.uploadInput });
+          return;
+        } catch (_err) {}
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === "string" ? reader.result : "";
+        if (!dataUrl) return;
+        if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+        if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+        this.revokeObjectUrl();
+        this.webcamDataUrl = dataUrl;
+        this.previewUrl = dataUrl;
+        const kb = Math.max(1, Math.round(file.size / 1024));
+        this.previewLabel = `${file.name} (${kb} KB)`;
+        this.webcamError = "";
+        this.handlePhotoAcquired(dataUrl);
+      };
+      reader.readAsDataURL(file);
+    },
+
+    runClientPreScan(url) {
+      this.preScanResistors = [];
+      this.preScanJson = "";
+      this.preScanOnlyFlag = "";
+      if (
+        !url ||
+        !window.BeakerResistorScanner ||
+        typeof window.BeakerResistorScanner.preScanImageElement !== "function"
+      ) {
+        return Promise.resolve([]);
+      }
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (foundList) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(foundList);
+        };
+        const timer = setTimeout(() => finish([]), 1500);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const found = window.BeakerResistorScanner.preScanImageElement(img);
+            if (Array.isArray(found) && found.length > 0) {
+              this.preScanResistors = found;
+              this.preScanJson = JSON.stringify(found);
+              this.preScanOnlyFlag = "true";
+              finish(found);
+              return;
+            }
+          } catch (_err) {
+            this.preScanResistors = [];
+            this.preScanJson = "";
+            this.preScanOnlyFlag = "";
+          }
+          finish([]);
+        };
+        img.onerror = () => finish([]);
+        img.src = url;
+      });
+    },
+
+    submitCaptureForm() {
+      const form =
+        (this.$el && this.$el.querySelector("#capture-analyze-form")) ||
+        document.getElementById("capture-analyze-form");
+      if (!form) {
+        this.photoSubmitting = false;
+        return;
+      }
+      const syncHidden = (name, val) => {
+        const el = form.querySelector(`input[name="${name}"]`);
+        if (el) el.value = val;
+      };
+      syncHidden("webcam_image_base64", this.inputMode === "photo" ? this.webcamDataUrl : "");
+      syncHidden("prescan_resistors_json", this.inputMode === "photo" ? this.preScanJson : "");
+      syncHidden("prescan_only", this.inputMode === "photo" ? this.preScanOnlyFlag : "");
+      syncHidden(
+        "auto_llm_on_empty",
+        this.inputMode === "photo" ? (this.autoLlmOnEmpty ? "true" : "false") : ""
+      );
+
+      this.onCaptureFormSubmit();
+
+      const isHtmxForm =
+        typeof form.hasAttribute === "function" ? form.hasAttribute("hx-post") : true;
+      if (isHtmxForm && window.htmx && typeof window.htmx.trigger === "function") {
+        window.htmx.trigger(form, "submit");
+      } else if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else if (typeof form.submit === "function") {
+        form.submit();
+      }
+    },
+
+    async onAutoLlmToggleChange() {
+      try {
+        await fetch("/items/capture/settings/auto-llm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(this.autoLlmOnEmpty) }),
+        });
+      } catch (_err) {}
+    },
+
+    async handlePhotoAcquired(url) {
+      if (!this.autoSubmitPhoto) {
+        await this.runClientPreScan(url);
+        return;
+      }
+      this.photoSubmitting = true;
+      await this.runClientPreScan(url);
+      this.$nextTick(() => {
+        this.submitCaptureForm();
+      });
+    },
+
+    onPromptKeydown(event) {
+      if (
+        !event ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      if (this.inputMode === "text") {
+        event.preventDefault();
+        const val = event.target && typeof event.target.value === "string" ? event.target.value : "";
+        if (!val.trim() || this.aiJobRunning) return;
+        this.submitCaptureForm();
+      } else if (this.inputMode === "photo") {
+        event.preventDefault();
+      }
+    },
+
+    preScanBadgeLabel() {
+      if (!this.preScanResistors.length) return "";
+      const totalParts = this.preScanResistors.reduce(
+        (sum, g) =>
+          sum + Math.max(1, Number(g.quantity) || (Array.isArray(g.boxes) ? g.boxes.length : 1)),
+        0
+      );
+      return window.beakerT("capture.prescan_resistors_badge", {
+        count: totalParts,
+        sample: this.preScanResistors[0]?.value || "",
+      });
+    },
+
+    openPreScanInInspector() {
+      if (!this.preScanResistors.length) return;
+      this.preScanOnlyFlag = "true";
+      this.$nextTick(() => {
+        this.submitCaptureForm();
+      });
+    },
+
+    revokeObjectUrl() {
+      if (this.objectUrl) {
+        try {
+          URL.revokeObjectURL(this.objectUrl);
+        } catch (_err) {}
+        this.objectUrl = null;
+      }
+    },
+
+    onCameraFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+      this.webcamDataUrl = "";
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.objectUrl = URL.createObjectURL(file);
+      this.previewUrl = this.objectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.previewLabel = `${file.name} (${kb} KB)`;
+      this.webcamError = "";
+      this.handlePhotoAcquired(this.previewUrl);
+    },
+
+    onUploadFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      this.webcamDataUrl = "";
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.objectUrl = URL.createObjectURL(file);
+      this.previewUrl = this.objectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.previewLabel = `${file.name} (${kb} KB)`;
+      this.webcamError = "";
+      this.handlePhotoAcquired(this.previewUrl);
+    },
+
+    async startWebcam() {
+      this.webcamError = "";
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        this.webcamError = window.beakerT("capture.webcam_unavailable");
+        return;
+      }
+      try {
+        this.stopWebcam();
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 2560 },
+            height: { ideal: 1920 },
+          },
+          audio: false,
+        });
+        this.mediaStream = stream;
+        this.webcamActive = true;
+        this.$nextTick(() => {
+          if (this.$refs.webcamVideo) {
+            this.$refs.webcamVideo.srcObject = stream;
+            this.$refs.webcamVideo.play().catch(() => {});
+          }
+        });
+      } catch (_err) {
+        this.webcamActive = false;
+        this.webcamError = window.beakerT("capture.webcam_unavailable");
+      }
+    },
+
+    takeSnapshot() {
+      const video = this.$refs.webcamVideo;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+      const maxEdge = 2560;
+      let w = video.videoWidth;
+      let h = video.videoHeight;
+      const longest = Math.max(w, h);
+      if (longest > maxEdge) {
+        const scale = maxEdge / longest;
+        w = Math.max(1, Math.round(w * scale));
+        h = Math.max(1, Math.round(h * scale));
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+      this.revokeObjectUrl();
+      this.webcamDataUrl = dataUrl;
+      this.previewUrl = dataUrl;
+      this.previewLabel = `Webcam ${w}×${h} px JPEG`;
+      this.stopWebcam();
+      this.handlePhotoAcquired(dataUrl);
+    },
+
+    stopWebcam() {
+      if (this.mediaStream) {
+        try {
+          this.mediaStream.getTracks().forEach((track) => track.stop());
+        } catch (_err) {}
+        this.mediaStream = null;
+      }
+      if (this.$refs.webcamVideo) {
+        this.$refs.webcamVideo.srcObject = null;
+      }
+      this.webcamActive = false;
+    },
+
+    clearPhoto() {
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.previewUrl = "";
+      this.previewLabel = "";
+      this.webcamDataUrl = "";
+      this.preScanResistors = [];
+      this.preScanJson = "";
+      this.preScanOnlyFlag = "";
+      this.photoSubmitting = false;
+      if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
+      if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
+    },
+
+    revokeManualObjectUrl() {
+      if (this.manualObjectUrl) {
+        try {
+          URL.revokeObjectURL(this.manualObjectUrl);
+        } catch (_err) {}
+        this.manualObjectUrl = null;
+      }
+    },
+
+    onManualPhotoChange(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      this.revokeManualObjectUrl();
+      this.manualObjectUrl = URL.createObjectURL(file);
+      this.manualPreviewUrl = this.manualObjectUrl;
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      this.manualPreviewLabel = `${file.name} (${kb} KB)`;
+    },
+
+    clearManualPhoto() {
+      this.revokeManualObjectUrl();
+      this.manualPreviewUrl = "";
+      this.manualPreviewLabel = "";
+      if (this.$refs.manualPhotoInput) {
+        this.$refs.manualPhotoInput.value = "";
+      }
+    },
+
+    async onManualFootprintInput(rawVal) {
+      const q = (rawVal || "").trim();
+      this.manualFootprint = rawVal || "";
+      if (!q) {
+        this.manualFpImg = "";
+        this.manualFpLib = "";
+        this.manualFpOptions = [];
+        return;
+      }
+      try {
+        const [resResp, searchResp] = await Promise.all([
+          fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`),
+          q.length >= 2
+            ? fetch(`/api/footprints/search?q=${encodeURIComponent(q)}&limit=25`)
+            : Promise.resolve(null),
+        ]);
+        if (resResp && resResp.ok) {
+          const resData = await resResp.json();
+          if (resData && resData.found && resData.footprint) {
+            this.manualFpImg = resData.footprint.image_url || "";
+            this.manualFpLib = resData.footprint.library || "";
+          } else {
+            this.manualFpImg = "";
+            this.manualFpLib = "";
+          }
+        }
+        if (searchResp && searchResp.ok) {
+          const sData = await searchResp.json();
+          this.manualFpOptions = Array.isArray(sData.footprints) ? sData.footprints : [];
+        }
+      } catch (_err) {}
+    },
+
+    destroy() {
+      this.stopWebcam();
+      this.revokeObjectUrl();
+      this.revokeManualObjectUrl();
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Dynamic Per-Provider LLM Model Selector & Credential Memory (/admin)
+  // -----------------------------------------------------------------------
+  Alpine.data("llmProviderConfig", () => ({
+    provider: "openai_compatible",
+    profiles: {},
+    baseUrl: "http://localhost:1234/v1",
+    selectedModel: "",
+    models: [],
+    apiKey: "",
+    hasSecretKey: false,
+    clearApiKey: false,
+    loadingModels: false,
+    modelsSource: "",
+    modelsMessage: "",
+    reqCounter: 0,
+
+    init() {
+      try {
+        const raw = this.$el.dataset.llmInit;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          this.provider = parsed.provider || "openai_compatible";
+          this.profiles = parsed.profiles || {};
+          const activeProf = this.profiles[this.provider] || {};
+          this.baseUrl = activeProf.base_url || "http://localhost:1234/v1";
+          this.selectedModel = activeProf.model || "";
+          const initList = Array.isArray(parsed.initialModels) ? parsed.initialModels : [];
+          this.models = initList.length
+            ? initList
+            : this.selectedModel
+              ? [this.selectedModel]
+              : [];
+          this.apiKey = activeProf.masked_api_key || "";
+          this.hasSecretKey = Boolean(activeProf.has_secret_key);
+        }
+      } catch (_err) {}
+      this.fetchModels(false);
+    },
+
+    async onProviderChange() {
+      const prof = this.profiles[this.provider] || {};
+      const restoredModel = prof.model || "";
+      this.baseUrl = prof.base_url || this.baseUrl || "http://localhost:1234/v1";
+      this.apiKey = prof.masked_api_key || "";
+      this.hasSecretKey = Boolean(prof.has_secret_key);
+      this.clearApiKey = false;
+      this.modelsSource = "";
+      this.modelsMessage = "";
+      this.models = restoredModel ? [restoredModel] : [];
+      this.selectedModel = restoredModel;
+      await this.fetchModels(false);
+    },
+
+    async fetchModels(preserveCurrentSelection = false) {
+      const seq = ++this.reqCounter;
+      this.loadingModels = true;
+      try {
+        const body = {
+          provider: this.provider,
+          base_url: this.baseUrl,
+          api_key: this.apiKey,
+        };
+        if (preserveCurrentSelection && this.selectedModel) {
+          body.preferred_model = this.selectedModel;
+        }
+        const resp = await fetch("/api/admin/llm/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok || seq !== this.reqCounter) return;
+        const data = await resp.json();
+        if (seq !== this.reqCounter) return;
+
+        if (data.profile && typeof data.profile === "object") {
+          this.profiles[this.provider] = data.profile;
+        }
+        const target = data.selected_model || this.selectedModel;
+        const nextModels =
+          Array.isArray(data.models) && data.models.length
+            ? data.models
+            : target
+              ? [target]
+              : [];
+        if (target && !nextModels.includes(target)) {
+          nextModels.unshift(target);
+        }
+        this.models = nextModels;
+        this.modelsSource = data.source || "";
+        this.modelsMessage = data.message || "";
+        this.selectedModel = target;
+        this.$nextTick(() => {
+          this.selectedModel = target;
+        });
+      } catch (_err) {
+        // Keep current options available offline
+      } finally {
+        if (seq === this.reqCounter) {
+          this.loadingModels = false;
+        }
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Accessible Reactive Single-Row Admin Tablist Controller (Zero Reload)
+  // -----------------------------------------------------------------------
+  Alpine.data("adminTabs", (initialTab = "llm", allowedTabs = []) => ({
+    activeTab: initialTab,
+    allowed: Array.isArray(allowedTabs) && allowedTabs.length
+      ? allowedTabs
+      : ["llm", "kiosk", "categories", "backup"],
+
+    init() {
+      this.syncFromUrl();
+      window.addEventListener("popstate", () => this.syncFromUrl());
+      window.addEventListener("hashchange", () => this.syncFromUrl());
+    },
+
+    syncFromUrl() {
+      try {
+        const url = new URL(window.location.href);
+        const hashTab = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+        const queryTab = (url.searchParams.get("tab") || "").trim();
+        const candidate = hashTab || queryTab;
+        if (candidate && this.allowed.includes(candidate)) {
+          this.activeTab = candidate;
+        }
+      } catch (_err) {}
+    },
+
+    selectTab(tabKey, focusTab = false) {
+      if (!this.allowed.includes(tabKey)) return;
+      this.activeTab = tabKey;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("tab", tabKey);
+        url.searchParams.delete("saved");
+        url.searchParams.delete("error");
+        url.searchParams.delete("merged");
+        url.searchParams.delete("backup_created");
+        url.searchParams.delete("imported");
+        url.searchParams.delete("skipped");
+        url.hash = tabKey;
+        window.history.replaceState({ tab: tabKey }, "", url.toString());
+      } catch (_err) {}
+
+      this.$nextTick(() => {
+        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${tabKey}"]`);
+        if (btn) {
+          btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+          if (focusTab) btn.focus();
+        }
+      });
+    },
+
+    onTabKeydown(event) {
+      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
+      if (!tabs.length) return;
+      const currentIdx = tabs.findIndex(
+        (b) => b.getAttribute("data-tab-key") === this.activeTab
+      );
+      let nextIdx = -1;
+      if (event.key === "ArrowRight") {
+        nextIdx = (currentIdx + 1) % tabs.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIdx = 0;
+      } else if (event.key === "End") {
+        nextIdx = tabs.length - 1;
+      }
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        const targetKey = tabs[nextIdx].getAttribute("data-tab-key");
+        if (targetKey) this.selectTab(targetKey, true);
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Reusable KiCad / Part-DB Footprint Autocomplete + Live Preview + Catalog
+  // Used in Item Detail inline edit and Quick-View Drawer edit forms.
+  // -----------------------------------------------------------------------
+  Alpine.data("itemFootprintAutocomplete", () => ({
+    fpValue: "",
+    fpImg: "",
+    fpLib: "",
+    initVal: "",
+    initImg: "",
+    initLib: "",
+    suggestions: [],
+    dropdownOpen: false,
+    activeIdx: -1,
+    query: "",
+    group: "all",
+    results: [],
+    loading: false,
+    _boundForm: null,
+    _onFormReset: null,
+
+    init() {
+      const ds = this.$el.dataset || {};
+      this.initVal = ds.fpValue || "";
+      this.initImg = ds.fpImg || "";
+      this.initLib = ds.fpLib || "";
+      this.fpValue = this.initVal;
+      this.fpImg = this.initImg;
+      this.fpLib = this.initLib;
+
+      if (this.fpValue && !this.fpImg) {
+        this.resolveOnly(this.fpValue);
+      }
+
+      const form = this.$el.closest("form");
+      if (form) {
+        this._boundForm = form;
+        this._onFormReset = () => {
+          window.setTimeout(() => this.resetState(), 0);
+        };
+        form.addEventListener("reset", this._onFormReset);
+      }
+    },
+
+    destroy() {
+      if (this._boundForm && this._onFormReset) {
+        this._boundForm.removeEventListener("reset", this._onFormReset);
+      }
+    },
+
+    resetState() {
+      this.fpValue = this.initVal;
+      this.fpImg = this.initImg;
+      this.fpLib = this.initLib;
+      this.suggestions = [];
+      this.dropdownOpen = false;
+      this.activeIdx = -1;
+    },
+
+    async resolveOnly(rawVal) {
+      const q = String(rawVal || "").trim();
+      if (!q) return;
+      try {
+        const res = await fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.found && data.footprint) {
+          this.fpImg = data.footprint.image_url || "";
+          this.fpLib = data.footprint.library || "";
+        }
+      } catch (_err) {}
+    },
+
+    async onInput(rawVal) {
+      this.fpValue = String(rawVal || "");
+      const q = this.fpValue.trim();
+      if (!q) {
+        this.fpImg = "";
+        this.fpLib = "";
+        this.suggestions = [];
+        this.dropdownOpen = false;
+        this.activeIdx = -1;
+        return;
+      }
+      const searchTerm = q.includes(":") ? q.split(":")[1] || q : q;
+      try {
+        const [resResp, searchResp] = await Promise.all([
+          fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`),
+          fetch(`/api/footprints/search?q=${encodeURIComponent(searchTerm)}&limit=15`),
+        ]);
+        if (resResp && resResp.ok) {
+          const rData = await resResp.json();
+          if (rData && rData.found && rData.footprint) {
+            this.fpImg = rData.footprint.image_url || "";
+            this.fpLib = rData.footprint.library || "";
+          } else {
+            this.fpImg = "";
+            this.fpLib = "";
+          }
+        }
+        if (searchResp && searchResp.ok) {
+          const sData = await searchResp.json();
+          this.suggestions = Array.isArray(sData.footprints) ? sData.footprints : [];
+          this.dropdownOpen = this.suggestions.length > 0;
+          this.activeIdx = -1;
+        }
+      } catch (_err) {}
+    },
+
+    async onFocus() {
+      if (this.suggestions.length > 0) {
+        this.dropdownOpen = true;
+        return;
+      }
+      const q = this.fpValue.trim();
+      if (q.length >= 2) {
+        const searchTerm = q.includes(":") ? q.split(":")[1] || q : q;
+        try {
+          const resp = await fetch(
+            `/api/footprints/search?q=${encodeURIComponent(searchTerm)}&limit=15`
+          );
+          if (resp.ok) {
+            const data = await resp.json();
+            this.suggestions = Array.isArray(data.footprints) ? data.footprints : [];
+            this.dropdownOpen = this.suggestions.length > 0;
+          }
+        } catch (_err) {}
+      }
+    },
+
+    onKeydown(event) {
+      if (!this.dropdownOpen || !this.suggestions.length) {
+        if (event.key === "ArrowDown" && this.suggestions.length) {
+          this.dropdownOpen = true;
+          this.activeIdx = 0;
+          event.preventDefault();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        this.activeIdx = (this.activeIdx + 1) % this.suggestions.length;
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        this.activeIdx =
+          (this.activeIdx - 1 + this.suggestions.length) % this.suggestions.length;
+      } else if (event.key === "Enter" && this.activeIdx >= 0) {
+        event.preventDefault();
+        const picked = this.suggestions[this.activeIdx];
+        if (picked) this.pickSuggestion(picked);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.dropdownOpen = false;
+      }
+    },
+
+    pickSuggestion(fp) {
+      if (!fp) return;
+      this.fpValue = fp.id || "";
+      this.fpImg = fp.image_url || "";
+      this.fpLib = fp.library || "";
+      this.dropdownOpen = false;
+      this.activeIdx = -1;
+    },
+
+    async openCatalog() {
+      this.dropdownOpen = false;
+      const curr = this.fpValue.trim();
+      this.query = curr.includes(":") ? curr.split(":")[1] || "" : curr;
+      this.group = "all";
+      const dlg = this.$refs.fpDialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      await this.searchCatalog();
+    },
+
+    closeCatalog() {
+      const dlg = this.$refs.fpDialog;
+      if (dlg && dlg.open) {
+        dlg.close();
+      }
+    },
+
+    async setGroup(grp) {
+      this.group = grp;
+      await this.searchCatalog();
+    },
+
+    async searchCatalog() {
+      this.loading = true;
+      try {
+        const url = `/api/footprints/search?q=${encodeURIComponent(this.query)}&group=${encodeURIComponent(this.group)}&limit=60`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          this.results = Array.isArray(data.footprints) ? data.footprints : [];
+        }
+      } catch (_err) {
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    selectFootprint(fp) {
+      this.pickSuggestion(fp);
+      this.closeCatalog();
+    },
+  }));
+});

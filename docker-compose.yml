@@ -1,0 +1,49 @@
+services:
+  beaker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: beaker
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATA_DIR: /data
+      DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////data/beaker.db}
+      DEFAULT_LOCALE: ${DEFAULT_LOCALE:-en}
+      AUTH_MODE: ${AUTH_MODE:-disabled}
+      ADMIN_INITIAL_USER: ${ADMIN_INITIAL_USER:-admin}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-changeme}
+      KIOSK_AUTO_LOGOUT_SECONDS: ${KIOSK_AUTO_LOGOUT_SECONDS:-60}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai_compatible}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:1234/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5-14b-instruct}
+      PARTLENS_ENABLED: ${PARTLENS_ENABLED:-false}
+      PARTLENS_API_URL: ${PARTLENS_API_URL:-http://partlens:8000}
+      PARTLENS_API_KEY: ${PARTLENS_API_KEY:-}
+    volumes:
+      - beaker_data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Optional local TLS reverse proxy so browser camera QR scanning works on LAN devices
+  caddy:
+    image: caddy:2-alpine
+    container_name: beaker-caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    depends_on:
+      - beaker
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  beaker_data:
+  caddy_data:
+  caddy_config:

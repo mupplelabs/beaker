@@ -1,0 +1,167 @@
+{% if saved == "kiosk" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("admin.saved_kiosk") }}</strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong>▲ {{ error_msg }}</strong>
+  </div>
+{% endif %}
+
+<div class="split-layout">
+  <div class="panel">
+    <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
+      {{ t("admin.kiosk_heading") }}
+    </h2>
+
+    <form
+      action="/admin/settings/kiosk"
+      method="POST"
+      hx-post="/admin/settings/kiosk"
+      hx-target="#admin-pane-kiosk"
+      hx-swap="innerHTML"
+      hx-indicator="#kiosk-save-spinner"
+    >
+      <div class="field-group">
+        <label for="kiosk-label-format">{{ t("admin.label_format_label") }}</label>
+        <select id="kiosk-label-format" name="label_default_format">
+          <option value="62x29mm" {% if kiosk_cfg.label_default_format == "62x29mm" %}selected{% endif %}>
+            {{ t("labels.format_62x29") }}
+          </option>
+          <option value="a4" {% if kiosk_cfg.label_default_format == "a4" %}selected{% endif %}>
+            {{ t("labels.format_a4") }}
+          </option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="kiosk-default-theme">{{ t("admin.theme_default_label") }}</label>
+        <select id="kiosk-default-theme" name="kiosk_default_theme">
+          <option value="dark" {% if kiosk_cfg.kiosk_default_theme == "dark" %}selected{% endif %}>
+            {{ t("admin.theme_dark") }}
+          </option>
+          <option value="light" {% if kiosk_cfg.kiosk_default_theme == "light" %}selected{% endif %}>
+            {{ t("admin.theme_light") }}
+          </option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="kiosk-default-locale">{{ t("admin.locale_default_label") }}</label>
+        <select id="kiosk-default-locale" name="kiosk_default_locale">
+          <option value="en" {% if kiosk_cfg.kiosk_default_locale == "en" %}selected{% endif %}>
+            English (en)
+          </option>
+          <option value="de" {% if kiosk_cfg.kiosk_default_locale == "de" %}selected{% endif %}>
+            Deutsch (de)
+          </option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="kiosk-logout-sec">{{ t("admin.auto_logout_label") }}</label>
+        <input
+          type="number"
+          inputmode="numeric"
+          min="10"
+          max="86400"
+          id="kiosk-logout-sec"
+          name="kiosk_auto_logout_seconds"
+          class="mono"
+          value="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
+        >
+      </div>
+
+      <div class="field-group">
+        <label
+          for="kiosk-force-touch"
+          style="display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-editor); cursor: pointer;"
+        >
+          <input
+            type="checkbox"
+            id="kiosk-force-touch"
+            name="kiosk_force_touch_mode"
+            value="true"
+            {% if kiosk_cfg.kiosk_force_touch_mode %}checked{% endif %}
+            style="width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0;"
+          >
+          <span>
+            <span style="display: block; font-weight: 700; color: var(--text-bright);">
+              👆 {{ t("admin.force_kiosk_label") }}
+            </span>
+            <span class="field-hint" style="display: block; margin-top: 2px; font-weight: 400;">
+              {{ t("admin.force_kiosk_hint") }}
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <button type="submit" class="btn btn-accent" style="width: 100%;">
+        <span id="kiosk-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        <span>✓ {{ t("admin.save_kiosk_btn") }}</span>
+      </button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top: 0; font-size: 1.1rem; color: var(--text-bright);">
+      🔒 {{ t("admin.env_readonly_heading") }}
+    </h2>
+    <p style="color: var(--text-secondary); font-size: 0.88rem;">
+      {{ t("admin.env_readonly_desc") }}
+    </p>
+
+    <div class="readonly-env-grid">
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>AUTH_MODE</span>
+          <span class="badge">.env</span>
+        </div>
+        <div class="readonly-env-val">{{ readonly_env.AUTH_MODE }}</div>
+      </div>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>DATABASE_URL</span>
+          <span class="badge">.env</span>
+        </div>
+        <div class="readonly-env-val">{{ readonly_env.DATABASE_URL }}</div>
+      </div>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>DATA_DIR</span>
+          <span class="badge">.env</span>
+        </div>
+        <div class="readonly-env-val">{{ readonly_env.DATA_DIR }}</div>
+      </div>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>SECRET_KEY</span>
+          <span class="badge">.env</span>
+        </div>
+        <div class="readonly-env-val">{{ readonly_env.SECRET_KEY }}</div>
+      </div>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>PARTLENS_ENABLED</span>
+          <span class="badge">.env</span>
+        </div>
+        <div class="readonly-env-val">{{ readonly_env.PARTLENS_ENABLED | lower }}</div>
+      </div>
+
+      <div class="readonly-env-card">
+        <div class="readonly-env-key">
+          <span>{{ t("admin.footprints_status_label") }}</span>
+          <span class="badge badge-ok">Offline</span>
+        </div>
+        <div class="readonly-env-val">
+          {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

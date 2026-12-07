@@ -1,31 +1,34 @@
 # AGENTS.md — Development Guidelines for BEAKER (`mupplelabs/beaker`)
 
-This document defines mandatory engineering and workflow rules for AI coding agents (e.g., Antigravity) implementing `SPEC.md`.
+Mandatory engineering and workflow rules for AI coding agents implementing `SPEC.md`.
 
 ---
 
-## 1. Core Principles
-1. **Strict Phase Discipline:** Implement only the currently requested phase from Section 9 of `SPEC.md`. Do **not** write code for Phase 2, 3, or 4 until Phase 1 is fully implemented and verified.
-2. **Zero-Dependency on PartLens:** `PARTLENS_ENABLED=false` is the mandatory default. Beaker must have zero imports, database links, or runtime dependencies on `PartLens`. The optional API sync (`POST /api/v1/dataset/ingest-annotated`) must only execute asynchronously when `PARTLENS_ENABLED=true` and the active user holds the `dataset:contribute` permission.
-3. **Offline-First Operation:** All frontend assets (HTMX, Alpine.js, `html5-qrcode`, icons) and the Part-DB footprint catalog (`plugins/electronics/data/footprints/`) must be bundled locally inside the repository/container. Do not use external CDN links in production templates.
-4. **English-Only Codebase & Docs:** All code comments, commit messages, UI default strings (or i18n base keys), and Markdown documentation must be written in English.
+## 1. Core Principles & Token Efficiency (CRITICAL)
+1. **Strict Phase Discipline:** Implement **only** the requested phase from Section 9 of `SPEC.md`. Never write code for Phase 2, 3, or 4 during Phase 1.
+2. **Targeted Context & File Reads:**
+   * **Never read `SPEC.md` in full.** Skip `SPEC.md` completely on `[FIX]` tasks; on `[FEAT]` tasks, read only the specific section referenced in the prompt via `grep` or line range.
+   * **Never dump large files** (`app/main.py`, large templates, `SPEC.md`) completely into context—use `grep` or targeted line ranges.
+   * **Do NOT fetch `mupplelabs/PartLens` from GitHub**—all design tokens, CSS variables, and the Resistor Color-Code Calculator are already implemented locally in `app/static/` and `app/templates/`.
+3. **Targeted Test Runs:** Run only the affected test file (`pytest tests/test_<module>.py`) during iteration; run the full `pytest` suite **only once** right before committing.
+4. **Concise Output:** Keep agent responses and status summaries under 5 short bullet points. Never paste large code blocks or file contents into chat replies.
+5. **Zero-Dependency on PartLens:** `PARTLENS_ENABLED=false` is default. Zero imports or runtime dependencies on `PartLens`. Async export (`POST /api/v1/dataset/ingest-annotated`) runs only when `PARTLENS_ENABLED=true` and user holds `dataset:contribute`.
+6. **Offline-First & English-Only:** Bundle all frontend assets (HTMX, Alpine.js, `html5-qrcode`) and footprints (`plugins/electronics/data/footprints/`) locally (no CDNs). Write all code, comments, commits, and docs in English.
 
 ---
 
-## 2. Tech Stack & Architecture
-* **Backend:** Python 3.11+, **FastAPI** (async), **SQLModel / SQLAlchemy (async)** + **Alembic**, **Pydantic v2**.
-* **Database:** SQLite in WAL mode (`PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`) as default (`./data/beaker.db` locally, `/data/beaker.db` in Docker). Encapsulate database access in a service/repository layer (`InventoryService`, `AuthService`, `ProjectService`, `RestockService`, `BackupService`) so PostgreSQL remains supported via `DATABASE_URL`.
-* **Frontend:** Server-rendered **Jinja2 templates + HTMX + Alpine.js**. **No Node.js / npm / Vite / React / Vue build step.**
-* **Cryptography & Security:** Hash passwords and kiosk PINs exclusively using **Argon2id** (`argon2-cffi` / `pwdlib`). All routes must use the FastAPI `get_current_user` dependency from Phase 1 onward (returning the default system admin when `AUTH_MODE=disabled`).
-* **Local Development Runtime (macOS / No-Docker Fallback):** Do **not** assume Docker Desktop is installed or running on the local development machine. Always create and use a local Python virtual environment (`.venv`) to install dependencies (`pip install -r requirements.txt`), run Alembic migrations, execute `pytest`, and start the FastAPI server (`uvicorn app.main:app --reload`) using `./data/beaker.db`. Still generate clean `Dockerfile` and `docker-compose.yml` files for production deployment, but skip `docker compose` commands during local verification if the Docker daemon is unavailable.
+## 2. Tech Stack & Local Runtime (macOS / No-Docker)
+* **Stack:** Python 3.11+, async **FastAPI**, async **SQLModel / SQLAlchemy** + **Alembic**, **Pydantic v2**, SQLite WAL (`./data/beaker.db`).
+* **Frontend:** Server-rendered **Jinja2 + HTMX + Alpine.js**. **No Node.js / npm / Vite / React / Vue.**
+* **Security:** Hash passwords & kiosk PINs with **Argon2id**. All routes use `get_current_user` (returns default admin when `AUTH_MODE=disabled`).
+* **Multimodal Capture (Electronics MVP):** Support mobile camera (`capture="environment"`), file upload, and live webcam (`getUserMedia`) + optional text; compress images (max 1600px JPEG) before Vision-LLM (`openai_compatible` / `gemini` / `anthropic`) and save confirmed files under `./data/uploads/` (`Item.image_path`).
+* **Local Execution (`.venv`):** Do **not** run `docker` / `docker compose` commands locally. Always use `.venv` (`pip`, `alembic`, `pytest`, `uvicorn app.main:app --reload`) against `./data/beaker.db`, while keeping `Dockerfile` and `docker-compose.yml` valid for deployment.
 
 ---
 
-## 3. UI Design & Reuse from `mupplelabs/PartLens`
-* **Visual Reference:** Before building templates, inspect the public repository `https://github.com/mupplelabs/PartLens` (`frontend/`).
-* **Design Tokens:** Adapt the CSS variables, dark-mode color palette (anthracite / deep slate), monospace typography for technical values, and HUD/card aesthetics from PartLens (supplemented by an optional light-mode toggle).
-* **Touch-First Kiosk UX:** All interactive kiosk controls (`+1`, `-1`, QR scan, fill-level buttons, PIN pad) must have a minimum touch target of `48x48px`.
-* **Resistor Color-Code Widget:** Port the bidirectional 4-/5-band resistor color-code decoder (color bands ↔ resistance value + E-series alignment) from `mupplelabs/PartLens` as a pure client-side Alpine.js/SVG tool inside the electronics module in Phase 1.
+## 3. UI & Kiosk Standards
+* **Adaptive App-Shell:** Maintain the full-width top bar, collapsible domain sidebar, Desktop/Touch-Kiosk toggle (`>= 48x48px` touch targets in kiosk mode), and slide-over drawers (`Item Detail`, `Workbench Tools`).
+* **Dark-Mode Footprints:** Render dark-line footprint SVGs/PNGs on high-contrast light/neutral preview badges.
 
 ---
 
@@ -34,31 +37,29 @@ This document defines mandatory engineering and workflow rules for AI coding age
 ```text
 beaker/
 ├── app/
-│   ├── main.py                  # FastAPI app, lifespan (SQLite WAL, bootstrap)
+│   ├── main.py                  # FastAPI lifespan (SQLite WAL, bootstrap)
 │   ├── config.py                # Pydantic settings (.env)
-│   ├── database.py              # Async engine, session, PRAGMA setup
-│   ├── models/                  # SQLModel tables (User, Role, StorageLocation, Category, Item, ItemStock, StockTransaction, Project, ProjectBomItem, PartLensExportQueue)
-│   ├── schemas/                 # Pydantic request/response & LLM structured output schemas
-│   ├── services/                # Business logic (Inventory, Auth, LLM, QR, Backup, Restock, Hardware)
+│   ├── database.py              # Async engine, session, PRAGMAs
+│   ├── models/                  # User, Role, StorageLocation, Category, Item, ItemStock, StockTransaction, Project, ProjectBomItem, PartLensExportQueue, SystemSetting, AiUsageLog
+│   ├── schemas/                 # Pydantic API & LLM structured output schemas
+│   ├── services/                # Inventory, Auth, LLM, QR, Backup, Restock, Hardware, Settings
 │   ├── routers/                 # HTML views (HTMX) & JSON API endpoints
 │   ├── templates/               # Jinja2 templates & HTMX partials
 │   └── static/                  # Local CSS, Alpine.js, HTMX, html5-qrcode
-├── plugins/
-│   └── electronics/             # manifest.yaml, schema.py, prompt.txt, tools/, data/footprints/
-├── scripts/
-│   └── sync_footprints.py       # Developer maintenance script for offline footprint catalog
-├── alembic/                     # Database migrations
+├── plugins/electronics/         # manifest.yaml, schema.py, prompt.txt, tools/, data/footprints/
+├── scripts/sync_footprints.py   # Offline footprint sync script
+├── alembic/                     # DB migrations
+├── tests/                       # Pytest test suite
 ├── Dockerfile
 ├── docker-compose.yml
 ├── SPEC.md
-├── AGENTS.md
-└── THIRD_PARTY_NOTICES.md
+└── AGENTS.md
 ```
 
 ---
 
-## 5. Phase Completion Checklist
-* Local Python `.venv` setup, Alembic migrations, and SQLite initialization (`./data/beaker.db`) run cleanly without errors.
-* FastAPI application starts cleanly via Uvicorn and serves the Kiosk UI without missing static assets.
-* `Dockerfile` and `docker-compose.yml` are present and valid for server deployment (verified via `docker compose` only if Docker is running locally).
-* All core workflows of the active phase are verified via automated `pytest` tests.
+## 5. Task Modes & Skill Policy (Strict Token Cap)
+Local skills under `.agents/skills/` are **NOT** to be invoked proactively.
+* **`[FIX]` Mode (Default for bugfixes):** Minimal-invasive fix only. Reproduce with 1 targeted test, fix root cause, verify in `.venv`, and **skip all UX skills and `SPEC.md` reads completely**.
+* **`[FEAT]` Mode (New screens/workflows only):** Invoke **at most 2 skills** (`ux-preflight`, `ux-flows`, or `ux-fix` only when requested).
+* **Never** invoke `ux-figma-audit`, `ux-methods`, or `ux-justify` unless explicitly asked. Do **not** commit `.agents/`.

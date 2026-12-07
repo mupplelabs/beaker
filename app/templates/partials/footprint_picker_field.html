@@ -1,0 +1,177 @@
+{% set _fp_id = fp_input_id | default("edit-fp-" ~ item.id) %}
+{% set _fp_val = fp_initial_val | default("") %}
+{% set _fp_img = fp_initial_img | default("") %}
+{% set _fp_lib = fp_initial_lib | default("") %}
+
+<div
+  class="fp-picker-root"
+  x-data="itemFootprintAutocomplete()"
+  data-fp-value="{{ _fp_val }}"
+  data-fp-img="{{ _fp_img }}"
+  data-fp-lib="{{ _fp_lib }}"
+  @click.outside="dropdownOpen = false"
+  style="margin-block-end: 16px;"
+>
+  <div class="footprint-light-card" style="margin-block-end: 0; align-items: flex-start;">
+    <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
+      <img
+        x-show="fpImg"
+        {% if not _fp_img %}x-cloak{% endif %}
+        :src="fpImg"
+        src="{{ _fp_img }}"
+        :alt="fpValue || 'Footprint'"
+      >
+      <span
+        x-show="!fpImg"
+        {% if _fp_img %}x-cloak{% endif %}
+        class="mono"
+        style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+      >KiCad</span>
+    </div>
+
+    <div style="flex: 1; min-inline-size: 0;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; flex-wrap: wrap;">
+        <label for="{{ _fp_id }}" style="margin: 0; font-size: 0.84rem; font-weight: 600; color: var(--text-bright);">
+          {{ t("capture.field_footprint") }}
+        </label>
+        <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);" x-text="fpLib">{{ _fp_lib }}</span>
+      </div>
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch;">
+        <div class="fp-autocomplete-wrap">
+          <input
+            type="text"
+            id="{{ _fp_id }}"
+            name="attr_footprint"
+            class="mono"
+            value="{{ _fp_val }}"
+            x-model="fpValue"
+            @input.debounce.200ms="onInput($event.target.value)"
+            @focus="onFocus()"
+            @keydown="onKeydown($event)"
+            placeholder="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            style="inline-size: 100%;"
+          >
+
+          <div
+            class="fp-autocomplete-dropdown"
+            x-show="dropdownOpen && suggestions.length > 0"
+            x-cloak
+            role="listbox"
+            aria-label="{{ t('capture.field_footprint') }}"
+          >
+            <template x-for="(fp, sIdx) in suggestions" :key="fp.id">
+              <button
+                type="button"
+                class="fp-autocomplete-option"
+                :class="activeIdx === sIdx ? 'is-active' : ''"
+                role="option"
+                :aria-selected="activeIdx === sIdx"
+                @mousedown.prevent="pickSuggestion(fp)"
+              >
+                <span class="fp-autocomplete-thumb">
+                  <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
+                  <span x-show="!fp.image_url" class="mono" style="font-size: 0.6rem; color: #475569;">KiCad</span>
+                </span>
+                <span style="min-inline-size: 0; flex: 1;">
+                  <span
+                    class="mono"
+                    style="display: block; font-size: 0.78rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+                    x-text="fp.name"
+                  ></span>
+                  <span
+                    class="mono"
+                    style="display: block; font-size: 0.68rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+                    x-text="fp.id"
+                  ></span>
+                </span>
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn"
+          style="flex-shrink: 0; font-size: 0.82rem;"
+          @click="openCatalog()"
+        >
+          📐 {{ t("capture.browse_footprints") }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <dialog x-ref="fpDialog" class="kiosk-dialog" aria-label="{{ t('footprints.modal_title') }}">
+    <div class="dialog-header">
+      <div>
+        <h3 style="margin: 0; font-size: 1.1rem; color: var(--text-bright);">
+          {{ t("footprints.modal_title") }}
+        </h3>
+        <p style="margin: 2px 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+          {{ t("footprints.modal_subtitle") }}
+        </p>
+      </div>
+      <button type="button" class="btn" @click="closeCatalog()">{{ t("common.close") }}</button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="field-group" style="margin-block-end: 10px;">
+        <label for="{{ _fp_id }}-catalog-q">{{ t("footprints.search_label") }}</label>
+        <input
+          type="search"
+          id="{{ _fp_id }}-catalog-q"
+          x-model="query"
+          @input.debounce.220ms="searchCatalog()"
+          placeholder="{{ t('footprints.search_placeholder') }}"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+        {% for grp_key, grp_lbl in [
+          ("all", t("footprints.group_all")),
+          ("resistor", t("footprints.group_resistor")),
+          ("capacitor", t("footprints.group_capacitor")),
+          ("ic", t("footprints.group_ic")),
+          ("transistor", t("footprints.group_transistor")),
+          ("diode", t("footprints.group_diode")),
+          ("led", t("footprints.group_led")),
+          ("connector", t("footprints.group_connector")),
+          ("module", t("footprints.group_module"))
+        ] %}
+          <button
+            type="button"
+            class="btn"
+            style="padding: 6px 12px; font-size: 0.82rem;"
+            :class="group === '{{ grp_key }}' ? 'btn-primary' : ''"
+            @click="setGroup('{{ grp_key }}')"
+          >
+            {{ grp_lbl }}
+          </button>
+        {% endfor %}
+      </div>
+
+      <div class="footprint-grid">
+        <template x-for="fp in results" :key="fp.id">
+          <button type="button" class="footprint-tile" @click="selectFootprint(fp)">
+            <div class="footprint-thumb">
+              <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
+              <span x-show="!fp.image_url" style="font-size: 0.72rem; color: #475569;">{{ t("footprints.preview_unavailable") }}</span>
+            </div>
+            <div class="mono" style="font-size: 0.76rem; font-weight: 700; word-break: break-word;" x-text="fp.name"></div>
+            <div style="font-size: 0.7rem; color: var(--text-secondary);" x-text="fp.library"></div>
+          </button>
+        </template>
+      </div>
+
+      <div class="empty-state" x-show="!loading && results.length === 0" x-cloak style="margin-top: 12px;">
+        <p style="margin: 0;">{{ t("footprints.no_results") }}</p>
+      </div>
+    </div>
+  </dialog>
+</div>

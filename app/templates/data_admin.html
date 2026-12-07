@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ t("data.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("data.heading") }}</h1>
+    <p class="page-subtitle">{{ t("data.subheading") }}</p>
+  </div>
+</div>
+
+{% if backup_created %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("data.backup_created_msg", name=backup_created) }}</strong>
+  </div>
+{% endif %}
+
+{% if imported_count is not none %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong>✓ {{ t("data.import_success", imported=imported_count, skipped=skipped_count or 0) }}</strong>
+  </div>
+{% endif %}
+
+<div class="split-layout" style="margin-bottom: 24px;">
+  <!-- SQLite Online Backup + ZIP -->
+  <section class="panel" aria-labelledby="backup-heading">
+    <h2 id="backup-heading" style="margin-top: 0; font-size: 1.1rem;">{{ t("data.backup_title") }}</h2>
+    <p style="color: var(--text-secondary); font-size: 0.9rem;">{{ t("data.backup_desc") }}</p>
+
+    <form action="/admin/backups/create" method="POST" style="margin-bottom: 18px;">
+      <button type="submit" class="btn btn-primary" style="width: 100%;">
+        {{ t("data.create_backup_btn") }}
+      </button>
+    </form>
+
+    <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("data.existing_backups") }}</h3>
+    {% if backups %}
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        {% for b in backups %}
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-sm);">
+            <div>
+              <div class="mono" style="font-size: 0.82rem; font-weight: 700;">{{ b.filename }}</div>
+              <div style="font-size: 0.75rem; color: var(--text-secondary);">{{ b.size_kb }} KB · {{ b.modified_at }}</div>
+            </div>
+            <a href="/api/backups/{{ b.filename }}" class="btn">{{ t("data.download_btn") }}</a>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p style="color: var(--text-secondary); font-size: 0.88rem; margin: 0;">{{ t("data.no_backups") }}</p>
+    {% endif %}
+
+    <hr style="border: none; border-top: 1px solid var(--border); margin: 20px 0;">
+    <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("data.export_title") }}</h3>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+      <a href="/api/export/inventory.csv" class="btn">↓ {{ t("data.export_csv_btn") }}</a>
+      <a href="/api/export/inventory.json" class="btn">↓ {{ t("data.export_json_btn") }}</a>
+    </div>
+  </section>
+
+  <!-- CSV Spreadsheet Import with Column-Mapping Preview -->
+  <section class="panel" aria-labelledby="csv-import-heading">
+    <h2 id="csv-import-heading" style="margin-top: 0; font-size: 1.1rem;">{{ t("data.import_title") }}</h2>
+    <p style="color: var(--text-secondary); font-size: 0.9rem;">{{ t("data.import_desc") }}</p>
+
+    <form
+      action="/admin/import/preview"
+      method="POST"
+      enctype="multipart/form-data"
+      hx-post="/admin/import/preview"
+      hx-target="#csv-mapping-stage"
+      hx-swap="innerHTML"
+      hx-encoding="multipart/form-data"
+      hx-indicator="#csv-preview-spinner"
+    >
+      <div class="field-group">
+        <label for="csv-upload-file">{{ t("data.csv_file_label") }} *</label>
+        <input type="file" id="csv-upload-file" name="csv_file" accept=".csv,text/csv" required>
+      </div>
+      <button type="submit" class="btn btn-primary">
+        <span id="csv-preview-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        <span>{{ t("data.preview_btn") }}</span>
+      </button>
+    </form>
+
+    <div id="csv-mapping-stage" style="margin-top: 18px;"></div>
+  </section>
+</div>
+{% endblock %}

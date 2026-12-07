@@ -1,0 +1,104 @@
+{% set attrs = s.item.attributes or {} %}
+<tr id="dash-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
+  <td class="td-card-main">
+    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+      {% if s.item.image_path %}
+        <img
+          src="{{ s.item.image_path }}"
+          alt="{{ s.item.name }}"
+          loading="lazy"
+          style="width: 38px; height: 38px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
+        >
+      {% endif %}
+      <div style="min-width: 0;">
+        <a
+          href="/items/{{ s.item.id }}"
+          @click.prevent="openItemDrawer({{ s.item.id }})"
+          style="font-weight: 700; color: var(--text-bright); text-decoration: none; display: block; word-break: break-word;"
+        >
+          {{ s.item.name }}
+        </a>
+        <div style="display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 3px; font-size: 0.75rem; color: var(--text-secondary);">
+          <span class="mono">{{ s.item.code }}</span>
+          {% if attrs.get("value") %}
+            <span class="tech-chip">{{ attrs.get("value") }}</span>
+          {% endif %}
+          {% if attrs.get("package") %}
+            <span class="tech-chip">{{ attrs.get("package") }}</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </td>
+
+  <td class="td-card-bin">
+    {% if s.stocks %}
+      <a
+        href="/locations/{{ s.stocks[0][1].id }}"
+        class="bin-chip badge mono"
+        style="text-decoration: none; color: var(--cyan);"
+        title="{{ s.stocks[0][2] }}"
+      >
+        {{ s.stocks[0][1].name }}
+      </a>
+      {% if (s.stocks | length) > 1 %}
+        <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">+{{ (s.stocks | length) - 1 }}</span>
+      {% endif %}
+    {% else %}
+      <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
+    {% endif %}
+  </td>
+
+  <td class="num-col td-card-stock">
+    <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+    {% if s.item.restock_status.value == "ORDERED" %}
+      <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+    {% elif s.is_low_stock %}
+      <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+    {% endif %}
+  </td>
+
+  <td class="td-card-actions">
+    {% if s.stocks %}
+      {% set primary_loc = s.stocks[0][1] %}
+      <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#dash-item-row-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="-1">
+          <input type="hidden" name="view_mode" value="dashboard_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ s.item.name }}">−1</button>
+        </form>
+
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#dash-item-row-{{ s.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ s.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="delta" value="1">
+          <input type="hidden" name="view_mode" value="dashboard_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ s.item.name }}">+1</button>
+        </form>
+      </div>
+    {% else %}
+      <div style="display: flex; justify-content: flex-end;">
+        <a
+          href="/items/{{ s.item.id }}"
+          class="btn"
+          style="padding: 6px 12px;"
+          @click.prevent="openItemDrawer({{ s.item.id }})"
+        >→</a>
+      </div>
+    {% endif %}
+  </td>
+</tr>

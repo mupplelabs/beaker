@@ -1,0 +1,407 @@
+{# =========================================================================
+   Reusable Interactive Bounding-Box & Crosshair Photo Stage (PartLens Style)
+   Parameters:
+     - image_url (str): URL of the captured/overview image (required)
+     - image_alt (str, optional): Accessible alt text for the image
+     - boxes (list, optional): Normalized [0..1] detection boxes
+     - inspector_mode (bool, optional): True when embedded inside footprintPicker
+     - stage_id (str, optional): Unique suffix for SVG <mask> ID
+   ========================================================================= #}
+{% set eff_boxes = boxes if (boxes is defined and boxes) else [] %}
+{% set is_inspector = inspector_mode if (inspector_mode is defined) else false %}
+{% set uid = stage_id if (stage_id is defined and stage_id) else (range(10000, 99999) | random) %}
+{% set mask_id = "bbox-spotlight-mask-" ~ uid %}
+{% set ns_boxes = namespace(items=[]) %}
+{% for b in eff_boxes %}
+  {% set ns_boxes.items = ns_boxes.items + [{
+    "idx": loop.index0,
+    "group": (b.group_index if (b.group_index is defined and b.group_index) else loop.index),
+    "xmin": (b.xmin | float),
+    "ymin": (b.ymin | float),
+    "xmax": (b.xmax | float),
+    "ymax": (b.ymax | float),
+    "label": (b.label if (b.label is defined and b.label) else ""),
+    "ocr": (b.ocr_text if (b.ocr_text is defined and b.ocr_text) else "")
+  }] %}
+{% endfor %}
+
+<div
+  class="photo-bbox-stage-shell"
+  x-data="bboxPhotoStage()"
+  data-inspector-mode="{{ 'true' if is_inspector else 'false' }}"
+  data-boxes="{{ ns_boxes.items | tojson | forceescape }}"
+  @beaker-stage-focus-box.window="onExternalFocusBox($event.detail)"
+  @beaker-stage-select-group.window="onExternalGroupSelect($event.detail)"
+  @beaker-stage-step-zoom.window="onExternalStepZoom($event.detail)"
+  @beaker-stage-reset-zoom.window="resetZoom()"
+  @beaker-stage-restore-viewport.window="onRestoreStageViewport($event.detail)"
+  @beaker-stage-box-reset.window="clearHoveredBox()"
+>
+  <div
+    class="photo-bbox-viewport"
+    x-ref="viewportEl"
+    :class="{ 'is-zoomed': zoomScale > 1.01, 'is-panning': isPanning }"
+    @wheel.prevent="onWheelZoom($event)"
+    @pointerdown="onPointerDown($event)"
+    @pointermove="onPointerMove($event)"
+    @pointerup="onPointerUp($event)"
+    @pointercancel="onPointerUp($event)"
+    @click.capture="onViewportClickCapture($event)"
+  >
+    <div
+      class="photo-bbox-stage"
+      x-ref="stageEl"
+      :class="isAnimatingZoom ? 'is-animating-zoom' : ''"
+      :style="stageTransformStyle()"
+      @mousemove="onStageMouseMove($event)"
+      @mouseleave="onStageMouseLeave()"
+    >
+      <img
+        x-ref="stageImg"
+        src="{{ image_url }}"
+        alt="{{ image_alt | default('Component preview') }}"
+        draggable="false"
+      >
+
+      <svg
+        class="bbox-overlay-svg"
+        viewBox="0 0 1000 1000"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <mask id="{{ mask_id }}" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+            <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+            <rect
+              :x="spotlightRect.x"
+              :y="spotlightRect.y"
+              :width="spotlightRect.w"
+              :height="spotlightRect.h"
+              rx="8"
+              fill="black"
+            ></rect>
+          </mask>
+        </defs>
+
+        <!-- PartLens Spotlight Dimmer: dims everything outside hovered box -->
+        <rect
+          x="0"
+          y="0"
+          width="1000"
+          height="1000"
+          fill="rgba(9, 13, 22, 0.62)"
+          mask="url(#{{ mask_id }})"
+          class="bbox-spotlight-dimmer"
+          :class="hoveredBox !== null ? 'is-active' : ''"
+          pointer-events="none"
+        ></rect>
+
+        <!-- Live Normalized Cursor Crosshair (pointer-events: none) -->
+        <g
+          class="bbox-crosshair-group"
+          x-show="crosshairVisible"
+          x-cloak
+          pointer-events="none"
+          style="pointer-events: none;"
+        >
+          <line
+            x1="0"
+            :y1="crosshairY"
+            x2="1000"
+            :y2="crosshairY"
+            class="bbox-crosshair-line"
+          ></line>
+          <line
+            :x1="crosshairX"
+            y1="0"
+            :x2="crosshairX"
+            y2="1000"
+            class="bbox-crosshair-line"
+          ></line>
+        </g>
+
+        <!-- Interactive Bounding Boxes (SSR baseline + Live Reactive Inspector Boxes) -->
+        <g {% if is_inspector %}x-show="!inspectorDynamicReady"{% endif %}>
+          {% set grp_counts = namespace(map={}) %}
+          {% for b in eff_boxes %}
+            {% set bx = (b.xmin * 1000) | round(1) %}
+            {% set by = (b.ymin * 1000) | round(1) %}
+            {% set bw = ((b.xmax - b.xmin) * 1000) | round(1) %}
+            {% set bh = ((b.ymax - b.ymin) * 1000) | round(1) %}
+            {% set g_num = b.group_index if (b.group_index is defined and b.group_index) else loop.index %}
+            {% set g_idx0 = g_num - 1 %}
+            {% set local_b_idx = grp_counts.map.get(g_num, 0) %}
+            {% set _ = grp_counts.map.update({g_num: local_b_idx + 1}) %}
+            {% set tag_y = by if by >= 36 else (by + 4) %}
+            <g
+              style="cursor: pointer;"
+              @mouseenter="setHoveredBox({{ bx }}, {{ by }}, {{ bw }}, {{ bh }}, {{ loop.index0 }})"
+              @mouseleave="clearHoveredBox({{ loop.index0 }})"
+              {% if is_inspector %}
+                @click="selectBoxOnStage({{ g_idx0 }}, {{ local_b_idx }}); selectItem({{ g_idx0 }})"
+                @dblclick.stop.prevent="openBoxInLoupe({{ g_idx0 }}, {{ local_b_idx }})"
+              {% else %}
+                @dblclick.stop.prevent="toggleZoomBox({{ loop.index0 }})"
+                {% if b.item_id is defined and b.item_id %}
+                  @click="$dispatch('beaker-open-item-drawer', { itemId: {{ b.item_id }} })"
+                {% endif %}
+              {% endif %}
+            >
+              <rect
+                x="{{ bx }}"
+                y="{{ by }}"
+                width="{{ bw }}"
+                height="{{ bh }}"
+                rx="8"
+                class="bbox-rect"
+                {% if is_inspector %}
+                  :class="{
+                    'bbox-rect-active': currentIndex === {{ g_idx0 }} && isIncluded({{ g_idx0 }}),
+                    'bbox-rect-hovered': hoveredBox && hoveredBox.idx === {{ loop.index0 }},
+                    'bbox-rect-excluded': !isIncluded({{ g_idx0 }})
+                  }"
+                {% else %}
+                  :class="hoveredBox && hoveredBox.idx === {{ loop.index0 }} ? 'bbox-rect-hovered' : ''"
+                {% endif %}
+              >
+                <title>#{{ g_num }}{% if b.label is defined and b.label %} {{ b.label }}{% endif %}{% if b.package is defined and b.package %} ({{ b.package }}){% endif %}</title>
+              </rect>
+              <g :transform="tagTransform({{ bx }}, {{ tag_y }})">
+                <rect
+                  x="0"
+                  y="0"
+                  width="62"
+                  height="34"
+                  rx="6"
+                  class="bbox-tag-bg"
+                  {% if is_inspector %}
+                    :class="currentIndex === {{ g_idx0 }} ? 'bbox-tag-bg-active' : ''"
+                    :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.35;'"
+                  {% endif %}
+                ></rect>
+                <text
+                  x="31"
+                  y="25"
+                  text-anchor="middle"
+                  class="bbox-tag-text"
+                  {% if is_inspector %}
+                    :style="isIncluded({{ g_idx0 }}) ? '' : 'opacity: 0.45;'"
+                  {% endif %}
+                >#{{ g_num }}</text>
+              </g>
+            </g>
+          {% endfor %}
+        </g>
+      </svg>
+
+      {% if is_inspector %}
+        <!-- Live HTML Bounding-Box Layer (HTML <template x-for> avoids SVG namespace parsing limits) -->
+        <div
+          class="bbox-live-html-layer"
+          x-show="inspectorDynamicReady"
+          x-cloak
+        >
+          <template x-for="rb in allFlatBoxes()" :key="rb.id">
+            <div
+              class="bbox-html-rect"
+              :class="{
+                'is-active': currentIndex === rb.itemIdx && isIncluded(rb.itemIdx),
+                'is-selected-instance': currentIndex === rb.itemIdx && activeBoxIndexFor(rb.itemIdx) === rb.localIdx && itemBoxCount(rb.itemIdx) > 1,
+                'is-transform-active': isTransformableBox(rb),
+                'is-transforming': isTransformingBox(rb),
+                'is-hovered': hoveredBox && hoveredBox.idx === rb.flatIdx,
+                'is-excluded': !isIncluded(rb.itemIdx)
+              }"
+              :style="`left: ${(rb.x * 100).toFixed(2)}%; top: ${(rb.y * 100).toFixed(2)}%; width: ${(rb.w * 100).toFixed(2)}%; height: ${(rb.h * 100).toFixed(2)}%;`"
+              @mouseenter="setHoveredBox(rb.svgX, rb.svgY, rb.svgW, rb.svgH, rb.flatIdx)"
+              @mouseleave="clearHoveredBox(rb.flatIdx)"
+              @pointerdown="onBoxBodyPointerDown($event, rb)"
+              @pointermove="onBoxTransformPointerMove($event)"
+              @pointerup="onBoxTransformPointerUp($event)"
+              @pointercancel="onBoxTransformPointerUp($event)"
+              @click="selectBoxOnStage(rb.itemIdx, rb.localIdx)"
+              @dblclick.stop.prevent="openBoxInLoupe(rb.itemIdx, rb.localIdx)"
+            >
+              <span
+                class="bbox-html-tag mono"
+                :class="currentIndex === rb.itemIdx ? 'is-active' : ''"
+                :style="`transform: scale(${Math.max(0.25, Math.min(1, 1 / (zoomScale || 1))).toFixed(3)}); transform-origin: top left;`"
+                x-text="'#' + (rb.itemIdx + 1)"
+              ></span>
+
+              <!-- 8 Interactive Transform Handles (4 corners: nw, ne, sw, se + 4 edges: n, s, w, e) -->
+              <div
+                class="bbox-transform-handles"
+                x-show="isTransformableBox(rb)"
+                x-cloak
+              >
+                <span
+                  class="bbox-transform-handle bbox-handle-corner bbox-handle-nw"
+                  data-handle="nw"
+                  aria-label="Resize north-west"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'nw')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-edge bbox-handle-n"
+                  data-handle="n"
+                  aria-label="Resize north"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'n')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-corner bbox-handle-ne"
+                  data-handle="ne"
+                  aria-label="Resize north-east"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'ne')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-edge bbox-handle-e"
+                  data-handle="e"
+                  aria-label="Resize east"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'e')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-corner bbox-handle-se"
+                  data-handle="se"
+                  aria-label="Resize south-east"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'se')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-edge bbox-handle-s"
+                  data-handle="s"
+                  aria-label="Resize south"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 's')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-corner bbox-handle-sw"
+                  data-handle="sw"
+                  aria-label="Resize south-west"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'sw')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+                <span
+                  class="bbox-transform-handle bbox-handle-edge bbox-handle-w"
+                  data-handle="w"
+                  aria-label="Resize west"
+                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'w')"
+                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
+                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
+                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @click.stop.prevent
+                  @dblclick.stop.prevent
+                ></span>
+              </div>
+            </div>
+          </template>
+        </div>
+      {% endif %}
+
+      {% if is_inspector %}
+        <!-- Interactive Mouse & Touch Box-Drawing Layer (+ Box zeichnen) -->
+        <div
+          class="bbox-draw-surface"
+          x-show="drawBoxMode"
+          x-cloak
+          @mousedown.prevent.stop="onDrawMouseDown($event)"
+          @mousemove.prevent.stop="onDrawMouseMove($event)"
+          @mouseup.prevent.stop="onDrawMouseUp($event)"
+          @mouseleave="onDrawMouseUp($event)"
+          @touchstart.prevent.stop="onDrawTouchStart($event)"
+          @touchmove.prevent.stop="onDrawTouchMove($event)"
+          @touchend.prevent.stop="onDrawTouchEnd($event)"
+          @touchcancel="cancelDrawBoxGesture()"
+        >
+          <div
+            class="bbox-draw-preview-rect"
+            x-show="drawDraft !== null"
+            x-cloak
+            :style="drawDraftStyle()"
+          ></div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if not is_inspector %}
+    <!-- Stage Zoom & Box Focus Controls (Standalone Stage Only) -->
+    <div class="bbox-zoom-toolbar" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
+      <div class="bbox-zoom-btn-group">
+        <button
+          type="button"
+          class="bbox-zoom-btn mono"
+          @click="stepZoom(-1)"
+          :disabled="zoomScale <= 1.01"
+          aria-label="{{ t('capture.zoom_out_btn') }}"
+          title="{{ t('capture.zoom_out_btn') }}"
+        >−</button>
+
+        <button
+          type="button"
+          class="bbox-zoom-btn bbox-zoom-readout mono"
+          @click="resetZoom()"
+          :disabled="zoomScale <= 1.01"
+          aria-label="{{ t('capture.zoom_reset_btn') }}"
+          title="{{ t('capture.zoom_reset_btn') }}"
+          x-text="Math.round(zoomScale * 100) + '%'"
+        >100%</button>
+
+        <button
+          type="button"
+          class="bbox-zoom-btn mono"
+          @click="stepZoom(1)"
+          :disabled="zoomScale >= maxZoom - 0.05"
+          aria-label="{{ t('capture.zoom_in_btn') }}"
+          title="{{ t('capture.zoom_in_btn') }}"
+        >+</button>
+      </div>
+
+      {% if eff_boxes %}
+        <div class="bbox-zoom-btn-group">
+          <button
+            type="button"
+            class="bbox-zoom-btn bbox-zoom-box-btn"
+            :class="focusedBoxIdx !== null && zoomScale > 1.05 ? 'is-active' : ''"
+            @click="zoomToActiveBox(1)"
+            title="{{ t('capture.zoom_box_hint') }}"
+          >
+            <span aria-hidden="true">🔍</span>
+            <span>{{ t("capture.zoom_box_btn") }}</span>
+          </button>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
