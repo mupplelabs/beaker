@@ -181,10 +181,16 @@ async def test_issue9_location_and_item_crud_with_stock_safety_and_rbac(
     bin01_after = next(x for x in locs_after if x["id"] == sub_bin["id"])
     assert bin01_after["parent_id"] == cab["id"]
 
-    # 4. Edit existing Item in Detail Drawer via HTMX
-    drawer_edit = await client.get(f"/items/{item_id}/drawer?edit=1")
-    assert drawer_edit.status_code == 200
-    assert f'action="/items/{item_id}/update"' in drawer_edit.text
+    # 4. Quick-View Drawer links Edit Item to full view (/items/{id}?edit=1), where central edit form updates item
+    drawer_view = await client.get(f"/items/{item_id}/drawer")
+    assert drawer_view.status_code == 200
+    assert f'href="/items/{item_id}?edit=1"' in drawer_view.text
+    assert f'action="/items/{item_id}/update"' not in drawer_view.text
+
+    full_edit = await client.get(f"/items/{item_id}?edit=1")
+    assert full_edit.status_code == 200
+    assert f'action="/items/{item_id}/update"' in full_edit.text
+    assert "isEditing: true" in full_edit.text
 
     upd_drawer = await client.post(
         f"/items/{item_id}/update",

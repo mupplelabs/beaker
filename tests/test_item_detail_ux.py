@@ -219,13 +219,18 @@ async def test_inline_edit_drawer_full_view_hide_and_footprint_picker(client: As
     assert chosen_fp_id in saved_page.text
     assert "Panasonic" in saved_page.text
 
-    # 3. Quick-View Drawer embeds footprintPicker AND hides 'Vollansicht öffnen ↗' when already on /items/{id}
+    # 3. Quick-View Drawer is read-only (no duplicate inline edit form), links Edit Item -> /items/{id}?edit=1,
+    #    and hides 'Vollansicht öffnen ↗' when already on /items/{id}
     drawer_from_inv = await client.get(
         f"/items/{item_id}/drawer",
         headers={"HX-Request": "true", "HX-Current-URL": "http://testserver/inventory"},
     )
     assert drawer_from_inv.status_code == 200
-    assert 'x-data="itemFootprintAutocomplete()"' in drawer_from_inv.text
+    assert f'action="/items/{item_id}/update"' not in drawer_from_inv.text
+    assert 'x-data="itemFootprintAutocomplete()"' not in drawer_from_inv.text
+    assert "editingItem" not in drawer_from_inv.text
+    assert "drawerEditing" not in drawer_from_inv.text
+    assert f'href="/items/{item_id}?edit=1"' in drawer_from_inv.text
     assert "Vollansicht öffnen ↗" in drawer_from_inv.text
 
     drawer_from_self = await client.get(
@@ -234,6 +239,21 @@ async def test_inline_edit_drawer_full_view_hide_and_footprint_picker(client: As
     )
     assert drawer_from_self.status_code == 200
     assert "Vollansicht öffnen ↗" not in drawer_from_self.text
+
+    # 4. GET /items/{id}?edit=1 opens directly in active edit mode (isEditing=true) with left specs/QR visible
+    edit_detail = await client.get(f"/items/{item_id}?edit=1")
+    assert edit_detail.status_code == 200
+    ehtml = edit_detail.text
+    assert "isEditing: true" in ehtml
+    assert "window.history.replaceState" in ehtml
+    assert "this.stripUrlParams(['edit', 'saved'])" in ehtml
+
+    edit_card_open = ehtml.split('id="item-detail-edit-card"', 1)[1].split(">", 1)[0]
+    assert "x-cloak" not in edit_card_open
+    stock_pane_open = ehtml.split('id="item-detail-stock-audit-pane"', 1)[1].split(">", 1)[0]
+    assert "x-cloak" in stock_pane_open
+    specs_aside_edit = ehtml.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    assert 'class="qr-box"' in specs_aside_edit
 
 
 async def test_clickable_category_breadcrumbs_and_recursive_inventory_filter(

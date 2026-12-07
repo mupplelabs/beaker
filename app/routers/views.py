@@ -2261,7 +2261,6 @@ async def _render_item_drawer_response(
     current_user: CurrentUserContext,
     item_id: int,
     *,
-    edit_mode: bool = False,
     item_saved: bool = False,
 ) -> HTMLResponse:
     summary = await InventoryService.get_item_summary(session, item_id)
@@ -2277,7 +2276,6 @@ async def _render_item_drawer_response(
         box_size=3,
         border=1,
     )
-    cat_paths = await InventoryService.build_category_paths(session)
     category_path = await InventoryService.resolve_category_chain(session, summary.item.category_id)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
@@ -2293,8 +2291,6 @@ async def _render_item_drawer_response(
         category_path=category_path,
         fp_resolved=fp_resolved,
         item_qr_svg=item_qr_svg,
-        cat_paths=cat_paths,
-        edit_mode=edit_mode,
         item_saved=item_saved,
         is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
@@ -2306,7 +2302,6 @@ async def _render_item_drawer_response(
 async def item_detail_drawer_partial(
     item_id: int,
     request: Request,
-    edit: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -2315,7 +2310,6 @@ async def item_detail_drawer_partial(
         session,
         current_user,
         item_id,
-        edit_mode=bool(edit),
     )
 
 
@@ -2386,7 +2380,6 @@ async def update_item_form(
             session,
             current_user,
             item_id,
-            edit_mode=False,
             item_saved=True,
         )
         resp.headers["HX-Trigger"] = "beakerItemUpdated"
@@ -2398,7 +2391,7 @@ async def update_item_form(
 async def item_detail_view(
     item_id: int,
     request: Request,
-    edit: int = Query(default=0),
+    edit: str | None = Query(default=None),
     saved: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
@@ -2417,6 +2410,11 @@ async def item_detail_view(
     )
     qr_svg = QrService.generate_svg(summary.item.code or f"BKR:ITEM:{item_id}", box_size=6, border=2)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=10, item_id=item_id)
+    can_edit = current_user.has_any_permission("item:update", "location:manage")
+    is_edit = (
+        bool(edit and str(edit).strip().lower() not in ("0", "false", "no", "off"))
+        and can_edit
+    )
 
     ctx = await _base_context(
         request,
@@ -2432,7 +2430,7 @@ async def item_detail_view(
         fp_resolved=fp_resolved,
         qr_svg=qr_svg,
         recent_transactions=recent_tx,
-        edit_mode=bool(edit),
+        edit_mode=is_edit,
         item_saved=bool(saved),
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)

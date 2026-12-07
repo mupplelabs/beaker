@@ -132,8 +132,12 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
 
     drawer = await client.get(f"/items/{item_id}/drawer")
     assert drawer.status_code == 200
-    assert 'inputmode="decimal"' in drawer.text
+    assert f'href="/items/{item_id}?edit=1"' in drawer.text
     assert 'class="drawer-sticky-footer"' in drawer.text
+
+    detail_edit = await client.get(f"/items/{item_id}?edit=1")
+    assert detail_edit.status_code == 200
+    assert 'inputmode="decimal"' in detail_edit.text
 
     # 4. CSS verification: safe-area-inset-bottom, 90dvh bottom-sheets, and 48px touch targets
     css = (await client.get("/static/css/beaker.css")).text

@@ -16,8 +16,35 @@
 <div
   id="item-detail-page-root"
   x-data="{
-    isEditing: {{ 'true' if (edit_mode is defined and edit_mode) else 'false' }},
+    isEditing: {{ 'true' if (edit_mode is defined and edit_mode and can_update_items) else 'false' }} || ({{ 'true' if can_update_items else 'false' }} && ['1', 'true'].includes((new URLSearchParams(window.location.search).get('edit') || '').toLowerCase())),
     showAssignLocation: false,
+    init() {
+      if (this.isEditing) {
+        this.$nextTick(() => {
+          if (this.$refs.detailNameInput) {
+            this.$refs.detailNameInput.focus({ preventScroll: window.innerWidth > 960 });
+          }
+        });
+      } else {
+        this.stripUrlParams(['edit', 'saved']);
+      }
+    },
+    stripUrlParams(keys) {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        const url = new URL(window.location.href);
+        let changed = false;
+        for (const k of keys) {
+          if (url.searchParams.has(k)) {
+            url.searchParams.delete(k);
+            changed = true;
+          }
+        }
+        if (changed) {
+          const qs = url.searchParams.toString();
+          window.history.replaceState({}, '', url.pathname + (qs ? '?' + qs : '') + url.hash);
+        }
+      }
+    },
     startDetailEdit() {
       this.isEditing = true;
       this.$nextTick(() => {
@@ -31,6 +58,7 @@
         this.$refs.detailEditForm.reset();
       }
       this.isEditing = false;
+      this.stripUrlParams(['edit', 'saved']);
     }
   }"
 >

@@ -12,7 +12,6 @@
 
 <div
   class="drawer-detail-root"
-  x-data="{ editingItem: {{ 'true' if (edit_mode is defined and edit_mode) else 'false' }} }"
 >
   <div class="drawer-detail-scroll">
     {% if item_saved is defined and item_saved %}
@@ -70,118 +69,10 @@
       </div>
     </div>
 
-    {% if can_update_items %}
-      <!-- ===================================================================
-           Inline HTMX Edit Form inside the Detail Drawer (RBAC: item:update)
-           =================================================================== -->
-      <div x-show="editingItem" {% if not (edit_mode is defined and edit_mode) %}x-cloak{% endif %}>
-        {% if cat_paths is defined and cat_paths %}
-          <datalist id="drawer-categories-datalist-{{ item.id }}">
-            {% for _cid, parts in cat_paths.items() %}
-              <option value="{{ parts | join(' > ') }}"></option>
-            {% endfor %}
-          </datalist>
-        {% endif %}
-
-        <form
-          action="/items/{{ item.id }}/update"
-          method="POST"
-          enctype="multipart/form-data"
-          hx-post="/items/{{ item.id }}/update"
-          hx-encoding="multipart/form-data"
-          hx-target="#item-detail-drawer-body"
-          hx-swap="innerHTML"
-        >
-          <div class="field-group">
-            <label for="drawer-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
-            <input type="text" id="drawer-edit-name-{{ item.id }}" name="name" required value="{{ item.name }}">
-          </div>
-
-          <div class="field-group">
-            <label for="drawer-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
-            <input type="text" id="drawer-edit-desc-{{ item.id }}" name="description" value="{{ item.description or '' }}">
-          </div>
-
-          <div class="field-group">
-            <label for="drawer-edit-cat-{{ item.id }}">{{ t("capture.field_category_path") }}</label>
-            <input
-              type="text"
-              id="drawer-edit-cat-{{ item.id }}"
-              name="category_path_str"
-              list="drawer-categories-datalist-{{ item.id }}"
-              value="{{ summary.category_path | replace(' › ', ' > ') if summary.category_path != '—' else '' }}"
-            >
-          </div>
-
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="drawer-edit-min-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
-              <input type="number" inputmode="decimal" step="any" min="0" id="drawer-edit-min-{{ item.id }}" name="min_quantity" value="{{ item.min_quantity | qty }}" class="mono">
-            </div>
-            <div class="field-group">
-              <label for="drawer-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
-              <input type="text" id="drawer-edit-unit-{{ item.id }}" name="unit" value="{{ item.unit }}" class="mono">
-            </div>
-          </div>
-
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="drawer-edit-val-{{ item.id }}">{{ t("capture.field_value") }}</label>
-              <input type="text" id="drawer-edit-val-{{ item.id }}" name="attr_value" value="{{ attrs.get('value', '') }}" class="mono">
-            </div>
-            <div class="field-group">
-              <label for="drawer-edit-pkg-{{ item.id }}">{{ t("capture.field_package") }}</label>
-              <input type="text" id="drawer-edit-pkg-{{ item.id }}" name="attr_package" value="{{ attrs.get('package', '') }}" class="mono" autocorrect="off" spellcheck="false">
-            </div>
-          </div>
-
-          {% with
-            fp_input_id="drawer-edit-fp-" ~ item.id,
-            fp_initial_val=attrs.get("footprint", ""),
-            fp_initial_img=(fp_resolved.get("image_url", "") if (fp_resolved is defined and fp_resolved) else ""),
-            fp_initial_lib=(fp_resolved.get("library", "") if (fp_resolved is defined and fp_resolved) else "")
-          %}
-            {% include "partials/footprint_picker_field.html" %}
-          {% endwith %}
-
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="drawer-edit-mpn-{{ item.id }}">{{ t("capture.field_mpn") }}</label>
-              <input type="text" id="drawer-edit-mpn-{{ item.id }}" name="attr_mpn" value="{{ attrs.get('mpn', '') }}" class="mono" autocorrect="off" spellcheck="false">
-            </div>
-            <div class="field-group">
-              <label for="drawer-edit-mfr-{{ item.id }}">{{ t("capture.field_manufacturer") }}</label>
-              <input type="text" id="drawer-edit-mfr-{{ item.id }}" name="attr_manufacturer" value="{{ attrs.get('manufacturer', '') }}">
-            </div>
-          </div>
-
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="drawer-edit-volt-{{ item.id }}">{{ t("capture.field_voltage") }}</label>
-              <input type="text" id="drawer-edit-volt-{{ item.id }}" name="attr_voltage" value="{{ attrs.get('voltage', '') }}" class="mono">
-            </div>
-            <div class="field-group">
-              <label for="drawer-edit-ds-{{ item.id }}">{{ t("capture.field_datasheet") }}</label>
-              <input type="url" id="drawer-edit-ds-{{ item.id }}" name="attr_datasheet_url" value="{{ attrs.get('datasheet_url', '') }}" placeholder="https://...">
-            </div>
-          </div>
-
-          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);">
-            <button type="button" class="btn" @click="editingItem = false">
-              {{ t("common.cancel") }}
-            </button>
-            <button type="submit" class="btn btn-accent">
-              ✓ {{ t("item.save_changes_btn") }}
-            </button>
-          </div>
-        </form>
-      </div>
-    {% endif %}
-
     <!-- =====================================================================
          Read & Direct Stock / Location Action Mode
          ===================================================================== -->
-    <div x-show="!editingItem">
+    <div>
       {% if item.description %}
         <p style="margin: 0 0 12px; font-size: 0.84rem; color: var(--text-secondary);">
           {{ item.description }}
@@ -465,16 +356,12 @@
 
     <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
       {% if can_update_items %}
-        <button
-          type="button"
+        <a
+          href="/items/{{ item.id }}?edit=1"
           class="btn drawer-footer-btn"
-          :class="editingItem ? 'btn-primary' : ''"
-          @click="editingItem = !editingItem"
         >
-          <span x-text="editingItem ? '{{ t('item.cancel_edit_btn') }}' : '✏️ {{ t('item.edit_btn') }}'">
-            ✏️ {{ t("item.edit_btn") }}
-          </span>
-        </button>
+          ✏️ {{ t("item.edit_btn") }}
+        </a>
       {% endif %}
 
       {% if not (is_on_item_detail_page is defined and is_on_item_detail_page) %}
