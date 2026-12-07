@@ -152,6 +152,12 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     assert 'data-testid="visual-canvas-footer"' not in html
     assert 'data-testid="visual-floating-zoom-pill"' not in html
     assert 'data-testid="visual-toolbar-row-2"' not in html
+    assert 'class="draw-mode-banner"' not in html
+
+    # Draw-mode status lives in the bottom status bar (.review-sticky-bar), not above the image
+    sticky_bar_pos = html.index('class="review-sticky-bar"')
+    draw_status_pos = html.index('data-testid="draw-mode-footer-status"')
+    assert stage_idx < sticky_bar_pos < draw_status_pos
 
     row1_html = html[row1_idx:stage_idx]
     stage_html = html[stage_idx:pills_idx]

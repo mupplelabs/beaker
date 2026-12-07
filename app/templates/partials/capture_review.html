@@ -268,7 +268,12 @@
           <div class="capture-visual-pane">
             {% if eff_staged_url %}
               {# Compact 1-Row SVG Outline Icon Toolbar (1.75px stroke, currentColor, native title + aria-label) #}
-              <div class="visual-stage-header" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
+              <div
+                class="visual-stage-header"
+                role="toolbar"
+                aria-label="{{ t('capture.zoom_toolbar_label') }}"
+                @click.outside="aiNoteOpen = false"
+              >
                 <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
                   <div class="visual-toolbar-left">
                     <!-- Segmented Icon Switch: [ 🖼 Overview | 🔍 Marking Loupe ] -->
@@ -568,6 +573,7 @@
                 {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
                   <div
                     class="visual-ai-inline-note"
+                    data-testid="visual-ai-note-overlay"
                     x-show="aiNoteOpen"
                     {% if not eff_prompt %}x-cloak{% endif %}
                   >
@@ -585,16 +591,6 @@
                     >
                   </div>
                 {% endif %}
-              </div>
-
-              <!-- Draw Mode Active Guidance Banner -->
-              <div
-                class="draw-mode-banner"
-                x-show="drawBoxMode && stageViewMode === 'overview'"
-                x-cloak
-                role="status"
-              >
-                <span>✏️ {{ t("capture.draw_box_banner") }}</span>
               </div>
             {% endif %}
 
@@ -1724,36 +1720,49 @@
           </div>
         </div>
 
-        <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Telemetry Left | Cancel & Primary Import CTA Right) -->
+        <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Status/Telemetry Left | Cancel & Primary Import CTA Right) -->
         <div class="review-sticky-bar">
           <div class="inspector-telemetry-line mono">
-            {% set tele_parts = [((draft.confidence * 100) | round | int | string) ~ "%"] %}
-            {% if image_meta is defined and image_meta %}
-              {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
-            {% endif %}
-            {% if outcome is defined and outcome and outcome.provider_used %}
-              {% set _ = tele_parts.append(outcome.provider_used) %}
-              {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
-                {% set _ = tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
-              {% endif %}
-              {% if outcome.total_tokens %}
-                {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
-              {% endif %}
-            {% endif %}
-            <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
+            <span
+              class="inspector-draw-mode-status"
+              data-testid="draw-mode-footer-status"
+              x-show="drawBoxMode && stageViewMode === 'overview'"
+              x-cloak
+              role="status"
+            >✏️ {{ t("capture.draw_box_banner") }}</span>
 
             <span
-              class="inspector-telemetry-crop"
-              x-show="Boolean(itemField(currentIndex, 'cropTelemetry'))"
-              x-cloak
-              x-text="' · ' + itemField(currentIndex, 'cropTelemetry')"
-            ></span>
+              class="inspector-idle-telemetry"
+              x-show="!(drawBoxMode && stageViewMode === 'overview')"
+            >
+              {% set tele_parts = [((draft.confidence * 100) | round | int | string) ~ "%"] %}
+              {% if image_meta is defined and image_meta %}
+                {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
+              {% endif %}
+              {% if outcome is defined and outcome and outcome.provider_used %}
+                {% set _ = tele_parts.append(outcome.provider_used) %}
+                {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
+                  {% set _ = tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
+                {% endif %}
+                {% if outcome.total_tokens %}
+                  {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
+                {% endif %}
+              {% endif %}
+              <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
 
-            {% if outcome is defined and outcome and outcome.used_fallback %}
-              <span class="inspector-telemetry-fallback" title="{{ outcome.warning or t('capture.fallback_notice') }}">
-                · ▲ {{ t("capture.fallback_short") }}
-              </span>
-            {% endif %}
+              <span
+                class="inspector-telemetry-crop"
+                x-show="Boolean(itemField(currentIndex, 'cropTelemetry'))"
+                x-cloak
+                x-text="' · ' + itemField(currentIndex, 'cropTelemetry')"
+              ></span>
+
+              {% if outcome is defined and outcome and outcome.used_fallback %}
+                <span class="inspector-telemetry-fallback" title="{{ outcome.warning or t('capture.fallback_notice') }}">
+                  · ▲ {{ t("capture.fallback_short") }}
+                </span>
+              {% endif %}
+            </span>
           </div>
 
           <div class="review-sticky-actions">

@@ -1642,6 +1642,8 @@ dialog.kiosk-dialog::backdrop {
 
 /* Compact 2-Row Image Toolbar: Row 1 [ Overview | Marking Loupe · Canvas ] + Row 2 [ Box X/Y · Split / Reset / Delete ] */
 .visual-stage-header {
+  position: relative;
+  z-index: 32;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -1824,6 +1826,18 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .visual-ai-inline-note {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 12px;
+  inline-size: min(360px, calc(100% - 24px));
+  z-index: 48;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-hover);
+  box-shadow: var(--shadow-popover);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1976,18 +1990,6 @@ dialog.kiosk-dialog::backdrop {
   background: var(--primary-muted);
   border-color: var(--cyan);
   color: var(--cyan);
-}
-
-.draw-mode-banner {
-  padding: 8px 12px;
-  border-radius: 0;
-  border: 0;
-  border-bottom: 1px solid rgba(16, 185, 129, 0.38);
-  background: var(--accent-muted);
-  color: var(--emerald);
-  font-size: 0.8rem;
-  font-weight: 600;
-  flex-shrink: 0;
 }
 
 .stage-pane-wrap,
@@ -4367,6 +4369,24 @@ details.inspector-accordion:not([open])::details-content {
   color: var(--text-secondary);
   min-inline-size: 0;
   flex: 1 1 220px;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-idle-telemetry {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-draw-mode-status {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--emerald);
   overflow: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
