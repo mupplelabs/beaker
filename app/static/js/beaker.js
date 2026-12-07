@@ -4667,4 +4667,215 @@ document.addEventListener("alpine:init", () => {
       }
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Reusable KiCad / Part-DB Footprint Autocomplete + Live Preview + Catalog
+  // Used in Item Detail inline edit and Quick-View Drawer edit forms.
+  // -----------------------------------------------------------------------
+  Alpine.data("itemFootprintAutocomplete", () => ({
+    fpValue: "",
+    fpImg: "",
+    fpLib: "",
+    initVal: "",
+    initImg: "",
+    initLib: "",
+    suggestions: [],
+    dropdownOpen: false,
+    activeIdx: -1,
+    query: "",
+    group: "all",
+    results: [],
+    loading: false,
+    _boundForm: null,
+    _onFormReset: null,
+
+    init() {
+      const ds = this.$el.dataset || {};
+      this.initVal = ds.fpValue || "";
+      this.initImg = ds.fpImg || "";
+      this.initLib = ds.fpLib || "";
+      this.fpValue = this.initVal;
+      this.fpImg = this.initImg;
+      this.fpLib = this.initLib;
+
+      if (this.fpValue && !this.fpImg) {
+        this.resolveOnly(this.fpValue);
+      }
+
+      const form = this.$el.closest("form");
+      if (form) {
+        this._boundForm = form;
+        this._onFormReset = () => {
+          window.setTimeout(() => this.resetState(), 0);
+        };
+        form.addEventListener("reset", this._onFormReset);
+      }
+    },
+
+    destroy() {
+      if (this._boundForm && this._onFormReset) {
+        this._boundForm.removeEventListener("reset", this._onFormReset);
+      }
+    },
+
+    resetState() {
+      this.fpValue = this.initVal;
+      this.fpImg = this.initImg;
+      this.fpLib = this.initLib;
+      this.suggestions = [];
+      this.dropdownOpen = false;
+      this.activeIdx = -1;
+    },
+
+    async resolveOnly(rawVal) {
+      const q = String(rawVal || "").trim();
+      if (!q) return;
+      try {
+        const res = await fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && data.found && data.footprint) {
+          this.fpImg = data.footprint.image_url || "";
+          this.fpLib = data.footprint.library || "";
+        }
+      } catch (_err) {}
+    },
+
+    async onInput(rawVal) {
+      this.fpValue = String(rawVal || "");
+      const q = this.fpValue.trim();
+      if (!q) {
+        this.fpImg = "";
+        this.fpLib = "";
+        this.suggestions = [];
+        this.dropdownOpen = false;
+        this.activeIdx = -1;
+        return;
+      }
+      const searchTerm = q.includes(":") ? q.split(":")[1] || q : q;
+      try {
+        const [resResp, searchResp] = await Promise.all([
+          fetch(`/api/footprints/resolve?id=${encodeURIComponent(q)}`),
+          fetch(`/api/footprints/search?q=${encodeURIComponent(searchTerm)}&limit=15`),
+        ]);
+        if (resResp && resResp.ok) {
+          const rData = await resResp.json();
+          if (rData && rData.found && rData.footprint) {
+            this.fpImg = rData.footprint.image_url || "";
+            this.fpLib = rData.footprint.library || "";
+          } else {
+            this.fpImg = "";
+            this.fpLib = "";
+          }
+        }
+        if (searchResp && searchResp.ok) {
+          const sData = await searchResp.json();
+          this.suggestions = Array.isArray(sData.footprints) ? sData.footprints : [];
+          this.dropdownOpen = this.suggestions.length > 0;
+          this.activeIdx = -1;
+        }
+      } catch (_err) {}
+    },
+
+    async onFocus() {
+      if (this.suggestions.length > 0) {
+        this.dropdownOpen = true;
+        return;
+      }
+      const q = this.fpValue.trim();
+      if (q.length >= 2) {
+        const searchTerm = q.includes(":") ? q.split(":")[1] || q : q;
+        try {
+          const resp = await fetch(
+            `/api/footprints/search?q=${encodeURIComponent(searchTerm)}&limit=15`
+          );
+          if (resp.ok) {
+            const data = await resp.json();
+            this.suggestions = Array.isArray(data.footprints) ? data.footprints : [];
+            this.dropdownOpen = this.suggestions.length > 0;
+          }
+        } catch (_err) {}
+      }
+    },
+
+    onKeydown(event) {
+      if (!this.dropdownOpen || !this.suggestions.length) {
+        if (event.key === "ArrowDown" && this.suggestions.length) {
+          this.dropdownOpen = true;
+          this.activeIdx = 0;
+          event.preventDefault();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        this.activeIdx = (this.activeIdx + 1) % this.suggestions.length;
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        this.activeIdx =
+          (this.activeIdx - 1 + this.suggestions.length) % this.suggestions.length;
+      } else if (event.key === "Enter" && this.activeIdx >= 0) {
+        event.preventDefault();
+        const picked = this.suggestions[this.activeIdx];
+        if (picked) this.pickSuggestion(picked);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.dropdownOpen = false;
+      }
+    },
+
+    pickSuggestion(fp) {
+      if (!fp) return;
+      this.fpValue = fp.id || "";
+      this.fpImg = fp.image_url || "";
+      this.fpLib = fp.library || "";
+      this.dropdownOpen = false;
+      this.activeIdx = -1;
+    },
+
+    async openCatalog() {
+      this.dropdownOpen = false;
+      const curr = this.fpValue.trim();
+      this.query = curr.includes(":") ? curr.split(":")[1] || "" : curr;
+      this.group = "all";
+      const dlg = this.$refs.fpDialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      await this.searchCatalog();
+    },
+
+    closeCatalog() {
+      const dlg = this.$refs.fpDialog;
+      if (dlg && dlg.open) {
+        dlg.close();
+      }
+    },
+
+    async setGroup(grp) {
+      this.group = grp;
+      await this.searchCatalog();
+    },
+
+    async searchCatalog() {
+      this.loading = true;
+      try {
+        const url = `/api/footprints/search?q=${encodeURIComponent(this.query)}&group=${encodeURIComponent(this.group)}&limit=60`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          this.results = Array.isArray(data.footprints) ? data.footprints : [];
+        }
+      } catch (_err) {
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    selectFootprint(fp) {
+      this.pickSuggestion(fp);
+      this.closeCatalog();
+    },
+  }));
 });

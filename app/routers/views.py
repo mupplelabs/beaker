@@ -4,6 +4,7 @@ import json
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import (
     APIRouter,
@@ -2270,6 +2271,9 @@ async def _render_item_drawer_response(
     )
     cat_paths = await InventoryService.build_category_paths(session)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
+    current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
+    is_on_item_detail_page = current_path == f"/items/{item_id}"
     ctx = await _base_context(
         request,
         session,
@@ -2282,6 +2286,7 @@ async def _render_item_drawer_response(
         cat_paths=cat_paths,
         edit_mode=edit_mode,
         item_saved=item_saved,
+        is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
@@ -2376,13 +2381,15 @@ async def update_item_form(
         )
         resp.headers["HX-Trigger"] = "beakerItemUpdated"
         return resp
-    return RedirectResponse(url=f"/items/{item_id}", status_code=303)
+    return RedirectResponse(url=f"/items/{item_id}?saved=1", status_code=303)
 
 
 @router.get("/items/{item_id}", response_class=HTMLResponse)
 async def item_detail_view(
     item_id: int,
     request: Request,
+    edit: int = Query(default=0),
+    saved: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -2392,6 +2399,7 @@ async def item_detail_view(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session)
     fp_resolved = get_footprint_service().resolve_one(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
@@ -2408,9 +2416,12 @@ async def item_detail_view(
         item=summary.item,
         locations=locations,
         loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
         fp_resolved=fp_resolved,
         qr_svg=qr_svg,
         recent_transactions=recent_tx,
+        edit_mode=bool(edit),
+        item_saved=bool(saved),
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
 

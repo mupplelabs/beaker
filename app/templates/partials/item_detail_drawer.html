@@ -122,10 +122,14 @@
             </div>
           </div>
 
-          <div class="field-group">
-            <label for="drawer-edit-fp-{{ item.id }}">{{ t("capture.field_footprint") }}</label>
-            <input type="text" id="drawer-edit-fp-{{ item.id }}" name="attr_footprint" value="{{ attrs.get('footprint', '') }}" class="mono" autocorrect="off" spellcheck="false">
-          </div>
+          {% with
+            fp_input_id="drawer-edit-fp-" ~ item.id,
+            fp_initial_val=attrs.get("footprint", ""),
+            fp_initial_img=(fp_resolved.get("image_url", "") if (fp_resolved is defined and fp_resolved) else ""),
+            fp_initial_lib=(fp_resolved.get("library", "") if (fp_resolved is defined and fp_resolved) else "")
+          %}
+            {% include "partials/footprint_picker_field.html" %}
+          {% endwith %}
 
           <div class="field-row-2">
             <div class="field-group">
@@ -460,9 +464,15 @@
         </button>
       {% endif %}
 
-      <a href="/items/{{ item.id }}" class="btn btn-primary drawer-footer-btn">
-        {{ t("item.open_full_short") }} ↗
-      </a>
+      {% if not (is_on_item_detail_page is defined and is_on_item_detail_page) %}
+        <a
+          href="/items/{{ item.id }}"
+          class="btn btn-primary drawer-footer-btn"
+          x-show="window.location.pathname.replace(/\/+$/, '') !== '/items/{{ item.id }}'"
+        >
+          {{ t("item.open_full_short") }} ↗
+        </a>
+      {% endif %}
     </div>
   </div>
 </div>

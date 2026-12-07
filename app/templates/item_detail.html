@@ -3,183 +3,538 @@
 
 {% block content %}
 {% set attrs = item.attributes or {} %}
-<div class="page-header">
-  <div>
-    <div class="mono" style="font-size: 0.85rem; color: var(--cyan); margin-bottom: 4px;">
-      {{ summary.category_path }} · {{ item.code }}
+{% set ns_locs = namespace(assigned_ids=[], unassigned=[]) %}
+{% for _st, loc_used, _crumb in summary.stocks %}
+  {% set ns_locs.assigned_ids = ns_locs.assigned_ids + [loc_used.id] %}
+{% endfor %}
+{% for loc in locations %}
+  {% if loc.id not in ns_locs.assigned_ids %}
+    {% set ns_locs.unassigned = ns_locs.unassigned + [loc] %}
+  {% endif %}
+{% endfor %}
+
+<div
+  id="item-detail-page-root"
+  x-data="{
+    editingDetail: {{ 'true' if (edit_mode is defined and edit_mode) else 'false' }},
+    showAssignLocation: false,
+    cancelDetailEdit() {
+      if (this.$refs.detailEditForm) {
+        this.$refs.detailEditForm.reset();
+      }
+      this.editingDetail = false;
+    }
+  }"
+>
+  {% if item_saved is defined and item_saved %}
+    <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 16px;">
+      <strong>✓ {{ t("item.saved_msg") }}</strong>
     </div>
-    <h1>
-      {{ item.name }}
-      {% if summary.is_low_stock %}
-        <span class="badge badge-warn" style="vertical-align: middle;">▲ {{ t("dashboard.low_stock_badge") }}</span>
-      {% else %}
-        <span class="badge badge-ok" style="vertical-align: middle;">✓ {{ summary.total_quantity | qty }} {{ item.unit }}</span>
-      {% endif %}
-    </h1>
-    {% if item.description %}
-      <p class="page-subtitle">{{ item.description }}</p>
-    {% endif %}
-  </div>
+  {% endif %}
 
-  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-    {% if can_update_items %}
-      <button type="button" class="btn" @click="openItemDrawer({{ item.id }})">
-        ✏️ {{ t("item.edit_btn") }}
-      </button>
-    {% endif %}
-    <a href="/labels/print?type=item&id={{ item.id }}" class="btn">
-      {{ t("item.print_label") }}
-    </a>
-  </div>
-</div>
-
-<div class="split-layout">
-  <aside class="panel">
-    <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
-
-    {% if item.image_path %}
-      <img
-        src="{{ item.image_path }}"
-        alt="{{ item.name }}"
-        style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
-      >
-    {% endif %}
-
-    {% if fp_resolved and fp_resolved.get("image_url") %}
-      <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
-        <div style="width: 68px; height: 68px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; padding: 4px;">
-          <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
-        </div>
-        <div>
-          <div class="mono" style="font-size: 0.85rem; font-weight: 700; color: var(--cyan);">{{ fp_resolved.get("id") }}</div>
-          <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ fp_resolved.get("library") }}</div>
-        </div>
+  <div class="page-header">
+    <div style="flex: 1 1 260px; min-inline-size: 0;">
+      <div class="mono" style="font-size: 0.85rem; color: var(--cyan); margin-bottom: 4px;">
+        {{ summary.category_path }} · {{ item.code }}
       </div>
-    {% endif %}
 
-    <dl style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 18px; font-size: 0.9rem;">
-      <dt style="color: var(--text-secondary);">{{ t("capture.field_min_qty") }}</dt>
-      <dd class="mono" style="margin: 0;">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
-
-      {% for k, label in [
-        ("value", t("capture.field_value")),
-        ("package", t("capture.field_package")),
-        ("footprint", t("capture.field_footprint")),
-        ("mpn", t("capture.field_mpn")),
-        ("manufacturer", t("capture.field_manufacturer")),
-        ("voltage", t("capture.field_voltage"))
-      ] %}
-        {% if attrs.get(k) %}
-          <dt style="color: var(--text-secondary);">{{ label }}</dt>
-          <dd class="mono" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+      <div x-show="!editingDetail" {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}>
+        <h1>
+          {{ item.name }}
+          {% if summary.is_low_stock %}
+            <span class="badge badge-warn" style="vertical-align: middle;">▲ {{ t("dashboard.low_stock_badge") }}</span>
+          {% else %}
+            <span class="badge badge-ok" style="vertical-align: middle;">✓ {{ summary.total_quantity | qty }} {{ item.unit }}</span>
+          {% endif %}
+        </h1>
+        {% if item.description %}
+          <p class="page-subtitle">{{ item.description }}</p>
         {% endif %}
-      {% endfor %}
-
-      {% if attrs.get("datasheet_url") %}
-        <dt style="color: var(--text-secondary);">Datasheet</dt>
-        <dd style="margin: 0;"><a href="{{ attrs.get('datasheet_url') }}" target="_blank" rel="noopener" style="color: var(--cyan);">PDF / URL ↗</a></dd>
-      {% endif %}
-    </dl>
-
-    <div style="display: flex; align-items: center; gap: 14px; padding-top: 12px; border-top: 1px solid var(--border);">
-      <div class="qr-box">{{ qr_svg | safe }}</div>
-      <div>
-        <div class="mono" style="font-weight: 800;">{{ item.code }}</div>
-        <a href="/labels/print?type=item&id={{ item.id }}" class="btn" style="margin-top: 8px;">{{ t("item.print_label") }}</a>
       </div>
+
+      {% if can_update_items %}
+        <div
+          x-show="editingDetail"
+          {% if not (edit_mode is defined and edit_mode) %}x-cloak{% endif %}
+          style="margin-top: 6px; max-inline-size: 640px;"
+        >
+          <div class="field-group" style="margin-block-end: 10px;">
+            <label for="detail-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
+            <input
+              type="text"
+              id="detail-edit-name-{{ item.id }}"
+              name="name"
+              form="item-detail-edit-form"
+              required
+              value="{{ item.name }}"
+              style="font-size: 1.05rem; font-weight: 700;"
+            >
+          </div>
+
+          <div class="field-group" style="margin-block-end: 0;">
+            <label for="detail-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
+            <input
+              type="text"
+              id="detail-edit-desc-{{ item.id }}"
+              name="description"
+              form="item-detail-edit-form"
+              value="{{ item.description or '' }}"
+            >
+          </div>
+        </div>
+      {% endif %}
     </div>
-  </aside>
 
-  <section>
-    <div class="panel" style="margin-bottom: 20px;">
-      <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+      {% if can_update_items %}
+        <button
+          type="button"
+          class="btn"
+          id="detail-edit-toggle-btn"
+          x-show="!editingDetail"
+          {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
+          @click="editingDetail = true"
+        >
+          ✏️ {{ t("item.edit_btn") }}
+        </button>
 
-      {% if summary.stocks %}
-        <div class="data-table-wrap" style="margin-bottom: 18px;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th scope="col">{{ t("capture.field_location") }}</th>
-                <th scope="col" class="num-col">{{ t("capture.field_initial_qty") }}</th>
-                <th scope="col" style="text-align: right;">+/−</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for st, loc, crumb in summary.stocks %}
-                <tr>
-                  <td>
-                    <a href="/locations/{{ loc.id }}" style="font-weight: 700; color: var(--cyan); text-decoration: none;">
-                      {{ crumb }}
-                    </a>
-                    <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ loc.code }}</div>
-                  </td>
-                  <td class="num-col">
-                    <span class="qty-readout">{{ st.quantity | qty }}</span> {{ item.unit }}
-                  </td>
-                  <td>
-                    <div style="display: flex; justify-content: flex-end; gap: 8px;">
-                      <form action="/stocks/adjust" method="POST">
-                        <input type="hidden" name="item_id" value="{{ item.id }}">
-                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
-                        <input type="hidden" name="delta" value="-1">
-                        <button type="submit" class="btn btn-stepper btn-stepper-minus">−1</button>
-                      </form>
-                      <form action="/stocks/adjust" method="POST">
-                        <input type="hidden" name="item_id" value="{{ item.id }}">
-                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
-                        <input type="hidden" name="delta" value="1">
-                        <button type="submit" class="btn btn-stepper btn-stepper-plus">+1</button>
-                      </form>
-                    </div>
-                  </td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
+        <div
+          x-show="editingDetail"
+          {% if not (edit_mode is defined and edit_mode) %}x-cloak{% endif %}
+          style="display: inline-flex; gap: 10px; flex-wrap: wrap;"
+        >
+          <button type="button" class="btn" @click="cancelDetailEdit()">
+            {{ t("common.cancel") }}
+          </button>
+          <button type="submit" form="item-detail-edit-form" class="btn btn-accent">
+            ✓ {{ t("item.save_btn") }}
+          </button>
         </div>
       {% endif %}
 
-      <h3 style="font-size: 0.95rem; margin: 0 0 10px;">{{ t("item.add_location_stock") }}</h3>
-      <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
-        <input type="hidden" name="item_id" value="{{ item.id }}">
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="add-stock-loc">{{ t("capture.field_location") }}</label>
-          <select id="add-stock-loc" name="storage_location_id" required>
-            {% for loc in locations %}
-              <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div style="display: flex; gap: 8px; align-items: flex-end;">
-          <div class="field-group" style="margin-block-end: 0; flex: 1;">
-            <label for="add-stock-delta">Delta (+/−)</label>
-            <input type="number" inputmode="decimal" step="any" id="add-stock-delta" name="delta" value="5" class="mono" required>
-          </div>
-          <button type="submit" class="btn btn-primary">{{ t("locations.apply_delta") }}</button>
-        </div>
-      </form>
+      <a
+        href="/labels/print?type=item&id={{ item.id }}"
+        class="btn"
+        x-show="!editingDetail"
+        {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
+      >
+        {{ t("item.print_label") }}
+      </a>
     </div>
+  </div>
 
-    <div class="panel">
-      <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.history_title") }}</h2>
-      {% if recent_transactions %}
-        <div style="display: flex; flex-direction: column; gap: 8px;">
-          {% for tx, _it, loc, usr in recent_transactions %}
-            <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px;">
-              <div>
-                <strong>{{ loc.name }}</strong> ({{ loc.code }}) ·
-                <span style="color: var(--text-secondary);">{{ tx.reason.value }} · {{ usr.display_name }}</span>
+  <div class="split-layout">
+    <aside class="panel">
+      <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
+
+      <div x-show="!editingDetail" {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}>
+        {% if item.image_path %}
+          <img
+            src="{{ item.image_path }}"
+            alt="{{ item.name }}"
+            style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+          >
+        {% endif %}
+
+        {% if fp_resolved and fp_resolved.get("image_url") %}
+          <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
+            <div style="width: 68px; height: 68px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; padding: 4px; flex-shrink: 0;">
+              <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            </div>
+            <div style="min-inline-size: 0;">
+              <div class="mono" style="font-size: 0.85rem; font-weight: 700; color: var(--cyan); word-break: break-word;">{{ fp_resolved.get("id") }}</div>
+              <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ fp_resolved.get("library") }}</div>
+            </div>
+          </div>
+        {% endif %}
+
+        <dl style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 18px; font-size: 0.9rem;">
+          <dt style="color: var(--text-secondary);">{{ t("capture.field_min_qty") }}</dt>
+          <dd class="mono" style="margin: 0;">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
+
+          {% for k, label in [
+            ("value", t("capture.field_value")),
+            ("package", t("capture.field_package")),
+            ("footprint", t("capture.field_footprint")),
+            ("mpn", t("capture.field_mpn")),
+            ("manufacturer", t("capture.field_manufacturer")),
+            ("voltage", t("capture.field_voltage"))
+          ] %}
+            {% if attrs.get(k) %}
+              <dt style="color: var(--text-secondary);">{{ label }}</dt>
+              <dd class="mono" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+            {% endif %}
+          {% endfor %}
+
+          {% if attrs.get("datasheet_url") %}
+            <dt style="color: var(--text-secondary);">Datasheet</dt>
+            <dd style="margin: 0;"><a href="{{ attrs.get('datasheet_url') }}" target="_blank" rel="noopener" style="color: var(--cyan);">PDF / URL ↗</a></dd>
+          {% endif %}
+        </dl>
+
+        <div style="display: flex; align-items: center; gap: 14px; padding-top: 12px; border-top: 1px solid var(--border);">
+          <div class="qr-box">{{ qr_svg | safe }}</div>
+          <div>
+            <div class="mono" style="font-weight: 800;">{{ item.code }}</div>
+            <a href="/labels/print?type=item&id={{ item.id }}" class="btn" style="margin-top: 8px;">{{ t("item.print_label") }}</a>
+          </div>
+        </div>
+      </div>
+
+      {% if can_update_items %}
+        <div x-show="editingDetail" {% if not (edit_mode is defined and edit_mode) %}x-cloak{% endif %}>
+          {% if cat_paths is defined and cat_paths %}
+            <datalist id="detail-categories-datalist-{{ item.id }}">
+              {% for _cid, parts in cat_paths.items() %}
+                <option value="{{ parts | join(' > ') }}"></option>
+              {% endfor %}
+            </datalist>
+          {% endif %}
+
+          <form
+            x-ref="detailEditForm"
+            id="item-detail-edit-form"
+            action="/items/{{ item.id }}/update"
+            method="POST"
+            enctype="multipart/form-data"
+          >
+            <div class="field-group">
+              <label for="detail-edit-cat-{{ item.id }}">{{ t("capture.field_category_path") }}</label>
+              <input
+                type="text"
+                id="detail-edit-cat-{{ item.id }}"
+                name="category_path_str"
+                list="detail-categories-datalist-{{ item.id }}"
+                value="{{ summary.category_path | replace(' › ', ' > ') if summary.category_path != '—' else '' }}"
+              >
+            </div>
+
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="detail-edit-min-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  id="detail-edit-min-{{ item.id }}"
+                  name="min_quantity"
+                  value="{{ item.min_quantity | qty }}"
+                  class="mono"
+                >
               </div>
-              <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
-                {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ item.unit }}
+              <div class="field-group">
+                <label for="detail-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-unit-{{ item.id }}"
+                  name="unit"
+                  value="{{ item.unit }}"
+                  class="mono"
+                >
               </div>
             </div>
-          {% endfor %}
+
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="detail-edit-val-{{ item.id }}">{{ t("capture.field_value") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-val-{{ item.id }}"
+                  name="attr_value"
+                  value="{{ attrs.get('value', '') }}"
+                  class="mono"
+                >
+              </div>
+              <div class="field-group">
+                <label for="detail-edit-pkg-{{ item.id }}">{{ t("capture.field_package") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-pkg-{{ item.id }}"
+                  name="attr_package"
+                  value="{{ attrs.get('package', '') }}"
+                  class="mono"
+                  autocorrect="off"
+                  spellcheck="false"
+                >
+              </div>
+            </div>
+
+            {% with
+              fp_input_id="detail-edit-fp-" ~ item.id,
+              fp_initial_val=attrs.get("footprint", ""),
+              fp_initial_img=(fp_resolved.get("image_url", "") if fp_resolved else ""),
+              fp_initial_lib=(fp_resolved.get("library", "") if fp_resolved else "")
+            %}
+              {% include "partials/footprint_picker_field.html" %}
+            {% endwith %}
+
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="detail-edit-mpn-{{ item.id }}">{{ t("capture.field_mpn") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-mpn-{{ item.id }}"
+                  name="attr_mpn"
+                  value="{{ attrs.get('mpn', '') }}"
+                  class="mono"
+                  autocorrect="off"
+                  spellcheck="false"
+                >
+              </div>
+              <div class="field-group">
+                <label for="detail-edit-mfr-{{ item.id }}">{{ t("capture.field_manufacturer") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-mfr-{{ item.id }}"
+                  name="attr_manufacturer"
+                  value="{{ attrs.get('manufacturer', '') }}"
+                >
+              </div>
+            </div>
+
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="detail-edit-volt-{{ item.id }}">{{ t("capture.field_voltage") }}</label>
+                <input
+                  type="text"
+                  id="detail-edit-volt-{{ item.id }}"
+                  name="attr_voltage"
+                  value="{{ attrs.get('voltage', '') }}"
+                  class="mono"
+                >
+              </div>
+              <div class="field-group">
+                <label for="detail-edit-ds-{{ item.id }}">{{ t("capture.field_datasheet") }}</label>
+                <input
+                  type="url"
+                  id="detail-edit-ds-{{ item.id }}"
+                  name="attr_datasheet_url"
+                  value="{{ attrs.get('datasheet_url', '') }}"
+                  placeholder="https://..."
+                >
+              </div>
+            </div>
+
+            <div class="field-group" style="margin-block-end: 14px;">
+              <label for="detail-edit-photo-{{ item.id }}">
+                {{ t("capture.field_photo_replace") if item.image_path else t("capture.field_photo") }}
+              </label>
+              <input
+                type="file"
+                id="detail-edit-photo-{{ item.id }}"
+                name="photo"
+                accept="image/*"
+              >
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap;">
+              <button type="button" class="btn" @click="cancelDetailEdit()">
+                {{ t("common.cancel") }}
+              </button>
+              <button type="submit" class="btn btn-accent">
+                ✓ {{ t("item.save_btn") }}
+              </button>
+            </div>
+          </form>
         </div>
-      {% else %}
-        <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
       {% endif %}
-    </div>
-  </section>
+    </aside>
+
+    <section>
+      <div class="panel" style="margin-bottom: 20px;">
+        <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
+
+        {% if summary.stocks %}
+          <div class="data-table-wrap" style="margin-bottom: 14px;">
+            <table class="data-table data-table-cards">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t("capture.field_location") }}</th>
+                  <th scope="col" class="num-col">{{ t("item.current_stock_col") }}</th>
+                  <th scope="col" style="text-align: right;">+/−</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for st, loc, crumb in summary.stocks %}
+                  <tr class="loc-stock-card-row">
+                    <td class="td-card-main">
+                      <a href="/locations/{{ loc.id }}" style="font-weight: 700; color: var(--cyan); text-decoration: none;">
+                        {{ crumb }}
+                      </a>
+                      <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ loc.code }}</div>
+                    </td>
+                    <td class="num-col td-card-stock">
+                      <span class="qty-readout">{{ st.quantity | qty }}</span> {{ item.unit }}
+                    </td>
+                    <td class="td-card-actions">
+                      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;">
+                        <form action="/stocks/adjust" method="POST">
+                          <input type="hidden" name="item_id" value="{{ item.id }}">
+                          <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                          <input type="hidden" name="delta" value="-1">
+                          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ loc.name }}">−1</button>
+                        </form>
+
+                        <form action="/stocks/adjust" method="POST">
+                          <input type="hidden" name="item_id" value="{{ item.id }}">
+                          <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                          <input type="hidden" name="delta" value="1">
+                          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ loc.name }}">+1</button>
+                        </form>
+
+                        <form
+                          action="/stocks/adjust"
+                          method="POST"
+                          style="display: inline-flex; gap: 6px; align-items: center;"
+                        >
+                          <input type="hidden" name="item_id" value="{{ item.id }}">
+                          <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                          <label for="row-delta-{{ loc.id }}" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
+                          <input
+                            type="number"
+                            inputmode="decimal"
+                            step="any"
+                            id="row-delta-{{ loc.id }}"
+                            name="delta"
+                            placeholder="+/−"
+                            class="mono"
+                            required
+                            style="width: 78px;"
+                          >
+                          <button type="submit" class="btn">{{ t("locations.apply_delta") }}</button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              class="btn"
+              id="assign-another-loc-btn"
+              x-show="!showAssignLocation"
+              @click="showAssignLocation = true"
+            >
+              {{ t("item.assign_another_location_btn") }}
+            </button>
+
+            <div
+              x-show="showAssignLocation"
+              x-cloak
+              style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
+            >
+              {% if ns_locs.unassigned %}
+                <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
+                  <input type="hidden" name="item_id" value="{{ item.id }}">
+                  <div class="field-group" style="margin-block-end: 0;">
+                    <label for="add-stock-loc">{{ t("capture.field_location") }}</label>
+                    <select id="add-stock-loc" name="storage_location_id" required>
+                      {% for loc in ns_locs.unassigned %}
+                        <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+                    <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">
+                      <label for="add-stock-qty">{{ t("item.assign_qty_label") }}</label>
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="any"
+                        min="0.01"
+                        id="add-stock-qty"
+                        name="delta"
+                        value="1"
+                        class="mono"
+                        required
+                      >
+                    </div>
+                    <button type="submit" class="btn btn-primary">{{ t("item.store_in_location_btn") }}</button>
+                    <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+                  </div>
+                </form>
+              {% else %}
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                  <span style="font-size: 0.88rem; color: var(--text-secondary);">
+                    {{ t("item.no_unassigned_locations") }}
+                  </span>
+                  <div style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
+                    <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+                    <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+                  </div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+        {% else %}
+          <div style="padding: 16px; border: 1px dashed var(--border-hover); border-radius: var(--radius-md); background: var(--bg-editor);">
+            <h3 style="font-size: 0.98rem; margin: 0 0 4px;">{{ t("item.assign_location_title") }}</h3>
+            <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 0 0 12px;">
+              {{ t("dashboard.unassigned_bin") }}
+            </p>
+
+            {% if locations %}
+              <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <div class="field-group" style="margin-block-end: 0;">
+                  <label for="assign-first-loc">{{ t("capture.field_location") }}</label>
+                  <select id="assign-first-loc" name="storage_location_id" required>
+                    {% for loc in locations %}
+                      <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+                  <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">
+                    <label for="assign-first-qty">{{ t("item.assign_qty_label") }}</label>
+                    <input
+                      type="number"
+                      inputmode="decimal"
+                      step="any"
+                      min="0.01"
+                      id="assign-first-qty"
+                      name="delta"
+                      value="1"
+                      class="mono"
+                      required
+                    >
+                  </div>
+                  <button type="submit" class="btn btn-primary">{{ t("item.store_in_location_btn") }}</button>
+                </div>
+              </form>
+            {% else %}
+              <a href="/locations" class="btn btn-primary">{{ t("dashboard.cta_create_bin") }}</a>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="panel">
+        <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.history_title") }}</h2>
+        {% if recent_transactions %}
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            {% for tx, _it, loc, usr in recent_transactions %}
+              <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; flex-wrap: wrap;">
+                <div>
+                  <strong>{{ loc.name }}</strong> ({{ loc.code }}) ·
+                  <span style="color: var(--text-secondary);">{{ tx.reason.value }} · {{ usr.display_name }}</span>
+                </div>
+                <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
+                  {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ item.unit }}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
+        {% endif %}
+      </div>
+    </section>
+  </div>
 </div>
 {% endblock %}

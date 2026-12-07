@@ -5038,6 +5038,70 @@ body.kiosk-mode .resistor-batch-merge-btn {
   }
 }
 
+/* =========================================================================
+   Footprint Autocomplete Dropdown (Item Detail & Drawer Edit Forms)
+   ========================================================================= */
+.fp-autocomplete-wrap {
+  position: relative;
+  flex: 1 1 160px;
+  min-inline-size: 0;
+}
+
+.fp-autocomplete-dropdown {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline: 0;
+  z-index: 80;
+  max-block-size: 250px;
+  overflow-y: auto;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.45));
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fp-autocomplete-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-bright);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fp-autocomplete-option:hover,
+.fp-autocomplete-option.is-active {
+  background: var(--surface-hover);
+}
+
+.fp-autocomplete-thumb {
+  inline-size: 38px;
+  block-size: 38px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+}
+
+.fp-autocomplete-thumb img {
+  max-inline-size: 100%;
+  max-block-size: 100%;
+  object-fit: contain;
+}
+
 @media print {
   @page {
     size: 62mm 29mm;
