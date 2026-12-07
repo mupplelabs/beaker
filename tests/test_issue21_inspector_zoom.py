@@ -159,33 +159,39 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
     stage_html = html[stage_idx:pills_idx]
     pills_html = html[pills_idx:header_card_idx]
 
-    # Single Unified Top Row assertions (all canvas & active-box actions consolidated in Row 1)
+    # Single Unified Top Row assertions (1.75px SVG outline icons + native title/aria-label, exact L->R order)
+    assert 'stroke-width="1.75"' in row1_html
+    assert 'stroke="currentColor"' in row1_html
     assert 'id="stage-tab-overview"' in row1_html
     assert 'id="stage-tab-loupe"' in row1_html
-    assert 'x-show="hasActiveBox(currentIndex) && !fullImageSelected"' in row1_html
-    assert "stepMacroBox(-1)" in row1_html
-    assert "macroInstanceLabel()" in row1_html
-    assert "stepMacroBox(1)" in row1_html
-    assert 'id="inspector-split-part-btn"' in row1_html
-    assert 'id="stage-reset-box-btn"' in row1_html
-    assert 'id="inspector-delete-box-btn"' in row1_html
     assert 'id="stage-draw-box-btn"' in row1_html
     assert "rotateMacroCrop()" in row1_html
     assert "toggleMacroContrast()" in row1_html
+    assert "stepMacroBox(-1)" in row1_html
+    assert "activeBoxIndexLabel(currentIndex)" in row1_html
+    assert "stepMacroBox(1)" in row1_html
+    assert 'id="inspector-split-part-btn"' in row1_html
+    assert 'id="stage-reset-box-btn"' in row1_html
+    assert 'class="visual-toolbar-divider"' in row1_html
+    assert 'id="inspector-delete-box-btn"' in row1_html
 
+    tab_ov_pos = row1_html.index('id="stage-tab-overview"')
+    tab_lp_pos = row1_html.index('id="stage-tab-loupe"')
+    draw_pos = row1_html.index('id="stage-draw-box-btn"')
     split_pos = row1_html.index('id="inspector-split-part-btn"')
     reset_pos = row1_html.index('id="stage-reset-box-btn"')
+    divider_pos = row1_html.index('class="visual-toolbar-divider"')
     delete_pos = row1_html.index('id="inspector-delete-box-btn"')
-    draw_pos = row1_html.index('id="stage-draw-box-btn"')
-    assert split_pos < reset_pos < delete_pos < draw_pos
+    assert tab_ov_pos < tab_lp_pos < draw_pos < split_pos < reset_pos < divider_pos < delete_pos
 
-    # Pure icon Delete Box button attributes (aria-label="Delete Box", title="Delete Box (Del)", icon-only 🗑)
+    # Pure SVG outline Delete Box button attributes (rightmost danger icon button)
     del_btn_end = row1_html.index("</button>", delete_pos)
     del_btn_markup = row1_html[delete_pos:del_btn_end]
-    assert 'aria-label="Delete Box"' in del_btn_markup
-    assert 'title="Delete Box (Del)"' in del_btn_markup
-    assert "🗑" in del_btn_markup
-    assert ">Delete Box<" not in del_btn_markup
+    assert "btn-danger" in del_btn_markup
+    assert 'aria-label="Delete Active Box (Del)"' in del_btn_markup
+    assert 'title="Delete Active Box (Del)"' in del_btn_markup
+    assert 'stroke-width="1.75"' in del_btn_markup
+    assert ">Delete Active Box<" not in del_btn_markup
 
     # Floating Zoom Mini-Pill inside .inspector-photo-stage + Compact Selection Pills directly underneath
     assert "stepStageZoom(-1)" in stage_html
@@ -334,12 +340,14 @@ async def test_issue21_segmented_loupe_split_draw_box_and_analyze_crop(client: A
             headers={"HX-Request": "true"},
         )
     assert resp_de.status_code == 200
-    assert "Gesamtansicht" in resp_de.text
-    assert "Marking-Lupe" in resp_de.text
-    assert "+ Box zeichnen" in resp_de.text
-    assert "Trennen" in resp_de.text
-    assert "↺ Reset" in resp_de.text
-    assert 'title="Box löschen (Entf)"' in resp_de.text
+    assert 'title="Gesamtansicht"' in resp_de.text
+    assert 'title="Marking-Lupe (M)"' in resp_de.text
+    assert 'title="Neue Box zeichnen (N)"' in resp_de.text
+    assert 'title="90° drehen"' in resp_de.text
+    assert 'title="Kontrast erhöhen"' in resp_de.text
+    assert 'title="1 Teil aus Gruppe herauslösen"' in resp_de.text
+    assert 'title="Box-Position zurücksetzen"' in resp_de.text
+    assert 'title="Aktive Box löschen (Entf)"' in resp_de.text
     assert "Ausschnitt erkennen" in resp_de.text
     assert "Objekte im Bild" in resp_de.text
     assert "Gesamtbild" in resp_de.text

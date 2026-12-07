@@ -1667,9 +1667,21 @@ dialog.kiosk-dialog::backdrop {
 .macro-instance-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: nowrap;
   flex-shrink: 0;
+}
+
+.toolbar-outline-icon {
+  inline-size: 18px;
+  block-size: 18px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.toolbar-chevron-icon {
+  inline-size: 15px;
+  block-size: 15px;
 }
 
 .visual-toolbar-right {
@@ -1755,6 +1767,12 @@ dialog.kiosk-dialog::backdrop {
   color: var(--cyan);
 }
 
+.visual-seg-icon-btn {
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  padding: 0;
+}
+
 .visual-tool-btn {
   min-block-size: 36px;
   min-inline-size: 36px;
@@ -1764,44 +1782,33 @@ dialog.kiosk-dialog::backdrop {
   white-space: nowrap;
 }
 
-.visual-ai-popover-wrap {
-  position: relative;
+.visual-analyze-ai-btn {
   display: inline-flex;
   align-items: center;
-  flex-shrink: 0;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 10px;
+  font-size: 0.78rem;
+  font-weight: 800;
 }
 
-.visual-ai-btn-cluster {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.visual-toolbar-divider {
+  display: inline-block;
+  inline-size: 0;
+  block-size: 20px;
+  border-inline-start: 1px solid var(--border-hover);
   flex-shrink: 0;
+  align-self: center;
 }
 
-.visual-ai-note-popover {
-  position: absolute;
-  inset-block-start: calc(100% + 6px);
-  inset-inline-end: 0;
-  z-index: 48;
-  inline-size: min(310px, 84vw);
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  border: 1px solid var(--border-hover);
-  box-shadow: var(--shadow-popover);
+.visual-ai-inline-note {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 6px;
 }
 
-.visual-ai-popover-label {
-  margin: 0;
-  font-size: 0.74rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-}
-
-.visual-ai-note-popover input[type="text"] {
+.visual-ai-inline-note input[type="text"] {
+  inline-size: 100%;
   min-block-size: 36px;
   padding: 6px 10px;
   font-size: 0.82rem;
@@ -1937,7 +1944,7 @@ dialog.kiosk-dialog::backdrop {
 .visual-icon-only-btn {
   min-block-size: 36px;
   min-inline-size: 36px;
-  padding: 0 8px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1953,6 +1960,7 @@ dialog.kiosk-dialog::backdrop {
     min-block-size: 44px;
   }
 
+  .visual-seg-icon-btn,
   .visual-icon-only-btn {
     min-block-size: 44px;
     min-inline-size: 44px;
@@ -5024,43 +5032,48 @@ details.inspector-accordion:not([open])::details-content {
   .visual-loupe-tools,
   .macro-instance-cluster,
   .macro-instance-actions {
-    gap: 4px;
+    gap: 6px;
   }
 
-  .visual-seg-btn {
-    min-block-size: 40px;
-    min-inline-size: 0;
-    padding: 4px 6px;
+  .visual-segmented-switch {
+    gap: 6px;
+  }
+
+  .visual-seg-btn,
+  .visual-seg-icon-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    padding: 0;
     font-size: 0.7rem;
   }
 
   .visual-tool-btn,
   .bbox-zoom-btn {
     min-block-size: 44px;
-    min-inline-size: 0;
-    padding: 4px 6px;
-    font-size: 0.7rem;
+    min-inline-size: 44px;
+    padding: 4px 8px;
+    font-size: 0.74rem;
   }
 
   .visual-zoom-cluster .visual-zoom-step-btn {
-    min-inline-size: 25px;
+    min-inline-size: 28px;
     padding-inline: 4px;
   }
 
   .visual-zoom-cluster .visual-zoom-readout {
-    min-inline-size: 36px;
+    min-inline-size: 38px;
     padding-inline: 3px;
     font-size: 0.68rem;
   }
 
   .visual-zoom-fit-btn {
-    min-inline-size: 28px;
+    min-inline-size: 32px;
     padding-inline: 5px;
   }
 
   .visual-box-step-btn {
-    min-inline-size: 36px;
-    padding-inline: 6px;
+    min-inline-size: 44px;
+    padding-inline: 0;
   }
 
   .visual-icon-only-btn {
@@ -5069,13 +5082,8 @@ details.inspector-accordion:not([open])::details-content {
     padding: 0;
   }
 
-  .visual-ai-note-label {
-    display: none;
-  }
-
-  .visual-ai-note-btn {
-    min-inline-size: 38px;
-    padding-inline: 8px;
+  .visual-ai-inline-note input[type="text"] {
+    min-block-size: 44px;
   }
 
   .visual-toolbar-row-primary,

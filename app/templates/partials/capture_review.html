@@ -267,109 +267,50 @@
                =============================================================== -->
           <div class="capture-visual-pane">
             {% if eff_staged_url %}
-              {# Top Image Toolbar (1 Compact Row): Segmented View Switch + Draw Box + Single AI Analyze Action #}
+              {# Compact 1-Row SVG Outline Icon Toolbar (1.75px stroke, currentColor, native title + aria-label) #}
               <div class="visual-stage-header" role="toolbar" aria-label="{{ t('capture.zoom_toolbar_label') }}">
                 <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
                   <div class="visual-toolbar-left">
+                    <!-- Segmented Icon Switch: [ 🖼 Overview | 🔍 Marking Loupe ] -->
                     <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
                       <button
                         type="button"
                         role="tab"
                         id="stage-tab-overview"
-                        class="visual-seg-btn"
+                        class="visual-seg-btn visual-seg-icon-btn"
                         :class="stageViewMode === 'overview' ? 'is-active' : ''"
                         :aria-selected="stageViewMode === 'overview' ? 'true' : 'false'"
                         @click="setStageViewMode('overview')"
-                        title="{{ t('capture.tab_loupe_hint') }}"
+                        aria-label="{{ t('capture.tab_overview_title') }}"
+                        title="{{ t('capture.tab_overview_title') }}"
                       >
-                        <span>{{ t("capture.tab_overview") }}</span>
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+                          <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                          <path d="M21 15.5l-4.5-4.5L7 20"></path>
+                        </svg>
                       </button>
 
                       <button
                         type="button"
                         role="tab"
                         id="stage-tab-loupe"
-                        class="visual-seg-btn"
+                        class="visual-seg-btn visual-seg-icon-btn"
                         :class="stageViewMode === 'loupe' ? 'is-active' : ''"
                         :aria-selected="stageViewMode === 'loupe' ? 'true' : 'false'"
                         @click="setStageViewMode('loupe')"
-                        title="{{ t('capture.tab_loupe_hint') }}"
+                        aria-label="{{ t('capture.tab_loupe_title') }}"
+                        title="{{ t('capture.tab_loupe_title') }}"
                       >
-                        <span>{{ t("capture.tab_loupe") }}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="visual-toolbar-right">
-                    <!-- Contextual Active-Box Controls in Unified Top Bar: ◀ Box X/Y ▶ · ⑂ Split · ↺ Reset · 🗑 -->
-                    <div
-                      class="visual-active-box-cluster"
-                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
-                      x-cloak
-                    >
-                      <div
-                        class="macro-instance-cluster"
-                        x-show="itemBoxCount(currentIndex) > 1"
-                        x-cloak
-                      >
-                        <button
-                          type="button"
-                          class="btn visual-tool-btn visual-box-step-btn mono"
-                          @click="stepMacroBox(-1)"
-                          aria-label="{{ t('capture.macro_prev_box') }}"
-                          title="{{ t('capture.macro_prev_box') }}"
-                        >◀</button>
-                        <span
-                          class="macro-instance-pill mono"
-                          x-text="macroInstanceLabel()"
-                        >Box 1/2</span>
-                        <button
-                          type="button"
-                          class="btn visual-tool-btn visual-box-step-btn mono"
-                          @click="stepMacroBox(1)"
-                          aria-label="{{ t('capture.macro_next_box') }}"
-                          title="{{ t('capture.macro_next_box') }}"
-                        >▶</button>
-                      </div>
-
-                      <button
-                        type="button"
-                        id="inspector-split-part-btn"
-                        class="btn visual-tool-btn bbox-split-stage-btn"
-                        x-show="itemBoxCount(currentIndex) > 1"
-                        x-cloak
-                        @click="splitActiveBox()"
-                        title="{{ t('capture.split_part_hint') }}"
-                      >
-                        <span aria-hidden="true">⑂</span>
-                        <span>{{ t("capture.split_part_btn") }}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        id="stage-reset-box-btn"
-                        class="btn visual-tool-btn bbox-reset-stage-btn"
-                        x-show="isActiveBoxModified() && !drawBoxMode"
-                        x-cloak
-                        @click="resetActiveBox()"
-                        title="{{ t('capture.reset_box_hint') }}"
-                      >
-                        <span>{{ t("capture.reset_box_btn") }}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        id="inspector-delete-box-btn"
-                        class="btn visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
-                        @click="deleteActiveBox()"
-                        aria-label="{{ t('capture.delete_box_btn') }}"
-                        title="{{ t('capture.delete_box_title') }}"
-                      >
-                        <span aria-hidden="true">🗑</span>
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="11" cy="11" r="6.5"></circle>
+                          <path d="M20 20l-4.35-4.35"></path>
+                          <path d="M11 8.5v5M8.5 11h5"></path>
+                        </svg>
                       </button>
                     </div>
 
-                    <!-- Overview Canvas Tool: + Draw Box -->
+                    <!-- Mode Tool beside Switch: [ ⊞ Draw Box ] in Overview | [ ↻ Rotate ] [ ◐ Contrast ] in Marking Loupe -->
                     <div
                       class="visual-overview-tools"
                       x-show="stageViewMode === 'overview'"
@@ -378,19 +319,25 @@
                       <button
                         type="button"
                         id="stage-draw-box-btn"
-                        class="btn visual-tool-btn visual-draw-box-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn visual-draw-box-btn"
                         :class="drawBoxMode ? 'btn-accent is-active' : ''"
                         :aria-pressed="drawBoxMode ? 'true' : 'false'"
                         @click="toggleDrawBoxMode()"
-                        title="{{ t('capture.draw_box_hint') }}"
+                        :aria-label="drawBoxMode ? '{{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_title') }}'"
+                        :title="drawBoxMode ? '{{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_title') }}'"
+                        aria-label="{{ t('capture.draw_box_title') }}"
+                        title="{{ t('capture.draw_box_title') }}"
                       >
-                        <span x-text="drawBoxMode ? '✕ {{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_btn') }}'">
-                          {{ t("capture.draw_box_btn") }}
-                        </span>
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M4 8V6a2 2 0 0 1 2-2h2"></path>
+                          <path d="M16 4h2a2 2 0 0 1 2 2v2"></path>
+                          <path d="M20 16v2a2 2 0 0 1-2 2h-2"></path>
+                          <path d="M8 20H6a2 2 0 0 1-2-2v-2"></path>
+                          <path d="M12 9v6M9 12h6"></path>
+                        </svg>
                       </button>
                     </div>
 
-                    <!-- Marking Loupe Controls: ↻ 90° & ◐ Contrast -->
                     <div
                       class="visual-loupe-tools"
                       x-show="stageViewMode === 'loupe'"
@@ -398,86 +345,191 @@
                     >
                       <button
                         type="button"
-                        class="btn visual-tool-btn mono"
+                        id="stage-loupe-rotate-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn"
                         :class="macroRotation !== 0 ? 'is-active' : ''"
                         @click="rotateMacroCrop()"
-                        title="{{ t('capture.macro_rotate_hint') }}"
+                        aria-label="{{ t('capture.macro_rotate_title') }}"
+                        title="{{ t('capture.macro_rotate_title') }}"
                       >
-                        <span aria-hidden="true">↻</span>
-                        <span x-text="macroRotation !== 0 ? macroRotation + '°' : '{{ t('capture.macro_rotate_btn') }}'">{{ t("capture.macro_rotate_btn") }}</span>
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                          <path d="M21 3v6h-6"></path>
+                        </svg>
                       </button>
 
                       <button
                         type="button"
-                        class="btn visual-tool-btn"
+                        id="stage-loupe-contrast-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn"
                         :class="macroHighContrast ? 'is-active' : ''"
                         :aria-pressed="macroHighContrast ? 'true' : 'false'"
                         @click="toggleMacroContrast()"
-                        title="{{ t('capture.macro_contrast_hint') }}"
+                        aria-label="{{ t('capture.macro_contrast_title') }}"
+                        title="{{ t('capture.macro_contrast_title') }}"
                       >
-                        <span aria-hidden="true">◐</span>
-                        <span>{{ t("capture.macro_contrast_btn") }}</span>
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="8.5"></circle>
+                          <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"></path>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Right Side (exact L->R order): 1. ◀ 1/4 ▶ + [⑂] · 2. [↺] · 3. ✨ KI · 4. [📝] · 5. | [🗑] -->
+                  <div class="visual-toolbar-right">
+                    <div
+                      class="macro-instance-cluster"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected && itemBoxCount(currentIndex) > 1"
+                      x-cloak
+                    >
+                      <button
+                        type="button"
+                        class="btn visual-tool-btn visual-box-step-btn mono"
+                        @click="stepMacroBox(-1)"
+                        aria-label="{{ t('capture.macro_prev_box') }}"
+                        title="{{ t('capture.macro_prev_box') }}"
+                      >
+                        <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M15 18l-6-6 6-6"></path>
+                        </svg>
+                      </button>
+                      <span
+                        class="macro-instance-pill mono"
+                        x-text="activeBoxIndexLabel(currentIndex)"
+                      >1/2</span>
+                      <button
+                        type="button"
+                        class="btn visual-tool-btn visual-box-step-btn mono"
+                        @click="stepMacroBox(1)"
+                        aria-label="{{ t('capture.macro_next_box') }}"
+                        title="{{ t('capture.macro_next_box') }}"
+                      >
+                        <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M9 18l6-6-6-6"></path>
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="inspector-split-part-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn bbox-split-stage-btn"
+                        @click="splitActiveBox()"
+                        aria-label="{{ t('capture.split_part_title') }}"
+                        title="{{ t('capture.split_part_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 21v-7"></path>
+                          <path d="M12 14L6 7"></path>
+                          <path d="M12 14l6-7"></path>
+                          <path d="M6 11V7h4"></path>
+                          <path d="M18 11V7h-4"></path>
+                        </svg>
                       </button>
                     </div>
 
+                    <button
+                      type="button"
+                      id="stage-reset-box-btn"
+                      class="btn visual-tool-btn visual-icon-only-btn bbox-reset-stage-btn"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected && isActiveBoxModified() && !drawBoxMode"
+                      x-cloak
+                      @click="resetActiveBox()"
+                      aria-label="{{ t('capture.reset_box_title') }}"
+                      title="{{ t('capture.reset_box_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 2.64-6.36"></path>
+                        <path d="M3 3v6h6"></path>
+                      </svg>
+                    </button>
+
                     {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-                      <div class="visual-ai-popover-wrap" @click.outside="aiNoteOpen = false">
-                        <div class="visual-ai-btn-cluster">
-                          <button
-                            type="button"
-                            id="stage-analyze-full-ai-btn"
-                            data-testid="analyze-full-ai-toolbar-btn"
-                            class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
-                            @click="discardPreScanForFullAi()"
-                            hx-post="/items/capture/jobs/reanalyze-ai"
-                            hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
-                            hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
-                            hx-target="#capture-review-stage"
-                            hx-swap="innerHTML"
-                            title="{{ t('capture.analyze_full_ai_hint') }}"
-                          >
-                            {{ t("capture.analyze_full_ai_btn") }}
-                          </button>
+                      <button
+                        type="button"
+                        id="stage-analyze-full-ai-btn"
+                        data-testid="analyze-full-ai-toolbar-btn"
+                        class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
+                        @click="discardPreScanForFullAi()"
+                        hx-post="/items/capture/jobs/reanalyze-ai"
+                        hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+                        hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
+                        hx-target="#capture-review-stage"
+                        hx-swap="innerHTML"
+                        aria-label="{{ t('capture.analyze_full_ai_title') }}"
+                        title="{{ t('capture.analyze_full_ai_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
+                          <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
+                        </svg>
+                        <span>{{ t("capture.analyze_full_ai_short") }}</span>
+                      </button>
 
-                          <button
-                            type="button"
-                            id="inspector-ai-note-toggle-btn"
-                            class="btn visual-tool-btn visual-ai-note-btn"
-                            :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
-                            :aria-expanded="aiNoteOpen.toString()"
-                            @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
-                            title="{{ t('capture.add_note_toggle') }}"
-                          >
-                            <span aria-hidden="true" x-text="aiNoteOpen ? '−' : '+'">+</span>
-                            <span class="visual-ai-note-label">{{ t("capture.add_note_toggle") }}</span>
-                          </button>
-                        </div>
-
-                        <div
-                          class="visual-ai-note-popover"
-                          x-show="aiNoteOpen"
-                          {% if not eff_prompt %}x-cloak{% endif %}
-                        >
-                          <label for="inspector-ai-prompt-input" class="visual-ai-popover-label">
-                            {{ t("capture.note_hint_label") }}
-                          </label>
-                          <input
-                            type="text"
-                            id="inspector-ai-prompt-input"
-                            x-ref="inspectorAiHintInput"
-                            x-model="aiPromptHint"
-                            @input.stop
-                            @change.stop
-                            @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
-                            @keydown.escape.prevent.stop="aiNoteOpen = false"
-                            placeholder="{{ t('capture.note_hint_placeholder') }}"
-                            aria-label="{{ t('capture.note_hint_label') }}"
-                          >
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        id="inspector-ai-note-toggle-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn visual-ai-note-btn"
+                        :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
+                        :aria-expanded="aiNoteOpen.toString()"
+                        @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
+                        aria-label="{{ t('capture.add_note_icon_title') }}"
+                        title="{{ t('capture.add_note_icon_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 20h9"></path>
+                          <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4z"></path>
+                        </svg>
+                      </button>
                     {% endif %}
+
+                    <span
+                      class="visual-toolbar-divider"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
+                      x-cloak
+                      aria-hidden="true"
+                    ></span>
+
+                    <button
+                      type="button"
+                      id="inspector-delete-box-btn"
+                      class="btn btn-danger visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
+                      x-cloak
+                      @click="deleteActiveBox()"
+                      aria-label="{{ t('capture.delete_box_title') }}"
+                      title="{{ t('capture.delete_box_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 7h16"></path>
+                        <path d="M10 11v6M14 11v6"></path>
+                        <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"></path>
+                        <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path>
+                      </svg>
+                    </button>
                   </div>
                 </div>
+
+                {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
+                  <div
+                    class="visual-ai-inline-note"
+                    x-show="aiNoteOpen"
+                    {% if not eff_prompt %}x-cloak{% endif %}
+                  >
+                    <input
+                      type="text"
+                      id="inspector-ai-prompt-input"
+                      x-ref="inspectorAiHintInput"
+                      x-model="aiPromptHint"
+                      @input.stop
+                      @change.stop
+                      @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
+                      @keydown.escape.prevent.stop="aiNoteOpen = false"
+                      placeholder="{{ t('capture.note_hint_placeholder') }}"
+                      aria-label="{{ t('capture.note_hint_label') }}"
+                    >
+                  </div>
+                {% endif %}
               </div>
 
               <!-- Draw Mode Active Guidance Banner -->
@@ -1660,7 +1712,10 @@
         <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Telemetry Left | Cancel & Primary Import CTA Right) -->
         <div class="review-sticky-bar">
           <div class="inspector-telemetry-line mono">
-            {% set tele_parts = [] %}
+            {% set tele_parts = [((draft.confidence * 100) | round | int | string) ~ "%"] %}
+            {% if image_meta is defined and image_meta %}
+              {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
+            {% endif %}
             {% if outcome is defined and outcome and outcome.provider_used %}
               {% set _ = tele_parts.append(outcome.provider_used) %}
               {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
@@ -1669,9 +1724,6 @@
               {% if outcome.total_tokens %}
                 {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
               {% endif %}
-            {% endif %}
-            {% if image_meta is defined and image_meta %}
-              {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
             {% endif %}
             <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
 
