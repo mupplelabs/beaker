@@ -17,7 +17,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=36">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=37">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -102,40 +102,45 @@
        Full-Width Top App-Shell Header (Brand + Mode, Omni-Search, Actions)
        ======================================================================= -->
   <header class="app-topbar no-print">
-    <!-- Left Zone: BEAKER Brand Anchored Left + Panel-Left Sidebar Toggle Right -->
-    <div class="topbar-left">
-      <a href="/" class="brand-link" aria-label="{{ t('app.title') }}">
-        <span class="brand-mark" aria-hidden="true">
-          <img
-            id="beaker-brand-logo"
-            class="brand-logo-img"
-            src="{{ theme_ctx.initial_branding.app_logo }}"
-            alt=""
-            width="34"
-            height="34"
-            onerror="this.onerror=null;this.src=(document.documentElement.getAttribute('data-theme')==='dark'?'/static/branding/beaker-logo-dark.svg':'/static/branding/beaker-logo-light.svg');"
-          >
-          <script>
-            if (window.__BEAKER_INITIAL_LOGO) {
-              var _el = document.getElementById("beaker-brand-logo");
-              if (_el && _el.getAttribute("src") !== window.__BEAKER_INITIAL_LOGO) {
-                _el.setAttribute("src", window.__BEAKER_INITIAL_LOGO);
+    <!-- Left Zone: Synced Sidebar Header Column (240px Expanded / 56px Collapsed) + Toggle -->
+    <div class="topbar-left" :class="sidebarCollapsed ? 'is-collapsed' : ''">
+      <div class="topbar-brand-box">
+        <a href="/" class="brand-link" aria-label="{{ t('app.title') }}" title="{{ t('app.title') }}">
+          <span class="brand-mark" aria-hidden="true">
+            <img
+              id="beaker-brand-logo"
+              class="brand-logo-img"
+              src="{{ theme_ctx.initial_branding.app_logo }}"
+              alt=""
+              width="34"
+              height="34"
+              onerror="this.onerror=null;this.src=(document.documentElement.getAttribute('data-theme')==='dark'?'/static/branding/beaker-logo-dark.svg':'/static/branding/beaker-logo-light.svg');"
+            >
+            <script>
+              if (window.__BEAKER_INITIAL_LOGO) {
+                var _el = document.getElementById("beaker-brand-logo");
+                if (_el && _el.getAttribute("src") !== window.__BEAKER_INITIAL_LOGO) {
+                  _el.setAttribute("src", window.__BEAKER_INITIAL_LOGO);
+                }
               }
-            }
-          </script>
-        </span>
-        <span class="brand-wordmark">{{ t("app.title") }}</span>
-      </a>
+            </script>
+          </span>
+          <span class="brand-wordmark">{{ t("app.title") }}</span>
+        </a>
+      </div>
 
       <button
         type="button"
         id="sidebar-collapse-btn"
-        class="btn btn-icon-compact hide-on-mobile"
+        class="btn btn-icon-compact topbar-icon-btn hide-on-mobile"
         @click="toggleSidebar()"
-        aria-label="{{ t('nav.sidebar_toggle') }}"
-        title="{{ t('nav.sidebar_toggle') }}"
+        aria-label="{{ t('nav.sidebar_collapse') }}"
+        :aria-label="sidebarCollapsed ? '{{ t('nav.sidebar_expand') }}' : '{{ t('nav.sidebar_collapse') }}'"
+        title="{{ t('nav.sidebar_collapse') }}"
+        :title="sidebarCollapsed ? '{{ t('nav.sidebar_expand') }}' : '{{ t('nav.sidebar_collapse') }}'"
       >
-        {{ icon("panel-left", size=18) }}
+        <span x-show="!sidebarCollapsed" style="display: inline-flex;">{{ icon("panel-left", size=18) }}</span>
+        <span x-show="sidebarCollapsed" x-cloak style="display: inline-flex;">{{ icon("panel-right", size=18) }}</span>
       </button>
     </div>
 

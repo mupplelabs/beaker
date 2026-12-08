@@ -11,6 +11,8 @@
     "primary_label": "Werkstatt-Navigation",
     "mobile_nav_label": "Mobile Hauptnavigation",
     "sidebar_toggle": "Sidebar ein-/ausklappen",
+    "sidebar_collapse": "Sidebar einklappen",
+    "sidebar_expand": "Sidebar ausklappen",
     "dashboard": "Dashboard",
     "inventory": "Bestand",
     "inventory_all": "Alle Bauteile",

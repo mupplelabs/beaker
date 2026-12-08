@@ -366,7 +366,8 @@ async def test_admin_form_theme_modes_and_german_locale_switcher(client: AsyncCl
     assert 'title="Bauteil erfassen"' in dash_de.text
     assert 'title="QR-Code scannen"' in dash_de.text
     assert 'title="Werkbank-Tools"' in dash_de.text
-    assert 'title="Sidebar ein-/ausklappen"' in dash_de.text
+    assert "Sidebar einklappen" in dash_de.text
+    assert "Sidebar ausklappen" in dash_de.text
     stripped_de = dash_de.text.replace("⌘K", "")
     assert not EMOJI_RE.findall(stripped_de)
 
@@ -382,15 +383,18 @@ async def test_fixed_sidebar_viewport_scroll_bottom_dock_and_panel_left_toggle(
     header_end = html.index("</header>", header_start) + len("</header>")
     header_html = html[header_start:header_end]
 
-    # 1. BEAKER brand link sits to the LEFT of #sidebar-collapse-btn, which uses panel-left SVG
-    brand_pos = header_html.index('class="brand-link"')
+    # 1. BEAKER brand box sits to the LEFT of #sidebar-collapse-btn, synced with sidebarCollapsed
+    assert "sidebarCollapsed ? 'is-collapsed' : ''" in header_html
+    brand_pos = header_html.index('class="topbar-brand-box"')
     toggle_pos = header_html.index('id="sidebar-collapse-btn"')
     assert brand_pos < toggle_pos
     toggle_end = header_html.index("</button>", toggle_pos)
     toggle_snippet = header_html[toggle_pos:toggle_end]
     assert 'data-icon="panel-left"' in toggle_snippet
+    assert 'data-icon="panel-right"' in toggle_snippet
     assert 'data-icon="menu"' not in toggle_snippet
-    assert 'title="Toggle sidebar"' in toggle_snippet
+    assert 'title="Collapse sidebar"' in toggle_snippet
+    assert "Expand sidebar" in toggle_snippet
 
     # 2. Sidebar separates scrollable nav (.sidebar-nav-scroll) from pinned bottom dock (.sidebar-bottom-dock)
     sidebar_start = html.index('id="app-left-sidebar"')
@@ -403,12 +407,15 @@ async def test_fixed_sidebar_viewport_scroll_bottom_dock_and_panel_left_toggle(
     assert 'href="/admin"' in bottom_dock_html
     assert 'id="sidebar-status-footer"' in bottom_dock_html
 
-    # 3. CSS enforces fixed 100dvh outer shell, internal main scroll, and pinned sidebar bottom dock
+    # 3. CSS enforces synced 240px / 56px sidebar & header widths, fixed 100dvh shell, and pinned bottom dock
     css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
     assert "height: 100dvh;" in css
+    assert "inline-size: 240px;" in css
+    assert "inline-size: 56px;" in css
+    assert "width: 240px;" in css
+    assert "width: 56px;" in css
     assert ".sidebar-nav-scroll" in css
     assert ".sidebar-bottom-dock" in css
-    assert "justify-content: space-between;" in css
 
 
 async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actions(

@@ -2377,13 +2377,48 @@ dialog.kiosk-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-@media (min-width: 961px) {
+.topbar-brand-box {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
   .topbar-left {
-    inline-size: 228px;
+    inline-size: 240px;
+    block-size: 3.5rem;
+    padding-inline: 12px 8px;
+    border-inline-end: 1px solid var(--border);
+    transition: inline-size 0.18s ease, padding 0.18s ease;
+  }
+
+  .topbar-left.is-collapsed {
+    inline-size: 102px;
+    padding-inline: 0;
+    border-inline-end: none;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .topbar-left.is-collapsed .topbar-brand-box {
+    inline-size: 56px;
+    block-size: 3.5rem;
+    flex-shrink: 0;
+    justify-content: center;
+    border-inline-end: 1px solid var(--border);
+  }
+
+  .topbar-left.is-collapsed .brand-link {
+    justify-content: center;
+    gap: 0;
+  }
+
+  .topbar-left.is-collapsed .brand-wordmark {
+    display: none;
   }
 }
 
@@ -2522,9 +2557,9 @@ dialog.kiosk-dialog::backdrop {
   color: var(--text-bright);
 }
 
-/* Collapsible Left Sidebar (Fixed Viewport Height, Internal Nav Scroll & Pinned Bottom Dock) */
+/* Collapsible Left Sidebar (Fixed Viewport Height, 240px Expanded / 56px Collapsed) */
 .app-sidebar {
-  width: 244px;
+  width: 240px;
   height: 100%;
   min-height: 0;
   flex-shrink: 0;
@@ -2534,7 +2569,7 @@ dialog.kiosk-dialog::backdrop {
   flex-direction: column;
   overflow: hidden;
   padding: 12px 10px;
-  transition: width 0.18s ease;
+  transition: width 0.18s ease, padding 0.18s ease;
 }
 
 .sidebar-nav-scroll {
@@ -2555,8 +2590,8 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .app-sidebar.sidebar-collapsed {
-  width: 68px;
-  padding-inline: 8px;
+  width: 56px;
+  padding-inline: 7px;
 }
 
 .app-sidebar.sidebar-collapsed .sidebar-text,
@@ -2721,6 +2756,22 @@ body.kiosk-mode .kiosk-quickbar {
 body.kiosk-mode .app-sidebar,
 body.kiosk-mode #sidebar-collapse-btn {
   display: none !important;
+}
+
+body.kiosk-mode .app-topbar {
+  padding-inline: 16px;
+}
+
+body.kiosk-mode .topbar-left,
+body.kiosk-mode .topbar-brand-box {
+  inline-size: auto;
+  block-size: auto;
+  padding-inline: 0;
+  border-inline-end: none;
+}
+
+body.kiosk-mode .brand-wordmark {
+  display: inline;
 }
 
 body.kiosk-mode .topbar-action-btn,
@@ -5856,6 +5907,8 @@ body.kiosk-mode .resistor-batch-merge-btn {
   .app-topbar {
     grid-template-columns: 1fr minmax(240px, 560px) 1fr;
     gap: 12px;
+    padding: 0 16px 0 0;
+    min-block-size: 3.5rem;
   }
 
   .omni-search-region {

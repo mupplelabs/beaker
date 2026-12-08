@@ -11,6 +11,8 @@
     "primary_label": "Workshop navigation",
     "mobile_nav_label": "Mobile primary navigation",
     "sidebar_toggle": "Toggle sidebar",
+    "sidebar_collapse": "Collapse sidebar",
+    "sidebar_expand": "Expand sidebar",
     "dashboard": "Dashboard",
     "inventory": "Inventory",
     "inventory_all": "All Items",
