@@ -103,19 +103,23 @@ def test_flat_svg_icon_helper_macro_and_local_branding_assets() -> None:
             assert im.mode == "RGB"  # Opaque PNG without alpha transparency
 
 
-def test_clean_studio_light_and_deep_slate_dark_css_tokens() -> None:
+def test_clean_studio_light_and_deep_charcoal_dark_css_tokens() -> None:
     css_path = get_settings().repo_root / "app" / "static" / "css" / "beaker.css"
     css = css_path.read_text(encoding="utf-8")
 
-    assert "--bg-dark: #0f172a;" in css
-    assert "--surface-dark: #1e293b;" in css
+    assert "--bg-dark: #121214;" in css
+    assert "--surface-dark: #18181b;" in css
+    assert "--surface-elevated-dark: #27272a;" in css
+    assert "--border-dark: #2e2e34;" in css
     assert "--bg-light: #fafafa;" in css
     assert "--surface-light: #ffffff;" in css
+    assert "--border-light: #e2e8f0;" in css
     assert "--bg-canvas:" in css
     assert "--bg-surface:" in css
     assert "--border-subtle:" in css
-    assert "--accent-primary:" in css
-    assert "--footprint-badge-bg: #f8fafc;" in css
+    assert "--btn-primary-bg:" in css
+    assert "--footprint-bg:" in css
+    assert "--footprint-fg:" in css
 
 
 def test_parse_theme_header_single_line_and_multiline_branding() -> None:
@@ -338,10 +342,10 @@ async def test_custom_theme_discovery_branding_fallbacks_and_admin_reload(client
 
 
 async def test_admin_form_theme_modes_and_german_locale_switcher(client: AsyncClient) -> None:
-    # Standard POST /admin/themes/reload redirects cleanly to /admin?tab=kiosk&saved=themes_reloaded
+    # Standard POST /admin/themes/reload redirects cleanly to /admin?tab=appearance&saved=themes_reloaded
     redir = await client.post("/admin/themes/reload", follow_redirects=False)
     assert redir.status_code == 303
-    assert "/admin?tab=kiosk&saved=themes_reloaded" in redir.headers["location"]
+    assert "/admin?tab=appearance&saved=themes_reloaded" in redir.headers["location"]
 
     # Form POST /admin/settings/kiosk supports system, light, and dark modes + DE locale
     save_de = await client.post(
@@ -476,5 +480,177 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
     css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
     assert "min-inline-size: 44px;" in css
     assert "min-block-size: 44px;" in css
+
+
+async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: AsyncClient) -> None:
+    css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+
+    # 1. Deep Charcoal Dark (:root) stepped anthracite & primary button tokens
+    root_block = css[css.index(":root {") : css.index('[data-theme="light"]')]
+    assert "--bg-dark: #121214;" in root_block
+    assert "--surface-dark: #18181b;" in root_block
+    assert "--surface-elevated-dark: #27272a;" in root_block
+    assert "--border-dark: #2e2e34;" in root_block
+    assert "--btn-primary-bg: #e5e5e5;" in root_block
+    assert "--btn-primary-fg: #121214;" in root_block
+    assert "--footprint-bg: #f4f4f5;" in root_block
+    assert "--footprint-fg: #18181b;" in root_block
+
+    # 2. Clean Studio Light (:root palette constants + [data-theme="light"] mappings)
+    assert "--bg-light: #fafafa;" in root_block
+    assert "--surface-light: #ffffff;" in root_block
+    assert "--border-light: #e2e8f0;" in root_block
+    light_start = css.index('[data-theme="light"]')
+    light_block = css[light_start : css.index("}", light_start) + 1]
+    assert "--bg-canvas: var(--bg-light);" in light_block
+    assert "--bg-surface: var(--surface-light);" in light_block
+    assert "--border-subtle: var(--border-light);" in light_block
+    assert "--btn-primary-bg: #171717;" in light_block
+    assert "--btn-primary-fg: #ffffff;" in light_block
+    assert "--footprint-bg: #f8fafc;" in light_block
+    assert "--footprint-fg: #0f172a;" in light_block
+
+    # 3. Built-in dark theme uses calibrated Deep Charcoal Dark name
+    themes_resp = await client.get("/api/admin/themes")
+    assert themes_resp.status_code == 200
+    builtins = {t["id"]: t for t in themes_resp.json()["builtin"]}
+    assert builtins["light"]["name"] == "Clean Studio Light"
+    assert builtins["dark"]["name"] == "Deep Charcoal Dark"
+
+    # 4. Package chips (TO-92, DIP-14, DIP-8) render with tech-chip-footprint (--footprint-bg / --footprint-fg)
+    loc_resp = await client.post("/api/locations", json={"name": "Drawer IC-1"})
+    loc_id = loc_resp.json()["id"]
+    for name, pkg in (("2N2222 Transistor", "TO-92"), ("CD4011BE Gate", "DIP-14"), ("TL072CP OpAmp", "DIP-8")):
+        create_resp = await client.post(
+            "/api/items",
+            json={
+                "name": name,
+                "plugin_type": "electronics",
+                "category_path": ["Electronics", "ICs"],
+                "storage_location_id": loc_id,
+                "initial_quantity": 4,
+                "min_quantity": 2,
+                "attributes": {"package": pkg},
+            },
+        )
+        assert create_resp.status_code == 201
+
+    dash_html = (await client.get("/")).text
+    assert 'class="tech-chip tech-chip-footprint">TO-92</span>' in dash_html
+    assert 'class="tech-chip tech-chip-footprint">DIP-14</span>' in dash_html
+    assert 'class="tech-chip tech-chip-footprint">DIP-8</span>' in dash_html
+
+    # 5. Header user-dropdown contains ONLY quick theme/custom-theme/language switchers (no token editor)
+    header_html = dash_html[dash_html.index("<header") : dash_html.index("</header>") + len("</header>")]
+    assert 'id="topbar-user-dropdown"' in header_html
+    assert 'id="beaker-theme-switcher"' in header_html
+    assert 'type="color"' not in header_html
+    assert "customThemeBuilder" not in header_html
+
+
+async def test_admin_appearance_tab_branding_preview_and_theme_builder_save(client: AsyncClient) -> None:
+    admin_resp = await client.get("/admin?tab=appearance")
+    assert admin_resp.status_code == 200
+    admin_html = admin_resp.text
+    assert 'id="admin-tab-appearance"' in admin_html
+    assert 'id="admin-tabpanel-appearance"' in admin_html
+    assert 'id="admin-custom-theme-builder"' in admin_html
+    assert 'id="reload-custom-themes-btn"' in admin_html
+    assert "TO-92" in admin_html
+    assert "DIP-14" in admin_html
+    assert "DIP-8" in admin_html
+    assert "SMD 0805" in admin_html
+
+    # 1. Save custom theme via HTMX builder form (POST /admin/themes/save)
+    save_htmx = await client.post(
+        "/admin/themes/save",
+        data={
+            "theme_name": "Studio Anthracite Gold",
+            "theme_base": "dark",
+            "bg_canvas": "#111113",
+            "bg_surface": "#19191d",
+            "bg_surface_elevated": "#26262c",
+            "text_heading": "#fafafa",
+            "text_primary": "#e4e4e7",
+            "text_muted": "#a1a1aa",
+            "border_subtle": "#2f2f37",
+            "border_strong": "#454552",
+            "btn_primary_bg": "#f59e0b",
+            "btn_primary_fg": "#111113",
+            "accent_primary": "#f59e0b",
+            "footprint_bg": "#fef3c7",
+            "footprint_fg": "#18181b",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_htmx.status_code == 200
+    assert "Studio Anthracite Gold" in save_htmx.text
+    assert "studio-anthracite-gold.css" in save_htmx.text
+    assert "@app-logo" in save_htmx.text
+    assert "@favicon" in save_htmx.text
+    assert "@apple-touch-icon" in save_htmx.text
+    assert "<img " in save_htmx.text
+
+    css_file = get_settings().custom_themes_dir / "studio-anthracite-gold.css"
+    assert css_file.is_file()
+    saved_css = css_file.read_text(encoding="utf-8")
+    assert "@theme-name: Studio Anthracite Gold" in saved_css
+    assert "--btn-primary-bg: #f59e0b;" in saved_css
+    assert "--footprint-bg: #fef3c7;" in saved_css
+    assert "--footprint-fg: #18181b;" in saved_css
+
+    # 2. Save global default theme via Appearance tab & ensure Kiosk form does not overwrite it when omitted
+    set_app = await client.post(
+        "/admin/settings/appearance",
+        data={"kiosk_default_theme": "studio-anthracite-gold"},
+        headers={"HX-Request": "true"},
+    )
+    assert set_app.status_code == 200
+
+    kiosk_save = await client.post(
+        "/admin/settings/kiosk",
+        data={
+            "label_default_format": "62x29mm",
+            "kiosk_default_locale": "en",
+            "kiosk_auto_logout_seconds": "120",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert kiosk_save.status_code == 200
+
+    home_after = await client.get("/")
+    assert 'data-custom-theme="studio-anthracite-gold"' in home_after.text
+
+    # 3. JSON API theme save validates color tokens strictly against CSS injection
+    bad_api = await client.post(
+        "/api/admin/themes/save",
+        json={
+            "name": "Injected Theme",
+            "base": "dark",
+            "tokens": {"--bg-canvas": "#121214; } body { display: none"},
+        },
+    )
+    assert bad_api.status_code == 400
+
+    good_api = await client.post(
+        "/api/admin/themes/save",
+        json={
+            "name": "Clean Daylight Paper",
+            "base": "light",
+            "tokens": {
+                "--bg-canvas": "#f9fafb",
+                "--bg-surface": "#ffffff",
+                "--border-subtle": "#e5e7eb",
+                "--btn-primary-bg": "#111827",
+                "--btn-primary-fg": "#ffffff",
+                "--footprint-bg": "#f3f4f6",
+                "--footprint-fg": "#111827",
+            },
+        },
+    )
+    assert good_api.status_code == 200
+    assert good_api.json()["theme"]["id"] == "clean-daylight-paper"
+
+    get_theme_loader_service().reload_themes()
 
 

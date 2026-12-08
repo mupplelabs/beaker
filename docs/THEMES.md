@@ -4,17 +4,17 @@ BEAKER ships with an offline-first, flicker-free theming and branding architectu
 
 ---
 
-## 1. Built-In Themes & 3-Way Switcher
+## 1. Built-In Studio Palettes & 3-Way Switcher
 
-BEAKER provides two built-in studio palettes alongside automatic OS synchronization:
+BEAKER provides two monochrome-first studio palettes calibrated for clear surface hierarchy alongside automatic OS synchronization:
 
 1. **`System` (Default):** Follows the client device's `prefers-color-scheme` (`light` or `dark`) via a synchronous `<head>` bootstrap script before first paint, updating live whenever the OS color scheme changes.
-2. **`Clean Studio Light` (`light`):** High-legibility daylight theme with a `#FAFAFA` canvas, `#FFFFFF` cards, crisp `1px` `#E2E8F0` hairline borders, calm Slate typography, subtle ghost/outline header controls, and disciplined single-accent highlights.
-3. **`Deep Slate Dark` (`dark`):** Low-glare `#0F172A` / `#1E293B` workbench palette engineered for dim electronics labs and touch-kiosk terminals.
+2. **`Clean Studio Light` (`light`):** High-legibility daylight theme with a `#FAFAFA` canvas, `#FFFFFF` cards, crisp `1px` `#E2E8F0` hairline borders, monochrome `#171717` primary CTA buttons, and calm zinc typography.
+3. **`Deep Charcoal Dark` (`dark`):** Stepped anthracite workbench palette (`#121214` canvas, `#18181B` cards, `#27272A` elevated controls, `#2E2E34` hairline borders, `#E5E5E5` primary CTA buttons) engineered without harsh pure-black glare.
 
-### Precedence Order
-1. **Browser / Terminal Preference:** Persisted locally in `localStorage` (`beaker_theme`) via the 3-way header switcher (`System` / `Light` / `Dark`) or the custom theme selector.
-2. **Global Terminal Default (`/admin`):** Configured under **Admin → Kiosk & Labels → Default Terminal Theme** (`System`, `Clean Studio Light`, `Deep Slate Dark`, or any discovered Custom User Theme).
+### Everyday Dropdown vs. System Settings (`/admin`)
+1. **Top-Bar Account Dropdown (Everyday Quick Switch):** Dedicated strictly to quick switching between `System | Light | Dark`, installed Custom Themes, and `EN / DE` language — persisted locally in `localStorage` (`beaker_theme`).
+2. **`/admin` → `Appearance & Themes` (`system:admin`):** Central administration panel for configuring the **Global Default Theme** (`SystemSetting` `kiosk.default_theme`), inspecting active branding previews (`@app-logo`, `@favicon`, `@apple-touch-icon`), triggering **Reload Custom Themes**, and authoring/downloading `.css` themes with the built-in **Custom Theme Builder & Token Editor**.
 
 ---
 
@@ -58,29 +58,29 @@ Each `.css` file in `custom_themes/` declares a CSS comment block at the top of 
 
 Override `:root` variables in your custom `.css` file (loaded immediately after `beaker.css` with equal specificity so `:root` overrides apply cleanly without `!important`):
 
-| CSS Custom Property | Purpose | Clean Studio Light | Deep Slate Dark |
+| CSS Custom Property | Purpose | Clean Studio Light | Deep Charcoal Dark |
 | :--- | :--- | :--- | :--- |
-| `--bg-canvas` | Page background canvas | `#fafafa` | `#0f172a` |
-| `--bg-surface` | Cards, topbar, sidebar, panels | `#ffffff` | `#1e293b` |
-| `--bg-surface-elevated` | Elevated controls, pills, table headers | `#f8fafc` | `#253248` |
-| `--bg-surface-hover` | Interactive hover states | `#f1f5f9` | `#2e3d56` |
-| `--bg-input` | Form inputs, selects, code wells | `#ffffff` | `#0b1222` |
-| `--border-subtle` | `1px` hairline card & divider borders | `#e2e8f0` | `#334155` |
-| `--border-strong` | Hover & focus border emphasis | `#94a3b8` | `#475569` |
-| `--text-heading` | Primary headings, active labels, KPI values | `#0f172a` | `#f8fafc` |
-| `--text-primary` | Body copy & control labels | `#334155` | `#e2e8f0` |
-| `--text-muted` | Secondary metadata & hints | `#64748b` | `#94a3b8` |
-| `--accent-primary` | Primary CTA (`+ Capture`), active links & focus rings | `#2563eb` | `#3b82f6` |
-| `--accent-primary-hover` | Primary CTA hover fill | `#1d4ed8` | `#60a5fa` |
-| `--accent-primary-muted` | Subtle accent badge / pill fill | `rgba(37, 99, 235, 0.09)` | `rgba(59, 130, 246, 0.16)` |
-| `--footprint-badge-bg` | High-contrast light surface for dark-line KiCad footprints | `#f8fafc` | `#f8fafc` |
-| `--footprint-badge-border` | Border around footprint preview badges | `#cbd5e1` | `#cbd5e1` |
+| `--bg-canvas` | Page background canvas | `#fafafa` | `#121214` |
+| `--bg-surface` | Cards, topbar, sidebar, panels | `#ffffff` | `#18181b` |
+| `--bg-surface-elevated` | Elevated controls, active nav pills, table headers | `#f4f4f5` | `#27272a` |
+| `--bg-surface-hover` | Interactive hover states | `#f1f5f9` | `#2e2e33` |
+| `--bg-input` | Form inputs, selects, code wells | `#ffffff` | `#121214` |
+| `--border-subtle` | `1px` hairline card & divider borders | `#e2e8f0` | `#2e2e34` |
+| `--border-strong` | Hover & focus border emphasis | `#cbd5e1` | `#3f3f46` |
+| `--text-heading` | Primary headings, active labels, KPI values | `#09090b` | `#fafafa` |
+| `--text-primary` | Body copy & control labels | `#18181b` | `#e4e4e7` |
+| `--text-muted` | Secondary metadata & hints | `#71717a` | `#a1a1aa` |
+| `--btn-primary-bg` | High-contrast primary button background | `#171717` | `#e5e5e5` |
+| `--btn-primary-fg` | High-contrast primary button label/icon color | `#ffffff` | `#121214` |
+| `--accent-primary` | Focus rings, accent links, and status highlights | `#2563eb` | `#3b82f6` |
+| `--footprint-bg` | Surface for package chips (`TO-92`, `DIP-14`, `DIP-8`, SMD) & KiCad footprints | `#f8fafc` | `#f4f4f5` |
+| `--footprint-fg` | Foreground stroke/text for package chips & vector footprint symbols | `#0f172a` | `#18181b` |
 
 ---
 
 ## 5. Complete Example Theme
 
-Save the following file as `./data/custom_themes/nord-workbench.css`:
+Save the following file as `./data/custom_themes/nord-workbench.css` (or generate and save it directly via **`/admin` → `Appearance & Themes` → Custom Theme Builder**):
 
 ```css
 /*
@@ -105,22 +105,21 @@ Save the following file as `./data/custom_themes/nord-workbench.css`:
   --text-primary: #e5e9f0;
   --text-muted: #9aa5b8;
 
+  --btn-primary-bg: #eceff4;
+  --btn-primary-fg: #242933;
   --accent-primary: #88c0d0;
-  --accent-primary-hover: #8fbcbb;
-  --accent-primary-muted: rgba(136, 192, 208, 0.18);
 
-  /* Keep dark-line KiCad/Part-DB footprint SVGs crisp and legible */
-  --footprint-badge-bg: #f8fafc;
-  --footprint-badge-border: #cbd5e1;
+  /* High-contrast package & footprint symbols (TO-92, DIP-14, DIP-8, SMD) */
+  --footprint-bg: #f8fafc;
+  --footprint-fg: #1e293b;
 }
 ```
 
 ---
 
-## 6. Live Reloading Custom Themes
+## 6. Managing & Building Themes in `/admin`
 
-After adding or editing files in `./data/custom_themes/`:
-
-1. Open **`/admin`** and switch to the **Kiosk & Labels** tab.
-2. Click **Reload Custom Themes** (or `POST /api/admin/themes/reload`).
-3. Discovered themes immediately appear in both the top-bar theme selector and the `/admin` **Default Terminal Theme** dropdown without restarting BEAKER.
+1. Open **`/admin`** (`system:admin` role) and select the **`Appearance & Themes`** tab.
+2. **Global Default Theme:** Select `System`, `Clean Studio Light`, `Deep Charcoal Dark`, or any installed Custom Theme and save to `SystemSetting`.
+3. **Reload Custom Themes:** Click **Reload Custom Themes** (or `POST /api/admin/themes/reload`) after dropping files into `./data/custom_themes/`. Active `@app-logo`, `@favicon`, and `@apple-touch-icon` thumbnails display immediately.
+4. **Custom Theme Builder:** Adjust Surface, Hairline Border, Primary Button, and Footprint tokens with color pickers, inspect `TO-92`, `DIP-14`, `DIP-8`, and `SMD 0805` contrast in the live preview, and click **Save as `.css` in Custom Themes** or **Download `.css`**.

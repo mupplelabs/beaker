@@ -1,6 +1,8 @@
 from app.schemas.admin import (
+    AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
     CategoryRenameRequest,
+    CustomThemeSaveRequest,
     GenericSettingsUpdateRequest,
     KioskSettingsUpdateRequest,
     LLMConnectionTestRequest,
@@ -30,11 +32,13 @@ from app.schemas.llm import (
 )
 
 __all__ = [
+    "AppearanceSettingsUpdateRequest",
     "CategoryCreate",
     "CategoryMergeRequest",
     "CategoryRenameRequest",
     "CropAnalyzeRequest",
     "CsvMappingConfirmRequest",
+    "CustomThemeSaveRequest",
     "DetectedBox",
     "ElectronicsAttributes",
     "GenericSettingsUpdateRequest",

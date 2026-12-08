@@ -255,6 +255,7 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
     assert maint_resp.status_code == 200
     assert 'id="admin-tab-categories"' in maint_resp.text
     assert 'id="admin-tab-llm"' not in maint_resp.text
+    assert 'id="admin-tab-appearance"' not in maint_resp.text
     assert 'id="admin-tab-kiosk"' not in maint_resp.text
     assert 'id="admin-tab-backup"' not in maint_resp.text
 
@@ -263,4 +264,7 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
 
     maint_sys = await client.get("/api/admin/settings")
     assert maint_sys.status_code == 403
+
+    maint_theme_save = await client.post("/api/admin/themes/save", json={"name": "Blocked", "base": "dark"})
+    assert maint_theme_save.status_code == 403
     client.cookies.clear()

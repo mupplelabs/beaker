@@ -2628,6 +2628,7 @@ async def _admin_context(
     imported: int | None = None,
     skipped: int | None = None,
     backup_created: str = "",
+    saved_theme_name: str = "",
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -2638,7 +2639,7 @@ async def _admin_context(
 
     allowed_tabs: list[str] = []
     if is_sys_admin:
-        allowed_tabs.extend(["llm", "kiosk"])
+        allowed_tabs.extend(["llm", "appearance", "kiosk"])
     if can_manage_cats:
         allowed_tabs.append("categories")
     if is_sys_admin:
@@ -2682,6 +2683,7 @@ async def _admin_context(
         imported_count=imported,
         skipped_count=skipped,
         backup_created=backup_created,
+        saved_theme_name=saved_theme_name,
     )
 
 
@@ -2792,7 +2794,7 @@ async def test_llm_connection_htmx(
 async def save_kiosk_settings_form(
     request: Request,
     label_default_format: str = Form(default="62x29mm"),
-    kiosk_default_theme: str = Form(default="system"),
+    kiosk_default_theme: str | None = Form(default=None),
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
@@ -2800,25 +2802,54 @@ async def save_kiosk_settings_form(
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     force_touch_bool = kiosk_force_touch_mode.strip().lower() in ("true", "1", "yes", "on")
-    theme_choice = get_theme_loader_service().normalize_theme_choice(
-        kiosk_default_theme,
-        fallback="system",
-    )
+    updates: dict[str, Any] = {
+        "label.default_format": "a4" if label_default_format.lower() == "a4" else "62x29mm",
+        "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
+        "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
+        "kiosk.force_touch_mode": force_touch_bool,
+    }
+    if kiosk_default_theme is not None and kiosk_default_theme.strip():
+        updates["kiosk.default_theme"] = get_theme_loader_service().normalize_theme_choice(
+            kiosk_default_theme,
+            fallback="system",
+        )
     await SettingsService.update_many(
         session,
-        {
-            "label.default_format": "a4" if label_default_format.lower() == "a4" else "62x29mm",
-            "kiosk.default_theme": theme_choice,
-            "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
-            "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
-            "kiosk.force_touch_mode": force_touch_bool,
-        },
+        updates,
         user_id=current_user.id,
     )
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(request, session, current_user, tab="kiosk", saved="kiosk")
         return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
     return RedirectResponse(url="/admin?tab=kiosk&saved=kiosk", status_code=303)
+
+
+@router.post("/admin/settings/appearance")
+async def save_appearance_settings_form(
+    request: Request,
+    kiosk_default_theme: str = Form(default="system"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    theme_choice = get_theme_loader_service().normalize_theme_choice(
+        kiosk_default_theme,
+        fallback="system",
+    )
+    await SettingsService.update_many(
+        session,
+        {"kiosk.default_theme": theme_choice},
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="appearance",
+            saved="appearance",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+    return RedirectResponse(url="/admin?tab=appearance&saved=appearance", status_code=303)
 
 
 @router.post("/admin/themes/reload")
@@ -2833,11 +2864,85 @@ async def reload_custom_themes_admin_form(
             request,
             session,
             current_user,
-            tab="kiosk",
+            tab="appearance",
             saved="themes_reloaded",
         )
-        return templates.TemplateResponse(request, "partials/admin_tab_kiosk.html", ctx)
-    return RedirectResponse(url="/admin?tab=kiosk&saved=themes_reloaded", status_code=303)
+        return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+    return RedirectResponse(url="/admin?tab=appearance&saved=themes_reloaded", status_code=303)
+
+
+@router.post("/admin/themes/save")
+async def save_custom_theme_admin_form(
+    request: Request,
+    theme_name: str = Form(default=""),
+    theme_base: str = Form(default="dark"),
+    app_logo: str = Form(default=""),
+    favicon: str = Form(default=""),
+    apple_touch_icon: str = Form(default=""),
+    bg_canvas: str = Form(default=""),
+    bg_surface: str = Form(default=""),
+    bg_surface_elevated: str = Form(default=""),
+    text_heading: str = Form(default=""),
+    text_primary: str = Form(default=""),
+    text_muted: str = Form(default=""),
+    border_subtle: str = Form(default=""),
+    border_strong: str = Form(default=""),
+    btn_primary_bg: str = Form(default=""),
+    btn_primary_fg: str = Form(default=""),
+    accent_primary: str = Form(default=""),
+    footprint_bg: str = Form(default=""),
+    footprint_fg: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    norm_base = "dark" if theme_base.strip().lower() == "dark" else "light"
+    tokens = {
+        "--bg-canvas": bg_canvas,
+        "--bg-surface": bg_surface,
+        "--bg-surface-elevated": bg_surface_elevated,
+        "--text-heading": text_heading,
+        "--text-primary": text_primary,
+        "--text-muted": text_muted,
+        "--border-subtle": border_subtle,
+        "--border-strong": border_strong,
+        "--btn-primary-bg": btn_primary_bg,
+        "--btn-primary-fg": btn_primary_fg,
+        "--accent-primary": accent_primary,
+        "--footprint-bg": footprint_bg,
+        "--footprint-fg": footprint_fg,
+    }
+    try:
+        created = get_theme_loader_service().save_custom_theme(
+            name=theme_name,
+            base=norm_base,  # type: ignore[arg-type]
+            tokens=tokens,
+            app_logo=app_logo,
+            favicon=favicon,
+            apple_touch_icon=apple_touch_icon,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="appearance",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+        return RedirectResponse(url="/admin?tab=appearance", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="appearance",
+            saved="theme_saved",
+            saved_theme_name=created.name,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+    return RedirectResponse(url="/admin?tab=appearance&saved=theme_saved", status_code=303)
 
 
 @router.post("/admin/categories/create")

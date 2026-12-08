@@ -26,7 +26,7 @@
         {% if attrs.get("value") or attrs.get("package") or attrs.get("voltage") %}
           <div class="mobile-inline-specs">
             {% if attrs.get("value") %}<span class="tech-chip">{{ attrs.get("value") }}</span>{% endif %}
-            {% if attrs.get("package") %}<span class="tech-chip">{{ attrs.get("package") }}</span>{% endif %}
+            {% if attrs.get("package") %}<span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>{% endif %}
             {% if attrs.get("voltage") %}<span class="tech-chip">{{ attrs.get("voltage") }}</span>{% endif %}
           </div>
         {% endif %}
@@ -44,7 +44,7 @@
         <span class="tech-chip">{{ attrs.get("value") }}</span>
       {% endif %}
       {% if attrs.get("package") %}
-        <span class="tech-chip">{{ attrs.get("package") }}</span>
+        <span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>
       {% endif %}
       {% if attrs.get("voltage") %}
         <span class="tech-chip">{{ attrs.get("voltage") }}</span>

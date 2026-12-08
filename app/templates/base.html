@@ -17,7 +17,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=37">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=39">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -87,7 +87,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=35" defer></script>
-  <script src="/static/js/beaker.js?v=35" defer></script>
+  <script src="/static/js/beaker.js?v=38" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
@@ -328,11 +328,12 @@
               </button>
             </div>
 
-            {% if custom_themes %}
+            <div id="topbar-custom-theme-wrap" {% if not custom_themes %}hidden{% endif %}>
               <label for="topbar-custom-theme-select" class="visually-hidden">{{ t("nav.theme_custom_group") }}</label>
               <select
                 id="topbar-custom-theme-select"
                 class="theme-custom-select theme-custom-select-full"
+                data-placeholder="{{ t('nav.theme_custom_group') }}…"
                 aria-label="{{ t('nav.theme_custom_group') }}"
                 onchange="if (this.value) { window.setBeakerTheme(this.value); } else { window.setBeakerTheme('system'); }"
               >
@@ -343,7 +344,7 @@
                   </option>
                 {% endfor %}
               </select>
-            {% endif %}
+            </div>
           </div>
 
           <div class="user-dropdown-section">

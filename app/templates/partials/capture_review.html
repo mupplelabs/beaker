@@ -1071,7 +1071,7 @@
                         <span
                           x-show="!fpImgFor({{ idx }})"
                           class="mono"
-                          style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+                          style="font-size: 0.68rem; font-weight: 700; color: var(--footprint-fg); text-align: center;"
                         >KiCad</span>
                       </div>
 
@@ -1447,7 +1447,7 @@
                         <span
                           x-show="!fpImgFor(initialServerCount + dOff)"
                           class="mono"
-                          style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+                          style="font-size: 0.68rem; font-weight: 700; color: var(--footprint-fg); text-align: center;"
                         >KiCad</span>
                       </div>
 
@@ -1859,7 +1859,7 @@
             <button type="button" class="footprint-tile" @click="selectFootprint(fp)">
               <div class="footprint-thumb">
                 <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
-                <span x-show="!fp.image_url" style="font-size: 0.72rem; color: #475569;">{{ t("footprints.preview_unavailable") }}</span>
+                <span x-show="!fp.image_url" style="font-size: 0.72rem; color: var(--footprint-fg);">{{ t("footprints.preview_unavailable") }}</span>
               </div>
               <div class="mono" style="font-size: 0.76rem; font-weight: 700; word-break: break-word;" x-text="fp.name"></div>
               <div style="font-size: 0.7rem; color: var(--text-secondary);" x-text="fp.library"></div>

@@ -35,6 +35,20 @@ class KioskSettingsUpdateRequest(BaseModel):
     kiosk_force_touch_mode: bool = False
 
 
+class AppearanceSettingsUpdateRequest(BaseModel):
+    kiosk_default_theme: str = Field(default="system", min_length=1, max_length=120)
+
+
+class CustomThemeSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=120)
+    base: Literal["light", "dark"] = "dark"
+    tokens: dict[str, str] = Field(default_factory=dict)
+    app_logo: str | None = Field(default=None, max_length=256)
+    favicon: str | None = Field(default=None, max_length=256)
+    apple_touch_icon: str | None = Field(default=None, max_length=256)
+
+
 class GenericSettingsUpdateRequest(BaseModel):
     settings: dict[str, Any]
 

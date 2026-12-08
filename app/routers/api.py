@@ -19,9 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.schemas import (
+    AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
     CategoryRenameRequest,
     CsvMappingConfirmRequest,
+    CustomThemeSaveRequest,
     GenericSettingsUpdateRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
@@ -1033,4 +1035,53 @@ async def reload_admin_themes_api(
         "count": len(custom),
         "builtin": [t.to_dict() for t in loader.builtin_themes()],
         "custom": [t.to_dict() for t in custom],
+    }
+
+
+@router.post("/admin/settings/appearance")
+async def update_appearance_settings_api(
+    body: AppearanceSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    theme_loader = get_theme_loader_service()
+    raw_choice = body.kiosk_default_theme.strip().lower()
+    if not theme_loader.is_valid_theme_choice(raw_choice):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+        )
+    await SettingsService.update_many(
+        session,
+        {"kiosk.default_theme": raw_choice},
+        user_id=current_user.id,
+    )
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/themes/save")
+async def save_custom_theme_api(
+    body: CustomThemeSaveRequest,
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    try:
+        created = loader.save_custom_theme(
+            name=body.name,
+            slug=body.slug,
+            base=body.base,
+            tokens=body.tokens,
+            app_logo=body.app_logo,
+            favicon=body.favicon,
+            apple_touch_icon=body.apple_touch_icon,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    return {
+        "saved": True,
+        "theme": created.to_dict(),
+        "custom": [t.to_dict() for t in loader.get_custom_themes()],
     }

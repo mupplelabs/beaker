@@ -38,6 +38,24 @@
       </button>
     {% endif %}
 
+    {% if "appearance" in allowed_tabs %}
+      <button
+        type="button"
+        role="tab"
+        id="admin-tab-appearance"
+        aria-controls="admin-tabpanel-appearance"
+        data-tab-key="appearance"
+        class="admin-tab-btn"
+        aria-selected="{{ 'true' if active_tab == 'appearance' else 'false' }}"
+        :aria-selected="activeTab === 'appearance' ? 'true' : 'false'"
+        tabindex="{{ '0' if active_tab == 'appearance' else '-1' }}"
+        :tabindex="activeTab === 'appearance' ? '0' : '-1'"
+        @click.prevent="selectTab('appearance', false)"
+      >
+        <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("palette", size=16) }} <span>{{ t("admin.tab_appearance") }}</span></span>
+      </button>
+    {% endif %}
+
     {% if "kiosk" in allowed_tabs %}
       <button
         type="button"
@@ -112,6 +130,23 @@
         {% set saved = full_saved if active_tab == "llm" else "" %}
         {% set error_msg = full_error if active_tab == "llm" else "" %}
         {% include "partials/admin_tab_llm.html" %}
+      </div>
+    </div>
+  {% endif %}
+
+  {% if "appearance" in allowed_tabs %}
+    <div
+      id="admin-tabpanel-appearance"
+      role="tabpanel"
+      aria-labelledby="admin-tab-appearance"
+      data-tab-key="appearance"
+      x-show="activeTab === 'appearance'"
+      {% if active_tab != "appearance" %}x-cloak{% endif %}
+    >
+      <div id="admin-pane-appearance">
+        {% set saved = full_saved if active_tab == "appearance" else "" %}
+        {% set error_msg = full_error if active_tab == "appearance" else "" %}
+        {% include "partials/admin_tab_appearance.html" %}
       </div>
     </div>
   {% endif %}

@@ -97,6 +97,46 @@ window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, ac
   }
 };
 
+window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegistry, nextDefault) {
+  if (nextRegistry && typeof nextRegistry === "object") {
+    window.BEAKER_THEMES = nextRegistry;
+  }
+  if (typeof nextDefault === "string" && nextDefault.trim()) {
+    window.BEAKER_DEFAULT_THEME = nextDefault.trim().toLowerCase();
+  }
+
+  const customWrap = document.getElementById("topbar-custom-theme-wrap");
+  const customSelect = document.getElementById("topbar-custom-theme-select");
+  if (customSelect && window.BEAKER_THEMES) {
+    const customEntries = Object.values(window.BEAKER_THEMES).filter(
+      (item) => item && typeof item === "object" && !item.builtin
+    );
+    const placeholder =
+      customSelect.getAttribute("data-placeholder") ||
+      (customSelect.options[0] ? customSelect.options[0].textContent : "Custom Themes…");
+    customSelect.innerHTML = "";
+    const firstOpt = document.createElement("option");
+    firstOpt.value = "";
+    firstOpt.textContent = placeholder;
+    customSelect.appendChild(firstOpt);
+
+    customEntries.forEach((ct) => {
+      const opt = document.createElement("option");
+      opt.value = ct.id;
+      opt.textContent = ct.name || ct.id;
+      customSelect.appendChild(opt);
+    });
+
+    if (customWrap) {
+      customWrap.hidden = customEntries.length === 0;
+    }
+  }
+
+  const activeMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  const activeBase = document.documentElement.getAttribute("data-theme") || "light";
+  window.syncBeakerThemeControls(activeMode, activeBase);
+};
+
 window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
   const persist = options.persist !== false;
   const state = window.resolveBeakerThemeState(nextMode);
@@ -5148,6 +5188,141 @@ document.addEventListener("alpine:init", () => {
     selectFootprint(fp) {
       this.pickSuggestion(fp);
       this.closeCatalog();
+    },
+  }));
+
+  const THEME_BUILDER_PRESETS = {
+    dark: {
+      bgCanvas: "#121214",
+      bgSurface: "#18181b",
+      bgSurfaceElevated: "#27272a",
+      textHeading: "#fafafa",
+      textPrimary: "#e4e4e7",
+      textMuted: "#a1a1aa",
+      borderSubtle: "#2e2e34",
+      borderStrong: "#3f3f46",
+      btnPrimaryBg: "#e5e5e5",
+      btnPrimaryFg: "#121214",
+      accentPrimary: "#3b82f6",
+      footprintBg: "#f4f4f5",
+      footprintFg: "#18181b",
+    },
+    light: {
+      bgCanvas: "#fafafa",
+      bgSurface: "#ffffff",
+      bgSurfaceElevated: "#f4f4f5",
+      textHeading: "#09090b",
+      textPrimary: "#18181b",
+      textMuted: "#71717a",
+      borderSubtle: "#e2e8f0",
+      borderStrong: "#cbd5e1",
+      btnPrimaryBg: "#171717",
+      btnPrimaryFg: "#ffffff",
+      accentPrimary: "#2563eb",
+      footprintBg: "#f8fafc",
+      footprintFg: "#0f172a",
+    },
+  };
+
+  Alpine.data("customThemeBuilder", () => ({
+    themeName: "Workbench Charcoal Custom",
+    themeBase: "dark",
+    appLogo: "",
+    favicon: "",
+    appleTouchIcon: "",
+    tokens: { ...THEME_BUILDER_PRESETS.dark },
+
+    applyPreset(baseMode) {
+      const norm = String(baseMode || "dark").toLowerCase() === "light" ? "light" : "dark";
+      this.themeBase = norm;
+      this.tokens = { ...THEME_BUILDER_PRESETS[norm] };
+    },
+
+    slugify(raw) {
+      let s = String(raw || "custom-theme")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^[-_]+|[-_]+$/g, "");
+      if (!s) s = "custom-theme";
+      if (s === "system" || s === "light" || s === "dark") s = `custom-${s}`;
+      return s;
+    },
+
+    sanitizeHeaderValue(val) {
+      return String(val || "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/\*\//g, "")
+        .replace(/\/\*/g, "")
+        .trim();
+    },
+
+    buildCssText() {
+      const name = this.sanitizeHeaderValue(this.themeName) || "Custom Theme";
+      const base = this.themeBase === "light" ? "light" : "dark";
+      const logo = this.sanitizeHeaderValue(this.appLogo);
+      const fav = this.sanitizeHeaderValue(this.favicon);
+      const touch = this.sanitizeHeaderValue(this.appleTouchIcon);
+      const tk = this.tokens;
+
+      const lines = [
+        "/*",
+        ` * @theme-name: ${name}`,
+        ` * @base: ${base}`,
+      ];
+      if (logo) lines.push(` * @app-logo: ${logo}`);
+      if (fav) lines.push(` * @favicon: ${fav}`);
+      if (touch) lines.push(` * @apple-touch-icon: ${touch}`);
+      lines.push(
+        " */",
+        "",
+        ":root {",
+        "  /* Surfaces & Typography */",
+        `  --bg-canvas: ${tk.bgCanvas};`,
+        `  --bg-surface: ${tk.bgSurface};`,
+        `  --bg-surface-elevated: ${tk.bgSurfaceElevated};`,
+        "  --bg-surface-hover: var(--bg-surface-elevated);",
+        "  --bg-input: var(--bg-canvas);",
+        `  --text-heading: ${tk.textHeading};`,
+        `  --text-primary: ${tk.textPrimary};`,
+        `  --text-muted: ${tk.textMuted};`,
+        "",
+        "  /* Hairline Borders */",
+        `  --border-subtle: ${tk.borderSubtle};`,
+        "  --border-default: var(--border-subtle);",
+        `  --border-strong: ${tk.borderStrong};`,
+        "",
+        "  /* Primary Button & Accent */",
+        `  --btn-primary-bg: ${tk.btnPrimaryBg};`,
+        `  --btn-primary-fg: ${tk.btnPrimaryFg};`,
+        `  --btn-primary-hover: ${tk.btnPrimaryBg};`,
+        `  --accent-primary: ${tk.accentPrimary};`,
+        "",
+        "  /* Footprint & Package Symbols (TO-92, DIP-14, DIP-8, SMD) */",
+        `  --footprint-bg: ${tk.footprintBg};`,
+        `  --footprint-fg: ${tk.footprintFg};`,
+        "  --footprint-border: var(--border-subtle);",
+        "  --footprint-badge-bg: var(--footprint-bg);",
+        "  --footprint-badge-fg: var(--footprint-fg);",
+        "  --footprint-badge-border: var(--footprint-border);",
+        "}",
+        ""
+      );
+      return lines.join("\n");
+    },
+
+    downloadCss() {
+      const css = this.buildCssText();
+      const filename = `${this.slugify(this.themeName)}.css`;
+      const blob = new Blob([css], { type: "text/css;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   }));
 });

@@ -28,7 +28,7 @@
         {% if thumb_url %}
           <img src="{{ thumb_url }}" alt="{{ item.name }}">
         {% else %}
-          <span class="mono" style="font-size: 0.72rem; font-weight: 800; color: #475569; text-align: center;">
+          <span class="mono" style="font-size: 0.72rem; font-weight: 800; color: var(--footprint-fg); text-align: center;">
             {{ pkg_val or "KiCad" }}
           </span>
         {% endif %}

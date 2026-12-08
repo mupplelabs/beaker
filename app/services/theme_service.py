@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -17,8 +18,135 @@ _HEADER_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
+_SAFE_COLOR_RE = re.compile(
+    r"^(?:#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\(\s*[0-9.,%\s/]+\s*\))$"
+)
 
 RESERVED_THEME_IDS = frozenset({"system", "light", "dark"})
+
+BUILDER_TOKEN_PRESETS: dict[ThemeBase, dict[str, str]] = {
+    "light": {
+        "--bg-canvas": "#fafafa",
+        "--bg-surface": "#ffffff",
+        "--bg-surface-elevated": "#f4f4f5",
+        "--text-heading": "#09090b",
+        "--text-primary": "#18181b",
+        "--text-muted": "#71717a",
+        "--border-subtle": "#e2e8f0",
+        "--border-strong": "#cbd5e1",
+        "--btn-primary-bg": "#171717",
+        "--btn-primary-fg": "#ffffff",
+        "--accent-primary": "#2563eb",
+        "--footprint-bg": "#f8fafc",
+        "--footprint-fg": "#0f172a",
+    },
+    "dark": {
+        "--bg-canvas": "#121214",
+        "--bg-surface": "#18181b",
+        "--bg-surface-elevated": "#27272a",
+        "--text-heading": "#fafafa",
+        "--text-primary": "#e4e4e7",
+        "--text-muted": "#a1a1aa",
+        "--border-subtle": "#2e2e34",
+        "--border-strong": "#3f3f46",
+        "--btn-primary-bg": "#e5e5e5",
+        "--btn-primary-fg": "#121214",
+        "--accent-primary": "#3b82f6",
+        "--footprint-bg": "#f4f4f5",
+        "--footprint-fg": "#18181b",
+    },
+}
+
+BUILDER_TOKEN_KEYS: tuple[str, ...] = tuple(BUILDER_TOKEN_PRESETS["dark"].keys())
+
+
+def _sanitize_header_line(value: str | None) -> str:
+    if not value:
+        return ""
+    cleaned = re.sub(r"[\r\n\x00-\x1f]+", " ", value).replace("*/", "").replace("/*", "").strip()
+    return cleaned
+
+
+def validate_css_color_token(prop: str, value: str) -> str:
+    candidate = (value or "").strip()
+    if not _SAFE_COLOR_RE.match(candidate):
+        raise ValueError(f"Invalid CSS color value for {prop}: {value!r}")
+    return candidate
+
+
+def build_custom_theme_css(
+    *,
+    name: str,
+    base: ThemeBase = "dark",
+    tokens: Mapping[str, str] | None = None,
+    app_logo: str | None = None,
+    favicon: str | None = None,
+    apple_touch_icon: str | None = None,
+) -> str:
+    """Format a validated Beaker Custom Theme CSS stylesheet from metadata + token values."""
+    clean_name = _sanitize_header_line(name)
+    if not clean_name:
+        raise ValueError("Theme name is required.")
+
+    norm_base: ThemeBase = "dark" if str(base).strip().lower() == "dark" else "light"
+    preset = dict(BUILDER_TOKEN_PRESETS[norm_base])
+    if tokens:
+        for key in BUILDER_TOKEN_KEYS:
+            raw_val = tokens.get(key)
+            if raw_val is not None and str(raw_val).strip():
+                preset[key] = validate_css_color_token(key, str(raw_val))
+
+    header_lines = [
+        "/*",
+        f" * @theme-name: {clean_name}",
+        f" * @base: {norm_base}",
+    ]
+    clean_logo = _sanitize_header_line(app_logo)
+    clean_fav = _sanitize_header_line(favicon)
+    clean_touch = _sanitize_header_line(apple_touch_icon)
+    if clean_logo:
+        header_lines.append(f" * @app-logo: {clean_logo}")
+    if clean_fav:
+        header_lines.append(f" * @favicon: {clean_fav}")
+    if clean_touch:
+        header_lines.append(f" * @apple-touch-icon: {clean_touch}")
+    header_lines.append(" */")
+
+    body_lines = [
+        "",
+        ":root {",
+        "  /* Surfaces & Typography */",
+        f"  --bg-canvas: {preset['--bg-canvas']};",
+        f"  --bg-surface: {preset['--bg-surface']};",
+        f"  --bg-surface-elevated: {preset['--bg-surface-elevated']};",
+        "  --bg-surface-hover: var(--bg-surface-elevated);",
+        "  --bg-input: var(--bg-canvas);",
+        f"  --text-heading: {preset['--text-heading']};",
+        f"  --text-primary: {preset['--text-primary']};",
+        f"  --text-muted: {preset['--text-muted']};",
+        "",
+        "  /* Hairline Borders */",
+        f"  --border-subtle: {preset['--border-subtle']};",
+        "  --border-default: var(--border-subtle);",
+        f"  --border-strong: {preset['--border-strong']};",
+        "",
+        "  /* Primary Button & Accent */",
+        f"  --btn-primary-bg: {preset['--btn-primary-bg']};",
+        f"  --btn-primary-fg: {preset['--btn-primary-fg']};",
+        f"  --btn-primary-hover: {preset['--btn-primary-bg']};",
+        f"  --accent-primary: {preset['--accent-primary']};",
+        "",
+        "  /* Footprint & Package Symbols (TO-92, DIP-14, DIP-8, SMD) */",
+        f"  --footprint-bg: {preset['--footprint-bg']};",
+        f"  --footprint-fg: {preset['--footprint-fg']};",
+        "  --footprint-border: var(--border-subtle);",
+        "  --footprint-badge-bg: var(--footprint-bg);",
+        "  --footprint-badge-fg: var(--footprint-fg);",
+        "  --footprint-badge-border: var(--footprint-border);",
+        "}",
+        "",
+    ]
+    return "\n".join(header_lines + body_lines)
 
 
 @dataclass(frozen=True)
@@ -229,7 +357,7 @@ class ThemeLoaderService:
             ),
             ThemeDefinition(
                 id="dark",
-                name="Deep Slate Dark",
+                name="Deep Charcoal Dark",
                 base="dark",
                 builtin=True,
                 branding=default_branding_for_base("dark"),
@@ -309,6 +437,42 @@ class ThemeLoaderService:
 
     def reload_themes(self) -> list[ThemeDefinition]:
         return self.scan_custom_themes()
+
+    def save_custom_theme(
+        self,
+        *,
+        name: str,
+        slug: str | None = None,
+        base: ThemeBase = "dark",
+        tokens: Mapping[str, str] | None = None,
+        app_logo: str | None = None,
+        favicon: str | None = None,
+        apple_touch_icon: str | None = None,
+    ) -> ThemeDefinition:
+        """Write a validated Custom Theme CSS file into custom_themes_dir and reload the registry."""
+        self.ensure_directories()
+        css_text = build_custom_theme_css(
+            name=name,
+            base=base,
+            tokens=tokens,
+            app_logo=app_logo,
+            favicon=favicon,
+            apple_touch_icon=apple_touch_icon,
+        )
+        safe_slug = _slugify_stem(slug or name)
+        themes_root = self.settings.custom_themes_dir.resolve()
+        target_path = (themes_root / f"{safe_slug}.css").resolve()
+        try:
+            target_path.relative_to(themes_root)
+        except ValueError as exc:
+            raise ValueError("Invalid custom theme target path.") from exc
+
+        target_path.write_text(css_text, encoding="utf-8")
+        discovered = self.reload_themes()
+        for item in discovered:
+            if item.filename == target_path.name or item.id == safe_slug:
+                return item
+        raise RuntimeError(f"Saved custom theme '{target_path.name}' could not be loaded.")
 
     def get_all_themes(self) -> list[ThemeDefinition]:
         return self.builtin_themes() + self.get_custom_themes()
