@@ -170,7 +170,9 @@
 
 body {
   margin: 0;
-  min-height: 100dvh;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   font-family: var(--font-sans);
@@ -453,16 +455,20 @@ button.htmx-request {
    ========================================================================= */
 .app-shell-body {
   display: flex;
-  flex: 1;
+  flex: 1 1 0%;
   width: 100%;
-  min-height: calc(100dvh - 65px);
+  min-height: 0;
+  overflow: hidden;
 }
 
 .app-main {
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  min-height: 0;
   width: 100%;
   max-width: none;
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 24px 52px;
 }
 
@@ -2338,18 +2344,23 @@ dialog.kiosk-dialog::backdrop {
    Master-Detail Tree & Slide-Over Drawers
    ========================================================================= */
 .app-topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
+  flex-shrink: 0;
+  min-block-size: 3.5rem;
   z-index: 70;
   background: var(--surface-glass);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border);
-  padding: 8px 16px;
+  padding: 6px 16px;
   display: grid;
   grid-template-columns: auto minmax(240px, 560px) auto;
   align-items: center;
   gap: 14px;
+}
+
+.app-topbar .brand-link {
+  min-block-size: 42px;
 }
 
 @media (max-width: 1120px) {
@@ -2365,8 +2376,15 @@ dialog.kiosk-dialog::backdrop {
 .topbar-left {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   min-width: 0;
+}
+
+@media (min-width: 961px) {
+  .topbar-left {
+    inline-size: 228px;
+  }
 }
 
 .topbar-right {
@@ -2504,17 +2522,36 @@ dialog.kiosk-dialog::backdrop {
   color: var(--text-bright);
 }
 
-/* Collapsible Left Sidebar */
+/* Collapsible Left Sidebar (Fixed Viewport Height, Internal Nav Scroll & Pinned Bottom Dock) */
 .app-sidebar {
   width: 244px;
+  height: 100%;
+  min-height: 0;
   flex-shrink: 0;
   background: var(--surface);
   border-inline-end: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  overflow: hidden;
   padding: 12px 10px;
   transition: width 0.18s ease;
+}
+
+.sidebar-nav-scroll {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.sidebar-bottom-dock {
+  margin-top: auto;
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .app-sidebar.sidebar-collapsed {
@@ -2645,7 +2682,7 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .sidebar-footer-card {
-  margin-top: 14px;
+  margin-top: 0;
   padding: 10px 12px;
   border-radius: var(--radius-md);
   background: var(--bg-editor);
@@ -2658,7 +2695,8 @@ dialog.kiosk-dialog::backdrop {
 @media (min-width: 768px) and (max-width: 960px) {
   .app-sidebar:not(.sidebar-collapsed) {
     position: fixed;
-    inset-block: 64px 0;
+    inset-block: 56px 0;
+    height: auto;
     inset-inline-start: 0;
     z-index: 80;
     box-shadow: var(--shadow-popover);
@@ -6118,7 +6156,15 @@ body.kiosk-mode .lang-seg-btn {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    height: auto !important;
+    max-height: none !important;
     min-height: auto !important;
+    overflow: visible !important;
+  }
+
+  .app-shell-body {
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .no-print,
@@ -6135,6 +6181,8 @@ body.kiosk-mode .lang-seg-btn {
     padding: 0 !important;
     margin: 0 !important;
     max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   .thermal-label-sheet {

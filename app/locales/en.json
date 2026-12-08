@@ -10,7 +10,7 @@
   "nav": {
     "primary_label": "Workshop navigation",
     "mobile_nav_label": "Mobile primary navigation",
-    "sidebar_toggle": "Toggle navigation sidebar",
+    "sidebar_toggle": "Toggle sidebar",
     "dashboard": "Dashboard",
     "inventory": "Inventory",
     "inventory_all": "All Items",
