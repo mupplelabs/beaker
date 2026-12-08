@@ -3291,35 +3291,39 @@ progress.beaker-progress::-moz-progress-bar {
 
 .capture-step1-header {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-block-end: 16px;
 }
 
+.capture-step1-header > div:first-child {
+  flex: 1 1 180px;
+  min-inline-size: 0;
+}
+
 .capture-mode-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  inline-size: 100%;
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(40px, auto));
+  inline-size: auto;
+  flex-shrink: 0;
   gap: 4px;
 }
 
 .capture-mode-tabs .segmented-pill {
   justify-content: center;
   text-align: center;
-  min-inline-size: 0;
-  padding-inline: 8px;
+  min-inline-size: 40px;
+  padding-inline: 10px;
   white-space: nowrap;
-}
-
-@container (max-width: 420px) {
-  .capture-mode-tabs {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 500px) {
   .capture-mode-tabs {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(44px, 1fr));
+    inline-size: 100%;
   }
 }
 
@@ -5810,14 +5814,31 @@ body.kiosk-mode .resistor-batch-merge-btn {
   border-bottom: 1px solid var(--border);
 }
 
-@media (min-width: 1121px) {
+@media (min-width: 768px) {
   .app-topbar {
-    grid-template-columns: auto minmax(180px, 1fr) auto;
+    grid-template-columns: 1fr minmax(240px, 560px) 1fr;
+    gap: 12px;
   }
+
+  .omni-search-region {
+    grid-column: auto;
+    order: 0;
+  }
+}
+
+.topbar-right {
+  flex-wrap: nowrap;
+  gap: 6px;
 }
 
 .topbar-action-btn {
   white-space: nowrap;
+}
+
+.topbar-icon-btn {
+  min-inline-size: 38px;
+  min-block-size: 38px;
+  padding: 8px;
 }
 
 .app-topbar .btn:not(.btn-primary) {
@@ -5828,21 +5849,88 @@ body.kiosk-mode .resistor-batch-merge-btn {
   box-shadow: none;
 }
 
-.app-topbar .btn:not(.btn-primary):hover:not(:disabled) {
+.app-topbar .btn:not(.btn-primary):hover:not(:disabled),
+.app-topbar .topbar-icon-btn.is-active:not(.btn-primary) {
   background: var(--surface-hover);
   border-color: var(--border-hover);
   color: var(--text-bright);
 }
 
-.app-topbar .btn-icon-compact:not(.btn-primary) {
+.app-topbar #sidebar-collapse-btn,
+.app-topbar #mobile-omni-trigger {
   border-color: transparent;
   color: var(--text-secondary);
 }
 
-.app-topbar .btn-icon-compact:not(.btn-primary):hover:not(:disabled) {
+.app-topbar #sidebar-collapse-btn:hover:not(:disabled),
+.app-topbar #mobile-omni-trigger:hover:not(:disabled) {
   background: var(--surface-hover);
   border-color: var(--border);
   color: var(--text-bright);
+}
+
+/* Compact Icon-Only Capture Mode Tabs */
+.capture-mode-icon-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 40px;
+  min-block-size: 36px;
+  padding: 6px 10px;
+}
+
+/* Account Avatar Quick-Dropdown (3-Way Theme, Custom Theme, EN/DE Language) */
+.user-menu-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.user-quick-dropdown {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 120;
+  inline-size: min(276px, calc(100vw - 24px));
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.user-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--text-bright);
+}
+
+.user-dropdown-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.user-dropdown-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.user-dropdown-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
 }
 
 /* 3-Way Theme Switcher (System / Light / Dark) + Optional Custom Theme Picker */
@@ -5860,6 +5948,12 @@ body.kiosk-mode .resistor-batch-merge-btn {
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   gap: 2px;
+}
+
+.theme-switcher-full {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
 }
 
 .theme-seg-btn {
@@ -5907,29 +6001,69 @@ body.kiosk-mode .resistor-batch-merge-btn {
   color: var(--text-bright);
 }
 
-body.kiosk-mode .theme-seg-btn {
-  min-block-size: 44px;
-  min-inline-size: 44px;
-  padding: 6px 10px;
+.theme-custom-select-full {
+  width: 100%;
+  max-width: none;
+  margin-top: 2px;
 }
 
-@media (max-width: 1400px) {
-  .theme-seg-label {
-    display: none;
+.lang-segmented-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.lang-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 34px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.lang-seg-btn:hover {
+  color: var(--text-bright);
+  background: var(--surface-hover);
+}
+
+.lang-seg-btn.is-active {
+  background: var(--surface);
+  color: var(--text-bright);
+  border-color: var(--border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Minimum 44x44 px touch hit areas on Touch / Mobile / Tablet (< 1024px) */
+@media (max-width: 1023.98px), (pointer: coarse) {
+  .topbar-icon-btn,
+  .btn-icon-compact,
+  .capture-mode-icon-pill,
+  .theme-seg-btn,
+  .lang-seg-btn {
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
 }
 
-@media (max-width: 767px) {
-  .theme-seg-btn {
-    min-block-size: 34px;
-    min-inline-size: 30px;
-    padding: 4px 5px;
-  }
-  .theme-custom-select {
-    max-width: 96px;
-    padding: 4px 8px;
-    font-size: 0.74rem;
-  }
+body.kiosk-mode .topbar-icon-btn,
+body.kiosk-mode .btn-icon-compact,
+body.kiosk-mode .capture-mode-icon-pill,
+body.kiosk-mode .theme-seg-btn,
+body.kiosk-mode .lang-seg-btn {
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
 }
 
 /* Universal high-contrast light badge for dark-line footprint graphics */

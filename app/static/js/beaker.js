@@ -337,6 +337,7 @@ document.addEventListener("alpine:init", () => {
     itemDrawerOpen: false,
     itemDrawerLoading: false,
     activeDrawerItemId: null,
+    userMenuOpen: false,
     omniOpen: false,
     mobileOmniOpen: false,
     omniQuery: "",
@@ -377,6 +378,7 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;
         this.itemDrawerOpen = false;
+        this.userMenuOpen = false;
         this.omniOpen = false;
         this.mobileOmniOpen = false;
       });
@@ -479,6 +481,7 @@ document.addEventListener("alpine:init", () => {
 
     openToolsDrawer() {
       this.itemDrawerOpen = false;
+      this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
@@ -491,6 +494,7 @@ document.addEventListener("alpine:init", () => {
     async openItemDrawer(itemId) {
       if (!itemId) return;
       this.toolsDrawerOpen = false;
+      this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.activeDrawerItemId = itemId;
@@ -529,9 +533,10 @@ document.addEventListener("alpine:init", () => {
 
     onGlobalKeydown(event) {
       if (event.key === "Escape") {
-        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen || this.mobileOmniOpen) {
+        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
           this.toolsDrawerOpen = false;
           this.itemDrawerOpen = false;
+          this.userMenuOpen = false;
           this.omniOpen = false;
           this.mobileOmniOpen = false;
         }

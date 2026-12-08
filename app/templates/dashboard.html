@@ -80,8 +80,14 @@
           {{ t("dashboard.recent_low_sub") }}
         </p>
       </div>
-      <a href="/inventory?domain=electronics" class="btn" style="padding: 6px 12px; font-size: 0.84rem;">
-        {{ t("dashboard.view_all_inventory") }}
+      <a
+        href="/inventory?domain=electronics"
+        id="dashboard-all-inventory-btn"
+        class="btn btn-icon-compact"
+        title="{{ t('dashboard.view_all_tooltip') }}"
+        aria-label="{{ t('dashboard.view_all_tooltip') }}"
+      >
+        {{ icon("arrow-up-right", size=18) }}
       </a>
     </div>
 
@@ -103,7 +109,15 @@
         autocorrect="off"
         spellcheck="false"
       >
-      <button type="submit" class="btn">{{ t("dashboard.search_btn") }}</button>
+      <button
+        type="submit"
+        id="dashboard-search-submit-btn"
+        class="btn btn-icon-compact"
+        title="{{ t('dashboard.search_btn') }}"
+        aria-label="{{ t('dashboard.search_btn') }}"
+      >
+        {{ icon("search", size=18) }}
+      </button>
     </form>
 
     <div id="inventory-results">

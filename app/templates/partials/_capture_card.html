@@ -42,40 +42,43 @@
         type="button"
         id="capture-tab-photo"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'photo').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'photo' ? 'is-active' : ''"
         @click="setInputMode('photo')"
+        title="{{ t('dashboard.tab_photo') }}"
+        aria-label="{{ t('dashboard.tab_photo') }}"
       >
-        {{ icon("camera", size=15) }}
-        <span>{{ t("dashboard.tab_photo") }}</span>
+        {{ icon("camera", size=18) }}
       </button>
       <button
         type="button"
         id="capture-tab-text"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'text').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'text' ? 'is-active' : ''"
         @click="setInputMode('text')"
+        title="{{ t('dashboard.tab_text') }}"
+        aria-label="{{ t('dashboard.tab_text') }}"
       >
-        {{ icon("keyboard", size=15) }}
-        <span>{{ t("dashboard.tab_text") }}</span>
+        {{ icon("keyboard", size=18) }}
       </button>
       <button
         type="button"
         id="capture-tab-manual"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'manual').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'manual' ? 'is-active' : ''"
         @click="setInputMode('manual')"
+        title="{{ t('capture.tab_manual') }}"
+        aria-label="{{ t('capture.tab_manual') }}"
       >
-        {{ icon("edit", size=15) }}
-        <span>{{ t("capture.tab_manual") }}</span>
+        {{ icon("edit", size=18) }}
       </button>
     </div>
   </div>

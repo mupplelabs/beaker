@@ -363,6 +363,70 @@ async def test_admin_form_theme_modes_and_german_locale_switcher(client: AsyncCl
     assert 'data-theme-mode="light"' in dash_de.text
     assert "Hell" in dash_de.text
     assert "Dunkel" in dash_de.text
+    assert 'title="Bauteil erfassen"' in dash_de.text
+    assert 'title="QR-Code scannen"' in dash_de.text
+    assert 'title="Werkbank-Tools"' in dash_de.text
     stripped_de = dash_de.text.replace("⌘K", "")
     assert not EMOJI_RE.findall(stripped_de)
+
+
+async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actions(
+    client: AsyncClient,
+) -> None:
+    dash = await client.get("/")
+    assert dash.status_code == 200
+    html = dash.text
+
+    # Extract <header class="app-topbar ...">...</header> and <aside id="app-left-sidebar"...>...</aside>
+    header_start = html.index('<header class="app-topbar')
+    header_end = html.index("</header>", header_start) + len("</header>")
+    header_html = html[header_start:header_end]
+
+    sidebar_start = html.index('id="app-left-sidebar"')
+    sidebar_end = html.index("</aside>", sidebar_start) + len("</aside>")
+    sidebar_html = html[sidebar_start:sidebar_end]
+
+    # 1. Redundant /admin gear link and HOME-LAB MODE badge removed from header, kept in left sidebar
+    assert 'href="/admin"' not in header_html
+    assert 'href="/admin"' in sidebar_html
+    assert 'id="sidebar-status-footer"' in sidebar_html
+    assert "Home-Lab Mode" in sidebar_html
+    # Header left zone does not show Home-Lab Mode badge (it appears inside #topbar-user-dropdown & sidebar footer)
+    topbar_left_end = header_html.index('<div\n      class="omni-search-region"')
+    assert "Home-Lab Mode" not in header_html[:topbar_left_end]
+
+    # 2. Right header actions are icon-only with title + aria-label tooltips (camera, qr-scan, calculator, user)
+    assert "topbar-btn-label" not in header_html
+    assert 'id="topbar-capture-btn"' in header_html
+    assert 'data-icon="camera"' in header_html
+    assert 'id="topbar-scan-qr-btn"' in header_html
+    assert 'data-icon="qr-scan"' in header_html
+    assert 'id="topbar-tools-btn"' in header_html
+    assert 'data-icon="calculator"' in header_html
+    assert 'id="topbar-user-menu-btn"' in header_html
+    assert 'data-icon="user"' in header_html
+
+    # 3. Account quick-dropdown bundles 3-way theme switcher and EN/DE language switcher
+    assert 'id="topbar-user-dropdown"' in header_html
+    assert 'id="beaker-theme-switcher"' in header_html
+    assert "/lang/en?" in header_html
+    assert "/lang/de?" in header_html
+
+    # 4. Icon-only Capture Mode tabs & Dashboard/Inventory card actions (no prose spans in <main>)
+    main_html = html[html.index('<main id="main-content"') :]
+    assert 'id="dashboard-all-inventory-btn"' in main_html
+    assert 'data-icon="arrow-up-right"' in main_html
+    assert "All Inventory →" not in main_html
+    assert 'id="dashboard-search-submit-btn"' in main_html
+    assert ">Search</button>" not in main_html
+
+    inv_html = (await client.get("/inventory")).text
+    assert 'id="inventory-search-submit-btn"' in inv_html
+    assert ">Search</button>" not in inv_html
+
+    # 5. Minimum 44x44 px touch target CSS rule on < 1024px
+    css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    assert "min-inline-size: 44px;" in css
+    assert "min-block-size: 44px;" in css
+
 

@@ -94,10 +94,11 @@
       <div style="display: flex; justify-content: flex-end;">
         <a
           href="/items/{{ s.item.id }}"
-          class="btn"
-          style="padding: 6px 12px;"
+          class="btn btn-icon-compact"
+          title="{{ t('inventory.inspect_btn') }}"
+          aria-label="{{ t('inventory.inspect_btn') }}"
           @click.prevent="openItemDrawer({{ s.item.id }})"
-        >→</a>
+        >{{ icon("arrow-right", size=16) }}</a>
       </div>
     {% endif %}
   </td>

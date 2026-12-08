@@ -119,6 +119,35 @@ ICON_PATHS: dict[str, str] = {
         '<path d="M21 12v.01"/>'
         '<path d="M12 21v-1"/>'
     ),
+    "qr-scan": (
+        '<path d="M3 7V5a2 2 0 0 1 2-2h2"/>'
+        '<path d="M17 3h2a2 2 0 0 1 2 2v2"/>'
+        '<path d="M21 17v2a2 2 0 0 1-2 2h-2"/>'
+        '<path d="M7 21H5a2 2 0 0 1-2-2v-2"/>'
+        '<rect width="4" height="4" x="7" y="7" rx="0.5"/>'
+        '<rect width="4" height="4" x="13" y="7" rx="0.5"/>'
+        '<rect width="4" height="4" x="7" y="13" rx="0.5"/>'
+        '<path d="M13 13h4v4h-2"/>'
+    ),
+    "calculator": (
+        '<rect width="16" height="20" x="4" y="2" rx="2"/>'
+        '<line x1="8" x2="16" y1="6" y2="6"/>'
+        '<line x1="16" x2="16" y1="14" y2="18"/>'
+        '<path d="M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M8 18h.01M12 18h.01"/>'
+    ),
+    "user": (
+        '<circle cx="12" cy="8" r="4"/>'
+        '<path d="M20 21a8 8 0 0 0-16 0"/>'
+    ),
+    "globe": (
+        '<circle cx="12" cy="12" r="10"/>'
+        '<path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>'
+        '<path d="M2 12h20"/>'
+    ),
+    "arrow-up-right": (
+        '<path d="M7 7h10v10"/>'
+        '<path d="M7 17 17 7"/>'
+    ),
     "zap": '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
     "sun": (
         '<circle cx="12" cy="12" r="4"/>'
@@ -297,9 +326,10 @@ ICON_ALIASES: dict[str, str] = {
     "fasteners": "wrench",
     "literature": "book-open",
     "admin": "settings",
-    "tools": "zap",
-    "qr": "scan",
-    "scan-qr": "scan",
+    "tools": "calculator",
+    "qr": "qr-scan",
+    "scan-qr": "qr-scan",
+    "account": "user",
     "pencil": "edit",
     "trash-2": "trash",
     "delete": "trash",

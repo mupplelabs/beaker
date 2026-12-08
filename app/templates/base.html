@@ -17,7 +17,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=34">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=35">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -86,8 +86,8 @@
 
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
-  <script src="/static/js/resistor_scanner.js?v=34" defer></script>
-  <script src="/static/js/beaker.js?v=34" defer></script>
+  <script src="/static/js/resistor_scanner.js?v=35" defer></script>
+  <script src="/static/js/beaker.js?v=35" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
@@ -137,16 +137,6 @@
         </span>
         <span class="brand-wordmark">{{ t("app.title") }}</span>
       </a>
-
-      {% if settings.auth_mode == "disabled" %}
-        <span class="brand-badge hide-on-mobile hide-on-tablet-compact" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
-      {% else %}
-        <span class="badge badge-info mono hide-on-mobile hide-on-tablet-compact" x-show="!kioskMode">{{ current_user.username }}</span>
-      {% endif %}
-      <span class="badge badge-warn hide-on-mobile" x-show="kioskMode" x-cloak>
-        {{ icon("pointer", size=14) }}
-        <span>{{ t("app.kiosk_badge") }}</span>
-      </span>
     </div>
 
     <!-- Center Zone: Global HTMX Omni-Search (Fullscreen Focus Overlay on < 768px) -->
@@ -211,12 +201,12 @@
       </div>
     </div>
 
-    <!-- Right Zone: Mobile Search Icon, + Capture, Scan QR, Tools, 3-Way Theme Switcher, EN/DE, Admin -->
+    <!-- Right Zone: Compact Self-Explanatory Icon Actions (Capture, Scan QR, Tools, Account Dropdown) -->
     <div class="topbar-right">
       <button
         type="button"
         id="mobile-omni-trigger"
-        class="btn btn-icon-compact show-on-mobile-only"
+        class="btn btn-icon-compact topbar-icon-btn show-on-mobile-only"
         @click="openMobileOmni()"
         aria-label="{{ t('nav.omni_open_mobile') }}"
         title="{{ t('nav.omni_open_mobile') }}"
@@ -224,113 +214,152 @@
         {{ icon("search", size=18) }}
       </button>
 
-      <a href="/items/capture" class="btn btn-primary topbar-action-btn" aria-label="{{ t('nav.capture') }}">
-        {{ icon("plus", size=16) }}
-        <span class="topbar-btn-label">{{ t("nav.capture") }}</span>
+      <a
+        href="/items/capture"
+        id="topbar-capture-btn"
+        class="btn btn-primary btn-icon-compact topbar-icon-btn"
+        aria-label="{{ t('nav.capture_tooltip') }}"
+        title="{{ t('nav.capture_tooltip') }}"
+      >
+        {{ icon("camera", size=18) }}
       </a>
 
       <button
         type="button"
-        class="btn btn-scan topbar-action-btn hide-on-mobile"
+        id="topbar-scan-qr-btn"
+        class="btn btn-icon-compact topbar-icon-btn hide-on-mobile"
         @click="$dispatch('open-qr-modal')"
-        aria-label="{{ t('nav.scan_qr') }}"
-        title="{{ t('nav.scan_qr') }}"
+        aria-label="{{ t('nav.scan_qr_tooltip') }}"
+        title="{{ t('nav.scan_qr_tooltip') }}"
       >
-        {{ icon("scan", size=16) }}
-        <span class="topbar-btn-label">{{ t("nav.scan_qr") }}</span>
+        {{ icon("qr-scan", size=18) }}
       </button>
 
       <button
         type="button"
-        class="btn topbar-action-btn"
+        id="topbar-tools-btn"
+        class="btn btn-icon-compact topbar-icon-btn"
         @click="openToolsDrawer()"
         aria-label="{{ t('nav.tools_drawer') }}"
         title="{{ t('nav.tools_drawer') }}"
       >
-        {{ icon("zap", size=16) }}
-        <span class="topbar-btn-label hide-on-tablet-compact">{{ t("nav.tools_drawer") }}</span>
+        {{ icon("calculator", size=18) }}
       </button>
 
-      <!-- Flicker-Free 3-Way Theme Switcher (System / Light / Dark) + Custom User Themes -->
-      <div class="theme-switcher-wrap">
-        <div id="beaker-theme-switcher" class="theme-switcher" role="group" aria-label="{{ t('nav.theme_toggle') }}">
-          <button
-            type="button"
-            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'system' %}is-active{% endif %}"
-            data-theme-option="system"
-            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'system' else 'false' }}"
-            onclick="window.setBeakerTheme('system')"
-            title="{{ t('nav.theme_system') }}"
-            aria-label="{{ t('nav.theme_system') }}"
-          >
-            {{ icon("monitor", size=15) }}
-            <span class="theme-seg-label">{{ t("nav.theme_system") }}</span>
-          </button>
-          <button
-            type="button"
-            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'light' %}is-active{% endif %}"
-            data-theme-option="light"
-            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'light' else 'false' }}"
-            onclick="window.setBeakerTheme('light')"
-            title="{{ t('nav.theme_light') }}"
-            aria-label="{{ t('nav.theme_light') }}"
-          >
-            {{ icon("sun", size=15) }}
-            <span class="theme-seg-label">{{ t("nav.theme_light") }}</span>
-          </button>
-          <button
-            type="button"
-            class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'dark' %}is-active{% endif %}"
-            data-theme-option="dark"
-            aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'dark' else 'false' }}"
-            onclick="window.setBeakerTheme('dark')"
-            title="{{ t('nav.theme_dark') }}"
-            aria-label="{{ t('nav.theme_dark') }}"
-          >
-            {{ icon("moon", size=15) }}
-            <span class="theme-seg-label">{{ t("nav.theme_dark") }}</span>
-          </button>
-        </div>
-
-        {% if custom_themes %}
-          <label for="topbar-custom-theme-select" class="visually-hidden">{{ t("nav.theme_custom_group") }}</label>
-          <select
-            id="topbar-custom-theme-select"
-            class="theme-custom-select"
-            aria-label="{{ t('nav.theme_custom_group') }}"
-            onchange="if (this.value) { window.setBeakerTheme(this.value); } else { window.setBeakerTheme('system'); }"
-          >
-            <option value="">{{ t("nav.theme_custom_group") }}…</option>
-            {% for ct in custom_themes %}
-              <option value="{{ ct.id }}" {% if theme_ctx.default_theme_mode == ct.id %}selected{% endif %}>
-                {{ ct.name }}
-              </option>
-            {% endfor %}
-          </select>
-        {% endif %}
-      </div>
-
-      {% set target_lang = "de" if locale == "en" else "en" %}
-      <a
-        href="/lang/{{ target_lang }}?next={{ request.url.path | urlencode }}"
-        class="btn topbar-action-btn mono hide-on-mobile"
-        aria-label="{{ t('nav.lang_toggle') }}"
-        title="{{ t('nav.lang_toggle') }}"
-      >
-        {{ locale | upper }} → {{ target_lang | upper }}
-      </a>
-
-      {% if can_access_admin %}
-        <a
-          href="/admin"
-          class="btn btn-icon-compact {% if active_nav == 'admin' %}btn-primary{% endif %}"
-          aria-label="{{ t('nav.admin') }}"
-          title="{{ t('nav.admin') }}"
-          {% if active_nav == "admin" %}aria-current="page"{% endif %}
+      <!-- User / Account Avatar Icon -> Quick-Dropdown (Theme Switcher, Custom Theme, EN/DE) -->
+      <div class="user-menu-anchor" @click.outside="userMenuOpen = false">
+        <button
+          type="button"
+          id="topbar-user-menu-btn"
+          class="btn btn-icon-compact topbar-icon-btn"
+          :class="userMenuOpen ? 'is-active' : ''"
+          :aria-expanded="userMenuOpen.toString()"
+          aria-haspopup="true"
+          aria-controls="topbar-user-dropdown"
+          @click="userMenuOpen = !userMenuOpen"
+          aria-label="{{ t('nav.account_menu') }}"
+          title="{{ t('nav.account_menu') }}"
         >
-          {{ icon("settings", size=18) }}
-        </a>
-      {% endif %}
+          {{ icon("user", size=18) }}
+        </button>
+
+        <div
+          id="topbar-user-dropdown"
+          class="user-quick-dropdown"
+          x-show="userMenuOpen"
+          x-cloak
+          x-transition.opacity.duration.120ms
+        >
+          <div class="user-dropdown-header">
+            <span class="user-dropdown-identity">
+              {{ icon("user", size=15) }}
+              <strong class="mono">{{ current_user.username }}</strong>
+            </span>
+            {% if settings.auth_mode == "disabled" %}
+              <span class="brand-badge">{{ t("app.auth_disabled_badge") }}</span>
+            {% else %}
+              <span class="badge badge-info mono">{{ current_user.role.name }}</span>
+            {% endif %}
+          </div>
+
+          <div class="user-dropdown-section">
+            <div class="user-dropdown-label">{{ t("nav.theme_label") }}</div>
+            <div id="beaker-theme-switcher" class="theme-switcher theme-switcher-full" role="group" aria-label="{{ t('nav.theme_toggle') }}">
+              <button
+                type="button"
+                class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'system' %}is-active{% endif %}"
+                data-theme-option="system"
+                aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'system' else 'false' }}"
+                onclick="window.setBeakerTheme('system')"
+                title="{{ t('nav.theme_system') }}"
+                aria-label="{{ t('nav.theme_system') }}"
+              >
+                {{ icon("monitor", size=15) }}
+                <span class="theme-seg-text">{{ t("nav.theme_system") }}</span>
+              </button>
+              <button
+                type="button"
+                class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'light' %}is-active{% endif %}"
+                data-theme-option="light"
+                aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'light' else 'false' }}"
+                onclick="window.setBeakerTheme('light')"
+                title="{{ t('nav.theme_light') }}"
+                aria-label="{{ t('nav.theme_light') }}"
+              >
+                {{ icon("sun", size=15) }}
+                <span class="theme-seg-text">{{ t("nav.theme_light") }}</span>
+              </button>
+              <button
+                type="button"
+                class="theme-seg-btn {% if theme_ctx.default_theme_mode == 'dark' %}is-active{% endif %}"
+                data-theme-option="dark"
+                aria-pressed="{{ 'true' if theme_ctx.default_theme_mode == 'dark' else 'false' }}"
+                onclick="window.setBeakerTheme('dark')"
+                title="{{ t('nav.theme_dark') }}"
+                aria-label="{{ t('nav.theme_dark') }}"
+              >
+                {{ icon("moon", size=15) }}
+                <span class="theme-seg-text">{{ t("nav.theme_dark") }}</span>
+              </button>
+            </div>
+
+            {% if custom_themes %}
+              <label for="topbar-custom-theme-select" class="visually-hidden">{{ t("nav.theme_custom_group") }}</label>
+              <select
+                id="topbar-custom-theme-select"
+                class="theme-custom-select theme-custom-select-full"
+                aria-label="{{ t('nav.theme_custom_group') }}"
+                onchange="if (this.value) { window.setBeakerTheme(this.value); } else { window.setBeakerTheme('system'); }"
+              >
+                <option value="">{{ t("nav.theme_custom_group") }}…</option>
+                {% for ct in custom_themes %}
+                  <option value="{{ ct.id }}" {% if theme_ctx.default_theme_mode == ct.id %}selected{% endif %}>
+                    {{ ct.name }}
+                  </option>
+                {% endfor %}
+              </select>
+            {% endif %}
+          </div>
+
+          <div class="user-dropdown-section">
+            <div class="user-dropdown-label">{{ t("nav.lang_label") }}</div>
+            <div class="lang-segmented-switch" role="group" aria-label="{{ t('nav.lang_toggle') }}">
+              <a
+                href="/lang/en?next={{ request.url.path | urlencode }}"
+                class="lang-seg-btn mono {% if locale == 'en' %}is-active{% endif %}"
+                {% if locale == "en" %}aria-current="true"{% endif %}
+                title="English (EN)"
+              >EN</a>
+              <a
+                href="/lang/de?next={{ request.url.path | urlencode }}"
+                class="lang-seg-btn mono {% if locale == 'de' %}is-active{% endif %}"
+                {% if locale == "de" %}aria-current="true"{% endif %}
+                title="Deutsch (DE)"
+              >DE</a>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -547,8 +576,19 @@
         {% endif %}
       </div>
 
-      <!-- Offline-First & Zero-Dependency Status Footer -->
-      <div class="sidebar-footer-card">
+      <!-- Offline-First, Active Mode / User Badge & Zero-Dependency Status Footer -->
+      <div class="sidebar-footer-card" id="sidebar-status-footer">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border);">
+          {% if settings.auth_mode == "disabled" %}
+            <span class="brand-badge" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
+          {% else %}
+            <span class="badge badge-info mono" x-show="!kioskMode">{{ icon("user", size=13) }} <span>{{ current_user.username }}</span></span>
+          {% endif %}
+          <span class="badge badge-warn" x-show="kioskMode" x-cloak>
+            {{ icon("pointer", size=13) }}
+            <span>{{ t("app.kiosk_badge") }}</span>
+          </span>
+        </div>
         <div style="font-weight: 700; color: var(--text-bright); margin-bottom: 4px;">
           {{ t("app.status_ready") }}
         </div>
