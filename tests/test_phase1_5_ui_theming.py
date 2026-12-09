@@ -910,3 +910,111 @@ async def test_offline_bundled_woff2_fonts_and_theme_studio_typography_tokens(cl
     get_theme_loader_service().reload_themes()
 
 
+async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(client: AsyncClient) -> None:
+    import asyncio
+    from unittest.mock import patch
+
+    from app.services.ai_job_service import AiJobService
+
+    repo = get_settings().repo_root
+    css = (repo / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+
+    # 1. Verify semantic tokens exist in both :root (Dark / Custom base) and [data-theme="light"]
+    root_block = css[css.index(":root {") : css.index("\n}\n", css.index(":root {")) + 3]
+    light_start = css.index('[data-theme="light"]')
+    light_block = css[light_start : css.index("}", light_start) + 1]
+    for block in (root_block, light_block):
+        for token in (
+            "--bg-primary:",
+            "--bg-secondary:",
+            "--border-faint:",
+            "--accent-soft:",
+            "--danger:",
+            "--danger-soft:",
+        ):
+            assert token in block, f"Missing {token} in theme token block"
+
+    # 2. Extract floating AI HUD and canvas overlay rules and ensure zero hardcoded dark colors remain
+    def _rule_body(selector: str) -> str:
+        idx = css.index(f"{selector} {{")
+        return css[idx : css.index("}", idx) + 1]
+
+    capsule_css = _rule_body(".inspector-ai-hud-capsule")
+    assert "var(--bg-primary)" in capsule_css
+    assert "var(--border-faint)" in capsule_css
+    assert "backdrop-filter: blur(" in capsule_css
+    assert "rgba(15, 23, 42" not in capsule_css
+
+    title_css = _rule_body(".inspector-ai-hud-title")
+    assert "var(--text-primary)" in title_css
+    assert "#f8fafc" not in title_css
+
+    model_css = _rule_body(".inspector-ai-hud-model")
+    assert "var(--text-secondary)" in model_css
+    assert "#94a3b8" not in model_css
+
+    timer_css = _rule_body(".inspector-ai-hud-timer")
+    assert "var(--accent-soft)" in timer_css
+    assert "var(--accent)" in timer_css
+    assert "#38bdf8" not in timer_css
+
+    cancel_css = _rule_body(".inspector-ai-hud-cancel-btn")
+    assert "var(--danger-soft)" in cancel_css
+    assert "var(--danger)" in cancel_css
+
+    danger_css = _rule_body(".btn-danger")
+    assert "var(--danger-soft)" in danger_css
+    assert "var(--danger)" in danger_css
+    assert "#ff7b72" not in danger_css
+
+    bar_css = _rule_body(".inspector-ai-hud-bar")
+    assert "var(--bg-secondary)" in bar_css
+
+    for overlay_sel in (
+        ".bbox-html-tag",
+        ".bbox-tag-bg",
+        ".bbox-tag-text",
+        ".bbox-delete-stage-btn",
+        ".visual-ai-inline-note",
+        ".review-sticky-bar",
+    ):
+        rule = _rule_body(overlay_sel)
+        for forbidden in ("#0f172a", "#f8fafc", "#fca5a5", "rgba(15, 23, 42"):
+            assert forbidden not in rule, f"Hardcoded dark color {forbidden} remained in {overlay_sel}"
+
+    # 3. Verify live rendered active AI progress overlay markup on /items/capture contains zero hardcoded Tailwind dark classes
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def _slow_llm(self, *args, **kwargs):
+        started.set()
+        await release.wait()
+        return {"detected_items": []}
+
+    with patch("app.services.llm_service.LLMService._call_openai_compatible", side_effect=_slow_llm):
+        start_post = await client.post(
+            "/items/capture/jobs",
+            data={"prompt_text": "10x BC547B TO-92"},
+            follow_redirects=False,
+        )
+        assert start_post.status_code == 303
+        target_url = start_post.headers["location"]
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+
+        active_resp = await client.get(target_url)
+        assert active_resp.status_code == 200
+        html = active_resp.text
+        assert 'id="inspector-ai-progress-hud"' in html
+        assert 'class="inspector-ai-hud-capsule"' in html
+        assert 'class="inspector-ai-hud-timer mono"' in html
+        assert 'id="ai-job-cancel-btn"' in html
+        for forbidden_cls in ("bg-slate-900", "text-white", "border-slate-700"):
+            assert forbidden_cls not in html
+
+        release.set()
+        job_id = target_url.split("job_id=", 1)[1]
+        job = AiJobService.get_job(job_id)
+        if job and job.task:
+            await job.task
+
+
