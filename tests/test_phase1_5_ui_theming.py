@@ -940,27 +940,40 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
         return css[idx : css.index("}", idx) + 1]
 
     capsule_css = _rule_body(".inspector-ai-hud-capsule")
-    assert "var(--bg-primary)" in capsule_css
+    assert "var(--bg-primary) 95%" in capsule_css
     assert "var(--border-faint)" in capsule_css
+    assert "var(--radius-lg)" in capsule_css
+    assert "var(--shadow-card)" in capsule_css
     assert "backdrop-filter: blur(" in capsule_css
     assert "rgba(15, 23, 42" not in capsule_css
+
+    spinner_css = _rule_body(".inspector-ai-hud-spinner")
+    assert "var(--accent)" in spinner_css
 
     title_css = _rule_body(".inspector-ai-hud-title")
     assert "var(--text-primary)" in title_css
     assert "#f8fafc" not in title_css
 
-    model_css = _rule_body(".inspector-ai-hud-model")
-    assert "var(--text-secondary)" in model_css
-    assert "#94a3b8" not in model_css
-
     timer_css = _rule_body(".inspector-ai-hud-timer")
-    assert "var(--accent-soft)" in timer_css
-    assert "var(--accent)" in timer_css
+    assert "var(--bg-secondary)" in timer_css
+    assert "var(--border-faint)" in timer_css
+    assert "var(--text-secondary)" in timer_css
+    assert "var(--font-mono)" in timer_css
     assert "#38bdf8" not in timer_css
 
+    divider_css = _rule_body(".inspector-ai-hud-divider")
+    assert "var(--border-faint)" in divider_css
+
     cancel_css = _rule_body(".inspector-ai-hud-cancel-btn")
-    assert "var(--danger-soft)" in cancel_css
-    assert "var(--danger)" in cancel_css
+    assert "background: transparent" in cancel_css
+    assert "var(--text-secondary)" in cancel_css
+    assert "min-block-size: 36px" in cancel_css
+    assert "min-inline-size: 36px" in cancel_css
+
+    cancel_hover_idx = css.index(".inspector-ai-hud-cancel-btn:hover:not(:disabled)")
+    cancel_hover_css = css[cancel_hover_idx : css.index("}", cancel_hover_idx) + 1]
+    assert "var(--danger-soft)" in cancel_hover_css
+    assert "var(--danger)" in cancel_hover_css
 
     danger_css = _rule_body(".btn-danger")
     assert "var(--danger-soft)" in danger_css
@@ -968,7 +981,13 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
     assert "#ff7b72" not in danger_css
 
     bar_css = _rule_body(".inspector-ai-hud-bar")
-    assert "var(--bg-secondary)" in bar_css
+    assert "inset-inline: 0" in bar_css
+    assert "inset-block-end: 0" in bar_css
+    assert "block-size: 2px" in bar_css
+    assert "background: transparent" in bar_css
+
+    bar_fill_css = _rule_body(".inspector-ai-hud-bar::-webkit-progress-value")
+    assert "var(--accent)" in bar_fill_css
 
     for overlay_sel in (
         ".bbox-html-tag",
@@ -982,7 +1001,7 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
         for forbidden in ("#0f172a", "#f8fafc", "#fca5a5", "rgba(15, 23, 42"):
             assert forbidden not in rule, f"Hardcoded dark color {forbidden} remained in {overlay_sel}"
 
-    # 3. Verify live rendered active AI progress overlay markup on /items/capture contains zero hardcoded Tailwind dark classes
+    # 3. Verify live rendered active AI progress overlay markup on /items/capture matches flat 1px hairline HUD design
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -1001,13 +1020,20 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
         target_url = start_post.headers["location"]
         await asyncio.wait_for(started.wait(), timeout=2.0)
 
-        active_resp = await client.get(target_url)
+        active_resp = await client.get(target_url, headers={"Accept-Language": "en"})
         assert active_resp.status_code == 200
         html = active_resp.text
         assert 'id="inspector-ai-progress-hud"' in html
         assert 'class="inspector-ai-hud-capsule"' in html
         assert 'class="inspector-ai-hud-timer mono"' in html
+        assert 'class="inspector-ai-hud-divider"' in html
         assert 'id="ai-job-cancel-btn"' in html
+        assert 'title="Cancel AI Analysis"' in html
+        assert '<span class="inspector-ai-hud-cancel-label">Cancel</span>' in html
+        assert 'class="btn btn-danger inspector-ai-hud-cancel-btn"' not in html
+        assert "inspector-ai-hud-model" not in html
+        assert html.count('id="ai-job-progress-bar"') == 1
+        assert html.count("<progress") == 1
         for forbidden_cls in ("bg-slate-900", "text-white", "border-slate-700"):
             assert forbidden_cls not in html
 

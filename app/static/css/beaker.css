@@ -4769,12 +4769,12 @@ details.inspector-accordion:not([open])::details-content {
 
 .inspector-ai-progress-hud {
   position: absolute;
-  inset-block-start: 106px;
+  inset-block-start: 108px;
   inset-inline-start: 31%;
   transform: translateX(-50%);
   z-index: 45;
-  max-inline-size: min(52%, 460px);
-  inline-size: max-content;
+  inline-size: min(468px, 52%);
+  min-inline-size: 360px;
   pointer-events: auto;
 }
 
@@ -4782,34 +4782,46 @@ details.inspector-accordion:not([open])::details-content {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-primary) 95%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-faint);
-  border-radius: var(--radius-full);
-  box-shadow: var(--shadow-popover);
-  padding: 7px 10px 10px 14px;
-  overflow: clip;
-  max-inline-size: 100%;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  padding: 6px 8px 8px 14px;
+  overflow: hidden;
+  inline-size: 100%;
 }
 
 .inspector-ai-hud-main {
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: space-between;
+  gap: 12px;
+  min-inline-size: 0;
+}
+
+.inspector-ai-hud-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   min-inline-size: 0;
 }
 
 .inspector-ai-hud-spinner {
   flex-shrink: 0;
-  inline-size: 15px;
-  block-size: 15px;
-  border-color: var(--accent-soft);
-  border-top-color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--accent);
+  animation: spin 1.1s linear infinite;
 }
 
 .inspector-ai-hud-title {
-  font-size: 0.82rem;
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
@@ -4818,41 +4830,71 @@ details.inspector-accordion:not([open])::details-content {
   min-inline-size: 0;
 }
 
-.inspector-ai-hud-model {
-  font-size: 0.76rem;
-  font-weight: 500;
-  color: var(--text-secondary);
+.inspector-ai-hud-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
 }
 
 .inspector-ai-hud-timer {
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--accent);
-  font-size: 0.76rem;
-  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-faint);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.inspector-ai-hud-divider {
+  display: inline-block;
+  inline-size: 0;
+  block-size: 20px;
+  border-inline-start: 1px solid var(--border-faint);
+  flex-shrink: 0;
 }
 
 .inspector-ai-hud-cancel-btn {
+  appearance: none;
   flex-shrink: 0;
-  min-block-size: 32px;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  background: var(--danger-soft);
-  border: 1px solid var(--danger);
-  color: var(--danger);
-  font-size: 0.75rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
 
-.inspector-ai-hud-cancel-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 22%, transparent);
-  border-color: var(--danger);
+.inspector-ai-hud-cancel-btn:hover:not(:disabled),
+.inspector-ai-hud-cancel-btn:focus-visible {
+  background: var(--danger-soft);
   color: var(--danger);
+  border-color: transparent;
+}
+
+@media (max-width: 1024px), (pointer: coarse) {
+  .inspector-ai-hud-cancel-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    padding: 6px 10px;
+  }
 }
 
 .kiosk-mode .inspector-ai-hud-cancel-btn {
@@ -4864,44 +4906,70 @@ details.inspector-accordion:not([open])::details-content {
 
 .inspector-ai-hud-bar {
   position: absolute;
-  inset-inline: 14px;
-  inset-block-end: 2px;
-  inline-size: calc(100% - 28px);
-  block-size: 3px;
+  inset-inline: 0;
+  inset-block-end: 0;
+  inline-size: 100%;
+  block-size: 2px;
+  margin: 0;
+  padding: 0;
   appearance: none;
+  -webkit-appearance: none;
   border: 0;
-  border-radius: var(--radius-full);
-  background: var(--bg-secondary);
+  border-radius: 0;
+  background: transparent;
+  pointer-events: none;
   overflow: hidden;
 }
 
 .inspector-ai-hud-bar::-webkit-progress-bar {
-  background: var(--bg-secondary);
-  border-radius: var(--radius-full);
+  background: transparent;
 }
 
 .inspector-ai-hud-bar::-webkit-progress-value {
   background: var(--accent);
-  border-radius: var(--radius-full);
-  transition: width 0.35s ease;
+  transition: inline-size 0.35s ease;
 }
 
 .inspector-ai-hud-bar::-moz-progress-bar {
   background: var(--accent);
-  border-radius: var(--radius-full);
 }
 
 @media (max-width: 959px) {
   .inspector-ai-progress-hud {
-    inset-block-start: 88px;
+    inset-block-start: 146px;
     inset-inline-start: 50%;
-    max-inline-size: calc(100% - 20px);
+    inline-size: min(460px, calc(100% - 8px));
+    min-inline-size: 0;
   }
-}
 
-@media (max-width: 520px) {
-  .inspector-ai-hud-model {
-    display: none;
+  .inspector-ai-hud-capsule {
+    padding: 4px 6px 6px 10px;
+  }
+
+  .inspector-ai-hud-main {
+    gap: 6px;
+  }
+
+  .inspector-ai-hud-status {
+    gap: 7px;
+  }
+
+  .inspector-ai-hud-title {
+    font-size: 0.79rem;
+  }
+
+  .inspector-ai-hud-actions {
+    gap: 5px;
+  }
+
+  .inspector-ai-hud-timer {
+    padding: 2px 6px;
+    font-size: 0.72rem;
+  }
+
+  .inspector-ai-hud-cancel-btn {
+    padding: 6px 7px;
+    font-size: 0.75rem;
   }
 }
 
