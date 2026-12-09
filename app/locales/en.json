@@ -258,6 +258,7 @@
     "prompt_hint": "Works with photo only, text only, or photo + text in {lang}, including offline KiCad footprint matching.",
     "target_bin_label": "Pre-selected Target Bin (optional)",
     "analyze_btn": "Analyze & Populate Review →",
+    "loading_image_status": "Loading image...",
     "analyzing_status": "Analyzing component...",
     "job_running_title": "Background AI Analysis in Progress",
     "job_running_desc": "You can freely switch views — BEAKER keeps this job running in the background and restores your results when you return.",

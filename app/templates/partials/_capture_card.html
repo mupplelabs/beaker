@@ -163,8 +163,8 @@
             x-show="photoSubmitting"
             x-cloak
           >
-            <span class="spinner" aria-hidden="true"></span>
-            <span class="capture-dropzone-title">{{ t("capture.analyzing_status") }}</span>
+            <span class="capture-dropzone-spinner" aria-hidden="true">{{ icon("loader", size=18) }}</span>
+            <span class="capture-dropzone-title">{{ t("capture.loading_image_status") }}</span>
           </div>
           <input
             type="file"

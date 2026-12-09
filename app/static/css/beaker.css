@@ -523,7 +523,7 @@ button.htmx-request {
 .spinner {
   width: 18px;
   height: 18px;
-  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border: 2px solid var(--border-faint);
   border-top-color: currentColor;
   border-radius: 50%;
   animation: spin 0.75s linear infinite;
@@ -3532,15 +3532,16 @@ progress.beaker-progress::-moz-progress-bar {
   border-color: var(--cyan);
 }
 
-.capture-dropzone:focus-within {
-  outline: 3px solid var(--cyan);
+.capture-dropzone:has(input:focus-visible):not(.is-submitting) {
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
 .capture-dropzone.is-submitting {
   pointer-events: none;
-  border-color: var(--cyan);
-  background: var(--surface-elevated);
+  border-style: solid;
+  border-color: var(--border-strong);
+  background: var(--bg-secondary);
 }
 
 .capture-dropzone-busy {
@@ -3548,6 +3549,15 @@ progress.beaker-progress::-moz-progress-bar {
   align-items: center;
   justify-content: center;
   gap: 10px;
+}
+
+.capture-dropzone-spinner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  animation: spin 1.1s linear infinite;
 }
 
 .capture-dropzone input[type="file"] {

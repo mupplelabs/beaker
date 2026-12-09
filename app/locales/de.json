@@ -258,6 +258,7 @@
     "prompt_hint": "Nutzbar nur mit Foto, nur per Text oder kombiniert auf Deutsch ({lang}) inklusive Offline-KiCad-Footprint.",
     "target_bin_label": "Ziel-Lagerfach vorauswählen (optional)",
     "analyze_btn": "Analysieren & ins Review übernehmen →",
+    "loading_image_status": "Bild wird geladen ...",
     "analyzing_status": "Analysiere Bauteil ...",
     "job_running_title": "KI-Analyse läuft im Hintergrund",
     "job_running_desc": "Du kannst die Ansicht jederzeit wechseln — BEAKER führt den Lauf weiter aus und zeigt das Ergebnis beim Zurückkehren sofort an.",

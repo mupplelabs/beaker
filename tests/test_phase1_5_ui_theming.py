@@ -1004,7 +1004,27 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
         for forbidden in ("#0f172a", "#f8fafc", "#fca5a5", "rgba(15, 23, 42"):
             assert forbidden not in rule, f"Hardcoded dark color {forbidden} remained in {overlay_sel}"
 
-    # 3. Verify live rendered active AI progress overlay markup on /items/capture matches flat 1px hairline HUD design
+    # 3. Step-1 upload dropzone shows "Loading image..." / "Bild wird geladen ..." with flat loader icon instead of "Analyzing component..."
+    cap_en = (await client.get("/items/capture", headers={"Accept-Language": "en"})).text
+    assert 'class="capture-dropzone-spinner"' in cap_en
+    busy_en = cap_en[
+        cap_en.index('class="capture-dropzone-busy"') : cap_en.index(
+            "</div>", cap_en.index('class="capture-dropzone-busy"')
+        )
+    ]
+    assert "Loading image..." in busy_en
+    assert "Analyzing component..." not in busy_en
+
+    cap_de = (await client.get("/items/capture", headers={"Cookie": "beaker_locale=de"})).text
+    busy_de = cap_de[
+        cap_de.index('class="capture-dropzone-busy"') : cap_de.index(
+            "</div>", cap_de.index('class="capture-dropzone-busy"')
+        )
+    ]
+    assert "Bild wird geladen ..." in busy_de
+    assert "Analysiere Bauteil ..." not in busy_de
+
+    # 4. Verify live rendered active AI progress overlay markup on /items/capture matches flat 1px hairline HUD design
     started = asyncio.Event()
     release = asyncio.Event()
 
