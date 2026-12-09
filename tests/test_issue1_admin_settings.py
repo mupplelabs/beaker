@@ -292,4 +292,10 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
 
     maint_theme_save = await client.post("/api/admin/themes/save", json={"name": "Blocked", "base": "dark"})
     assert maint_theme_save.status_code == 403
+
+    maint_asset_up = await client.post(
+        "/api/admin/themes/assets",
+        files={"file": ("blocked.svg", b"<svg></svg>", "image/svg+xml")},
+    )
+    assert maint_asset_up.status_code == 403
     client.cookies.clear()

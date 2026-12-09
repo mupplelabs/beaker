@@ -1,16 +1,29 @@
 from __future__ import annotations
 
+import io
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from PIL import Image, UnidentifiedImageError
+
 from app.config import Settings, get_settings
 
 ThemeBase = Literal["light", "dark"]
 
 ALLOWED_ASSET_EXTENSIONS = frozenset({".svg", ".png", ".ico", ".webp", ".jpg", ".jpeg"})
+ALLOWED_UPLOAD_ASSET_EXTENSIONS = frozenset({".svg", ".png", ".ico", ".webp"})
+MAX_BRANDING_ASSET_BYTES = 2 * 1024 * 1024  # 2 MB
+_SVG_DANGEROUS_RE = re.compile(
+    r"<\s*script\b|javascript:|vbscript:|\bon[a-z0-9_]+\s*=",
+    re.IGNORECASE,
+)
+
+
+class BrandingAssetTooLargeError(ValueError):
+    """Raised when an uploaded theme branding asset exceeds MAX_BRANDING_ASSET_BYTES."""
 
 _COMMENT_BLOCK_RE = re.compile(r"/\*(.*?)\*/", re.DOTALL)
 _HEADER_TAG_RE = re.compile(
@@ -480,6 +493,80 @@ class ThemeLoaderService:
             if item.filename == target_path.name or item.id == safe_slug:
                 return item
         raise RuntimeError(f"Saved custom theme '{target_path.name}' could not be loaded.")
+
+    def save_branding_asset(
+        self,
+        *,
+        filename: str,
+        content: bytes,
+        slot: str = "",
+    ) -> dict[str, Any]:
+        """Validate (.svg, .png, .ico, .webp, <= 2 MB) and save a theme branding asset into custom_theme_assets_dir."""
+        self.ensure_directories()
+        if not content:
+            raise ValueError("Uploaded branding file is empty.")
+        if len(content) > MAX_BRANDING_ASSET_BYTES:
+            raise BrandingAssetTooLargeError("Branding file exceeds the 2 MB maximum size limit.")
+
+        raw_name = Path((filename or "").replace("\\", "/")).name
+        ext = Path(raw_name).suffix.lower()
+        if ext not in ALLOWED_UPLOAD_ASSET_EXTENSIONS:
+            raise ValueError(
+                "Unsupported branding file format. Allowed formats: .svg, .png, .ico, .webp."
+            )
+
+        if ext == ".svg":
+            try:
+                svg_text = content.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ValueError("Invalid UTF-8 SVG file.") from exc
+            if "<svg" not in svg_text.lower():
+                raise ValueError("SVG file does not contain a valid <svg> root element.")
+            if _SVG_DANGEROUS_RE.search(svg_text):
+                raise ValueError("SVG file contains disallowed script or event handler attributes.")
+        else:
+            expected_formats = {
+                ".png": {"PNG"},
+                ".ico": {"ICO", "PNG"},
+                ".webp": {"WEBP"},
+            }[ext]
+            try:
+                with Image.open(io.BytesIO(content)) as im:
+                    fmt = (im.format or "").upper()
+                    im.verify()
+            except (UnidentifiedImageError, OSError, ValueError) as exc:
+                raise ValueError(f"Invalid or corrupted {ext} image file.") from exc
+            if fmt not in expected_formats:
+                raise ValueError(
+                    f"File content ({fmt or 'unknown'}) does not match '{ext}' extension."
+                )
+
+        raw_stem = Path(raw_name).stem or (slot or "branding-asset")
+        safe_stem = re.sub(r"[^a-z0-9_-]+", "-", raw_stem.strip().lower()).strip("-_") or "branding-asset"
+        safe_filename = f"{safe_stem}{ext}"
+
+        assets_root = self.settings.custom_theme_assets_dir.resolve()
+        target_path = (assets_root / safe_filename).resolve()
+        try:
+            target_path.relative_to(assets_root)
+        except ValueError as exc:
+            raise ValueError("Invalid branding asset destination path.") from exc
+
+        target_path.write_bytes(content)
+        mtime = int(target_path.stat().st_mtime)
+        self.reload_themes()
+
+        clean_slot = slot.strip().lower() if slot else ""
+        canonical_url = f"/custom-themes/assets/{safe_filename}"
+        return {
+            "uploaded": True,
+            "filename": safe_filename,
+            "path": canonical_url,
+            "url": canonical_url,
+            "preview_url": f"{canonical_url}?v={mtime}",
+            "size_bytes": len(content),
+            "slot": clean_slot,
+        }
 
     def get_all_themes(self) -> list[ThemeDefinition]:
         return self.builtin_themes() + self.get_custom_themes()

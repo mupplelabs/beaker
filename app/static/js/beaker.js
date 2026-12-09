@@ -5339,6 +5339,41 @@ document.addEventListener("alpine:init", () => {
     },
   };
 
+  const BEAKER_SWATCH_NEUTRALS = [
+    "#09090b", "#141416", "#18181b", "#1d1d20", "#27272a", "#2e2e34", "#3f3f46", "#52525b",
+    "#71717a", "#a1a1aa", "#cbd5e1", "#e2e8f0", "#e5e5e5", "#f4f4f5", "#fafafa", "#ffffff",
+  ];
+
+  const BEAKER_SWATCH_ACCENTS = [
+    "#171717", "#0f172a", "#2563eb", "#3b82f6", "#0ea5e9", "#2aa198", "#10b981", "#34d399",
+    "#33ff66", "#859900", "#d97706", "#f59e0b", "#cb4b16", "#ef4444", "#002b36", "#fdf6e3",
+  ];
+
+  function hexToRgbTuple(hexStr) {
+    const clean = String(hexStr || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+      return {
+        r: parseInt(clean[0] + clean[0], 16),
+        g: parseInt(clean[1] + clean[1], 16),
+        b: parseInt(clean[2] + clean[2], 16),
+      };
+    }
+    if (/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(clean)) {
+      return {
+        r: parseInt(clean.slice(0, 2), 16),
+        g: parseInt(clean.slice(2, 4), 16),
+        b: parseInt(clean.slice(4, 6), 16),
+      };
+    }
+    return { r: 29, g: 29, b: 32 };
+  }
+
+  function rgbTupleToHex(r, g, b) {
+    const clamp = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
+    const to2 = (n) => clamp(n).toString(16).padStart(2, "0");
+    return `#${to2(r)}${to2(g)}${to2(b)}`;
+  }
+
   Alpine.data("customThemeBuilder", () => ({
     themeName: "Deep Charcoal Studio",
     themeBase: "dark",
@@ -5346,7 +5381,159 @@ document.addEventListener("alpine:init", () => {
     appLogo: "",
     favicon: "",
     appleTouchIcon: "",
+    appLogoPreview: "",
+    faviconPreview: "",
+    appleTouchIconPreview: "",
+    uploadingSlot: "",
+    uploadError: "",
     tokens: { ...THEME_STUDIO_STARTER_PRESETS.deep_charcoal.tokens },
+
+    // BEAKER Swatch Color Picker Popover state
+    swatchNeutrals: BEAKER_SWATCH_NEUTRALS,
+    swatchAccents: BEAKER_SWATCH_ACCENTS,
+    pickerOpen: false,
+    pickerKey: "bgCanvas",
+    pickerLabel: "--bg-canvas",
+    pickerTop: 120,
+    pickerLeft: 420,
+    customSlidersOpen: false,
+    rgb: { r: 20, g: 20, b: 22 },
+
+    openSwatchPicker(tokenKey, tokenLabel, event) {
+      if (this.pickerOpen && this.pickerKey === tokenKey) {
+        this.closeSwatchPicker();
+        return;
+      }
+      this.pickerKey = tokenKey;
+      this.pickerLabel = tokenLabel;
+      this.customSlidersOpen = false;
+      this.rgb = hexToRgbTuple(this.tokens[tokenKey]);
+
+      if (event && event.currentTarget && typeof event.currentTarget.getBoundingClientRect === "function") {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const popW = 260;
+        const popEstH = 290;
+        const vw = window.innerWidth || 1440;
+        const vh = window.innerHeight || 900;
+        let left = rect.left;
+        if (left + popW + 12 > vw) {
+          left = Math.max(12, vw - popW - 12);
+        }
+        let top = rect.bottom + 6;
+        if (top + popEstH > vh - 12) {
+          top = Math.max(12, rect.top - popEstH - 6);
+        }
+        this.pickerLeft = Math.round(left);
+        this.pickerTop = Math.round(top);
+      }
+      this.pickerOpen = true;
+    },
+
+    closeSwatchPicker() {
+      this.pickerOpen = false;
+      this.customSlidersOpen = false;
+    },
+
+    currentPickerColor() {
+      return this.tokens[this.pickerKey] || "#141416";
+    },
+
+    selectSwatch(hex) {
+      if (!this.pickerKey) return;
+      this.tokens[this.pickerKey] = hex;
+      this.rgb = hexToRgbTuple(hex);
+      this.closeSwatchPicker();
+    },
+
+    onPopoverHexInput(rawVal) {
+      if (!this.pickerKey) return;
+      let val = String(rawVal || "").trim();
+      if (val && !val.startsWith("#") && /^[0-9a-fA-F]{3,8}$/.test(val)) {
+        val = `#${val}`;
+      }
+      this.tokens[this.pickerKey] = val;
+      if (/^#[0-9a-fA-F]{3,8}$/.test(val)) {
+        this.rgb = hexToRgbTuple(val);
+      }
+    },
+
+    onRgbSliderChange() {
+      if (!this.pickerKey) return;
+      this.tokens[this.pickerKey] = rgbTupleToHex(this.rgb.r, this.rgb.g, this.rgb.b);
+    },
+
+    defaultBrandingPath(slot) {
+      const suffix = this.themeBase === "light" ? "light" : "dark";
+      if (slot === "app-logo") return `/static/branding/beaker-logo-${suffix}.svg`;
+      if (slot === "apple-touch-icon") return `/static/branding/apple-touch-icon-${suffix}.png`;
+      return `/static/branding/favicon-${suffix}.svg`;
+    },
+
+    previewAssetUrl(slot) {
+      if (slot === "app-logo") return this.appLogoPreview || this.appLogo || this.defaultBrandingPath(slot);
+      if (slot === "apple-touch-icon") return this.appleTouchIconPreview || this.appleTouchIcon || this.defaultBrandingPath(slot);
+      return this.faviconPreview || this.favicon || this.defaultBrandingPath(slot);
+    },
+
+    activeAssetPathLabel(slot) {
+      if (slot === "app-logo" && this.appLogo) return this.appLogo;
+      if (slot === "apple-touch-icon" && this.appleTouchIcon) return this.appleTouchIcon;
+      if (slot === "favicon" && this.favicon) return this.favicon;
+      return `${this.defaultBrandingPath(slot)} (default)`;
+    },
+
+    clearBrandingAsset(slot) {
+      this.uploadError = "";
+      if (slot === "app-logo") {
+        this.appLogo = "";
+        this.appLogoPreview = "";
+      } else if (slot === "apple-touch-icon") {
+        this.appleTouchIcon = "";
+        this.appleTouchIconPreview = "";
+      } else if (slot === "favicon") {
+        this.favicon = "";
+        this.faviconPreview = "";
+      }
+    },
+
+    async uploadBrandingAsset(slot, event) {
+      const input = event && event.target;
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      this.uploadError = "";
+      this.uploadingSlot = slot;
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("slot", slot);
+        const resp = await fetch("/api/admin/themes/assets", {
+          method: "POST",
+          body: fd,
+        });
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          this.uploadError = payload.detail || "Branding upload failed.";
+          return;
+        }
+        const canonicalPath = payload.path || payload.url || "";
+        const previewUrl = payload.preview_url || canonicalPath;
+        if (slot === "app-logo") {
+          this.appLogo = canonicalPath;
+          this.appLogoPreview = previewUrl;
+        } else if (slot === "apple-touch-icon") {
+          this.appleTouchIcon = canonicalPath;
+          this.appleTouchIconPreview = previewUrl;
+        } else if (slot === "favicon") {
+          this.favicon = canonicalPath;
+          this.faviconPreview = previewUrl;
+        }
+      } catch (_err) {
+        this.uploadError = "Network error while uploading branding asset.";
+      } finally {
+        this.uploadingSlot = "";
+        if (input) input.value = "";
+      }
+    },
 
     applyStarterPreset(presetKey, updateName = false) {
       const entry =

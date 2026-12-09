@@ -15,7 +15,7 @@
 <div
   x-data='adminTabs({{ active_tab | tojson }}, {{ allowed_tabs | tojson }})'
   @open-theme-studio.window="openThemeStudio()"
-  @keydown.escape.window="if (themeStudioOpen) closeThemeStudio()"
+  @keydown.escape.window="if (document.getElementById('beaker-swatch-popover')?.dataset.open === '1') { $dispatch('close-beaker-swatch'); } else if (themeStudioOpen) { closeThemeStudio(); }"
 >
   <div class="admin-settings-shell">
     <!-- Left Column: RBAC-Filtered Settings Navigation Sidebar (Zero Page Reload) -->

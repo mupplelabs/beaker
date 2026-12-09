@@ -20,34 +20,35 @@
   x-show="themeStudioOpen"
   x-cloak
   x-data="customThemeBuilder()"
+  @close-beaker-swatch.window="closeSwatchPicker()"
 >
   <form
     id="custom-theme-builder-form"
+    class="theme-studio-form"
     action="/admin/themes/save"
     method="POST"
     hx-post="/admin/themes/save"
     hx-target="#admin-pane-themes"
     hx-swap="innerHTML"
     hx-indicator="#theme-builder-save-spinner"
-    @htmx:after-request="if ($event.detail.successful) closeThemeStudio()"
-    style="display: flex; flex-direction: column; block-size: 100%; min-block-size: 0;"
+    @htmx:after-request="if ($event.detail.successful) { closeSwatchPicker(); closeThemeStudio(); }"
   >
-    <!-- Header -->
+    <!-- Pinned Header -->
     <header class="theme-studio-header">
-      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-inline-size: 0;">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; min-inline-size: 0;">
         <h2 id="theme-studio-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
           {{ icon("palette", size=18) }}
           <span>{{ t("admin.studio_title") }}</span>
         </h2>
-        <span id="studio-slug-preview" class="badge mono" style="font-size: 0.75rem;">
-          <span x-text="'/data/custom_themes/' + slugify(themeName) + '.css'">/data/custom_themes/deep-charcoal-studio.css</span>
+        <span id="studio-slug-preview" class="badge mono" style="font-size: 0.75rem; max-inline-size: 100%; overflow: hidden;">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="'/data/custom_themes/' + slugify(themeName) + '.css'">/data/custom_themes/deep-charcoal-studio.css</span>
         </span>
       </div>
       <button
         type="button"
         id="close-theme-studio-btn"
         class="btn btn-icon-compact"
-        @click="closeThemeStudio()"
+        @click="closeSwatchPicker(); closeThemeStudio();"
         title="{{ t('common.close') }}"
         aria-label="{{ t('common.close') }}"
       >
@@ -55,11 +56,15 @@
       </button>
     </header>
 
-    <!-- Split Body: Left Controls & Accordions | Right Real-Time Beaker Preview -->
+    <!-- Split Body (flex-1 min-h-0 overflow-hidden): Independent Scroll Columns -->
     <div class="theme-studio-body">
-      <!-- Left Pane: Theme Name + Starter Presets + 3 Collapsible Token Accordions -->
-      <div class="theme-studio-controls">
-        <div style="display: grid; grid-template-columns: 1fr 135px; gap: 10px;">
+      <!-- Left Pane (h-full min-h-0 overflow-y-auto pb-8): Theme Name + Presets + Token Groups + Branding Upload Cards -->
+      <div
+        id="theme-studio-controls-pane"
+        class="theme-studio-controls"
+        @scroll.passive="if (pickerOpen) closeSwatchPicker()"
+      >
+        <div style="display: grid; grid-template-columns: 1fr 125px; gap: 10px;">
           <div class="color-token-field">
             <label for="builder-theme-name">{{ t("admin.builder_name_label") }}</label>
             <input
@@ -139,62 +144,40 @@
         <details class="studio-token-accordion" open>
           <summary>{{ t("admin.studio_group_surfaces_borders") }}</summary>
           <div class="studio-token-accordion-body">
-            <div class="color-token-field">
-              <label for="tok-bg-canvas">--bg-canvas</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.bgCanvas" aria-label="--bg-canvas">
-                <input type="text" id="tok-bg-canvas" name="bg_canvas" class="mono color-token-hex" x-model="tokens.bgCanvas">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-bg-canvas", "bg_canvas", "bgCanvas", "--bg-canvas"),
+              ("tok-bg-surface", "bg_surface", "bgSurface", "--bg-surface"),
+              ("tok-bg-elevated", "bg_surface_elevated", "bgSurfaceElevated", "--bg-surface-elevated"),
+              ("tok-border-subtle", "border_subtle", "borderSubtle", "--border-subtle"),
+              ("tok-border-strong", "border_strong", "borderStrong", "--border-strong"),
+              ("tok-text-heading", "text_heading", "textHeading", "--text-heading"),
+              ("tok-text-primary", "text_primary", "textPrimary", "--text-primary"),
+              ("tok-text-muted", "text_muted", "textMuted", "--text-muted")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
               </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-bg-surface">--bg-surface</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.bgSurface" aria-label="--bg-surface">
-                <input type="text" id="tok-bg-surface" name="bg_surface" class="mono color-token-hex" x-model="tokens.bgSurface">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-bg-elevated">--bg-surface-elevated</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.bgSurfaceElevated" aria-label="--bg-surface-elevated">
-                <input type="text" id="tok-bg-elevated" name="bg_surface_elevated" class="mono color-token-hex" x-model="tokens.bgSurfaceElevated">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-border-subtle">--border-subtle</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.borderSubtle" aria-label="--border-subtle">
-                <input type="text" id="tok-border-subtle" name="border_subtle" class="mono color-token-hex" x-model="tokens.borderSubtle">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-border-strong">--border-strong</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.borderStrong" aria-label="--border-strong">
-                <input type="text" id="tok-border-strong" name="border_strong" class="mono color-token-hex" x-model="tokens.borderStrong">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-text-heading">--text-heading</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.textHeading" aria-label="--text-heading">
-                <input type="text" id="tok-text-heading" name="text_heading" class="mono color-token-hex" x-model="tokens.textHeading">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-text-primary">--text-primary</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.textPrimary" aria-label="--text-primary">
-                <input type="text" id="tok-text-primary" name="text_primary" class="mono color-token-hex" x-model="tokens.textPrimary">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-text-muted">--text-muted</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.textMuted" aria-label="--text-muted">
-                <input type="text" id="tok-text-muted" name="text_muted" class="mono color-token-hex" x-model="tokens.textMuted">
-              </div>
-            </div>
+            {% endfor %}
           </div>
         </details>
 
@@ -202,101 +185,226 @@
         <details class="studio-token-accordion" open>
           <summary>{{ t("admin.studio_group_controls_status") }}</summary>
           <div class="studio-token-accordion-body">
-            <div class="color-token-field">
-              <label for="tok-btn-bg">--btn-primary-bg</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryBg" aria-label="--btn-primary-bg">
-                <input type="text" id="tok-btn-bg" name="btn_primary_bg" class="mono color-token-hex" x-model="tokens.btnPrimaryBg">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-btn-bg", "btn_primary_bg", "btnPrimaryBg", "--btn-primary-bg"),
+              ("tok-btn-fg", "btn_primary_fg", "btnPrimaryFg", "--btn-primary-fg"),
+              ("tok-accent-primary", "accent_primary", "accentPrimary", "--accent-primary"),
+              ("tok-status-warn", "status_warn", "statusWarn", "--amber (Low Stock)"),
+              ("tok-status-ok", "status_ok", "statusOk", "--emerald (In Stock)")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
               </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-btn-fg">--btn-primary-fg</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryFg" aria-label="--btn-primary-fg">
-                <input type="text" id="tok-btn-fg" name="btn_primary_fg" class="mono color-token-hex" x-model="tokens.btnPrimaryFg">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-accent-primary">--accent-primary</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.accentPrimary" aria-label="--accent-primary">
-                <input type="text" id="tok-accent-primary" name="accent_primary" class="mono color-token-hex" x-model="tokens.accentPrimary">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-status-warn">--amber (Low Stock)</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.statusWarn" aria-label="--amber">
-                <input type="text" id="tok-status-warn" name="status_warn" class="mono color-token-hex" x-model="tokens.statusWarn">
-              </div>
-            </div>
-            <div class="color-token-field">
-              <label for="tok-status-ok">--emerald (In Stock)</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.statusOk" aria-label="--emerald">
-                <input type="text" id="tok-status-ok" name="status_ok" class="mono color-token-hex" x-model="tokens.statusOk">
-              </div>
-            </div>
+            {% endfor %}
           </div>
         </details>
 
-        <!-- Collapsible Group 3: Footprint Contrast & Branding -->
+        <!-- Collapsible Group 3: Footprint Contrast & Branding Upload Cards -->
         <details class="studio-token-accordion" open>
           <summary>{{ t("admin.studio_group_footprints_branding") }}</summary>
           <div class="studio-token-accordion-body">
-            <div class="color-token-field">
-              <label for="tok-footprint-bg">--footprint-bg</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.footprintBg" aria-label="--footprint-bg">
-                <input type="text" id="tok-footprint-bg" name="footprint_bg" class="mono color-token-hex" x-model="tokens.footprintBg">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-footprint-bg", "footprint_bg", "footprintBg", "--footprint-bg"),
+              ("tok-footprint-fg", "footprint_fg", "footprintFg", "--footprint-fg")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
+              </div>
+            {% endfor %}
+
+            <div
+              class="alert-banner alert-banner-amber"
+              role="alert"
+              x-show="uploadError"
+              x-cloak
+              style="grid-column: 1 / -1; margin: 0; padding: 8px 10px; font-size: 0.78rem;"
+            >
+              <span style="display: inline-flex; align-items: center; gap: 6px;">
+                {{ icon("alert-triangle", size=14) }}
+                <span x-text="uploadError"></span>
+              </span>
+            </div>
+
+            <!-- Upload Card 1: @app-logo -->
+            <div class="studio-branding-card" id="branding-card-app-logo">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('app-logo')" alt="@app-logo preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@app-logo</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_logo_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('app-logo')"></span>
+                <input type="hidden" id="builder-app-logo" name="app_logo" :value="appLogo">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-app-logo"
+                  x-ref="fileAppLogo"
+                  accept=".svg,.png,.ico,.webp"
+                  hidden
+                  @change="uploadBrandingAsset('app-logo', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-app-logo-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'app-logo'"
+                  @click="$refs.fileAppLogo.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'app-logo'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'app-logo'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="appLogo"
+                  x-cloak
+                  @click="clearBrandingAsset('app-logo')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
               </div>
             </div>
-            <div class="color-token-field">
-              <label for="tok-footprint-fg">--footprint-fg</label>
-              <div class="color-token-input-row">
-                <input type="color" class="color-token-swatch" x-model="tokens.footprintFg" aria-label="--footprint-fg">
-                <input type="text" id="tok-footprint-fg" name="footprint_fg" class="mono color-token-hex" x-model="tokens.footprintFg">
+
+            <!-- Upload Card 2: @apple-touch-icon (180x180 PNG) -->
+            <div class="studio-branding-card" id="branding-card-touch-icon">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('apple-touch-icon')" alt="@apple-touch-icon preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@apple-touch-icon</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_touch_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('apple-touch-icon')"></span>
+                <input type="hidden" id="builder-touch-icon" name="apple_touch_icon" :value="appleTouchIcon">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-touch-icon"
+                  x-ref="fileTouchIcon"
+                  accept=".png,.webp,.svg,.ico"
+                  hidden
+                  @change="uploadBrandingAsset('apple-touch-icon', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-touch-icon-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'apple-touch-icon'"
+                  @click="$refs.fileTouchIcon.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'apple-touch-icon'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'apple-touch-icon'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="appleTouchIcon"
+                  x-cloak
+                  @click="clearBrandingAsset('apple-touch-icon')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
               </div>
             </div>
-            <div class="color-token-field" style="grid-column: 1 / -1;">
-              <label for="builder-app-logo">@app-logo</label>
-              <input
-                type="text"
-                id="builder-app-logo"
-                name="app_logo"
-                class="mono color-token-hex"
-                x-model="appLogo"
-                placeholder="/custom-themes/assets/my-logo.svg"
-              >
-            </div>
-            <div class="color-token-field" style="grid-column: 1 / -1;">
-              <label for="builder-touch-icon">@apple-touch-icon</label>
-              <input
-                type="text"
-                id="builder-touch-icon"
-                name="apple_touch_icon"
-                class="mono color-token-hex"
-                x-model="appleTouchIcon"
-                placeholder="/custom-themes/assets/my-touch-180.png"
-              >
-            </div>
-            <div class="color-token-field" style="grid-column: 1 / -1;">
-              <label for="builder-favicon">@favicon ({{ t("common.optional") }})</label>
-              <input
-                type="text"
-                id="builder-favicon"
-                name="favicon"
-                class="mono color-token-hex"
-                x-model="favicon"
-                placeholder="/custom-themes/assets/my-favicon.svg"
-              >
+
+            <!-- Upload Card 3: @favicon -->
+            <div class="studio-branding-card" id="branding-card-favicon">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('favicon')" alt="@favicon preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@favicon</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_favicon_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('favicon')"></span>
+                <input type="hidden" id="builder-favicon" name="favicon" :value="favicon">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-favicon"
+                  x-ref="fileFavicon"
+                  accept=".svg,.ico,.png,.webp"
+                  hidden
+                  @change="uploadBrandingAsset('favicon', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-favicon-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'favicon'"
+                  @click="$refs.fileFavicon.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'favicon'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'favicon'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="favicon"
+                  x-cloak
+                  @click="clearBrandingAsset('favicon')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
+              </div>
             </div>
           </div>
         </details>
       </div>
 
-      <!-- Right Pane: Real-Time Interactive Preview of Beaker KPI Cards, Buttons, Low-Stock Badge & DIP-14 / TO-92 Footprint Chips -->
-      <div class="theme-studio-preview-pane">
+      <!-- Right Pane (h-full min-h-0 overflow-y-auto pb-8): Interactive Real-Time Preview -->
+      <div id="theme-studio-preview-scroll-pane" class="theme-studio-preview-pane">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
           <span style="font-size: 0.74rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary);">
             {{ t("admin.builder_preview_label") }}
@@ -309,16 +417,24 @@
           class="studio-preview-stage"
           :style="`background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle}; color:${tokens.textPrimary};`"
         >
-          <!-- Mini App-Bar & Action Buttons -->
+          <!-- Mini App-Bar (Live Brand Logo + Theme Name + Primary/Ghost Actions) -->
           <div
             style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 8px; flex-wrap: wrap;"
             :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
           >
             <div style="display: inline-flex; align-items: center; gap: 8px;">
               <span
-                style="inline-size: 26px; block-size: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;"
+                class="studio-preview-brand-box"
                 :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textHeading}; border:1px solid ${tokens.borderSubtle};`"
-              >{{ icon("beaker", size=15) }}</span>
+              >
+                <img
+                  id="studio-preview-brand-img"
+                  :src="previewAssetUrl('app-logo')"
+                  alt=""
+                  width="20"
+                  height="20"
+                >
+              </span>
               <strong style="font-size: 0.88rem; letter-spacing: 0.04em;" :style="`color:${tokens.textHeading};`" x-text="themeName || 'BEAKER'"></strong>
             </div>
             <div style="display: flex; align-items: center; gap: 8px;">
@@ -431,7 +547,7 @@
       </div>
     </div>
 
-    <!-- Sticky Drawer Footer: Download .css & Save to /data/custom_themes/ -->
+    <!-- Pinned Sticky Drawer Footer: Download .css & Save to /data/custom_themes/ -->
     <footer class="theme-studio-footer">
       <button
         type="button"
@@ -444,7 +560,7 @@
       </button>
 
       <div style="display: flex; align-items: center; gap: 8px;">
-        <button type="button" class="btn" @click="closeThemeStudio()">
+        <button type="button" class="btn" @click="closeSwatchPicker(); closeThemeStudio();">
           {{ t("common.cancel") }}
         </button>
         <button type="submit" id="builder-save-theme-btn" class="btn btn-primary">
@@ -455,4 +571,107 @@
       </div>
     </footer>
   </form>
+
+  <!-- BEAKER 260px Swatch Color-Picker Popover (Replaces Native OS Color Dialog) -->
+  <div
+    id="beaker-swatch-popover"
+    class="beaker-swatch-popover"
+    role="dialog"
+    aria-label="BEAKER Color Swatch Picker"
+    :data-open="pickerOpen ? '1' : ''"
+    x-show="pickerOpen"
+    x-cloak
+    :style="`top:${pickerTop}px; left:${pickerLeft}px;`"
+    @click.outside="closeSwatchPicker()"
+  >
+    <div class="beaker-swatch-popover-head">
+      <span style="display: inline-flex; align-items: center; gap: 7px; min-inline-size: 0;">
+        <span
+          style="inline-size: 14px; block-size: 14px; border-radius: 4px; border: 1px solid var(--border-strong); flex-shrink: 0;"
+          :style="`background:${currentPickerColor()};`"
+        ></span>
+        <strong class="mono" style="font-size: 0.75rem; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="pickerLabel"></strong>
+      </span>
+      <button
+        type="button"
+        class="btn btn-icon-compact"
+        style="inline-size: 24px; block-size: 24px; min-inline-size: 24px; min-block-size: 24px;"
+        @click="closeSwatchPicker()"
+        aria-label="{{ t('common.close') }}"
+      >{{ icon("x", size=13) }}</button>
+    </div>
+
+    <div>
+      <div class="beaker-swatch-section-label">{{ t("admin.swatch_neutrals_label") }}</div>
+      <div class="beaker-swatch-grid">
+        <template x-for="sw in swatchNeutrals" :key="'n-' + sw">
+          <button
+            type="button"
+            class="beaker-swatch-tile"
+            :class="currentPickerColor().toLowerCase() === sw ? 'is-selected' : ''"
+            :style="`background:${sw};`"
+            :title="sw"
+            :aria-label="sw"
+            @click="selectSwatch(sw)"
+          ></button>
+        </template>
+      </div>
+    </div>
+
+    <div>
+      <div class="beaker-swatch-section-label">{{ t("admin.swatch_accents_label") }}</div>
+      <div class="beaker-swatch-grid">
+        <template x-for="sw in swatchAccents" :key="'a-' + sw">
+          <button
+            type="button"
+            class="beaker-swatch-tile"
+            :class="currentPickerColor().toLowerCase() === sw ? 'is-selected' : ''"
+            :style="`background:${sw};`"
+            :title="sw"
+            :aria-label="sw"
+            @click="selectSwatch(sw)"
+          ></button>
+        </template>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 6px; padding-top: 2px;">
+      <label for="swatch-popover-hex-input" class="visually-hidden">Hex (#RRGGBB)</label>
+      <input
+        type="text"
+        id="swatch-popover-hex-input"
+        class="mono color-token-hex"
+        placeholder="#RRGGBB"
+        :value="currentPickerColor()"
+        @input="onPopoverHexInput($event.target.value)"
+        spellcheck="false"
+        autocorrect="off"
+      >
+      <button
+        type="button"
+        id="swatch-popover-custom-btn"
+        class="btn"
+        style="padding: 4px 9px; min-block-size: 32px; font-size: 0.74rem; flex-shrink: 0;"
+        @click="customSlidersOpen = !customSlidersOpen"
+      >{{ t("admin.swatch_custom_btn") }}</button>
+    </div>
+
+    <div class="beaker-swatch-custom-sliders" x-show="customSlidersOpen" x-cloak>
+      <label class="beaker-rgb-row">
+        <span>R</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.r" @input="onRgbSliderChange()">
+        <span x-text="rgb.r"></span>
+      </label>
+      <label class="beaker-rgb-row">
+        <span>G</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.g" @input="onRgbSliderChange()">
+        <span x-text="rgb.g"></span>
+      </label>
+      <label class="beaker-rgb-row">
+        <span>B</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.b" @input="onRgbSliderChange()">
+        <span x-text="rgb.b"></span>
+      </label>
+    </div>
+  </div>
 </aside>

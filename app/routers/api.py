@@ -60,6 +60,7 @@ from app.services import (
     require_permission,
 )
 from app.services.i18n_service import LOCALE_COOKIE_NAME
+from app.services.theme_service import BrandingAssetTooLargeError, MAX_BRANDING_ASSET_BYTES
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -1105,3 +1106,29 @@ async def save_custom_theme_api(
         "theme": created.to_dict(),
         "custom": [t.to_dict() for t in loader.get_custom_themes()],
     }
+
+
+@router.post("/admin/themes/assets")
+async def upload_custom_theme_branding_asset_api(
+    file: UploadFile = File(...),
+    slot: str = Form(default=""),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    raw = await file.read(MAX_BRANDING_ASSET_BYTES + 1)
+    loader = get_theme_loader_service()
+    try:
+        return loader.save_branding_asset(
+            filename=file.filename or "asset",
+            content=raw,
+            slot=slot,
+        )
+    except BrandingAssetTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

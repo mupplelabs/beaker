@@ -673,3 +673,136 @@ async def test_admin_two_column_settings_and_theme_studio_drawer_save(client: As
     get_theme_loader_service().reload_themes()
 
 
+async def test_theme_studio_swatch_picker_and_branding_asset_upload_api(client: AsyncClient) -> None:
+    import io
+
+    admin_html = (await client.get("/admin?tab=themes")).text
+
+    # 1. Native <input type="color"> is completely replaced by BEAKER Swatch Popover + Upload Cards
+    assert 'type="color"' not in admin_html
+    assert 'id="beaker-swatch-popover"' in admin_html
+    assert 'id="swatch-popover-hex-input"' in admin_html
+    assert 'id="swatch-popover-custom-btn"' in admin_html
+    assert 'class="beaker-swatch-trigger"' in admin_html
+    assert 'id="branding-card-app-logo"' in admin_html
+    assert 'id="branding-card-touch-icon"' in admin_html
+    assert 'id="branding-card-favicon"' in admin_html
+    assert 'id="upload-app-logo-btn"' in admin_html
+    assert 'id="upload-touch-icon-btn"' in admin_html
+    assert 'id="upload-favicon-btn"' in admin_html
+
+    # 2. Upload valid SVG (@app-logo), 180x180 PNG (@apple-touch-icon), WebP, and ICO (@favicon)
+    svg_bytes = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        b'<rect x="3" y="3" width="18" height="18" rx="4" stroke="#33ff66" fill="none"/></svg>'
+    )
+    logo_up = await client.post(
+        "/api/admin/themes/assets",
+        data={"slot": "app-logo"},
+        files={"file": ("Studio Brand Logo!.svg", svg_bytes, "image/svg+xml")},
+    )
+    assert logo_up.status_code == 200
+    logo_payload = logo_up.json()
+    assert logo_payload["uploaded"] is True
+    assert logo_payload["filename"] == "studio-brand-logo.svg"
+    assert logo_payload["path"] == "/custom-themes/assets/studio-brand-logo.svg"
+
+    png_buf = io.BytesIO()
+    Image.new("RGB", (180, 180), (20, 20, 22)).save(png_buf, format="PNG")
+    touch_up = await client.post(
+        "/api/admin/themes/assets",
+        data={"slot": "apple-touch-icon"},
+        files={"file": ("touch_180.png", png_buf.getvalue(), "image/png")},
+    )
+    assert touch_up.status_code == 200
+    touch_payload = touch_up.json()
+    assert touch_payload["path"] == "/custom-themes/assets/touch_180.png"
+
+    ico_buf = io.BytesIO()
+    Image.new("RGBA", (32, 32), (59, 130, 246, 255)).save(ico_buf, format="ICO")
+    fav_up = await client.post(
+        "/api/admin/themes/assets",
+        data={"slot": "favicon"},
+        files={"file": ("bench.ico", ico_buf.getvalue(), "image/x-icon")},
+    )
+    assert fav_up.status_code == 200
+    fav_payload = fav_up.json()
+    assert fav_payload["path"] == "/custom-themes/assets/bench.ico"
+
+    webp_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (16, 185, 129)).save(webp_buf, format="WEBP")
+    webp_up = await client.post(
+        "/api/admin/themes/assets",
+        data={"slot": "app-logo"},
+        files={"file": ("badge.webp", webp_buf.getvalue(), "image/webp")},
+    )
+    assert webp_up.status_code == 200
+    assert webp_up.json()["path"] == "/custom-themes/assets/badge.webp"
+
+    # Uploaded file is immediately served from /custom-themes/assets/
+    served_logo = await client.get(logo_payload["path"])
+    assert served_logo.status_code == 200
+    assert "<svg" in served_logo.text
+
+    # 3. Security validations: reject > 2 MB (413), unsupported ext (400), XSS SVG (400), and fake PNG (400)
+    oversize = await client.post(
+        "/api/admin/themes/assets",
+        files={"file": ("huge.png", b"x" * (2 * 1024 * 1024 + 32), "image/png")},
+    )
+    assert oversize.status_code == 413
+
+    bad_ext = await client.post(
+        "/api/admin/themes/assets",
+        files={"file": ("exploit.html", b"<html></html>", "text/html")},
+    )
+    assert bad_ext.status_code == 400
+
+    xss_svg = await client.post(
+        "/api/admin/themes/assets",
+        files={"file": ("xss.svg", b'<svg onload="alert(1)"><script>alert(1)</script></svg>', "image/svg+xml")},
+    )
+    assert xss_svg.status_code == 400
+
+    fake_png = await client.post(
+        "/api/admin/themes/assets",
+        files={"file": ("not_a_png.png", b"plain text pretending to be png", "image/png")},
+    )
+    assert fake_png.status_code == 400
+
+    # 4. Saving theme binds uploaded /custom-themes/assets/<filename> paths into CSS header & active branding
+    save_branded = await client.post(
+        "/admin/themes/save",
+        data={
+            "theme_name": "Uploaded Branding Theme",
+            "theme_base": "dark",
+            "app_logo": logo_payload["path"],
+            "apple_touch_icon": touch_payload["path"],
+            "favicon": fav_payload["path"],
+            "bg_canvas": "#141416",
+            "bg_surface": "#1d1d20",
+            "border_subtle": "#2e2e34",
+            "btn_primary_bg": "#e5e5e5",
+            "btn_primary_fg": "#141416",
+            "footprint_bg": "#f4f4f5",
+            "footprint_fg": "#18181b",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_branded.status_code == 200
+
+    css_disk = get_settings().custom_themes_dir / "uploaded-branding-theme.css"
+    assert css_disk.is_file()
+    css_content = css_disk.read_text(encoding="utf-8")
+    assert f"@app-logo: {logo_payload['path']}" in css_content
+    assert f"@apple-touch-icon: {touch_payload['path']}" in css_content
+    assert f"@favicon: {fav_payload['path']}" in css_content
+
+    themes_json = (await client.get("/api/admin/themes")).json()
+    saved_entry = next(t for t in themes_json["custom"] if t["id"] == "uploaded-branding-theme")
+    assert saved_entry["branding"]["is_custom_logo"] is True
+    assert saved_entry["branding"]["is_custom_apple_touch_icon"] is True
+    assert saved_entry["branding"]["is_custom_favicon"] is True
+
+    get_theme_loader_service().reload_themes()
+
+
