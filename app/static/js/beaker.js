@@ -5252,10 +5252,25 @@ document.addEventListener("alpine:init", () => {
     },
   }));
 
+  const THEME_STUDIO_FONT_SANS_PRESETS = {
+    system_native: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+    inter_studio: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    geometric_sans: '"Geist", "Avenir Next", "Century Gothic", "Helvetica Neue", sans-serif',
+    humanist_sans: '"Gill Sans", "Optima", "Candara", "Segoe UI", "Trebuchet MS", sans-serif',
+  };
+
+  const THEME_STUDIO_FONT_MONO_PRESETS = {
+    system_mono: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    jetbrains_mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    ibm_plex_mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  };
+
   const THEME_STUDIO_STARTER_PRESETS = {
     clean_light: {
       label: "Clean Light",
       base: "light",
+      fontSans: "inter_studio",
+      fontMono: "jetbrains_mono",
       tokens: {
         bgCanvas: "#fafafa",
         bgSurface: "#ffffff",
@@ -5277,6 +5292,8 @@ document.addEventListener("alpine:init", () => {
     deep_charcoal: {
       label: "Deep Charcoal",
       base: "dark",
+      fontSans: "inter_studio",
+      fontMono: "jetbrains_mono",
       tokens: {
         bgCanvas: "#141416",
         bgSurface: "#1d1d20",
@@ -5298,6 +5315,8 @@ document.addEventListener("alpine:init", () => {
     solarized_lab: {
       label: "Solarized Lab",
       base: "dark",
+      fontSans: "geometric_sans",
+      fontMono: "ibm_plex_mono",
       tokens: {
         bgCanvas: "#002b36",
         bgSurface: "#073642",
@@ -5319,6 +5338,8 @@ document.addEventListener("alpine:init", () => {
     phosphor_crt: {
       label: "Phosphor CRT",
       base: "dark",
+      fontSans: "geometric_sans",
+      fontMono: "ibm_plex_mono",
       tokens: {
         bgCanvas: "#07110b",
         bgSurface: "#0d1c13",
@@ -5386,6 +5407,9 @@ document.addEventListener("alpine:init", () => {
     appleTouchIconPreview: "",
     uploadingSlot: "",
     uploadError: "",
+    fontSansChoice: "inter_studio",
+    fontSansCustom: "",
+    fontMonoChoice: "jetbrains_mono",
     tokens: { ...THEME_STUDIO_STARTER_PRESETS.deep_charcoal.tokens },
 
     // BEAKER Swatch Color Picker Popover state
@@ -5542,9 +5566,40 @@ document.addEventListener("alpine:init", () => {
       this.activePreset = presetKey in THEME_STUDIO_STARTER_PRESETS ? presetKey : "deep_charcoal";
       this.themeBase = entry.base;
       this.tokens = { ...entry.tokens };
+      this.fontSansChoice = entry.fontSans || "inter_studio";
+      this.fontMonoChoice = entry.fontMono || "jetbrains_mono";
       if (updateName) {
         this.themeName = `${entry.label} Custom`;
       }
+    },
+
+    sanitizeFontStackValue(raw, fallback) {
+      const cleaned = String(raw || "")
+        .replace(/[\r\n;{}<>\\()@:]+/g, "")
+        .replace(/\/\*/g, "")
+        .replace(/\*\//g, "")
+        .trim();
+      return cleaned || fallback;
+    },
+
+    resolvedFontSans() {
+      if (this.fontSansChoice === "custom") {
+        return this.sanitizeFontStackValue(
+          this.fontSansCustom,
+          THEME_STUDIO_FONT_SANS_PRESETS.inter_studio
+        );
+      }
+      return (
+        THEME_STUDIO_FONT_SANS_PRESETS[this.fontSansChoice] ||
+        THEME_STUDIO_FONT_SANS_PRESETS.inter_studio
+      );
+    },
+
+    resolvedFontMono() {
+      return (
+        THEME_STUDIO_FONT_MONO_PRESETS[this.fontMonoChoice] ||
+        THEME_STUDIO_FONT_MONO_PRESETS.jetbrains_mono
+      );
     },
 
     applyPreset(baseMode) {
@@ -5622,6 +5677,10 @@ document.addEventListener("alpine:init", () => {
         "  --footprint-badge-bg: var(--footprint-bg);",
         "  --footprint-badge-fg: var(--footprint-fg);",
         "  --footprint-badge-border: var(--footprint-border);",
+        "",
+        "  /* Typography & Fonts (Offline-First Local Stacks) */",
+        `  --font-sans: ${this.resolvedFontSans()};`,
+        `  --font-mono: ${this.resolvedFontMono()};`,
         "}",
         ""
       );

@@ -2,8 +2,48 @@
    BEAKER Design System — Phase 1.5 Visual Language (mupplelabs / oMLX Parity)
    "Clean Studio Light" (#FAFAFA / #FFFFFF / #E2E8F0 / #171717 Primary)
    & "Deep Charcoal Dark" (#141416 / #1D1D20 / #27272A / #2E2E34 / #E5E5E5 Primary)
-   + Drop-in User CSS Custom Property Contract
+   + Drop-in User CSS Custom Property Contract & Offline Bundled Fonts
    ========================================================================= */
+
+@font-face {
+  font-family: "Inter";
+  src: url("/static/fonts/inter-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist";
+  src: url("/static/fonts/geist-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/static/fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/static/fonts/ibm-plex-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/static/fonts/ibm-plex-mono-600.woff2") format("woff2");
+  font-weight: 600 800;
+  font-style: normal;
+  font-display: swap;
+}
 
 :root {
   color-scheme: dark;
@@ -100,8 +140,8 @@
   --rose-muted: rgba(239, 68, 68, 0.15);
   --purple: #8b5cf6;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -202,7 +242,14 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.mono {
+:where(button, input, select, textarea) {
+  font-family: var(--font-sans);
+}
+
+.mono,
+code,
+pre,
+kbd {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }

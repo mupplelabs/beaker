@@ -75,6 +75,8 @@ Override `:root` variables in your custom `.css` file (loaded immediately after 
 | `--accent-primary` | Focus rings, accent links, and status highlights | `#2563eb` | `#3b82f6` |
 | `--footprint-bg` | Surface for package chips (`TO-92`, `DIP-14`, `DIP-8`, SMD) & KiCad footprints | `#f8fafc` | `#f4f4f5` |
 | `--footprint-fg` | Foreground stroke/text for package chips & vector footprint symbols | `#0f172a` | `#18181b` |
+| `--font-sans` | UI typography stack (bundled `Inter`, `Geist`, or custom `@font-face` stack) | `"Inter", -apple-system, ...` | `"Inter", -apple-system, ...` |
+| `--font-mono` | Technical values (MPNs, stock, `BKR:LOC:*` QR codes, footprints: bundled `JetBrains Mono`, `IBM Plex Mono`) | `"JetBrains Mono", ui-monospace, ...` | `"JetBrains Mono", ui-monospace, ...` |
 
 ---
 

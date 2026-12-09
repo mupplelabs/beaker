@@ -34,8 +34,24 @@ _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
 _SAFE_COLOR_RE = re.compile(
     r"^(?:#[0-9a-fA-F]{3,8}|(?:rgb|hsl)a?\(\s*[0-9.,%\s/]+\s*\))$"
 )
+_SAFE_FONT_STACK_RE = re.compile(r"""^[a-zA-Z0-9\s,\-_"'.]{1,240}$""")
 
 RESERVED_THEME_IDS = frozenset({"system", "light", "dark"})
+
+FONT_SANS_PRESETS: dict[str, str] = {
+    "system_native": '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+    "inter_studio": '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    "geometric_sans": '"Geist", "Avenir Next", "Century Gothic", "Helvetica Neue", sans-serif',
+    "humanist_sans": '"Gill Sans", "Optima", "Candara", "Segoe UI", "Trebuchet MS", sans-serif',
+}
+
+FONT_MONO_PRESETS: dict[str, str] = {
+    "system_mono": 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    "jetbrains_mono": '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    "ibm_plex_mono": '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+}
+
+FONT_TOKEN_KEYS: frozenset[str] = frozenset({"--font-sans", "--font-mono"})
 
 BUILDER_TOKEN_PRESETS: dict[ThemeBase, dict[str, str]] = {
     "light": {
@@ -54,6 +70,8 @@ BUILDER_TOKEN_PRESETS: dict[ThemeBase, dict[str, str]] = {
         "--emerald": "#10b981",
         "--footprint-bg": "#f8fafc",
         "--footprint-fg": "#0f172a",
+        "--font-sans": FONT_SANS_PRESETS["inter_studio"],
+        "--font-mono": FONT_MONO_PRESETS["jetbrains_mono"],
     },
     "dark": {
         "--bg-canvas": "#141416",
@@ -71,6 +89,8 @@ BUILDER_TOKEN_PRESETS: dict[ThemeBase, dict[str, str]] = {
         "--emerald": "#34d399",
         "--footprint-bg": "#f4f4f5",
         "--footprint-fg": "#18181b",
+        "--font-sans": FONT_SANS_PRESETS["inter_studio"],
+        "--font-mono": FONT_MONO_PRESETS["jetbrains_mono"],
     },
 }
 
@@ -88,6 +108,23 @@ def validate_css_color_token(prop: str, value: str) -> str:
     candidate = (value or "").strip()
     if not _SAFE_COLOR_RE.match(candidate):
         raise ValueError(f"Invalid CSS color value for {prop}: {value!r}")
+    return candidate
+
+
+def validate_css_font_stack(prop: str, value: str) -> str:
+    candidate = re.sub(r"\s+", " ", (value or "").strip())
+    low_key = candidate.lower()
+    if prop == "--font-sans" and low_key in FONT_SANS_PRESETS:
+        return FONT_SANS_PRESETS[low_key]
+    if prop == "--font-mono" and low_key in FONT_MONO_PRESETS:
+        return FONT_MONO_PRESETS[low_key]
+    if (
+        not candidate
+        or not _SAFE_FONT_STACK_RE.match(candidate)
+        or candidate.count('"') % 2 != 0
+        or candidate.count("'") % 2 != 0
+    ):
+        raise ValueError(f"Invalid CSS font-family stack for {prop}: {value!r}")
     return candidate
 
 
@@ -111,7 +148,10 @@ def build_custom_theme_css(
         for key in BUILDER_TOKEN_KEYS:
             raw_val = tokens.get(key)
             if raw_val is not None and str(raw_val).strip():
-                preset[key] = validate_css_color_token(key, str(raw_val))
+                if key in FONT_TOKEN_KEYS:
+                    preset[key] = validate_css_font_stack(key, str(raw_val))
+                else:
+                    preset[key] = validate_css_color_token(key, str(raw_val))
 
     header_lines = [
         "/*",
@@ -163,6 +203,10 @@ def build_custom_theme_css(
         "  --footprint-badge-bg: var(--footprint-bg);",
         "  --footprint-badge-fg: var(--footprint-fg);",
         "  --footprint-badge-border: var(--footprint-border);",
+        "",
+        "  /* Typography & Fonts (Offline-First Local Stacks) */",
+        f"  --font-sans: {preset['--font-sans']};",
+        f"  --font-mono: {preset['--font-mono']};",
         "}",
         "",
     ]

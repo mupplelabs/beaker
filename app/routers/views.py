@@ -2902,6 +2902,8 @@ async def save_custom_theme_admin_form(
     status_ok: str = Form(default=""),
     footprint_bg: str = Form(default=""),
     footprint_fg: str = Form(default=""),
+    font_sans: str = Form(default=""),
+    font_mono: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -2922,6 +2924,8 @@ async def save_custom_theme_admin_form(
         "--emerald": status_ok,
         "--footprint-bg": footprint_bg,
         "--footprint-fg": footprint_fg,
+        "--font-sans": font_sans,
+        "--font-mono": font_mono,
     }
     try:
         created = get_theme_loader_service().save_custom_theme(

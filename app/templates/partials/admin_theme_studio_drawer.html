@@ -219,7 +219,62 @@
           </div>
         </details>
 
-        <!-- Collapsible Group 3: Footprint Contrast & Branding Upload Cards -->
+        <!-- Collapsible Group 3: Typography & Fonts (--font-sans & --font-mono) -->
+        <details class="studio-token-accordion" open id="studio-typography-accordion">
+          <summary>{{ t("admin.studio_group_typography") }}</summary>
+          <div class="studio-token-accordion-body">
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="studio-font-sans-select">{{ t("admin.studio_font_sans_label") }}</label>
+              <select
+                id="studio-font-sans-select"
+                x-model="fontSansChoice"
+                style="min-block-size: 34px; padding: 6px 10px; font-size: 0.82rem;"
+              >
+                <option value="system_native">System Native</option>
+                <option value="inter_studio">Inter / Studio Sans (Bundled .woff2)</option>
+                <option value="geometric_sans">Geometric Sans — Geist (Bundled .woff2)</option>
+                <option value="humanist_sans">Humanist Sans</option>
+                <option value="custom">{{ t("admin.studio_font_custom_opt") }}</option>
+              </select>
+              <input type="hidden" id="tok-font-sans" name="font_sans" :value="resolvedFontSans()">
+            </div>
+
+            <div
+              class="color-token-field"
+              style="grid-column: 1 / -1;"
+              x-show="fontSansChoice === 'custom'"
+              x-cloak
+            >
+              <label for="studio-font-sans-custom">{{ t("admin.studio_font_custom_label") }}</label>
+              <input
+                type="text"
+                id="studio-font-sans-custom"
+                class="mono color-token-hex"
+                x-model="fontSansCustom"
+                placeholder='"CustomLabSans", "Inter", sans-serif'
+                spellcheck="false"
+                autocorrect="off"
+              >
+              <span class="studio-branding-hint">{{ t("admin.studio_font_custom_hint") }}</span>
+            </div>
+
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="studio-font-mono-select">{{ t("admin.studio_font_mono_label") }}</label>
+              <select
+                id="studio-font-mono-select"
+                x-model="fontMonoChoice"
+                style="min-block-size: 34px; padding: 6px 10px; font-size: 0.82rem;"
+              >
+                <option value="system_mono">System Mono</option>
+                <option value="jetbrains_mono">JetBrains Mono (Bundled .woff2)</option>
+                <option value="ibm_plex_mono">IBM Plex Mono (Bundled .woff2)</option>
+              </select>
+              <input type="hidden" id="tok-font-mono" name="font_mono" :value="resolvedFontMono()">
+            </div>
+          </div>
+        </details>
+
+        <!-- Collapsible Group 4: Footprint Contrast & Branding Upload Cards -->
         <details class="studio-token-accordion" open>
           <summary>{{ t("admin.studio_group_footprints_branding") }}</summary>
           <div class="studio-token-accordion-body">
@@ -415,7 +470,7 @@
         <div
           id="theme-builder-live-preview"
           class="studio-preview-stage"
-          :style="`background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle}; color:${tokens.textPrimary};`"
+          :style="`--font-sans:${resolvedFontSans()}; --font-mono:${resolvedFontMono()}; font-family:var(--font-sans); background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle}; color:${tokens.textPrimary};`"
         >
           <!-- Mini App-Bar (Live Brand Logo + Theme Name + Primary/Ghost Actions) -->
           <div
@@ -498,7 +553,7 @@
                 </span>
                 <div>
                   <strong style="font-size: 0.85rem; display: block;" :style="`color:${tokens.textHeading};`">CD4011BE Quad NAND</strong>
-                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0018 · 3V–18V</span>
+                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0018 · MPN: CD4011BE · BKR:LOC:A1</span>
                 </div>
               </div>
               <span

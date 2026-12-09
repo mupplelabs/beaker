@@ -806,3 +806,107 @@ async def test_theme_studio_swatch_picker_and_branding_asset_upload_api(client: 
     get_theme_loader_service().reload_themes()
 
 
+async def test_offline_bundled_woff2_fonts_and_theme_studio_typography_tokens(client: AsyncClient) -> None:
+    repo = get_settings().repo_root
+    fonts_dir = repo / "app" / "static" / "fonts"
+    expected_fonts = (
+        "inter-latin.woff2",
+        "geist-latin.woff2",
+        "jetbrains-mono-latin.woff2",
+        "ibm-plex-mono-400.woff2",
+        "ibm-plex-mono-600.woff2",
+    )
+
+    # 1. Verify all 5 bundled .woff2 files exist locally with authentic wOF2 binary headers and HTTP 200 static serving
+    for fname in expected_fonts:
+        fpath = fonts_dir / fname
+        assert fpath.is_file(), f"Missing bundled font {fname}"
+        raw = fpath.read_bytes()
+        assert raw[:4] == b"wOF2"
+        assert len(raw) > 5000
+        resp = await client.get(f"/static/fonts/{fname}")
+        assert resp.status_code == 200
+
+    # 2. Verify @font-face declarations and zero external font CDNs in beaker.css & base.html
+    css = (repo / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    assert 'font-family: "Inter";' in css
+    assert 'font-family: "Geist";' in css
+    assert 'font-family: "JetBrains Mono";' in css
+    assert 'font-family: "IBM Plex Mono";' in css
+    assert "fonts.googleapis.com" not in css
+    assert "fonts.gstatic.com" not in css
+    assert "--font-sans:" in css
+    assert "--font-mono:" in css
+
+    # 3. Verify Typography & Fonts controls in Theme Studio (/admin?tab=themes)
+    admin_html = (await client.get("/admin?tab=themes")).text
+    assert "fonts.googleapis.com" not in admin_html
+    assert 'id="studio-typography-accordion"' in admin_html
+    assert 'id="studio-font-sans-select"' in admin_html
+    assert 'id="studio-font-sans-custom"' in admin_html
+    assert 'id="studio-font-mono-select"' in admin_html
+    assert "System Native" in admin_html
+    assert "Inter / Studio Sans" in admin_html
+    assert "Geometric Sans" in admin_html
+    assert "Humanist Sans" in admin_html
+    assert "JetBrains Mono" in admin_html
+    assert "IBM Plex Mono" in admin_html
+    assert "--font-sans:${resolvedFontSans()}; --font-mono:${resolvedFontMono()};" in admin_html
+
+    # 4. Saving theme via HTMX form writes --font-sans and --font-mono into generated :root CSS
+    form_save = await client.post(
+        "/admin/themes/save",
+        data={
+            "theme_name": "Geist Plex Bench",
+            "theme_base": "dark",
+            "bg_canvas": "#141416",
+            "bg_surface": "#1d1d20",
+            "border_subtle": "#2e2e34",
+            "btn_primary_bg": "#e5e5e5",
+            "btn_primary_fg": "#141416",
+            "footprint_bg": "#f4f4f5",
+            "footprint_fg": "#18181b",
+            "font_sans": '"Geist", "Avenir Next", sans-serif',
+            "font_mono": '"IBM Plex Mono", ui-monospace, monospace',
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert form_save.status_code == 200
+    css_file = get_settings().custom_themes_dir / "geist-plex-bench.css"
+    assert css_file.is_file()
+    saved_css = css_file.read_text(encoding="utf-8")
+    assert '--font-sans: "Geist", "Avenir Next", sans-serif;' in saved_css
+    assert '--font-mono: "IBM Plex Mono", ui-monospace, monospace;' in saved_css
+
+    # 5. JSON API supports both preset keys and custom @font-face stacks, while blocking CSS injection
+    api_custom_font = await client.post(
+        "/api/admin/themes/save",
+        json={
+            "name": "Custom Font Stack Lab",
+            "base": "light",
+            "tokens": {
+                "--font-sans": '"CustomLabDisplay", "Inter", sans-serif',
+                "--font-mono": "ibm_plex_mono",
+            },
+        },
+    )
+    assert api_custom_font.status_code == 200
+    custom_css = (get_settings().custom_themes_dir / "custom-font-stack-lab.css").read_text(encoding="utf-8")
+    assert '--font-sans: "CustomLabDisplay", "Inter", sans-serif;' in custom_css
+    assert '--font-mono: "IBM Plex Mono",' in custom_css
+
+    bad_font = await client.post(
+        "/api/admin/themes/save",
+        json={
+            "name": "Injected Font",
+            "base": "dark",
+            "tokens": {
+                "--font-sans": '"Inter"; } body { background: url(https://evil.example)',
+            },
+        },
+    )
+    assert bad_font.status_code == 400
+
+    get_theme_loader_service().reload_themes()
+
+
