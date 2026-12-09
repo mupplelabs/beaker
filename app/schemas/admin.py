@@ -29,10 +29,24 @@ class LLMModelsQueryRequest(BaseModel):
 
 class KioskSettingsUpdateRequest(BaseModel):
     label_default_format: Literal["62x29mm", "a4"] = "62x29mm"
-    kiosk_default_theme: Literal["dark", "light"] = "dark"
+    kiosk_default_theme: str = Field(default="system", min_length=1, max_length=120)
     kiosk_default_locale: Literal["en", "de"] = "en"
     kiosk_auto_logout_seconds: int = Field(default=60, ge=10, le=86400)
     kiosk_force_touch_mode: bool = False
+
+
+class AppearanceSettingsUpdateRequest(BaseModel):
+    kiosk_default_theme: str = Field(default="system", min_length=1, max_length=120)
+
+
+class CustomThemeSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=120)
+    base: Literal["light", "dark"] = "dark"
+    tokens: dict[str, str] = Field(default_factory=dict)
+    app_logo: str | None = Field(default=None, max_length=256)
+    favicon: str | None = Field(default=None, max_length=256)
+    apple_touch_icon: str | None = Field(default=None, max_length=256)
 
 
 class GenericSettingsUpdateRequest(BaseModel):
@@ -46,3 +60,8 @@ class CategoryRenameRequest(BaseModel):
 class CategoryMergeRequest(BaseModel):
     source_category_id: int
     target_category_id: int
+
+
+class CategoryMoveRequest(BaseModel):
+    category_id: int
+    new_parent_id: int | None = None

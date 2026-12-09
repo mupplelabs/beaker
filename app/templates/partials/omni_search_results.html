@@ -10,7 +10,10 @@
     {% for loc in matched_locations %}
       <a href="/locations/{{ loc.id }}" class="omni-hit" @click="closeOmni()">
         <div style="min-width: 0;">
-          <div style="font-weight: 700; color: var(--text-bright);">🗄️ {{ loc_crumbs.get(loc.id, loc.name) }}</div>
+          <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
+            {{ icon("archive", size=15) }}
+            <span>{{ loc_crumbs.get(loc.id, loc.name) }}</span>
+          </div>
           {% if loc.description %}
             <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ loc.description }}</div>
           {% endif %}

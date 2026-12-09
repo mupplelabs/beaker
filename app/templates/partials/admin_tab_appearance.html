@@ -1,0 +1,192 @@
+{% if saved == "appearance" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_appearance") }}</span>
+    </strong>
+  </div>
+{% elif saved == "themes_reloaded" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.themes_reloaded_msg", count=custom_themes | length) }}</span>
+    </strong>
+  </div>
+{% elif saved == "theme_saved" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_theme_file", name=saved_theme_name or "Custom Theme") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<script>
+  if (typeof window.updateBeakerThemeRegistry === "function") {
+    window.updateBeakerThemeRegistry(
+      {{ theme_registry_json | safe }},
+      {{ kiosk_cfg.kiosk_default_theme | tojson }}
+    );
+  }
+</script>
+
+<!-- Compact 4-Row Appearance & Themes Card -->
+<section class="settings-card" aria-labelledby="appearance-card-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="appearance-card-heading" class="settings-card-title">
+        {{ icon("palette", size=17) }}
+        <span>{{ t("admin.tab_themes") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.appearance_subheading") }}</p>
+    </div>
+  </div>
+
+  <!-- Row 1: Global Default Theme (SystemSetting) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-default-theme" class="settings-row-title">{{ t("admin.theme_default_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.theme_default_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/settings/appearance"
+        method="POST"
+        hx-post="/admin/settings/appearance"
+        hx-target="#admin-pane-themes"
+        hx-swap="innerHTML"
+        hx-indicator="#appearance-save-spinner"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+      >
+        <select id="kiosk-default-theme" name="kiosk_default_theme">
+          <optgroup label="{{ t('admin.theme_builtin_group') }}">
+            <option value="system" {% if kiosk_cfg.kiosk_default_theme == "system" %}selected{% endif %}>
+              {{ t("admin.theme_system") }}
+            </option>
+            <option value="light" {% if kiosk_cfg.kiosk_default_theme == "light" %}selected{% endif %}>
+              {{ t("admin.theme_light") }}
+            </option>
+            <option value="dark" {% if kiosk_cfg.kiosk_default_theme == "dark" %}selected{% endif %}>
+              {{ t("admin.theme_dark") }}
+            </option>
+          </optgroup>
+          {% if custom_themes %}
+            <optgroup label="{{ t('admin.theme_custom_group') }}">
+              {% for ct in custom_themes %}
+                <option value="{{ ct.id }}" {% if kiosk_cfg.kiosk_default_theme == ct.id %}selected{% endif %}>
+                  {{ ct.name }} ({{ ct.base }})
+                </option>
+              {% endfor %}
+            </optgroup>
+          {% endif %}
+        </select>
+        <button type="submit" id="save-appearance-default-btn" class="btn btn-primary" style="padding: 7px 14px; min-block-size: 38px;">
+          <span id="appearance-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=15) }}
+          <span>{{ t("admin.save_short_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Row 2: Custom Themes (/data/custom_themes/*.css) Chip List + Reload Custom Themes -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.custom_themes_heading") }}</span>
+      <p class="settings-row-desc">{{ t("admin.custom_themes_desc") }}</p>
+      {% if custom_themes %}
+        <div class="theme-file-chip-list" style="margin-top: 8px;">
+          {% for ct in custom_themes %}
+            <button
+              type="button"
+              class="theme-file-chip"
+              data-custom-theme-id="{{ ct.id }}"
+              title="{{ ct.name }} ({{ ct.base }}) — {{ t('admin.theme_activate_btn') }}"
+              onclick="window.setBeakerTheme({{ ct.id | tojson }})"
+            >
+              {{ icon("palette", size=13) }}
+              <span>{{ ct.filename }}</span>
+              <span style="color: var(--text-secondary);">({{ ct.base }})</span>
+            </button>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="mono" style="margin-top: 6px; font-size: 0.76rem; color: var(--text-secondary);">
+          {{ t("admin.custom_themes_empty") }}
+        </div>
+      {% endif %}
+    </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/themes/reload"
+        method="POST"
+        hx-post="/admin/themes/reload"
+        hx-target="#admin-pane-themes"
+        hx-swap="innerHTML"
+        hx-indicator="#themes-reload-spinner"
+      >
+        <button type="submit" id="reload-custom-themes-btn" class="btn" style="padding: 7px 13px; min-block-size: 38px;">
+          <span id="themes-reload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("refresh-cw", size=15) }}
+          <span>{{ t("admin.reload_themes_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Row 3: Theme Branding Assets Status (@app-logo, @favicon, @apple-touch-icon) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.branding_assets_row_title") }}</span>
+      <p class="settings-row-desc">{{ t("admin.branding_assets_row_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <div class="branding-status-list" id="admin-active-branding-status">
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.app_logo }}">
+          <img id="admin-branding-preview-logo" src="{{ theme_ctx.initial_branding.app_logo }}" alt="@app-logo">
+          <strong>@app-logo</strong>
+          <span id="admin-branding-path-logo" class="branding-status-path">{{ theme_ctx.initial_branding.app_logo }}</span>
+        </div>
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.favicon }}">
+          <img id="admin-branding-preview-favicon" src="{{ theme_ctx.initial_branding.favicon }}" alt="@favicon">
+          <strong>@favicon</strong>
+          <span id="admin-branding-path-favicon" class="branding-status-path">{{ theme_ctx.initial_branding.favicon }}</span>
+        </div>
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.apple_touch_icon }}">
+          <img id="admin-branding-preview-touch" src="{{ theme_ctx.initial_branding.apple_touch_icon }}" alt="@apple-touch-icon">
+          <strong>@apple-touch-icon</strong>
+          <span id="admin-branding-path-touch" class="branding-status-path">{{ theme_ctx.initial_branding.apple_touch_icon }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 4: Callout Row -> Open Theme Studio ↗ -->
+  <div class="settings-row settings-row-callout">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.theme_studio_callout_title") }}</span>
+      <p class="settings-row-desc">{{ t("admin.theme_studio_callout_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <button
+        type="button"
+        id="open-theme-studio-btn"
+        class="btn btn-primary"
+        style="padding: 8px 14px; min-block-size: 38px;"
+        @click="$dispatch('open-theme-studio')"
+      >
+        {{ icon("palette", size=15) }}
+        <span>{{ t("admin.open_theme_studio_btn") }}</span>
+        {{ icon("arrow-up-right", size=15) }}
+      </button>
+    </div>
+  </div>
+</section>

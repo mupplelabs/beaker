@@ -586,6 +586,46 @@ class InventoryService:
         return cat
 
     @classmethod
+    async def move_category(
+        cls,
+        session: AsyncSession,
+        *,
+        category_id: int,
+        new_parent_id: int | None,
+    ) -> Category:
+        cat = await session.get(Category, category_id)
+        if cat is None:
+            raise ValueError(f"Category {category_id} not found.")
+
+        if new_parent_id is not None:
+            if new_parent_id == category_id:
+                raise ValueError("A category cannot be moved inside itself.")
+            parent_cat = await session.get(Category, new_parent_id)
+            if parent_cat is None:
+                raise ValueError(f"Parent category {new_parent_id} not found.")
+            descendants = await cls.get_descendant_category_ids(session, category_id)
+            if new_parent_id in descendants:
+                raise ValueError("Cannot move a category under one of its own descendants.")
+
+        sibling_stmt = select(Category).where(
+            Category.id != category_id,
+            func.lower(Category.name) == cat.name.lower(),
+            Category.parent_id == new_parent_id
+            if new_parent_id is not None
+            else Category.parent_id.is_(None),
+        )
+        duplicate = (await session.execute(sibling_stmt)).scalar_one_or_none()
+        if duplicate is not None:
+            raise ValueError(
+                f"Target parent already has a category named '{cat.name}'; use Merge instead."
+            )
+
+        cat.parent_id = new_parent_id
+        await session.commit()
+        await session.refresh(cat)
+        return cat
+
+    @classmethod
     async def merge_categories(
         cls,
         session: AsyncSession,

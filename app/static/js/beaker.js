@@ -20,27 +20,235 @@ window.beakerT = function beakerT(dottedKey, vars = {}) {
   return out;
 };
 
-window.toggleBeakerTheme = function toggleBeakerTheme() {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  const root = document.documentElement;
-  const current = root.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
-  root.setAttribute("data-theme", next);
-  if (meta) {
-    meta.setAttribute("content", next);
+window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode) {
+  const registry = window.BEAKER_THEMES || {};
+  const adminDefault = window.BEAKER_DEFAULT_THEME || "system";
+  let mode = String(requestedMode || "").trim().toLowerCase();
+  if (mode !== "system" && mode !== "light" && mode !== "dark" && !(mode in registry)) {
+    mode =
+      adminDefault === "system" ||
+      adminDefault === "light" ||
+      adminDefault === "dark" ||
+      adminDefault in registry
+        ? adminDefault
+        : "system";
   }
-  try {
-    localStorage.setItem("beaker_theme", next);
-  } catch (_err) {
-    // Ignore storage block in restricted kiosk browsers
+
+  let base = "light";
+  let customTheme = null;
+  if (mode === "system") {
+    const prefersDark =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches;
+    base = prefersDark ? "dark" : "light";
+  } else if (mode === "dark") {
+    base = "dark";
+  } else if (mode === "light") {
+    base = "light";
+  } else if (registry[mode]) {
+    customTheme = registry[mode];
+    base = customTheme.base === "dark" ? "dark" : "light";
+  }
+
+  const fallbackEntry = registry[base] || {};
+  const branding = (customTheme && customTheme.branding) || fallbackEntry.branding || {
+    app_logo:
+      base === "dark"
+        ? "/static/branding/beaker-logo-dark.svg"
+        : "/static/branding/beaker-logo-light.svg",
+    favicon:
+      base === "dark"
+        ? "/static/branding/favicon-dark.svg"
+        : "/static/branding/favicon-light.svg",
+    apple_touch_icon:
+      base === "dark"
+        ? "/static/branding/apple-touch-icon-dark.png"
+        : "/static/branding/apple-touch-icon-light.png",
+  };
+
+  return { mode, base, customTheme, branding };
+};
+
+window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
+  const segBtns = document.querySelectorAll("[data-theme-option]");
+  segBtns.forEach((btn) => {
+    const opt = btn.getAttribute("data-theme-option");
+    const isActive = opt === activeMode;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+
+  const customSelect = document.getElementById("topbar-custom-theme-select");
+  if (customSelect) {
+    const isCustom = activeMode !== "system" && activeMode !== "light" && activeMode !== "dark";
+    customSelect.value = isCustom ? activeMode : "";
+  }
+
+  const brandImg = document.getElementById("beaker-brand-logo");
+  if (brandImg && brandImg.dataset.pendingSrc) {
+    brandImg.src = brandImg.dataset.pendingSrc;
+    delete brandImg.dataset.pendingSrc;
+  } else if (brandImg) {
+    const st = window.resolveBeakerThemeState(activeMode);
+    if (st.branding && st.branding.app_logo && brandImg.getAttribute("src") !== st.branding.app_logo) {
+      brandImg.setAttribute("src", st.branding.app_logo);
+    }
+    brandImg.dataset.fallbackBase = activeBase;
+  }
+
+  // Keep Admin -> Appearance & Themes Row 3 branding paths in sync when switching live
+  const stNow = window.resolveBeakerThemeState(activeMode);
+  if (stNow && stNow.branding) {
+    const syncBrandRow = (imgId, pathId, url) => {
+      if (!url) return;
+      const imgEl = document.getElementById(imgId);
+      const pathEl = document.getElementById(pathId);
+      if (imgEl && imgEl.getAttribute("src") !== url) imgEl.setAttribute("src", url);
+      if (pathEl) pathEl.textContent = url.split("?")[0];
+    };
+    syncBrandRow("admin-branding-preview-logo", "admin-branding-path-logo", stNow.branding.app_logo);
+    syncBrandRow("admin-branding-preview-favicon", "admin-branding-path-favicon", stNow.branding.favicon);
+    syncBrandRow("admin-branding-preview-touch", "admin-branding-path-touch", stNow.branding.apple_touch_icon);
   }
 };
 
+window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegistry, nextDefault) {
+  if (nextRegistry && typeof nextRegistry === "object") {
+    window.BEAKER_THEMES = nextRegistry;
+  }
+  if (typeof nextDefault === "string" && nextDefault.trim()) {
+    window.BEAKER_DEFAULT_THEME = nextDefault.trim().toLowerCase();
+  }
+
+  const customWrap = document.getElementById("topbar-custom-theme-wrap");
+  const customSelect = document.getElementById("topbar-custom-theme-select");
+  if (customSelect && window.BEAKER_THEMES) {
+    const customEntries = Object.values(window.BEAKER_THEMES).filter(
+      (item) => item && typeof item === "object" && !item.builtin
+    );
+    const placeholder =
+      customSelect.getAttribute("data-placeholder") ||
+      (customSelect.options[0] ? customSelect.options[0].textContent : "Custom Themes…");
+    customSelect.innerHTML = "";
+    const firstOpt = document.createElement("option");
+    firstOpt.value = "";
+    firstOpt.textContent = placeholder;
+    customSelect.appendChild(firstOpt);
+
+    customEntries.forEach((ct) => {
+      const opt = document.createElement("option");
+      opt.value = ct.id;
+      opt.textContent = ct.name || ct.id;
+      customSelect.appendChild(opt);
+    });
+
+    if (customWrap) {
+      customWrap.hidden = customEntries.length === 0;
+    }
+  }
+
+  const activeMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  const activeBase = document.documentElement.getAttribute("data-theme") || "light";
+  window.syncBeakerThemeControls(activeMode, activeBase);
+};
+
+window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
+  const persist = options.persist !== false;
+  const state = window.resolveBeakerThemeState(nextMode);
+  const root = document.documentElement;
+  root.setAttribute("data-theme", state.base);
+  root.setAttribute("data-theme-mode", state.mode);
+  if (state.customTheme) {
+    root.setAttribute("data-custom-theme", state.customTheme.id);
+  } else {
+    root.removeAttribute("data-custom-theme");
+  }
+
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute("content", state.base);
+  }
+
+  let customLink = document.getElementById("beaker-custom-theme-css");
+  if (state.customTheme && state.customTheme.css_url) {
+    if (!customLink) {
+      customLink = document.createElement("link");
+      customLink.id = "beaker-custom-theme-css";
+      customLink.rel = "stylesheet";
+      document.head.appendChild(customLink);
+    }
+    customLink.removeAttribute("disabled");
+    if (customLink.getAttribute("href") !== state.customTheme.css_url) {
+      customLink.setAttribute("href", state.customTheme.css_url);
+    }
+  } else if (customLink) {
+    customLink.setAttribute("disabled", "disabled");
+    customLink.setAttribute("href", "");
+  }
+
+  const fav = document.getElementById("beaker-favicon");
+  if (fav && state.branding.favicon) {
+    fav.setAttribute("href", state.branding.favicon);
+  }
+  const touch = document.getElementById("beaker-apple-touch-icon");
+  if (touch && state.branding.apple_touch_icon) {
+    touch.setAttribute("href", state.branding.apple_touch_icon);
+  }
+  const brandImg = document.getElementById("beaker-brand-logo");
+  if (brandImg && state.branding.app_logo) {
+    brandImg.setAttribute("src", state.branding.app_logo);
+  }
+
+  if (persist) {
+    try {
+      localStorage.setItem("beaker_theme", state.mode);
+    } catch (_err) {
+      // Ignore storage block in restricted kiosk browsers
+    }
+  }
+
+  window.syncBeakerThemeControls(state.mode, state.base);
+  document.dispatchEvent(
+    new CustomEvent("beaker-theme-changed", {
+      detail: { mode: state.mode, base: state.base, customTheme: state.customTheme },
+    })
+  );
+  return state;
+};
+
+window.toggleBeakerTheme = function toggleBeakerTheme() {
+  const currentMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  const order = ["system", "light", "dark"];
+  const idx = order.indexOf(currentMode);
+  const next = order[(idx + 1) % order.length];
+  return window.setBeakerTheme(next, { persist: true });
+};
+
+if (typeof window.matchMedia === "function") {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onOsSchemeChange = () => {
+    const activeMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+    if (activeMode === "system") {
+      window.setBeakerTheme("system", { persist: false });
+    }
+  };
+  if (typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", onOsSchemeChange);
+  } else if (typeof mq.addListener === "function") {
+    mq.addListener(onOsSchemeChange);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const mode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  window.setBeakerTheme(mode, { persist: false });
+});
+
 window.addEventListener("storage", (event) => {
-  if (event.key === "beaker_theme" && event.newValue) {
-    document.documentElement.setAttribute("data-theme", event.newValue);
-    const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.setAttribute("content", event.newValue);
+  if (event.key === "beaker_theme") {
+    window.setBeakerTheme(event.newValue || window.BEAKER_DEFAULT_THEME || "system", {
+      persist: false,
+    });
   }
 });
 
@@ -184,6 +392,7 @@ document.addEventListener("alpine:init", () => {
     itemDrawerOpen: false,
     itemDrawerLoading: false,
     activeDrawerItemId: null,
+    userMenuOpen: false,
     omniOpen: false,
     mobileOmniOpen: false,
     omniQuery: "",
@@ -224,6 +433,7 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;
         this.itemDrawerOpen = false;
+        this.userMenuOpen = false;
         this.omniOpen = false;
         this.mobileOmniOpen = false;
       });
@@ -326,6 +536,7 @@ document.addEventListener("alpine:init", () => {
 
     openToolsDrawer() {
       this.itemDrawerOpen = false;
+      this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
@@ -338,6 +549,7 @@ document.addEventListener("alpine:init", () => {
     async openItemDrawer(itemId) {
       if (!itemId) return;
       this.toolsDrawerOpen = false;
+      this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.activeDrawerItemId = itemId;
@@ -376,9 +588,10 @@ document.addEventListener("alpine:init", () => {
 
     onGlobalKeydown(event) {
       if (event.key === "Escape") {
-        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.omniOpen || this.mobileOmniOpen) {
+        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
           this.toolsDrawerOpen = false;
           this.itemDrawerOpen = false;
+          this.userMenuOpen = false;
           this.omniOpen = false;
           this.mobileOmniOpen = false;
         }
@@ -3467,9 +3680,9 @@ document.addEventListener("alpine:init", () => {
         }
         const tel = data.telemetry || {};
         if (tel.total_tokens) {
-          it.cropTelemetry = `✨ ${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
+          it.cropTelemetry = `${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
         } else {
-          it.cropTelemetry = `✨ ${tel.provider_used || "AI"}`;
+          it.cropTelemetry = `${tel.provider_used || "AI"}`;
         }
       } catch (err) {
         it.cropError = String(err && err.message ? err.message : err);
@@ -4707,13 +4920,22 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Accessible Reactive Single-Row Admin Tablist Controller (Zero Reload)
+  // Accessible Reactive 2-Column Admin Settings Controller + Theme Studio Drawer
   // -----------------------------------------------------------------------
-  Alpine.data("adminTabs", (initialTab = "llm", allowedTabs = []) => ({
+  const ADMIN_TAB_ALIASES = {
+    general: "kiosk",
+    appearance: "themes",
+    ai: "llm",
+    catalogs: "categories",
+    data: "backup",
+  };
+
+  Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
     activeTab: initialTab,
+    themeStudioOpen: false,
     allowed: Array.isArray(allowedTabs) && allowedTabs.length
       ? allowedTabs
-      : ["llm", "kiosk", "categories", "backup"],
+      : ["kiosk", "themes", "llm", "categories", "backup"],
 
     init() {
       this.syncFromUrl();
@@ -4721,12 +4943,24 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("hashchange", () => this.syncFromUrl());
     },
 
+    normalizeTabKey(raw) {
+      const clean = String(raw || "").trim().toLowerCase();
+      return ADMIN_TAB_ALIASES[clean] || clean;
+    },
+
     syncFromUrl() {
       try {
         const url = new URL(window.location.href);
-        const hashTab = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
-        const queryTab = (url.searchParams.get("tab") || "").trim();
-        const candidate = hashTab || queryTab;
+        const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+        const queryRaw = (url.searchParams.get("tab") || "").trim();
+        if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
+          if (this.allowed.includes("themes")) {
+            this.activeTab = "themes";
+            this.themeStudioOpen = true;
+            return;
+          }
+        }
+        const candidate = this.normalizeTabKey(queryRaw || hashRaw);
         if (candidate && this.allowed.includes(candidate)) {
           this.activeTab = candidate;
         }
@@ -4734,27 +4968,52 @@ document.addEventListener("alpine:init", () => {
     },
 
     selectTab(tabKey, focusTab = false) {
-      if (!this.allowed.includes(tabKey)) return;
-      this.activeTab = tabKey;
+      const resolved = this.normalizeTabKey(tabKey);
+      if (!this.allowed.includes(resolved)) return;
+      this.activeTab = resolved;
+      if (resolved !== "themes") {
+        this.themeStudioOpen = false;
+      }
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set("tab", tabKey);
+        url.searchParams.set("tab", resolved);
+        url.searchParams.delete("studio");
         url.searchParams.delete("saved");
         url.searchParams.delete("error");
         url.searchParams.delete("merged");
         url.searchParams.delete("backup_created");
         url.searchParams.delete("imported");
         url.searchParams.delete("skipped");
-        url.hash = tabKey;
-        window.history.replaceState({ tab: tabKey }, "", url.toString());
+        url.hash = "";
+        window.history.replaceState({ tab: resolved }, "", url.toString());
       } catch (_err) {}
 
       this.$nextTick(() => {
-        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${tabKey}"]`);
+        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
         if (btn) {
           btn.scrollIntoView({ block: "nearest", inline: "nearest" });
           if (focusTab) btn.focus();
         }
+      });
+    },
+
+    openThemeStudio() {
+      if (!this.allowed.includes("themes")) return;
+      if (this.activeTab !== "themes") {
+        this.selectTab("themes", false);
+      }
+      this.themeStudioOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("builder-theme-name");
+        if (input) input.focus();
+      });
+    },
+
+    closeThemeStudio() {
+      this.themeStudioOpen = false;
+      this.$nextTick(() => {
+        const trigger = document.getElementById("open-theme-studio-btn");
+        if (trigger) trigger.focus();
       });
     },
 
@@ -4765,9 +5024,9 @@ document.addEventListener("alpine:init", () => {
         (b) => b.getAttribute("data-tab-key") === this.activeTab
       );
       let nextIdx = -1;
-      if (event.key === "ArrowRight") {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         nextIdx = (currentIdx + 1) % tabs.length;
-      } else if (event.key === "ArrowLeft") {
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
       } else if (event.key === "Home") {
         nextIdx = 0;
@@ -4990,6 +5249,456 @@ document.addEventListener("alpine:init", () => {
     selectFootprint(fp) {
       this.pickSuggestion(fp);
       this.closeCatalog();
+    },
+  }));
+
+  const THEME_STUDIO_FONT_SANS_PRESETS = {
+    system_native: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+    inter_studio: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    geometric_sans: '"Geist", "Avenir Next", "Century Gothic", "Helvetica Neue", sans-serif',
+    humanist_sans: '"Gill Sans", "Optima", "Candara", "Segoe UI", "Trebuchet MS", sans-serif',
+  };
+
+  const THEME_STUDIO_FONT_MONO_PRESETS = {
+    system_mono: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace',
+    jetbrains_mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    ibm_plex_mono: '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+  };
+
+  const THEME_STUDIO_STARTER_PRESETS = {
+    clean_light: {
+      label: "Clean Light",
+      base: "light",
+      fontSans: "inter_studio",
+      fontMono: "jetbrains_mono",
+      tokens: {
+        bgCanvas: "#fafafa",
+        bgSurface: "#ffffff",
+        bgSurfaceElevated: "#f4f4f5",
+        textHeading: "#09090b",
+        textPrimary: "#18181b",
+        textMuted: "#71717a",
+        borderSubtle: "#e2e8f0",
+        borderStrong: "#cbd5e1",
+        btnPrimaryBg: "#171717",
+        btnPrimaryFg: "#ffffff",
+        accentPrimary: "#2563eb",
+        statusWarn: "#d97706",
+        statusOk: "#10b981",
+        footprintBg: "#f8fafc",
+        footprintFg: "#0f172a",
+      },
+    },
+    deep_charcoal: {
+      label: "Deep Charcoal",
+      base: "dark",
+      fontSans: "inter_studio",
+      fontMono: "jetbrains_mono",
+      tokens: {
+        bgCanvas: "#141416",
+        bgSurface: "#1d1d20",
+        bgSurfaceElevated: "#27272a",
+        textHeading: "#fafafa",
+        textPrimary: "#e4e4e7",
+        textMuted: "#a1a1aa",
+        borderSubtle: "#2e2e34",
+        borderStrong: "#3f3f46",
+        btnPrimaryBg: "#e5e5e5",
+        btnPrimaryFg: "#141416",
+        accentPrimary: "#3b82f6",
+        statusWarn: "#d97706",
+        statusOk: "#34d399",
+        footprintBg: "#f4f4f5",
+        footprintFg: "#18181b",
+      },
+    },
+    solarized_lab: {
+      label: "Solarized Lab",
+      base: "dark",
+      fontSans: "geometric_sans",
+      fontMono: "ibm_plex_mono",
+      tokens: {
+        bgCanvas: "#002b36",
+        bgSurface: "#073642",
+        bgSurfaceElevated: "#0e4756",
+        textHeading: "#fdf6e3",
+        textPrimary: "#eee8d5",
+        textMuted: "#93a1a1",
+        borderSubtle: "#195463",
+        borderStrong: "#2aa198",
+        btnPrimaryBg: "#eee8d5",
+        btnPrimaryFg: "#002b36",
+        accentPrimary: "#2aa198",
+        statusWarn: "#cb4b16",
+        statusOk: "#859900",
+        footprintBg: "#fdf6e3",
+        footprintFg: "#073642",
+      },
+    },
+    phosphor_crt: {
+      label: "Phosphor CRT",
+      base: "dark",
+      fontSans: "geometric_sans",
+      fontMono: "ibm_plex_mono",
+      tokens: {
+        bgCanvas: "#07110b",
+        bgSurface: "#0d1c13",
+        bgSurfaceElevated: "#142b1d",
+        textHeading: "#e6ffec",
+        textPrimary: "#a7f3c1",
+        textMuted: "#5eb87e",
+        borderSubtle: "#1f472e",
+        borderStrong: "#2ea057",
+        btnPrimaryBg: "#33ff66",
+        btnPrimaryFg: "#07110b",
+        accentPrimary: "#33ff66",
+        statusWarn: "#ffcc00",
+        statusOk: "#33ff66",
+        footprintBg: "#e6ffec",
+        footprintFg: "#07110b",
+      },
+    },
+  };
+
+  const BEAKER_SWATCH_NEUTRALS = [
+    "#09090b", "#141416", "#18181b", "#1d1d20", "#27272a", "#2e2e34", "#3f3f46", "#52525b",
+    "#71717a", "#a1a1aa", "#cbd5e1", "#e2e8f0", "#e5e5e5", "#f4f4f5", "#fafafa", "#ffffff",
+  ];
+
+  const BEAKER_SWATCH_ACCENTS = [
+    "#171717", "#0f172a", "#2563eb", "#3b82f6", "#0ea5e9", "#2aa198", "#10b981", "#34d399",
+    "#33ff66", "#859900", "#d97706", "#f59e0b", "#cb4b16", "#ef4444", "#002b36", "#fdf6e3",
+  ];
+
+  function hexToRgbTuple(hexStr) {
+    const clean = String(hexStr || "").trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{3}$/.test(clean)) {
+      return {
+        r: parseInt(clean[0] + clean[0], 16),
+        g: parseInt(clean[1] + clean[1], 16),
+        b: parseInt(clean[2] + clean[2], 16),
+      };
+    }
+    if (/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(clean)) {
+      return {
+        r: parseInt(clean.slice(0, 2), 16),
+        g: parseInt(clean.slice(2, 4), 16),
+        b: parseInt(clean.slice(4, 6), 16),
+      };
+    }
+    return { r: 29, g: 29, b: 32 };
+  }
+
+  function rgbTupleToHex(r, g, b) {
+    const clamp = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
+    const to2 = (n) => clamp(n).toString(16).padStart(2, "0");
+    return `#${to2(r)}${to2(g)}${to2(b)}`;
+  }
+
+  Alpine.data("customThemeBuilder", () => ({
+    themeName: "Deep Charcoal Studio",
+    themeBase: "dark",
+    activePreset: "deep_charcoal",
+    appLogo: "",
+    favicon: "",
+    appleTouchIcon: "",
+    appLogoPreview: "",
+    faviconPreview: "",
+    appleTouchIconPreview: "",
+    uploadingSlot: "",
+    uploadError: "",
+    fontSansChoice: "inter_studio",
+    fontSansCustom: "",
+    fontMonoChoice: "jetbrains_mono",
+    tokens: { ...THEME_STUDIO_STARTER_PRESETS.deep_charcoal.tokens },
+
+    // BEAKER Swatch Color Picker Popover state
+    swatchNeutrals: BEAKER_SWATCH_NEUTRALS,
+    swatchAccents: BEAKER_SWATCH_ACCENTS,
+    pickerOpen: false,
+    pickerKey: "bgCanvas",
+    pickerLabel: "--bg-canvas",
+    pickerTop: 120,
+    pickerLeft: 420,
+    customSlidersOpen: false,
+    rgb: { r: 20, g: 20, b: 22 },
+
+    openSwatchPicker(tokenKey, tokenLabel, event) {
+      if (this.pickerOpen && this.pickerKey === tokenKey) {
+        this.closeSwatchPicker();
+        return;
+      }
+      this.pickerKey = tokenKey;
+      this.pickerLabel = tokenLabel;
+      this.customSlidersOpen = false;
+      this.rgb = hexToRgbTuple(this.tokens[tokenKey]);
+
+      if (event && event.currentTarget && typeof event.currentTarget.getBoundingClientRect === "function") {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const popW = 260;
+        const popEstH = 290;
+        const vw = window.innerWidth || 1440;
+        const vh = window.innerHeight || 900;
+        let left = rect.left;
+        if (left + popW + 12 > vw) {
+          left = Math.max(12, vw - popW - 12);
+        }
+        let top = rect.bottom + 6;
+        if (top + popEstH > vh - 12) {
+          top = Math.max(12, rect.top - popEstH - 6);
+        }
+        this.pickerLeft = Math.round(left);
+        this.pickerTop = Math.round(top);
+      }
+      this.pickerOpen = true;
+    },
+
+    closeSwatchPicker() {
+      this.pickerOpen = false;
+      this.customSlidersOpen = false;
+    },
+
+    currentPickerColor() {
+      return this.tokens[this.pickerKey] || "#141416";
+    },
+
+    selectSwatch(hex) {
+      if (!this.pickerKey) return;
+      this.tokens[this.pickerKey] = hex;
+      this.rgb = hexToRgbTuple(hex);
+      this.closeSwatchPicker();
+    },
+
+    onPopoverHexInput(rawVal) {
+      if (!this.pickerKey) return;
+      let val = String(rawVal || "").trim();
+      if (val && !val.startsWith("#") && /^[0-9a-fA-F]{3,8}$/.test(val)) {
+        val = `#${val}`;
+      }
+      this.tokens[this.pickerKey] = val;
+      if (/^#[0-9a-fA-F]{3,8}$/.test(val)) {
+        this.rgb = hexToRgbTuple(val);
+      }
+    },
+
+    onRgbSliderChange() {
+      if (!this.pickerKey) return;
+      this.tokens[this.pickerKey] = rgbTupleToHex(this.rgb.r, this.rgb.g, this.rgb.b);
+    },
+
+    defaultBrandingPath(slot) {
+      const suffix = this.themeBase === "light" ? "light" : "dark";
+      if (slot === "app-logo") return `/static/branding/beaker-logo-${suffix}.svg`;
+      if (slot === "apple-touch-icon") return `/static/branding/apple-touch-icon-${suffix}.png`;
+      return `/static/branding/favicon-${suffix}.svg`;
+    },
+
+    previewAssetUrl(slot) {
+      if (slot === "app-logo") return this.appLogoPreview || this.appLogo || this.defaultBrandingPath(slot);
+      if (slot === "apple-touch-icon") return this.appleTouchIconPreview || this.appleTouchIcon || this.defaultBrandingPath(slot);
+      return this.faviconPreview || this.favicon || this.defaultBrandingPath(slot);
+    },
+
+    activeAssetPathLabel(slot) {
+      if (slot === "app-logo" && this.appLogo) return this.appLogo;
+      if (slot === "apple-touch-icon" && this.appleTouchIcon) return this.appleTouchIcon;
+      if (slot === "favicon" && this.favicon) return this.favicon;
+      return `${this.defaultBrandingPath(slot)} (default)`;
+    },
+
+    clearBrandingAsset(slot) {
+      this.uploadError = "";
+      if (slot === "app-logo") {
+        this.appLogo = "";
+        this.appLogoPreview = "";
+      } else if (slot === "apple-touch-icon") {
+        this.appleTouchIcon = "";
+        this.appleTouchIconPreview = "";
+      } else if (slot === "favicon") {
+        this.favicon = "";
+        this.faviconPreview = "";
+      }
+    },
+
+    async uploadBrandingAsset(slot, event) {
+      const input = event && event.target;
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      this.uploadError = "";
+      this.uploadingSlot = slot;
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("slot", slot);
+        const resp = await fetch("/api/admin/themes/assets", {
+          method: "POST",
+          body: fd,
+        });
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          this.uploadError = payload.detail || "Branding upload failed.";
+          return;
+        }
+        const canonicalPath = payload.path || payload.url || "";
+        const previewUrl = payload.preview_url || canonicalPath;
+        if (slot === "app-logo") {
+          this.appLogo = canonicalPath;
+          this.appLogoPreview = previewUrl;
+        } else if (slot === "apple-touch-icon") {
+          this.appleTouchIcon = canonicalPath;
+          this.appleTouchIconPreview = previewUrl;
+        } else if (slot === "favicon") {
+          this.favicon = canonicalPath;
+          this.faviconPreview = previewUrl;
+        }
+      } catch (_err) {
+        this.uploadError = "Network error while uploading branding asset.";
+      } finally {
+        this.uploadingSlot = "";
+        if (input) input.value = "";
+      }
+    },
+
+    applyStarterPreset(presetKey, updateName = false) {
+      const entry =
+        THEME_STUDIO_STARTER_PRESETS[presetKey] ||
+        THEME_STUDIO_STARTER_PRESETS.deep_charcoal;
+      this.activePreset = presetKey in THEME_STUDIO_STARTER_PRESETS ? presetKey : "deep_charcoal";
+      this.themeBase = entry.base;
+      this.tokens = { ...entry.tokens };
+      this.fontSansChoice = entry.fontSans || "inter_studio";
+      this.fontMonoChoice = entry.fontMono || "jetbrains_mono";
+      if (updateName) {
+        this.themeName = `${entry.label} Custom`;
+      }
+    },
+
+    sanitizeFontStackValue(raw, fallback) {
+      const cleaned = String(raw || "")
+        .replace(/[\r\n;{}<>\\()@:]+/g, "")
+        .replace(/\/\*/g, "")
+        .replace(/\*\//g, "")
+        .trim();
+      return cleaned || fallback;
+    },
+
+    resolvedFontSans() {
+      if (this.fontSansChoice === "custom") {
+        return this.sanitizeFontStackValue(
+          this.fontSansCustom,
+          THEME_STUDIO_FONT_SANS_PRESETS.inter_studio
+        );
+      }
+      return (
+        THEME_STUDIO_FONT_SANS_PRESETS[this.fontSansChoice] ||
+        THEME_STUDIO_FONT_SANS_PRESETS.inter_studio
+      );
+    },
+
+    resolvedFontMono() {
+      return (
+        THEME_STUDIO_FONT_MONO_PRESETS[this.fontMonoChoice] ||
+        THEME_STUDIO_FONT_MONO_PRESETS.jetbrains_mono
+      );
+    },
+
+    applyPreset(baseMode) {
+      const norm = String(baseMode || "dark").toLowerCase() === "light" ? "clean_light" : "deep_charcoal";
+      this.applyStarterPreset(norm, false);
+    },
+
+    slugify(raw) {
+      let s = String(raw || "custom-theme")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^[-_]+|[-_]+$/g, "");
+      if (!s) s = "custom-theme";
+      if (s === "system" || s === "light" || s === "dark") s = `custom-${s}`;
+      return s;
+    },
+
+    sanitizeHeaderValue(val) {
+      return String(val || "")
+        .replace(/[\r\n]+/g, " ")
+        .replace(/\*\//g, "")
+        .replace(/\/\*/g, "")
+        .trim();
+    },
+
+    buildCssText() {
+      const name = this.sanitizeHeaderValue(this.themeName) || "Custom Theme";
+      const base = this.themeBase === "light" ? "light" : "dark";
+      const logo = this.sanitizeHeaderValue(this.appLogo);
+      const fav = this.sanitizeHeaderValue(this.favicon);
+      const touch = this.sanitizeHeaderValue(this.appleTouchIcon);
+      const tk = this.tokens;
+
+      const lines = [
+        "/*",
+        ` * @theme-name: ${name}`,
+        ` * @base: ${base}`,
+      ];
+      if (logo) lines.push(` * @app-logo: ${logo}`);
+      if (fav) lines.push(` * @favicon: ${fav}`);
+      if (touch) lines.push(` * @apple-touch-icon: ${touch}`);
+      lines.push(
+        " */",
+        "",
+        ":root {",
+        "  /* Surfaces & Typography */",
+        `  --bg-canvas: ${tk.bgCanvas};`,
+        `  --bg-surface: ${tk.bgSurface};`,
+        `  --bg-surface-elevated: ${tk.bgSurfaceElevated};`,
+        "  --bg-surface-hover: var(--bg-surface-elevated);",
+        "  --bg-input: var(--bg-canvas);",
+        `  --text-heading: ${tk.textHeading};`,
+        `  --text-primary: ${tk.textPrimary};`,
+        `  --text-muted: ${tk.textMuted};`,
+        "",
+        "  /* Hairline Borders */",
+        `  --border-subtle: ${tk.borderSubtle};`,
+        "  --border-default: var(--border-subtle);",
+        `  --border-strong: ${tk.borderStrong};`,
+        "",
+        "  /* Primary Button, Accent & Status */",
+        `  --btn-primary-bg: ${tk.btnPrimaryBg};`,
+        `  --btn-primary-fg: ${tk.btnPrimaryFg};`,
+        `  --btn-primary-hover: ${tk.btnPrimaryBg};`,
+        `  --accent-primary: ${tk.accentPrimary};`,
+        `  --amber: ${tk.statusWarn};`,
+        `  --emerald: ${tk.statusOk};`,
+        `  --accent: ${tk.statusOk};`,
+        "",
+        "  /* Footprint & Package Symbols (TO-92, DIP-14, DIP-8, SMD) */",
+        `  --footprint-bg: ${tk.footprintBg};`,
+        `  --footprint-fg: ${tk.footprintFg};`,
+        "  --footprint-border: var(--border-subtle);",
+        "  --footprint-badge-bg: var(--footprint-bg);",
+        "  --footprint-badge-fg: var(--footprint-fg);",
+        "  --footprint-badge-border: var(--footprint-border);",
+        "",
+        "  /* Typography & Fonts (Offline-First Local Stacks) */",
+        `  --font-sans: ${this.resolvedFontSans()};`,
+        `  --font-mono: ${this.resolvedFontMono()};`,
+        "}",
+        ""
+      );
+      return lines.join("\n");
+    },
+
+    downloadCss() {
+      const css = this.buildCssText();
+      const filename = `${this.slugify(this.themeName)}.css`;
+      const blob = new Blob([css], { type: "text/css;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   }));
 });

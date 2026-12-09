@@ -1,7 +1,8 @@
 <section class="panel" x-data="resistorCalculator" aria-labelledby="resistor-calc-heading">
   <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
-    <h2 id="resistor-calc-heading" style="margin: 0; font-size: 1.05rem; color: var(--amber);">
-      ⚡ {{ t("resistor.title") }}
+    <h2 id="resistor-calc-heading" style="margin: 0; font-size: 1.05rem; color: var(--amber); display: inline-flex; align-items: center; gap: 7px;">
+      {{ icon("calculator", size=17) }}
+      <span>{{ t("resistor.title") }}</span>
     </h2>
 
     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
@@ -124,8 +125,11 @@
         <span
           class="badge"
           :class="eSeriesInfo.exact ? 'badge-ok' : 'badge-warn'"
-          x-text="(eSeriesInfo.exact ? '✓ ' : '▲ ') + eSeriesMessage"
-        ></span>
+        >
+          <span x-show="eSeriesInfo.exact">{{ icon("check", size=13) }}</span>
+          <span x-show="!eSeriesInfo.exact" x-cloak>{{ icon("alert-triangle", size=13) }}</span>
+          <span x-text="eSeriesMessage"></span>
+        </span>
         <button
           type="button"
           class="btn"
@@ -139,7 +143,8 @@
     </div>
 
     <button type="button" class="btn btn-accent" @click="applyValueToForm()">
-      ✓ {{ t("resistor.apply_to_form") }}
+      {{ icon("check", size=16) }}
+      <span>{{ t("resistor.apply_to_form") }}</span>
     </button>
   </div>
 

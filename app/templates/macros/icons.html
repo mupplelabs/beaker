@@ -1,0 +1,4 @@
+{# Reusable Jinja2 flat outline SVG icon macro (offline-bundled, zero CDN) #}
+{%- macro icon(name, size=18, class="", stroke_width=1.75, aria_label="") -%}
+{{ render_svg_icon(name, size=size, css_class=class, stroke_width=stroke_width, aria_label=aria_label) }}
+{%- endmacro -%}

@@ -26,7 +26,7 @@
         {% if attrs.get("value") or attrs.get("package") or attrs.get("voltage") %}
           <div class="mobile-inline-specs">
             {% if attrs.get("value") %}<span class="tech-chip">{{ attrs.get("value") }}</span>{% endif %}
-            {% if attrs.get("package") %}<span class="tech-chip">{{ attrs.get("package") }}</span>{% endif %}
+            {% if attrs.get("package") %}<span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>{% endif %}
             {% if attrs.get("voltage") %}<span class="tech-chip">{{ attrs.get("voltage") }}</span>{% endif %}
           </div>
         {% endif %}
@@ -44,7 +44,7 @@
         <span class="tech-chip">{{ attrs.get("value") }}</span>
       {% endif %}
       {% if attrs.get("package") %}
-        <span class="tech-chip">{{ attrs.get("package") }}</span>
+        <span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>
       {% endif %}
       {% if attrs.get("voltage") %}
         <span class="tech-chip">{{ attrs.get("voltage") }}</span>
@@ -75,11 +75,11 @@
   <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if s.item.restock_status.value == "ORDERED" %}
-      <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+      <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
     {% elif s.is_low_stock %}
-      <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
     {% else %}
-      <span class="badge badge-ok">✓ {{ t("dashboard.in_stock_badge") }}</span>
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
     {% endif %}
   </td>
 
@@ -122,7 +122,7 @@
         disabled
         title="{{ t('inventory.locate_phase2_hint') }}"
         aria-label="{{ t('inventory.locate_phase2_hint') }}"
-      >💡</button>
+      >{{ icon("lightbulb", size=16) }}</button>
 
       <a
         href="/items/{{ s.item.id }}"

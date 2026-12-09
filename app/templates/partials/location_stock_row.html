@@ -21,7 +21,7 @@
     <span class="qty-readout">{{ row.stock.quantity | qty }}</span>
     <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ row.item.unit }}</span>
     {% if row.item.min_quantity > 0 and row.total_quantity <= row.item.min_quantity %}
-      <div><span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span></div>
+      <div><span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span></div>
     {% endif %}
   </td>
 

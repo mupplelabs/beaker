@@ -24,7 +24,7 @@
             <span class="tech-chip">{{ attrs.get("value") }}</span>
           {% endif %}
           {% if attrs.get("package") %}
-            <span class="tech-chip">{{ attrs.get("package") }}</span>
+            <span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>
           {% endif %}
         </div>
       </div>
@@ -52,9 +52,9 @@
   <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
     {% if s.item.restock_status.value == "ORDERED" %}
-      <span class="badge badge-info">● {{ t("dashboard.ordered_badge") }}</span>
+      <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
     {% elif s.is_low_stock %}
-      <span class="badge badge-warn">▲ {{ t("dashboard.low_stock_badge") }}</span>
+      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
     {% endif %}
   </td>
 
@@ -94,10 +94,11 @@
       <div style="display: flex; justify-content: flex-end;">
         <a
           href="/items/{{ s.item.id }}"
-          class="btn"
-          style="padding: 6px 12px;"
+          class="btn btn-icon-compact"
+          title="{{ t('inventory.inspect_btn') }}"
+          aria-label="{{ t('inventory.inspect_btn') }}"
           @click.prevent="openItemDrawer({{ s.item.id }})"
-        >→</a>
+        >{{ icon("arrow-right", size=16) }}</a>
       </div>
     {% endif %}
   </td>

@@ -19,9 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.schemas import (
+    AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
+    CategoryMoveRequest,
     CategoryRenameRequest,
     CsvMappingConfirmRequest,
+    CustomThemeSaveRequest,
     GenericSettingsUpdateRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
@@ -52,10 +55,12 @@ from app.services import (
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    get_theme_loader_service,
     require_any_permission,
     require_permission,
 )
 from app.services.i18n_service import LOCALE_COOKIE_NAME
+from app.services.theme_service import BrandingAssetTooLargeError, MAX_BRANDING_ASSET_BYTES
 
 router = APIRouter(prefix="/api", tags=["api"])
 
@@ -898,11 +903,18 @@ async def update_kiosk_settings_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
+    theme_loader = get_theme_loader_service()
+    raw_choice = body.kiosk_default_theme.strip().lower()
+    if not theme_loader.is_valid_theme_choice(raw_choice):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+        )
     await SettingsService.update_many(
         session,
         {
             "label.default_format": body.label_default_format,
-            "kiosk.default_theme": body.kiosk_default_theme,
+            "kiosk.default_theme": raw_choice,
             "kiosk.default_locale": body.kiosk_default_locale,
             "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
             "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
@@ -994,9 +1006,129 @@ async def merge_categories_api(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.post("/admin/categories/move")
+async def move_category_api(
+    body: CategoryMoveRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> dict[str, object]:
+    try:
+        cat = await InventoryService.move_category(
+            session,
+            category_id=body.category_id,
+            new_parent_id=body.new_parent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"id": cat.id, "name": cat.name, "parent_id": cat.parent_id}
+
+
 @router.get("/admin/ai-usage")
 async def get_admin_ai_usage_api(
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
     return await LLMService.get_usage_telemetry(session)
+
+
+@router.get("/admin/themes")
+async def list_admin_themes_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    return {
+        "builtin": [t.to_dict() for t in loader.builtin_themes()],
+        "custom": [t.to_dict() for t in loader.get_custom_themes()],
+        "custom_themes_dir": str(loader.settings.custom_themes_dir),
+    }
+
+
+@router.post("/admin/themes/reload")
+async def reload_admin_themes_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    custom = loader.reload_themes()
+    return {
+        "reloaded": True,
+        "count": len(custom),
+        "builtin": [t.to_dict() for t in loader.builtin_themes()],
+        "custom": [t.to_dict() for t in custom],
+    }
+
+
+@router.post("/admin/settings/appearance")
+async def update_appearance_settings_api(
+    body: AppearanceSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    theme_loader = get_theme_loader_service()
+    raw_choice = body.kiosk_default_theme.strip().lower()
+    if not theme_loader.is_valid_theme_choice(raw_choice):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+        )
+    await SettingsService.update_many(
+        session,
+        {"kiosk.default_theme": raw_choice},
+        user_id=current_user.id,
+    )
+    return await SettingsService.get_public_admin_snapshot(session)
+
+
+@router.post("/admin/themes/save")
+async def save_custom_theme_api(
+    body: CustomThemeSaveRequest,
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    try:
+        created = loader.save_custom_theme(
+            name=body.name,
+            slug=body.slug,
+            base=body.base,
+            tokens=body.tokens,
+            app_logo=body.app_logo,
+            favicon=body.favicon,
+            apple_touch_icon=body.apple_touch_icon,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    return {
+        "saved": True,
+        "theme": created.to_dict(),
+        "custom": [t.to_dict() for t in loader.get_custom_themes()],
+    }
+
+
+@router.post("/admin/themes/assets")
+async def upload_custom_theme_branding_asset_api(
+    file: UploadFile = File(...),
+    slot: str = Form(default=""),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    raw = await file.read(MAX_BRANDING_ASSET_BYTES + 1)
+    loader = get_theme_loader_service()
+    try:
+        return loader.save_branding_asset(
+            filename=file.filename or "asset",
+            content=raw,
+            slot=slot,
+        )
+    except BrandingAssetTooLargeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

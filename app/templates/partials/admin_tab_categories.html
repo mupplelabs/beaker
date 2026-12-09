@@ -1,160 +1,215 @@
 {% if saved == "category_renamed" %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_renamed") }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_renamed") }}</span></strong>
   </div>
 {% elif saved == "category_created" %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_created") }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_created") }}</span></strong>
+  </div>
+{% elif saved == "category_moved" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_moved") }}</span></strong>
   </div>
 {% endif %}
 
 {% if merged_count is not none %}
   <div class="alert-banner alert-banner-emerald" role="status">
-    <strong>✓ {{ t("admin.saved_cat_merged", count=merged_count) }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_merged", count=merged_count) }}</span></strong>
   </div>
 {% endif %}
 
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
-    <strong>▲ {{ error_msg }}</strong>
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
 
-<div class="split-layout">
-  <div style="display: flex; flex-direction: column; gap: 20px;">
-    <!-- Merge Duplicate Categories -->
-    <div class="panel">
-      <h2 style="margin-top: 0; font-size: 1.08rem; color: var(--amber);">
-        ⇄ {{ t("admin.merge_heading") }}
+<!-- Card 1: Create, Move (Re-parent) & Merge Duplicate Categories -->
+<section class="settings-card" aria-labelledby="catalogs-actions-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="catalogs-actions-heading" class="settings-card-title">
+        {{ icon("folder-tree", size=17) }}
+        <span>{{ t("admin.cat_heading") }}</span>
       </h2>
-      <p style="font-size: 0.86rem; color: var(--text-secondary);">
-        {{ t("admin.merge_desc") }}
-      </p>
-
-      <form
-        action="/admin/categories/merge"
-        method="POST"
-        hx-post="/admin/categories/merge"
-        hx-target="#admin-pane-categories"
-        hx-swap="innerHTML"
-      >
-        <div class="field-group">
-          <label for="merge-source-cat">{{ t("admin.merge_source_label") }}</label>
-          <select id="merge-source-cat" name="source_category_id" required>
-            {% for v in category_stats %}
-              <option value="{{ v.category.id }}">
-                {{ v.path_str }} ({{ v.item_count }} pcs)
-              </option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <div class="field-group">
-          <label for="merge-target-cat">{{ t("admin.merge_target_label") }}</label>
-          <select id="merge-target-cat" name="target_category_id" required>
-            {% for v in category_stats %}
-              <option value="{{ v.category.id }}" {% if loop.index == 2 %}selected{% endif %}>
-                {{ v.path_str }} ({{ v.item_count }} pcs)
-              </option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <button type="submit" class="btn btn-merge-warn" style="width: 100%;">
-          ⇄ {{ t("admin.merge_btn") }}
-        </button>
-      </form>
+      <p class="settings-card-subtitle">{{ t("admin.cat_desc") }}</p>
     </div>
+    <a href="/locations" class="btn" style="padding: 6px 12px; min-block-size: 34px; font-size: 0.8rem;">
+      {{ icon("archive", size=14) }}
+      <span>{{ locations | length }} {{ t("nav.locations_short") }}</span>
+      {{ icon("arrow-up-right", size=14) }}
+    </a>
+  </div>
 
-    <!-- Create Category + Read-Only Offline Footprint Catalog Status -->
-    <div class="panel">
+  <!-- Row 1: Create Category Path -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="new-cat-path" class="settings-row-title">{{ t("admin.cat_add_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.cat_add_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
       <form
         action="/admin/categories/create"
         method="POST"
         hx-post="/admin/categories/create"
         hx-target="#admin-pane-categories"
         hx-swap="innerHTML"
-        style="margin-bottom: 18px;"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
       >
-        <div class="field-group">
-          <label for="new-cat-path">{{ t("admin.cat_add_label") }}</label>
-          <input
-            type="text"
-            id="new-cat-path"
-            name="category_path_str"
-            required
-            placeholder="Electronics > Sensors > Environmental"
-          >
-        </div>
-        <button type="submit" class="btn btn-primary" style="width: 100%;">
-          + {{ t("admin.cat_add_btn") }}
+        <input
+          type="text"
+          id="new-cat-path"
+          name="category_path_str"
+          required
+          placeholder="Electronics > Sensors > Environmental"
+        >
+        <button type="submit" class="btn btn-primary" style="padding: 7px 14px; min-block-size: 38px;">
+          {{ icon("plus", size=15) }}
+          <span>{{ t("admin.cat_add_btn") }}</span>
         </button>
       </form>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>{{ t("admin.footprints_status_label") }}</span>
-          <span class="badge badge-ok">Offline</span>
-        </div>
-        <div class="readonly-env-val">
-          {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
-        </div>
-      </div>
     </div>
   </div>
 
-  <!-- Category Tree Table with Inline Leaf Rename -->
-  <div class="panel">
-    <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
-      {{ t("admin.cat_heading") }}
-    </h2>
-    <p style="font-size: 0.88rem; color: var(--text-secondary);">
-      {{ t("admin.cat_desc") }}
-    </p>
-
-    <div class="data-table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th scope="col">{{ t("admin.cat_col_path") }}</th>
-            <th scope="col" class="num-col">{{ t("admin.cat_col_items") }}</th>
-            <th scope="col">{{ t("admin.cat_col_rename") }}</th>
-          </tr>
-        </thead>
-        <tbody>
+  <!-- Row 2: Move Category (Change Parent Hierarchy) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="move-cat-id" class="settings-row-title">{{ t("admin.move_cat_heading") }}</label>
+      <p class="settings-row-desc">{{ t("admin.move_cat_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="max-inline-size: 520px;">
+      <form
+        action="/admin/categories/move"
+        method="POST"
+        hx-post="/admin/categories/move"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+      >
+        <select id="move-cat-id" name="category_id" required style="min-inline-size: 175px;">
           {% for v in category_stats %}
-            <tr>
-              <td>
-                <span class="mono" style="font-size: 0.88rem;">{{ v.path_str }}</span>
-              </td>
-              <td class="num-col">{{ v.item_count }}</td>
-              <td>
-                <form
-                  action="/admin/categories/{{ v.category.id }}/rename"
-                  method="POST"
-                  hx-post="/admin/categories/{{ v.category.id }}/rename"
-                  hx-target="#admin-pane-categories"
-                  hx-swap="innerHTML"
-                  style="display: flex; gap: 8px; align-items: center;"
-                >
-                  <label for="rename-cat-{{ v.category.id }}" class="visually-hidden">
-                    {{ t("admin.cat_col_rename") }} {{ v.category.name }}
-                  </label>
-                  <input
-                    type="text"
-                    id="rename-cat-{{ v.category.id }}"
-                    name="name"
-                    value="{{ v.category.name }}"
-                    required
-                    style="max-width: 210px;"
-                  >
-                  <button type="submit" class="btn">{{ t("admin.cat_rename_btn") }}</button>
-                </form>
-              </td>
-            </tr>
+            <option value="{{ v.category.id }}">{{ v.path_str }}</option>
           {% endfor %}
-        </tbody>
-      </table>
+        </select>
+        <label for="move-cat-parent" class="visually-hidden">{{ t("admin.move_cat_parent_label") }}</label>
+        <select id="move-cat-parent" name="new_parent_id" style="min-inline-size: 175px;">
+          <option value="">{{ t("admin.move_cat_root_option") }}</option>
+          {% for v in category_stats %}
+            <option value="{{ v.category.id }}">→ {{ v.path_str }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" id="move-category-submit-btn" class="btn" style="padding: 7px 13px; min-block-size: 38px;">
+          {{ icon("git-branch", size=15) }}
+          <span>{{ t("admin.move_cat_btn") }}</span>
+        </button>
+      </form>
     </div>
   </div>
-</div>
+
+  <!-- Row 3: Merge AI Duplicate Categories -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="merge-source-cat" class="settings-row-title">{{ t("admin.merge_heading") }}</label>
+      <p class="settings-row-desc">{{ t("admin.merge_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="max-inline-size: 520px;">
+      <form
+        action="/admin/categories/merge"
+        method="POST"
+        hx-post="/admin/categories/merge"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+      >
+        <select id="merge-source-cat" name="source_category_id" aria-label="{{ t('admin.merge_source_label') }}" required style="min-inline-size: 175px;">
+          {% for v in category_stats %}
+            <option value="{{ v.category.id }}">{{ v.path_str }} ({{ v.item_count }})</option>
+          {% endfor %}
+        </select>
+        <label for="merge-target-cat" class="visually-hidden">{{ t("admin.merge_target_label") }}</label>
+        <select id="merge-target-cat" name="target_category_id" aria-label="{{ t('admin.merge_target_label') }}" required style="min-inline-size: 175px;">
+          {% for v in category_stats %}
+            <option value="{{ v.category.id }}" {% if loop.index == 2 %}selected{% endif %}>→ {{ v.path_str }} ({{ v.item_count }})</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-merge-warn" style="padding: 7px 13px; min-block-size: 38px;">
+          {{ icon("git-branch", size=15) }}
+          <span>{{ t("admin.merge_short_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Row 4: Read-Only Offline Footprint Catalog Status -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.footprints_status_label") }}</span>
+      <p class="settings-row-desc">{{ t("admin.footprints_status_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>Offline</span></span>
+      <span class="mono" style="font-size: 0.82rem; font-weight: 600;">
+        {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+      </span>
+    </div>
+  </div>
+</section>
+
+<!-- Card 2: Category Tree Table with Inline Leaf Rename -->
+<section class="settings-card" aria-labelledby="cat-tree-table-heading">
+  <div class="settings-card-header">
+    <div>
+      <h3 id="cat-tree-table-heading" class="settings-card-title">
+        {{ icon("edit", size=16) }}
+        <span>{{ t("admin.cat_table_heading") }}</span>
+      </h3>
+    </div>
+  </div>
+
+  <div class="data-table-wrap" style="border: none; border-radius: 0;">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("admin.cat_col_path") }}</th>
+          <th scope="col" class="num-col">{{ t("admin.cat_col_items") }}</th>
+          <th scope="col">{{ t("admin.cat_col_rename") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in category_stats %}
+          <tr>
+            <td>
+              <span class="mono" style="font-size: 0.85rem;">{{ v.path_str }}</span>
+            </td>
+            <td class="num-col">{{ v.item_count }}</td>
+            <td>
+              <form
+                action="/admin/categories/{{ v.category.id }}/rename"
+                method="POST"
+                hx-post="/admin/categories/{{ v.category.id }}/rename"
+                hx-target="#admin-pane-categories"
+                hx-swap="innerHTML"
+                style="display: flex; gap: 8px; align-items: center;"
+              >
+                <label for="rename-cat-{{ v.category.id }}" class="visually-hidden">
+                  {{ t("admin.cat_col_rename") }} {{ v.category.name }}
+                </label>
+                <input
+                  type="text"
+                  id="rename-cat-{{ v.category.id }}"
+                  name="name"
+                  value="{{ v.category.name }}"
+                  required
+                  style="max-width: 210px; min-block-size: 34px; padding: 5px 10px;"
+                >
+                <button type="submit" class="btn" style="padding: 6px 12px; min-block-size: 34px;">
+                  {{ t("admin.cat_rename_btn") }}
+                </button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

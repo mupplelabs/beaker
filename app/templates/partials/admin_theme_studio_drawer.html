@@ -1,0 +1,732 @@
+<!-- =========================================================================
+     Option 1: Dedicated Split-View Theme Studio Slide-Over Drawer
+     Opened via "Open Theme Studio ↗" inside /admin?tab=themes
+     ========================================================================= -->
+<div
+  id="theme-studio-backdrop"
+  class="theme-studio-backdrop"
+  x-show="themeStudioOpen"
+  x-cloak
+  @click="closeThemeStudio()"
+  aria-hidden="true"
+></div>
+
+<aside
+  id="admin-theme-studio-drawer"
+  class="theme-studio-drawer"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="theme-studio-title"
+  x-show="themeStudioOpen"
+  x-cloak
+  x-data="customThemeBuilder()"
+  @close-beaker-swatch.window="closeSwatchPicker()"
+>
+  <form
+    id="custom-theme-builder-form"
+    class="theme-studio-form"
+    action="/admin/themes/save"
+    method="POST"
+    hx-post="/admin/themes/save"
+    hx-target="#admin-pane-themes"
+    hx-swap="innerHTML"
+    hx-indicator="#theme-builder-save-spinner"
+    @htmx:after-request="if ($event.detail.successful) { closeSwatchPicker(); closeThemeStudio(); }"
+  >
+    <!-- Pinned Header -->
+    <header class="theme-studio-header">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: 1; min-inline-size: 0;">
+        <h2 id="theme-studio-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+          {{ icon("palette", size=18) }}
+          <span>{{ t("admin.studio_title") }}</span>
+        </h2>
+        <span id="studio-slug-preview" class="badge mono" style="font-size: 0.75rem; max-inline-size: 100%; overflow: hidden;">
+          <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="'/data/custom_themes/' + slugify(themeName) + '.css'">/data/custom_themes/deep-charcoal-studio.css</span>
+        </span>
+      </div>
+      <button
+        type="button"
+        id="close-theme-studio-btn"
+        class="btn btn-icon-compact"
+        @click="closeSwatchPicker(); closeThemeStudio();"
+        title="{{ t('common.close') }}"
+        aria-label="{{ t('common.close') }}"
+      >
+        {{ icon("x", size=18) }}
+      </button>
+    </header>
+
+    <!-- Split Body (flex-1 min-h-0 overflow-hidden): Independent Scroll Columns -->
+    <div class="theme-studio-body">
+      <!-- Left Pane (h-full min-h-0 overflow-y-auto pb-8): Theme Name + Presets + Token Groups + Branding Upload Cards -->
+      <div
+        id="theme-studio-controls-pane"
+        class="theme-studio-controls"
+        @scroll.passive="if (pickerOpen) closeSwatchPicker()"
+      >
+        <div style="display: grid; grid-template-columns: 1fr 125px; gap: 10px;">
+          <div class="color-token-field">
+            <label for="builder-theme-name">{{ t("admin.builder_name_label") }}</label>
+            <input
+              type="text"
+              id="builder-theme-name"
+              name="theme_name"
+              x-model="themeName"
+              placeholder="{{ t('admin.builder_name_placeholder') }}"
+              required
+              style="min-block-size: 36px; padding: 6px 10px; font-size: 0.86rem;"
+            >
+          </div>
+          <div class="color-token-field">
+            <label for="builder-theme-base">{{ t("admin.builder_base_label") }}</label>
+            <select
+              id="builder-theme-base"
+              name="theme_base"
+              x-model="themeBase"
+              style="min-block-size: 36px; padding: 6px 10px; font-size: 0.84rem;"
+            >
+              <option value="dark">dark</option>
+              <option value="light">light</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 4 Starter Presets -->
+        <div>
+          <div style="font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 6px;">
+            {{ t("admin.studio_presets_label") }}
+          </div>
+          <div class="studio-preset-grid">
+            <button
+              type="button"
+              id="preset-clean-light"
+              class="studio-preset-btn"
+              :class="activePreset === 'clean_light' ? 'is-active' : ''"
+              @click="applyStarterPreset('clean_light', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #fafafa;"></span>
+              <span>Clean Light</span>
+            </button>
+            <button
+              type="button"
+              id="preset-deep-charcoal"
+              class="studio-preset-btn"
+              :class="activePreset === 'deep_charcoal' ? 'is-active' : ''"
+              @click="applyStarterPreset('deep_charcoal', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #1d1d20;"></span>
+              <span>Deep Charcoal</span>
+            </button>
+            <button
+              type="button"
+              id="preset-solarized-lab"
+              class="studio-preset-btn"
+              :class="activePreset === 'solarized_lab' ? 'is-active' : ''"
+              @click="applyStarterPreset('solarized_lab', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #073642;"></span>
+              <span>Solarized Lab</span>
+            </button>
+            <button
+              type="button"
+              id="preset-phosphor-crt"
+              class="studio-preset-btn"
+              :class="activePreset === 'phosphor_crt' ? 'is-active' : ''"
+              @click="applyStarterPreset('phosphor_crt', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #33ff66;"></span>
+              <span>Phosphor CRT</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Group 1: Surfaces & Borders -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_surfaces_borders") }}</summary>
+          <div class="studio-token-accordion-body">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-bg-canvas", "bg_canvas", "bgCanvas", "--bg-canvas"),
+              ("tok-bg-surface", "bg_surface", "bgSurface", "--bg-surface"),
+              ("tok-bg-elevated", "bg_surface_elevated", "bgSurfaceElevated", "--bg-surface-elevated"),
+              ("tok-border-subtle", "border_subtle", "borderSubtle", "--border-subtle"),
+              ("tok-border-strong", "border_strong", "borderStrong", "--border-strong"),
+              ("tok-text-heading", "text_heading", "textHeading", "--text-heading"),
+              ("tok-text-primary", "text_primary", "textPrimary", "--text-primary"),
+              ("tok-text-muted", "text_muted", "textMuted", "--text-muted")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </details>
+
+        <!-- Collapsible Group 2: Controls & Status -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_controls_status") }}</summary>
+          <div class="studio-token-accordion-body">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-btn-bg", "btn_primary_bg", "btnPrimaryBg", "--btn-primary-bg"),
+              ("tok-btn-fg", "btn_primary_fg", "btnPrimaryFg", "--btn-primary-fg"),
+              ("tok-accent-primary", "accent_primary", "accentPrimary", "--accent-primary"),
+              ("tok-status-warn", "status_warn", "statusWarn", "--amber (Low Stock)"),
+              ("tok-status-ok", "status_ok", "statusOk", "--emerald (In Stock)")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </details>
+
+        <!-- Collapsible Group 3: Typography & Fonts (--font-sans & --font-mono) -->
+        <details class="studio-token-accordion" open id="studio-typography-accordion">
+          <summary>{{ t("admin.studio_group_typography") }}</summary>
+          <div class="studio-token-accordion-body">
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="studio-font-sans-select">{{ t("admin.studio_font_sans_label") }}</label>
+              <select
+                id="studio-font-sans-select"
+                x-model="fontSansChoice"
+                style="min-block-size: 34px; padding: 6px 10px; font-size: 0.82rem;"
+              >
+                <option value="system_native">System Native</option>
+                <option value="inter_studio">Inter / Studio Sans (Bundled .woff2)</option>
+                <option value="geometric_sans">Geometric Sans — Geist (Bundled .woff2)</option>
+                <option value="humanist_sans">Humanist Sans</option>
+                <option value="custom">{{ t("admin.studio_font_custom_opt") }}</option>
+              </select>
+              <input type="hidden" id="tok-font-sans" name="font_sans" :value="resolvedFontSans()">
+            </div>
+
+            <div
+              class="color-token-field"
+              style="grid-column: 1 / -1;"
+              x-show="fontSansChoice === 'custom'"
+              x-cloak
+            >
+              <label for="studio-font-sans-custom">{{ t("admin.studio_font_custom_label") }}</label>
+              <input
+                type="text"
+                id="studio-font-sans-custom"
+                class="mono color-token-hex"
+                x-model="fontSansCustom"
+                placeholder='"CustomLabSans", "Inter", sans-serif'
+                spellcheck="false"
+                autocorrect="off"
+              >
+              <span class="studio-branding-hint">{{ t("admin.studio_font_custom_hint") }}</span>
+            </div>
+
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="studio-font-mono-select">{{ t("admin.studio_font_mono_label") }}</label>
+              <select
+                id="studio-font-mono-select"
+                x-model="fontMonoChoice"
+                style="min-block-size: 34px; padding: 6px 10px; font-size: 0.82rem;"
+              >
+                <option value="system_mono">System Mono</option>
+                <option value="jetbrains_mono">JetBrains Mono (Bundled .woff2)</option>
+                <option value="ibm_plex_mono">IBM Plex Mono (Bundled .woff2)</option>
+              </select>
+              <input type="hidden" id="tok-font-mono" name="font_mono" :value="resolvedFontMono()">
+            </div>
+          </div>
+        </details>
+
+        <!-- Collapsible Group 4: Footprint Contrast & Branding Upload Cards -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_footprints_branding") }}</summary>
+          <div class="studio-token-accordion-body">
+            {% for tok_id, tok_name, tok_key, tok_label in [
+              ("tok-footprint-bg", "footprint_bg", "footprintBg", "--footprint-bg"),
+              ("tok-footprint-fg", "footprint_fg", "footprintFg", "--footprint-fg")
+            ] %}
+              <div class="color-token-field">
+                <label for="{{ tok_id }}">{{ tok_label }}</label>
+                <div class="color-token-input-row">
+                  <button
+                    type="button"
+                    id="swatch-btn-{{ tok_id }}"
+                    class="beaker-swatch-trigger"
+                    :style="`background:${tokens.{{ tok_key }}};`"
+                    @click.stop="openSwatchPicker('{{ tok_key }}', '{{ tok_label }}', $event)"
+                    aria-label="{{ tok_label }}"
+                    title="{{ tok_label }}"
+                  ></button>
+                  <input
+                    type="text"
+                    id="{{ tok_id }}"
+                    name="{{ tok_name }}"
+                    class="mono color-token-hex"
+                    x-model="tokens.{{ tok_key }}"
+                    spellcheck="false"
+                    autocorrect="off"
+                  >
+                </div>
+              </div>
+            {% endfor %}
+
+            <div
+              class="alert-banner alert-banner-amber"
+              role="alert"
+              x-show="uploadError"
+              x-cloak
+              style="grid-column: 1 / -1; margin: 0; padding: 8px 10px; font-size: 0.78rem;"
+            >
+              <span style="display: inline-flex; align-items: center; gap: 6px;">
+                {{ icon("alert-triangle", size=14) }}
+                <span x-text="uploadError"></span>
+              </span>
+            </div>
+
+            <!-- Upload Card 1: @app-logo -->
+            <div class="studio-branding-card" id="branding-card-app-logo">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('app-logo')" alt="@app-logo preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@app-logo</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_logo_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('app-logo')"></span>
+                <input type="hidden" id="builder-app-logo" name="app_logo" :value="appLogo">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-app-logo"
+                  x-ref="fileAppLogo"
+                  accept=".svg,.png,.ico,.webp"
+                  hidden
+                  @change="uploadBrandingAsset('app-logo', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-app-logo-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'app-logo'"
+                  @click="$refs.fileAppLogo.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'app-logo'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'app-logo'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="appLogo"
+                  x-cloak
+                  @click="clearBrandingAsset('app-logo')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
+              </div>
+            </div>
+
+            <!-- Upload Card 2: @apple-touch-icon (180x180 PNG) -->
+            <div class="studio-branding-card" id="branding-card-touch-icon">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('apple-touch-icon')" alt="@apple-touch-icon preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@apple-touch-icon</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_touch_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('apple-touch-icon')"></span>
+                <input type="hidden" id="builder-touch-icon" name="apple_touch_icon" :value="appleTouchIcon">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-touch-icon"
+                  x-ref="fileTouchIcon"
+                  accept=".png,.webp,.svg,.ico"
+                  hidden
+                  @change="uploadBrandingAsset('apple-touch-icon', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-touch-icon-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'apple-touch-icon'"
+                  @click="$refs.fileTouchIcon.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'apple-touch-icon'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'apple-touch-icon'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="appleTouchIcon"
+                  x-cloak
+                  @click="clearBrandingAsset('apple-touch-icon')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
+              </div>
+            </div>
+
+            <!-- Upload Card 3: @favicon -->
+            <div class="studio-branding-card" id="branding-card-favicon">
+              <span class="studio-branding-thumb">
+                <img :src="previewAssetUrl('favicon')" alt="@favicon preview">
+              </span>
+              <div class="studio-branding-meta">
+                <span class="studio-branding-slot">@favicon</span>
+                <span class="studio-branding-hint">{{ t("admin.studio_favicon_hint") }}</span>
+                <span class="studio-branding-path" x-text="activeAssetPathLabel('favicon')"></span>
+                <input type="hidden" id="builder-favicon" name="favicon" :value="favicon">
+              </div>
+              <div class="studio-branding-actions">
+                <input
+                  type="file"
+                  id="file-input-favicon"
+                  x-ref="fileFavicon"
+                  accept=".svg,.ico,.png,.webp"
+                  hidden
+                  @change="uploadBrandingAsset('favicon', $event)"
+                >
+                <button
+                  type="button"
+                  id="upload-favicon-btn"
+                  class="btn"
+                  style="padding: 6px 10px; min-block-size: 32px; font-size: 0.76rem;"
+                  :disabled="uploadingSlot === 'favicon'"
+                  @click="$refs.fileFavicon.click()"
+                >
+                  <span class="spinner" x-show="uploadingSlot === 'favicon'" x-cloak aria-hidden="true"></span>
+                  <span x-show="uploadingSlot !== 'favicon'" aria-hidden="true">{{ icon("upload", size=13) }}</span>
+                  <span>{{ t("admin.studio_upload_file_btn") }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="inline-size: 30px; block-size: 30px; min-inline-size: 30px; min-block-size: 30px;"
+                  x-show="favicon"
+                  x-cloak
+                  @click="clearBrandingAsset('favicon')"
+                  title="{{ t('admin.studio_reset_asset_btn') }}"
+                  aria-label="{{ t('admin.studio_reset_asset_btn') }}"
+                >{{ icon("x", size=14) }}</button>
+              </div>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Right Pane (h-full min-h-0 overflow-y-auto pb-8): Interactive Real-Time Preview -->
+      <div id="theme-studio-preview-scroll-pane" class="theme-studio-preview-pane">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <span style="font-size: 0.74rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary);">
+            {{ t("admin.builder_preview_label") }}
+          </span>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);" x-text="'@base: ' + themeBase"></span>
+        </div>
+
+        <div
+          id="theme-builder-live-preview"
+          class="studio-preview-stage"
+          :style="`--font-sans:${resolvedFontSans()}; --font-mono:${resolvedFontMono()}; font-family:var(--font-sans); background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle}; color:${tokens.textPrimary};`"
+        >
+          <!-- Mini App-Bar (Live Brand Logo + Theme Name + Primary/Ghost Actions) -->
+          <div
+            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 8px; flex-wrap: wrap;"
+            :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+          >
+            <div style="display: inline-flex; align-items: center; gap: 8px;">
+              <span
+                class="studio-preview-brand-box"
+                :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textHeading}; border:1px solid ${tokens.borderSubtle};`"
+              >
+                <img
+                  id="studio-preview-brand-img"
+                  :src="previewAssetUrl('app-logo')"
+                  alt=""
+                  width="20"
+                  height="20"
+                >
+              </span>
+              <strong style="font-size: 0.88rem; letter-spacing: 0.04em;" :style="`color:${tokens.textHeading};`" x-text="themeName || 'BEAKER'"></strong>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span
+                class="preview-demo-btn"
+                :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textPrimary}; border:1px solid ${tokens.borderStrong};`"
+              >{{ icon("qr-scan", size=14) }} <span>{{ t("admin.builder_preview_secondary_btn") }}</span></span>
+              <span
+                class="preview-demo-btn"
+                :style="`background:${tokens.btnPrimaryBg}; color:${tokens.btnPrimaryFg};`"
+              >{{ icon("camera", size=14) }} <span>{{ t("admin.builder_preview_primary_btn") }}</span></span>
+            </div>
+          </div>
+
+          <!-- Beaker KPI Cards (Tracked Parts & Low-Stock Restock Alerts) -->
+          <div class="studio-preview-kpi-grid">
+            <div
+              class="studio-preview-kpi"
+              :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <span style="font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;" :style="`color:${tokens.textMuted};`">
+                {{ t("dashboard.stat_items") }}
+              </span>
+              <span class="mono" style="font-size: 1.35rem; font-weight: 800;" :style="`color:${tokens.textHeading};`">128</span>
+              <span style="font-size: 0.74rem;" :style="`color:${tokens.statusOk};`">● Electronics MVP</span>
+            </div>
+
+            <div
+              class="studio-preview-kpi"
+              :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.statusWarn};`"
+            >
+              <span style="font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;" :style="`color:${tokens.textMuted};`">
+                {{ t("dashboard.stat_restock") }}
+              </span>
+              <span class="mono" style="font-size: 1.35rem; font-weight: 800;" :style="`color:${tokens.statusWarn};`">4</span>
+              <span style="font-size: 0.74rem;" :style="`color:${tokens.textMuted};`">{{ t("dashboard.low_stock_badge") }}</span>
+            </div>
+          </div>
+
+          <!-- Component Rows with Low-Stock Badge & DIP-14 / TO-92 Footprint Chips -->
+          <div
+            style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px;"
+            :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+          >
+            <div
+              class="studio-preview-part-row"
+              :style="`background:${tokens.bgCanvas}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span
+                  class="studio-fp-chip"
+                  :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
+                >
+                  <svg width="20" height="16" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="6" width="22" height="10" rx="1"/>
+                    <path d="M3 9a2 2 0 0 1 0 4"/>
+                    <line x1="6" y1="3" x2="6" y2="6"/><line x1="11" y1="3" x2="11" y2="6"/><line x1="17" y1="3" x2="17" y2="6"/><line x1="22" y1="3" x2="22" y2="6"/>
+                    <line x1="6" y1="16" x2="6" y2="19"/><line x1="11" y1="16" x2="11" y2="19"/><line x1="17" y1="16" x2="17" y2="19"/><line x1="22" y1="16" x2="22" y2="19"/>
+                  </svg>
+                  <span>DIP-14</span>
+                </span>
+                <div>
+                  <strong style="font-size: 0.85rem; display: block;" :style="`color:${tokens.textHeading};`">CD4011BE Quad NAND</strong>
+                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0018 · MPN: CD4011BE · BKR:LOC:A1</span>
+                </div>
+              </div>
+              <span
+                class="mono"
+                style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;"
+                :style="`color:${tokens.statusWarn}; border:1px solid ${tokens.statusWarn}; background:${tokens.bgSurface};`"
+              >
+                {{ icon("alert-triangle", size=12) }}
+                <span>{{ t("dashboard.low_stock_badge") }} · 1 pcs</span>
+              </span>
+            </div>
+
+            <div
+              class="studio-preview-part-row"
+              :style="`background:${tokens.bgCanvas}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span
+                  class="studio-fp-chip"
+                  :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
+                >
+                  <svg width="20" height="16" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 12a8 8 0 0 1 16 0Z"/>
+                    <line x1="9" y1="12" x2="9" y2="19"/>
+                    <line x1="14" y1="12" x2="14" y2="19"/>
+                    <line x1="19" y1="12" x2="19" y2="19"/>
+                  </svg>
+                  <span>TO-92</span>
+                </span>
+                <div>
+                  <strong style="font-size: 0.85rem; display: block;" :style="`color:${tokens.textHeading};`">2N2222A NPN Transistor</strong>
+                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0022 · 40V · 600mA</span>
+                </div>
+              </div>
+              <span
+                class="mono"
+                style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;"
+                :style="`color:${tokens.statusOk}; border:1px solid ${tokens.statusOk}; background:${tokens.bgSurface};`"
+              >
+                {{ icon("check", size=12) }}
+                <span>{{ t("dashboard.in_stock_badge") }} · 25 pcs</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pinned Sticky Drawer Footer: Download .css & Save to /data/custom_themes/ -->
+    <footer class="theme-studio-footer">
+      <button
+        type="button"
+        id="builder-download-css-btn"
+        class="btn"
+        @click="downloadCss()"
+      >
+        {{ icon("download", size=16) }}
+        <span>{{ t("admin.studio_download_btn") }}</span>
+      </button>
+
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <button type="button" class="btn" @click="closeSwatchPicker(); closeThemeStudio();">
+          {{ t("common.cancel") }}
+        </button>
+        <button type="submit" id="builder-save-theme-btn" class="btn btn-primary">
+          <span id="theme-builder-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=16) }}
+          <span>{{ t("admin.studio_save_btn") }}</span>
+        </button>
+      </div>
+    </footer>
+  </form>
+
+  <!-- BEAKER 260px Swatch Color-Picker Popover (Replaces Native OS Color Dialog) -->
+  <div
+    id="beaker-swatch-popover"
+    class="beaker-swatch-popover"
+    role="dialog"
+    aria-label="BEAKER Color Swatch Picker"
+    :data-open="pickerOpen ? '1' : ''"
+    x-show="pickerOpen"
+    x-cloak
+    :style="`top:${pickerTop}px; left:${pickerLeft}px;`"
+    @click.outside="closeSwatchPicker()"
+  >
+    <div class="beaker-swatch-popover-head">
+      <span style="display: inline-flex; align-items: center; gap: 7px; min-inline-size: 0;">
+        <span
+          style="inline-size: 14px; block-size: 14px; border-radius: 4px; border: 1px solid var(--border-strong); flex-shrink: 0;"
+          :style="`background:${currentPickerColor()};`"
+        ></span>
+        <strong class="mono" style="font-size: 0.75rem; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="pickerLabel"></strong>
+      </span>
+      <button
+        type="button"
+        class="btn btn-icon-compact"
+        style="inline-size: 24px; block-size: 24px; min-inline-size: 24px; min-block-size: 24px;"
+        @click="closeSwatchPicker()"
+        aria-label="{{ t('common.close') }}"
+      >{{ icon("x", size=13) }}</button>
+    </div>
+
+    <div>
+      <div class="beaker-swatch-section-label">{{ t("admin.swatch_neutrals_label") }}</div>
+      <div class="beaker-swatch-grid">
+        <template x-for="sw in swatchNeutrals" :key="'n-' + sw">
+          <button
+            type="button"
+            class="beaker-swatch-tile"
+            :class="currentPickerColor().toLowerCase() === sw ? 'is-selected' : ''"
+            :style="`background:${sw};`"
+            :title="sw"
+            :aria-label="sw"
+            @click="selectSwatch(sw)"
+          ></button>
+        </template>
+      </div>
+    </div>
+
+    <div>
+      <div class="beaker-swatch-section-label">{{ t("admin.swatch_accents_label") }}</div>
+      <div class="beaker-swatch-grid">
+        <template x-for="sw in swatchAccents" :key="'a-' + sw">
+          <button
+            type="button"
+            class="beaker-swatch-tile"
+            :class="currentPickerColor().toLowerCase() === sw ? 'is-selected' : ''"
+            :style="`background:${sw};`"
+            :title="sw"
+            :aria-label="sw"
+            @click="selectSwatch(sw)"
+          ></button>
+        </template>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 6px; padding-top: 2px;">
+      <label for="swatch-popover-hex-input" class="visually-hidden">Hex (#RRGGBB)</label>
+      <input
+        type="text"
+        id="swatch-popover-hex-input"
+        class="mono color-token-hex"
+        placeholder="#RRGGBB"
+        :value="currentPickerColor()"
+        @input="onPopoverHexInput($event.target.value)"
+        spellcheck="false"
+        autocorrect="off"
+      >
+      <button
+        type="button"
+        id="swatch-popover-custom-btn"
+        class="btn"
+        style="padding: 4px 9px; min-block-size: 32px; font-size: 0.74rem; flex-shrink: 0;"
+        @click="customSlidersOpen = !customSlidersOpen"
+      >{{ t("admin.swatch_custom_btn") }}</button>
+    </div>
+
+    <div class="beaker-swatch-custom-sliders" x-show="customSlidersOpen" x-cloak>
+      <label class="beaker-rgb-row">
+        <span>R</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.r" @input="onRgbSliderChange()">
+        <span x-text="rgb.r"></span>
+      </label>
+      <label class="beaker-rgb-row">
+        <span>G</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.g" @input="onRgbSliderChange()">
+        <span x-text="rgb.g"></span>
+      </label>
+      <label class="beaker-rgb-row">
+        <span>B</span>
+        <input type="range" min="0" max="255" x-model.number="rgb.b" @input="onRgbSliderChange()">
+        <span x-text="rgb.b"></span>
+      </label>
+    </div>
+  </div>
+</aside>

@@ -69,13 +69,19 @@ async def test_capture_start_three_tabs_compact_dropzone_and_single_note_toggle(
     assert resp.status_code == 200
     html = resp.text
 
-    # 3 distinct tabs in capture card header
+    # 3 distinct icon-only tabs in capture card header with title + aria-label tooltips
     assert 'id="capture-tab-photo"' in html
     assert 'id="capture-tab-text"' in html
     assert 'id="capture-tab-manual"' in html
-    assert "Photo / Webcam" in html
-    assert "Text / MPN" in html
-    assert "Manual Entry" in html
+    assert 'title="Photo / Webcam"' in html
+    assert 'aria-label="Photo / Webcam"' in html
+    assert 'title="Text / MPN"' in html
+    assert 'aria-label="Text / MPN"' in html
+    assert 'title="Manual Entry"' in html
+    assert 'aria-label="Manual Entry"' in html
+    assert "<span>Photo / Webcam</span>" not in html
+    assert "<span>Text / MPN</span>" not in html
+    assert "<span>Manual Entry</span>" not in html
 
     # Zero-click Photo / Webcam tab: compact dropzone + Live Webcam + target bin, NO Photo Ready card or Analyze button in Photo mode
     assert "1600 px" not in html

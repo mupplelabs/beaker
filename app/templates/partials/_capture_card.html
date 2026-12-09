@@ -28,8 +28,9 @@
 >
   <div class="capture-step1-header">
     <div>
-      <{{ heading_tag }} id="ai-capture-heading" style="margin: 0; font-size: {{ '1.22rem' if in_capture_stage else '1.12rem' }}; color: var(--text-bright);">
-        ✨ {{ t("capture.step1_title") }}
+      <{{ heading_tag }} id="ai-capture-heading" style="margin: 0; font-size: {{ '1.22rem' if in_capture_stage else '1.12rem' }}; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+        {{ icon("sparkles", size=19) }}
+        <span>{{ t("capture.step1_title") }}</span>
       </{{ heading_tag }}>
       <p style="margin: 4px 0 0; font-size: {{ '0.85rem' if in_capture_stage else '0.82rem' }}; color: var(--text-secondary);">
         {{ t("capture.step1_subtitle") }}
@@ -41,40 +42,43 @@
         type="button"
         id="capture-tab-photo"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'photo').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'photo' ? 'is-active' : ''"
         @click="setInputMode('photo')"
+        title="{{ t('dashboard.tab_photo') }}"
+        aria-label="{{ t('dashboard.tab_photo') }}"
       >
-        <span aria-hidden="true">📷</span>
-        <span>{{ t("dashboard.tab_photo") }}</span>
+        {{ icon("camera", size=18) }}
       </button>
       <button
         type="button"
         id="capture-tab-text"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'text').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'text' ? 'is-active' : ''"
         @click="setInputMode('text')"
+        title="{{ t('dashboard.tab_text') }}"
+        aria-label="{{ t('dashboard.tab_text') }}"
       >
-        <span aria-hidden="true">⌨️</span>
-        <span>{{ t("dashboard.tab_text") }}</span>
+        {{ icon("keyboard", size=18) }}
       </button>
       <button
         type="button"
         id="capture-tab-manual"
         role="tab"
-        class="segmented-pill"
+        class="segmented-pill capture-mode-icon-pill"
         :aria-selected="(inputMode === 'manual').toString()"
         :disabled="aiJobRunning"
         :class="inputMode === 'manual' ? 'is-active' : ''"
         @click="setInputMode('manual')"
+        title="{{ t('capture.tab_manual') }}"
+        aria-label="{{ t('capture.tab_manual') }}"
       >
-        <span aria-hidden="true">✏️</span>
-        <span>{{ t("capture.tab_manual") }}</span>
+        {{ icon("edit", size=18) }}
       </button>
     </div>
   </div>
@@ -147,7 +151,7 @@
         >
           <template x-if="!photoSubmitting">
             <span style="display: contents;">
-              <span class="capture-dropzone-icon" aria-hidden="true">📷</span>
+              <span class="capture-dropzone-icon" aria-hidden="true">{{ icon("camera", size=28) }}</span>
               <span class="capture-dropzone-title">{{ t("capture.dropzone_title") }}</span>
               <span class="capture-dropzone-sub">{{ t("capture.dropzone_formats") }}</span>
             </span>
@@ -159,8 +163,8 @@
             x-show="photoSubmitting"
             x-cloak
           >
-            <span class="spinner" aria-hidden="true"></span>
-            <span class="capture-dropzone-title">{{ t("capture.analyzing_status") }}</span>
+            <span class="capture-dropzone-spinner" aria-hidden="true">{{ icon("loader", size=18) }}</span>
+            <span class="capture-dropzone-title">{{ t("capture.loading_image_status") }}</span>
           </div>
           <input
             type="file"
@@ -182,7 +186,8 @@
           <video x-ref="webcamVideo" autoplay playsinline muted></video>
           <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
             <button type="button" class="btn btn-accent" style="flex: 1;" @click="takeSnapshot()">
-              📸 {{ t("capture.btn_webcam_snap") }}
+              {{ icon("camera", size=16) }}
+              <span>{{ t("capture.btn_webcam_snap") }}</span>
             </button>
             <button type="button" class="btn" @click="stopWebcam()">
               {{ t("capture.btn_webcam_close") }}
@@ -215,7 +220,7 @@
             class="btn capture-webcam-mini-btn"
             @click="webcamActive ? stopWebcam() : startWebcam()"
           >
-            <span aria-hidden="true">🎥</span>
+            {{ icon("video", size=15) }}
             <span x-text="webcamActive ? beakerT('capture.btn_webcam_close') : beakerT('capture.btn_webcam_open')">
               {{ t("capture.btn_webcam_open") }}
             </span>
@@ -283,7 +288,8 @@
         :disabled="inputMode !== 'text' || aiJobRunning"
       >
         <span id="ai-analyze-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        <span>✨ {{ t("capture.step1_analyze_btn") }}</span>
+        {{ icon("sparkles", size=16) }}
+        <span>{{ t("capture.step1_analyze_btn") }}</span>
       </button>
     </fieldset>
   </form>
@@ -348,7 +354,7 @@
           <span
             x-show="!manualFpImg"
             class="mono"
-            style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+            style="font-size: 0.68rem; font-weight: 700; color: var(--footprint-fg); text-align: center;"
           >KiCad</span>
         </div>
 
@@ -406,7 +412,7 @@
         <label for="manual-item-photo">{{ t("capture.field_photo") }}</label>
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
           <label class="file-btn-label" for="manual-item-photo" style="padding: 8px 14px; font-size: 0.85rem;">
-            <span aria-hidden="true">📷</span>
+            {{ icon("camera", size=15) }}
             <span>{{ t("capture.manual_photo_btn") }}</span>
             <input
               type="file"
@@ -422,14 +428,15 @@
             <img :src="manualPreviewUrl" alt="Manual photo preview" class="capture-preview-thumb" style="width: 44px; height: 44px;">
             <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" x-text="manualPreviewLabel"></span>
             <button type="button" class="btn" style="padding: 4px 10px; font-size: 0.8rem;" @click="clearManualPhoto()">
-              ✕
+              {{ icon("x", size=15) }}
             </button>
           </div>
         </div>
       </div>
 
       <button type="submit" id="capture-manual-save-btn" class="btn btn-primary" style="width: 100%; font-size: 0.98rem;">
-        <span>✓ {{ t("capture.manual_save_btn") }}</span>
+        {{ icon("check", size=16) }}
+        <span>{{ t("capture.manual_save_btn") }}</span>
       </button>
     </form>
   </div>

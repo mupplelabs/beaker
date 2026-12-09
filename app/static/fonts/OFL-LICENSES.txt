@@ -1,0 +1,21 @@
+BEAKER Bundled Offline Fonts — License Attribution (SIL Open Font License 1.1)
+==============================================================================
+
+All webfont files in app/static/fonts/ are locally bundled for 100% offline
+operation (zero external CDNs) under the SIL Open Font License 1.1 (OFL-1.1):
+
+1. Inter Variable (inter-latin.woff2)
+   Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)
+
+2. Geist Sans Variable (geist-latin.woff2)
+   Copyright 2023 Vercel, Inc. (https://github.com/vercel/geist-font)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)
+
+3. JetBrains Mono Variable (jetbrains-mono-latin.woff2)
+   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)
+
+4. IBM Plex Mono (ibm-plex-mono-400.woff2, ibm-plex-mono-600.woff2)
+   Copyright 2017 IBM Corp. (https://github.com/IBM/plex)
+   License: SIL Open Font License 1.1 (https://openfontlicense.org)

@@ -2,7 +2,7 @@
 {% block title %}{{ t("admin.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header" style="max-inline-size: 1180px;">
   <div>
     <h1>{{ t("admin.heading") }}</h1>
     <p class="page-subtitle">{{ t("admin.subheading") }}</p>
@@ -12,161 +12,222 @@
   </div>
 </div>
 
-<div x-data='adminTabs({{ active_tab | tojson }}, {{ allowed_tabs | tojson }})'>
-  <!-- Single-Row Accessible Reactive Tablist (RBAC-Filtered, Zero Reload) -->
-  <div
-    role="tablist"
-    aria-label="{{ t('admin.tablist_label') }}"
-    class="admin-tablist"
-    @keydown="onTabKeydown($event)"
-  >
-    {% if "llm" in allowed_tabs %}
-      <button
-        type="button"
-        role="tab"
-        id="admin-tab-llm"
-        aria-controls="admin-tabpanel-llm"
-        data-tab-key="llm"
-        class="admin-tab-btn"
-        aria-selected="{{ 'true' if active_tab == 'llm' else 'false' }}"
-        :aria-selected="activeTab === 'llm' ? 'true' : 'false'"
-        tabindex="{{ '0' if active_tab == 'llm' else '-1' }}"
-        :tabindex="activeTab === 'llm' ? '0' : '-1'"
-        @click.prevent="selectTab('llm', false)"
-      >
-        <span>✨ {{ t("admin.tab_llm") }}</span>
-      </button>
-    {% endif %}
+<div
+  x-data='adminTabs({{ active_tab | tojson }}, {{ allowed_tabs | tojson }})'
+  @open-theme-studio.window="openThemeStudio()"
+  @keydown.escape.window="if (document.getElementById('beaker-swatch-popover')?.dataset.open === '1') { $dispatch('close-beaker-swatch'); } else if (themeStudioOpen) { closeThemeStudio(); }"
+>
+  <div class="admin-settings-shell">
+    <!-- Left Column: RBAC-Filtered Settings Navigation Sidebar (Zero Page Reload) -->
+    <aside
+      role="tablist"
+      aria-orientation="vertical"
+      aria-label="{{ t('admin.tablist_label') }}"
+      class="admin-settings-sidebar"
+      @keydown="onTabKeydown($event)"
+    >
+      <div class="admin-settings-group-label">{{ t("admin.tablist_label") }}</div>
 
-    {% if "kiosk" in allowed_tabs %}
-      <button
-        type="button"
-        role="tab"
-        id="admin-tab-kiosk"
-        aria-controls="admin-tabpanel-kiosk"
-        data-tab-key="kiosk"
-        class="admin-tab-btn"
-        aria-selected="{{ 'true' if active_tab == 'kiosk' else 'false' }}"
-        :aria-selected="activeTab === 'kiosk' ? 'true' : 'false'"
-        tabindex="{{ '0' if active_tab == 'kiosk' else '-1' }}"
-        :tabindex="activeTab === 'kiosk' ? '0' : '-1'"
-        @click.prevent="selectTab('kiosk', false)"
-      >
-        <span>🏷 {{ t("admin.tab_kiosk") }}</span>
-      </button>
-    {% endif %}
+      {% if "kiosk" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-kiosk"
+          aria-controls="admin-tabpanel-kiosk"
+          data-tab-key="kiosk"
+          class="admin-nav-item"
+          :class="activeTab === 'kiosk' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'kiosk' else 'false' }}"
+          :aria-selected="activeTab === 'kiosk' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'kiosk' else '-1' }}"
+          :tabindex="activeTab === 'kiosk' ? '0' : '-1'"
+          @click.prevent="selectTab('kiosk', false)"
+        >
+          {{ icon("settings", size=16) }}
+          <span>{{ t("admin.tab_kiosk") }}</span>
+        </button>
+      {% endif %}
 
-    {% if "categories" in allowed_tabs %}
-      <button
-        type="button"
-        role="tab"
-        id="admin-tab-categories"
-        aria-controls="admin-tabpanel-categories"
-        data-tab-key="categories"
-        class="admin-tab-btn"
-        aria-selected="{{ 'true' if active_tab == 'categories' else 'false' }}"
-        :aria-selected="activeTab === 'categories' ? 'true' : 'false'"
-        tabindex="{{ '0' if active_tab == 'categories' else '-1' }}"
-        :tabindex="activeTab === 'categories' ? '0' : '-1'"
-        @click.prevent="selectTab('categories', false)"
-      >
-        <span>🗂 {{ t("admin.tab_categories") }}</span>
-      </button>
-    {% endif %}
+      {% if "themes" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-themes"
+          aria-controls="admin-tabpanel-themes"
+          data-tab-key="themes"
+          class="admin-nav-item"
+          :class="activeTab === 'themes' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'themes' else 'false' }}"
+          :aria-selected="activeTab === 'themes' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'themes' else '-1' }}"
+          :tabindex="activeTab === 'themes' ? '0' : '-1'"
+          @click.prevent="selectTab('themes', false)"
+        >
+          {{ icon("palette", size=16) }}
+          <span>{{ t("admin.tab_themes") }}</span>
+        </button>
+      {% endif %}
 
-    {% if "backup" in allowed_tabs %}
-      <button
-        type="button"
-        role="tab"
-        id="admin-tab-backup"
-        aria-controls="admin-tabpanel-backup"
-        data-tab-key="backup"
-        class="admin-tab-btn"
-        aria-selected="{{ 'true' if active_tab == 'backup' else 'false' }}"
-        :aria-selected="activeTab === 'backup' ? 'true' : 'false'"
-        tabindex="{{ '0' if active_tab == 'backup' else '-1' }}"
-        :tabindex="activeTab === 'backup' ? '0' : '-1'"
-        @click.prevent="selectTab('backup', false)"
-      >
-        <span>💾 {{ t("admin.tab_backup") }}</span>
-      </button>
-    {% endif %}
+      {% if "llm" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-llm"
+          aria-controls="admin-tabpanel-llm"
+          data-tab-key="llm"
+          class="admin-nav-item"
+          :class="activeTab === 'llm' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'llm' else 'false' }}"
+          :aria-selected="activeTab === 'llm' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'llm' else '-1' }}"
+          :tabindex="activeTab === 'llm' ? '0' : '-1'"
+          @click.prevent="selectTab('llm', false)"
+        >
+          {{ icon("sparkles", size=16) }}
+          <span>{{ t("admin.tab_llm") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "categories" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-categories"
+          aria-controls="admin-tabpanel-categories"
+          data-tab-key="categories"
+          class="admin-nav-item"
+          :class="activeTab === 'categories' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'categories' else 'false' }}"
+          :aria-selected="activeTab === 'categories' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'categories' else '-1' }}"
+          :tabindex="activeTab === 'categories' ? '0' : '-1'"
+          @click.prevent="selectTab('categories', false)"
+        >
+          {{ icon("folder-tree", size=16) }}
+          <span>{{ t("admin.tab_categories") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "backup" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-backup"
+          aria-controls="admin-tabpanel-backup"
+          data-tab-key="backup"
+          class="admin-nav-item"
+          :class="activeTab === 'backup' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'backup' else 'false' }}"
+          :aria-selected="activeTab === 'backup' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'backup' else '-1' }}"
+          :tabindex="activeTab === 'backup' ? '0' : '-1'"
+          @click.prevent="selectTab('backup', false)"
+        >
+          {{ icon("hard-drive", size=16) }}
+          <span>{{ t("admin.tab_backup") }}</span>
+        </button>
+      {% endif %}
+    </aside>
+
+    <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
+    <div class="admin-settings-main">
+      {% set full_saved = saved %}
+      {% set full_error = error_msg %}
+      {% set full_merged = merged_count %}
+      {% set full_backup = backup_created %}
+      {% set full_imported = imported_count %}
+
+      {% if "kiosk" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-kiosk"
+          role="tabpanel"
+          aria-labelledby="admin-tab-kiosk"
+          data-tab-key="kiosk"
+          x-show="activeTab === 'kiosk'"
+          {% if active_tab != "kiosk" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-kiosk">
+            {% set saved = full_saved if active_tab == "kiosk" else "" %}
+            {% set error_msg = full_error if active_tab == "kiosk" else "" %}
+            {% include "partials/admin_tab_kiosk.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "themes" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-themes"
+          role="tabpanel"
+          aria-labelledby="admin-tab-themes"
+          data-tab-key="themes"
+          x-show="activeTab === 'themes'"
+          {% if active_tab != "themes" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-themes">
+            {% set saved = full_saved if active_tab == "themes" else "" %}
+            {% set error_msg = full_error if active_tab == "themes" else "" %}
+            {% include "partials/admin_tab_appearance.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "llm" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-llm"
+          role="tabpanel"
+          aria-labelledby="admin-tab-llm"
+          data-tab-key="llm"
+          x-show="activeTab === 'llm'"
+          {% if active_tab != "llm" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-llm">
+            {% set saved = full_saved if active_tab == "llm" else "" %}
+            {% set error_msg = full_error if active_tab == "llm" else "" %}
+            {% include "partials/admin_tab_llm.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "categories" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-categories"
+          role="tabpanel"
+          aria-labelledby="admin-tab-categories"
+          data-tab-key="categories"
+          x-show="activeTab === 'categories'"
+          {% if active_tab != "categories" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-categories">
+            {% set saved = full_saved if active_tab == "categories" else "" %}
+            {% set error_msg = full_error if active_tab == "categories" else "" %}
+            {% set merged_count = full_merged if active_tab == "categories" else none %}
+            {% include "partials/admin_tab_categories.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "backup" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-backup"
+          role="tabpanel"
+          aria-labelledby="admin-tab-backup"
+          data-tab-key="backup"
+          x-show="activeTab === 'backup'"
+          {% if active_tab != "backup" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-backup">
+            {% set error_msg = full_error if active_tab == "backup" else "" %}
+            {% set backup_created = full_backup if active_tab == "backup" else "" %}
+            {% set imported_count = full_imported if active_tab == "backup" else none %}
+            {% include "partials/admin_tab_backup.html" %}
+          </div>
+        </div>
+      {% endif %}
+    </div>
   </div>
 
-  {% set full_saved = saved %}
-  {% set full_error = error_msg %}
-  {% set full_merged = merged_count %}
-  {% set full_backup = backup_created %}
-  {% set full_imported = imported_count %}
-
-  {% if "llm" in allowed_tabs %}
-    <div
-      id="admin-tabpanel-llm"
-      role="tabpanel"
-      aria-labelledby="admin-tab-llm"
-      data-tab-key="llm"
-      x-show="activeTab === 'llm'"
-      {% if active_tab != "llm" %}x-cloak{% endif %}
-    >
-      <div id="admin-pane-llm">
-        {% set saved = full_saved if active_tab == "llm" else "" %}
-        {% set error_msg = full_error if active_tab == "llm" else "" %}
-        {% include "partials/admin_tab_llm.html" %}
-      </div>
-    </div>
-  {% endif %}
-
-  {% if "kiosk" in allowed_tabs %}
-    <div
-      id="admin-tabpanel-kiosk"
-      role="tabpanel"
-      aria-labelledby="admin-tab-kiosk"
-      data-tab-key="kiosk"
-      x-show="activeTab === 'kiosk'"
-      {% if active_tab != "kiosk" %}x-cloak{% endif %}
-    >
-      <div id="admin-pane-kiosk">
-        {% set saved = full_saved if active_tab == "kiosk" else "" %}
-        {% set error_msg = full_error if active_tab == "kiosk" else "" %}
-        {% include "partials/admin_tab_kiosk.html" %}
-      </div>
-    </div>
-  {% endif %}
-
-  {% if "categories" in allowed_tabs %}
-    <div
-      id="admin-tabpanel-categories"
-      role="tabpanel"
-      aria-labelledby="admin-tab-categories"
-      data-tab-key="categories"
-      x-show="activeTab === 'categories'"
-      {% if active_tab != "categories" %}x-cloak{% endif %}
-    >
-      <div id="admin-pane-categories">
-        {% set saved = full_saved if active_tab == "categories" else "" %}
-        {% set error_msg = full_error if active_tab == "categories" else "" %}
-        {% set merged_count = full_merged if active_tab == "categories" else none %}
-        {% include "partials/admin_tab_categories.html" %}
-      </div>
-    </div>
-  {% endif %}
-
-  {% if "backup" in allowed_tabs %}
-    <div
-      id="admin-tabpanel-backup"
-      role="tabpanel"
-      aria-labelledby="admin-tab-backup"
-      data-tab-key="backup"
-      x-show="activeTab === 'backup'"
-      {% if active_tab != "backup" %}x-cloak{% endif %}
-    >
-      <div id="admin-pane-backup">
-        {% set error_msg = full_error if active_tab == "backup" else "" %}
-        {% set backup_created = full_backup if active_tab == "backup" else "" %}
-        {% set imported_count = full_imported if active_tab == "backup" else none %}
-        {% include "partials/admin_tab_backup.html" %}
-      </div>
-    </div>
+  {% if "themes" in allowed_tabs %}
+    {% include "partials/admin_theme_studio_drawer.html" %}
   {% endif %}
 </div>
 {% endblock %}

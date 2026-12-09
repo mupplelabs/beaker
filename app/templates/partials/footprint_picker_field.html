@@ -25,7 +25,7 @@
         x-show="!fpImg"
         {% if _fp_img %}x-cloak{% endif %}
         class="mono"
-        style="font-size: 0.68rem; font-weight: 700; color: #475569; text-align: center;"
+        style="font-size: 0.68rem; font-weight: 700; color: var(--footprint-fg); text-align: center;"
       >KiCad</span>
     </div>
 
@@ -74,7 +74,7 @@
               >
                 <span class="fp-autocomplete-thumb">
                   <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
-                  <span x-show="!fp.image_url" class="mono" style="font-size: 0.6rem; color: #475569;">KiCad</span>
+                  <span x-show="!fp.image_url" class="mono" style="font-size: 0.6rem; color: var(--footprint-fg);">KiCad</span>
                 </span>
                 <span style="min-inline-size: 0; flex: 1;">
                   <span
@@ -99,7 +99,8 @@
           style="flex-shrink: 0; font-size: 0.82rem;"
           @click="openCatalog()"
         >
-          📐 {{ t("capture.browse_footprints") }}
+          {{ icon("ruler", size=15) }}
+          <span>{{ t("capture.browse_footprints") }}</span>
         </button>
       </div>
     </div>
@@ -161,7 +162,7 @@
           <button type="button" class="footprint-tile" @click="selectFootprint(fp)">
             <div class="footprint-thumb">
               <img x-show="fp.image_url" :src="fp.image_url" :alt="fp.name" loading="lazy">
-              <span x-show="!fp.image_url" style="font-size: 0.72rem; color: #475569;">{{ t("footprints.preview_unavailable") }}</span>
+              <span x-show="!fp.image_url" style="font-size: 0.72rem; color: var(--footprint-fg);">{{ t("footprints.preview_unavailable") }}</span>
             </div>
             <div class="mono" style="font-size: 0.76rem; font-weight: 700; word-break: break-word;" x-text="fp.name"></div>
             <div style="font-size: 0.7rem; color: var(--text-secondary);" x-text="fp.library"></div>

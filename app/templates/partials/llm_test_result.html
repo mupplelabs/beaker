@@ -2,7 +2,7 @@
   <div class="alert-banner alert-banner-emerald" role="status" style="margin-top: 14px; margin-bottom: 0;">
     <div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <span class="badge badge-ok">✓ {{ t("admin.test_ok_badge") }}</span>
+        <span class="badge badge-ok">{{ icon("check", size=14) }} <span>{{ t("admin.test_ok_badge") }}</span></span>
         <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
         <span class="badge badge-info mono">{{ test_outcome.latency_ms }} ms</span>
       </div>
@@ -18,7 +18,7 @@
   <div class="alert-banner alert-banner-amber" role="alert" style="margin-top: 14px; margin-bottom: 0;">
     <div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <span class="badge badge-danger">✕ {{ t("admin.test_fail_badge") }}</span>
+        <span class="badge badge-danger">{{ icon("x", size=14) }} <span>{{ t("admin.test_fail_badge") }}</span></span>
         <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
         <span class="badge mono">{{ test_outcome.latency_ms }} ms</span>
       </div>
