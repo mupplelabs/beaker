@@ -4769,13 +4769,17 @@ details.inspector-accordion:not([open])::details-content {
 
 .inspector-ai-progress-hud {
   position: absolute;
-  inset-block-start: 108px;
+  inset-block-start: 132px;
   inset-inline-start: 31%;
   transform: translateX(-50%);
   z-index: 45;
   inline-size: min(468px, 52%);
   min-inline-size: 360px;
   pointer-events: auto;
+}
+
+.kiosk-mode .inspector-ai-progress-hud {
+  inset-block-start: 148px;
 }
 
 .inspector-ai-hud-capsule {
@@ -4935,8 +4939,9 @@ details.inspector-accordion:not([open])::details-content {
 }
 
 @media (max-width: 959px) {
-  .inspector-ai-progress-hud {
-    inset-block-start: 146px;
+  .inspector-ai-progress-hud,
+  .kiosk-mode .inspector-ai-progress-hud {
+    inset-block-start: 176px;
     inset-inline-start: 50%;
     inline-size: min(460px, calc(100% - 8px));
     min-inline-size: 0;

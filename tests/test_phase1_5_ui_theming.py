@@ -939,6 +939,9 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
         idx = css.index(f"{selector} {{")
         return css[idx : css.index("}", idx) + 1]
 
+    hud_pos_css = _rule_body(".inspector-ai-progress-hud")
+    assert "inset-block-start: 132px" in hud_pos_css
+
     capsule_css = _rule_body(".inspector-ai-hud-capsule")
     assert "var(--bg-primary) 95%" in capsule_css
     assert "var(--border-faint)" in capsule_css
