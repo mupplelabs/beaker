@@ -58,7 +58,9 @@ async def test_admin_all_tabs_visible_when_auth_disabled(client: AsyncClient) ->
     assert "AUTH_MODE" in html
     assert "Home-Lab Mode" in html
     assert "Offline-Ready · SQLite WAL" in html
-    assert "Offline Footprint Catalog" in html
+    assert "Package Footprint Library" in html
+    assert "Offline KiCad &amp; custom package symbols (local assets)." in html
+    assert "Part-DB" not in html
     assert "PARTLENS_ENABLED" in html
     assert "Disabled (Zero-Dep)" in html
     assert "unit-test-super-secret" not in html
@@ -306,4 +308,41 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
         files={"file": ("blocked.svg", b"<svg></svg>", "image/svg+xml")},
     )
     assert maint_asset_up.status_code == 403
+    client.cookies.clear()
+
+
+async def test_part_db_ui_labels_removed_in_en_and_de(client: AsyncClient) -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    for locale_file in ("en.json", "de.json"):
+        raw = (repo_root / "app" / "locales" / locale_file).read_text(encoding="utf-8")
+        assert "part-db" not in raw.lower()
+
+    # English UI checks: Dashboard, Settings (Catalogs & Locations), Capture / Component forms
+    dash_en = (await client.get("/")).text
+    assert "Local KiCad &amp; custom library" in dash_en
+    assert "Part-DB" not in dash_en
+
+    admin_en = (await client.get("/admin")).text
+    assert "Package Footprint Library" in admin_en
+    assert "Offline KiCad &amp; custom package symbols (local assets)." in admin_en
+    assert "Part-DB" not in admin_en
+
+    cap_en = (await client.get("/items/capture")).text
+    assert "Package / Footprint" in cap_en
+    assert "Part-DB" not in cap_en
+
+    # German UI checks
+    client.cookies.set("beaker_locale", "de")
+    dash_de = (await client.get("/")).text
+    assert "Lokale KiCad- &amp; Custom-Bibliothek" in dash_de
+    assert "Part-DB" not in dash_de
+
+    admin_de = (await client.get("/admin")).text
+    assert "Bauform- &amp; Footprint-Bibliothek" in admin_de
+    assert "Offline-Symbole für KiCad- &amp; eigene Bauformen (lokal gespeichert)." in admin_de
+    assert "Part-DB" not in admin_de
+
+    cap_de = (await client.get("/items/capture")).text
+    assert "Bauform / Footprint" in cap_de
+    assert "Part-DB" not in cap_de
     client.cookies.clear()

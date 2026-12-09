@@ -1,7 +1,7 @@
 name: electronics
 version: "0.1.0"
 display_name: Electronics
-description: Electronic components, semiconductors, passives, modules, offline Part-DB footprints, and resistor color-code calculator.
+description: Electronic components, semiconductors, passives, modules, local KiCad & custom footprints, and resistor color-code calculator.
 default_unit: pcs
 attributes:
   - key: value
