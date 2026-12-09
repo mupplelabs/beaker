@@ -1,36 +1,27 @@
 <div
-  class="panel"
-  style="max-width: 840px;"
   x-data="llmProviderConfig()"
   data-llm-init='{{ {"provider": llm_cfg.provider, "profiles": llm_profiles, "initialModels": llm_initial_models} | tojson }}'
 >
   {% if saved == "llm" %}
     <div class="alert-banner alert-banner-emerald" role="status">
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_llm") }}</span></strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("check", size=16) }}
+        <span>{{ t("admin.saved_llm") }}</span>
+      </strong>
     </div>
   {% endif %}
   {% if error_msg %}
     <div class="alert-banner alert-banner-amber" role="alert">
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("alert-triangle", size=16) }}
+        <span>{{ error_msg }}</span>
+      </strong>
     </div>
   {% endif %}
 
-  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
-    <div>
-      <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
-        {{ t("admin.llm_heading") }}
-      </h2>
-      <p style="color: var(--text-secondary); font-size: 0.9rem; margin-top: 4px;">
-        {{ t("admin.llm_desc") }}
-      </p>
-    </div>
-    <span class="badge mono" x-text="provider + ' · ' + selectedModel">
-      {{ llm_cfg.provider }} · {{ llm_cfg.model }}
-    </span>
-  </div>
-
   <form
     id="llm-settings-form"
+    class="settings-card"
     action="/admin/settings/llm"
     method="POST"
     hx-post="/admin/settings/llm"
@@ -38,77 +29,113 @@
     hx-swap="innerHTML"
     hx-indicator="#llm-save-spinner"
   >
-    <div class="field-group">
-      <label for="llm-provider-select">{{ t("admin.provider_label") }}</label>
-      <select
-        id="llm-provider-select"
-        name="provider"
-        x-model="provider"
-        @change="onProviderChange()"
-      >
-        <option value="openai_compatible" {% if llm_cfg.provider == "openai_compatible" %}selected{% endif %}>
-          {{ t("admin.provider_openai") }}
-        </option>
-        <option value="gemini" {% if llm_cfg.provider == "gemini" %}selected{% endif %}>
-          {{ t("admin.provider_gemini") }}
-        </option>
-        <option value="anthropic" {% if llm_cfg.provider == "anthropic" %}selected{% endif %}>
-          {{ t("admin.provider_anthropic") }}
-        </option>
-      </select>
+    <div class="settings-card-header">
+      <div>
+        <h2 class="settings-card-title">
+          {{ icon("sparkles", size=17) }}
+          <span>{{ t("admin.llm_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.llm_desc") }}</p>
+      </div>
+      <span class="badge mono" x-text="provider + ' · ' + selectedModel">
+        {{ llm_cfg.provider }} · {{ llm_cfg.model }}
+      </span>
     </div>
 
-    <div class="field-group" x-show="provider === 'openai_compatible'" {% if llm_cfg.provider != "openai_compatible" %}x-cloak{% endif %}>
-      <label for="llm-base-url">{{ t("admin.base_url_label") }}</label>
-      <input
-        type="url"
-        id="llm-base-url"
-        name="base_url"
-        class="mono"
-        x-model="baseUrl"
-        @change="fetchModels(false)"
-        value="{{ llm_cfg.base_url }}"
-        placeholder="http://localhost:1234/v1"
-        autocorrect="off"
-        spellcheck="false"
-      >
+    <!-- Row 1: Inference Provider -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-provider-select" class="settings-row-title">{{ t("admin.provider_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.provider_desc") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <select
+          id="llm-provider-select"
+          name="provider"
+          x-model="provider"
+          @change="onProviderChange()"
+        >
+          <option value="openai_compatible" {% if llm_cfg.provider == "openai_compatible" %}selected{% endif %}>
+            {{ t("admin.provider_openai") }}
+          </option>
+          <option value="gemini" {% if llm_cfg.provider == "gemini" %}selected{% endif %}>
+            {{ t("admin.provider_gemini") }}
+          </option>
+          <option value="anthropic" {% if llm_cfg.provider == "anthropic" %}selected{% endif %}>
+            {{ t("admin.provider_anthropic") }}
+          </option>
+        </select>
+      </div>
     </div>
 
-    <div class="field-group">
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <label for="llm-model-select">{{ t("admin.model_label") }} *</label>
-        <div aria-live="polite">
+    <!-- Row 2: LLM_BASE_URL (OpenAI-Compatible) -->
+    <div
+      class="settings-row"
+      x-show="provider === 'openai_compatible'"
+      {% if llm_cfg.provider != "openai_compatible" %}x-cloak{% endif %}
+    >
+      <div class="settings-row-info">
+        <label for="llm-base-url" class="settings-row-title">{{ t("admin.base_url_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.base_url_desc") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="url"
+          id="llm-base-url"
+          name="base_url"
+          class="mono"
+          x-model="baseUrl"
+          @change="fetchModels(false)"
+          value="{{ llm_cfg.base_url }}"
+          placeholder="http://localhost:1234/v1"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+    </div>
+
+    <!-- Row 3: LLM_MODEL + Live Model Discovery -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-model-select" class="settings-row-title">{{ t("admin.model_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.model_desc") }}</p>
+        <div aria-live="polite" style="margin-top: 6px;">
           <span class="badge badge-info" x-show="loadingModels" x-cloak>
             {{ t("admin.models_loading") }}
           </span>
           <span class="badge badge-ok" x-show="!loadingModels && modelsSource === 'live'" x-cloak>
-            {{ icon("check", size=14) }}
+            {{ icon("check", size=13) }}
             <span x-text="beakerT('admin.models_live_badge', { count: models.length })"></span>
           </span>
           <span class="badge badge-warn" x-show="!loadingModels && modelsSource === 'fallback'" x-cloak>
-            {{ icon("alert-triangle", size=14) }}
+            {{ icon("alert-triangle", size=13) }}
             <span>{{ t("admin.models_fallback_badge") }}</span>
           </span>
         </div>
+        <div
+          class="field-hint mono"
+          x-show="!loadingModels && modelsSource === 'fallback' && modelsMessage"
+          x-text="modelsMessage"
+          x-cloak
+          style="margin-top: 4px; color: var(--amber); word-break: break-word;"
+        ></div>
       </div>
-
-      <div style="display: flex; gap: 8px; align-items: center;">
+      <div class="settings-row-control">
         <select
           id="llm-model-select"
           name="model"
           class="mono"
           required
           x-model="selectedModel"
-          style="flex: 1;"
         >
           <template x-for="m in models" :key="m">
             <option :value="m" :selected="m === selectedModel" x-text="m"></option>
           </template>
         </select>
-
         <button
           type="button"
           class="btn"
+          style="padding: 7px 12px; min-block-size: 38px;"
           @click="fetchModels(true)"
           :disabled="loadingModels"
         >
@@ -117,81 +144,74 @@
           <span>{{ t("admin.refresh_models_btn") }}</span>
         </button>
       </div>
-      <div
-        class="field-hint mono"
-        x-show="!loadingModels && modelsSource === 'fallback' && modelsMessage"
-        x-text="modelsMessage"
-        x-cloak
-        style="margin-top: 6px; color: var(--amber); word-break: break-word;"
-      ></div>
     </div>
 
-    <div class="field-group">
-      <label for="llm-api-key-input">{{ t("admin.api_key_label") }}</label>
-      <span id="llm-api-key-hint" class="field-hint">{{ t("admin.api_key_hint") }}</span>
-      <input
-        type="password"
-        id="llm-api-key-input"
-        name="api_key"
-        class="mono"
-        aria-describedby="llm-api-key-hint"
-        x-model="apiKey"
-        @change="fetchModels(false)"
-        value="{{ llm_cfg.masked_api_key }}"
-        placeholder="sk-... / AIza..."
-        autocomplete="off"
-      >
-    </div>
-
-    <div
-      style="display: flex; align-items: center; gap: 10px; margin-bottom: 18px;"
-      x-show="hasSecretKey"
-      {% if not llm_cfg.has_secret_key %}x-cloak{% endif %}
-    >
-      <input
-        type="checkbox"
-        id="clear-llm-api-key"
-        name="clear_api_key"
-        value="true"
-        x-model="clearApiKey"
-        style="width: 22px; height: 22px;"
-      >
-      <label for="clear-llm-api-key" style="font-size: 0.88rem;">
-        {{ t("admin.clear_api_key") }}
-      </label>
-    </div>
-
-    <div
-      style="display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
-    >
-      <input
-        type="checkbox"
-        id="llm-auto-analyze-empty-prescan"
-        name="auto_llm_on_empty_prescan"
-        value="true"
-        {% if llm_cfg.auto_llm_on_empty_prescan %}checked{% endif %}
-        style="width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0;"
-      >
-      <div style="min-width: 0;">
-        <label for="llm-auto-analyze-empty-prescan" style="margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text-bright); cursor: pointer;">
-          {{ t("admin.auto_llm_empty_prescan_label") }}
-        </label>
-        <div class="field-hint" style="margin-top: 3px;">
-          {{ t("admin.auto_llm_empty_prescan_hint") }}
+    <!-- Row 4: Masked LLM_API_KEY (is_secret=true) -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-api-key-input" class="settings-row-title">{{ t("admin.api_key_label") }}</label>
+        <p id="llm-api-key-hint" class="settings-row-desc">{{ t("admin.api_key_hint") }}</p>
+        <div
+          style="display: flex; align-items: center; gap: 8px; margin-top: 8px;"
+          x-show="hasSecretKey"
+          {% if not llm_cfg.has_secret_key %}x-cloak{% endif %}
+        >
+          <input
+            type="checkbox"
+            id="clear-llm-api-key"
+            name="clear_api_key"
+            value="true"
+            x-model="clearApiKey"
+            style="width: 18px; height: 18px;"
+          >
+          <label for="clear-llm-api-key" style="margin: 0; font-size: 0.8rem; color: var(--text-secondary);">
+            {{ t("admin.clear_api_key") }}
+          </label>
         </div>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="password"
+          id="llm-api-key-input"
+          name="api_key"
+          class="mono"
+          aria-describedby="llm-api-key-hint"
+          x-model="apiKey"
+          @change="fetchModels(false)"
+          value="{{ llm_cfg.masked_api_key }}"
+          placeholder="sk-... / AIza..."
+          autocomplete="off"
+        >
       </div>
     </div>
 
-    <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
-      <button type="submit" class="btn btn-accent">
-        <span id="llm-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        {{ icon("check", size=16) }}
-        <span>{{ t("admin.save_llm_btn") }}</span>
-      </button>
+    <!-- Row 5: Auto-Run Vision AI on 0 Offline Resistor Hits -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-auto-analyze-empty-prescan" class="settings-row-title">
+          {{ t("admin.auto_llm_empty_prescan_label") }}
+        </label>
+        <p class="settings-row-desc">{{ t("admin.auto_llm_empty_prescan_hint") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <label class="settings-switch" for="llm-auto-analyze-empty-prescan" aria-label="{{ t('admin.auto_llm_empty_prescan_label') }}">
+          <input
+            type="checkbox"
+            id="llm-auto-analyze-empty-prescan"
+            name="auto_llm_on_empty_prescan"
+            value="true"
+            {% if llm_cfg.auto_llm_on_empty_prescan %}checked{% endif %}
+          >
+          <span class="settings-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
 
+    <div class="settings-card-footer" style="justify-content: space-between;">
       <button
         type="button"
-        class="btn btn-scan"
+        id="test-llm-connection-btn"
+        class="btn"
         hx-post="/admin/llm/test"
         hx-include="#llm-settings-form"
         hx-target="#llm-test-feedback"
@@ -202,108 +222,85 @@
         {{ icon("zap", size=16) }}
         <span>{{ t("admin.test_llm_btn") }}</span>
       </button>
+
+      <button type="submit" class="btn btn-primary">
+        <span id="llm-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("check", size=16) }}
+        <span>{{ t("admin.save_llm_btn") }}</span>
+      </button>
     </div>
   </form>
 
-  <div id="llm-test-feedback"></div>
+  <div id="llm-test-feedback" style="margin-bottom: 18px;"></div>
 </div>
 
 {% if ai_telemetry is defined and ai_telemetry %}
-  <section class="panel" style="max-width: 1020px; margin-top: 20px;" aria-labelledby="ai-telemetry-heading">
-    <div style="margin-bottom: 14px;">
-      <h2 id="ai-telemetry-heading" style="margin: 0; font-size: 1.12rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-        {{ icon("bar-chart", size=18) }}
-        <span>{{ t("admin.telemetry_heading") }}</span>
-      </h2>
-      <p style="margin: 4px 0 0; font-size: 0.86rem; color: var(--text-secondary);">
-        {{ t("admin.telemetry_desc") }}
-      </p>
-    </div>
-
-    <div class="kpi-grid-4" style="margin-bottom: 16px;">
-      <div class="kpi-card">
-        <span class="kpi-label">{{ t("admin.telemetry_runs") }}</span>
-        <span class="kpi-value">{{ ai_telemetry.total_runs }}</span>
-        <span class="kpi-sub">{{ t("admin.telemetry_avg_ms") }}: {{ ai_telemetry.avg_duration_ms }} ms</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">{{ t("admin.telemetry_prompt") }}</span>
-        <span class="kpi-value">{{ ai_telemetry.prompt_tokens }}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">{{ t("admin.telemetry_completion") }}</span>
-        <span class="kpi-value">{{ ai_telemetry.completion_tokens }}</span>
-      </div>
-      <div class="kpi-card">
-        <span class="kpi-label">{{ t("admin.telemetry_total") }}</span>
-        <span class="kpi-value" style="color: var(--cyan);">{{ ai_telemetry.total_tokens }}</span>
+  <section class="settings-card" aria-labelledby="ai-telemetry-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="ai-telemetry-heading" class="settings-card-title">
+          {{ icon("bar-chart", size=17) }}
+          <span>{{ t("admin.telemetry_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.telemetry_desc") }}</p>
       </div>
     </div>
 
-    {% if ai_telemetry.by_model %}
-      <h3 style="margin: 0 0 8px; font-size: 0.9rem; color: var(--text-secondary);">
-        {{ t("admin.telemetry_by_model") }}
-      </h3>
-      <div class="data-table-wrap" style="margin-bottom: 16px;">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Provider / Model</th>
-              <th scope="col" class="num-col">{{ t("admin.telemetry_runs") }}</th>
-              <th scope="col" class="num-col">{{ t("admin.telemetry_prompt") }}</th>
-              <th scope="col" class="num-col">{{ t("admin.telemetry_completion") }}</th>
-              <th scope="col" class="num-col">{{ t("admin.telemetry_total") }}</th>
-              <th scope="col" class="num-col">{{ t("admin.telemetry_avg_ms") }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for row in ai_telemetry.by_model %}
-              <tr>
-                <td class="mono" style="font-size: 0.84rem;">
-                  <strong>{{ row.provider }}</strong> · {{ row.model }}
-                </td>
-                <td class="num-col">{{ row.runs }}</td>
-                <td class="num-col">{{ row.prompt_tokens }}</td>
-                <td class="num-col">{{ row.completion_tokens }}</td>
-                <td class="num-col" style="font-weight: 700; color: var(--cyan);">{{ row.total_tokens }}</td>
-                <td class="num-col">{{ row.avg_duration_ms }} ms</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+    <div style="padding: 16px 20px;">
+      <div class="kpi-grid-4" style="margin-bottom: 14px;">
+        <div class="kpi-card">
+          <span class="kpi-label">{{ t("admin.telemetry_runs") }}</span>
+          <span class="kpi-value">{{ ai_telemetry.total_runs }}</span>
+          <span class="kpi-sub">{{ t("admin.telemetry_avg_ms") }}: {{ ai_telemetry.avg_duration_ms }} ms</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">{{ t("admin.telemetry_prompt") }}</span>
+          <span class="kpi-value">{{ ai_telemetry.prompt_tokens }}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">{{ t("admin.telemetry_completion") }}</span>
+          <span class="kpi-value">{{ ai_telemetry.completion_tokens }}</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">{{ t("admin.telemetry_total") }}</span>
+          <span class="kpi-value">{{ ai_telemetry.total_tokens }}</span>
+        </div>
       </div>
 
-      <h3 style="margin: 0 0 8px; font-size: 0.9rem; color: var(--text-secondary);">
-        {{ t("admin.telemetry_recent") }}
-      </h3>
-      <div class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Job ID</th>
-              <th scope="col">Provider / Model</th>
-              <th scope="col" class="num-col">In / Out / Total</th>
-              <th scope="col" class="num-col">Duration</th>
-              <th scope="col">Timestamp</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for log in ai_telemetry.recent %}
+      {% if ai_telemetry.by_model %}
+        <div class="data-table-wrap">
+          <table class="data-table">
+            <thead>
               <tr>
-                <td class="mono" style="font-size: 0.78rem;">{{ log.job_id or "—" }}</td>
-                <td class="mono" style="font-size: 0.82rem;">{{ log.provider }} · {{ log.model }}</td>
-                <td class="num-col">{{ log.prompt_tokens }} / {{ log.completion_tokens }} / <strong>{{ log.total_tokens }}</strong></td>
-                <td class="num-col">{{ log.duration_ms }} ms</td>
-                <td class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">{{ log.created_at }}</td>
+                <th scope="col">Provider / Model</th>
+                <th scope="col" class="num-col">{{ t("admin.telemetry_runs") }}</th>
+                <th scope="col" class="num-col">{{ t("admin.telemetry_prompt") }}</th>
+                <th scope="col" class="num-col">{{ t("admin.telemetry_completion") }}</th>
+                <th scope="col" class="num-col">{{ t("admin.telemetry_total") }}</th>
+                <th scope="col" class="num-col">{{ t("admin.telemetry_avg_ms") }}</th>
               </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
-        {{ t("admin.telemetry_empty") }}
-      </p>
-    {% endif %}
+            </thead>
+            <tbody>
+              {% for row in ai_telemetry.by_model %}
+                <tr>
+                  <td class="mono" style="font-size: 0.82rem;">
+                    <strong>{{ row.provider }}</strong> · {{ row.model }}
+                  </td>
+                  <td class="num-col">{{ row.runs }}</td>
+                  <td class="num-col">{{ row.prompt_tokens }}</td>
+                  <td class="num-col">{{ row.completion_tokens }}</td>
+                  <td class="num-col" style="font-weight: 700;">{{ row.total_tokens }}</td>
+                  <td class="num-col">{{ row.avg_duration_ms }} ms</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p style="margin: 0; font-size: 0.84rem; color: var(--text-secondary);">
+          {{ t("admin.telemetry_empty") }}
+        </p>
+      {% endif %}
+    </div>
   </section>
 {% endif %}

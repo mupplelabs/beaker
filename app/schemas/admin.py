@@ -60,3 +60,8 @@ class CategoryRenameRequest(BaseModel):
 class CategoryMergeRequest(BaseModel):
     source_category_id: int
     target_category_id: int
+
+
+class CategoryMoveRequest(BaseModel):
+    category_id: int
+    new_parent_id: int | None = None

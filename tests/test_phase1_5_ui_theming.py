@@ -107,8 +107,8 @@ def test_clean_studio_light_and_deep_charcoal_dark_css_tokens() -> None:
     css_path = get_settings().repo_root / "app" / "static" / "css" / "beaker.css"
     css = css_path.read_text(encoding="utf-8")
 
-    assert "--bg-dark: #121214;" in css
-    assert "--surface-dark: #18181b;" in css
+    assert "--bg-dark: #141416;" in css
+    assert "--surface-dark: #1d1d20;" in css
     assert "--surface-elevated-dark: #27272a;" in css
     assert "--border-dark: #2e2e34;" in css
     assert "--bg-light: #fafafa;" in css
@@ -342,10 +342,10 @@ async def test_custom_theme_discovery_branding_fallbacks_and_admin_reload(client
 
 
 async def test_admin_form_theme_modes_and_german_locale_switcher(client: AsyncClient) -> None:
-    # Standard POST /admin/themes/reload redirects cleanly to /admin?tab=appearance&saved=themes_reloaded
+    # Standard POST /admin/themes/reload redirects cleanly to /admin?tab=themes&saved=themes_reloaded
     redir = await client.post("/admin/themes/reload", follow_redirects=False)
     assert redir.status_code == 303
-    assert "/admin?tab=appearance&saved=themes_reloaded" in redir.headers["location"]
+    assert "/admin?tab=themes&saved=themes_reloaded" in redir.headers["location"]
 
     # Form POST /admin/settings/kiosk supports system, light, and dark modes + DE locale
     save_de = await client.post(
@@ -485,14 +485,14 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
 async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: AsyncClient) -> None:
     css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
 
-    # 1. Deep Charcoal Dark (:root) stepped anthracite & primary button tokens
+    # 1. Deep Charcoal Dark (:root) stepped anthracite (#1D1D20 / #141416 / #27272A) & primary button tokens
     root_block = css[css.index(":root {") : css.index('[data-theme="light"]')]
-    assert "--bg-dark: #121214;" in root_block
-    assert "--surface-dark: #18181b;" in root_block
+    assert "--bg-dark: #141416;" in root_block
+    assert "--surface-dark: #1d1d20;" in root_block
     assert "--surface-elevated-dark: #27272a;" in root_block
     assert "--border-dark: #2e2e34;" in root_block
     assert "--btn-primary-bg: #e5e5e5;" in root_block
-    assert "--btn-primary-fg: #121214;" in root_block
+    assert "--btn-primary-fg: #141416;" in root_block
     assert "--footprint-bg: #f4f4f5;" in root_block
     assert "--footprint-fg: #18181b;" in root_block
 
@@ -548,36 +548,56 @@ async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: As
     assert "customThemeBuilder" not in header_html
 
 
-async def test_admin_appearance_tab_branding_preview_and_theme_builder_save(client: AsyncClient) -> None:
-    admin_resp = await client.get("/admin?tab=appearance")
+async def test_admin_two_column_settings_and_theme_studio_drawer_save(client: AsyncClient) -> None:
+    admin_resp = await client.get("/admin?tab=themes")
     assert admin_resp.status_code == 200
     admin_html = admin_resp.text
-    assert 'id="admin-tab-appearance"' in admin_html
-    assert 'id="admin-tabpanel-appearance"' in admin_html
-    assert 'id="admin-custom-theme-builder"' in admin_html
-    assert 'id="reload-custom-themes-btn"' in admin_html
-    assert "TO-92" in admin_html
-    assert "DIP-14" in admin_html
-    assert "DIP-8" in admin_html
-    assert "SMD 0805" in admin_html
+    assert 'class="admin-settings-shell"' in admin_html
+    assert 'id="admin-tab-kiosk"' in admin_html
+    assert 'id="admin-tab-themes"' in admin_html
+    assert 'id="admin-tab-llm"' in admin_html
+    assert 'id="admin-tab-categories"' in admin_html
+    assert 'id="admin-tab-backup"' in admin_html
 
-    # 1. Save custom theme via HTMX builder form (POST /admin/themes/save)
+    # Compact 4-row Appearance & Themes pane + Option 1 Split-View Theme Studio Drawer
+    assert 'id="open-theme-studio-btn"' in admin_html
+    assert 'id="reload-custom-themes-btn"' in admin_html
+    assert 'id="admin-active-branding-status"' in admin_html
+    assert 'id="admin-theme-studio-drawer"' in admin_html
+    assert 'id="studio-slug-preview"' in admin_html
+    assert 'id="preset-clean-light"' in admin_html
+    assert 'id="preset-deep-charcoal"' in admin_html
+    assert 'id="preset-solarized-lab"' in admin_html
+    assert 'id="preset-phosphor-crt"' in admin_html
+    assert "DIP-14" in admin_html
+    assert "TO-92" in admin_html
+    assert 'id="builder-download-css-btn"' in admin_html
+    assert 'id="builder-save-theme-btn"' in admin_html
+
+    # Alias ?tab=appearance also resolves to themes tab cleanly
+    alias_resp = await client.get("/admin?tab=appearance")
+    assert alias_resp.status_code == 200
+    assert 'id="admin-tab-themes"' in alias_resp.text
+
+    # 1. Save custom theme via HTMX Theme Studio form (POST /admin/themes/save)
     save_htmx = await client.post(
         "/admin/themes/save",
         data={
             "theme_name": "Studio Anthracite Gold",
             "theme_base": "dark",
-            "bg_canvas": "#111113",
-            "bg_surface": "#19191d",
-            "bg_surface_elevated": "#26262c",
+            "bg_canvas": "#141416",
+            "bg_surface": "#1d1d20",
+            "bg_surface_elevated": "#27272a",
             "text_heading": "#fafafa",
             "text_primary": "#e4e4e7",
             "text_muted": "#a1a1aa",
-            "border_subtle": "#2f2f37",
+            "border_subtle": "#2e2e34",
             "border_strong": "#454552",
             "btn_primary_bg": "#f59e0b",
-            "btn_primary_fg": "#111113",
+            "btn_primary_fg": "#141416",
             "accent_primary": "#f59e0b",
+            "status_warn": "#f59e0b",
+            "status_ok": "#34d399",
             "footprint_bg": "#fef3c7",
             "footprint_fg": "#18181b",
         },
@@ -589,7 +609,6 @@ async def test_admin_appearance_tab_branding_preview_and_theme_builder_save(clie
     assert "@app-logo" in save_htmx.text
     assert "@favicon" in save_htmx.text
     assert "@apple-touch-icon" in save_htmx.text
-    assert "<img " in save_htmx.text
 
     css_file = get_settings().custom_themes_dir / "studio-anthracite-gold.css"
     assert css_file.is_file()
@@ -627,7 +646,7 @@ async def test_admin_appearance_tab_branding_preview_and_theme_builder_save(clie
         json={
             "name": "Injected Theme",
             "base": "dark",
-            "tokens": {"--bg-canvas": "#121214; } body { display: none"},
+            "tokens": {"--bg-canvas": "#141416; } body { display: none"},
         },
     )
     assert bad_api.status_code == 400

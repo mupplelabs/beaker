@@ -21,6 +21,7 @@ from app.database import get_session
 from app.schemas import (
     AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
+    CategoryMoveRequest,
     CategoryRenameRequest,
     CsvMappingConfirmRequest,
     CustomThemeSaveRequest,
@@ -1002,6 +1003,25 @@ async def merge_categories_api(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/admin/categories/move")
+async def move_category_api(
+    body: CategoryMoveRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> dict[str, object]:
+    try:
+        cat = await InventoryService.move_category(
+            session,
+            category_id=body.category_id,
+            new_parent_id=body.new_parent_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"id": cat.id, "name": cat.name, "parent_id": cat.parent_id}
 
 
 @router.get("/admin/ai-usage")

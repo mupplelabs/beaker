@@ -2639,13 +2639,21 @@ async def _admin_context(
 
     allowed_tabs: list[str] = []
     if is_sys_admin:
-        allowed_tabs.extend(["llm", "appearance", "kiosk"])
+        allowed_tabs.extend(["kiosk", "themes", "llm"])
     if can_manage_cats:
         allowed_tabs.append("categories")
     if is_sys_admin:
         allowed_tabs.append("backup")
 
-    active_tab = tab if tab in allowed_tabs else allowed_tabs[0]
+    tab_aliases = {
+        "general": "kiosk",
+        "appearance": "themes",
+        "ai": "llm",
+        "catalogs": "categories",
+        "data": "backup",
+    }
+    norm_tab = tab_aliases.get((tab or "").strip().lower(), (tab or "").strip().lower())
+    active_tab = norm_tab if norm_tab in allowed_tabs else allowed_tabs[0]
 
     llm_cfg = await SettingsService.get_effective_llm_config(session)
     llm_profiles = await SettingsService.get_all_llm_profiles_public(session)
@@ -2845,11 +2853,11 @@ async def save_appearance_settings_form(
             request,
             session,
             current_user,
-            tab="appearance",
+            tab="themes",
             saved="appearance",
         )
         return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
-    return RedirectResponse(url="/admin?tab=appearance&saved=appearance", status_code=303)
+    return RedirectResponse(url="/admin?tab=themes&saved=appearance", status_code=303)
 
 
 @router.post("/admin/themes/reload")
@@ -2864,11 +2872,11 @@ async def reload_custom_themes_admin_form(
             request,
             session,
             current_user,
-            tab="appearance",
+            tab="themes",
             saved="themes_reloaded",
         )
         return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
-    return RedirectResponse(url="/admin?tab=appearance&saved=themes_reloaded", status_code=303)
+    return RedirectResponse(url="/admin?tab=themes&saved=themes_reloaded", status_code=303)
 
 
 @router.post("/admin/themes/save")
@@ -2890,6 +2898,8 @@ async def save_custom_theme_admin_form(
     btn_primary_bg: str = Form(default=""),
     btn_primary_fg: str = Form(default=""),
     accent_primary: str = Form(default=""),
+    status_warn: str = Form(default=""),
+    status_ok: str = Form(default=""),
     footprint_bg: str = Form(default=""),
     footprint_fg: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
@@ -2908,6 +2918,8 @@ async def save_custom_theme_admin_form(
         "--btn-primary-bg": btn_primary_bg,
         "--btn-primary-fg": btn_primary_fg,
         "--accent-primary": accent_primary,
+        "--amber": status_warn,
+        "--emerald": status_ok,
         "--footprint-bg": footprint_bg,
         "--footprint-fg": footprint_fg,
     }
@@ -2926,23 +2938,23 @@ async def save_custom_theme_admin_form(
                 request,
                 session,
                 current_user,
-                tab="appearance",
+                tab="themes",
                 error=str(exc),
             )
             return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
-        return RedirectResponse(url="/admin?tab=appearance", status_code=303)
+        return RedirectResponse(url="/admin?tab=themes", status_code=303)
 
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(
             request,
             session,
             current_user,
-            tab="appearance",
+            tab="themes",
             saved="theme_saved",
             saved_theme_name=created.name,
         )
         return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
-    return RedirectResponse(url="/admin?tab=appearance&saved=theme_saved", status_code=303)
+    return RedirectResponse(url="/admin?tab=themes&saved=theme_saved", status_code=303)
 
 
 @router.post("/admin/categories/create")
@@ -3012,6 +3024,51 @@ async def rename_category_admin_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
+
+
+@router.post("/admin/categories/move")
+async def move_category_admin_form(
+    request: Request,
+    category_id: int = Form(...),
+    new_parent_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    parent_val: int | None = int(new_parent_id) if new_parent_id.strip() else None
+    try:
+        await InventoryService.move_category(
+            session,
+            category_id=category_id,
+            new_parent_id=parent_val,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=categories&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="category_moved",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=categories&saved=category_moved", status_code=303)
 
 
 @router.post("/admin/categories/merge")

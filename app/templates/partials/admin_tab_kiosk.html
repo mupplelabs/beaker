@@ -15,150 +15,166 @@
   </div>
 {% endif %}
 
-<div class="split-layout">
-  <div class="panel">
-    <h2 style="margin-top: 0; font-size: 1.15rem; color: var(--text-bright);">
-      {{ t("admin.kiosk_heading") }}
-    </h2>
-
-    <form
-      action="/admin/settings/kiosk"
-      method="POST"
-      hx-post="/admin/settings/kiosk"
-      hx-target="#admin-pane-kiosk"
-      hx-swap="innerHTML"
-      hx-indicator="#kiosk-save-spinner"
-    >
-      <div class="field-group">
-        <label for="kiosk-label-format">{{ t("admin.label_format_label") }}</label>
-        <select id="kiosk-label-format" name="label_default_format">
-          <option value="62x29mm" {% if kiosk_cfg.label_default_format == "62x29mm" %}selected{% endif %}>
-            {{ t("labels.format_62x29") }}
-          </option>
-          <option value="a4" {% if kiosk_cfg.label_default_format == "a4" %}selected{% endif %}>
-            {{ t("labels.format_a4") }}
-          </option>
-        </select>
-      </div>
-
-      <div class="field-group">
-        <label for="kiosk-default-locale">{{ t("admin.locale_default_label") }}</label>
-        <select id="kiosk-default-locale" name="kiosk_default_locale">
-          <option value="en" {% if kiosk_cfg.kiosk_default_locale == "en" %}selected{% endif %}>
-            English (en)
-          </option>
-          <option value="de" {% if kiosk_cfg.kiosk_default_locale == "de" %}selected{% endif %}>
-            Deutsch (de)
-          </option>
-        </select>
-      </div>
-
-      <div class="field-group">
-        <label for="kiosk-logout-sec">{{ t("admin.auto_logout_label") }}</label>
-        <input
-          type="number"
-          inputmode="numeric"
-          min="10"
-          max="86400"
-          id="kiosk-logout-sec"
-          name="kiosk_auto_logout_seconds"
-          class="mono"
-          value="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
-        >
-      </div>
-
-      <div class="field-group">
-        <label
-          for="kiosk-force-touch"
-          style="display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-editor); cursor: pointer;"
-        >
-          <input
-            type="checkbox"
-            id="kiosk-force-touch"
-            name="kiosk_force_touch_mode"
-            value="true"
-            {% if kiosk_cfg.kiosk_force_touch_mode %}checked{% endif %}
-            style="width: 22px; height: 22px; margin-top: 2px; flex-shrink: 0;"
-          >
-          <span>
-            <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text-bright);">
-              {{ icon("pointer", size=16) }}
-              <span>{{ t("admin.force_kiosk_label") }}</span>
-            </span>
-            <span class="field-hint" style="display: block; margin-top: 2px; font-weight: 400;">
-              {{ t("admin.force_kiosk_hint") }}
-            </span>
-          </span>
-        </label>
-      </div>
-
-      <button type="submit" class="btn btn-primary" style="width: 100%;">
-        <span id="kiosk-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        {{ icon("check", size=16) }}
-        <span>{{ t("admin.save_kiosk_btn") }}</span>
-      </button>
-    </form>
-  </div>
-
-  <div class="panel">
-    <h2 style="margin-top: 0; font-size: 1.1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-      {{ icon("lock", size=17) }}
-      <span>{{ t("admin.env_readonly_heading") }}</span>
-    </h2>
-    <p style="color: var(--text-secondary); font-size: 0.88rem;">
-      {{ t("admin.env_readonly_desc") }}
-    </p>
-
-    <div class="readonly-env-grid">
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>AUTH_MODE</span>
-          <span class="badge">.env</span>
-        </div>
-        <div class="readonly-env-val">{{ readonly_env.AUTH_MODE }}</div>
-      </div>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>DATABASE_URL</span>
-          <span class="badge">.env</span>
-        </div>
-        <div class="readonly-env-val">{{ readonly_env.DATABASE_URL }}</div>
-      </div>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>DATA_DIR</span>
-          <span class="badge">.env</span>
-        </div>
-        <div class="readonly-env-val">{{ readonly_env.DATA_DIR }}</div>
-      </div>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>SECRET_KEY</span>
-          <span class="badge">.env</span>
-        </div>
-        <div class="readonly-env-val">{{ readonly_env.SECRET_KEY }}</div>
-      </div>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>PARTLENS_ENABLED</span>
-          <span class="badge">.env</span>
-        </div>
-        <div class="readonly-env-val">{{ readonly_env.PARTLENS_ENABLED | lower }}</div>
-      </div>
-
-      <div class="readonly-env-card">
-        <div class="readonly-env-key">
-          <span>{{ t("admin.footprints_status_label") }}</span>
-          <span class="badge badge-ok">Offline</span>
-        </div>
-        <div class="readonly-env-val">
-          {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
-        </div>
-      </div>
+<form
+  class="settings-card"
+  action="/admin/settings/kiosk"
+  method="POST"
+  hx-post="/admin/settings/kiosk"
+  hx-target="#admin-pane-kiosk"
+  hx-swap="innerHTML"
+  hx-indicator="#kiosk-save-spinner"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("settings", size=17) }}
+        <span>{{ t("admin.kiosk_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.kiosk_subheading") }}</p>
     </div>
   </div>
-</div>
+
+  <!-- Row 1: Default Label Format -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-label-format" class="settings-row-title">{{ t("admin.label_format_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.label_format_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="kiosk-label-format" name="label_default_format">
+        <option value="62x29mm" {% if kiosk_cfg.label_default_format == "62x29mm" %}selected{% endif %}>
+          {{ t("labels.format_62x29") }}
+        </option>
+        <option value="a4" {% if kiosk_cfg.label_default_format == "a4" %}selected{% endif %}>
+          {{ t("labels.format_a4") }}
+        </option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Row 2: Default Workshop Language -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-default-locale" class="settings-row-title">{{ t("admin.locale_default_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.locale_default_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="kiosk-default-locale" name="kiosk_default_locale">
+        <option value="en" {% if kiosk_cfg.kiosk_default_locale == "en" %}selected{% endif %}>
+          English (en)
+        </option>
+        <option value="de" {% if kiosk_cfg.kiosk_default_locale == "de" %}selected{% endif %}>
+          Deutsch (de)
+        </option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Row 3: Kiosk Inactivity Auto-Logout -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-logout-sec" class="settings-row-title">{{ t("admin.auto_logout_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.auto_logout_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="number"
+        inputmode="numeric"
+        min="10"
+        max="86400"
+        id="kiosk-logout-sec"
+        name="kiosk_auto_logout_seconds"
+        class="mono"
+        value="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
+        style="min-inline-size: 130px; max-inline-size: 150px;"
+      >
+    </div>
+  </div>
+
+  <!-- Row 4: Force Touch-Kiosk Mode on Desktop -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-force-touch" class="settings-row-title">{{ t("admin.force_kiosk_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.force_kiosk_hint") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <label class="settings-switch" for="kiosk-force-touch" aria-label="{{ t('admin.force_kiosk_label') }}">
+        <input
+          type="checkbox"
+          id="kiosk-force-touch"
+          name="kiosk_force_touch_mode"
+          value="true"
+          {% if kiosk_cfg.kiosk_force_touch_mode %}checked{% endif %}
+        >
+        <span class="settings-switch-track" aria-hidden="true"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-card-footer">
+    <button type="submit" id="save-kiosk-settings-btn" class="btn btn-primary">
+      <span id="kiosk-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.save_kiosk_btn") }}</span>
+    </button>
+  </div>
+</form>
+
+<!-- Read-Only System Status & Environment Boundary -->
+<section class="settings-card" aria-labelledby="readonly-system-status-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="readonly-system-status-heading" class="settings-card-title">
+        {{ icon("lock", size=17) }}
+        <span>{{ t("admin.env_readonly_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.env_readonly_desc") }}</p>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title mono">AUTH_MODE</span>
+      <p class="settings-row-desc">{{ t("admin.env_auth_mode_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="badge mono">.env</span>
+      <span class="mono" style="font-size: 0.84rem; font-weight: 600;">{{ readonly_env.AUTH_MODE }}</span>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title mono">DATABASE_URL</span>
+      <p class="settings-row-desc">{{ t("admin.env_db_url_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="badge mono">.env</span>
+      <span class="mono" style="font-size: 0.8rem; word-break: break-all;">{{ readonly_env.DATABASE_URL }}</span>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.footprints_status_label") }}</span>
+      <p class="settings-row-desc">{{ t("admin.footprints_status_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>Offline</span></span>
+      <span class="mono" style="font-size: 0.82rem; font-weight: 600;">
+        {{ t("admin.footprints_status_val", total=readonly_env.footprints_indexed, graphics=readonly_env.footprints_with_graphics) }}
+      </span>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title mono">DATA_DIR · PARTLENS_ENABLED</span>
+      <p class="settings-row-desc">{{ t("admin.env_data_dir_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="mono" style="font-size: 0.8rem;">{{ readonly_env.DATA_DIR }}</span>
+      <span class="badge mono">PartLens: {{ readonly_env.PARTLENS_ENABLED | lower }}</span>
+    </div>
+  </div>
+</section>

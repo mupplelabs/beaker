@@ -95,6 +95,21 @@ window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, ac
     }
     brandImg.dataset.fallbackBase = activeBase;
   }
+
+  // Keep Admin -> Appearance & Themes Row 3 branding paths in sync when switching live
+  const stNow = window.resolveBeakerThemeState(activeMode);
+  if (stNow && stNow.branding) {
+    const syncBrandRow = (imgId, pathId, url) => {
+      if (!url) return;
+      const imgEl = document.getElementById(imgId);
+      const pathEl = document.getElementById(pathId);
+      if (imgEl && imgEl.getAttribute("src") !== url) imgEl.setAttribute("src", url);
+      if (pathEl) pathEl.textContent = url.split("?")[0];
+    };
+    syncBrandRow("admin-branding-preview-logo", "admin-branding-path-logo", stNow.branding.app_logo);
+    syncBrandRow("admin-branding-preview-favicon", "admin-branding-path-favicon", stNow.branding.favicon);
+    syncBrandRow("admin-branding-preview-touch", "admin-branding-path-touch", stNow.branding.apple_touch_icon);
+  }
 };
 
 window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegistry, nextDefault) {
@@ -4905,13 +4920,22 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // Accessible Reactive Single-Row Admin Tablist Controller (Zero Reload)
+  // Accessible Reactive 2-Column Admin Settings Controller + Theme Studio Drawer
   // -----------------------------------------------------------------------
-  Alpine.data("adminTabs", (initialTab = "llm", allowedTabs = []) => ({
+  const ADMIN_TAB_ALIASES = {
+    general: "kiosk",
+    appearance: "themes",
+    ai: "llm",
+    catalogs: "categories",
+    data: "backup",
+  };
+
+  Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
     activeTab: initialTab,
+    themeStudioOpen: false,
     allowed: Array.isArray(allowedTabs) && allowedTabs.length
       ? allowedTabs
-      : ["llm", "kiosk", "categories", "backup"],
+      : ["kiosk", "themes", "llm", "categories", "backup"],
 
     init() {
       this.syncFromUrl();
@@ -4919,12 +4943,24 @@ document.addEventListener("alpine:init", () => {
       window.addEventListener("hashchange", () => this.syncFromUrl());
     },
 
+    normalizeTabKey(raw) {
+      const clean = String(raw || "").trim().toLowerCase();
+      return ADMIN_TAB_ALIASES[clean] || clean;
+    },
+
     syncFromUrl() {
       try {
         const url = new URL(window.location.href);
-        const hashTab = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
-        const queryTab = (url.searchParams.get("tab") || "").trim();
-        const candidate = hashTab || queryTab;
+        const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+        const queryRaw = (url.searchParams.get("tab") || "").trim();
+        if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
+          if (this.allowed.includes("themes")) {
+            this.activeTab = "themes";
+            this.themeStudioOpen = true;
+            return;
+          }
+        }
+        const candidate = this.normalizeTabKey(queryRaw || hashRaw);
         if (candidate && this.allowed.includes(candidate)) {
           this.activeTab = candidate;
         }
@@ -4932,27 +4968,52 @@ document.addEventListener("alpine:init", () => {
     },
 
     selectTab(tabKey, focusTab = false) {
-      if (!this.allowed.includes(tabKey)) return;
-      this.activeTab = tabKey;
+      const resolved = this.normalizeTabKey(tabKey);
+      if (!this.allowed.includes(resolved)) return;
+      this.activeTab = resolved;
+      if (resolved !== "themes") {
+        this.themeStudioOpen = false;
+      }
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set("tab", tabKey);
+        url.searchParams.set("tab", resolved);
+        url.searchParams.delete("studio");
         url.searchParams.delete("saved");
         url.searchParams.delete("error");
         url.searchParams.delete("merged");
         url.searchParams.delete("backup_created");
         url.searchParams.delete("imported");
         url.searchParams.delete("skipped");
-        url.hash = tabKey;
-        window.history.replaceState({ tab: tabKey }, "", url.toString());
+        url.hash = "";
+        window.history.replaceState({ tab: resolved }, "", url.toString());
       } catch (_err) {}
 
       this.$nextTick(() => {
-        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${tabKey}"]`);
+        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
         if (btn) {
           btn.scrollIntoView({ block: "nearest", inline: "nearest" });
           if (focusTab) btn.focus();
         }
+      });
+    },
+
+    openThemeStudio() {
+      if (!this.allowed.includes("themes")) return;
+      if (this.activeTab !== "themes") {
+        this.selectTab("themes", false);
+      }
+      this.themeStudioOpen = true;
+      this.$nextTick(() => {
+        const input = document.getElementById("builder-theme-name");
+        if (input) input.focus();
+      });
+    },
+
+    closeThemeStudio() {
+      this.themeStudioOpen = false;
+      this.$nextTick(() => {
+        const trigger = document.getElementById("open-theme-studio-btn");
+        if (trigger) trigger.focus();
       });
     },
 
@@ -4963,9 +5024,9 @@ document.addEventListener("alpine:init", () => {
         (b) => b.getAttribute("data-tab-key") === this.activeTab
       );
       let nextIdx = -1;
-      if (event.key === "ArrowRight") {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
         nextIdx = (currentIdx + 1) % tabs.length;
-      } else if (event.key === "ArrowLeft") {
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
         nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
       } else if (event.key === "Home") {
         nextIdx = 0;
@@ -5191,51 +5252,117 @@ document.addEventListener("alpine:init", () => {
     },
   }));
 
-  const THEME_BUILDER_PRESETS = {
-    dark: {
-      bgCanvas: "#121214",
-      bgSurface: "#18181b",
-      bgSurfaceElevated: "#27272a",
-      textHeading: "#fafafa",
-      textPrimary: "#e4e4e7",
-      textMuted: "#a1a1aa",
-      borderSubtle: "#2e2e34",
-      borderStrong: "#3f3f46",
-      btnPrimaryBg: "#e5e5e5",
-      btnPrimaryFg: "#121214",
-      accentPrimary: "#3b82f6",
-      footprintBg: "#f4f4f5",
-      footprintFg: "#18181b",
+  const THEME_STUDIO_STARTER_PRESETS = {
+    clean_light: {
+      label: "Clean Light",
+      base: "light",
+      tokens: {
+        bgCanvas: "#fafafa",
+        bgSurface: "#ffffff",
+        bgSurfaceElevated: "#f4f4f5",
+        textHeading: "#09090b",
+        textPrimary: "#18181b",
+        textMuted: "#71717a",
+        borderSubtle: "#e2e8f0",
+        borderStrong: "#cbd5e1",
+        btnPrimaryBg: "#171717",
+        btnPrimaryFg: "#ffffff",
+        accentPrimary: "#2563eb",
+        statusWarn: "#d97706",
+        statusOk: "#10b981",
+        footprintBg: "#f8fafc",
+        footprintFg: "#0f172a",
+      },
     },
-    light: {
-      bgCanvas: "#fafafa",
-      bgSurface: "#ffffff",
-      bgSurfaceElevated: "#f4f4f5",
-      textHeading: "#09090b",
-      textPrimary: "#18181b",
-      textMuted: "#71717a",
-      borderSubtle: "#e2e8f0",
-      borderStrong: "#cbd5e1",
-      btnPrimaryBg: "#171717",
-      btnPrimaryFg: "#ffffff",
-      accentPrimary: "#2563eb",
-      footprintBg: "#f8fafc",
-      footprintFg: "#0f172a",
+    deep_charcoal: {
+      label: "Deep Charcoal",
+      base: "dark",
+      tokens: {
+        bgCanvas: "#141416",
+        bgSurface: "#1d1d20",
+        bgSurfaceElevated: "#27272a",
+        textHeading: "#fafafa",
+        textPrimary: "#e4e4e7",
+        textMuted: "#a1a1aa",
+        borderSubtle: "#2e2e34",
+        borderStrong: "#3f3f46",
+        btnPrimaryBg: "#e5e5e5",
+        btnPrimaryFg: "#141416",
+        accentPrimary: "#3b82f6",
+        statusWarn: "#d97706",
+        statusOk: "#34d399",
+        footprintBg: "#f4f4f5",
+        footprintFg: "#18181b",
+      },
+    },
+    solarized_lab: {
+      label: "Solarized Lab",
+      base: "dark",
+      tokens: {
+        bgCanvas: "#002b36",
+        bgSurface: "#073642",
+        bgSurfaceElevated: "#0e4756",
+        textHeading: "#fdf6e3",
+        textPrimary: "#eee8d5",
+        textMuted: "#93a1a1",
+        borderSubtle: "#195463",
+        borderStrong: "#2aa198",
+        btnPrimaryBg: "#eee8d5",
+        btnPrimaryFg: "#002b36",
+        accentPrimary: "#2aa198",
+        statusWarn: "#cb4b16",
+        statusOk: "#859900",
+        footprintBg: "#fdf6e3",
+        footprintFg: "#073642",
+      },
+    },
+    phosphor_crt: {
+      label: "Phosphor CRT",
+      base: "dark",
+      tokens: {
+        bgCanvas: "#07110b",
+        bgSurface: "#0d1c13",
+        bgSurfaceElevated: "#142b1d",
+        textHeading: "#e6ffec",
+        textPrimary: "#a7f3c1",
+        textMuted: "#5eb87e",
+        borderSubtle: "#1f472e",
+        borderStrong: "#2ea057",
+        btnPrimaryBg: "#33ff66",
+        btnPrimaryFg: "#07110b",
+        accentPrimary: "#33ff66",
+        statusWarn: "#ffcc00",
+        statusOk: "#33ff66",
+        footprintBg: "#e6ffec",
+        footprintFg: "#07110b",
+      },
     },
   };
 
   Alpine.data("customThemeBuilder", () => ({
-    themeName: "Workbench Charcoal Custom",
+    themeName: "Deep Charcoal Studio",
     themeBase: "dark",
+    activePreset: "deep_charcoal",
     appLogo: "",
     favicon: "",
     appleTouchIcon: "",
-    tokens: { ...THEME_BUILDER_PRESETS.dark },
+    tokens: { ...THEME_STUDIO_STARTER_PRESETS.deep_charcoal.tokens },
+
+    applyStarterPreset(presetKey, updateName = false) {
+      const entry =
+        THEME_STUDIO_STARTER_PRESETS[presetKey] ||
+        THEME_STUDIO_STARTER_PRESETS.deep_charcoal;
+      this.activePreset = presetKey in THEME_STUDIO_STARTER_PRESETS ? presetKey : "deep_charcoal";
+      this.themeBase = entry.base;
+      this.tokens = { ...entry.tokens };
+      if (updateName) {
+        this.themeName = `${entry.label} Custom`;
+      }
+    },
 
     applyPreset(baseMode) {
-      const norm = String(baseMode || "dark").toLowerCase() === "light" ? "light" : "dark";
-      this.themeBase = norm;
-      this.tokens = { ...THEME_BUILDER_PRESETS[norm] };
+      const norm = String(baseMode || "dark").toLowerCase() === "light" ? "clean_light" : "deep_charcoal";
+      this.applyStarterPreset(norm, false);
     },
 
     slugify(raw) {
@@ -5292,11 +5419,14 @@ document.addEventListener("alpine:init", () => {
         "  --border-default: var(--border-subtle);",
         `  --border-strong: ${tk.borderStrong};`,
         "",
-        "  /* Primary Button & Accent */",
+        "  /* Primary Button, Accent & Status */",
         `  --btn-primary-bg: ${tk.btnPrimaryBg};`,
         `  --btn-primary-fg: ${tk.btnPrimaryFg};`,
         `  --btn-primary-hover: ${tk.btnPrimaryBg};`,
         `  --accent-primary: ${tk.accentPrimary};`,
+        `  --amber: ${tk.statusWarn};`,
+        `  --emerald: ${tk.statusOk};`,
+        `  --accent: ${tk.statusOk};`,
         "",
         "  /* Footprint & Package Symbols (TO-92, DIP-14, DIP-8, SMD) */",
         `  --footprint-bg: ${tk.footprintBg};`,

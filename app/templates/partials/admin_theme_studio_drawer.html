@@ -1,0 +1,458 @@
+<!-- =========================================================================
+     Option 1: Dedicated Split-View Theme Studio Slide-Over Drawer
+     Opened via "Open Theme Studio ↗" inside /admin?tab=themes
+     ========================================================================= -->
+<div
+  id="theme-studio-backdrop"
+  class="theme-studio-backdrop"
+  x-show="themeStudioOpen"
+  x-cloak
+  @click="closeThemeStudio()"
+  aria-hidden="true"
+></div>
+
+<aside
+  id="admin-theme-studio-drawer"
+  class="theme-studio-drawer"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="theme-studio-title"
+  x-show="themeStudioOpen"
+  x-cloak
+  x-data="customThemeBuilder()"
+>
+  <form
+    id="custom-theme-builder-form"
+    action="/admin/themes/save"
+    method="POST"
+    hx-post="/admin/themes/save"
+    hx-target="#admin-pane-themes"
+    hx-swap="innerHTML"
+    hx-indicator="#theme-builder-save-spinner"
+    @htmx:after-request="if ($event.detail.successful) closeThemeStudio()"
+    style="display: flex; flex-direction: column; block-size: 100%; min-block-size: 0;"
+  >
+    <!-- Header -->
+    <header class="theme-studio-header">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-inline-size: 0;">
+        <h2 id="theme-studio-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+          {{ icon("palette", size=18) }}
+          <span>{{ t("admin.studio_title") }}</span>
+        </h2>
+        <span id="studio-slug-preview" class="badge mono" style="font-size: 0.75rem;">
+          <span x-text="'/data/custom_themes/' + slugify(themeName) + '.css'">/data/custom_themes/deep-charcoal-studio.css</span>
+        </span>
+      </div>
+      <button
+        type="button"
+        id="close-theme-studio-btn"
+        class="btn btn-icon-compact"
+        @click="closeThemeStudio()"
+        title="{{ t('common.close') }}"
+        aria-label="{{ t('common.close') }}"
+      >
+        {{ icon("x", size=18) }}
+      </button>
+    </header>
+
+    <!-- Split Body: Left Controls & Accordions | Right Real-Time Beaker Preview -->
+    <div class="theme-studio-body">
+      <!-- Left Pane: Theme Name + Starter Presets + 3 Collapsible Token Accordions -->
+      <div class="theme-studio-controls">
+        <div style="display: grid; grid-template-columns: 1fr 135px; gap: 10px;">
+          <div class="color-token-field">
+            <label for="builder-theme-name">{{ t("admin.builder_name_label") }}</label>
+            <input
+              type="text"
+              id="builder-theme-name"
+              name="theme_name"
+              x-model="themeName"
+              placeholder="{{ t('admin.builder_name_placeholder') }}"
+              required
+              style="min-block-size: 36px; padding: 6px 10px; font-size: 0.86rem;"
+            >
+          </div>
+          <div class="color-token-field">
+            <label for="builder-theme-base">{{ t("admin.builder_base_label") }}</label>
+            <select
+              id="builder-theme-base"
+              name="theme_base"
+              x-model="themeBase"
+              style="min-block-size: 36px; padding: 6px 10px; font-size: 0.84rem;"
+            >
+              <option value="dark">dark</option>
+              <option value="light">light</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- 4 Starter Presets -->
+        <div>
+          <div style="font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 6px;">
+            {{ t("admin.studio_presets_label") }}
+          </div>
+          <div class="studio-preset-grid">
+            <button
+              type="button"
+              id="preset-clean-light"
+              class="studio-preset-btn"
+              :class="activePreset === 'clean_light' ? 'is-active' : ''"
+              @click="applyStarterPreset('clean_light', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #fafafa;"></span>
+              <span>Clean Light</span>
+            </button>
+            <button
+              type="button"
+              id="preset-deep-charcoal"
+              class="studio-preset-btn"
+              :class="activePreset === 'deep_charcoal' ? 'is-active' : ''"
+              @click="applyStarterPreset('deep_charcoal', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #1d1d20;"></span>
+              <span>Deep Charcoal</span>
+            </button>
+            <button
+              type="button"
+              id="preset-solarized-lab"
+              class="studio-preset-btn"
+              :class="activePreset === 'solarized_lab' ? 'is-active' : ''"
+              @click="applyStarterPreset('solarized_lab', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #073642;"></span>
+              <span>Solarized Lab</span>
+            </button>
+            <button
+              type="button"
+              id="preset-phosphor-crt"
+              class="studio-preset-btn"
+              :class="activePreset === 'phosphor_crt' ? 'is-active' : ''"
+              @click="applyStarterPreset('phosphor_crt', true)"
+            >
+              <span class="studio-preset-swatch" style="background: #33ff66;"></span>
+              <span>Phosphor CRT</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible Group 1: Surfaces & Borders -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_surfaces_borders") }}</summary>
+          <div class="studio-token-accordion-body">
+            <div class="color-token-field">
+              <label for="tok-bg-canvas">--bg-canvas</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.bgCanvas" aria-label="--bg-canvas">
+                <input type="text" id="tok-bg-canvas" name="bg_canvas" class="mono color-token-hex" x-model="tokens.bgCanvas">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-bg-surface">--bg-surface</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.bgSurface" aria-label="--bg-surface">
+                <input type="text" id="tok-bg-surface" name="bg_surface" class="mono color-token-hex" x-model="tokens.bgSurface">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-bg-elevated">--bg-surface-elevated</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.bgSurfaceElevated" aria-label="--bg-surface-elevated">
+                <input type="text" id="tok-bg-elevated" name="bg_surface_elevated" class="mono color-token-hex" x-model="tokens.bgSurfaceElevated">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-border-subtle">--border-subtle</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.borderSubtle" aria-label="--border-subtle">
+                <input type="text" id="tok-border-subtle" name="border_subtle" class="mono color-token-hex" x-model="tokens.borderSubtle">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-border-strong">--border-strong</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.borderStrong" aria-label="--border-strong">
+                <input type="text" id="tok-border-strong" name="border_strong" class="mono color-token-hex" x-model="tokens.borderStrong">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-text-heading">--text-heading</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.textHeading" aria-label="--text-heading">
+                <input type="text" id="tok-text-heading" name="text_heading" class="mono color-token-hex" x-model="tokens.textHeading">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-text-primary">--text-primary</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.textPrimary" aria-label="--text-primary">
+                <input type="text" id="tok-text-primary" name="text_primary" class="mono color-token-hex" x-model="tokens.textPrimary">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-text-muted">--text-muted</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.textMuted" aria-label="--text-muted">
+                <input type="text" id="tok-text-muted" name="text_muted" class="mono color-token-hex" x-model="tokens.textMuted">
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Collapsible Group 2: Controls & Status -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_controls_status") }}</summary>
+          <div class="studio-token-accordion-body">
+            <div class="color-token-field">
+              <label for="tok-btn-bg">--btn-primary-bg</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryBg" aria-label="--btn-primary-bg">
+                <input type="text" id="tok-btn-bg" name="btn_primary_bg" class="mono color-token-hex" x-model="tokens.btnPrimaryBg">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-btn-fg">--btn-primary-fg</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryFg" aria-label="--btn-primary-fg">
+                <input type="text" id="tok-btn-fg" name="btn_primary_fg" class="mono color-token-hex" x-model="tokens.btnPrimaryFg">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-accent-primary">--accent-primary</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.accentPrimary" aria-label="--accent-primary">
+                <input type="text" id="tok-accent-primary" name="accent_primary" class="mono color-token-hex" x-model="tokens.accentPrimary">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-status-warn">--amber (Low Stock)</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.statusWarn" aria-label="--amber">
+                <input type="text" id="tok-status-warn" name="status_warn" class="mono color-token-hex" x-model="tokens.statusWarn">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-status-ok">--emerald (In Stock)</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.statusOk" aria-label="--emerald">
+                <input type="text" id="tok-status-ok" name="status_ok" class="mono color-token-hex" x-model="tokens.statusOk">
+              </div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Collapsible Group 3: Footprint Contrast & Branding -->
+        <details class="studio-token-accordion" open>
+          <summary>{{ t("admin.studio_group_footprints_branding") }}</summary>
+          <div class="studio-token-accordion-body">
+            <div class="color-token-field">
+              <label for="tok-footprint-bg">--footprint-bg</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.footprintBg" aria-label="--footprint-bg">
+                <input type="text" id="tok-footprint-bg" name="footprint_bg" class="mono color-token-hex" x-model="tokens.footprintBg">
+              </div>
+            </div>
+            <div class="color-token-field">
+              <label for="tok-footprint-fg">--footprint-fg</label>
+              <div class="color-token-input-row">
+                <input type="color" class="color-token-swatch" x-model="tokens.footprintFg" aria-label="--footprint-fg">
+                <input type="text" id="tok-footprint-fg" name="footprint_fg" class="mono color-token-hex" x-model="tokens.footprintFg">
+              </div>
+            </div>
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="builder-app-logo">@app-logo</label>
+              <input
+                type="text"
+                id="builder-app-logo"
+                name="app_logo"
+                class="mono color-token-hex"
+                x-model="appLogo"
+                placeholder="/custom-themes/assets/my-logo.svg"
+              >
+            </div>
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="builder-touch-icon">@apple-touch-icon</label>
+              <input
+                type="text"
+                id="builder-touch-icon"
+                name="apple_touch_icon"
+                class="mono color-token-hex"
+                x-model="appleTouchIcon"
+                placeholder="/custom-themes/assets/my-touch-180.png"
+              >
+            </div>
+            <div class="color-token-field" style="grid-column: 1 / -1;">
+              <label for="builder-favicon">@favicon ({{ t("common.optional") }})</label>
+              <input
+                type="text"
+                id="builder-favicon"
+                name="favicon"
+                class="mono color-token-hex"
+                x-model="favicon"
+                placeholder="/custom-themes/assets/my-favicon.svg"
+              >
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Right Pane: Real-Time Interactive Preview of Beaker KPI Cards, Buttons, Low-Stock Badge & DIP-14 / TO-92 Footprint Chips -->
+      <div class="theme-studio-preview-pane">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <span style="font-size: 0.74rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary);">
+            {{ t("admin.builder_preview_label") }}
+          </span>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);" x-text="'@base: ' + themeBase"></span>
+        </div>
+
+        <div
+          id="theme-builder-live-preview"
+          class="studio-preview-stage"
+          :style="`background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle}; color:${tokens.textPrimary};`"
+        >
+          <!-- Mini App-Bar & Action Buttons -->
+          <div
+            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 8px; flex-wrap: wrap;"
+            :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+          >
+            <div style="display: inline-flex; align-items: center; gap: 8px;">
+              <span
+                style="inline-size: 26px; block-size: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;"
+                :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textHeading}; border:1px solid ${tokens.borderSubtle};`"
+              >{{ icon("beaker", size=15) }}</span>
+              <strong style="font-size: 0.88rem; letter-spacing: 0.04em;" :style="`color:${tokens.textHeading};`" x-text="themeName || 'BEAKER'"></strong>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span
+                class="preview-demo-btn"
+                :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textPrimary}; border:1px solid ${tokens.borderStrong};`"
+              >{{ icon("qr-scan", size=14) }} <span>{{ t("admin.builder_preview_secondary_btn") }}</span></span>
+              <span
+                class="preview-demo-btn"
+                :style="`background:${tokens.btnPrimaryBg}; color:${tokens.btnPrimaryFg};`"
+              >{{ icon("camera", size=14) }} <span>{{ t("admin.builder_preview_primary_btn") }}</span></span>
+            </div>
+          </div>
+
+          <!-- Beaker KPI Cards (Tracked Parts & Low-Stock Restock Alerts) -->
+          <div class="studio-preview-kpi-grid">
+            <div
+              class="studio-preview-kpi"
+              :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <span style="font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;" :style="`color:${tokens.textMuted};`">
+                {{ t("dashboard.stat_items") }}
+              </span>
+              <span class="mono" style="font-size: 1.35rem; font-weight: 800;" :style="`color:${tokens.textHeading};`">128</span>
+              <span style="font-size: 0.74rem;" :style="`color:${tokens.statusOk};`">● Electronics MVP</span>
+            </div>
+
+            <div
+              class="studio-preview-kpi"
+              :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.statusWarn};`"
+            >
+              <span style="font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;" :style="`color:${tokens.textMuted};`">
+                {{ t("dashboard.stat_restock") }}
+              </span>
+              <span class="mono" style="font-size: 1.35rem; font-weight: 800;" :style="`color:${tokens.statusWarn};`">4</span>
+              <span style="font-size: 0.74rem;" :style="`color:${tokens.textMuted};`">{{ t("dashboard.low_stock_badge") }}</span>
+            </div>
+          </div>
+
+          <!-- Component Rows with Low-Stock Badge & DIP-14 / TO-92 Footprint Chips -->
+          <div
+            style="display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px;"
+            :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle};`"
+          >
+            <div
+              class="studio-preview-part-row"
+              :style="`background:${tokens.bgCanvas}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span
+                  class="studio-fp-chip"
+                  :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
+                >
+                  <svg width="20" height="16" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="6" width="22" height="10" rx="1"/>
+                    <path d="M3 9a2 2 0 0 1 0 4"/>
+                    <line x1="6" y1="3" x2="6" y2="6"/><line x1="11" y1="3" x2="11" y2="6"/><line x1="17" y1="3" x2="17" y2="6"/><line x1="22" y1="3" x2="22" y2="6"/>
+                    <line x1="6" y1="16" x2="6" y2="19"/><line x1="11" y1="16" x2="11" y2="19"/><line x1="17" y1="16" x2="17" y2="19"/><line x1="22" y1="16" x2="22" y2="19"/>
+                  </svg>
+                  <span>DIP-14</span>
+                </span>
+                <div>
+                  <strong style="font-size: 0.85rem; display: block;" :style="`color:${tokens.textHeading};`">CD4011BE Quad NAND</strong>
+                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0018 · 3V–18V</span>
+                </div>
+              </div>
+              <span
+                class="mono"
+                style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;"
+                :style="`color:${tokens.statusWarn}; border:1px solid ${tokens.statusWarn}; background:${tokens.bgSurface};`"
+              >
+                {{ icon("alert-triangle", size=12) }}
+                <span>{{ t("dashboard.low_stock_badge") }} · 1 pcs</span>
+              </span>
+            </div>
+
+            <div
+              class="studio-preview-part-row"
+              :style="`background:${tokens.bgCanvas}; border:1px solid ${tokens.borderSubtle};`"
+            >
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span
+                  class="studio-fp-chip"
+                  :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
+                >
+                  <svg width="20" height="16" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 12a8 8 0 0 1 16 0Z"/>
+                    <line x1="9" y1="12" x2="9" y2="19"/>
+                    <line x1="14" y1="12" x2="14" y2="19"/>
+                    <line x1="19" y1="12" x2="19" y2="19"/>
+                  </svg>
+                  <span>TO-92</span>
+                </span>
+                <div>
+                  <strong style="font-size: 0.85rem; display: block;" :style="`color:${tokens.textHeading};`">2N2222A NPN Transistor</strong>
+                  <span class="mono" style="font-size: 0.72rem;" :style="`color:${tokens.textMuted};`">BKR-0022 · 40V · 600mA</span>
+                </div>
+              </div>
+              <span
+                class="mono"
+                style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;"
+                :style="`color:${tokens.statusOk}; border:1px solid ${tokens.statusOk}; background:${tokens.bgSurface};`"
+              >
+                {{ icon("check", size=12) }}
+                <span>{{ t("dashboard.in_stock_badge") }} · 25 pcs</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sticky Drawer Footer: Download .css & Save to /data/custom_themes/ -->
+    <footer class="theme-studio-footer">
+      <button
+        type="button"
+        id="builder-download-css-btn"
+        class="btn"
+        @click="downloadCss()"
+      >
+        {{ icon("download", size=16) }}
+        <span>{{ t("admin.studio_download_btn") }}</span>
+      </button>
+
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <button type="button" class="btn" @click="closeThemeStudio()">
+          {{ t("common.cancel") }}
+        </button>
+        <button type="submit" id="builder-save-theme-btn" class="btn btn-primary">
+          <span id="theme-builder-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=16) }}
+          <span>{{ t("admin.studio_save_btn") }}</span>
+        </button>
+      </div>
+    </footer>
+  </form>
+</aside>

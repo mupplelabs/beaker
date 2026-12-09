@@ -38,27 +38,34 @@
   }
 </script>
 
-<div class="split-layout">
-  <!-- Left Column: Global Default Theme & Installed Custom Themes + Branding Previews -->
-  <div class="panel">
-    <h2 style="margin-top: 0; font-size: 1.12rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-      {{ icon("monitor", size=17) }}
-      <span>{{ t("admin.theme_default_label") }}</span>
-    </h2>
-    <p class="field-hint" style="margin: 4px 0 14px;">
-      {{ t("admin.theme_default_desc") }}
-    </p>
+<!-- Compact 4-Row Appearance & Themes Card -->
+<section class="settings-card" aria-labelledby="appearance-card-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="appearance-card-heading" class="settings-card-title">
+        {{ icon("palette", size=17) }}
+        <span>{{ t("admin.tab_themes") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.appearance_subheading") }}</p>
+    </div>
+  </div>
 
-    <form
-      action="/admin/settings/appearance"
-      method="POST"
-      hx-post="/admin/settings/appearance"
-      hx-target="#admin-pane-appearance"
-      hx-swap="innerHTML"
-      hx-indicator="#appearance-save-spinner"
-    >
-      <div class="field-group">
-        <label for="kiosk-default-theme" class="visually-hidden">{{ t("admin.theme_default_label") }}</label>
+  <!-- Row 1: Global Default Theme (SystemSetting) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-default-theme" class="settings-row-title">{{ t("admin.theme_default_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.theme_default_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/settings/appearance"
+        method="POST"
+        hx-post="/admin/settings/appearance"
+        hx-target="#admin-pane-themes"
+        hx-swap="innerHTML"
+        hx-indicator="#appearance-save-spinner"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+      >
         <select id="kiosk-default-theme" name="kiosk_default_theme">
           <optgroup label="{{ t('admin.theme_builtin_group') }}">
             <option value="system" {% if kiosk_cfg.kiosk_default_theme == "system" %}selected{% endif %}>
@@ -81,444 +88,105 @@
             </optgroup>
           {% endif %}
         </select>
-      </div>
+        <button type="submit" id="save-appearance-default-btn" class="btn btn-primary" style="padding: 7px 14px; min-block-size: 38px;">
+          <span id="appearance-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=15) }}
+          <span>{{ t("admin.save_short_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
 
-      <button type="submit" id="save-appearance-default-btn" class="btn btn-primary" style="width: 100%;">
-        <span id="appearance-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-        {{ icon("check", size=16) }}
-        <span>{{ t("admin.save_appearance_btn") }}</span>
-      </button>
-    </form>
-
-    <!-- Installed Custom Themes (/data/custom_themes/*.css) & Active Branding Preview -->
-    <div style="margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border-subtle);">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-        <h3 style="margin: 0; font-size: 1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 7px;">
-          {{ icon("palette", size=17) }}
-          <span>{{ t("admin.custom_themes_heading") }}</span>
-        </h3>
-        <form
-          action="/admin/themes/reload"
-          method="POST"
-          hx-post="/admin/themes/reload"
-          hx-target="#admin-pane-appearance"
-          hx-swap="innerHTML"
-          hx-indicator="#themes-reload-spinner"
-        >
-          <button type="submit" id="reload-custom-themes-btn" class="btn" style="padding: 7px 12px; font-size: 0.84rem;">
-            <span id="themes-reload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-            {{ icon("refresh-cw", size=15) }}
-            <span>{{ t("admin.reload_themes_btn") }}</span>
-          </button>
-        </form>
-      </div>
-
-      <p class="field-hint" style="margin: 6px 0 12px;">
-        {{ t("admin.custom_themes_desc") }}
-      </p>
-
+  <!-- Row 2: Custom Themes (/data/custom_themes/*.css) Chip List + Reload Custom Themes -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.custom_themes_heading") }}</span>
+      <p class="settings-row-desc">{{ t("admin.custom_themes_desc") }}</p>
       {% if custom_themes %}
-        <div class="custom-theme-list">
+        <div class="theme-file-chip-list" style="margin-top: 8px;">
           {% for ct in custom_themes %}
-            <div class="custom-theme-card" data-custom-theme-id="{{ ct.id }}">
-              <div class="custom-theme-card-top">
-                <div style="min-inline-size: 0;">
-                  <strong style="color: var(--text-bright);">{{ ct.name }}</strong>
-                  <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary); margin-inline-start: 6px;">
-                    {{ ct.filename }}
-                  </span>
-                  <span class="badge mono" style="margin-inline-start: 6px;">@base: {{ ct.base }}</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn"
-                  style="padding: 5px 10px; min-block-size: 32px; font-size: 0.78rem;"
-                  onclick="window.setBeakerTheme({{ ct.id | tojson }})"
-                >
-                  {{ icon("sparkles", size=14) }}
-                  <span>{{ t("admin.theme_activate_btn") }}</span>
-                </button>
-              </div>
-
-              <!-- Active Branding Previews (@app-logo, @favicon, @apple-touch-icon) -->
-              <div class="branding-preview-strip" aria-label="{{ ct.name }} branding">
-                <div class="branding-preview-tile {% if ct.branding.is_custom_logo %}is-custom{% endif %}">
-                  <span class="branding-preview-thumb">
-                    <img src="{{ ct.branding.app_logo }}" alt="{{ ct.name }} @app-logo" loading="lazy">
-                  </span>
-                  <span class="branding-preview-meta">
-                    <span class="branding-preview-tag">@app-logo</span>
-                    <span class="branding-preview-status">
-                      {{ t("admin.branding_override_badge") if ct.branding.is_custom_logo else t("admin.branding_default_badge") }}
-                    </span>
-                  </span>
-                </div>
-
-                <div class="branding-preview-tile {% if ct.branding.is_custom_favicon %}is-custom{% endif %}">
-                  <span class="branding-preview-thumb">
-                    <img src="{{ ct.branding.favicon }}" alt="{{ ct.name }} @favicon" loading="lazy">
-                  </span>
-                  <span class="branding-preview-meta">
-                    <span class="branding-preview-tag">@favicon</span>
-                    <span class="branding-preview-status">
-                      {{ t("admin.branding_override_badge") if ct.branding.is_custom_favicon else t("admin.branding_default_badge") }}
-                    </span>
-                  </span>
-                </div>
-
-                <div class="branding-preview-tile {% if ct.branding.is_custom_apple_touch_icon %}is-custom{% endif %}">
-                  <span class="branding-preview-thumb">
-                    <img src="{{ ct.branding.apple_touch_icon }}" alt="{{ ct.name }} @apple-touch-icon" loading="lazy">
-                  </span>
-                  <span class="branding-preview-meta">
-                    <span class="branding-preview-tag">@apple-touch-icon</span>
-                    <span class="branding-preview-status">
-                      {{ t("admin.branding_override_badge") if ct.branding.is_custom_apple_touch_icon else t("admin.branding_default_badge") }}
-                    </span>
-                  </span>
-                </div>
-              </div>
-            </div>
+            <button
+              type="button"
+              class="theme-file-chip"
+              data-custom-theme-id="{{ ct.id }}"
+              title="{{ ct.name }} ({{ ct.base }}) — {{ t('admin.theme_activate_btn') }}"
+              onclick="window.setBeakerTheme({{ ct.id | tojson }})"
+            >
+              {{ icon("palette", size=13) }}
+              <span>{{ ct.filename }}</span>
+              <span style="color: var(--text-secondary);">({{ ct.base }})</span>
+            </button>
           {% endfor %}
         </div>
       {% else %}
-        <div class="mono" style="font-size: 0.8rem; color: var(--text-secondary); padding: 12px; border: 1px dashed var(--border-subtle); border-radius: var(--radius-md);">
+        <div class="mono" style="margin-top: 6px; font-size: 0.76rem; color: var(--text-secondary);">
           {{ t("admin.custom_themes_empty") }}
         </div>
       {% endif %}
     </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/themes/reload"
+        method="POST"
+        hx-post="/admin/themes/reload"
+        hx-target="#admin-pane-themes"
+        hx-swap="innerHTML"
+        hx-indicator="#themes-reload-spinner"
+      >
+        <button type="submit" id="reload-custom-themes-btn" class="btn" style="padding: 7px 13px; min-block-size: 38px;">
+          <span id="themes-reload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("refresh-cw", size=15) }}
+          <span>{{ t("admin.reload_themes_btn") }}</span>
+        </button>
+      </form>
+    </div>
   </div>
 
-  <!-- Right Column: Compact Custom Theme Builder / Token-Editor -->
-  <div class="panel" id="admin-custom-theme-builder" x-data="customThemeBuilder()">
-    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-      <div>
-        <h2 style="margin: 0; font-size: 1.12rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-          {{ icon("palette", size=17) }}
-          <span>{{ t("admin.builder_heading") }}</span>
-        </h2>
-        <p class="field-hint" style="margin: 4px 0 0;">
-          {{ t("admin.builder_desc") }}
-        </p>
+  <!-- Row 3: Theme Branding Assets Status (@app-logo, @favicon, @apple-touch-icon) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.branding_assets_row_title") }}</span>
+      <p class="settings-row-desc">{{ t("admin.branding_assets_row_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <div class="branding-status-list" id="admin-active-branding-status">
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.app_logo }}">
+          <img id="admin-branding-preview-logo" src="{{ theme_ctx.initial_branding.app_logo }}" alt="@app-logo">
+          <strong>@app-logo</strong>
+          <span id="admin-branding-path-logo" class="branding-status-path">{{ theme_ctx.initial_branding.app_logo }}</span>
+        </div>
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.favicon }}">
+          <img id="admin-branding-preview-favicon" src="{{ theme_ctx.initial_branding.favicon }}" alt="@favicon">
+          <strong>@favicon</strong>
+          <span id="admin-branding-path-favicon" class="branding-status-path">{{ theme_ctx.initial_branding.favicon }}</span>
+        </div>
+        <div class="branding-status-pill" title="{{ theme_ctx.initial_branding.apple_touch_icon }}">
+          <img id="admin-branding-preview-touch" src="{{ theme_ctx.initial_branding.apple_touch_icon }}" alt="@apple-touch-icon">
+          <strong>@apple-touch-icon</strong>
+          <span id="admin-branding-path-touch" class="branding-status-path">{{ theme_ctx.initial_branding.apple_touch_icon }}</span>
+        </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Row 4: Callout Row -> Open Theme Studio ↗ -->
+  <div class="settings-row settings-row-callout">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.theme_studio_callout_title") }}</span>
+      <p class="settings-row-desc">{{ t("admin.theme_studio_callout_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
       <button
         type="button"
-        class="btn"
-        style="padding: 6px 10px; min-block-size: 32px; font-size: 0.78rem;"
-        @click="applyPreset(themeBase)"
+        id="open-theme-studio-btn"
+        class="btn btn-primary"
+        style="padding: 8px 14px; min-block-size: 38px;"
+        @click="$dispatch('open-theme-studio')"
       >
-        {{ icon("rotate-ccw", size=14) }}
-        <span>{{ t("admin.builder_reset_btn") }}</span>
+        {{ icon("palette", size=15) }}
+        <span>{{ t("admin.open_theme_studio_btn") }}</span>
+        {{ icon("arrow-up-right", size=15) }}
       </button>
     </div>
-
-    <form
-      id="custom-theme-builder-form"
-      action="/admin/themes/save"
-      method="POST"
-      hx-post="/admin/themes/save"
-      hx-target="#admin-pane-appearance"
-      hx-swap="innerHTML"
-      hx-indicator="#theme-builder-save-spinner"
-      style="margin-top: 14px;"
-    >
-      <div class="theme-builder-token-grid">
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="builder-theme-name">{{ t("admin.builder_name_label") }}</label>
-          <input
-            type="text"
-            id="builder-theme-name"
-            name="theme_name"
-            x-model="themeName"
-            placeholder="{{ t('admin.builder_name_placeholder') }}"
-            required
-          >
-        </div>
-
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="builder-theme-base">{{ t("admin.builder_base_label") }}</label>
-          <select
-            id="builder-theme-base"
-            name="theme_base"
-            x-model="themeBase"
-            @change="applyPreset(themeBase)"
-          >
-            <option value="dark">dark (Deep Charcoal)</option>
-            <option value="light">light (Clean Studio)</option>
-          </select>
-        </div>
-      </div>
-
-      <!-- 1. Surfaces & Typography -->
-      <div class="theme-builder-section-title">{{ t("admin.builder_group_surfaces") }}</div>
-      <div class="theme-builder-token-grid">
-        <div class="color-token-field">
-          <label for="tok-bg-canvas">--bg-canvas</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.bgCanvas" aria-label="--bg-canvas">
-            <input type="text" id="tok-bg-canvas" name="bg_canvas" class="mono color-token-hex" x-model="tokens.bgCanvas">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-bg-surface">--bg-surface</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.bgSurface" aria-label="--bg-surface">
-            <input type="text" id="tok-bg-surface" name="bg_surface" class="mono color-token-hex" x-model="tokens.bgSurface">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-bg-elevated">--bg-surface-elevated</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.bgSurfaceElevated" aria-label="--bg-surface-elevated">
-            <input type="text" id="tok-bg-elevated" name="bg_surface_elevated" class="mono color-token-hex" x-model="tokens.bgSurfaceElevated">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-text-heading">--text-heading</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.textHeading" aria-label="--text-heading">
-            <input type="text" id="tok-text-heading" name="text_heading" class="mono color-token-hex" x-model="tokens.textHeading">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-text-primary">--text-primary</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.textPrimary" aria-label="--text-primary">
-            <input type="text" id="tok-text-primary" name="text_primary" class="mono color-token-hex" x-model="tokens.textPrimary">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-text-muted">--text-muted</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.textMuted" aria-label="--text-muted">
-            <input type="text" id="tok-text-muted" name="text_muted" class="mono color-token-hex" x-model="tokens.textMuted">
-          </div>
-        </div>
-      </div>
-
-      <!-- 2. Hairline Borders -->
-      <div class="theme-builder-section-title">{{ t("admin.builder_group_borders") }}</div>
-      <div class="theme-builder-token-grid">
-        <div class="color-token-field">
-          <label for="tok-border-subtle">--border-subtle</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.borderSubtle" aria-label="--border-subtle">
-            <input type="text" id="tok-border-subtle" name="border_subtle" class="mono color-token-hex" x-model="tokens.borderSubtle">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-border-strong">--border-strong</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.borderStrong" aria-label="--border-strong">
-            <input type="text" id="tok-border-strong" name="border_strong" class="mono color-token-hex" x-model="tokens.borderStrong">
-          </div>
-        </div>
-      </div>
-
-      <!-- 3. Primary Button & Accent -->
-      <div class="theme-builder-section-title">{{ t("admin.builder_group_buttons") }}</div>
-      <div class="theme-builder-token-grid">
-        <div class="color-token-field">
-          <label for="tok-btn-bg">--btn-primary-bg</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryBg" aria-label="--btn-primary-bg">
-            <input type="text" id="tok-btn-bg" name="btn_primary_bg" class="mono color-token-hex" x-model="tokens.btnPrimaryBg">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-btn-fg">--btn-primary-fg</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.btnPrimaryFg" aria-label="--btn-primary-fg">
-            <input type="text" id="tok-btn-fg" name="btn_primary_fg" class="mono color-token-hex" x-model="tokens.btnPrimaryFg">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-accent-primary">--accent-primary</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.accentPrimary" aria-label="--accent-primary">
-            <input type="text" id="tok-accent-primary" name="accent_primary" class="mono color-token-hex" x-model="tokens.accentPrimary">
-          </div>
-        </div>
-      </div>
-
-      <!-- 4. Package & Footprint Symbols (--footprint-bg / --footprint-fg) -->
-      <div class="theme-builder-section-title">{{ t("admin.builder_group_footprints") }}</div>
-      <div class="theme-builder-token-grid">
-        <div class="color-token-field">
-          <label for="tok-footprint-bg">--footprint-bg</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.footprintBg" aria-label="--footprint-bg">
-            <input type="text" id="tok-footprint-bg" name="footprint_bg" class="mono color-token-hex" x-model="tokens.footprintBg">
-          </div>
-        </div>
-
-        <div class="color-token-field">
-          <label for="tok-footprint-fg">--footprint-fg</label>
-          <div class="color-token-input-row">
-            <input type="color" class="color-token-swatch" x-model="tokens.footprintFg" aria-label="--footprint-fg">
-            <input type="text" id="tok-footprint-fg" name="footprint_fg" class="mono color-token-hex" x-model="tokens.footprintFg">
-          </div>
-        </div>
-      </div>
-
-      <!-- Optional Branding Metadata -->
-      <details class="theme-branding-details">
-        <summary>{{ t("admin.builder_branding_summary") }}</summary>
-        <div style="display: grid; gap: 8px; margin-top: 10px;">
-          <div class="color-token-field">
-            <label for="builder-app-logo">@app-logo</label>
-            <input
-              type="text"
-              id="builder-app-logo"
-              name="app_logo"
-              class="mono color-token-hex"
-              x-model="appLogo"
-              placeholder="/custom-themes/assets/my-logo.svg"
-            >
-          </div>
-          <div class="color-token-field">
-            <label for="builder-favicon">@favicon</label>
-            <input
-              type="text"
-              id="builder-favicon"
-              name="favicon"
-              class="mono color-token-hex"
-              x-model="favicon"
-              placeholder="/custom-themes/assets/my-favicon.svg"
-            >
-          </div>
-          <div class="color-token-field">
-            <label for="builder-touch-icon">@apple-touch-icon</label>
-            <input
-              type="text"
-              id="builder-touch-icon"
-              name="apple_touch_icon"
-              class="mono color-token-hex"
-              x-model="appleTouchIcon"
-              placeholder="/custom-themes/assets/my-touch-180.png"
-            >
-          </div>
-        </div>
-      </details>
-
-      <!-- Live Interactive Token & Package Symbol Preview -->
-      <div class="theme-builder-section-title">{{ t("admin.builder_preview_label") }}</div>
-      <div
-        id="theme-builder-live-preview"
-        class="theme-live-preview-canvas"
-        :style="`background:${tokens.bgCanvas}; border-color:${tokens.borderSubtle};`"
-      >
-        <div
-          class="theme-live-preview-card"
-          :style="`background:${tokens.bgSurface}; border:1px solid ${tokens.borderSubtle}; color:${tokens.textPrimary};`"
-        >
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-            <div>
-              <div
-                style="font-weight: 700; font-size: 0.92rem;"
-                :style="`color:${tokens.textHeading};`"
-                x-text="themeName || '{{ t('admin.builder_preview_card_title') }}'"
-              ></div>
-              <div
-                style="font-size: 0.75rem;"
-                :style="`color:${tokens.textMuted};`"
-              >{{ t("admin.builder_preview_card_sub") }}</div>
-            </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span
-                class="preview-demo-btn"
-                :style="`background:${tokens.bgSurfaceElevated}; color:${tokens.textPrimary}; border:1px solid ${tokens.borderStrong};`"
-              >{{ t("admin.builder_preview_secondary_btn") }}</span>
-              <span
-                class="preview-demo-btn"
-                :style="`background:${tokens.btnPrimaryBg}; color:${tokens.btnPrimaryFg};`"
-              >{{ t("admin.builder_preview_primary_btn") }}</span>
-            </div>
-          </div>
-
-          <!-- High-Contrast Housing / Footprint Symbols (TO-92, DIP-14, DIP-8, SMD) -->
-          <div class="fp-symbol-preview-grid">
-            <div
-              class="fp-symbol-chip"
-              :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
-            >
-              <svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M6 12a8 8 0 0 1 16 0Z"/>
-                <line x1="9" y1="12" x2="9" y2="19"/>
-                <line x1="14" y1="12" x2="14" y2="19"/>
-                <line x1="19" y1="12" x2="19" y2="19"/>
-              </svg>
-              <span>TO-92</span>
-            </div>
-
-            <div
-              class="fp-symbol-chip"
-              :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
-            >
-              <svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="6" width="22" height="10" rx="1"/>
-                <path d="M3 9a2 2 0 0 1 0 4"/>
-                <line x1="6" y1="3" x2="6" y2="6"/><line x1="9.5" y1="3" x2="9.5" y2="6"/><line x1="13" y1="3" x2="13" y2="6"/><line x1="16.5" y1="3" x2="16.5" y2="6"/><line x1="20" y1="3" x2="20" y2="6"/><line x1="23" y1="3" x2="23" y2="6"/>
-                <line x1="6" y1="16" x2="6" y2="19"/><line x1="9.5" y1="16" x2="9.5" y2="19"/><line x1="13" y1="16" x2="13" y2="19"/><line x1="16.5" y1="16" x2="16.5" y2="19"/><line x1="20" y1="16" x2="20" y2="19"/><line x1="23" y1="16" x2="23" y2="19"/>
-              </svg>
-              <span>DIP-14</span>
-            </div>
-
-            <div
-              class="fp-symbol-chip"
-              :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
-            >
-              <svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="6" y="6" width="16" height="10" rx="1"/>
-                <circle cx="9" cy="9" r="0.8" fill="currentColor"/>
-                <line x1="8" y1="3" x2="8" y2="6"/><line x1="12" y1="3" x2="12" y2="6"/><line x1="16" y1="3" x2="16" y2="6"/><line x1="20" y1="3" x2="20" y2="6"/>
-                <line x1="8" y1="16" x2="8" y2="19"/><line x1="12" y1="16" x2="12" y2="19"/><line x1="16" y1="16" x2="16" y2="19"/><line x1="20" y1="16" x2="20" y2="19"/>
-              </svg>
-              <span>DIP-8</span>
-            </div>
-
-            <div
-              class="fp-symbol-chip"
-              :style="`background:${tokens.footprintBg}; color:${tokens.footprintFg}; border:1px solid ${tokens.borderSubtle};`"
-            >
-              <svg width="28" height="22" viewBox="0 0 28 22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="6" width="5" height="10" rx="1"/>
-                <rect x="20" y="6" width="5" height="10" rx="1"/>
-                <rect x="8" y="7.5" width="12" height="7"/>
-              </svg>
-              <span>SMD 0805</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Save to Server / Download .css Action Bar -->
-      <div class="theme-builder-actions">
-        <button type="submit" id="builder-save-theme-btn" class="btn btn-primary" style="flex: 1; min-inline-size: 180px;">
-          <span id="theme-builder-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("check", size=16) }}
-          <span>{{ t("admin.builder_save_server_btn") }}</span>
-        </button>
-
-        <button
-          type="button"
-          id="builder-download-css-btn"
-          class="btn"
-          style="flex: 1; min-inline-size: 150px;"
-          @click="downloadCss()"
-        >
-          {{ icon("download", size=16) }}
-          <span>{{ t("admin.builder_download_css_btn") }}</span>
-        </button>
-      </div>
-    </form>
   </div>
-</div>
+</section>

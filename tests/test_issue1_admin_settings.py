@@ -48,8 +48,9 @@ async def test_admin_all_tabs_visible_when_auth_disabled(client: AsyncClient) ->
     resp = await client.get("/admin")
     assert resp.status_code == 200
     html = resp.text
-    assert 'id="admin-tab-llm"' in html
     assert 'id="admin-tab-kiosk"' in html
+    assert 'id="admin-tab-themes"' in html
+    assert 'id="admin-tab-llm"' in html
     assert 'id="admin-tab-categories"' in html
     assert 'id="admin-tab-backup"' in html
     assert "unit-test-super-secret" not in html
@@ -206,6 +207,30 @@ async def test_category_rename_and_merge(client: AsyncClient) -> None:
     assert len(items) == 1
     assert "Environmental Sensors" in items[0]["category_path"]
 
+    # Create a new top-level Hardware branch and move Environmental Sensors under it (plus reject cycles)
+    create_hw = await client.post(
+        "/admin/categories/create",
+        data={"category_path_str": "Hardware"},
+        headers={"HX-Request": "true"},
+    )
+    assert create_hw.status_code == 200
+    all_cats = (await client.get("/api/admin/categories")).json()
+    hw_cat = next(c for c in all_cats if c["path"] == "Hardware")
+
+    self_move = await client.post(
+        "/api/admin/categories/move",
+        json={"category_id": cat_target_id, "new_parent_id": cat_target_id},
+    )
+    assert self_move.status_code == 400
+
+    move_resp = await client.post(
+        "/admin/categories/move",
+        data={"category_id": str(cat_target_id), "new_parent_id": str(hw_cat["id"])},
+        headers={"HX-Request": "true"},
+    )
+    assert move_resp.status_code == 200
+    assert "Hardware › Environmental Sensors" in move_resp.text
+
 
 async def test_admin_rbac_tab_filtering_in_local_mode(
     client: AsyncClient,
@@ -255,7 +280,7 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
     assert maint_resp.status_code == 200
     assert 'id="admin-tab-categories"' in maint_resp.text
     assert 'id="admin-tab-llm"' not in maint_resp.text
-    assert 'id="admin-tab-appearance"' not in maint_resp.text
+    assert 'id="admin-tab-themes"' not in maint_resp.text
     assert 'id="admin-tab-kiosk"' not in maint_resp.text
     assert 'id="admin-tab-backup"' not in maint_resp.text
 

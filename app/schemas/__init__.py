@@ -1,6 +1,7 @@
 from app.schemas.admin import (
     AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
+    CategoryMoveRequest,
     CategoryRenameRequest,
     CustomThemeSaveRequest,
     GenericSettingsUpdateRequest,
@@ -35,6 +36,7 @@ __all__ = [
     "AppearanceSettingsUpdateRequest",
     "CategoryCreate",
     "CategoryMergeRequest",
+    "CategoryMoveRequest",
     "CategoryRenameRequest",
     "CropAnalyzeRequest",
     "CsvMappingConfirmRequest",

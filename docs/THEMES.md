@@ -10,11 +10,11 @@ BEAKER provides two monochrome-first studio palettes calibrated for clear surfac
 
 1. **`System` (Default):** Follows the client device's `prefers-color-scheme` (`light` or `dark`) via a synchronous `<head>` bootstrap script before first paint, updating live whenever the OS color scheme changes.
 2. **`Clean Studio Light` (`light`):** High-legibility daylight theme with a `#FAFAFA` canvas, `#FFFFFF` cards, crisp `1px` `#E2E8F0` hairline borders, monochrome `#171717` primary CTA buttons, and calm zinc typography.
-3. **`Deep Charcoal Dark` (`dark`):** Stepped anthracite workbench palette (`#121214` canvas, `#18181B` cards, `#27272A` elevated controls, `#2E2E34` hairline borders, `#E5E5E5` primary CTA buttons) engineered without harsh pure-black glare.
+3. **`Deep Charcoal Dark` (`dark`):** Stepped anthracite workbench palette (`#141416` canvas, `#1D1D20` cards, `#27272A` elevated controls, `#2E2E34` hairline borders, `#E5E5E5` primary CTA buttons) engineered without harsh pure-black glare.
 
-### Everyday Dropdown vs. System Settings (`/admin`)
+### Everyday Dropdown vs. System Settings (`/admin?tab=themes`)
 1. **Top-Bar Account Dropdown (Everyday Quick Switch):** Dedicated strictly to quick switching between `System | Light | Dark`, installed Custom Themes, and `EN / DE` language — persisted locally in `localStorage` (`beaker_theme`).
-2. **`/admin` → `Appearance & Themes` (`system:admin`):** Central administration panel for configuring the **Global Default Theme** (`SystemSetting` `kiosk.default_theme`), inspecting active branding previews (`@app-logo`, `@favicon`, `@apple-touch-icon`), triggering **Reload Custom Themes**, and authoring/downloading `.css` themes with the built-in **Custom Theme Builder & Token Editor**.
+2. **`/admin?tab=themes` → `Appearance & Themes` (`system:admin`):** Calm 4-row settings section for configuring the **Global Default Theme** (`SystemSetting` `kiosk.default_theme`), viewing/reloading discovered `/data/custom_themes/*.css` chips, inspecting active `@app-logo`, `@favicon`, and `@apple-touch-icon` paths, and launching the split-view **`Theme Studio`** slide-over drawer (**`Open Theme Studio ↗`**).
 
 ---
 
@@ -60,18 +60,18 @@ Override `:root` variables in your custom `.css` file (loaded immediately after 
 
 | CSS Custom Property | Purpose | Clean Studio Light | Deep Charcoal Dark |
 | :--- | :--- | :--- | :--- |
-| `--bg-canvas` | Page background canvas | `#fafafa` | `#121214` |
-| `--bg-surface` | Cards, topbar, sidebar, panels | `#ffffff` | `#18181b` |
+| `--bg-canvas` | Page background canvas | `#fafafa` | `#141416` |
+| `--bg-surface` | Cards, topbar, sidebar, panels | `#ffffff` | `#1d1d20` |
 | `--bg-surface-elevated` | Elevated controls, active nav pills, table headers | `#f4f4f5` | `#27272a` |
-| `--bg-surface-hover` | Interactive hover states | `#f1f5f9` | `#2e2e33` |
-| `--bg-input` | Form inputs, selects, code wells | `#ffffff` | `#121214` |
+| `--bg-surface-hover` | Interactive hover states | `#eaecef` | `#303036` |
+| `--bg-input` | Form inputs, selects, code wells | `#ffffff` | `#141416` |
 | `--border-subtle` | `1px` hairline card & divider borders | `#e2e8f0` | `#2e2e34` |
-| `--border-strong` | Hover & focus border emphasis | `#cbd5e1` | `#3f3f46` |
-| `--text-heading` | Primary headings, active labels, KPI values | `#09090b` | `#fafafa` |
-| `--text-primary` | Body copy & control labels | `#18181b` | `#e4e4e7` |
-| `--text-muted` | Secondary metadata & hints | `#71717a` | `#a1a1aa` |
+| `--border-strong` | Hover & focus border emphasis | `#cbd5e1` | `#45454f` |
+| `--text-heading` | Primary headings, active labels, KPI values | `#0f172a` | `#fafafa` |
+| `--text-primary` | Body copy & control labels | `#27272a` | `#e4e4e7` |
+| `--text-muted` | Secondary metadata & hints | `#64748b` | `#a1a1aa` |
 | `--btn-primary-bg` | High-contrast primary button background | `#171717` | `#e5e5e5` |
-| `--btn-primary-fg` | High-contrast primary button label/icon color | `#ffffff` | `#121214` |
+| `--btn-primary-fg` | High-contrast primary button label/icon color | `#ffffff` | `#141416` |
 | `--accent-primary` | Focus rings, accent links, and status highlights | `#2563eb` | `#3b82f6` |
 | `--footprint-bg` | Surface for package chips (`TO-92`, `DIP-14`, `DIP-8`, SMD) & KiCad footprints | `#f8fafc` | `#f4f4f5` |
 | `--footprint-fg` | Foreground stroke/text for package chips & vector footprint symbols | `#0f172a` | `#18181b` |
@@ -117,9 +117,9 @@ Save the following file as `./data/custom_themes/nord-workbench.css` (or generat
 
 ---
 
-## 6. Managing & Building Themes in `/admin`
+## 6. Managing Themes & Using Theme Studio (`/admin?tab=themes`)
 
-1. Open **`/admin`** (`system:admin` role) and select the **`Appearance & Themes`** tab.
+1. Open **`/admin?tab=themes`** (`system:admin` role) in the left Settings Sidebar (**`Appearance & Themes`**).
 2. **Global Default Theme:** Select `System`, `Clean Studio Light`, `Deep Charcoal Dark`, or any installed Custom Theme and save to `SystemSetting`.
-3. **Reload Custom Themes:** Click **Reload Custom Themes** (or `POST /api/admin/themes/reload`) after dropping files into `./data/custom_themes/`. Active `@app-logo`, `@favicon`, and `@apple-touch-icon` thumbnails display immediately.
-4. **Custom Theme Builder:** Adjust Surface, Hairline Border, Primary Button, and Footprint tokens with color pickers, inspect `TO-92`, `DIP-14`, `DIP-8`, and `SMD 0805` contrast in the live preview, and click **Save as `.css` in Custom Themes** or **Download `.css`**.
+3. **Reload Custom Themes:** Click **Reload Custom Themes** (or `POST /api/admin/themes/reload`) after dropping `.css` files into `./data/custom_themes/`.
+4. **Open Theme Studio (`Open Theme Studio ↗`):** Launches the split-view **Theme Studio** slide-over drawer featuring 4 starter presets (*Clean Light*, *Deep Charcoal*, *Solarized Lab*, *Phosphor CRT*), collapsible token groups (*Surfaces & Borders*, *Controls & Status*, *Footprint Contrast & Branding*), interactive real-time preview of KPI cards, low-stock badges, and `DIP-14` / `TO-92` footprint chips, plus **Download `.css`** and **Save to `/data/custom_themes/`**.
