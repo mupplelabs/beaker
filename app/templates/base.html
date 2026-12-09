@@ -565,9 +565,9 @@
         </div>
       </div>
 
-      <!-- Pinned Bottom Dock: SYSTEM / Admin & Settings + Active Mode / Offline Status -->
-      <div class="sidebar-bottom-dock">
-        {% if can_access_admin %}
+      <!-- Pinned Bottom Dock: SYSTEM / Admin & Settings -->
+      {% if can_access_admin %}
+        <div class="sidebar-bottom-dock">
           <div>
             <div class="sidebar-section-label">{{ t("nav.section_system") }}</div>
             <div class="sidebar-nav-list">
@@ -584,33 +584,8 @@
               </a>
             </div>
           </div>
-        {% endif %}
-
-        <div class="sidebar-footer-card" id="sidebar-status-footer">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border);">
-            {% if settings.auth_mode == "disabled" %}
-              <span class="brand-badge" x-show="!kioskMode">{{ t("app.auth_disabled_badge") }}</span>
-            {% else %}
-              <span class="badge badge-info mono" x-show="!kioskMode">{{ icon("user", size=13) }} <span>{{ current_user.username }}</span></span>
-            {% endif %}
-            <span class="badge badge-warn" x-show="kioskMode" x-cloak>
-              {{ icon("pointer", size=13) }}
-              <span>{{ t("app.kiosk_badge") }}</span>
-            </span>
-          </div>
-          <div style="font-weight: 700; color: var(--text-bright); margin-bottom: 4px;">
-            {{ t("app.status_ready") }}
-          </div>
-          <div style="display: flex; justify-content: space-between; gap: 6px; margin-top: 4px;">
-            <span>Footprints</span>
-            <span class="mono" style="color: var(--accent);">{{ footprint_total | default(0) }}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; gap: 6px; margin-top: 2px;">
-            <span>PartLens</span>
-            <span class="mono">{{ t("nav.partlens_enabled") if settings.partlens_enabled else t("nav.partlens_disabled") }}</span>
-          </div>
         </div>
-      </div>
+      {% endif %}
     </aside>
 
     <!-- Full-Width Main Workspace -->

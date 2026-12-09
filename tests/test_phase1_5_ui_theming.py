@@ -409,7 +409,7 @@ async def test_fixed_sidebar_viewport_scroll_bottom_dock_and_panel_left_toggle(
     assert nav_scroll_pos < bottom_dock_pos
     bottom_dock_html = sidebar_html[bottom_dock_pos:]
     assert 'href="/admin"' in bottom_dock_html
-    assert 'id="sidebar-status-footer"' in bottom_dock_html
+    assert 'id="sidebar-status-footer"' not in bottom_dock_html
 
     # 3. CSS enforces synced 240px / 56px sidebar & header widths, fixed 100dvh shell, and pinned bottom dock
     css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
@@ -438,12 +438,14 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
     sidebar_end = html.index("</aside>", sidebar_start) + len("</aside>")
     sidebar_html = html[sidebar_start:sidebar_end]
 
-    # 1. Redundant /admin gear link and HOME-LAB MODE badge removed from header, kept in left sidebar
+    # 1. Redundant /admin gear link removed from header (kept in left sidebar); sidebar status card removed
     assert 'href="/admin"' not in header_html
     assert 'href="/admin"' in sidebar_html
-    assert 'id="sidebar-status-footer"' in sidebar_html
-    assert "Home-Lab Mode" in sidebar_html
-    # Header left zone does not show Home-Lab Mode badge (it appears inside #topbar-user-dropdown & sidebar footer)
+    assert 'id="sidebar-status-footer"' not in sidebar_html
+    assert "Home-Lab Mode" not in sidebar_html
+    assert "Offline-Ready · SQLite WAL" not in sidebar_html
+    assert "Disabled (Zero-Dep)" not in sidebar_html
+    # Header left zone does not show Home-Lab Mode badge (it appears inside #topbar-user-dropdown & /admin)
     topbar_left_end = header_html.index('<div\n      class="omni-search-region"')
     assert "Home-Lab Mode" not in header_html[:topbar_left_end]
 
