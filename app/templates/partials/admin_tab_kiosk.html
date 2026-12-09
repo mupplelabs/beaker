@@ -120,8 +120,8 @@
   </div>
 </form>
 
-<!-- Read-Only System Status & Environment Boundary -->
-<section class="settings-card" aria-labelledby="readonly-system-status-heading">
+<!-- System Information & Read-Only Environment Boundary -->
+<section class="settings-card" id="admin-system-info-card" aria-labelledby="readonly-system-status-heading">
   <div class="settings-card-header">
     <div>
       <h2 id="readonly-system-status-heading" class="settings-card-title">
@@ -138,6 +138,9 @@
       <p class="settings-row-desc">{{ t("admin.env_auth_mode_desc") }}</p>
     </div>
     <div class="settings-row-control">
+      {% if readonly_env.AUTH_MODE == "disabled" %}
+        <span class="brand-badge">{{ t("app.auth_disabled_badge") }}</span>
+      {% endif %}
       <span class="badge mono">.env</span>
       <span class="mono" style="font-size: 0.84rem; font-weight: 600;">{{ readonly_env.AUTH_MODE }}</span>
     </div>
@@ -149,6 +152,7 @@
       <p class="settings-row-desc">{{ t("admin.env_db_url_desc") }}</p>
     </div>
     <div class="settings-row-control">
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("app.status_ready") }}</span></span>
       <span class="badge mono">.env</span>
       <span class="mono" style="font-size: 0.8rem; word-break: break-all;">{{ readonly_env.DATABASE_URL }}</span>
     </div>
@@ -169,12 +173,26 @@
 
   <div class="settings-row">
     <div class="settings-row-info">
-      <span class="settings-row-title mono">DATA_DIR · PARTLENS_ENABLED</span>
+      <span class="settings-row-title mono">PARTLENS_ENABLED</span>
+      <p class="settings-row-desc">{{ t("admin.env_partlens_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <span class="badge {{ 'badge-ok' if readonly_env.PARTLENS_ENABLED else 'mono' }}">
+        {{ t("nav.partlens_enabled") if readonly_env.PARTLENS_ENABLED else t("nav.partlens_disabled") }}
+      </span>
+      <span class="badge mono">.env</span>
+      <span class="mono" style="font-size: 0.82rem; font-weight: 600;">{{ readonly_env.PARTLENS_ENABLED | lower }}</span>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title mono">DATA_DIR</span>
       <p class="settings-row-desc">{{ t("admin.env_data_dir_desc") }}</p>
     </div>
     <div class="settings-row-control">
-      <span class="mono" style="font-size: 0.8rem;">{{ readonly_env.DATA_DIR }}</span>
-      <span class="badge mono">PartLens: {{ readonly_env.PARTLENS_ENABLED | lower }}</span>
+      <span class="badge mono">.env</span>
+      <span class="mono" style="font-size: 0.8rem; word-break: break-all;">{{ readonly_env.DATA_DIR }}</span>
     </div>
   </div>
 </section>

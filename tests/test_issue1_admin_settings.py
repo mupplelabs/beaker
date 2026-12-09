@@ -53,6 +53,14 @@ async def test_admin_all_tabs_visible_when_auth_disabled(client: AsyncClient) ->
     assert 'id="admin-tab-llm"' in html
     assert 'id="admin-tab-categories"' in html
     assert 'id="admin-tab-backup"' in html
+    assert 'id="admin-system-info-card"' in html
+    assert "System Information" in html
+    assert "AUTH_MODE" in html
+    assert "Home-Lab Mode" in html
+    assert "Offline-Ready · SQLite WAL" in html
+    assert "Offline Footprint Catalog" in html
+    assert "PARTLENS_ENABLED" in html
+    assert "Disabled (Zero-Dep)" in html
     assert "unit-test-super-secret" not in html
     assert SECRET_MASK in html
 

@@ -2693,7 +2693,6 @@ dialog.kiosk-dialog::backdrop {
 .app-sidebar.sidebar-collapsed .sidebar-text,
 .app-sidebar.sidebar-collapsed .sidebar-section-label,
 .app-sidebar.sidebar-collapsed .sidebar-submenu,
-.app-sidebar.sidebar-collapsed .sidebar-footer-card,
 .app-sidebar.sidebar-collapsed .sidebar-badge {
   display: none !important;
 }
@@ -2810,16 +2809,6 @@ dialog.kiosk-dialog::backdrop {
   background: var(--bg-editor);
   color: var(--text-secondary);
   white-space: nowrap;
-}
-
-.sidebar-footer-card {
-  margin-top: 0;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--bg-editor);
-  border: 1px solid var(--border);
-  font-size: 0.75rem;
-  color: var(--text-secondary);
 }
 
 /* Tablet Expanded Sidebar Drawer Overlay (Compact Icon Rail stays docked) */
