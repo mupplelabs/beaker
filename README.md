@@ -3,6 +3,8 @@
 
 A self-hosted, offline-first, modular workshop inventory and smart-shelf kiosk platform built for home labs, makerspaces, and hobby workshops.
 
+<img width="1709" height="950" alt="image" src="https://github.com/user-attachments/assets/15310d2a-d132-4c82-b585-60d5fbe99653" />
+
 ## Ecosystem (`mupplelabs`)
 - **[PartLens](https://github.com/mupplelabs/PartLens)**: Standalone AI dataset annotation & local computer-vision training studio.
 - **BEAKER**: Operational workshop kiosk & inventory platform with zero runtime dependency on PartLens (`PARTLENS_ENABLED=false` by default).
