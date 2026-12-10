@@ -1356,13 +1356,19 @@ dialog.kiosk-dialog::backdrop {
   -webkit-user-select: none;
 }
 
-.photo-bbox-viewport.is-zoomed {
+.photo-bbox-viewport.is-zoomed,
+.photo-bbox-viewport.is-space-pan {
   touch-action: none;
   cursor: grab;
 }
 
-.photo-bbox-viewport.is-panning {
-  cursor: grabbing;
+.photo-bbox-viewport.is-space-pan * {
+  cursor: grab !important;
+}
+
+.photo-bbox-viewport.is-panning,
+.photo-bbox-viewport.is-panning * {
+  cursor: grabbing !important;
 }
 
 .photo-bbox-stage {
@@ -1370,7 +1376,7 @@ dialog.kiosk-dialog::backdrop {
   display: inline-block;
   max-width: 100%;
   line-height: 0;
-  transform-origin: 0 0;
+  transform-origin: 50% 50%;
 }
 
 .photo-bbox-stage.is-animating-zoom {
@@ -1872,7 +1878,7 @@ dialog.kiosk-dialog::backdrop {
 .visual-zoom-cluster .visual-zoom-readout {
   border-radius: 0;
   margin-inline: -1px;
-  min-inline-size: 46px;
+  min-inline-size: 50px;
   padding-inline: 5px;
 }
 
@@ -2006,14 +2012,31 @@ dialog.kiosk-dialog::backdrop {
   align-items: center;
   gap: 8px;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
+  overflow: hidden;
   padding: 8px 12px;
   background: var(--surface-elevated);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
   min-inline-size: 0;
+}
+
+.visual-selection-pills-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.visual-group-skip-btn {
+  min-block-size: 36px;
+  min-inline-size: 36px;
+  flex-shrink: 0;
+  padding: 0;
 }
 
 .visual-selection-pill {
@@ -2149,9 +2172,13 @@ dialog.kiosk-dialog::backdrop {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  flex: 1 1 auto;
   inline-size: 100%;
   block-size: 100%;
-  gap: 8px;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  gap: 0;
 }
 
 .macro-instance-Cluster {
@@ -2171,16 +2198,28 @@ dialog.kiosk-dialog::backdrop {
 }
 
 .macro-crop-well {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: 1 1 auto;
   inline-size: 100%;
-  padding: 10px;
+  block-size: 100%;
+  padding: 0;
   min-block-size: 140px;
   background: var(--stage-well-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.macro-crop-well.is-panning,
+.macro-crop-well.is-panning * {
+  cursor: grabbing !important;
 }
 
 .macro-loupe-footer {
@@ -2195,11 +2234,26 @@ dialog.kiosk-dialog::backdrop {
 
 .macro-crop-canvas {
   display: block;
-  max-inline-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  flex-shrink: 0;
+  transform-origin: 50% 50%;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
   transition: filter 0.15s ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.macro-crop-canvas.is-animating-zoom {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), filter 0.15s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .macro-crop-canvas.is-animating-zoom {
+    transition: none !important;
+  }
 }
 
 .macro-crop-canvas.is-high-contrast {
@@ -3720,25 +3774,44 @@ body.kiosk-mode .capture-webcam-mini-btn {
 .inspector-photo-stage {
   position: relative;
   flex: 1 1 auto;
-  min-block-size: 240px;
+  min-block-size: clamp(320px, 52dvh, 520px);
   background: var(--stage-well-bg);
   border: 0;
   border-radius: 0;
-  padding: 10px;
+  padding: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.inspector-photo-stage .photo-bbox-stage-shell {
+  flex: 1 1 auto;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  gap: 0;
+}
+
+.inspector-photo-stage .photo-bbox-viewport {
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: clip;
-}
-
-.inspector-photo-stage .photo-bbox-viewport:not(.is-zoomed) {
-  overflow: visible;
+  flex: 1 1 auto;
+  inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  border-radius: 0;
 }
 
 .inspector-photo-stage .photo-bbox-stage {
   display: inline-flex;
-  max-inline-size: 100%;
-  max-block-size: 100%;
+  max-inline-size: calc(100% - 16px);
+  max-block-size: calc(100% - 16px);
+  transform-origin: 50% 50%;
 }
 
 .inspector-photo-stage .photo-bbox-stage img {
@@ -5369,25 +5442,34 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .visual-stage-header {
-    padding: 8px;
+    padding: 6px;
   }
 
   .visual-selection-pills {
-    padding: 8px;
+    padding: 6px;
+    gap: 6px;
   }
 
   .visual-toolbar-row,
   .visual-toolbar-left,
   .visual-toolbar-right,
+  .visual-toolbar-zoom-group,
   .visual-overview-tools,
   .visual-loupe-tools,
   .macro-instance-cluster,
   .macro-instance-actions {
-    gap: 6px;
+    gap: 4px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    flex-shrink: 1;
   }
 
   .visual-segmented-switch {
-    gap: 6px;
+    gap: 2px;
+  }
+
+  .visual-toolbar-divider {
+    display: none;
   }
 
   .visual-seg-btn,
@@ -5440,10 +5522,18 @@ details.inspector-accordion:not([open])::details-content {
   .visual-toolbar-row-primary,
   .visual-toolbar-left,
   .visual-toolbar-right,
+  .visual-toolbar-zoom-group,
   .visual-overview-tools,
   .visual-active-box-cluster,
-  .visual-loupe-tools {
+  .visual-loupe-tools,
+  .macro-instance-cluster {
     flex-wrap: wrap;
+  }
+
+  .visual-toolbar-right {
+    flex: 1 1 100%;
+    margin-inline-start: 0;
+    justify-content: space-between;
   }
 
   .visual-selection-pill {
@@ -5491,13 +5581,15 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .inspector-photo-stage {
-    min-block-size: 190px;
+    min-block-size: 220px;
+    block-size: 36dvh;
     max-block-size: 38dvh;
-    padding: 6px;
+    padding: 0;
+    overflow: hidden;
   }
 
   .inspector-photo-stage .photo-bbox-stage img {
-    max-block-size: 32dvh;
+    max-block-size: calc(36dvh - 12px);
   }
 
   .inspector-chip-list {

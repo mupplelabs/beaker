@@ -165,6 +165,9 @@
     data-prefill-value="{{ prefill_value if (prefill_value is defined and prefill_value) else '' }}"
     data-saved-inspector-state="{{ (eff_saved_state | tojson | forceescape) if eff_saved_state else '' }}"
     @keydown.window="onInspectorKeydown($event)"
+    @keyup.window="onInspectorKeyup($event)"
+    @blur.window="spacePressed = false"
+    @resize.window="onStageWindowResize()"
   >
     {% if job_is_running %}
       {% include "partials/capture_job_progress.html" %}
@@ -317,7 +320,7 @@
                       </button>
                     </div>
 
-                    <!-- Mode Tool & General Zoom Controls beside Switch: [ Draw ] | [ - 100% + ] [ Fit ] in Overview -->
+                    <!-- Mode Tool in Overview + Always-On Zoom Controls ([ - 100% + ] [ Fit ]) + Loupe Tools -->
                     <div
                       class="visual-overview-tools"
                       x-show="stageViewMode === 'overview'"
@@ -341,63 +344,66 @@
                       </button>
 
                       <span class="visual-toolbar-divider" aria-hidden="true"></span>
+                    </div>
 
-                      <div class="visual-toolbar-zoom-group" data-testid="visual-toolbar-zoom">
-                        <div class="visual-zoom-cluster">
-                          <button
-                            type="button"
-                            class="btn visual-tool-btn visual-zoom-step-btn mono"
-                            @click="stepStageZoom(-1)"
-                            :disabled="stageZoomScaleVal() <= 1.01"
-                            aria-label="{{ t('capture.zoom_out_btn') }}"
-                            title="{{ t('capture.zoom_out_btn') }}"
-                          >
-                            <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="M6 12h12"></path>
-                            </svg>
-                          </button>
-
-                          <button
-                            type="button"
-                            class="btn visual-tool-btn visual-zoom-readout mono"
-                            @click="resetStageZoom()"
-                            :disabled="stageZoomScaleVal() <= 1.01"
-                            aria-label="{{ t('capture.zoom_reset_btn') }}"
-                            title="{{ t('capture.zoom_reset_btn') }}"
-                            x-text="stageZoomLabel()"
-                          >100%</button>
-
-                          <button
-                            type="button"
-                            class="btn visual-tool-btn visual-zoom-step-btn mono"
-                            @click="stepStageZoom(1)"
-                            :disabled="stageZoomScaleVal() >= 7.95"
-                            aria-label="{{ t('capture.zoom_in_btn') }}"
-                            title="{{ t('capture.zoom_in_btn') }}"
-                          >
-                            <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                              <path d="M12 6v12M6 12h12"></path>
-                            </svg>
-                          </button>
-                        </div>
+                    <div class="visual-toolbar-zoom-group" data-testid="visual-toolbar-zoom">
+                      <div class="visual-zoom-cluster">
+                        <button
+                          type="button"
+                          id="stage-zoom-out-btn"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(-1)"
+                          :disabled="!canZoomOutStage()"
+                          aria-label="{{ t('capture.zoom_out_btn') }}"
+                          title="{{ t('capture.zoom_out_btn') }}"
+                        >
+                          <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 12h12"></path>
+                          </svg>
+                        </button>
 
                         <button
                           type="button"
-                          id="stage-zoom-fit-btn"
-                          class="btn visual-tool-btn visual-icon-only-btn visual-zoom-fit-btn"
+                          id="stage-zoom-readout-btn"
+                          class="btn visual-tool-btn visual-zoom-readout mono"
                           @click="resetStageZoom()"
-                          :disabled="stageZoomScaleVal() <= 1.01"
-                          aria-label="{{ t('capture.zoom_fit_hint') }}"
-                          title="{{ t('capture.zoom_fit_hint') }}"
+                          :disabled="!canResetStageZoom()"
+                          aria-label="{{ t('capture.zoom_reset_btn') }}"
+                          title="{{ t('capture.zoom_reset_btn') }}"
+                          x-text="stageZoomLabel()"
+                        >100%</button>
+
+                        <button
+                          type="button"
+                          id="stage-zoom-in-btn"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(1)"
+                          :disabled="!canZoomInStage()"
+                          aria-label="{{ t('capture.zoom_in_btn') }}"
+                          title="{{ t('capture.zoom_in_btn') }}"
                         >
-                          <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
-                            <path d="M16 3h3a2 2 0 0 1 2 2v3"></path>
-                            <path d="M21 16v3a2 2 0 0 1-2 2h-3"></path>
-                            <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+                          <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 6v12M6 12h12"></path>
                           </svg>
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        id="stage-zoom-fit-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn visual-zoom-fit-btn"
+                        @click="resetStageZoom()"
+                        :disabled="!canResetStageZoom()"
+                        aria-label="{{ t('capture.zoom_fit_hint') }}"
+                        title="{{ t('capture.zoom_fit_hint') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+                          <path d="M16 3h3a2 2 0 0 1 2 2v3"></path>
+                          <path d="M21 16v3a2 2 0 0 1-2 2h-3"></path>
+                          <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+                        </svg>
+                      </button>
                     </div>
 
                     <div
@@ -405,6 +411,7 @@
                       x-show="stageViewMode === 'loupe'"
                       {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
                     >
+                      <span class="visual-toolbar-divider" aria-hidden="true"></span>
                       <button
                         type="button"
                         id="stage-loupe-rotate-btn"
@@ -438,17 +445,19 @@
                     </div>
                   </div>
 
-                  <!-- Right Side (exact L->R order): 1. Prev 1/4 Next + [Split] · 2. [Reset] · 3. AI · 4. [Note] · 5. | [Delete] -->
+                  <!-- Right Side (exact L->R order): 1. Prev X/Y Next + [Split] · 2. [Reset] · 3. AI · 4. [Note] · 5. | [Delete] -->
                   <div class="visual-toolbar-right">
                     <div
                       class="macro-instance-cluster"
-                      x-show="hasActiveBox(currentIndex) && !fullImageSelected && itemBoxCount(currentIndex) > 1"
-                      x-cloak
+                      data-testid="visual-box-pager"
+                      x-show="!fullImageSelected && totalItems > 0"
                     >
                       <button
                         type="button"
+                        id="stage-box-prev-btn"
                         class="btn visual-tool-btn visual-box-step-btn mono"
                         @click="stepMacroBox(-1)"
+                        :disabled="itemBoxCount(currentIndex) <= 1"
                         aria-label="{{ t('capture.macro_prev_box') }}"
                         title="{{ t('capture.macro_prev_box') }}"
                       >
@@ -458,12 +467,15 @@
                       </button>
                       <span
                         class="macro-instance-pill mono"
+                        data-testid="visual-box-pager-label"
                         x-text="activeBoxIndexLabel(currentIndex)"
-                      >1/2</span>
+                      >1/{{ (ns.fp_init[0].boxes | length) if (ns.fp_init and ns.fp_init[0].boxes) else 1 }}</span>
                       <button
                         type="button"
+                        id="stage-box-next-btn"
                         class="btn visual-tool-btn visual-box-step-btn mono"
                         @click="stepMacroBox(1)"
+                        :disabled="itemBoxCount(currentIndex) <= 1"
                         aria-label="{{ t('capture.macro_next_box') }}"
                         title="{{ t('capture.macro_next_box') }}"
                       >
@@ -477,6 +489,7 @@
                         id="inspector-split-part-btn"
                         class="btn visual-tool-btn visual-icon-only-btn bbox-split-stage-btn"
                         @click="splitActiveBox()"
+                        :disabled="itemBoxCount(currentIndex) <= 1 || !isIncluded(currentIndex)"
                         aria-label="{{ t('capture.split_part_title') }}"
                         title="{{ t('capture.split_part_title') }}"
                       >
@@ -596,7 +609,7 @@
               </div>
             {% endif %}
 
-            <div class="inspector-photo-stage">
+            <div class="inspector-photo-stage" x-ref="inspectorStageEl">
               {% if eff_staged_url %}
                 <!-- Tab 1: Full Overview + Interactive Boxes + Draw Layer -->
                 <div
@@ -621,11 +634,23 @@
                   x-show="stageViewMode === 'loupe'"
                   {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
                 >
-                  <div class="macro-crop-well">
+                  <div
+                    class="macro-crop-well"
+                    x-ref="macroWell"
+                    :class="{ 'is-zoomed': loupeCanPan(), 'is-panning': loupeIsPanning, 'is-space-pan': spacePressed }"
+                    @wheel.prevent="onLoupeWheel($event)"
+                    @mousedown="if ($event.button === 1) $event.preventDefault()"
+                    @auxclick="if ($event.button === 1) $event.preventDefault()"
+                    @pointerdown="onLoupePointerDown($event)"
+                    @pointermove="onLoupePointerMove($event)"
+                    @pointerup="onLoupePointerUp($event)"
+                    @pointercancel="onLoupePointerUp($event)"
+                  >
                     <canvas
                       x-ref="macroCanvas"
                       class="macro-crop-canvas"
-                      :class="macroHighContrast ? 'is-high-contrast' : ''"
+                      :class="[macroHighContrast ? 'is-high-contrast' : '', loupeAnimating ? 'is-animating-zoom' : '']"
+                      :style="loupeTransformStyle()"
                     ></canvas>
                   </div>
                 </div>
@@ -645,75 +670,109 @@
               {% endif %}
             </div>
 
-            <!-- Flush Studio Object Strip (#1 ... •, Gesamtbild) Directly Beneath Image Stage -->
-            <div class="visual-selection-pills" data-testid="visual-selection-pills" role="list">
-              {% for d_item in items_list %}
-                {% set c_idx = loop.index0 %}
-                <button
-                  type="button"
-                  role="listitem"
-                  class="visual-selection-pill"
-                  x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
-                  :class="{
-                    'is-selected': !fullImageSelected && currentIndex === {{ c_idx }},
-                    'is-excluded': !isIncluded({{ c_idx }})
-                  }"
-                  @click="selectItem({{ c_idx }})"
-                  :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
-                >
-                  <span class="visual-pill-idx mono">#{{ loop.index }}</span>
-                  <span class="visual-pill-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
-                  <span
-                    class="visual-pill-qty mono"
-                    x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
-                    x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
-                  >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
-                  <span
-                    class="visual-pill-dot"
-                    x-show="!fullImageSelected && currentIndex === {{ c_idx }} && isIncluded({{ c_idx }})"
-                    aria-hidden="true"
-                  ></span>
-                </button>
-              {% endfor %}
+            <!-- Flush Studio Object Strip (◀ #1 ... •, Gesamtbild ▶) Directly Beneath Image Stage -->
+            <div class="visual-selection-pills" data-testid="visual-selection-pills">
+              <button
+                type="button"
+                id="visual-group-prev-btn"
+                data-testid="visual-group-prev-btn"
+                class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+                @click="prevItem()"
+                :disabled="visibleItemIndices().length <= 1 && !fullImageSelected"
+                aria-label="{{ t('capture.inspector_prev_btn') }}"
+                title="{{ t('capture.inspector_prev_btn') }} (←)"
+              >
+                <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6"></path>
+                </svg>
+              </button>
 
-              <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
-                <button
-                  type="button"
-                  role="listitem"
-                  class="visual-selection-pill"
-                  :class="{
-                    'is-selected': !fullImageSelected && currentIndex === (initialServerCount + dOff),
-                    'is-excluded': !isIncluded(initialServerCount + dOff)
-                  }"
-                  @click="selectItem(initialServerCount + dOff)"
-                  :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
-                >
-                  <span class="visual-pill-idx mono" x-text="'#' + (initialServerCount + dOff + 1)"></span>
-                  <span class="visual-pill-label" x-text="dynIt.name"></span>
-                  <span
-                    class="visual-pill-qty mono"
-                    x-show="Number(dynIt.quantity || 1) > 1"
-                    x-text="'(' + dynIt.quantity + 'x)'"
-                  ></span>
-                  <span
-                    class="visual-pill-dot"
-                    x-show="!fullImageSelected && currentIndex === (initialServerCount + dOff) && isIncluded(initialServerCount + dOff)"
-                    aria-hidden="true"
-                  ></span>
-                </button>
-              </template>
+              <div class="visual-selection-pills-track" x-ref="selectionPillsTrack" role="list">
+                {% for d_item in items_list %}
+                  {% set c_idx = loop.index0 %}
+                  <button
+                    type="button"
+                    role="listitem"
+                    data-pill-index="{{ c_idx }}"
+                    class="visual-selection-pill"
+                    x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
+                    :class="{
+                      'is-selected': !fullImageSelected && currentIndex === {{ c_idx }},
+                      'is-excluded': !isIncluded({{ c_idx }})
+                    }"
+                    @click="selectItem({{ c_idx }})"
+                    :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
+                  >
+                    <span class="visual-pill-idx mono">#{{ loop.index }}</span>
+                    <span class="visual-pill-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
+                    <span
+                      class="visual-pill-qty mono"
+                      x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
+                      x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
+                    >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
+                    <span
+                      class="visual-pill-dot"
+                      x-show="!fullImageSelected && currentIndex === {{ c_idx }} && isIncluded({{ c_idx }})"
+                      aria-hidden="true"
+                    ></span>
+                  </button>
+                {% endfor %}
 
-              {% if eff_staged_url %}
-                <button
-                  type="button"
-                  role="listitem"
-                  class="visual-selection-pill visual-selection-pill-full"
-                  :class="fullImageSelected ? 'is-selected' : ''"
-                  @click="selectFullImageOverview()"
-                >
-                  <span class="visual-pill-label">{{ t("capture.full_image_item") }}</span>
-                </button>
-              {% endif %}
+                <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
+                  <button
+                    type="button"
+                    role="listitem"
+                    :data-pill-index="initialServerCount + dOff"
+                    class="visual-selection-pill"
+                    :class="{
+                      'is-selected': !fullImageSelected && currentIndex === (initialServerCount + dOff),
+                      'is-excluded': !isIncluded(initialServerCount + dOff)
+                    }"
+                    @click="selectItem(initialServerCount + dOff)"
+                    :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
+                  >
+                    <span class="visual-pill-idx mono" x-text="'#' + (initialServerCount + dOff + 1)"></span>
+                    <span class="visual-pill-label" x-text="dynIt.name"></span>
+                    <span
+                      class="visual-pill-qty mono"
+                      x-show="Number(dynIt.quantity || 1) > 1"
+                      x-text="'(' + dynIt.quantity + 'x)'"
+                    ></span>
+                    <span
+                      class="visual-pill-dot"
+                      x-show="!fullImageSelected && currentIndex === (initialServerCount + dOff) && isIncluded(initialServerCount + dOff)"
+                      aria-hidden="true"
+                    ></span>
+                  </button>
+                </template>
+
+                {% if eff_staged_url %}
+                  <button
+                    type="button"
+                    role="listitem"
+                    class="visual-selection-pill visual-selection-pill-full"
+                    :class="fullImageSelected ? 'is-selected' : ''"
+                    @click="selectFullImageOverview()"
+                  >
+                    <span class="visual-pill-label">{{ t("capture.full_image_item") }}</span>
+                  </button>
+                {% endif %}
+              </div>
+
+              <button
+                type="button"
+                id="visual-group-next-btn"
+                data-testid="visual-group-next-btn"
+                class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+                @click="nextItem()"
+                :disabled="visibleItemIndices().length <= 1 && !fullImageSelected"
+                aria-label="{{ t('capture.inspector_next_btn') }}"
+                title="{{ t('capture.inspector_next_btn') }} (→)"
+              >
+                <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 18l6-6-6-6"></path>
+                </svg>
+              </button>
             </div>
           </div>
 

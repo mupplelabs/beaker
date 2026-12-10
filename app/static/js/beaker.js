@@ -739,6 +739,7 @@ document.addEventListener("alpine:init", () => {
     drawDraft: null,
     boxTransform: null,
     pendingViewport: null,
+    spacePressed: false,
 
     init() {
       this.activePointers = new Map();
@@ -771,8 +772,9 @@ document.addEventListener("alpine:init", () => {
       if (!this.inspectorMode || typeof this.onStageViewportChange !== "function") return;
       const { w, h } = this.baseDimensions();
       const s = Number(this.zoomScale) || 1;
-      const panRatioX = w > 0 && s > 1.005 ? (Number(this.panX) || 0) / w : 0;
-      const panRatioY = h > 0 && s > 1.005 ? (Number(this.panY) || 0) / h : 0;
+      const hasPan = Math.abs(Number(this.panX) || 0) > 0.5 || Math.abs(Number(this.panY) || 0) > 0.5;
+      const panRatioX = w > 0 && (s > 1.005 || hasPan) ? (Number(this.panX) || 0) / w : 0;
+      const panRatioY = h > 0 && (s > 1.005 || hasPan) ? (Number(this.panY) || 0) / h : 0;
       this.onStageViewportChange({
         zoomScale: s,
         panRatioX,
@@ -780,6 +782,31 @@ document.addEventListener("alpine:init", () => {
         focusedBoxIdx: this.focusedBoxIdx,
         groupCursorMap: { ...(this.groupCursorMap || {}) },
       });
+    },
+
+    onStageKeydown(event) {
+      if (!event || (event.code !== "Space" && event.key !== " ")) return;
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
+      if (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        (event.target && event.target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!this.spacePressed) {
+        this.spacePressed = true;
+      }
+      if (tag !== "button") {
+        event.preventDefault();
+      }
+    },
+
+    onStageKeyup(event) {
+      if (!event || event.code === "Space" || event.key === " ") {
+        this.spacePressed = false;
+      }
     },
 
     onRestoreStageViewport(vp) {
@@ -795,7 +822,9 @@ document.addEventListener("alpine:init", () => {
         this.groupCursorMap = { ...vp.groupCursorMap };
       }
       const scale = Math.max(this.minZoom, Math.min(this.maxZoom, Number(vp.zoomScale) || 1));
-      if (scale <= 1.005) {
+      const hasSavedPan =
+        Math.abs(Number(vp.panRatioX) || 0) > 0.001 || Math.abs(Number(vp.panRatioY) || 0) > 0.001;
+      if (scale <= 1.005 && !hasSavedPan) {
         this.zoomScale = 1;
         this.panX = 0;
         this.panY = 0;
@@ -848,22 +877,34 @@ document.addEventListener("alpine:init", () => {
       };
     },
 
+    viewportDimensions() {
+      const vp = this.$refs.viewportEl;
+      const { w, h } = this.baseDimensions();
+      if (!vp) return { vw: w, vh: h };
+      return {
+        vw: vp.clientWidth || vp.offsetWidth || w,
+        vh: vp.clientHeight || vp.offsetHeight || h,
+      };
+    },
+
     clampPan(nx, ny, scale) {
       const { w, h } = this.baseDimensions();
-      if (!w || !h || scale <= 1.001) {
+      if (!w || !h) {
         return { x: 0, y: 0 };
       }
-      const minX = w * (1 - scale);
-      const minY = h * (1 - scale);
+      const effScale = Math.max(1, Number(scale) || 1);
+      const maxPanX = w * effScale * 0.5;
+      const maxPanY = h * effScale * 0.5;
       return {
-        x: Math.max(minX, Math.min(0, nx)),
-        y: Math.max(minY, Math.min(0, ny)),
+        x: Math.max(-maxPanX, Math.min(maxPanX, Number(nx) || 0)),
+        y: Math.max(-maxPanY, Math.min(maxPanY, Number(ny) || 0)),
       };
     },
 
     zoomAboutPoint(targetScale, px, py, animate = false) {
       const { w, h } = this.baseDimensions();
       if (!w || !h) return;
+      const { vw, vh } = this.viewportDimensions();
       const oldScale = this.zoomScale || 1;
       const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, targetScale));
       if (nextScale <= 1.005) {
@@ -875,9 +916,11 @@ document.addEventListener("alpine:init", () => {
         this.notifyInspectorViewport();
         return;
       }
-      const ix = (px - this.panX) / oldScale;
-      const iy = (py - this.panY) / oldScale;
-      const clamped = this.clampPan(px - ix * nextScale, py - iy * nextScale, nextScale);
+      const relX = px - vw / 2;
+      const relY = py - vh / 2;
+      const rawPanX = relX - ((relX - this.panX) / oldScale) * nextScale;
+      const rawPanY = relY - ((relY - this.panY) / oldScale) * nextScale;
+      const clamped = this.clampPan(rawPanX, rawPanY, nextScale);
       if (animate) this.triggerZoomTransition();
       this.zoomScale = nextScale;
       this.panX = clamped.x;
@@ -886,10 +929,10 @@ document.addEventListener("alpine:init", () => {
     },
 
     stepZoom(direction) {
-      const { w, h } = this.baseDimensions();
+      const { vw, vh } = this.viewportDimensions();
       const factor = direction > 0 ? 1.45 : 1 / 1.45;
       this.focusedBoxIdx = null;
-      this.zoomAboutPoint(this.zoomScale * factor, w / 2, h / 2, true);
+      this.zoomAboutPoint(this.zoomScale * factor, vw / 2, vh / 2, true);
     },
 
     resetZoom() {
@@ -924,6 +967,7 @@ document.addEventListener("alpine:init", () => {
       if (!box) return;
       const { w, h } = this.baseDimensions();
       if (!w || !h) return;
+      const { vw, vh } = this.viewportDimensions();
       const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
       const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
       const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
@@ -931,19 +975,41 @@ document.addEventListener("alpine:init", () => {
 
       const bw = Math.max(12, (xmax - xmin) * w);
       const bh = Math.max(12, (ymax - ymin) * h);
-      const cx = ((xmin + xmax) / 2) * w;
-      const cy = ((ymin + ymax) / 2) * h;
+      const cxNorm = (xmin + xmax) / 2;
+      const cyNorm = (ymin + ymax) / 2;
 
-      const padFactor = 1.55;
-      const fitScale = Math.min(w / (bw * padFactor), h / (bh * padFactor));
-      const nextScale = Math.max(1.75, Math.min(this.maxZoom, fitScale));
-      const clamped = this.clampPan(w / 2 - cx * nextScale, h / 2 - cy * nextScale, nextScale);
+      const padFactor = 1.45;
+      const fitScale = Math.min(vw / (bw * padFactor), vh / (bh * padFactor));
+      const nextScale = Math.max(1, Math.min(this.maxZoom, Math.max(1.25, fitScale)));
+      const clamped = this.clampPan(
+        (0.5 - cxNorm) * w * nextScale,
+        (0.5 - cyNorm) * h * nextScale,
+        nextScale
+      );
 
       if (animate) this.triggerZoomTransition();
       this.zoomScale = nextScale;
       this.panX = clamped.x;
       this.panY = clamped.y;
       this.focusedBoxIdx = typeof box.idx === "number" ? box.idx : 0;
+      this.notifyInspectorViewport();
+    },
+
+    panToBoxAtCurrentZoom(box, animate = true) {
+      if (!box) return;
+      const { w, h } = this.baseDimensions();
+      if (!w || !h) return;
+      const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
+      const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
+      const xmax = Math.max(xmin + 0.015, Math.min(1, Number(box.xmax) || 1));
+      const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
+      const cxNorm = (xmin + xmax) / 2;
+      const cyNorm = (ymin + ymax) / 2;
+      const s = Math.max(1, Number(this.zoomScale) || 1);
+      const clamped = this.clampPan((0.5 - cxNorm) * w * s, (0.5 - cyNorm) * h * s, s);
+      if (animate) this.triggerZoomTransition();
+      this.panX = clamped.x;
+      this.panY = clamped.y;
       this.notifyInspectorViewport();
     },
 
@@ -1006,18 +1072,18 @@ document.addEventListener("alpine:init", () => {
 
     onExternalGroupSelect(detail) {
       if (!detail || !this.inspectorMode) return;
-      // When already zoomed onto a box, follow the newly selected part automatically
-      if (this.focusedBoxIdx !== null && this.zoomScale > 1.15) {
-        if (detail.box) {
-          this.zoomToBoxObject(detail.box, true);
-          return;
-        }
+      let targetBox = detail.box || null;
+      if (!targetBox && typeof detail.group === "number") {
         const g = Math.max(1, Number(detail.group) || 1);
         const list = this.boxesForGroup(g);
         const cur = (this.groupCursorMap[g] || 0) % Math.max(1, list.length);
-        if (list[cur]) {
-          this.zoomToBoxObject(list[cur], true);
-        }
+        targetBox = list[cur] || null;
+      }
+      if (!targetBox) return;
+      if (this.focusedBoxIdx !== null && this.zoomScale > 1.05) {
+        this.zoomToBoxObject(targetBox, true);
+      } else if (this.zoomScale > 1.01) {
+        this.panToBoxAtCurrentZoom(targetBox, true);
       }
     },
 
@@ -1035,8 +1101,13 @@ document.addEventListener("alpine:init", () => {
     },
 
     onPointerDown(event) {
-      if (this.drawBoxMode || this.boxTransform) return;
-      if (event.pointerType === "mouse" && event.button !== 0) return;
+      const isMiddleMouse = event.pointerType === "mouse" && event.button === 1;
+      const forcePan = Boolean(this.spacePressed || isMiddleMouse);
+      if (!forcePan && (this.drawBoxMode || this.boxTransform)) return;
+      if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 1) return;
+      if (isMiddleMouse) {
+        event.preventDefault();
+      }
       if (!this.activePointers) this.activePointers = new Map();
       this.activePointers.set(event.pointerId, {
         x: event.clientX,
@@ -1056,13 +1127,14 @@ document.addEventListener("alpine:init", () => {
         };
         this.dragStart = null;
         this.isAnimatingZoom = false;
-      } else if (this.activePointers.size === 1 && this.zoomScale > 1.01) {
+      } else if (this.activePointers.size === 1) {
         this.dragStart = {
           pointerId: event.pointerId,
           startX: event.clientX,
           startY: event.clientY,
           originPanX: this.panX,
           originPanY: this.panY,
+          forcePan,
           captured: false,
         };
         this.isAnimatingZoom = false;
@@ -1091,10 +1163,18 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      if (this.dragStart && this.dragStart.pointerId === event.pointerId && this.zoomScale > 1.01) {
+      if (
+        this.dragStart &&
+        this.dragStart.pointerId === event.pointerId &&
+        (this.zoomScale > 1.005 ||
+          this.dragStart.forcePan ||
+          Math.abs(this.panX) > 0.5 ||
+          Math.abs(this.panY) > 0.5)
+      ) {
         const dx = event.clientX - this.dragStart.startX;
         const dy = event.clientY - this.dragStart.startY;
-        if (!this.dragStart.captured && Math.hypot(dx, dy) > 5) {
+        const threshold = this.dragStart.forcePan ? 2 : 5;
+        if (!this.dragStart.captured && Math.hypot(dx, dy) > threshold) {
           this.dragStart.captured = true;
           this.isPanning = true;
           this.suppressNextClick = true;
@@ -1309,12 +1389,17 @@ document.addEventListener("alpine:init", () => {
     },
 
     onBoxHandlePointerDown(event, rb, dir) {
+      if (this.spacePressed || (event.pointerType === "mouse" && event.button === 1)) {
+        return;
+      }
       if (!this.isTransformableBox(rb)) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       const stage = this.$refs.stageEl;
       if (!stage) return;
       const rect = stage.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      event.stopPropagation();
+      event.preventDefault();
       const captureEl = event.currentTarget;
       let captured = false;
       if (captureEl && typeof captureEl.setPointerCapture === "function") {
@@ -1341,6 +1426,12 @@ document.addEventListener("alpine:init", () => {
     },
 
     onBoxBodyPointerDown(event, rb) {
+      if (this.spacePressed || (event.pointerType === "mouse" && event.button === 1)) {
+        return;
+      }
+      if (event.pointerType === "touch" && this.zoomScale > 1.01) {
+        return;
+      }
       if (!this.isTransformableBox(rb)) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (
@@ -1514,6 +1605,20 @@ document.addEventListener("alpine:init", () => {
       focusedBoxIdx: null,
       groupCursorMap: {},
     },
+    loupeBaseFitScale: 1,
+    loupeCropFitScale: 1,
+    loupeZoomFactor: 1,
+    loupeBaseCssW: 0,
+    loupeBaseCssH: 0,
+    loupePanX: 0,
+    loupePanY: 0,
+    loupeIsPanning: false,
+    loupeAnimating: false,
+    loupeAnimTimer: null,
+    loupePointers: null,
+    loupeDragStart: null,
+    loupePinchStart: null,
+    spacePressed: false,
     inspectorHydrated: false,
     isDismissing: false,
     isSubmitting: false,
@@ -2864,16 +2969,18 @@ document.addEventListener("alpine:init", () => {
     selectItem(idx) {
       const total = this.totalItems;
       const clamped = Math.max(0, Math.min(total - 1, Number(idx) || 0));
-      const changed = this.currentIndex !== clamped;
+      const changed = this.currentIndex !== clamped || this.fullImageSelected;
       this.fullImageSelected = false;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
       if (changed) {
         this.macroRotation = 0;
         this.resistorScanPreviewVisible = false;
+        this.resetLoupeViewportState();
       }
       this.$nextTick(() => {
         this.renderMacroCrop();
+        this.scrollActivePillIntoView();
         if (
           this.macroImageLoaded &&
           this.isResistorItem(clamped) &&
@@ -2891,11 +2998,28 @@ document.addEventListener("alpine:init", () => {
       this.scheduleSaveState(false);
     },
 
+    scrollActivePillIntoView() {
+      const track = this.$refs && this.$refs.selectionPillsTrack;
+      if (!track || typeof track.querySelector !== "function") return;
+      const selector = this.fullImageSelected
+        ? ".visual-selection-pill-full"
+        : `[data-pill-index="${this.currentIndex}"]`;
+      const pill = track.querySelector(selector);
+      if (pill && typeof pill.scrollIntoView === "function") {
+        pill.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    },
+
     selectBoxOnStage(itemIdx, localIdx) {
       const it = this.items[itemIdx];
+      let cursorChanged = false;
       if (it && Array.isArray(it.boxes) && it.boxes.length > 0) {
         const clampedLocal = Math.max(0, Math.min(it.boxes.length - 1, Number(localIdx) || 0));
+        cursorChanged = this.boxCursorByUid[it.uid] !== clampedLocal;
         this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: clampedLocal };
+      }
+      if (cursorChanged) {
+        this.resetLoupeViewportState();
       }
       this.selectItem(itemIdx);
     },
@@ -2915,10 +3039,46 @@ document.addEventListener("alpine:init", () => {
       if (changed) {
         this.macroRotation = 0;
       }
+      this.resetLoupeViewportState();
       this.setStageViewMode("loupe");
     },
 
+    resetLoupeViewportState(animate = false) {
+      if (animate) {
+        this.triggerLoupeTransition();
+      } else {
+        this.loupeAnimating = false;
+      }
+      this.loupeZoomFactor = 1;
+      this.loupePanX = 0;
+      this.loupePanY = 0;
+    },
+
+    triggerLoupeTransition() {
+      this.loupeAnimating = true;
+      if (this.loupeAnimTimer) clearTimeout(this.loupeAnimTimer);
+      this.loupeAnimTimer = setTimeout(() => {
+        this.loupeAnimating = false;
+      }, 240);
+    },
+
+    minLoupeZoomFactor() {
+      const fitS = Math.max(0.0001, Number(this.loupeBaseFitScale) || 1);
+      const cropS = Math.max(fitS, Number(this.loupeCropFitScale) || fitS);
+      return Math.min(1, fitS / cropS);
+    },
+
+    maxLoupeZoomFactor() {
+      return 6;
+    },
+
     stageZoomScaleVal() {
+      if (this.stageViewMode === "loupe") {
+        const fitS = Math.max(0.0001, Number(this.loupeBaseFitScale) || 1);
+        const cropS = Math.max(fitS, Number(this.loupeCropFitScale) || fitS);
+        const factor = Math.max(0.1, Number(this.loupeZoomFactor) || 1);
+        return Math.max(1, (cropS * factor) / fitS);
+      }
       return Math.max(1, Number(this.stageViewport && this.stageViewport.zoomScale) || 1);
     },
 
@@ -2926,15 +3086,54 @@ document.addEventListener("alpine:init", () => {
       return `${Math.round(this.stageZoomScaleVal() * 100)}%`;
     },
 
+    canZoomOutStage() {
+      if (this.stageViewMode === "loupe") {
+        return (Number(this.loupeZoomFactor) || 1) > this.minLoupeZoomFactor() + 0.01;
+      }
+      return this.stageZoomScaleVal() > 1.01;
+    },
+
+    canZoomInStage() {
+      if (this.stageViewMode === "loupe") {
+        return (Number(this.loupeZoomFactor) || 1) < this.maxLoupeZoomFactor() - 0.02;
+      }
+      return this.stageZoomScaleVal() < 7.95;
+    },
+
+    canResetStageZoom() {
+      if (this.stageViewMode === "loupe") {
+        return (
+          Math.abs((Number(this.loupeZoomFactor) || 1) - 1) > 0.01 ||
+          Math.abs(Number(this.loupePanX) || 0) > 0.5 ||
+          Math.abs(Number(this.loupePanY) || 0) > 0.5
+        );
+      }
+      const vp = this.stageViewport || {};
+      return (
+        (Number(vp.zoomScale) || 1) > 1.01 ||
+        Math.abs(Number(vp.panRatioX) || 0) > 0.001 ||
+        Math.abs(Number(vp.panRatioY) || 0) > 0.001
+      );
+    },
+
     stepStageZoom(direction) {
+      const dir = Number(direction) >= 0 ? 1 : -1;
+      if (this.stageViewMode === "loupe") {
+        this.stepLoupeZoom(dir);
+        return;
+      }
       window.dispatchEvent(
         new CustomEvent("beaker-stage-step-zoom", {
-          detail: { direction: Number(direction) >= 0 ? 1 : -1 },
+          detail: { direction: dir },
         })
       );
     },
 
     resetStageZoom() {
+      if (this.stageViewMode === "loupe") {
+        this.resetLoupeViewportState(true);
+        return;
+      }
       window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
     },
 
@@ -2995,6 +3194,11 @@ document.addEventListener("alpine:init", () => {
 
     prevItem() {
       const vis = this.visibleItemIndices();
+      if (!vis.length) return;
+      if (this.fullImageSelected) {
+        this.selectItem(vis[vis.length - 1]);
+        return;
+      }
       if (vis.length <= 1) return;
       const pos = vis.indexOf(this.currentIndex);
       const nextPos = pos >= 0 ? (pos - 1 + vis.length) % vis.length : vis.length - 1;
@@ -3003,6 +3207,11 @@ document.addEventListener("alpine:init", () => {
 
     nextItem() {
       const vis = this.visibleItemIndices();
+      if (!vis.length) return;
+      if (this.fullImageSelected) {
+        this.selectItem(vis[0]);
+        return;
+      }
       if (vis.length <= 1) return;
       const pos = vis.indexOf(this.currentIndex);
       const nextPos = pos >= 0 ? (pos + 1) % vis.length : 0;
@@ -3328,16 +3537,29 @@ document.addEventListener("alpine:init", () => {
 
     setStageViewMode(mode) {
       const next = mode === "loupe" ? "loupe" : "overview";
+      const enteringLoupe = next === "loupe" && this.stageViewMode !== "loupe";
       this.stageViewMode = next;
       if (next === "loupe") {
         this.drawBoxMode = false;
+        if (this.fullImageSelected && this.totalItems > 0) {
+          this.fullImageSelected = false;
+        }
+        if (enteringLoupe) {
+          this.resetLoupeViewportState(false);
+        }
         this.$nextTick(() => this.renderMacroCrop());
       } else {
         this.$nextTick(() => {
-          if (this.stageViewport && this.stageViewport.zoomScale > 1.005) {
+          const vp = this.stageViewport;
+          if (
+            vp &&
+            (vp.zoomScale > 1.005 ||
+              Math.abs(Number(vp.panRatioX) || 0) > 0.001 ||
+              Math.abs(Number(vp.panRatioY) || 0) > 0.001)
+          ) {
             window.dispatchEvent(
               new CustomEvent("beaker-stage-restore-viewport", {
-                detail: this.stageViewport,
+                detail: vp,
               })
             );
           }
@@ -3564,6 +3786,7 @@ document.addEventListener("alpine:init", () => {
           ...this.boxCursorByUid,
           [src.uid]: nextBoxIdx,
         };
+        this.resetLoupeViewportState(false);
         this.$nextTick(() => this.renderMacroCrop());
         if (this.stageZoomScaleVal() > 1.05) {
           const focusBox = this.currentMacroBox();
@@ -4025,6 +4248,7 @@ document.addEventListener("alpine:init", () => {
       const prev = this.activeBoxIndexFor(this.currentIndex);
       const next = ((prev + delta) % list.length + list.length) % list.length;
       this.boxCursorByUid = { ...this.boxCursorByUid, [it.uid]: next };
+      this.resetLoupeViewportState(false);
       this.$nextTick(() => this.renderMacroCrop());
       const box = list[next];
       if (box) {
@@ -4039,6 +4263,7 @@ document.addEventListener("alpine:init", () => {
 
     rotateMacroCrop() {
       this.macroRotation = (this.macroRotation + 90) % 360;
+      this.resetLoupeViewportState(false);
       this.$nextTick(() => this.renderMacroCrop());
       this.scheduleSaveState(false);
     },
@@ -4111,16 +4336,17 @@ document.addEventListener("alpine:init", () => {
       ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     },
 
-    renderMacroCrop() {
-      this.renderHeaderCrop();
-      const canvas = this.$refs.macroCanvas;
-      const img = this.macroSourceImg;
-      const box = this.currentMacroBox();
-      if (!canvas || !img || !this.macroImageLoaded || !box) return;
+    computeLoupeMetrics(params = {}) {
+      const iw = Math.max(1, Number(params.iw) || 1);
+      const ih = Math.max(1, Number(params.ih) || 1);
+      const stageW = Math.max(120, Number(params.stageW) || 680);
+      const stageH = Math.max(100, Number(params.stageH) || 480);
+      const box = params.box || { xmin: 0, ymin: 0, xmax: 1, ymax: 1 };
+      const rot = (((Number(params.rotationDeg) || 0) % 360) + 360) % 360;
 
-      const iw = img.naturalWidth || img.width;
-      const ih = img.naturalHeight || img.height;
-      if (!iw || !ih) return;
+      const availW = Math.max(120, stageW - 16);
+      const availH = Math.max(100, stageH - 16);
+      const fitScale = Math.min(availW / iw, availH / ih);
 
       const xmin = Math.max(0, Math.min(1, Number(box.xmin) || 0));
       const ymin = Math.max(0, Math.min(1, Number(box.ymin) || 0));
@@ -4128,8 +4354,8 @@ document.addEventListener("alpine:init", () => {
       const ymax = Math.max(ymin + 0.015, Math.min(1, Number(box.ymax) || 1));
 
       const isFullFrame = xmin <= 0.005 && ymin <= 0.005 && xmax >= 0.995 && ymax >= 0.995;
-      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.14;
-      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.14;
+      const padX = isFullFrame ? 0 : (xmax - xmin) * 0.05;
+      const padY = isFullFrame ? 0 : (ymax - ymin) * 0.05;
 
       const x0 = Math.max(0, xmin - padX);
       const y0 = Math.max(0, ymin - padY);
@@ -4141,25 +4367,268 @@ document.addEventListener("alpine:init", () => {
       const sw = Math.max(1, (x1 - x0) * iw);
       const sh = Math.max(1, (y1 - y0) * ih);
 
-      const rot = ((this.macroRotation % 360) + 360) % 360;
       const swapped = rot === 90 || rot === 270;
       const effW = swapped ? sh : sw;
       const effH = swapped ? sw : sh;
 
-      const parentW = canvas.parentElement && canvas.parentElement.clientWidth > 60
-        ? canvas.parentElement.clientWidth - 20
-        : 420;
-      const maxCssW = Math.min(540, Math.max(200, parentW));
-      const maxCssH = window.innerWidth < 768 ? 200 : 340;
-      const fit = Math.min(maxCssW / effW, maxCssH / effH, 4.0);
-      const cssW = Math.max(80, Math.round(effW * fit));
-      const cssH = Math.max(64, Math.round(effH * fit));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cropFitScale = Math.min(availW / effW, availH / effH);
+      const initialScale = Math.max(fitScale, cropFitScale);
+      const baseCssW = Math.max(64, Math.round(effW * initialScale));
+      const baseCssH = Math.max(64, Math.round(effH * initialScale));
 
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-      canvas.style.width = `${cssW}px`;
-      canvas.style.height = `${cssH}px`;
+      return {
+        availW,
+        availH,
+        fitScale,
+        cropFitScale,
+        initialScale,
+        sx,
+        sy,
+        sw,
+        sh,
+        rot,
+        swapped,
+        effW,
+        effH,
+        baseCssW,
+        baseCssH,
+      };
+    },
+
+    loupeStageDimensions() {
+      const well = this.$refs && this.$refs.macroWell;
+      const stage = this.$refs && this.$refs.inspectorStageEl;
+      const fallbackW = typeof window !== "undefined" && window.innerWidth < 768 ? 345 : 680;
+      const fallbackH = typeof window !== "undefined" && window.innerWidth < 768 ? 240 : 480;
+      const w =
+        (well && well.clientWidth > 60 && well.clientWidth) ||
+        (stage && stage.clientWidth > 60 && stage.clientWidth) ||
+        fallbackW;
+      const h =
+        (well && well.clientHeight > 60 && well.clientHeight) ||
+        (stage && stage.clientHeight > 60 && stage.clientHeight) ||
+        fallbackH;
+      return { stageW: w, stageH: h };
+    },
+
+    loupeCanPan() {
+      return true;
+    },
+
+    loupeTransformStyle() {
+      const s = Math.max(0.1, Number(this.loupeZoomFactor) || 1);
+      const x = Math.round((Number(this.loupePanX) || 0) * 100) / 100;
+      const y = Math.round((Number(this.loupePanY) || 0) * 100) / 100;
+      const sizeCss =
+        this.loupeBaseCssW > 0 && this.loupeBaseCssH > 0
+          ? `width: ${this.loupeBaseCssW}px; height: ${this.loupeBaseCssH}px; `
+          : "";
+      return `${sizeCss}transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)});`;
+    },
+
+    clampLoupePan(nx, ny, zoomFactor = this.loupeZoomFactor) {
+      const f = Math.max(0.1, Number(zoomFactor) || 1);
+      const w = Math.max(64, Number(this.loupeBaseCssW) || 320);
+      const h = Math.max(64, Number(this.loupeBaseCssH) || 240);
+      const maxPanX = w * f * 0.5;
+      const maxPanY = h * f * 0.5;
+      return {
+        x: Math.max(-maxPanX, Math.min(maxPanX, Number(nx) || 0)),
+        y: Math.max(-maxPanY, Math.min(maxPanY, Number(ny) || 0)),
+      };
+    },
+
+    zoomLoupeAboutPoint(targetFactor, px, py, animate = false) {
+      const { stageW, stageH } = this.loupeStageDimensions();
+      const oldFactor = Math.max(0.1, Number(this.loupeZoomFactor) || 1);
+      const minF = this.minLoupeZoomFactor();
+      const maxF = this.maxLoupeZoomFactor();
+      const nextFactor = Math.max(minF, Math.min(maxF, Number(targetFactor) || 1));
+
+      if (Math.abs(nextFactor - 1) <= 0.005 && Math.abs(this.loupePanX) <= 0.5 && Math.abs(this.loupePanY) <= 0.5) {
+        if (animate) this.triggerLoupeTransition();
+        this.loupeZoomFactor = 1;
+        this.loupePanX = 0;
+        this.loupePanY = 0;
+        return;
+      }
+
+      const relX = px - stageW / 2;
+      const relY = py - stageH / 2;
+      const rawPanX = relX - ((relX - this.loupePanX) / oldFactor) * nextFactor;
+      const rawPanY = relY - ((relY - this.loupePanY) / oldFactor) * nextFactor;
+      const clamped = this.clampLoupePan(rawPanX, rawPanY, nextFactor);
+
+      if (animate) this.triggerLoupeTransition();
+      this.loupeZoomFactor = nextFactor;
+      this.loupePanX = clamped.x;
+      this.loupePanY = clamped.y;
+    },
+
+    stepLoupeZoom(direction) {
+      const { stageW, stageH } = this.loupeStageDimensions();
+      const step = direction > 0 ? 1.45 : 1 / 1.45;
+      this.zoomLoupeAboutPoint((Number(this.loupeZoomFactor) || 1) * step, stageW / 2, stageH / 2, true);
+    },
+
+    onLoupeWheel(event) {
+      const well = this.$refs && this.$refs.macroWell;
+      if (!well) return;
+      const rect = well.getBoundingClientRect();
+      const px = event.clientX - rect.left;
+      const py = event.clientY - rect.top;
+      const factor = -event.deltaY > 0 ? 1.18 : 1 / 1.18;
+      this.loupeAnimating = false;
+      this.zoomLoupeAboutPoint((Number(this.loupeZoomFactor) || 1) * factor, px, py, false);
+    },
+
+    onLoupePointerDown(event) {
+      if (event.pointerType === "mouse" && event.button !== 0 && event.button !== 1) return;
+      if (event.pointerType === "mouse" && event.button === 1) {
+        event.preventDefault();
+      }
+      if (!this.loupePointers) this.loupePointers = new Map();
+      this.loupePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (this.loupePointers.size === 2) {
+        const pts = Array.from(this.loupePointers.values());
+        const wellRect =
+          this.$refs && this.$refs.macroWell
+            ? this.$refs.macroWell.getBoundingClientRect()
+            : { left: 0, top: 0 };
+        this.loupePinchStart = {
+          dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+          factor: Number(this.loupeZoomFactor) || 1,
+          midX: (pts[0].x + pts[1].x) / 2 - wellRect.left,
+          midY: (pts[0].y + pts[1].y) / 2 - wellRect.top,
+        };
+        this.loupeDragStart = null;
+        this.loupeAnimating = false;
+      } else if (this.loupePointers.size === 1) {
+        this.loupeDragStart = {
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          originPanX: Number(this.loupePanX) || 0,
+          originPanY: Number(this.loupePanY) || 0,
+          captured: false,
+        };
+        this.loupeAnimating = false;
+      }
+    },
+
+    onLoupePointerMove(event) {
+      if (!this.loupePointers || !this.loupePointers.has(event.pointerId)) return;
+      this.loupePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+      if (this.loupePointers.size === 2 && this.loupePinchStart) {
+        event.preventDefault();
+        const pts = Array.from(this.loupePointers.values());
+        const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const nextFactor = this.loupePinchStart.factor * (dist / this.loupePinchStart.dist);
+        this.zoomLoupeAboutPoint(nextFactor, this.loupePinchStart.midX, this.loupePinchStart.midY, false);
+        return;
+      }
+
+      if (this.loupeDragStart && this.loupeDragStart.pointerId === event.pointerId) {
+        const dx = event.clientX - this.loupeDragStart.startX;
+        const dy = event.clientY - this.loupeDragStart.startY;
+        if (!this.loupeDragStart.captured && Math.hypot(dx, dy) > 3) {
+          this.loupeDragStart.captured = true;
+          this.loupeIsPanning = true;
+          if (this.$refs && this.$refs.macroWell && this.$refs.macroWell.setPointerCapture) {
+            try {
+              this.$refs.macroWell.setPointerCapture(event.pointerId);
+            } catch (_err) {}
+          }
+        }
+        if (this.loupeDragStart.captured) {
+          event.preventDefault();
+          const clamped = this.clampLoupePan(
+            this.loupeDragStart.originPanX + dx,
+            this.loupeDragStart.originPanY + dy,
+            this.loupeZoomFactor
+          );
+          this.loupePanX = clamped.x;
+          this.loupePanY = clamped.y;
+        }
+      }
+    },
+
+    onLoupePointerUp(event) {
+      if (this.loupePointers) {
+        this.loupePointers.delete(event.pointerId);
+      }
+      if (this.loupeDragStart && this.loupeDragStart.pointerId === event.pointerId) {
+        if (
+          this.loupeDragStart.captured &&
+          this.$refs &&
+          this.$refs.macroWell &&
+          this.$refs.macroWell.releasePointerCapture
+        ) {
+          try {
+            this.$refs.macroWell.releasePointerCapture(event.pointerId);
+          } catch (_err) {}
+        }
+        this.loupeDragStart = null;
+      }
+      if (!this.loupePointers || this.loupePointers.size < 2) {
+        this.loupePinchStart = null;
+      }
+      if (!this.loupePointers || this.loupePointers.size === 0) {
+        this.loupeIsPanning = false;
+      }
+    },
+
+    onStageWindowResize() {
+      if (this.stageViewMode === "loupe") {
+        this.$nextTick(() => this.renderMacroCrop());
+      }
+    },
+
+    renderMacroCrop() {
+      this.renderHeaderCrop();
+      const canvas = this.$refs.macroCanvas;
+      const img = this.macroSourceImg;
+      const box = this.currentMacroBox();
+      if (!canvas || !img || !this.macroImageLoaded || !box) return;
+
+      const iw = img.naturalWidth || img.width;
+      const ih = img.naturalHeight || img.height;
+      if (!iw || !ih) return;
+
+      const { stageW, stageH } = this.loupeStageDimensions();
+      const metrics = this.computeLoupeMetrics({
+        iw,
+        ih,
+        stageW,
+        stageH,
+        box,
+        rotationDeg: this.macroRotation,
+      });
+
+      this.loupeBaseFitScale = metrics.fitScale;
+      this.loupeCropFitScale = metrics.initialScale;
+      this.loupeBaseCssW = metrics.baseCssW;
+      this.loupeBaseCssH = metrics.baseCssH;
+
+      const clampedPan = this.clampLoupePan(this.loupePanX, this.loupePanY, this.loupeZoomFactor);
+      this.loupePanX = clampedPan.x;
+      this.loupePanY = clampedPan.y;
+
+      const dpr = Math.min((typeof window !== "undefined" && window.devicePixelRatio) || 1, 2);
+      const maxBackingPx = 2200;
+      const desiredScale = Math.min(
+        maxBackingPx / Math.max(metrics.effW, metrics.effH),
+        Math.max((metrics.baseCssW * dpr) / metrics.effW, 2.0)
+      );
+      const backingW = Math.max(metrics.baseCssW, Math.round(metrics.effW * desiredScale));
+      const backingH = Math.max(metrics.baseCssH, Math.round(metrics.effH * desiredScale));
+
+      canvas.width = backingW;
+      canvas.height = backingH;
+      canvas.style.width = `${metrics.baseCssW}px`;
+      canvas.style.height = `${metrics.baseCssH}px`;
 
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -4168,15 +4637,31 @@ document.addEventListener("alpine:init", () => {
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
       ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate((rot * Math.PI) / 180);
-      const drawW = swapped ? canvas.height : canvas.width;
-      const drawH = swapped ? canvas.width : canvas.height;
-      ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.rotate((metrics.rot * Math.PI) / 180);
+      const drawW = metrics.swapped ? canvas.height : canvas.width;
+      const drawH = metrics.swapped ? canvas.width : canvas.height;
+      ctx.drawImage(
+        img,
+        metrics.sx,
+        metrics.sy,
+        metrics.sw,
+        metrics.sh,
+        -drawW / 2,
+        -drawH / 2,
+        drawW,
+        drawH
+      );
       ctx.restore();
     },
 
     focusGroup(groupIdx) {
       this.selectItem(Math.max(0, (Number(groupIdx) || 1) - 1));
+    },
+
+    onInspectorKeyup(event) {
+      if (!event || event.code === "Space" || event.key === " ") {
+        this.spacePressed = false;
+      }
     },
 
     onInspectorKeydown(event) {
@@ -4216,6 +4701,25 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
+      if (event.code === "Space" || event.key === " ") {
+        this.spacePressed = true;
+        if (tag !== "button") {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        this.prevItem();
+        return;
+      }
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        this.nextItem();
+        return;
+      }
+
       if (event.key === "Delete" || event.key === "Backspace") {
         if (this.hasActiveBox(this.currentIndex)) {
           event.preventDefault();
@@ -4241,7 +4745,7 @@ document.addEventListener("alpine:init", () => {
         this.toggleMacroContrast();
       } else if (event.key === "0") {
         event.preventDefault();
-        window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
+        this.resetStageZoom();
       }
     },
 

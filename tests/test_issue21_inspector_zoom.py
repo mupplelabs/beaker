@@ -440,3 +440,358 @@ def test_compact_two_row_toolbar_css_desktop_1440_and_mobile_375() -> None:
     assert mobile_footer_est_px <= mobile_pane_inner_px
 
 
+async def test_full_canvas_zoom_loupe_controls_box_pager_and_group_skip_dom_css(
+    client: AsyncClient,
+) -> None:
+    import re
+
+    async def _fake_single_arduino(*_args, **_kwargs):
+        return {
+            "components": [
+                {
+                    "component_class": "module",
+                    "suggested_name": "Arduino Uno R3",
+                    "category_path": ["Electronics", "Development Boards"],
+                    "quantity": 1,
+                    "ymin": 0.08,
+                    "xmin": 0.06,
+                    "ymax": 0.92,
+                    "xmax": 0.94,
+                    "ocr_text": "ARDUINO UNO R3 ATMEGA328P",
+                    "mpn": "A000066",
+                    "package": "Module",
+                    "confidence": 0.97,
+                }
+            ]
+        }
+
+    png_bytes = _make_png_bytes(3200, 2400)
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_fake_single_arduino,
+    ):
+        resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "", "storage_location_id": ""},
+            files={"upload_image": ("arduino_uno_r3.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+
+    assert resp.status_code == 200
+    html = resp.text
+
+    # 1. Zoom controls (- / 100% / + / Fit) live outside visual-overview-tools so they stay visible in Marking Loupe
+    ov_tools_start = html.index('class="visual-overview-tools"')
+    ov_tools_end = html.index('data-testid="visual-toolbar-zoom"')
+    loupe_tools_start = html.index('class="visual-loupe-tools"')
+    assert ov_tools_start < ov_tools_end < loupe_tools_start
+    ov_tools_chunk = html[ov_tools_start:ov_tools_end]
+    assert 'id="stage-draw-box-btn"' in ov_tools_chunk
+    assert 'id="stage-zoom-fit-btn"' not in ov_tools_chunk
+
+    # 2. Top Box-Pager (◀ 1/1 ▶) is always displayed when a component is active (even Y === 1), right beside Split
+    pager_idx = html.index('data-testid="visual-box-pager"')
+    split_idx = html.index('id="inspector-split-part-btn"')
+    split_end = html.index("</button>", split_idx)
+    pager_chunk = html[pager_idx:split_end]
+    assert 'x-show="!fullImageSelected && totalItems > 0"' in pager_chunk
+    assert "itemBoxCount(currentIndex) > 1" not in pager_chunk
+    assert '>1/1</span>' in pager_chunk
+    assert ':disabled="itemBoxCount(currentIndex) <= 1"' in pager_chunk
+    assert ':disabled="itemBoxCount(currentIndex) <= 1 || !isIncluded(currentIndex)"' in pager_chunk
+
+    # 3. Bottom Pill Bar has ◀ and ▶ Group-Skip buttons flanking the pills track
+    pills_start = html.index('data-testid="visual-selection-pills"')
+    pills_end = html.index('data-testid="inspector-header-card"')
+    pills_section = html[pills_start:pills_end]
+    prev_grp_pos = pills_section.index('id="visual-group-prev-btn"')
+    track_pos = pills_section.index('class="visual-selection-pills-track"')
+    first_pill_pos = pills_section.index("selectItem(0)")
+    full_pill_pos = pills_section.index("selectFullImageOverview()")
+    next_grp_pos = pills_section.index('id="visual-group-next-btn"')
+    assert prev_grp_pos < track_pos < first_pill_pos < full_pill_pos < next_grp_pos
+
+    # 4. CSS outer-only overflow-hidden canvas clipping & >= 36px Desktop / >= 44px Touch hit targets
+    css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
+    css = css_path.read_text(encoding="utf-8")
+
+    stage_css = re.search(r"\.inspector-photo-stage\s*\{([^}]*)\}", css, re.S)
+    assert stage_css is not None
+    assert "overflow: hidden" in stage_css.group(1)
+    assert "padding: 0" in stage_css.group(1)
+
+    vp_css = re.search(r"\.inspector-photo-stage\s+\.photo-bbox-viewport\s*\{([^}]*)\}", css, re.S)
+    assert vp_css is not None
+    assert "inline-size: 100%" in vp_css.group(1)
+    assert "block-size: 100%" in vp_css.group(1)
+    assert "overflow: hidden" in vp_css.group(1)
+
+    skip_css = re.search(r"\.visual-group-skip-btn\s*\{([^}]*)\}", css, re.S)
+    assert skip_css is not None
+    assert "min-block-size: 36px" in skip_css.group(1)
+    assert "min-inline-size: 36px" in skip_css.group(1)
+
+
+def test_full_canvas_zoom_pan_loupe_arduino_scale_and_keyboard_nav_js() -> None:
+    import shutil
+    import subprocess
+
+    osascript_bin = shutil.which("osascript")
+    if not osascript_bin:
+        return
+
+    js_path = Path(__file__).resolve().parents[1] / "app" / "static" / "js" / "beaker.js"
+    js_source = js_path.read_text(encoding="utf-8")
+
+    harness = f"""
+var window = {{}};
+var localStorageStore = {{}};
+var localStorage = {{
+  getItem: function(k) {{ return Object.prototype.hasOwnProperty.call(localStorageStore, k) ? localStorageStore[k] : null; }},
+  setItem: function(k, v) {{ localStorageStore[k] = String(v); }},
+  removeItem: function(k) {{ delete localStorageStore[k]; }}
+}};
+var navigator = {{}};
+var dispatchedEvents = [];
+var CustomEvent = function(name, opts) {{ this.type = name; this.detail = (opts && opts.detail) || null; }};
+var documentListeners = {{}};
+var document = {{
+  documentElement: {{ getAttribute: function() {{ return "dark"; }}, setAttribute: function() {{}} }},
+  visibilityState: "visible",
+  querySelector: function() {{ return null; }},
+  addEventListener: function(ev, fn) {{ documentListeners[ev] = fn; }},
+  removeEventListener: function() {{}}
+}};
+window.addEventListener = function() {{}};
+window.removeEventListener = function() {{}};
+window.dispatchEvent = function(ev) {{ dispatchedEvents.push(ev); }};
+window.innerWidth = 1440;
+window.devicePixelRatio = 2;
+function setTimeout(fn) {{ return 1; }}
+function clearTimeout() {{}}
+function queueMicrotask(fn) {{ fn(); }}
+var registered = {{}};
+var Alpine = {{
+  data: function(name, factory) {{ registered[name] = factory; }}
+}};
+
+{js_source}
+
+if (typeof documentListeners["alpine:init"] === "function") {{
+  documentListeners["alpine:init"]();
+}}
+
+// --- 1. Overview (bboxPhotoStage): Full-Canvas-Zoom + Background / Space / Middle-Mouse / Touch Panning ---
+var stage = registered["bboxPhotoStage"]();
+stage.inspectorMode = true;
+stage.$refs = {{
+  stageEl: {{ offsetWidth: 340, offsetHeight: 500, getBoundingClientRect: function() {{ return {{ left: 190, top: 10, width: 340 * stage.zoomScale, height: 500 * stage.zoomScale }}; }} }},
+  viewportEl: {{
+    clientWidth: 720,
+    clientHeight: 520,
+    offsetWidth: 720,
+    offsetHeight: 520,
+    getBoundingClientRect: function() {{ return {{ left: 0, top: 0, width: 720, height: 520 }}; }},
+    setPointerCapture: function() {{}},
+    releasePointerCapture: function() {{}}
+  }}
+}};
+
+stage.stepZoom(1);
+if (!(stage.zoomScale > 1.4)) throw new Error("Expected stepZoom(1) to zoom in, got " + stage.zoomScale);
+
+// Background drag pans freely (including horizontal pan on narrow portrait image inside wide 720px canvas!)
+stage.onPointerDown({{ pointerId: 1, pointerType: "mouse", button: 0, clientX: 300, clientY: 260, preventDefault: function() {{}} }});
+stage.onPointerMove({{ pointerId: 1, pointerType: "mouse", clientX: 410, clientY: 195, preventDefault: function() {{}} }});
+stage.onPointerUp({{ pointerId: 1, pointerType: "mouse" }});
+if (!(stage.panX > 80 && stage.panY < -40)) {{
+  throw new Error("Expected background drag to pan freely in X and Y, got panX=" + stage.panX + ", panY=" + stage.panY);
+}}
+
+// Middle-mouse drag (button === 1) pans even over an active box handle
+var activeRb = {{ itemIdx: 0, localIdx: 0, flatIdx: 0, x: 0.1, y: 0.1, w: 0.5, h: 0.5 }};
+stage.currentIndex = 0;
+stage.isIncluded = function() {{ return true; }};
+stage.activeBoxIndexFor = function() {{ return 0; }};
+stage.onBoxHandlePointerDown({{ pointerId: 2, pointerType: "mouse", button: 1, clientX: 200, clientY: 200 }}, activeRb, "se");
+if (stage.boxTransform !== null) throw new Error("Middle mouse on handle must not start box resize");
+stage.onPointerDown({{ pointerId: 2, pointerType: "mouse", button: 1, clientX: 200, clientY: 200, preventDefault: function() {{}} }});
+stage.onPointerMove({{ pointerId: 2, pointerType: "mouse", clientX: 150, clientY: 240, preventDefault: function() {{}} }});
+stage.onPointerUp({{ pointerId: 2, pointerType: "mouse" }});
+
+// Space + Drag pans even over active box body
+stage.onStageKeydown({{ code: "Space", key: " ", target: {{ tagName: "DIV" }}, preventDefault: function() {{}} }});
+if (!stage.spacePressed) throw new Error("Space keydown should set spacePressed=true");
+stage.onBoxBodyPointerDown({{ pointerId: 3, pointerType: "mouse", button: 0, clientX: 250, clientY: 250, target: {{ closest: function() {{ return null; }} }} }}, activeRb);
+if (stage.boxTransform !== null) throw new Error("Space+Drag on box body must pan, not move box");
+stage.onStageKeyup({{ code: "Space", key: " " }});
+
+// Touch-Drag when zoomed pans instead of moving active box
+stage.onBoxBodyPointerDown({{ pointerId: 4, pointerType: "touch", button: 0, clientX: 250, clientY: 250, target: {{ closest: function() {{ return null; }} }} }}, activeRb);
+if (stage.boxTransform !== null) throw new Error("Touch-Drag while zoomed must pan, not move active box");
+
+// Fit resets zoom and pan (panX = 0, panY = 0)
+stage.resetZoom();
+if (stage.zoomScale !== 1 || stage.panX !== 0 || stage.panY !== 0) {{
+  throw new Error("Fit (resetZoom) must reset zoomScale=1, panX=0, panY=0");
+}}
+
+// --- 2. Marking Loupe: Math.max(fitScale, cropFitScale) on > 70% Arduino Uno R3 (Desktop & Mobile, 0° & 90°) ---
+var fp = registered["footprintPicker"]("", "", 2);
+fp.$nextTick = function(cb) {{ cb(); }};
+fp.scheduleSaveState = function() {{}};
+fp.stagedImageUrl = "/uploads/staging/arduino.jpg";
+fp.macroImageLoaded = true;
+fp.macroSourceImg = {{ naturalWidth: 3200, naturalHeight: 2400, width: 3200, height: 2400 }};
+var fakeCtx = {{
+  save: function() {{}},
+  restore: function() {{}},
+  clearRect: function() {{}},
+  translate: function() {{}},
+  rotate: function() {{}},
+  drawImage: function() {{}}
+}};
+var macroCanvasEl = {{ width: 0, height: 0, style: {{}}, getContext: function() {{ return fakeCtx; }} }};
+var headerCanvasEl = {{ width: 0, height: 0, style: {{}}, getContext: function() {{ return fakeCtx; }} }};
+var wellWidth = 720;
+var wellHeight = 520;
+fp.$refs = {{
+  macroCanvas: macroCanvasEl,
+  headerCropCanvas: headerCanvasEl,
+  inspectorStageEl: {{ clientWidth: 720, clientHeight: 520 }},
+  macroWell: {{
+    get clientWidth() {{ return wellWidth; }},
+    get clientHeight() {{ return wellHeight; }},
+    getBoundingClientRect: function() {{ return {{ left: 0, top: 0, width: wellWidth, height: wellHeight }}; }},
+    setPointerCapture: function() {{}},
+    releasePointerCapture: function() {{}}
+  }}
+}};
+
+// Item 0: Arduino Uno R3 covering 73.9% of image area (0.88 * 0.84 = 0.7392 > 0.70)
+// Item 1: 3x 10k Resistors (multi-box Y=3)
+fp.items = [
+  {{
+    uid: "item-arduino",
+    included: true,
+    name: "Arduino Uno R3",
+    quantity: 1,
+    boxes: [fp.normalizeInspectorBox({{ id: "b-ard", x: 0.06, y: 0.08, w: 0.88, h: 0.84 }}, "b-ard")]
+  }},
+  {{
+    uid: "item-res",
+    included: true,
+    name: "10k Resistor",
+    quantity: 3,
+    boxes: [
+      fp.normalizeInspectorBox({{ id: "b-r1", x: 0.12, y: 0.15, w: 0.08, h: 0.18 }}, "b-r1"),
+      fp.normalizeInspectorBox({{ id: "b-r2", x: 0.28, y: 0.15, w: 0.08, h: 0.18 }}, "b-r2"),
+      fp.normalizeInspectorBox({{ id: "b-r3", x: 0.44, y: 0.15, w: 0.08, h: 0.18 }}, "b-r3")
+    ]
+  }}
+];
+fp.batchTotal = 2;
+
+// Check single-item Box-Pager label === "1/1"
+if (fp.activeBoxIndexLabel(0) !== "1/1") {{
+  throw new Error("Expected single-box pager label 1/1, got " + fp.activeBoxIndexLabel(0));
+}}
+
+// Switch to Marking Loupe on Desktop (1440x900 -> 720x520 canvas)
+fp.setStageViewMode("loupe");
+var mDesktop0 = fp.computeLoupeMetrics({{ iw: 3200, ih: 2400, stageW: 720, stageH: 520, box: fp.currentMacroBox(), rotationDeg: 0 }});
+if (Math.abs(mDesktop0.initialScale - Math.max(mDesktop0.fitScale, mDesktop0.cropFitScale)) > 1e-6) {{
+  throw new Error("initialScale must equal Math.max(fitScale, cropFitScale)");
+}}
+if (mDesktop0.initialScale < mDesktop0.fitScale) {{
+  throw new Error("Arduino Loupe scale must never be smaller than Overview fitScale");
+}}
+
+// Rotate 90° (landscape Arduino becomes tall portrait: cropFitScale < fitScale, so initialScale clamps to fitScale!)
+fp.rotateMacroCrop();
+var mDesktop90 = fp.computeLoupeMetrics({{ iw: 3200, ih: 2400, stageW: 720, stageH: 520, box: fp.currentMacroBox(), rotationDeg: 90 }});
+if (!(mDesktop90.cropFitScale < mDesktop90.fitScale && Math.abs(mDesktop90.initialScale - mDesktop90.fitScale) < 1e-6)) {{
+  throw new Error("Rotated 90deg Arduino must clamp initialScale up to fitScale so it never shrinks");
+}}
+
+// Mobile (375x812 -> 359x292 canvas) check
+wellWidth = 359;
+wellHeight = 292;
+var mMobile0 = fp.computeLoupeMetrics({{ iw: 3200, ih: 2400, stageW: 359, stageH: 292, box: fp.currentMacroBox(), rotationDeg: 0 }});
+if (mMobile0.initialScale < mMobile0.fitScale) {{
+  throw new Error("Mobile Arduino Loupe scale must never be smaller than Overview fitScale");
+}}
+
+// Loupe Zoom (+ / wheel) & Loupe Panning + Fit reset
+wellWidth = 720;
+wellHeight = 520;
+fp.macroRotation = 0;
+fp.renderMacroCrop();
+fp.stepStageZoom(1);
+if (!(fp.loupeZoomFactor > 1.4)) throw new Error("Zoom + must work inside Marking Loupe");
+if (fp.loupeTransformStyle().indexOf("width: ") !== 0 || fp.loupeTransformStyle().indexOf("height: ") < 0) {{
+  throw new Error("loupeTransformStyle() must preserve CSS width/height on reactive zoom, got: " + fp.loupeTransformStyle());
+}}
+fp.onLoupePointerDown({{ pointerId: 10, pointerType: "mouse", button: 0, clientX: 360, clientY: 260, preventDefault: function() {{}} }});
+fp.onLoupePointerMove({{ pointerId: 10, pointerType: "mouse", clientX: 290, clientY: 315, preventDefault: function() {{}} }});
+fp.onLoupePointerUp({{ pointerId: 10, pointerType: "mouse" }});
+if (!(fp.loupePanX < -60 && fp.loupePanY > 45)) {{
+  throw new Error("Loupe drag must pan loupePanX/loupePanY, got " + fp.loupePanX + "," + fp.loupePanY);
+}}
+fp.resetStageZoom();
+if (fp.loupeZoomFactor !== 1 || fp.loupePanX !== 0 || fp.loupePanY !== 0) {{
+  throw new Error("Fit in Marking Loupe must reset loupeZoomFactor=1 and pan=(0,0)");
+}}
+if (fp.loupeTransformStyle().indexOf("width: ") !== 0) {{
+  throw new Error("loupeTransformStyle() must preserve CSS width/height after Fit reset");
+}}
+
+// --- 3. Two-Tier Navigation: ArrowRight / ArrowLeft + Box-Pager 1/3..3/3 + Input Guard + Loupe Auto-Center ---
+fp.stepStageZoom(1);
+fp.loupePanX = -55;
+fp.loupePanY = 40;
+
+// Typing ArrowRight inside <input>, <textarea>, or <select> must NOT switch groups
+for (var tIdx = 0; tIdx < 3; tIdx++) {{
+  var tagName = ["INPUT", "TEXTAREA", "SELECT"][tIdx];
+  fp.onInspectorKeydown({{ key: "ArrowRight", target: {{ tagName: tagName }}, preventDefault: function() {{}} }});
+  if (fp.currentIndex !== 0) throw new Error("ArrowRight inside " + tagName + " must not change group");
+}}
+
+// Pressing ArrowRight outside inputs switches group 0 -> 1 and auto-centers Loupe onto new box crop
+var arrowPrevented = false;
+fp.onInspectorKeydown({{ key: "ArrowRight", target: {{ tagName: "BODY" }}, preventDefault: function() {{ arrowPrevented = true; }} }});
+if (!arrowPrevented || fp.currentIndex !== 1) throw new Error("ArrowRight must advance to group #2");
+if (fp.loupeZoomFactor !== 1 || fp.loupePanX !== 0 || fp.loupePanY !== 0) {{
+  throw new Error("Group switch in Marking Loupe must auto-center & reset crop fit");
+}}
+if (fp.activeBoxIndexLabel(1) !== "1/3") {{
+  throw new Error("Expected group #2 box pager label 1/3, got " + fp.activeBoxIndexLabel(1));
+}}
+
+// Stepping top Box-Pager (◀ 1/3 ▶) updates box cursor and auto-centers Loupe onto the new box instance
+fp.loupePanX = 33;
+fp.stepMacroBox(1);
+if (fp.activeBoxIndexLabel(1) !== "2/3" || fp.loupePanX !== 0) {{
+  throw new Error("stepMacroBox(1) must advance to 2/3 and auto-center Loupe");
+}}
+
+// ArrowLeft returns to group #1
+fp.onInspectorKeydown({{ key: "ArrowLeft", target: {{ tagName: "DIV" }}, preventDefault: function() {{}} }});
+if (fp.currentIndex !== 0 || fp.activeBoxIndexLabel(0) !== "1/1") {{
+  throw new Error("ArrowLeft must return to group #1 with 1/1 box pager");
+}}
+
+"OK";
+"""
+    proc = subprocess.run(
+        [osascript_bin, "-l", "JavaScript", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"JS unit test failed: {proc.stderr or proc.stdout}"
+    assert proc.stdout.strip() == "OK"
+
+
+

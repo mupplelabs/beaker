@@ -36,12 +36,21 @@
   @beaker-stage-reset-zoom.window="resetZoom()"
   @beaker-stage-restore-viewport.window="onRestoreStageViewport($event.detail)"
   @beaker-stage-box-reset.window="clearHoveredBox()"
+  @keydown.window="onStageKeydown($event)"
+  @keyup.window="onStageKeyup($event)"
+  @blur.window="spacePressed = false"
 >
   <div
     class="photo-bbox-viewport"
     x-ref="viewportEl"
-    :class="{ 'is-zoomed': zoomScale > 1.01, 'is-panning': isPanning }"
+    :class="{
+      'is-zoomed': zoomScale > 1.01 || Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5,
+      'is-panning': isPanning,
+      'is-space-pan': spacePressed
+    }"
     @wheel.prevent="onWheelZoom($event)"
+    @mousedown="if ($event.button === 1) $event.preventDefault()"
+    @auxclick="if ($event.button === 1) $event.preventDefault()"
     @pointerdown="onPointerDown($event)"
     @pointermove="onPointerMove($event)"
     @pointerup="onPointerUp($event)"
@@ -239,10 +248,10 @@
                   class="bbox-transform-handle bbox-handle-corner bbox-handle-nw"
                   data-handle="nw"
                   aria-label="Resize north-west"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'nw')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'nw')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -250,10 +259,10 @@
                   class="bbox-transform-handle bbox-handle-edge bbox-handle-n"
                   data-handle="n"
                   aria-label="Resize north"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'n')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'n')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -261,10 +270,10 @@
                   class="bbox-transform-handle bbox-handle-corner bbox-handle-ne"
                   data-handle="ne"
                   aria-label="Resize north-east"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'ne')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'ne')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -272,10 +281,10 @@
                   class="bbox-transform-handle bbox-handle-edge bbox-handle-e"
                   data-handle="e"
                   aria-label="Resize east"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'e')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'e')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -283,10 +292,10 @@
                   class="bbox-transform-handle bbox-handle-corner bbox-handle-se"
                   data-handle="se"
                   aria-label="Resize south-east"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'se')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'se')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -294,10 +303,10 @@
                   class="bbox-transform-handle bbox-handle-edge bbox-handle-s"
                   data-handle="s"
                   aria-label="Resize south"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 's')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 's')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -305,10 +314,10 @@
                   class="bbox-transform-handle bbox-handle-corner bbox-handle-sw"
                   data-handle="sw"
                   aria-label="Resize south-west"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'sw')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'sw')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -316,10 +325,10 @@
                   class="bbox-transform-handle bbox-handle-edge bbox-handle-w"
                   data-handle="w"
                   aria-label="Resize west"
-                  @pointerdown.stop.prevent="onBoxHandlePointerDown($event, rb, 'w')"
-                  @pointermove.stop.prevent="onBoxTransformPointerMove($event)"
-                  @pointerup.stop.prevent="onBoxTransformPointerUp($event)"
-                  @pointercancel.stop="onBoxTransformPointerUp($event)"
+                  @pointerdown="onBoxHandlePointerDown($event, rb, 'w')"
+                  @pointermove="onBoxTransformPointerMove($event)"
+                  @pointerup="onBoxTransformPointerUp($event)"
+                  @pointercancel="onBoxTransformPointerUp($event)"
                   @click.stop.prevent
                   @dblclick.stop.prevent
                 ></span>
@@ -335,7 +344,8 @@
           class="bbox-draw-surface"
           x-show="drawBoxMode"
           x-cloak
-          @mousedown.prevent.stop="onDrawMouseDown($event)"
+          :style="spacePressed ? 'pointer-events: none;' : ''"
+          @mousedown="if ($event.button === 1) { $event.preventDefault(); } else { $event.preventDefault(); $event.stopPropagation(); onDrawMouseDown($event); }"
           @mousemove.prevent.stop="onDrawMouseMove($event)"
           @mouseup.prevent.stop="onDrawMouseUp($event)"
           @mouseleave="onDrawMouseUp($event)"
