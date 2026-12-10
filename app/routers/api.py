@@ -1108,6 +1108,41 @@ async def save_custom_theme_api(
     }
 
 
+@router.delete("/admin/themes/{theme_id}")
+async def delete_custom_theme_api(
+    theme_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    loader = get_theme_loader_service()
+    try:
+        deleted = loader.delete_custom_theme(theme_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    if kiosk_cfg.kiosk_default_theme == deleted.id:
+        await SettingsService.update_many(
+            session,
+            {"kiosk.default_theme": "system"},
+            user_id=current_user.id,
+        )
+
+    return {
+        "deleted": True,
+        "theme": deleted.to_dict(),
+        "custom": [t.to_dict() for t in loader.get_custom_themes()],
+    }
+
+
 @router.post("/admin/themes/assets")
 async def upload_custom_theme_branding_asset_api(
     file: UploadFile = File(...),

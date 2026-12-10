@@ -6715,29 +6715,97 @@ body.kiosk-mode .lang-seg-btn {
 .theme-file-chip-list {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.theme-file-chip-group {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.theme-file-chip-group:hover {
+  border-color: var(--border-strong);
+}
+
+.theme-file-chip-group.is-active {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
 .theme-file-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  min-block-size: 30px;
+  padding: 4px 11px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-bright);
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .theme-file-chip:hover {
-  border-color: var(--border-strong);
   background: var(--bg-surface-elevated);
+}
+
+.theme-file-chip.is-active {
+  background: var(--accent-primary-muted);
+  color: var(--text-bright);
+}
+
+.theme-file-chip:focus-visible,
+.theme-file-chip-delete:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: -2px;
+}
+
+.theme-file-chip-delete-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.theme-file-chip-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 30px;
+  min-block-size: 30px;
+  padding: 4px 9px;
+  border: none;
+  border-inline-start: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.theme-file-chip-delete:hover {
+  background: var(--rose-muted);
+  color: var(--danger);
+}
+
+body.kiosk-mode .theme-file-chip {
+  min-block-size: var(--touch-min);
+  padding: 8px 14px;
+  font-size: 0.84rem;
+}
+
+body.kiosk-mode .theme-file-chip-delete {
+  min-inline-size: var(--touch-min);
+  min-block-size: var(--touch-min);
+  padding: 8px 14px;
 }
 
 .branding-status-list {

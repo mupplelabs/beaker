@@ -84,6 +84,20 @@ window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, ac
     customSelect.value = isCustom ? activeMode : "";
   }
 
+  const customChips = document.querySelectorAll("[data-custom-theme-id]");
+  customChips.forEach((chip) => {
+    const cid = chip.getAttribute("data-custom-theme-id");
+    const isActive = cid === activeMode;
+    chip.classList.toggle("is-active", isActive);
+    if (chip.tagName === "BUTTON") {
+      chip.setAttribute("aria-pressed", isActive ? "true" : "false");
+    }
+    const group = chip.closest(".theme-file-chip-group");
+    if (group) {
+      group.classList.toggle("is-active", isActive);
+    }
+  });
+
   const brandImg = document.getElementById("beaker-brand-logo");
   if (brandImg && brandImg.dataset.pendingSrc) {
     brandImg.src = brandImg.dataset.pendingSrc;
@@ -148,8 +162,31 @@ window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegist
   }
 
   const activeMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  if (
+    activeMode !== "system" &&
+    activeMode !== "light" &&
+    activeMode !== "dark" &&
+    !(window.BEAKER_THEMES && activeMode in window.BEAKER_THEMES)
+  ) {
+    window.setBeakerTheme(window.BEAKER_DEFAULT_THEME || "system", { persist: true });
+    return;
+  }
   const activeBase = document.documentElement.getAttribute("data-theme") || "light";
   window.syncBeakerThemeControls(activeMode, activeBase);
+};
+
+window.previewBeakerCustomTheme = function previewBeakerCustomTheme(themeId) {
+  const target = String(themeId || "").trim().toLowerCase();
+  if (!target) return null;
+  const currentMode = document.documentElement.getAttribute("data-theme-mode") || "system";
+  if (currentMode === target) {
+    const fallback =
+      window.BEAKER_DEFAULT_THEME && window.BEAKER_DEFAULT_THEME !== target
+        ? window.BEAKER_DEFAULT_THEME
+        : "system";
+    return window.setBeakerTheme(fallback, { persist: true });
+  }
+  return window.setBeakerTheme(target, { persist: true });
 };
 
 window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
@@ -177,13 +214,15 @@ window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
       customLink.rel = "stylesheet";
       document.head.appendChild(customLink);
     }
-    customLink.removeAttribute("disabled");
     if (customLink.getAttribute("href") !== state.customTheme.css_url) {
       customLink.setAttribute("href", state.customTheme.css_url);
     }
+    customLink.disabled = false;
+    customLink.removeAttribute("disabled");
   } else if (customLink) {
+    customLink.disabled = true;
     customLink.setAttribute("disabled", "disabled");
-    customLink.setAttribute("href", "");
+    customLink.removeAttribute("href");
   }
 
   const fav = document.getElementById("beaker-favicon");

@@ -19,6 +19,13 @@
       <span>{{ t("admin.saved_theme_file", name=saved_theme_name or "Custom Theme") }}</span>
     </strong>
   </div>
+{% elif saved == "theme_deleted" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.deleted_theme_file", name=deleted_theme_name or "Custom Theme") }}</span>
+    </strong>
+  </div>
 {% endif %}
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
@@ -105,17 +112,42 @@
       {% if custom_themes %}
         <div class="theme-file-chip-list" style="margin-top: 8px;">
           {% for ct in custom_themes %}
-            <button
-              type="button"
-              class="theme-file-chip"
-              data-custom-theme-id="{{ ct.id }}"
-              title="{{ ct.name }} ({{ ct.base }}) — {{ t('admin.theme_activate_btn') }}"
-              onclick="window.setBeakerTheme({{ ct.id | tojson }})"
-            >
-              {{ icon("palette", size=13) }}
-              <span>{{ ct.filename }}</span>
-              <span style="color: var(--text-secondary);">({{ ct.base }})</span>
-            </button>
+            <div class="theme-file-chip-group">
+              <button
+                type="button"
+                class="theme-file-chip"
+                data-custom-theme-id="{{ ct.id }}"
+                aria-pressed="false"
+                title="{{ ct.name }} ({{ ct.base }}) — {{ t('admin.theme_activate_btn') }}"
+                onclick="window.previewBeakerCustomTheme(this.dataset.customThemeId)"
+              >
+                {{ icon("palette", size=13) }}
+                <span>{{ ct.filename }}</span>
+                <span style="color: var(--text-secondary);">({{ ct.base }})</span>
+              </button>
+              {% if is_sys_admin %}
+                <form
+                  class="theme-file-chip-delete-form"
+                  action="/admin/themes/delete"
+                  method="POST"
+                  hx-post="/admin/themes/delete"
+                  hx-target="#admin-pane-themes"
+                  hx-swap="innerHTML"
+                  hx-confirm="{{ t('admin.delete_theme_confirm', name=ct.filename) }}"
+                >
+                  <input type="hidden" name="theme_id" value="{{ ct.id }}">
+                  <button
+                    type="submit"
+                    class="theme-file-chip-delete"
+                    data-delete-theme-id="{{ ct.id }}"
+                    title="{{ t('admin.delete_theme_btn', name=ct.filename) }}"
+                    aria-label="{{ t('admin.delete_theme_btn', name=ct.filename) }}"
+                  >
+                    {{ icon("trash", size=13) }}
+                  </button>
+                </form>
+              {% endif %}
+            </div>
           {% endfor %}
         </div>
       {% else %}

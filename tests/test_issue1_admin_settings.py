@@ -308,6 +308,11 @@ async def test_admin_rbac_tab_filtering_in_local_mode(
         files={"file": ("blocked.svg", b"<svg></svg>", "image/svg+xml")},
     )
     assert maint_asset_up.status_code == 403
+
+    maint_theme_del = await client.delete("/api/admin/themes/any-custom")
+    assert maint_theme_del.status_code == 403
+    maint_theme_del_form = await client.post("/admin/themes/delete", data={"theme_id": "any-custom"})
+    assert maint_theme_del_form.status_code == 403
     client.cookies.clear()
 
 

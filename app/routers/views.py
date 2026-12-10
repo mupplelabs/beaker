@@ -2629,6 +2629,7 @@ async def _admin_context(
     skipped: int | None = None,
     backup_created: str = "",
     saved_theme_name: str = "",
+    deleted_theme_name: str = "",
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -2692,6 +2693,7 @@ async def _admin_context(
         skipped_count=skipped,
         backup_created=backup_created,
         saved_theme_name=saved_theme_name,
+        deleted_theme_name=deleted_theme_name,
     )
 
 
@@ -2959,6 +2961,49 @@ async def save_custom_theme_admin_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
     return RedirectResponse(url="/admin?tab=themes&saved=theme_saved", status_code=303)
+
+
+@router.post("/admin/themes/delete")
+async def delete_custom_theme_admin_form(
+    request: Request,
+    theme_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    loader = get_theme_loader_service()
+    try:
+        deleted = loader.delete_custom_theme(theme_id)
+    except (ValueError, FileNotFoundError) as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="themes",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+        return RedirectResponse(url="/admin?tab=themes", status_code=303)
+
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    if kiosk_cfg.kiosk_default_theme == deleted.id:
+        await SettingsService.update_many(
+            session,
+            {"kiosk.default_theme": "system"},
+            user_id=current_user.id,
+        )
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="themes",
+            saved="theme_deleted",
+            deleted_theme_name=deleted.filename or deleted.name,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_appearance.html", ctx)
+    return RedirectResponse(url="/admin?tab=themes&saved=theme_deleted", status_code=303)
 
 
 @router.post("/admin/categories/create")

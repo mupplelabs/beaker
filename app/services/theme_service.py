@@ -538,6 +538,38 @@ class ThemeLoaderService:
                 return item
         raise RuntimeError(f"Saved custom theme '{target_path.name}' could not be loaded.")
 
+    def delete_custom_theme(self, theme_id_or_filename: str) -> ThemeDefinition:
+        """Delete an installed Custom Theme CSS file from custom_themes_dir and reload the registry."""
+        self.ensure_directories()
+        clean = (theme_id_or_filename or "").strip().lower()
+        if not clean or clean in RESERVED_THEME_IDS:
+            raise ValueError("Built-in themes cannot be deleted.")
+
+        discovered = self.scan_custom_themes()
+        target: ThemeDefinition | None = None
+        for item in discovered:
+            fname_low = (item.filename or "").lower()
+            if item.id == clean or fname_low == clean or fname_low == f"{clean}.css":
+                target = item
+                break
+
+        if target is None or not target.filename:
+            raise FileNotFoundError(f"Custom theme '{theme_id_or_filename}' was not found.")
+
+        themes_root = self.settings.custom_themes_dir.resolve()
+        target_path = (themes_root / Path(target.filename).name).resolve()
+        try:
+            target_path.relative_to(themes_root)
+        except ValueError as exc:
+            raise ValueError("Invalid custom theme path.") from exc
+
+        if target_path.suffix.lower() != ".css" or not target_path.is_file():
+            raise FileNotFoundError(f"Custom theme file '{target.filename}' does not exist.")
+
+        target_path.unlink()
+        self.reload_themes()
+        return target
+
     def save_branding_asset(
         self,
         *,

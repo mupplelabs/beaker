@@ -17,12 +17,11 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=49">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=50">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
-    href="{{ theme_ctx.active_custom_theme.css_url if theme_ctx.active_custom_theme else '' }}"
-    {% if not theme_ctx.active_custom_theme %}disabled{% endif %}
+    {% if theme_ctx.active_custom_theme %}href="{{ theme_ctx.active_custom_theme.css_url }}"{% else %}disabled{% endif %}
   >
 
   <script>
@@ -63,11 +62,13 @@
         var customLink = document.getElementById("beaker-custom-theme-css");
         if (customLink) {
           if (customEntry && customEntry.css_url) {
+            customLink.disabled = false;
             customLink.removeAttribute("disabled");
             customLink.setAttribute("href", customEntry.css_url);
           } else {
+            customLink.disabled = true;
             customLink.setAttribute("disabled", "disabled");
-            customLink.setAttribute("href", "");
+            customLink.removeAttribute("href");
           }
         }
 
@@ -87,7 +88,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=35" defer></script>
-  <script src="/static/js/beaker.js?v=43" defer></script>
+  <script src="/static/js/beaker.js?v=44" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>

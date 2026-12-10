@@ -1069,3 +1069,60 @@ async def test_ai_progress_hud_and_canvas_overlays_use_semantic_theme_tokens(cli
             await job.task
 
 
+async def test_custom_theme_chip_preview_and_admin_deletion(client: AsyncClient) -> None:
+    # 1. Create two custom themes via JSON API
+    for name, base, accent in (("Retro Amiga", "light", "#0055aa"), ("CRT Green", "dark", "#33e050")):
+        resp = await client.post(
+            "/api/admin/themes/save",
+            json={"name": name, "base": base, "tokens": {"--accent-primary": accent}},
+        )
+        assert resp.status_code == 200
+
+    # 2. Verify /admin?tab=themes renders valid non-broken onclick + delete form with hx-confirm
+    admin_html = (await client.get("/admin?tab=themes")).text
+    assert 'data-custom-theme-id="retro-amiga"' in admin_html
+    assert 'onclick="window.previewBeakerCustomTheme(this.dataset.customThemeId)"' in admin_html
+    assert 'onclick="window.setBeakerTheme("' not in admin_html
+    assert 'data-delete-theme-id="retro-amiga"' in admin_html
+    assert 'hx-post="/admin/themes/delete"' in admin_html
+    assert "hx-confirm=" in admin_html
+
+    # 3. Set retro-amiga as global default theme, then delete it via HTMX -> resets default to 'system'
+    set_def = await client.post(
+        "/admin/settings/appearance",
+        data={"kiosk_default_theme": "retro-amiga"},
+        headers={"HX-Request": "true"},
+    )
+    assert set_def.status_code == 200
+
+    del_htmx = await client.post(
+        "/admin/themes/delete",
+        data={"theme_id": "retro-amiga"},
+        headers={"HX-Request": "true"},
+    )
+    assert del_htmx.status_code == 200
+    assert "retro-amiga.css" in del_htmx.text
+    assert "deleted." in del_htmx.text
+    assert 'data-custom-theme-id="retro-amiga"' not in del_htmx.text
+    assert 'data-custom-theme-id="crt-green"' in del_htmx.text
+    assert not (get_settings().custom_themes_dir / "retro-amiga.css").exists()
+
+    snap = (await client.get("/api/admin/settings")).json()
+    assert snap["runtime"]["kiosk.default_theme"] == "system"
+
+    # 4. Built-in themes cannot be deleted; missing themes return 404 on JSON API; valid delete removes file
+    for builtin_id in ("system", "light", "dark"):
+        bad_del = await client.delete(f"/api/admin/themes/{builtin_id}")
+        assert bad_del.status_code == 400
+
+    missing_del = await client.delete("/api/admin/themes/does-not-exist")
+    assert missing_del.status_code == 404
+
+    api_del = await client.delete("/api/admin/themes/crt-green")
+    assert api_del.status_code == 200
+    assert api_del.json()["deleted"] is True
+    assert api_del.json()["custom"] == []
+    assert not (get_settings().custom_themes_dir / "crt-green.css").exists()
+
+
+
