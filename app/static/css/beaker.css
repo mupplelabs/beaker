@@ -977,11 +977,15 @@ textarea:user-invalid {
   }
 }
 
+.alert-banner.alert-guru-meditation,
 .alert-guru-meditation,
+html[data-error-style="guru"] .alert-banner[data-error-banner],
 html[data-error-style="guru"] [data-error-banner] {
   background: #000000 !important;
   color: #FF0000 !important;
-  border: 4px solid #FF0000 !important;
+  border-width: 4px;
+  border-style: solid;
+  border-color: #FF0000;
   border-radius: 0 !important;
   box-shadow: none !important;
   font-family: var(--font-mono);

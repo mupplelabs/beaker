@@ -1021,7 +1021,18 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     assert "@keyframes guru-blink" in css_text
     assert ".alert-guru-meditation" in css_text
     assert "background: #000000 !important;" in css_text
-    assert "border: 4px solid #FF0000 !important;" in css_text
+    assert "border-width: 4px;" in css_text
+    assert "border-style: solid;" in css_text
+    assert "border-color: #FF0000;" in css_text
+    # Ensure !important is NEVER placed on border/border-color in the base .alert-guru-meditation rule
+    # (CSS !important declarations override @keyframes animations in all browsers!)
+    guru_rule_slice = css_text[
+        css_text.index(".alert-banner.alert-guru-meditation") : css_text.index(
+            ".alert-guru-meditation .capture-standard-only"
+        )
+    ]
+    assert "border:" not in guru_rule_slice
+    assert "border-color: #FF0000 !important" not in guru_rule_slice
     assert "border-radius: 0 !important;" in css_text
     assert "animation: guru-blink 1.2s steps(1, end) infinite;" in css_text
     assert "border: 1.5px solid #FF0000 !important;" in css_text
