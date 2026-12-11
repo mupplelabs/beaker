@@ -66,9 +66,15 @@ def _format_qty(val: float | int | None) -> str:
     return f"{f:.2f}".rstrip("0").rstrip(".")
 
 
+def _new_guru_code() -> str:
+    h = uuid.uuid4().hex.upper()
+    return f"{h[:8]}.{h[8:16]}"
+
+
 templates.env.filters["qty"] = _format_qty
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
+templates.env.globals["new_guru_code"] = _new_guru_code
 
 
 async def _base_context(
@@ -148,6 +154,7 @@ async def _base_context(
         "current_user": current_user,
         "locale": locale,
         "t": t_fn,
+        "t_en": i18n.make_translator("en"),
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,

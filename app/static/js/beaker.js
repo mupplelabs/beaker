@@ -77,18 +77,56 @@ window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode)
   return { mode, base, customTheme, branding, errorStyle };
 };
 
-window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle) {
+window.generateGuruMeditationCode = function generateGuruMeditationCode() {
+  let hex = "";
+  if (
+    typeof window !== "undefined" &&
+    window.crypto &&
+    typeof window.crypto.randomUUID === "function"
+  ) {
+    hex = window.crypto.randomUUID().replace(/-/g, "").toUpperCase();
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      hex += Math.floor(Math.random() * 16)
+        .toString(16)
+        .toUpperCase();
+    }
+  }
+  return `${hex.slice(0, 8)}.${hex.slice(8, 16)}`;
+};
+
+window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, options = {}) {
   const norm = errorStyle === "guru" ? "guru" : "standard";
   const root = document.documentElement;
+  const prevStyle =
+    root && typeof root.getAttribute === "function" ? root.getAttribute("data-error-style") : null;
   if (root && typeof root.setAttribute === "function") {
     root.setAttribute("data-error-style", norm);
   }
+  const switchedToGuru = norm === "guru" && prevStyle && prevStyle !== "guru";
   if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
     const banners = document.querySelectorAll("[data-error-banner]");
     banners.forEach((el) => {
       if (!el || !el.classList) return;
       el.classList.toggle("alert-guru-meditation", norm === "guru");
       el.classList.toggle("alert-banner-amber", norm !== "guru");
+      if (
+        norm === "guru" &&
+        (options.refreshCode === true || switchedToGuru) &&
+        typeof el.querySelector === "function"
+      ) {
+        const codeEl = el.querySelector("[data-guru-code-line]");
+        if (codeEl) {
+          const suffix =
+            typeof codeEl.getAttribute === "function"
+              ? codeEl.getAttribute("data-guru-code-suffix")
+              : "";
+          const fresh = window.generateGuruMeditationCode();
+          codeEl.textContent = suffix
+            ? `Guru Meditation #${fresh} · ${suffix}`
+            : `Guru Meditation #${fresh}`;
+        }
+      }
     });
   }
 };

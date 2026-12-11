@@ -24,16 +24,19 @@
   >
     <div class="capture-fallback-banner-body">
       <div class="guru-meditation-heading mono">
-        <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
-        <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }} · {{ test_outcome.provider }} · {{ test_outcome.model }}</div>
+        <div class="guru-meditation-failure-line">Software Failure.   Select an action below to continue.</div>
+        <div class="guru-meditation-code-line" data-guru-code-line data-guru-code-suffix="{{ test_outcome.provider }} · {{ test_outcome.model }}">Guru Meditation #{{ new_guru_code() }} · {{ test_outcome.provider }} · {{ test_outcome.model }}</div>
       </div>
       <div class="capture-standard-only" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <span class="badge badge-danger">{{ icon("x", size=14) }} <span>{{ t("admin.test_fail_badge") }}</span></span>
         <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
         <span class="badge mono">{{ test_outcome.latency_ms }} ms</span>
       </div>
-      <div class="mono capture-fallback-banner-reason" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
+      <div class="mono capture-fallback-banner-reason capture-standard-only" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
         {{ test_outcome.message }}
+      </div>
+      <div class="mono capture-fallback-banner-reason guru-only-reason" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
+        {{ test_outcome.message_en or test_outcome.message }}
       </div>
     </div>
   </div>

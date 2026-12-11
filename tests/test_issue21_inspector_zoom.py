@@ -1015,17 +1015,24 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     import shutil
     import subprocess
 
-    # 1. CSS verification: .alert-guru-meditation (#000000, 2px solid #DD2222, @keyframes guru-blink, prefers-reduced-motion)
+    # 1. CSS verification: .alert-guru-meditation (4px solid #FF0000, border-radius: 0, #000000, 1.2s steps(1, end), retro buttons, prefers-reduced-motion)
     css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
     css_text = css_path.read_text(encoding="utf-8")
     assert "@keyframes guru-blink" in css_text
     assert ".alert-guru-meditation" in css_text
-    assert "#000000" in css_text
-    assert "2px solid #DD2222" in css_text
+    assert "background: #000000 !important;" in css_text
+    assert "border: 4px solid #FF0000 !important;" in css_text
+    assert "border-radius: 0 !important;" in css_text
+    assert "animation: guru-blink 1.2s steps(1, end) infinite;" in css_text
+    assert "border: 1.5px solid #FF0000 !important;" in css_text
+    assert "border: 1.5px solid #A3A3A3 !important;" in css_text
+    assert "background: #FF0000 !important;" in css_text
+    assert "color: #000000 !important;" in css_text
     assert "var(--font-mono)" in css_text
     assert "@media (prefers-reduced-motion: reduce)" in css_text
     reduced_slice = css_text[css_text.index("@media (prefers-reduced-motion: reduce)") :]
     assert "animation: none !important;" in reduced_slice
+    assert "border-color: #FF0000 !important;" in reduced_slice
 
     async def _fail_conn_refused(*_args, **_kwargs):
         raise httpx.ConnectError("All connection attempts failed")
@@ -1062,7 +1069,9 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     assert "Offline-Heuristik · KI nicht erreichbar" in std_html
     assert '@click="restoreErrorBanner()"' in std_html
 
-    # 3. Guru Meditation mode: renders .alert-guru-meditation with Software Failure., code/message, and 3 action buttons
+    # 3. Guru Meditation mode: fresh random 8+8 hex UUID on every occurrence, always-English error text even under DE UI, and angular retro buttons
+    import re
+
     await client.post(
         "/admin/settings/appearance",
         data={"error_banner_style": "guru"},
@@ -1072,10 +1081,16 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         "app.services.llm_service.LLMService._call_openai_compatible",
         side_effect=_fail_conn_refused,
     ):
-        guru_resp = await client.post(
+        guru_resp_1 = await client.post(
             "/items/capture/analyze",
             data={"prompt_text": "BC547B TO-92", "storage_location_id": ""},
-            files={"upload_image": ("bc547_guru.png", png_bytes, "image/png")},
+            files={"upload_image": ("bc547_guru1.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        guru_resp_2 = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "BC547B TO-92", "storage_location_id": ""},
+            files={"upload_image": ("bc547_guru2.png", png_bytes, "image/png")},
             headers={"HX-Request": "true"},
         )
         llm_test_guru = await client.post(
@@ -1088,19 +1103,33 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
             },
         )
 
-    assert guru_resp.status_code == 200
-    guru_html = guru_resp.text
-    assert "alert-guru-meditation" in guru_html
-    assert "Software Failure." in guru_html
-    assert "Guru Meditation #8000000B.4245414B" in guru_html
-    assert "Erneut mit KI versuchen" in guru_html
-    assert "KI-Einstellungen" in guru_html
-    assert "Ignorieren" in guru_html
-    assert "Offline-Heuristik · KI nicht erreichbar" in guru_html
+    assert guru_resp_1.status_code == 200
+    assert guru_resp_2.status_code == 200
+    guru_html_1 = guru_resp_1.text
+    guru_html_2 = guru_resp_2.text
+    assert "alert-guru-meditation" in guru_html_1
+    assert "Software Failure.   Select an action below to continue." in guru_html_1
+    assert "Press left mouse button" not in guru_html_1
+
+    m1 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", guru_html_1)
+    m2 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", guru_html_2)
+    assert m1 is not None, "Expected 8+8 uppercase hex Guru Meditation UUID on occurrence 1"
+    assert m2 is not None, "Expected 8+8 uppercase hex Guru Meditation UUID on occurrence 2"
+    assert m1.group(1) != m2.group(1), "Expected freshly generated random UUID on each error occurrence"
+
+    # Detailed error message in Guru mode is always in English even with beaker_locale="de"
+    assert "AI provider unreachable" in guru_html_1
+    assert "Offline draft active. Check that the AI server is running and verify IP/port." in guru_html_1
+    assert '<span class="guru-only-inline">Retry with AI</span>' in guru_html_1
+    assert '<span class="guru-only-inline">AI Settings</span>' in guru_html_1
+    assert '<span class="guru-only-inline">Ignore</span>' in guru_html_1
+    assert '<span class="guru-only-inline">Offline Heuristic · AI Unreachable</span>' in guru_html_1
 
     assert llm_test_guru.status_code == 200
     assert "alert-guru-meditation" in llm_test_guru.text
-    assert "Software Failure." in llm_test_guru.text
+    assert "Software Failure.   Select an action below to continue." in llm_test_guru.text
+    assert re.search(r"Guru Meditation #[0-9A-F]{8}\.[0-9A-F]{8}", llm_test_guru.text) is not None
+    assert "Could not connect to http://127.0.0.1:9999/v1" in llm_test_guru.text
 
     # 4. Node JS unit check for dismissErrorBanner() / restoreErrorBanner() & live @error-style: guru theme switch
     node_bin = shutil.which("node")
@@ -1108,8 +1137,10 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         js_script = """
         const fs = require("fs");
         let registered = {};
+        const codeNode = { textContent: "Guru Meditation #00000000.00000000", getAttribute: () => "" };
         const bannerEl = {
           classes: new Set(["alert-banner", "alert-banner-amber"]),
+          querySelector: (sel) => sel === "[data-guru-code-line]" ? codeNode : null,
           classList: {
             toggle(cls, force) {
               if (force) bannerEl.classes.add(cls);
@@ -1162,9 +1193,19 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         fp.applySavedSnapshot(snap);
         if (fp.errorBannerDismissed !== true) throw new Error("Expected applySavedSnapshot to restore true");
 
+        const c1 = window.generateGuruMeditationCode();
+        const c2 = window.generateGuruMeditationCode();
+        if (!/^[0-9A-F]{8}\\.[0-9A-F]{8}$/.test(c1) || c1 === c2) {
+          throw new Error("Expected distinct 8+8 uppercase hex Guru UUIDs: " + c1 + " vs " + c2);
+        }
+
+        window.setBeakerTheme("light", { persist: false });
         window.setBeakerTheme("amiga-wb", { persist: false });
         if (rootAttrs["data-error-style"] !== "guru") throw new Error("Expected amiga-wb to activate guru error style");
         if (!bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to gain alert-guru-meditation");
+        if (codeNode.textContent === "Guru Meditation #00000000.00000000") {
+          throw new Error("Expected switching into guru mode to refresh Guru Meditation UUID");
+        }
         window.setBeakerTheme("light", { persist: false });
         if (rootAttrs["data-error-style"] !== "standard") throw new Error("Expected light to restore standard error style");
         if (bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to drop alert-guru-meditation");

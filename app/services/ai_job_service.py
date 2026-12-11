@@ -116,6 +116,7 @@ class AiCaptureJob:
                     "job_id": self.outcome.job_id,
                     "used_fallback": self.outcome.used_fallback,
                     "warning": self.outcome.warning,
+                    "warning_en": self.outcome.warning_en,
                 }
                 if self.outcome is not None
                 else None
@@ -162,6 +163,7 @@ class AiCaptureJob:
                     job_id=raw_outcome.get("job_id"),
                     used_fallback=bool(raw_outcome.get("used_fallback")),
                     warning=raw_outcome.get("warning"),
+                    warning_en=raw_outcome.get("warning_en"),
                 )
 
             raw_meta = data.get("image_meta")

@@ -282,8 +282,13 @@ def describe_llm_provider_error(
             "(model may still be loading or the request took too long)."
         )
 
+    is_ip_target = bool(re.search(r"://(?:\d{1,3}\.){3}\d{1,3}(?::|/|$)", target))
     if isinstance(root_exc, httpx.ConnectError):
-        if "name or service not known" in low_msg or "nodename nor servname" in low_msg or "getaddrinfo" in low_msg:
+        if not is_ip_target and (
+            "name or service not known" in low_msg
+            or "nodename nor servname" in low_msg
+            or "getaddrinfo" in low_msg
+        ):
             if is_de:
                 return f"Hostname von {target} konnte nicht aufgelöst werden (DNS-/Netzwerkverbindung oder Base-URL prüfen)."
             return f"Could not resolve hostname for {target} (check DNS/network connectivity or Base URL)."
@@ -311,6 +316,66 @@ def describe_llm_provider_error(
     return fallback_detail
 
 
+def describe_guru_capture_error_en(
+    exc: BaseException,
+    *,
+    provider: str = "openai_compatible",
+    endpoint: str = "",
+    model: str = "",
+) -> str:
+    """Format an always-English Amiga Guru Meditation diagnostic line for offline capture fallback."""
+    eff_provider = provider
+    eff_endpoint = endpoint
+    eff_model = (model or "").strip()
+    root_exc: BaseException = exc
+    status_code: int | None = None
+
+    if isinstance(exc, LLMProviderRequestError):
+        eff_provider = exc.provider or eff_provider
+        eff_endpoint = exc.endpoint or eff_endpoint
+        eff_model = exc.model or eff_model
+        status_code = exc.status_code
+        if exc.cause is not None:
+            root_exc = exc.cause
+    elif isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        status_code = exc.response.status_code
+
+    target = _provider_display_target(eff_provider, eff_endpoint)
+    raw_msg = "" if isinstance(root_exc, LLMProviderRequestError) else str(root_exc).strip()
+    low_msg = raw_msg.lower()
+
+    is_ip_target = bool(re.search(r"://(?:\d{1,3}\.){3}\d{1,3}(?::|/|$)", target))
+    if status_code is None and isinstance(root_exc, httpx.ConnectError):
+        if not is_ip_target and (
+            "name or service not known" in low_msg
+            or "nodename nor servname" in low_msg
+            or "getaddrinfo" in low_msg
+        ):
+            return (
+                f"AI provider unreachable ({target}) — Offline draft active. "
+                "Could not resolve hostname; check DNS/network connectivity or Base URL."
+            )
+        return (
+            f"AI provider unreachable ({target}) — Offline draft active. "
+            "Check that the AI server is running and verify IP/port."
+        )
+
+    if status_code is None and isinstance(root_exc, httpx.ConnectTimeout):
+        return (
+            f"AI provider unreachable ({target}) — Offline draft active. "
+            "Connection timed out; check that the AI server is running and verify IP/port."
+        )
+
+    base_en = describe_llm_provider_error(
+        exc,
+        provider=eff_provider,
+        endpoint=eff_endpoint,
+        model=eff_model,
+        lang="en",
+    ).rstrip(".")
+    return f"{base_en} — Offline draft active."
+
+
 @dataclass
 class CaptureInferenceOutcome:
     result: LLMCaptureResult
@@ -324,6 +389,7 @@ class CaptureInferenceOutcome:
     job_id: str | None = None
     used_fallback: bool = False
     warning: str | None = None
+    warning_en: str | None = None
 
 
 @dataclass
@@ -334,6 +400,7 @@ class LLMConnectionTestOutcome:
     latency_ms: int
     message: str
     sample_name: str | None = None
+    message_en: str | None = None
 
 
 @dataclass
@@ -788,6 +855,7 @@ class LLMService:
         eff_job_id = job_id or f"sync-{uuid.uuid4().hex[:8]}"
         raw_payload: Any = None
         warning_msg: str | None = None
+        warning_msg_en: str | None = None
         used_fallback = False
         _provider_token_usage.set(None)
         crop_ctx_token = _crop_inference_mode.set(bool(is_crop))
@@ -811,6 +879,12 @@ class LLMService:
                 endpoint=llm_cfg.base_url,
                 model=llm_cfg.model,
                 lang=target_language,
+            )
+            warning_msg_en = describe_guru_capture_error_en(
+                exc,
+                provider=provider,
+                endpoint=llm_cfg.base_url,
+                model=llm_cfg.model,
             )
             raw_payload = cls._heuristic_fallback(
                 clean_prompt,
@@ -871,6 +945,7 @@ class LLMService:
             job_id=eff_job_id,
             used_fallback=used_fallback,
             warning=warning_msg,
+            warning_en=warning_msg_en,
         )
 
     @staticmethod
@@ -1249,6 +1324,13 @@ class LLMService:
                     lang=lang,
                 ),
                 sample_name=None,
+                message_en=describe_llm_provider_error(
+                    exc,
+                    provider=eff_provider,
+                    endpoint=eff_base_url,
+                    model=eff_model,
+                    lang="en",
+                ),
             )
 
     @classmethod

@@ -34,11 +34,11 @@
       >
         <div class="capture-fallback-banner-body">
           <div class="guru-meditation-heading mono">
-            <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
-            <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }}</div>
+            <div class="guru-meditation-failure-line">Software Failure.   Select an action below to continue.</div>
+            <div class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
           </div>
           <strong class="capture-standard-only" style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
-          <p class="capture-fallback-banner-reason guru-only-reason">{{ capture_error }}</p>
+          <p class="capture-fallback-banner-reason guru-only-reason">{{ capture_error_en if (capture_error_en is defined and capture_error_en) else capture_error }}</p>
         </div>
       </div>
     {% endif %}
@@ -290,15 +290,18 @@
       >
         <div class="capture-fallback-banner-body">
           <div class="guru-meditation-heading mono">
-            <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
-            <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }}</div>
+            <div class="guru-meditation-failure-line">Software Failure.   Select an action below to continue.</div>
+            <div class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
           </div>
           <div class="capture-fallback-banner-title capture-standard-only">
             {{ icon("alert-triangle", size=16) }}
             <strong>{{ t("capture.fallback_banner_title") }}</strong>
           </div>
-          <p class="capture-fallback-banner-reason">
+          <p class="capture-fallback-banner-reason capture-standard-only">
             {{ outcome.warning or t("capture.fallback_notice") }}
+          </p>
+          <p class="capture-fallback-banner-reason guru-only-reason">
+            {{ outcome.warning_en or "AI provider unreachable — Offline draft active. Check that the AI server is running and verify IP/port." }}
           </p>
           <p class="capture-fallback-banner-hint capture-standard-only">
             {{ t("capture.fallback_preserved_hint") }}
@@ -318,8 +321,9 @@
               hx-target="#capture-review-stage"
               hx-swap="innerHTML"
             >
-              {{ icon("refresh-cw", size=14) }}
-              <span>{{ t("capture.fallback_retry_btn") }}</span>
+              <span class="capture-standard-only">{{ icon("refresh-cw", size=14) }}</span>
+              <span class="capture-standard-only">{{ t("capture.fallback_retry_btn") }}</span>
+              <span class="guru-only-inline">Retry with AI</span>
             </button>
           {% endif %}
 
@@ -329,8 +333,9 @@
               id="fallback-ai-settings-btn"
               class="btn capture-fallback-action-btn"
             >
-              {{ icon("settings", size=14) }}
-              <span>{{ t("capture.fallback_settings_btn") }}</span>
+              <span class="capture-standard-only">{{ icon("settings", size=14) }}</span>
+              <span class="capture-standard-only">{{ t("capture.fallback_settings_btn") }}</span>
+              <span class="guru-only-inline">AI Settings</span>
             </a>
           {% endif %}
 
@@ -343,8 +348,9 @@
             title="{{ t('capture.fallback_ignore_title') }}"
             aria-label="{{ t('capture.fallback_ignore_title') }}"
           >
-            {{ icon("x", size=14) }}
-            <span>{{ t("capture.fallback_ignore_btn") }}</span>
+            <span class="capture-standard-only">{{ icon("x", size=14) }}</span>
+            <span class="capture-standard-only">{{ t("capture.fallback_ignore_btn") }}</span>
+            <span class="guru-only-inline">Ignore</span>
           </button>
         </div>
       </div>
@@ -1940,7 +1946,7 @@
                   @click="restoreErrorBanner()"
                   :aria-expanded="(!errorBannerDismissed).toString()"
                   title="{{ (outcome.warning ~ ' — ' ~ t('capture.fallback_restore_title')) if outcome.warning else t('capture.fallback_restore_title') }}"
-                ><span aria-hidden="true">⚠</span> <span>{{ t("capture.fallback_statusbar") }}</span></button>
+                ><span aria-hidden="true">⚠</span> <span class="capture-standard-only">{{ t("capture.fallback_statusbar") }}</span><span class="guru-only-inline">Offline Heuristic · AI Unreachable</span></button>
               {% endif %}
             </span>
           </div>
