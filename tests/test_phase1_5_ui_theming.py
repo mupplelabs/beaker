@@ -1149,58 +1149,83 @@ async def test_custom_theme_error_style_guru_header_and_global_override_switch(
     amiga_entry = next(item for item in custom_list if item["id"] == "amiga-wb")
     assert amiga_entry["error_style"] == "guru"
 
-    # 1. /admin?tab=themes exposes Error Banner Style: Standard | Guru Meditation (Amiga)
+    # 1. Default = On! Out of the box, Guru Meditation is enabled (checked) on /admin?tab=themes and active on /
+    home_default = await client.get("/")
+    assert home_default.status_code == 200
+    assert 'data-error-style="guru"' in home_default.text
+
+    snap_default = (await client.get("/api/admin/settings")).json()
+    assert snap_default["runtime"]["appearance.error_banner_style"] == "guru"
+    assert snap_default["runtime"]["appearance.guru_meditation_enabled"] is True
+
     themes_page = await client.get("/admin?tab=themes")
     assert themes_page.status_code == 200
-    assert "Error Banner Style" in themes_page.text
-    assert 'id="error-banner-style-standard"' in themes_page.text
-    assert 'id="error-banner-style-guru"' in themes_page.text
     assert "Guru Meditation (Amiga)" in themes_page.text
-    assert "dark · guru" in themes_page.text
+    assert 'id="guru-meditation-enabled-toggle"' in themes_page.text
+    assert 'id="error-banner-style-standard"' not in themes_page.text
+    assert 'id="error-banner-style-guru"' not in themes_page.text
+    toggle_pos = themes_page.text.index('id="guru-meditation-enabled-toggle"')
+    toggle_tag = themes_page.text[toggle_pos : themes_page.text.index(">", toggle_pos) + 1]
+    assert "checked" in toggle_tag
 
-    # 2. Selecting amiga-wb as default theme activates data-error-style="guru" via @error-style: guru
-    await client.post(
+    # 2. Turning the toggle OFF via Appearance form (unchecked checkbox submits guru_meditation_present=1 only)
+    off_resp = await client.post(
         "/admin/settings/appearance",
-        data={"kiosk_default_theme": "amiga-wb"},
+        data={"guru_meditation_present": "1"},
         headers={"HX-Request": "true"},
     )
-    home_amiga = await client.get("/")
-    assert 'data-custom-theme="amiga-wb"' in home_amiga.text
-    assert 'data-error-style="guru"' in home_amiga.text
+    assert off_resp.status_code == 200
+    off_toggle_pos = off_resp.text.index('id="guru-meditation-enabled-toggle"')
+    off_toggle_tag = off_resp.text[off_toggle_pos : off_resp.text.index(">", off_toggle_pos) + 1]
+    assert "checked" not in off_toggle_tag
 
-    # 3. Switching back to built-in light theme uses data-error-style="standard" until global override is enabled
+    home_off = await client.get("/")
+    assert 'data-error-style="standard"' in home_off.text
+    snap_off = (await client.get("/api/admin/settings")).json()
+    assert snap_off["runtime"]["appearance.error_banner_style"] == "standard"
+    assert snap_off["runtime"]["appearance.guru_meditation_enabled"] is False
+
+    # 3. Saving default theme (Row 1a) does NOT overwrite the Guru Meditation toggle state
     await client.post(
         "/admin/settings/appearance",
         data={"kiosk_default_theme": "light"},
         headers={"HX-Request": "true"},
     )
-    home_light = await client.get("/")
-    assert 'data-error-style="standard"' in home_light.text
+    snap_after_theme = (await client.get("/api/admin/settings")).json()
+    assert snap_after_theme["runtime"]["kiosk.default_theme"] == "light"
+    assert snap_after_theme["runtime"]["appearance.guru_meditation_enabled"] is False
 
-    # 4. Global override Error Banner Style -> Guru Meditation (Amiga) forces guru even on built-in light theme
-    override_resp = await client.post(
+    # 4. Turning the toggle back ON via Appearance form restores data-error-style="guru"
+    on_resp = await client.post(
         "/admin/settings/appearance",
-        data={"error_banner_style": "guru"},
+        data={"guru_meditation_present": "1", "guru_meditation_enabled": "true"},
         headers={"HX-Request": "true"},
     )
-    assert override_resp.status_code == 200
-    assert 'id="error-banner-style-guru"' in override_resp.text
+    assert on_resp.status_code == 200
+    on_toggle_pos = on_resp.text.index('id="guru-meditation-enabled-toggle"')
+    on_toggle_tag = on_resp.text[on_toggle_pos : on_resp.text.index(">", on_toggle_pos) + 1]
+    assert "checked" in on_toggle_tag
 
-    home_forced_guru = await client.get("/")
-    assert 'data-theme="light"' in home_forced_guru.text
-    assert 'data-error-style="guru"' in home_forced_guru.text
+    home_on = await client.get("/")
+    assert 'data-theme="light"' in home_on.text
+    assert 'data-error-style="guru"' in home_on.text
 
-    snap = (await client.get("/api/admin/settings")).json()
-    assert snap["runtime"]["appearance.error_banner_style"] == "guru"
-    assert snap["runtime"]["kiosk.default_theme"] == "light"
-
-    # 5. Resetting global override back to standard restores standard error style on light theme
-    await client.post(
+    # 5. JSON API /api/admin/settings/appearance also supports guru_meditation_enabled boolean toggle
+    api_off = await client.post(
         "/api/admin/settings/appearance",
-        json={"error_banner_style": "standard"},
+        json={"guru_meditation_enabled": False},
     )
-    home_reset = await client.get("/")
-    assert 'data-error-style="standard"' in home_reset.text
+    assert api_off.status_code == 200
+    assert api_off.json()["runtime"]["appearance.guru_meditation_enabled"] is False
+    assert 'data-error-style="standard"' in (await client.get("/")).text
+
+    api_on = await client.post(
+        "/api/admin/settings/appearance",
+        json={"guru_meditation_enabled": True},
+    )
+    assert api_on.status_code == 200
+    assert api_on.json()["runtime"]["appearance.guru_meditation_enabled"] is True
+    assert 'data-error-style="guru"' in (await client.get("/")).text
 
 
 

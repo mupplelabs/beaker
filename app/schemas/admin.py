@@ -37,6 +37,7 @@ class KioskSettingsUpdateRequest(BaseModel):
 
 class AppearanceSettingsUpdateRequest(BaseModel):
     kiosk_default_theme: str | None = Field(default=None, min_length=1, max_length=120)
+    guru_meditation_enabled: bool | None = None
     error_banner_style: Literal["standard", "guru"] | None = None
 
 

@@ -66,13 +66,10 @@ window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode)
         : "/static/branding/apple-touch-icon-light.png",
   };
 
-  const globalErr = String(window.BEAKER_ERROR_BANNER_STYLE || "standard")
+  const globalErr = String(window.BEAKER_ERROR_BANNER_STYLE || "guru")
     .trim()
     .toLowerCase();
-  const errorStyle =
-    globalErr === "guru" || (customTheme && customTheme.error_style === "guru")
-      ? "guru"
-      : "standard";
+  const errorStyle = globalErr === "standard" ? "standard" : "guru";
 
   return { mode, base, customTheme, branding, errorStyle };
 };
@@ -269,7 +266,7 @@ window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(
   }
   if (typeof nextErrorBannerStyle === "string" && nextErrorBannerStyle.trim()) {
     window.BEAKER_ERROR_BANNER_STYLE =
-      nextErrorBannerStyle.trim().toLowerCase() === "guru" ? "guru" : "standard";
+      nextErrorBannerStyle.trim().toLowerCase() === "standard" ? "standard" : "guru";
   }
 
   const customWrap = document.getElementById("topbar-custom-theme-wrap");

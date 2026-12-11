@@ -679,11 +679,15 @@ class ThemeLoaderService:
         self,
         default_choice: str | None,
         *,
-        global_error_style: str | None = "standard",
+        global_error_style: str | None = "guru",
     ) -> dict[str, Any]:
         """Build complete server & client theme registry and fallback branding context for base.html."""
         choice = self.normalize_theme_choice(default_choice, fallback="system")
-        norm_global_err = normalize_error_style(global_error_style)
+        norm_global_err: ErrorBannerStyle = (
+            "standard"
+            if (global_error_style or "").strip().lower() in ("standard", "false", "0", "off", "no")
+            else "guru"
+        )
         builtins = {t.id: t for t in self.builtin_themes()}
         customs = {t.id: t for t in self.get_custom_themes()}
 
@@ -700,14 +704,7 @@ class ThemeLoaderService:
             initial_base = "light"
             initial_branding = builtins["light"].branding
 
-        initial_error_style: ErrorBannerStyle = (
-            "guru"
-            if (
-                norm_global_err == "guru"
-                or (active_custom is not None and active_custom.error_style == "guru")
-            )
-            else "standard"
-        )
+        initial_error_style: ErrorBannerStyle = norm_global_err
 
         registry: dict[str, dict[str, Any]] = {
             "light": builtins["light"].to_dict(),

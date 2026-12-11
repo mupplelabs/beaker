@@ -1071,10 +1071,10 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     client.cookies.set("beaker_locale", "de")
     png_bytes = _make_png_bytes(640, 480)
 
-    # 2. Standard mode: #guru-meditation-bar stays hidden; BEAKER banner renders alert-banner-amber + Ignorieren + clickable statusbar
+    # 2. Toggle OFF mode: #guru-meditation-bar stays hidden; BEAKER banner renders alert-banner-amber + Ignorieren + clickable statusbar
     await client.post(
         "/admin/settings/appearance",
-        data={"kiosk_default_theme": "dark", "error_banner_style": "standard"},
+        data={"kiosk_default_theme": "dark", "guru_meditation_present": "1"},
         headers={"HX-Request": "true"},
     )
     with patch(
@@ -1112,7 +1112,7 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     #    AND regular BEAKER error banner with all 3 buttons preserved below!
     await client.post(
         "/admin/settings/appearance",
-        data={"error_banner_style": "guru"},
+        data={"guru_meditation_present": "1", "guru_meditation_enabled": "true"},
         headers={"HX-Request": "true"},
     )
     with patch(
@@ -1269,8 +1269,8 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         eval(code);
         global.__alpineInit();
 
-        // Activate Guru mode -> #guru-meditation-bar becomes visible with fresh crypto.randomUUID(), BEAKER banner stays amber
-        window.setBeakerTheme("amiga-wb", { persist: false });
+        // Activate Guru toggle -> #guru-meditation-bar becomes visible with fresh crypto.randomUUID(), BEAKER banner stays amber
+        window.updateBeakerThemeRegistry(null, null, "guru");
         if (rootAttrs["data-error-style"] !== "guru") throw new Error("Expected guru error style");
         if (guruBar.hidden !== false || ("hidden" in guruBarAttrs)) throw new Error("Expected #guru-meditation-bar visible");
         if (bannerEl.classes.has("alert-guru-meditation") || !bannerEl.classes.has("alert-banner-amber")) {
@@ -1305,9 +1305,9 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
           throw new Error("Expected distinct UUID on new error event: " + firstGuruText + " vs " + secondGuruText);
         }
 
-        // Switching back to Standard hides #guru-meditation-bar while keeping BEAKER banner intact
-        window.setBeakerTheme("light", { persist: false });
-        if (guruBar.hidden !== true) throw new Error("Expected #guru-meditation-bar hidden in standard mode");
+        // Toggling Guru Meditation OFF hides #guru-meditation-bar while keeping BEAKER banner intact
+        window.updateBeakerThemeRegistry(null, null, "standard");
+        if (guruBar.hidden !== true) throw new Error("Expected #guru-meditation-bar hidden when toggle is off");
         console.log("GURU_JS_OK");
         """
         proc = subprocess.run([node_bin, "-e", js_script], capture_output=True, text=True, check=False)

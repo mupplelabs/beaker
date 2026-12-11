@@ -1075,7 +1075,11 @@ async def update_appearance_settings_api(
                 detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
             )
         updates["kiosk.default_theme"] = raw_choice
-    if body.error_banner_style is not None:
+    if body.guru_meditation_enabled is not None:
+        updates["appearance.error_banner_style"] = (
+            "guru" if body.guru_meditation_enabled else "standard"
+        )
+    elif body.error_banner_style is not None:
         updates["appearance.error_banner_style"] = (
             "guru" if body.error_banner_style == "guru" else "standard"
         )

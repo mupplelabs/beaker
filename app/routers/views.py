@@ -2901,6 +2901,8 @@ async def save_kiosk_settings_form(
 async def save_appearance_settings_form(
     request: Request,
     kiosk_default_theme: str | None = Form(default=None),
+    guru_meditation_present: str | None = Form(default=None),
+    guru_meditation_enabled: str | None = Form(default=None),
     error_banner_style: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -2912,9 +2914,16 @@ async def save_appearance_settings_form(
             fallback="system",
         )
     if error_banner_style is not None and error_banner_style.strip():
+        low_style = error_banner_style.strip().lower()
         updates["appearance.error_banner_style"] = (
-            "guru" if error_banner_style.strip().lower() == "guru" else "standard"
+            "standard" if low_style in ("standard", "false", "0", "off", "no") else "guru"
         )
+    elif guru_meditation_present is not None or guru_meditation_enabled is not None:
+        is_enabled = (
+            guru_meditation_enabled is not None
+            and guru_meditation_enabled.strip().lower() in ("true", "1", "on", "yes", "guru")
+        )
+        updates["appearance.error_banner_style"] = "guru" if is_enabled else "standard"
     if updates:
         await SettingsService.update_many(
             session,

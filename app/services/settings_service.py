@@ -110,7 +110,7 @@ class EffectiveKioskConfig:
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
-    error_banner_style: Literal["standard", "guru"] = "standard"
+    error_banner_style: Literal["standard", "guru"] = "guru"
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -435,10 +435,12 @@ class SettingsService:
         err_style_raw = str(
             rows["appearance.error_banner_style"].value_json
             if "appearance.error_banner_style" in rows
-            else "standard"
+            else "guru"
         ).strip().lower()
         error_banner_style: Literal["standard", "guru"] = (
-            "guru" if err_style_raw == "guru" else "standard"
+            "standard"
+            if err_style_raw in ("standard", "false", "0", "off", "no")
+            else "guru"
         )
 
         return EffectiveKioskConfig(
@@ -470,6 +472,7 @@ class SettingsService:
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
                 "appearance.error_banner_style": kiosk.error_banner_style,
+                "appearance.guru_meditation_enabled": kiosk.error_banner_style == "guru",
             },
             "themes": {
                 "builtin": [t.to_dict() for t in theme_loader.builtin_themes()],

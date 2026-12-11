@@ -105,45 +105,39 @@
     </div>
   </div>
 
-  <!-- Row 1b: Global Error Banner Style Override (Standard | Guru Meditation) -->
+  <!-- Row 1b: Guru Meditation (Amiga) Top-Bar Feature Toggle (Default: On) -->
   <div class="settings-row">
     <div class="settings-row-info">
-      <span id="error-banner-style-heading" class="settings-row-title">{{ t("admin.error_banner_style_label") }}</span>
-      <p class="settings-row-desc">{{ t("admin.error_banner_style_desc") }}</p>
+      <label for="guru-meditation-enabled-toggle" id="error-banner-style-heading" class="settings-row-title">{{ t("admin.guru_meditation_toggle_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.guru_meditation_toggle_desc") }}</p>
     </div>
     <div class="settings-row-control">
       <form
+        id="guru-meditation-toggle-form"
         action="/admin/settings/appearance"
         method="POST"
         hx-post="/admin/settings/appearance"
+        hx-trigger="change"
         hx-target="#admin-pane-themes"
         hx-swap="innerHTML"
         class="error-style-seg-form"
-        role="group"
-        aria-labelledby="error-banner-style-heading"
       >
-        <div class="error-style-seg-group" data-testid="error-banner-style-switch">
-          <button
-            type="submit"
-            id="error-banner-style-standard"
-            name="error_banner_style"
-            value="standard"
-            class="btn error-style-seg-btn {% if kiosk_cfg.error_banner_style != 'guru' %}is-active{% endif %}"
-            aria-pressed="{{ 'true' if kiosk_cfg.error_banner_style != 'guru' else 'false' }}"
+        <input type="hidden" name="guru_meditation_present" value="1">
+        <label
+          class="settings-switch"
+          for="guru-meditation-enabled-toggle"
+          aria-label="{{ t('admin.guru_meditation_toggle_label') }}"
+        >
+          <input
+            type="checkbox"
+            id="guru-meditation-enabled-toggle"
+            data-testid="guru-meditation-toggle"
+            name="guru_meditation_enabled"
+            value="true"
+            {% if kiosk_cfg.error_banner_style == 'guru' %}checked{% endif %}
           >
-            <span>{{ t("admin.error_banner_style_standard") }}</span>
-          </button>
-          <button
-            type="submit"
-            id="error-banner-style-guru"
-            name="error_banner_style"
-            value="guru"
-            class="btn error-style-seg-btn error-style-seg-btn-guru mono {% if kiosk_cfg.error_banner_style == 'guru' %}is-active{% endif %}"
-            aria-pressed="{{ 'true' if kiosk_cfg.error_banner_style == 'guru' else 'false' }}"
-          >
-            <span>{{ t("admin.error_banner_style_guru") }}</span>
-          </button>
-        </div>
+          <span class="settings-switch-track" aria-hidden="true"></span>
+        </label>
       </form>
     </div>
   </div>
