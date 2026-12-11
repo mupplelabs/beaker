@@ -95,6 +95,85 @@ window.generateGuruMeditationCode = function generateGuruMeditationCode() {
   return `${hex.slice(0, 8)}.${hex.slice(8, 16)}`;
 };
 
+window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
+  if (typeof document === "undefined") return false;
+  const root = document.documentElement;
+  const rawStyle =
+    options.errorStyle ||
+    (root && typeof root.getAttribute === "function" ? root.getAttribute("data-error-style") : "") ||
+    "standard";
+  const norm = rawStyle === "guru" ? "guru" : "standard";
+
+  const allBanners =
+    typeof document.querySelectorAll === "function"
+      ? Array.from(document.querySelectorAll("[data-error-banner]"))
+      : [];
+
+  if (allBanners.length === 0) {
+    window.__beakerLastGuruErrorSig = "";
+  }
+
+  const activeBanners = allBanners.filter((el) => {
+    if (!el) return false;
+    if (el.hidden === true) return false;
+    let dismissedAttr = null;
+    if (typeof el.getAttribute === "function") {
+      if (el.getAttribute("hidden") !== null) return false;
+      dismissedAttr = el.getAttribute("data-error-dismissed");
+      if (dismissedAttr === "true") return false;
+    }
+    if (dismissedAttr === null && el.style && el.style.display === "none") return false;
+    return true;
+  });
+
+  const eventSig = activeBanners
+    .map((el) => {
+      if (typeof el.getAttribute === "function") {
+        return el.getAttribute("data-error-event-id") || el.getAttribute("data-error-banner") || "err";
+      }
+      return el.id || "err";
+    })
+    .join("|");
+
+  const prevSig = window.__beakerLastGuruErrorSig || "";
+  const isNewErrorEvent = Boolean(activeBanners.length > 0 && eventSig !== prevSig);
+  if (activeBanners.length > 0) {
+    window.__beakerLastGuruErrorSig = eventSig;
+  }
+
+  const guruBar =
+    typeof document.getElementById === "function"
+      ? document.getElementById("guru-meditation-bar")
+      : null;
+
+  const shouldShow = norm === "guru" && activeBanners.length > 0;
+  if (guruBar) {
+    if (activeBanners.length > 0 && (isNewErrorEvent || options.refreshCode === true)) {
+      const fresh = window.generateGuruMeditationCode();
+      const codeEl =
+        (typeof document.getElementById === "function" &&
+          document.getElementById("guru-meditation-code")) ||
+        (typeof guruBar.querySelector === "function" &&
+          guruBar.querySelector("[data-guru-code-line]"));
+      if (codeEl) {
+        codeEl.textContent = `Guru Meditation #${fresh}`;
+      }
+    }
+    if (shouldShow) {
+      guruBar.hidden = false;
+      if (typeof guruBar.removeAttribute === "function") {
+        guruBar.removeAttribute("hidden");
+      }
+    } else {
+      guruBar.hidden = true;
+      if (typeof guruBar.setAttribute === "function") {
+        guruBar.setAttribute("hidden", "hidden");
+      }
+    }
+  }
+  return shouldShow;
+};
+
 window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, options = {}) {
   const norm = errorStyle === "guru" ? "guru" : "standard";
   const root = document.documentElement;
@@ -108,27 +187,16 @@ window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, opti
     const banners = document.querySelectorAll("[data-error-banner]");
     banners.forEach((el) => {
       if (!el || !el.classList) return;
-      el.classList.toggle("alert-guru-meditation", norm === "guru");
-      el.classList.toggle("alert-banner-amber", norm !== "guru");
-      if (
-        norm === "guru" &&
-        (options.refreshCode === true || switchedToGuru) &&
-        typeof el.querySelector === "function"
-      ) {
-        const codeEl = el.querySelector("[data-guru-code-line]");
-        if (codeEl) {
-          const suffix =
-            typeof codeEl.getAttribute === "function"
-              ? codeEl.getAttribute("data-guru-code-suffix")
-              : "";
-          const fresh = window.generateGuruMeditationCode();
-          codeEl.textContent = suffix
-            ? `Guru Meditation #${fresh} · ${suffix}`
-            : `Guru Meditation #${fresh}`;
-        }
+      if (typeof el.classList.toggle === "function") {
+        el.classList.toggle("alert-guru-meditation", false);
+        el.classList.toggle("alert-banner-amber", true);
       }
     });
   }
+  window.syncGuruMeditationBar({
+    errorStyle: norm,
+    refreshCode: Boolean(options.refreshCode === true || switchedToGuru),
+  });
 };
 
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
@@ -2656,6 +2724,7 @@ document.addEventListener("alpine:init", () => {
       this.syncReanalyzeHiddenFields();
       this.clearPersistedState();
       this.errorBannerDismissed = false;
+      this.syncErrorBannerDomState();
       this.drawBoxMode = false;
       this.detections = [];
       for (const it of this.items) {
@@ -2710,13 +2779,34 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    syncErrorBannerDomState() {
+      if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+        const fb = document.getElementById("capture-ai-fallback-banner");
+        if (fb && typeof fb.setAttribute === "function") {
+          fb.setAttribute("data-error-dismissed", this.errorBannerDismissed ? "true" : "false");
+        }
+      }
+      if (typeof window !== "undefined" && typeof window.syncGuruMeditationBar === "function") {
+        window.syncGuruMeditationBar();
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            if (typeof window.syncGuruMeditationBar === "function") {
+              window.syncGuruMeditationBar();
+            }
+          });
+        }
+      }
+    },
+
     dismissErrorBanner() {
       this.errorBannerDismissed = true;
+      this.syncErrorBannerDomState();
       this.scheduleSaveState(false);
     },
 
     restoreErrorBanner() {
       this.errorBannerDismissed = false;
+      this.syncErrorBannerDomState();
       this.scheduleSaveState(false);
     },
 
@@ -2809,6 +2899,7 @@ document.addEventListener("alpine:init", () => {
       if (!snap || typeof snap !== "object") return;
       if (typeof snap.errorBannerDismissed === "boolean") {
         this.errorBannerDismissed = snap.errorBannerDismissed;
+        this.syncErrorBannerDomState();
       }
       if (Array.isArray(snap.items) && snap.items.length > 0) {
         const map = {};
@@ -4308,6 +4399,7 @@ document.addEventListener("alpine:init", () => {
       if (chosenSnap) {
         this.applySavedSnapshot(chosenSnap);
       }
+      this.syncErrorBannerDomState();
 
       let contextMutated = false;
       const explicitLoc = (this.$el.dataset.explicitLocation || "").trim();

@@ -25,20 +25,15 @@
     {% endif %}
 
     {% if capture_error is defined and capture_error %}
-      {% set is_guru_step1 = (theme_ctx is defined and theme_ctx.initial_error_style == "guru") %}
       <div
         data-error-banner="capture-step1-error"
-        class="alert-banner {% if is_guru_step1 %}alert-guru-meditation{% else %}alert-banner-amber{% endif %}"
+        data-error-event-id="{{ new_guru_code() }}"
+        class="alert-banner alert-banner-amber"
         role="alert"
         style="margin-bottom: 0;"
       >
         <div class="capture-fallback-banner-body">
-          <div class="guru-meditation-heading mono">
-            <div class="guru-meditation-failure-line">Software Failure.   Select an action below to continue.</div>
-            <div class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
-          </div>
-          <strong class="capture-standard-only" style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
-          <p class="capture-fallback-banner-reason guru-only-reason">{{ capture_error_en if (capture_error_en is defined and capture_error_en) else capture_error }}</p>
+          <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
         </div>
       </div>
     {% endif %}
@@ -279,31 +274,27 @@
     </div>
 
     {% if outcome is defined and outcome and outcome.used_fallback %}
-      {% set is_guru_error = (theme_ctx is defined and theme_ctx.initial_error_style == "guru") %}
+      {% set init_err_dismissed = (saved_inspector_state is defined and saved_inspector_state and saved_inspector_state.get("errorBannerDismissed")) %}
       <div
         id="capture-ai-fallback-banner"
         data-testid="capture-ai-fallback-banner"
         data-error-banner="capture-fallback"
-        class="alert-banner capture-fallback-banner {% if is_guru_error %}alert-guru-meditation{% else %}alert-banner-amber{% endif %}"
+        data-error-event-id="{{ new_guru_code() }}"
+        data-error-dismissed="{{ 'true' if init_err_dismissed else 'false' }}"
+        :data-error-dismissed="errorBannerDismissed ? 'true' : 'false'"
+        class="alert-banner capture-fallback-banner alert-banner-amber"
         x-show="!errorBannerDismissed"
         role="alert"
       >
         <div class="capture-fallback-banner-body">
-          <div class="guru-meditation-heading mono">
-            <div class="guru-meditation-failure-line">Software Failure.   Select an action below to continue.</div>
-            <div class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
-          </div>
-          <div class="capture-fallback-banner-title capture-standard-only">
+          <div class="capture-fallback-banner-title">
             {{ icon("alert-triangle", size=16) }}
             <strong>{{ t("capture.fallback_banner_title") }}</strong>
           </div>
-          <p class="capture-fallback-banner-reason capture-standard-only">
+          <p class="capture-fallback-banner-reason">
             {{ outcome.warning or t("capture.fallback_notice") }}
           </p>
-          <p class="capture-fallback-banner-reason guru-only-reason">
-            {{ outcome.warning_en or "AI provider unreachable — Offline draft active. Check that the AI server is running and verify IP/port." }}
-          </p>
-          <p class="capture-fallback-banner-hint capture-standard-only">
+          <p class="capture-fallback-banner-hint">
             {{ t("capture.fallback_preserved_hint") }}
           </p>
         </div>
@@ -321,9 +312,8 @@
               hx-target="#capture-review-stage"
               hx-swap="innerHTML"
             >
-              <span class="capture-standard-only">{{ icon("refresh-cw", size=14) }}</span>
-              <span class="capture-standard-only">{{ t("capture.fallback_retry_btn") }}</span>
-              <span class="guru-only-inline">Retry with AI</span>
+              <span>{{ icon("refresh-cw", size=14) }}</span>
+              <span>{{ t("capture.fallback_retry_btn") }}</span>
             </button>
           {% endif %}
 
@@ -333,9 +323,8 @@
               id="fallback-ai-settings-btn"
               class="btn capture-fallback-action-btn"
             >
-              <span class="capture-standard-only">{{ icon("settings", size=14) }}</span>
-              <span class="capture-standard-only">{{ t("capture.fallback_settings_btn") }}</span>
-              <span class="guru-only-inline">AI Settings</span>
+              <span>{{ icon("settings", size=14) }}</span>
+              <span>{{ t("capture.fallback_settings_btn") }}</span>
             </a>
           {% endif %}
 
@@ -348,9 +337,8 @@
             title="{{ t('capture.fallback_ignore_title') }}"
             aria-label="{{ t('capture.fallback_ignore_title') }}"
           >
-            <span class="capture-standard-only">{{ icon("x", size=14) }}</span>
-            <span class="capture-standard-only">{{ t("capture.fallback_ignore_btn") }}</span>
-            <span class="guru-only-inline">Ignore</span>
+            <span>{{ icon("x", size=14) }}</span>
+            <span>{{ t("capture.fallback_ignore_btn") }}</span>
           </button>
         </div>
       </div>
@@ -1946,7 +1934,7 @@
                   @click="restoreErrorBanner()"
                   :aria-expanded="(!errorBannerDismissed).toString()"
                   title="{{ (outcome.warning ~ ' — ' ~ t('capture.fallback_restore_title')) if outcome.warning else t('capture.fallback_restore_title') }}"
-                ><span aria-hidden="true">⚠</span> <span class="capture-standard-only">{{ t("capture.fallback_statusbar") }}</span><span class="guru-only-inline">Offline Heuristic · AI Unreachable</span></button>
+                ><span aria-hidden="true">⚠</span> <span class="telemetry-fallback-label-desktop">{{ t("capture.fallback_statusbar") }}</span><span class="telemetry-fallback-label-mobile">{{ t("capture.fallback_statusbar_compact") }}</span></button>
               {% endif %}
             </span>
           </div>

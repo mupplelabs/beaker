@@ -7,7 +7,7 @@
   </div>
 {% endif %}
 {% if error_msg %}
-  <div class="alert-banner alert-banner-amber" role="alert">
+  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("alert-triangle", size=16) }}
       <span>{{ error_msg }}</span>

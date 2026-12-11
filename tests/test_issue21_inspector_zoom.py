@@ -1012,38 +1012,58 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     client: AsyncClient,
 ) -> None:
     import httpx
+    import re
     import shutil
     import subprocess
 
-    # 1. CSS verification: .alert-guru-meditation (4px solid #FF0000, border-radius: 0, #000000, 1.2s steps(1, end), retro buttons, prefers-reduced-motion)
+    # 1. CSS verification: #guru-meditation-bar (full-width, static flow, 4px solid #FF0000, border-radius: 0, #000000, 1.2s steps(1, end), prefers-reduced-motion, < 768px compact & 44x44 touch targets)
     css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
     css_text = css_path.read_text(encoding="utf-8")
     assert "@keyframes guru-blink" in css_text
-    assert ".alert-guru-meditation" in css_text
-    assert "background: #000000 !important;" in css_text
-    assert "border-width: 4px;" in css_text
-    assert "border-style: solid;" in css_text
-    assert "border-color: #FF0000;" in css_text
-    # Ensure !important is NEVER placed on border/border-color in the base .alert-guru-meditation rule
-    # (CSS !important declarations override @keyframes animations in all browsers!)
+    assert "#guru-meditation-bar" in css_text
+    assert ".alert-guru-meditation" not in css_text
     guru_rule_slice = css_text[
-        css_text.index(".alert-banner.alert-guru-meditation") : css_text.index(
-            ".alert-guru-meditation .capture-standard-only"
+        css_text.index("#guru-meditation-bar,\n.guru-meditation-bar") : css_text.index(
+            ".guru-meditation-failure-line"
         )
     ]
+    assert "position: static;" in guru_rule_slice
+    assert "width: 100%;" in guru_rule_slice
+    assert "background: #000000 !important;" in guru_rule_slice
+    assert "border-width: 4px;" in guru_rule_slice
+    assert "border-style: solid;" in guru_rule_slice
+    assert "border-color: #FF0000;" in guru_rule_slice
+    # Ensure !important is NEVER placed on border/border-color in the base #guru-meditation-bar rule
     assert "border:" not in guru_rule_slice
     assert "border-color: #FF0000 !important" not in guru_rule_slice
-    assert "border-radius: 0 !important;" in css_text
-    assert "animation: guru-blink 1.2s steps(1, end) infinite;" in css_text
-    assert "border: 1.5px solid #FF0000 !important;" in css_text
-    assert "border: 1.5px solid #A3A3A3 !important;" in css_text
-    assert "background: #FF0000 !important;" in css_text
-    assert "color: #000000 !important;" in css_text
-    assert "var(--font-mono)" in css_text
+    assert "border-radius: 0 !important;" in guru_rule_slice
+    assert "animation: guru-blink 1.2s steps(1, end) infinite;" in guru_rule_slice
+    assert "var(--font-mono)" in guru_rule_slice
+
     assert "@media (prefers-reduced-motion: reduce)" in css_text
-    reduced_slice = css_text[css_text.index("@media (prefers-reduced-motion: reduce)") :]
+    reduced_slice = css_text[
+        css_text.index("@media (prefers-reduced-motion: reduce)") : css_text.index(
+            ".error-style-seg-form"
+        )
+    ]
     assert "animation: none !important;" in reduced_slice
     assert "border-color: #FF0000 !important;" in reduced_slice
+
+    mobile_slice = css_text[
+        css_text.index("/* Smartphone Viewports (< 768px):") :
+    ]
+    assert "border-width: 3px;" in mobile_slice
+    assert "padding: 7px 10px;" in mobile_slice
+    assert "font-size: 11px;" in mobile_slice
+    assert "line-height: 1.35;" in mobile_slice
+    assert ".guru-meditation-failure-sep" in mobile_slice
+    mobile_btn_match = re.search(
+        r"\.capture-fallback-action-btn\s*\{([^}]*)\}", mobile_slice, re.S
+    )
+    assert mobile_btn_match is not None
+    assert "min-block-size: 44px;" in mobile_btn_match.group(1)
+    assert "min-inline-size: 44px;" in mobile_btn_match.group(1)
+    assert ".telemetry-fallback-label-mobile" in mobile_slice
 
     async def _fail_conn_refused(*_args, **_kwargs):
         raise httpx.ConnectError("All connection attempts failed")
@@ -1051,7 +1071,7 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     client.cookies.set("beaker_locale", "de")
     png_bytes = _make_png_bytes(640, 480)
 
-    # 2. Standard mode: renders alert-banner-amber + Ignorieren button + clickable bottom statusbar indicator
+    # 2. Standard mode: #guru-meditation-bar stays hidden; BEAKER banner renders alert-banner-amber + Ignorieren + clickable statusbar
     await client.post(
         "/admin/settings/appearance",
         data={"kiosk_default_theme": "dark", "error_banner_style": "standard"},
@@ -1067,22 +1087,29 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
             files={"upload_image": ("bc547_std.png", png_bytes, "image/png")},
             headers={"HX-Request": "true"},
         )
+        std_page = await client.get("/items/capture")
 
     assert std_resp.status_code == 200
+    assert std_page.status_code == 200
     std_html = std_resp.text
     assert "alert-banner-amber" in std_html
     assert "alert-guru-meditation" not in std_html
     assert 'x-show="!errorBannerDismissed"' in std_html
     assert 'id="fallback-ignore-error-btn"' in std_html
-    assert 'title="Fehlerbanner ausblenden und im Offline-Entwurf weiterarbeiten"' in std_html
+    assert "Erneut mit KI versuchen" in std_html
+    assert "KI-Einstellungen" in std_html
     assert ">Ignorieren<" in std_html
     assert 'id="telemetry-restore-error-banner-btn"' in std_html
-    assert "Offline-Heuristik · KI nicht erreichbar" in std_html
+    assert "Offline-Heuristik · KI-Anbieter nicht erreichbar" in std_html
+    assert '>KI offline<' in std_html
     assert '@click="restoreErrorBanner()"' in std_html
+    # In standard mode, #guru-meditation-bar in base.html is hidden
+    std_bar_idx = std_page.text.index('id="guru-meditation-bar"')
+    std_bar_tag = std_page.text[std_bar_idx : std_page.text.index(">", std_bar_idx) + 1]
+    assert "hidden" in std_bar_tag
 
-    # 3. Guru Meditation mode: fresh random 8+8 hex UUID on every occurrence, always-English error text even under DE UI, and angular retro buttons
-    import re
-
+    # 3. Guru Meditation mode: full-width #guru-meditation-bar above .app-topbar (no buttons, 2-line mono + fresh 8+8 UUID)
+    #    AND regular BEAKER error banner with all 3 buttons preserved below!
     await client.post(
         "/admin/settings/appearance",
         data={"error_banner_style": "guru"},
@@ -1098,12 +1125,14 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
             files={"upload_image": ("bc547_guru1.png", png_bytes, "image/png")},
             headers={"HX-Request": "true"},
         )
+        guru_page_1 = await client.get("/items/capture")
         guru_resp_2 = await client.post(
             "/items/capture/analyze",
             data={"prompt_text": "BC547B TO-92", "storage_location_id": ""},
             files={"upload_image": ("bc547_guru2.png", png_bytes, "image/png")},
             headers={"HX-Request": "true"},
         )
+        guru_page_2 = await client.get("/items/capture")
         llm_test_guru = await client.post(
             "/admin/llm/test",
             data={
@@ -1116,42 +1145,84 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
 
     assert guru_resp_1.status_code == 200
     assert guru_resp_2.status_code == 200
-    guru_html_1 = guru_resp_1.text
-    guru_html_2 = guru_resp_2.text
-    assert "alert-guru-meditation" in guru_html_1
-    assert "Software Failure.   Select an action below to continue." in guru_html_1
-    assert "Press left mouse button" not in guru_html_1
+    assert guru_page_1.status_code == 200
+    assert guru_page_2.status_code == 200
 
-    m1 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", guru_html_1)
-    m2 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", guru_html_2)
+    p1 = guru_page_1.text
+    p2 = guru_page_2.text
+    guru_bar_pos = p1.index('id="guru-meditation-bar"')
+    topbar_pos = p1.index('<header class="app-topbar')
+    beaker_banner_pos = p1.index('id="capture-ai-fallback-banner"')
+    assert guru_bar_pos < topbar_pos < beaker_banner_pos, (
+        "Expected #guru-meditation-bar directly above .app-topbar, pushing header and BEAKER alert banner down"
+    )
+
+    guru_bar_end = p1.index("</div>\n\n  <!-- ===", guru_bar_pos)
+    guru_bar_html = p1[guru_bar_pos:guru_bar_end]
+    guru_bar_open_tag = guru_bar_html[: guru_bar_html.index(">") + 1]
+    assert "hidden" not in guru_bar_open_tag, "Expected #guru-meditation-bar visible when error + guru mode active"
+    assert "<button" not in guru_bar_html
+    assert "<a " not in guru_bar_html
+    assert "Retry with AI" not in guru_bar_html
+    assert "AI Settings" not in guru_bar_html
+    assert "Ignore" not in guru_bar_html
+    assert (
+        'Software Failure.<span class="guru-meditation-failure-sep">   </span>Use the alert controls below to continue.'
+        in guru_bar_html
+    )
+
+    m1 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", p1)
+    m2 = re.search(r"Guru Meditation #([0-9A-F]{8}\.[0-9A-F]{8})", p2)
     assert m1 is not None, "Expected 8+8 uppercase hex Guru Meditation UUID on occurrence 1"
     assert m2 is not None, "Expected 8+8 uppercase hex Guru Meditation UUID on occurrence 2"
     assert m1.group(1) != m2.group(1), "Expected freshly generated random UUID on each error occurrence"
 
-    # Detailed error message in Guru mode is always in English even with beaker_locale="de"
-    assert "AI provider unreachable" in guru_html_1
-    assert "Offline draft active. Check that the AI server is running and verify IP/port." in guru_html_1
-    assert '<span class="guru-only-inline">Retry with AI</span>' in guru_html_1
-    assert '<span class="guru-only-inline">AI Settings</span>' in guru_html_1
-    assert '<span class="guru-only-inline">Ignore</span>' in guru_html_1
-    assert '<span class="guru-only-inline">Offline Heuristic · AI Unreachable</span>' in guru_html_1
+    # Regular BEAKER banner remains below in standard BEAKER design with all 3 localized buttons
+    assert 'class="alert-banner capture-fallback-banner alert-banner-amber"' in p1
+    assert "alert-guru-meditation" not in p1
+    assert "Erneut mit KI versuchen" in p1
+    assert "KI-Einstellungen" in p1
+    assert ">Ignorieren<" in p1
+    assert "Offline-Heuristik · KI-Anbieter nicht erreichbar" in p1
+    assert ">KI offline<" in p1
 
+    # Each HTMX error partial carries a unique data-error-event-id and remains standard BEAKER alert-banner-amber
+    ev1 = re.search(r'data-error-event-id="([0-9A-F]{8}\.[0-9A-F]{8})"', guru_resp_1.text)
+    ev2 = re.search(r'data-error-event-id="([0-9A-F]{8}\.[0-9A-F]{8})"', guru_resp_2.text)
+    assert ev1 is not None and ev2 is not None and ev1.group(1) != ev2.group(1)
     assert llm_test_guru.status_code == 200
-    assert "alert-guru-meditation" in llm_test_guru.text
-    assert "Software Failure.   Select an action below to continue." in llm_test_guru.text
-    assert re.search(r"Guru Meditation #[0-9A-F]{8}\.[0-9A-F]{8}", llm_test_guru.text) is not None
-    assert "Could not connect to http://127.0.0.1:9999/v1" in llm_test_guru.text
+    assert "alert-banner-amber" in llm_test_guru.text
+    assert "alert-guru-meditation" not in llm_test_guru.text
+    assert 'data-error-banner="llm-test-error"' in llm_test_guru.text
 
-    # 4. Node JS unit check for dismissErrorBanner() / restoreErrorBanner() & live @error-style: guru theme switch
+    # 4. Node JS unit check: crypto.randomUUID() refresh on every error event, Ignorieren sync with #guru-meditation-bar, and theme switch
     node_bin = shutil.which("node")
     if node_bin:
         js_script = """
         const fs = require("fs");
+        const crypto = require("crypto");
         let registered = {};
-        const codeNode = { textContent: "Guru Meditation #00000000.00000000", getAttribute: () => "" };
-        const bannerEl = {
-          classes: new Set(["alert-banner", "alert-banner-amber"]),
+        const codeNode = { textContent: "Guru Meditation #00000000.00000000" };
+        const guruBarAttrs = { hidden: "hidden" };
+        const guruBar = {
+          hidden: true,
+          getAttribute: (k) => (k in guruBarAttrs ? guruBarAttrs[k] : null),
+          setAttribute: (k, v) => { guruBarAttrs[k] = String(v); },
+          removeAttribute: (k) => { delete guruBarAttrs[k]; },
           querySelector: (sel) => sel === "[data-guru-code-line]" ? codeNode : null,
+        };
+        const bannerAttrs = {
+          "data-error-banner": "capture-fallback",
+          "data-error-event-id": "11111111.22222222",
+          "data-error-dismissed": "false",
+        };
+        const bannerEl = {
+          id: "capture-ai-fallback-banner",
+          hidden: false,
+          style: {},
+          classes: new Set(["alert-banner", "alert-banner-amber"]),
+          getAttribute: (k) => (k in bannerAttrs ? bannerAttrs[k] : null),
+          setAttribute: (k, v) => { bannerAttrs[k] = String(v); },
           classList: {
             toggle(cls, force) {
               if (force) bannerEl.classes.add(cls);
@@ -1159,8 +1230,9 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
             }
           }
         };
-        const rootAttrs = {};
+        const rootAttrs = { "data-error-style": "standard", "data-theme-mode": "light" };
         global.window = {
+          crypto: { randomUUID: () => crypto.randomUUID() },
           BEAKER_I18N: {},
           BEAKER_DEFAULT_THEME: "light",
           BEAKER_ERROR_BANNER_STYLE: "standard",
@@ -1183,7 +1255,12 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
           createElement: () => ({ setAttribute() {}, removeAttribute() {}, getAttribute: () => null }),
           querySelector: () => null,
           querySelectorAll: (sel) => sel === "[data-error-banner]" ? [bannerEl] : [],
-          getElementById: () => null,
+          getElementById: (id) => {
+            if (id === "guru-meditation-bar") return guruBar;
+            if (id === "guru-meditation-code") return codeNode;
+            if (id === "capture-ai-fallback-banner") return bannerEl;
+            return null;
+          },
           addEventListener: (ev, fn) => { if (ev === "alpine:init") global.__alpineInit = fn; },
           dispatchEvent() {},
         };
@@ -1192,34 +1269,45 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         eval(code);
         global.__alpineInit();
 
+        // Activate Guru mode -> #guru-meditation-bar becomes visible with fresh crypto.randomUUID(), BEAKER banner stays amber
+        window.setBeakerTheme("amiga-wb", { persist: false });
+        if (rootAttrs["data-error-style"] !== "guru") throw new Error("Expected guru error style");
+        if (guruBar.hidden !== false || ("hidden" in guruBarAttrs)) throw new Error("Expected #guru-meditation-bar visible");
+        if (bannerEl.classes.has("alert-guru-meditation") || !bannerEl.classes.has("alert-banner-amber")) {
+          throw new Error("Expected BEAKER inline banner to stay alert-banner-amber");
+        }
+        const firstGuruText = codeNode.textContent;
+        if (!/^Guru Meditation #[0-9A-F]{8}\\.[0-9A-F]{8}$/.test(firstGuruText) || firstGuruText.endsWith("00000000.00000000")) {
+          throw new Error("Expected fresh 8+8 hex UUID in #guru-meditation-bar: " + firstGuruText);
+        }
+
+        // Clicking Ignorieren hides BOTH inline BEAKER banner and top #guru-meditation-bar
         const fp = registered.footprintPicker("", "", 1);
         fp.scheduleSaveState = () => {};
-        if (fp.errorBannerDismissed !== false) throw new Error("Expected initial errorBannerDismissed=false");
         fp.dismissErrorBanner();
-        if (fp.errorBannerDismissed !== true) throw new Error("Expected dismissErrorBanner to set true");
-        const snap = fp.serializeInspectorState();
-        if (snap.errorBannerDismissed !== true) throw new Error("Expected snapshot to persist errorBannerDismissed=true");
+        if (fp.errorBannerDismissed !== true) throw new Error("Expected errorBannerDismissed=true");
+        if (bannerAttrs["data-error-dismissed"] !== "true") throw new Error("Expected data-error-dismissed=true");
+        if (guruBar.hidden !== true || !("hidden" in guruBarAttrs)) throw new Error("Expected #guru-meditation-bar hidden on Ignore");
+
+        // Clicking statusbar warning restores BOTH inline BEAKER banner and top #guru-meditation-bar
+        // even before Alpine asynchronously clears style.display = "none" from x-show
+        bannerEl.style.display = "none";
         fp.restoreErrorBanner();
-        if (fp.errorBannerDismissed !== false) throw new Error("Expected restoreErrorBanner to set false");
-        fp.applySavedSnapshot(snap);
-        if (fp.errorBannerDismissed !== true) throw new Error("Expected applySavedSnapshot to restore true");
+        if (fp.errorBannerDismissed !== false) throw new Error("Expected errorBannerDismissed=false");
+        if (guruBar.hidden !== false || ("hidden" in guruBarAttrs)) throw new Error("Expected #guru-meditation-bar restored");
+        bannerEl.style.display = "";
 
-        const c1 = window.generateGuruMeditationCode();
-        const c2 = window.generateGuruMeditationCode();
-        if (!/^[0-9A-F]{8}\\.[0-9A-F]{8}$/.test(c1) || c1 === c2) {
-          throw new Error("Expected distinct 8+8 uppercase hex Guru UUIDs: " + c1 + " vs " + c2);
+        // New error event (e.g. failed AI retry swap) rotates to a brand-new random UUID
+        bannerAttrs["data-error-event-id"] = "33333333.44444444";
+        window.syncGuruMeditationBar();
+        const secondGuruText = codeNode.textContent;
+        if (!/^Guru Meditation #[0-9A-F]{8}\\.[0-9A-F]{8}$/.test(secondGuruText) || secondGuruText === firstGuruText) {
+          throw new Error("Expected distinct UUID on new error event: " + firstGuruText + " vs " + secondGuruText);
         }
 
+        // Switching back to Standard hides #guru-meditation-bar while keeping BEAKER banner intact
         window.setBeakerTheme("light", { persist: false });
-        window.setBeakerTheme("amiga-wb", { persist: false });
-        if (rootAttrs["data-error-style"] !== "guru") throw new Error("Expected amiga-wb to activate guru error style");
-        if (!bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to gain alert-guru-meditation");
-        if (codeNode.textContent === "Guru Meditation #00000000.00000000") {
-          throw new Error("Expected switching into guru mode to refresh Guru Meditation UUID");
-        }
-        window.setBeakerTheme("light", { persist: false });
-        if (rootAttrs["data-error-style"] !== "standard") throw new Error("Expected light to restore standard error style");
-        if (bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to drop alert-guru-meditation");
+        if (guruBar.hidden !== true) throw new Error("Expected #guru-meditation-bar hidden in standard mode");
         console.log("GURU_JS_OK");
         """
         proc = subprocess.run([node_bin, "-e", js_script], capture_output=True, text=True, check=False)

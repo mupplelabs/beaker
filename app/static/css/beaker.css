@@ -956,13 +956,14 @@ textarea:user-invalid {
 }
 
 /* =========================================================================
-   Amiga Guru Meditation Error Banner (.alert-guru-meditation)
+   Full-Width Top Amiga Guru Meditation Bar (#guru-meditation-bar)
    & Appearance Error-Banner-Style Toggle
    ========================================================================= */
-.guru-meditation-heading,
-.guru-only-reason,
-.guru-only-inline {
-  display: none;
+#guru-meditation-bar[hidden],
+.guru-meditation-bar[hidden],
+html:not([data-error-style="guru"]) #guru-meditation-bar,
+html:not([data-error-style="guru"]) .guru-meditation-bar {
+  display: none !important;
 }
 
 @keyframes guru-blink {
@@ -977,10 +978,12 @@ textarea:user-invalid {
   }
 }
 
-.alert-banner.alert-guru-meditation,
-.alert-guru-meditation,
-html[data-error-style="guru"] .alert-banner[data-error-banner],
-html[data-error-style="guru"] [data-error-banner] {
+#guru-meditation-bar,
+.guru-meditation-bar {
+  position: static;
+  width: 100%;
+  flex-shrink: 0;
+  box-sizing: border-box;
   background: #000000 !important;
   color: #FF0000 !important;
   border-width: 4px;
@@ -994,116 +997,36 @@ html[data-error-style="guru"] [data-error-banner] {
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 12px;
-  padding: 16px 20px;
+  gap: 4px;
+  padding: 12px 20px;
   animation: guru-blink 1.2s steps(1, end) infinite;
 }
 
-.alert-guru-meditation .capture-standard-only,
-html[data-error-style="guru"] [data-error-banner] .capture-standard-only,
-html[data-error-style="guru"] #telemetry-restore-error-banner-btn .capture-standard-only {
-  display: none !important;
-}
-
-.alert-guru-meditation .guru-meditation-heading,
-html[data-error-style="guru"] [data-error-banner] .guru-meditation-heading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  font-family: var(--font-mono);
-}
-
-.alert-guru-meditation .guru-only-reason,
-html[data-error-style="guru"] [data-error-banner] .guru-only-reason {
-  display: block;
-}
-
-.alert-guru-meditation .guru-only-inline,
-html[data-error-style="guru"] [data-error-banner] .guru-only-inline,
-html[data-error-style="guru"] #telemetry-restore-error-banner-btn .guru-only-inline {
-  display: inline;
-}
-
 .guru-meditation-failure-line {
+  font-family: var(--font-mono);
   font-size: 0.86rem;
   font-weight: 700;
+  line-height: 1.4;
   letter-spacing: 0.02em;
   color: #FF0000;
-  white-space: pre-wrap;
+}
+
+.guru-meditation-failure-sep {
+  white-space: pre;
 }
 
 .guru-meditation-code-line {
+  font-family: var(--font-mono);
   font-size: 0.86rem;
   font-weight: 700;
+  line-height: 1.4;
   letter-spacing: 0.04em;
   color: #FF0000;
 }
 
-.alert-guru-meditation .capture-fallback-banner-body,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-banner-body {
-  flex: 0 1 auto;
-  width: 100%;
-  align-items: center;
-  text-align: center;
-  gap: 6px;
-}
-
-.alert-guru-meditation .capture-fallback-banner-reason,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-banner-reason {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #FF5252;
-  max-width: 82ch;
-  text-align: center;
-}
-
-.alert-guru-meditation .capture-fallback-banner-actions,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-banner-actions {
-  justify-content: center;
-  width: 100%;
-  gap: 10px;
-}
-
-.alert-guru-meditation .capture-fallback-action-btn,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn {
-  font-family: var(--font-mono);
-  background: #000000 !important;
-  color: #E5E5E5 !important;
-  border: 1.5px solid #A3A3A3 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding: 6px 14px;
-  letter-spacing: 0.02em;
-  transition: none;
-}
-
-.alert-guru-meditation .capture-fallback-action-btn.btn-primary,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn.btn-primary {
-  background: #000000 !important;
-  color: #FF0000 !important;
-  border: 1.5px solid #FF0000 !important;
-  font-weight: 700;
-}
-
-.alert-guru-meditation .capture-fallback-action-btn:hover,
-.alert-guru-meditation .capture-fallback-action-btn:focus-visible,
-.alert-guru-meditation .capture-fallback-action-btn.btn-primary:hover,
-.alert-guru-meditation .capture-fallback-action-btn.btn-primary:focus-visible,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn:hover,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn:focus-visible,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn.btn-primary:hover,
-html[data-error-style="guru"] [data-error-banner] .capture-fallback-action-btn.btn-primary:focus-visible {
-  background: #FF0000 !important;
-  color: #000000 !important;
-  border-color: #FF0000 !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .alert-guru-meditation,
-  html[data-error-style="guru"] [data-error-banner] {
+  #guru-meditation-bar,
+  .guru-meditation-bar {
     animation: none !important;
     border-color: #FF0000 !important;
   }
@@ -3987,12 +3910,16 @@ body.kiosk-mode .capture-webcam-mini-btn {
 
 @media (min-width: 960px) {
   .app-main:has(.capture-review-workspace) {
+    display: flex;
+    flex-direction: column;
     padding-block: 10px 12px;
   }
 
   .capture-review-workspace {
-    block-size: calc(100dvh - 86px);
-    max-block-size: calc(100dvh - 86px);
+    flex: 1 1 0%;
+    min-block-size: 0;
+    block-size: 100%;
+    max-block-size: 100%;
     overflow: clip;
   }
 }
@@ -5048,6 +4975,10 @@ details.inspector-accordion:not([open])::details-content {
   border-color: var(--amber);
 }
 
+.telemetry-fallback-label-mobile {
+  display: none;
+}
+
 .review-sticky-actions {
   display: inline-flex;
   align-items: center;
@@ -5402,7 +5333,8 @@ details.inspector-accordion:not([open])::details-content {
   .btn-icon-compact,
   .drawer-footer-btn,
   .inspector-step-btn,
-  .capture-back-btn {
+  .capture-back-btn,
+  .capture-fallback-action-btn {
     min-block-size: var(--touch-min);
     min-inline-size: var(--touch-min);
   }
@@ -5478,6 +5410,24 @@ details.inspector-accordion:not([open])::details-content {
 @media (max-width: 767px) {
   html {
     scroll-padding-bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  }
+
+  body {
+    height: auto;
+    min-height: 100dvh;
+    max-height: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .app-shell-body {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .app-main {
+    flex: 1 0 auto;
+    overflow: visible;
   }
 
   .hide-on-mobile {
@@ -5776,14 +5726,49 @@ details.inspector-accordion:not([open])::details-content {
     gap: 6px;
   }
 
-  .alert-guru-meditation,
-  html[data-error-style="guru"] [data-error-banner] {
-    padding: 12px 10px;
+  #guru-meditation-bar,
+  .guru-meditation-bar {
+    position: static;
+    border-width: 3px;
+    padding: 7px 10px;
+    font-size: 11px;
+    line-height: 1.35;
+    gap: 2px;
+  }
+
+  #guru-meditation-bar .guru-meditation-failure-line,
+  .guru-meditation-bar .guru-meditation-failure-line,
+  #guru-meditation-bar .guru-meditation-code-line,
+  .guru-meditation-bar .guru-meditation-code-line {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  #guru-meditation-bar .guru-meditation-failure-sep,
+  .guru-meditation-bar .guru-meditation-failure-sep {
+    display: block;
+    height: 0;
+    font-size: 0;
+    line-height: 0;
+    overflow: hidden;
   }
 
   .capture-fallback-banner-actions {
     width: 100%;
-    justify-content: center;
+    justify-content: flex-start;
+  }
+
+  .capture-fallback-action-btn {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .telemetry-fallback-label-desktop {
+    display: none;
+  }
+
+  .telemetry-fallback-label-mobile {
+    display: inline;
   }
 
   .visual-toolbar-row,

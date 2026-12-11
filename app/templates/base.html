@@ -18,7 +18,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=58">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=59">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -92,7 +92,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
-  <script src="/static/js/beaker.js?v=50" defer></script>
+  <script src="/static/js/beaker.js?v=52" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
@@ -102,6 +102,37 @@
   @keydown.window="onGlobalKeydown($event)"
 >
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
+
+  {% set initial_has_error_banner = (
+    (capture_error is defined and capture_error)
+    or (
+      outcome is defined
+      and outcome
+      and outcome.used_fallback
+      and not (
+        saved_inspector_state is defined
+        and saved_inspector_state
+        and saved_inspector_state.get("errorBannerDismissed")
+      )
+    )
+    or (error_msg is defined and error_msg)
+    or (loc_error is defined and loc_error)
+    or (test_outcome is defined and test_outcome and not test_outcome.ok)
+  ) %}
+  <!-- =======================================================================
+       Full-Width Top Amiga Guru Meditation Bar (Pushes App-Shell Down)
+       ======================================================================= -->
+  <div
+    id="guru-meditation-bar"
+    data-testid="guru-meditation-bar"
+    class="guru-meditation-bar no-print"
+    role="alert"
+    aria-live="assertive"
+    {% if not (theme_ctx.initial_error_style == "guru" and initial_has_error_banner) %}hidden{% endif %}
+  >
+    <div class="guru-meditation-failure-line">Software Failure.<span class="guru-meditation-failure-sep">   </span>Use the alert controls below to continue.</div>
+    <div id="guru-meditation-code" class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
+  </div>
 
   <!-- =======================================================================
        Full-Width Top App-Shell Header (Brand + Mode, Omni-Search, Actions)
