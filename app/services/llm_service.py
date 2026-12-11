@@ -146,6 +146,171 @@ def _expand_short_ic_mpn(token: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _provider_display_target(provider: str, endpoint: str = "") -> str:
+    clean_ep = (endpoint or "").strip()
+    if provider == "gemini":
+        return "Google Gemini API"
+    if provider == "anthropic":
+        return "Anthropic Claude API"
+    if clean_ep:
+        return clean_ep
+    return "OpenAI-compatible API"
+
+
+class LLMProviderRequestError(RuntimeError):
+    """Structured LLM provider failure carrying HTTP status or underlying network exception."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        endpoint: str = "",
+        model: str = "",
+        status_code: int | None = None,
+        response_snippet: str = "",
+        cause: BaseException | None = None,
+        reason_code: str = "",
+    ) -> None:
+        self.provider = provider
+        self.endpoint = endpoint
+        self.model = model
+        self.status_code = status_code
+        self.response_snippet = (response_snippet or "").strip()
+        self.cause = cause
+        self.reason_code = reason_code
+        super().__init__(
+            describe_llm_provider_error(
+                self,
+                provider=provider,
+                endpoint=endpoint,
+                model=model,
+                lang="en",
+            )
+        )
+
+
+def describe_llm_provider_error(
+    exc: BaseException,
+    *,
+    provider: str = "openai_compatible",
+    endpoint: str = "",
+    model: str = "",
+    lang: Literal["en", "de"] = "en",
+) -> str:
+    """Translate raw httpx / HTTP / configuration exceptions into clear actionable diagnostics."""
+    is_de = lang == "de"
+    eff_provider = provider
+    eff_endpoint = endpoint
+    eff_model = (model or "").strip()
+    status_code: int | None = None
+    snippet = ""
+    reason_code = ""
+    root_exc: BaseException = exc
+
+    if isinstance(exc, LLMProviderRequestError):
+        eff_provider = exc.provider or eff_provider
+        eff_endpoint = exc.endpoint or eff_endpoint
+        eff_model = exc.model or eff_model
+        status_code = exc.status_code
+        snippet = exc.response_snippet
+        reason_code = exc.reason_code
+        if exc.cause is not None:
+            root_exc = exc.cause
+    elif isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        status_code = exc.response.status_code
+        snippet = (exc.response.text or "").strip()[:220]
+
+    target = _provider_display_target(eff_provider, eff_endpoint)
+    raw_msg = "" if isinstance(root_exc, LLMProviderRequestError) else str(root_exc).strip()
+    low_msg = raw_msg.lower()
+
+    if reason_code == "missing_api_key" or "api key is not configured" in low_msg:
+        if is_de:
+            return f"Kein API-Key für {target} hinterlegt — bitte unter Einstellungen → KI konfigurieren."
+        return f"No API key configured for {target} — please add one in Settings → AI."
+
+    if status_code is None:
+        m_http = re.search(r"\bHTTP\s+(\d{3})\b", raw_msg)
+        if m_http:
+            status_code = int(m_http.group(1))
+
+    if status_code is not None:
+        if status_code in (401, 403):
+            if is_de:
+                return f"Authentifizierung bei {target} fehlgeschlagen (HTTP {status_code} — bitte API-Key in den KI-Einstellungen prüfen)."
+            return f"Authentication failed at {target} (HTTP {status_code} — verify your API key in AI settings)."
+        if status_code == 404:
+            model_hint_de = f" und Modell „{eff_model}“" if eff_model else ""
+            model_hint_en = f' and model "{eff_model}"' if eff_model else ""
+            if is_de:
+                return f"Endpunkt oder Modell bei {target} nicht gefunden (HTTP 404 — bitte Base-URL{model_hint_de} prüfen)."
+            return f"Endpoint or model not found at {target} (HTTP 404 — verify Base URL{model_hint_en})."
+        if status_code == 429:
+            if is_de:
+                return f"Anfragelimit oder Kontingent bei {target} erschöpft (HTTP 429 — bitte kurz warten oder Kontingent prüfen)."
+            return f"Rate limit or quota exceeded at {target} (HTTP 429 — wait a moment or check provider quota)."
+        if status_code >= 500:
+            if is_de:
+                return f"KI-Server {target} meldet einen Serverfehler (HTTP {status_code} — Modell ggf. nicht geladen oder Dienst überlastet)."
+            return f"AI server {target} returned a server error (HTTP {status_code} — model may not be loaded or service is overloaded)."
+        detail_tail = f": {snippet[:160]}" if snippet else ""
+        if is_de:
+            return f"KI-Anfrage an {target} fehlgeschlagen (HTTP {status_code}){detail_tail}"
+        return f"AI request to {target} failed (HTTP {status_code}){detail_tail}"
+
+    if isinstance(root_exc, httpx.ConnectTimeout):
+        if is_de:
+            return (
+                f"KI-Server unter {target} antwortet nicht (Verbindungs-Timeout). "
+                "Bitte prüfen, ob der KI-Dienst (z. B. LM Studio / Ollama / vLLM) läuft und im Netzwerk erreichbar ist."
+            )
+        return (
+            f"AI server at {target} did not respond (connection timed out). "
+            "Verify that your AI service (e.g. LM Studio / Ollama / vLLM) is running and reachable on the network."
+        )
+
+    if isinstance(root_exc, (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout, httpx.TimeoutException)):
+        model_note_de = f" für Modell „{eff_model}“" if eff_model else ""
+        model_note_en = f' for model "{eff_model}"' if eff_model else ""
+        if is_de:
+            return (
+                f"Zeitüberschreitung beim Warten auf die KI-Antwort von {target}{model_note_de} "
+                "(Modell lädt ggf. noch oder die Anfrage dauerte zu lange)."
+            )
+        return (
+            f"Timed out waiting for AI inference response from {target}{model_note_en} "
+            "(model may still be loading or the request took too long)."
+        )
+
+    if isinstance(root_exc, httpx.ConnectError):
+        if "name or service not known" in low_msg or "nodename nor servname" in low_msg or "getaddrinfo" in low_msg:
+            if is_de:
+                return f"Hostname von {target} konnte nicht aufgelöst werden (DNS-/Netzwerkverbindung oder Base-URL prüfen)."
+            return f"Could not resolve hostname for {target} (check DNS/network connectivity or Base URL)."
+        if is_de:
+            return (
+                f"Verbindung zu {target} abgelehnt bzw. nicht erreichbar — "
+                "bitte prüfen, ob der KI-Server gestartet ist und IP-Adresse/Port stimmen."
+            )
+        return (
+            f"Could not connect to {target} (connection refused or host unreachable) — "
+            "verify that the AI server is started and IP/port are correct."
+        )
+
+    if isinstance(root_exc, httpx.RequestError):
+        detail = raw_msg or type(root_exc).__name__
+        if is_de:
+            return f"Netzwerkfehler bei Anfrage an {target} ({detail})."
+        return f"Network error while contacting {target} ({detail})."
+
+    fallback_detail = raw_msg or type(root_exc).__name__
+    if fallback_detail.endswith(":"):
+        fallback_detail = f"{fallback_detail[:-1].rstrip()} (server unreachable or timed out)"
+    if is_de and ("empty or non-json" in low_msg or "empty json" in low_msg or "non-json" in low_msg):
+        return f"KI-Anbieter ({target}) lieferte keine gültige strukturierte Antwort — Modell unterstützt ggf. kein Vision/JSON."
+    return fallback_detail
+
+
 @dataclass
 class CaptureInferenceOutcome:
     result: LLMCaptureResult
@@ -582,8 +747,30 @@ class LLMService:
         job_id: str | None = None,
         record_usage: bool = True,
         is_crop: bool = False,
+        provider_override: str | None = None,
+        model_override: str | None = None,
     ) -> CaptureInferenceOutcome:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
+        clean_prov_override = (provider_override or "").strip()
+        clean_model_override = (model_override or "").strip()
+        if clean_prov_override in ("openai_compatible", "gemini", "anthropic") or clean_model_override:
+            eff_prov: Literal["openai_compatible", "gemini", "anthropic"] = (
+                clean_prov_override  # type: ignore[assignment]
+                if clean_prov_override in ("openai_compatible", "gemini", "anthropic")
+                else llm_cfg.provider
+            )
+            profile = await SettingsService.get_provider_profile(session, eff_prov)
+            eff_model = clean_model_override or profile.model
+            llm_cfg = EffectiveLLMConfig(
+                provider=eff_prov,
+                base_url=profile.base_url,
+                model=eff_model,
+                api_key=profile.api_key,
+                has_secret_key=bool(profile.api_key and profile.api_key != "not-needed"),
+                masked_api_key=llm_cfg.masked_api_key,
+                timeout_seconds=llm_cfg.timeout_seconds,
+                auto_llm_on_empty_prescan=llm_cfg.auto_llm_on_empty_prescan,
+            )
         cat_paths_map = await InventoryService.build_category_paths(session)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
         system_prompt = cls._build_system_prompt(target_language, existing_paths, is_crop=is_crop)
@@ -618,7 +805,13 @@ class LLMService:
             raise
         except Exception as exc:
             used_fallback = True
-            warning_msg = str(exc)
+            warning_msg = describe_llm_provider_error(
+                exc,
+                provider=provider,
+                endpoint=llm_cfg.base_url,
+                model=llm_cfg.model,
+                lang=target_language,
+            )
             raw_payload = cls._heuristic_fallback(
                 clean_prompt,
                 target_language,
@@ -809,7 +1002,13 @@ class LLMService:
                 models = await cls._fetch_anthropic_models(eff_api_key)
         except Exception as exc:
             source = "fallback"
-            message = str(exc)
+            message = describe_llm_provider_error(
+                exc,
+                provider=eff_provider,
+                endpoint=eff_base_url,
+                model=preferred_model or profile.model,
+                lang="en",
+            )
 
         if not models:
             source = "fallback"
@@ -852,12 +1051,17 @@ class LLMService:
         if api_key and api_key.strip() and api_key.strip() != "not-needed":
             headers["Authorization"] = f"Bearer {api_key.strip()}"
 
-        last_err = ""
+        last_exc: BaseException | None = None
+        last_status: int | None = None
+        last_snippet = ""
         for cand_url in _candidate_local_urls(base_url):
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=2.5)) as client:
                     resp = await client.get(f"{cand_url}/models", headers=headers)
-                    resp.raise_for_status()
+                    if resp.status_code != 200:
+                        last_status = resp.status_code
+                        last_snippet = (resp.text or "")[:200]
+                        continue
                     payload = resp.json()
 
                 raw_items = payload.get("data") or payload.get("models") or []
@@ -883,9 +1087,17 @@ class LLMService:
                 ]
                 return filtered or all_ids
             except Exception as exc:
-                last_err = str(exc)
+                last_exc = exc
 
-        raise RuntimeError(last_err or f"No models reported by {base_url}/models.")
+        if last_status is not None or last_exc is not None:
+            raise LLMProviderRequestError(
+                provider="openai_compatible",
+                endpoint=base_url,
+                status_code=last_status,
+                response_snippet=last_snippet,
+                cause=last_exc,
+            )
+        raise RuntimeError(f"No models reported by {base_url}/models.")
 
     @staticmethod
     async def _fetch_gemini_models(
@@ -975,6 +1187,7 @@ class LLMService:
         base_url: str | None = None,
         model: str | None = None,
         api_key: str | None = None,
+        lang: Literal["en", "de"] = "en",
     ) -> LLMConnectionTestOutcome:
         """Execute a live structured-output health check against the configured/draft LLM endpoint."""
         stored = await SettingsService.get_effective_llm_config(session)
@@ -1028,7 +1241,13 @@ class LLMService:
                 provider=eff_provider,
                 model=eff_model,
                 latency_ms=elapsed_ms,
-                message=str(exc),
+                message=describe_llm_provider_error(
+                    exc,
+                    provider=eff_provider,
+                    endpoint=eff_base_url,
+                    model=eff_model,
+                    lang=lang,
+                ),
                 sample_name=None,
             )
 
@@ -1352,7 +1571,9 @@ class LLMService:
         }
 
         candidates = _candidate_local_urls(configured_url)
-        last_err = ""
+        last_exc: BaseException | None = None
+        last_status: int | None = None
+        last_body = ""
         resp: httpx.Response | None = None
 
         timeout = httpx.Timeout(eff_timeout, connect=6.0)
@@ -1373,13 +1594,21 @@ class LLMService:
                         resp = await client.post(endpoint, headers=headers, json=fb_payload)
                         if resp.status_code == 200:
                             break
-                    last_err = f"HTTP {resp.status_code}: {resp.text[:240]}"
+                    last_status = resp.status_code
+                    last_body = (resp.text or "")[:240]
                 except Exception as exc:
-                    last_err = str(exc)
+                    last_exc = exc
                     continue
 
         if resp is None or resp.status_code != 200:
-            raise RuntimeError(f"OpenAI-compatible endpoint error ({configured_url}): {last_err}")
+            raise LLMProviderRequestError(
+                provider="openai_compatible",
+                endpoint=configured_url,
+                model=eff_model,
+                status_code=last_status,
+                response_snippet=last_body,
+                cause=last_exc,
+            )
 
         data = resp.json()
         usage_obj = data.get("usage")
@@ -1410,7 +1639,11 @@ class LLMService:
         settings = get_settings()
         eff_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
         if not eff_key or eff_key == "not-needed":
-            raise RuntimeError("Gemini API key is not configured.")
+            raise LLMProviderRequestError(
+                provider="gemini",
+                model=model or "",
+                reason_code="missing_api_key",
+            )
 
         raw_model = (model or settings.llm_model or "gemini-2.5-flash").strip().removeprefix("models/")
         if any(bad in raw_model.lower() for bad in ("qwen", "llama", "deepseek", "mistral", "claude", "smolvlm")):
@@ -1457,7 +1690,12 @@ class LLMService:
                     json=req_body,
                 )
                 if resp.status_code != 200:
-                    raise RuntimeError(f"Gemini API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}")
+                    raise LLMProviderRequestError(
+                        provider="gemini",
+                        model=m_name,
+                        status_code=resp.status_code,
+                        response_snippet=(resp.text or "")[:260],
+                    )
                 result_json = resp.json()
 
             um = result_json.get("usageMetadata")
@@ -1493,8 +1731,11 @@ class LLMService:
                     json={"model": m_name, "input": inputs},
                 )
                 if resp.status_code != 200:
-                    raise RuntimeError(
-                        f"Gemini Interactions API HTTP {resp.status_code} ({m_name}): {resp.text[:260]}"
+                    raise LLMProviderRequestError(
+                        provider="gemini",
+                        model=m_name,
+                        status_code=resp.status_code,
+                        response_snippet=(resp.text or "")[:260],
                     )
                 result_json = resp.json()
 
@@ -1554,7 +1795,11 @@ class LLMService:
         if any(bad in eff_model.lower() for bad in ("gemini", "qwen", "llama", "smolvlm")):
             eff_model = "claude-3-5-sonnet-latest"
         if not eff_key or eff_key == "not-needed":
-            raise RuntimeError("Anthropic API key is not configured.")
+            raise LLMProviderRequestError(
+                provider="anthropic",
+                model=eff_model,
+                reason_code="missing_api_key",
+            )
 
         msg_content: list[dict[str, Any]] = []
         if image_bytes:
@@ -1599,7 +1844,12 @@ class LLMService:
                 },
             )
             if resp.status_code != 200:
-                raise RuntimeError(f"Anthropic API HTTP {resp.status_code}: {resp.text[:260]}")
+                raise LLMProviderRequestError(
+                    provider="anthropic",
+                    model=eff_model,
+                    status_code=resp.status_code,
+                    response_snippet=(resp.text or "")[:260],
+                )
             data = resp.json()
 
         usage_obj = data.get("usage")

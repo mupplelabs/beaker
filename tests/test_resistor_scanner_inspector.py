@@ -2141,8 +2141,312 @@ async def test_inspector_analyze_full_image_with_ai_escape_hatch_starts_vision_j
     assert "ESP32-C3 SuperMini Development Board" in final_html
     assert "mock-vision-llm" in final_html
     assert "client-resistor-prescan" not in final_html
-    assert 'id="stage-analyze-full-ai-btn"' not in final_html
+    assert 'id="stage-analyze-full-ai-btn"' in final_html
+    assert 'id="reanalyze-ai-confirm-dialog"' in final_html
     assert 'id="telemetry-analyze-full-ai-btn"' not in final_html
+
+
+async def test_prescan_img_decode_webkit_fallback_drop_dedupe_and_no_llm_job(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+    import subprocess
+    from unittest.mock import AsyncMock
+
+    # 1. Client-side JS verification: img.decode() (naturalWidth > 0), WebKit blank-canvas fallback,
+    #    dropzone double-event deduplication, and htmx:configRequest prescan enforcement.
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    node_script = r"""
+    const fs = require("fs");
+    const Scanner = require("./app/static/js/resistor_scanner.js");
+
+    const hiddenInputs = {
+      webcam_image_base64: { value: "", setAttribute(k, v) { this.attrVal = v; } },
+      prescan_resistors_json: { value: "", setAttribute(k, v) { this.attrVal = v; } },
+      prescan_only: { value: "", setAttribute(k, v) { this.attrVal = v; } },
+      auto_llm_on_empty: { value: "", setAttribute(k, v) { this.attrVal = v; } },
+    };
+    const submittedPayloads = [];
+    const fakeForm = {
+      hasAttribute: (a) => a === "hx-post",
+      querySelector: (sel) => {
+        const m = sel.match(/name="([^"]+)"/);
+        return m ? hiddenInputs[m[1]] : null;
+      },
+    };
+    const documentListeners = {};
+    global.localStorage = {
+      _s: {},
+      getItem(k) { return Object.prototype.hasOwnProperty.call(this._s, k) ? this._s[k] : null; },
+      setItem(k, v) { this._s[k] = String(v); },
+      removeItem(k) { delete this._s[k]; },
+    };
+    global.navigator = {};
+    global.CustomEvent = function(name, opts) { this.type = name; this.detail = (opts && opts.detail) || null; };
+    global.document = {
+      documentElement: { getAttribute: () => "en", setAttribute: () => {} },
+      visibilityState: "visible",
+      getElementById: (id) => (id === "capture-analyze-form" ? fakeForm : null),
+      querySelector: () => null,
+      addEventListener: (ev, fn) => { documentListeners[ev] = fn; },
+      removeEventListener: () => {},
+    };
+    global.URL = {
+      createObjectURL: (f) => "blob:beaker/" + (f.name || "img"),
+      revokeObjectURL: () => {},
+    };
+    const registered = {};
+    global.Alpine = { data: (name, factory) => { registered[name] = factory; } };
+    global.window = {
+      document: global.document,
+      localStorage: global.localStorage,
+      URL: global.URL,
+      BeakerResistorScanner: Scanner,
+      htmx: {
+        trigger: (_formEl, evName) => {
+          if (evName === "submit") {
+            submittedPayloads.push({
+              prescan_resistors_json: hiddenInputs.prescan_resistors_json.value,
+              prescan_only: hiddenInputs.prescan_only.value,
+            });
+          }
+        },
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+    };
+    global.BeakerResistorScanner = Scanner;
+
+    eval(fs.readFileSync("./app/static/js/beaker.js", "utf8"));
+    if (typeof documentListeners["alpine:init"] === "function") {
+      documentListeners["alpine:init"]();
+    }
+
+    // Guard: undecoded <img> with naturalWidth === 0 must never fall back to layout .width
+    const undecodedRes = Scanner.preScanImageElement({
+      tagName: "IMG",
+      naturalWidth: 0,
+      naturalHeight: 0,
+      width: 300,
+      height: 150,
+    });
+    if (undecodedRes.length !== 0) {
+      throw new Error("preScanImageElement must return [] when IMG naturalWidth === 0");
+    }
+
+    let decodeCalls = 0;
+    const preScanCalls = [];
+    let simulateBlankWebkitCanvas = false;
+
+    global.Image = class MockImage {
+      constructor() {
+        this.tagName = "IMG";
+        this.complete = false;
+        this.naturalWidth = 0;
+        this.naturalHeight = 0;
+      }
+      set src(v) {
+        this._src = v;
+        // Fire onload BEFORE decode() populates naturalWidth > 0
+        Promise.resolve().then(() => {
+          if (typeof this.onload === "function") this.onload();
+        });
+      }
+      get src() { return this._src; }
+      async decode() {
+        await new Promise((r) => setTimeout(r, 15));
+        decodeCalls += 1;
+        this.complete = true;
+        this.naturalWidth = 1024;
+        this.naturalHeight = 1024;
+      }
+    };
+    global.window.Image = global.Image;
+
+    global.createImageBitmap = async (file) => ({
+      width: 2560,
+      height: 2052,
+      fromBitmap: true,
+      fileName: file.name,
+      close() { this.closed = true; },
+    });
+
+    Scanner.hasDecodedCanvasPixels = (el) => {
+      if (simulateBlankWebkitCanvas && el && el.tagName === "IMG") return false;
+      return true;
+    };
+
+    Scanner.preScanImageElement = (el) => {
+      preScanCalls.push({
+        tagName: el.tagName || "BITMAP",
+        naturalWidth: el.naturalWidth || 0,
+        width: el.width || 0,
+        fromBitmap: Boolean(el.fromBitmap),
+      });
+      if (el.tagName === "IMG" && !(el.naturalWidth > 0 && el.naturalHeight > 0)) {
+        throw new Error("preScanImageElement invoked before img.decode() set naturalWidth > 0!");
+      }
+      return [{
+        xmin: 0.05, ymin: 0.34, xmax: 0.12, ymax: 0.58,
+        quantity: 2,
+        bandMode: 4,
+        bodyType: "carbon",
+        bands: ["red", "red", "red", "gold"],
+        ohms: 2200,
+        value: "2.2 kΩ ±5%",
+        name: "2.2 kOhm Resistor",
+        boxes: [
+          { xmin: 0.05, ymin: 0.34, xmax: 0.12, ymax: 0.58 },
+          { xmin: 0.14, ymin: 0.34, xmax: 0.21, ymax: 0.58 },
+        ],
+      }];
+    };
+
+    (async () => {
+      const cap = registered["multimodalCapture"]();
+      const hostListeners = {};
+      cap.$el = {
+        dataset: { userId: "1", autoSubmitPhoto: "true", autoLlmEmpty: "true", initialMode: "photo" },
+        querySelector: (id) => (id === "#capture-analyze-form" ? fakeForm : null),
+        addEventListener: (ev, fn) => { hostListeners[ev] = fn; },
+      };
+      cap.$nextTick = (cb) => cb();
+
+      const uploadInputEl = { value: "", files: [] };
+      cap.$refs = { uploadInput: uploadInputEl, cameraInput: { value: "" } };
+      cap.init();
+
+      // Test A: Upload waits for complete img.decode() (naturalWidth > 0) before preScanImageElement
+      const fileA = { name: "resistors_2k2.jpg", size: 66709 };
+      await cap.handlePhotoAcquired("blob:beaker/resistors_2k2.jpg", { file: fileA });
+
+      // Test B: WebKit blank detached-IMG fallback to createImageBitmap(file)
+      simulateBlankWebkitCanvas = true;
+      const fileB = { name: "resistors_470k.webp", size: 120000 };
+      await cap.handlePhotoAcquired("blob:beaker/resistors_470k.webp", { file: fileB });
+
+      // Test C: Dropzone double-event deduplication (setting uploadInput.files firing duplicate @change)
+      simulateBlankWebkitCanvas = false;
+      const fileC = { name: "dropped_resistors.jpg", size: 88000 };
+      global.DataTransfer = class {
+        constructor() { this.files = []; this.items = { add: (f) => this.files.push(f) }; }
+      };
+      let nativeChangeTriggered = false;
+      Object.defineProperty(uploadInputEl, "files", {
+        set(v) {
+          this._files = v;
+          nativeChangeTriggered = true;
+          cap.onUploadFile({ target: uploadInputEl });
+        },
+        get() { return this._files; },
+      });
+      cap.onDropFile({ dataTransfer: { files: [fileC] } });
+      await new Promise((r) => setTimeout(r, 60));
+
+      // Test D: htmx:configRequest enforces prescan parameters
+      const cfgDetail = { parameters: {} };
+      hostListeners["htmx:configRequest"]({ detail: cfgDetail });
+      if (!cfgDetail.parameters.prescan_resistors_json || cfgDetail.parameters.prescan_only !== "true") {
+        throw new Error("htmx:configRequest must enforce prescan_resistors_json and prescan_only=true");
+      }
+
+      if (decodeCalls < 2) throw new Error("Expected img.decode() calls, got " + decodeCalls);
+      if (!nativeChangeTriggered) throw new Error("Expected mock native change to fire");
+      if (preScanCalls.length !== 3) throw new Error("Expected exactly 3 preScanImageElement calls, got " + preScanCalls.length);
+      if (preScanCalls[0].naturalWidth !== 1024) throw new Error("Call 1 must have decoded naturalWidth=1024");
+      if (!preScanCalls[1].fromBitmap || preScanCalls[1].width !== 2560) {
+        throw new Error("Call 2 must fall back to decoded ImageBitmap when WebKit IMG canvas is blank");
+      }
+      if (submittedPayloads.length !== 3) {
+        throw new Error("Expected 3 single form submissions (no duplicate drop race), got " + submittedPayloads.length);
+      }
+      for (const p of submittedPayloads) {
+        if (!p.prescan_resistors_json || p.prescan_only !== "true") {
+          throw new Error("Submitted payload missed prescan_resistors_json or prescan_only=true");
+        }
+      }
+      console.log("OK");
+    })().catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", node_script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Node prescan decode test failed: {proc.stderr or proc.stdout}"
+    assert proc.stdout.strip() == "OK"
+
+    # 2. Backend guarantee: >= 1 detected resistor box opens client-resistor-prescan Inspector immediately
+    #    and NEVER calls LLMService.capture_multimodal or starts a Vision-LLM job (even if a stale job ran).
+    llm_mock = AsyncMock(side_effect=AssertionError("Vision LLM must NOT be called when >= 1 prescan resistor box exists"))
+    monkeypatch.setattr("app.services.llm_service.LLMService.capture_multimodal", llm_mock)
+
+    prescan_hit = [
+        {
+            "xmin": 0.05,
+            "ymin": 0.34,
+            "xmax": 0.12,
+            "ymax": 0.58,
+            "vertical": True,
+            "quantity": 2,
+            "bandMode": 4,
+            "bodyType": "carbon",
+            "bands": ["red", "red", "red", "gold"],
+            "ohms": 2200,
+            "value": "2.2 kΩ ±5%",
+            "name": "2.2 kOhm Resistor",
+            "boxes": [
+                {"xmin": 0.05, "ymin": 0.34, "xmax": 0.12, "ymax": 0.58},
+                {"xmin": 0.14, "ymin": 0.34, "xmax": 0.21, "ymax": 0.58},
+            ],
+        }
+    ]
+    png_bytes = _make_png_bytes(640, 480)
+
+    # POST /items/capture/jobs -> instant client-resistor-prescan Inspector, running=False
+    jobs_resp = await client.post(
+        "/items/capture/jobs",
+        data={
+            "prompt_text": "",
+            "storage_location_id": "",
+            "prescan_resistors_json": json.dumps(prescan_hit),
+            "prescan_only": "true",
+            "auto_llm_on_empty": "true",
+        },
+        files={"upload_image": ("resistors_2k2.png", png_bytes, "image/png")},
+        headers={"HX-Request": "true"},
+    )
+    assert jobs_resp.status_code == 200
+    assert "client-resistor-prescan" in jobs_resp.text
+    assert "2.2 kOhm Resistor" in jobs_resp.text
+    hx_state = json.loads(jobs_resp.headers["HX-Trigger"])
+    assert hx_state["beakerAiJobState"]["running"] is False
+    llm_mock.assert_not_called()
+
+    # POST /items/capture/analyze -> also honors prescan_resistors_json without calling Vision LLM
+    analyze_resp = await client.post(
+        "/items/capture/analyze",
+        data={
+            "prompt_text": "",
+            "storage_location_id": "",
+            "prescan_resistors_json": json.dumps(prescan_hit),
+            "prescan_only": "true",
+            "auto_llm_on_empty": "true",
+        },
+        files={"upload_image": ("resistors_2k2.png", png_bytes, "image/png")},
+        headers={"HX-Request": "true"},
+    )
+    assert analyze_resp.status_code == 200
+    assert "client-resistor-prescan" in analyze_resp.text
+    llm_mock.assert_not_called()
+
 
 
 

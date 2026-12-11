@@ -66,7 +66,31 @@ window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode)
         : "/static/branding/apple-touch-icon-light.png",
   };
 
-  return { mode, base, customTheme, branding };
+  const globalErr = String(window.BEAKER_ERROR_BANNER_STYLE || "standard")
+    .trim()
+    .toLowerCase();
+  const errorStyle =
+    globalErr === "guru" || (customTheme && customTheme.error_style === "guru")
+      ? "guru"
+      : "standard";
+
+  return { mode, base, customTheme, branding, errorStyle };
+};
+
+window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle) {
+  const norm = errorStyle === "guru" ? "guru" : "standard";
+  const root = document.documentElement;
+  if (root && typeof root.setAttribute === "function") {
+    root.setAttribute("data-error-style", norm);
+  }
+  if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+    const banners = document.querySelectorAll("[data-error-banner]");
+    banners.forEach((el) => {
+      if (!el || !el.classList) return;
+      el.classList.toggle("alert-guru-meditation", norm === "guru");
+      el.classList.toggle("alert-banner-amber", norm !== "guru");
+    });
+  }
 };
 
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
@@ -126,12 +150,20 @@ window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, ac
   }
 };
 
-window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegistry, nextDefault) {
+window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(
+  nextRegistry,
+  nextDefault,
+  nextErrorBannerStyle
+) {
   if (nextRegistry && typeof nextRegistry === "object") {
     window.BEAKER_THEMES = nextRegistry;
   }
   if (typeof nextDefault === "string" && nextDefault.trim()) {
     window.BEAKER_DEFAULT_THEME = nextDefault.trim().toLowerCase();
+  }
+  if (typeof nextErrorBannerStyle === "string" && nextErrorBannerStyle.trim()) {
+    window.BEAKER_ERROR_BANNER_STYLE =
+      nextErrorBannerStyle.trim().toLowerCase() === "guru" ? "guru" : "standard";
   }
 
   const customWrap = document.getElementById("topbar-custom-theme-wrap");
@@ -172,6 +204,8 @@ window.updateBeakerThemeRegistry = function updateBeakerThemeRegistry(nextRegist
     return;
   }
   const activeBase = document.documentElement.getAttribute("data-theme") || "light";
+  const stResolved = window.resolveBeakerThemeState(activeMode);
+  window.syncBeakerErrorBanners(stResolved.errorStyle);
   window.syncBeakerThemeControls(activeMode, activeBase);
 };
 
@@ -200,6 +234,7 @@ window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
   } else {
     root.removeAttribute("data-custom-theme");
   }
+  window.syncBeakerErrorBanners(state.errorStyle);
 
   const meta = document.querySelector('meta[name="color-scheme"]');
   if (meta) {
@@ -249,7 +284,12 @@ window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
   window.syncBeakerThemeControls(state.mode, state.base);
   document.dispatchEvent(
     new CustomEvent("beaker-theme-changed", {
-      detail: { mode: state.mode, base: state.base, customTheme: state.customTheme },
+      detail: {
+        mode: state.mode,
+        base: state.base,
+        customTheme: state.customTheme,
+        errorStyle: state.errorStyle,
+      },
     })
   );
   return state;
@@ -281,6 +321,14 @@ if (typeof window.matchMedia === "function") {
 document.addEventListener("DOMContentLoaded", () => {
   const mode = document.documentElement.getAttribute("data-theme-mode") || "system";
   window.setBeakerTheme(mode, { persist: false });
+});
+
+document.addEventListener("htmx:afterSwap", () => {
+  const mode =
+    (document.documentElement && document.documentElement.getAttribute("data-theme-mode")) ||
+    "system";
+  const st = window.resolveBeakerThemeState(mode);
+  window.syncBeakerErrorBanners(st.errorStyle);
 });
 
 window.addEventListener("storage", (event) => {
@@ -1636,6 +1684,7 @@ document.addEventListener("alpine:init", () => {
     jobId: "",
     userId: "1",
     contributeToPartlens: true,
+    errorBannerDismissed: false,
     inspectorScrollTop: 0,
     stageViewport: {
       zoomScale: 1,
@@ -1668,6 +1717,10 @@ document.addEventListener("alpine:init", () => {
     _onApplyValBound: null,
     resistorScanPreviewVisible: false,
     resistorBatchFeedback: "",
+    reanalyzeProvider: "openai_compatible",
+    reanalyzeModel: "",
+    reanalyzeModels: [],
+    reanalyzeModelsLoading: false,
     _resistorFeedbackTimer: null,
 
     buildInitialResistorAnalyzer(it) {
@@ -2398,6 +2451,7 @@ document.addEventListener("alpine:init", () => {
         boxCursorByUid: { ...(this.boxCursorByUid || {}) },
         uidSeq: Number(this.uidSeq) || 0,
         contributeToPartlens: Boolean(this.contributeToPartlens),
+        errorBannerDismissed: Boolean(this.errorBannerDismissed),
         inspectorScrollTop: Number(this.inspectorScrollTop) || 0,
         stageViewport: {
           zoomScale: Number(this.stageViewport && this.stageViewport.zoomScale) || 1,
@@ -2545,7 +2599,7 @@ document.addEventListener("alpine:init", () => {
       window.beakerClearCaptureInspectorState(this.userId);
     },
 
-    discardPreScanForFullAi() {
+    syncReanalyzeHiddenFields() {
       const promptEl = document.getElementById("inspector-ai-prompt-hidden");
       if (promptEl) promptEl.value = this.aiPromptHint || "";
       const locEl = document.getElementById("inspector-ai-loc-hidden");
@@ -2554,7 +2608,16 @@ document.addEventListener("alpine:init", () => {
           this.items[this.currentIndex] && this.items[this.currentIndex].storageLocationId;
         locEl.value = curLoc || this.preselectedLocationId || "";
       }
+      const provEl = document.getElementById("inspector-ai-provider-override");
+      if (provEl) provEl.value = this.reanalyzeProvider || "";
+      const modelEl = document.getElementById("inspector-ai-model-override");
+      if (modelEl) modelEl.value = this.reanalyzeModel || "";
+    },
+
+    discardPreScanForFullAi() {
+      this.syncReanalyzeHiddenFields();
       this.clearPersistedState();
+      this.errorBannerDismissed = false;
       this.drawBoxMode = false;
       this.detections = [];
       for (const it of this.items) {
@@ -2564,11 +2627,85 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    triggerFullAiReanalyze() {
+    reanalyzeOverwriteWarningText() {
+      const boxCnt = this.totalBoxCount();
+      if (boxCnt > 0) {
+        return window.beakerT("capture.reanalyze_confirm_warn_boxes", { count: boxCnt });
+      }
+      return window.beakerT("capture.reanalyze_confirm_warn_draft");
+    },
+
+    async loadReanalyzeModels(providerVal) {
+      const prov = String(providerVal || this.reanalyzeProvider || "openai_compatible").trim();
+      this.reanalyzeProvider = prov;
+      this.reanalyzeModelsLoading = true;
+      try {
+        const resp = await fetch(`/items/capture/llm-models?provider=${encodeURIComponent(prov)}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (Array.isArray(data.models) && data.models.length > 0) {
+          this.reanalyzeModels = data.models;
+          if (!this.reanalyzeModel || !data.models.includes(this.reanalyzeModel)) {
+            this.reanalyzeModel = data.selected_model || data.models[0];
+          }
+        }
+      } catch (_err) {
+        // Keep initial fallback models when offline
+      } finally {
+        this.reanalyzeModelsLoading = false;
+      }
+    },
+
+    openReanalyzeConfirm() {
+      this.aiNoteOpen = false;
+      const dlg = this.$refs && this.$refs.reanalyzeConfirmDialog;
+      if (dlg && typeof dlg.showModal === "function" && !dlg.open) {
+        dlg.showModal();
+      }
+      this.loadReanalyzeModels(this.reanalyzeProvider);
+    },
+
+    closeReanalyzeConfirm() {
+      const dlg = this.$refs && this.$refs.reanalyzeConfirmDialog;
+      if (dlg && dlg.open && typeof dlg.close === "function") {
+        dlg.close();
+      }
+    },
+
+    dismissErrorBanner() {
+      this.errorBannerDismissed = true;
+      this.scheduleSaveState(false);
+    },
+
+    restoreErrorBanner() {
+      this.errorBannerDismissed = false;
+      this.scheduleSaveState(false);
+    },
+
+    onFallbackRetryClick(event) {
+      if (this.totalBoxCount() > 0) {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+        this.openReanalyzeConfirm();
+        return;
+      }
+      this.discardPreScanForFullAi();
+    },
+
+    confirmFullAiReanalyze() {
+      this.closeReanalyzeConfirm();
+      this.discardPreScanForFullAi();
+    },
+
+    triggerConfirmReanalyzeBtn() {
       const btn =
-        (this.$el && this.$el.querySelector("#stage-analyze-full-ai-btn")) ||
-        document.getElementById("stage-analyze-full-ai-btn");
+        (this.$el && this.$el.querySelector("#confirm-reanalyze-ai-btn")) ||
+        document.getElementById("confirm-reanalyze-ai-btn");
       if (btn) btn.click();
+    },
+
+    triggerFullAiReanalyze() {
+      this.openReanalyzeConfirm();
     },
 
     onReviewFormSubmit() {
@@ -2632,6 +2769,9 @@ document.addEventListener("alpine:init", () => {
 
     applySavedSnapshot(snap) {
       if (!snap || typeof snap !== "object") return;
+      if (typeof snap.errorBannerDismissed === "boolean") {
+        this.errorBannerDismissed = snap.errorBannerDismissed;
+      }
       if (Array.isArray(snap.items) && snap.items.length > 0) {
         const map = {};
         const excluded = {};
@@ -3902,6 +4042,14 @@ document.addEventListener("alpine:init", () => {
           return;
         }
         const data = await resp.json();
+        const tel = data.telemetry || {};
+        if (tel.used_fallback) {
+          it.cropError =
+            tel.warning ||
+            window.beakerT("capture.fallback_banner_title") ||
+            window.beakerT("capture.fallback_notice");
+          return;
+        }
         const attrs = data.attributes || {};
         const fpRes = data.footprint_resolved || {};
         if (typeof data.confidence === "number") it.confidence = data.confidence;
@@ -3940,7 +4088,6 @@ document.addEventListener("alpine:init", () => {
             [targetIdx]: { id: fpId, imageUrl: it.imageUrl, library: it.library },
           };
         }
-        const tel = data.telemetry || {};
         if (tel.total_tokens) {
           it.cropTelemetry = `${tel.total_tokens} tok · ${tel.latency_ms || 0} ms`;
         } else {
@@ -3967,6 +4114,20 @@ document.addEventListener("alpine:init", () => {
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
       this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
       this.aiNoteOpen = Boolean(this.aiPromptHint);
+      this.reanalyzeProvider = (this.$el.dataset.llmProvider || "openai_compatible").trim() || "openai_compatible";
+      this.reanalyzeModel = (this.$el.dataset.llmModel || "").trim();
+      try {
+        const rawModels = this.$el.dataset.llmModels;
+        if (rawModels) {
+          const parsedModels = JSON.parse(rawModels);
+          if (Array.isArray(parsedModels) && parsedModels.length > 0) {
+            this.reanalyzeModels = parsedModels;
+          }
+        }
+      } catch (_mErr) {}
+      if (!this.reanalyzeModels.length && this.reanalyzeModel) {
+        this.reanalyzeModels = [this.reanalyzeModel];
+      }
       try {
         const rawDet = this.$el.dataset.detections;
         if (rawDet) {
@@ -4736,7 +4897,11 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      if (this.$refs && this.$refs.fpDialog && this.$refs.fpDialog.open) {
+      if (
+        this.$refs &&
+        ((this.$refs.fpDialog && this.$refs.fpDialog.open) ||
+          (this.$refs.reanalyzeConfirmDialog && this.$refs.reanalyzeConfirmDialog.open))
+      ) {
         return;
       }
 
@@ -4940,6 +5105,10 @@ document.addEventListener("alpine:init", () => {
     preScanResistors: [],
     preScanJson: "",
     preScanOnlyFlag: "",
+    preScanSeq: 0,
+    preScanInFlight: null,
+    _lastDropFile: null,
+    _lastDropAt: 0,
     manualFootprint: "",
     manualFpImg: "",
     manualFpLib: "",
@@ -4972,6 +5141,12 @@ document.addEventListener("alpine:init", () => {
       if (this.$el) {
         this.$el.addEventListener("htmx:responseError", resetBusy);
         this.$el.addEventListener("htmx:sendError", resetBusy);
+        this.$el.addEventListener("htmx:configRequest", (ev) => {
+          if (this.inputMode === "photo" && this.preScanJson && ev && ev.detail && ev.detail.parameters) {
+            ev.detail.parameters.prescan_resistors_json = this.preScanJson;
+            ev.detail.parameters.prescan_only = this.preScanOnlyFlag || "true";
+          }
+        });
       }
       if (window && typeof window.addEventListener === "function") {
         window.addEventListener("pageshow", resetBusy);
@@ -4999,12 +5174,16 @@ document.addEventListener("alpine:init", () => {
       if (!file) return;
       if (this.$refs.uploadInput && typeof DataTransfer !== "undefined") {
         try {
+          this._lastDropFile = file;
+          this._lastDropAt = Date.now();
           const dt = new DataTransfer();
           dt.items.add(file);
           this.$refs.uploadInput.files = dt.files;
-          this.onUploadFile({ target: this.$refs.uploadInput });
+          this.processSelectedUploadFile(file);
           return;
-        } catch (_err) {}
+        } catch (_err) {
+          this._lastDropFile = null;
+        }
       }
       const reader = new FileReader();
       reader.onload = () => {
@@ -5018,55 +5197,226 @@ document.addEventListener("alpine:init", () => {
         const kb = Math.max(1, Math.round(file.size / 1024));
         this.previewLabel = `${file.name} (${kb} KB)`;
         this.webcamError = "";
-        this.handlePhotoAcquired(dataUrl);
+        this.handlePhotoAcquired(dataUrl, { file });
       };
       reader.readAsDataURL(file);
     },
 
-    runClientPreScan(url) {
-      this.preScanResistors = [];
-      this.preScanJson = "";
-      this.preScanOnlyFlag = "";
+    async ensureResistorScanner() {
       if (
-        !url ||
-        !window.BeakerResistorScanner ||
-        typeof window.BeakerResistorScanner.preScanImageElement !== "function"
+        window.BeakerResistorScanner &&
+        typeof window.BeakerResistorScanner.preScanImageElement === "function"
       ) {
-        return Promise.resolve([]);
+        return window.BeakerResistorScanner;
       }
-      return new Promise((resolve) => {
+      if (typeof document === "undefined" || typeof document.createElement !== "function") {
+        return null;
+      }
+      await new Promise((resolve) => {
+        const existing = document.querySelector('script[src*="/static/js/resistor_scanner.js"]');
+        if (existing && !window.BeakerResistorScanner) {
+          const onDone = () => resolve();
+          existing.addEventListener("load", onDone, { once: true });
+          existing.addEventListener("error", onDone, { once: true });
+          setTimeout(onDone, 1200);
+          return;
+        }
+        const script = document.createElement("script");
+        script.src = "/static/js/resistor_scanner.js?v=37";
+        script.onload = () => resolve();
+        script.onerror = () => resolve();
+        (document.head || document.documentElement).appendChild(script);
+      });
+      return window.BeakerResistorScanner &&
+        typeof window.BeakerResistorScanner.preScanImageElement === "function"
+        ? window.BeakerResistorScanner
+        : null;
+    },
+
+    async decodeImageElementFromUrl(srcUrl) {
+      if (!srcUrl || typeof Image === "undefined") return null;
+      const img = new Image();
+      img.decoding = "async";
+      await new Promise((resolve, reject) => {
         let settled = false;
-        const finish = (foundList) => {
+        const doneOk = () => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
-          resolve(foundList);
+          resolve();
         };
-        const timer = setTimeout(() => finish([]), 1500);
-        const img = new Image();
-        img.onload = () => {
-          try {
-            const found = window.BeakerResistorScanner.preScanImageElement(img);
-            if (Array.isArray(found) && found.length > 0) {
-              this.preScanResistors = found;
-              this.preScanJson = JSON.stringify(found);
-              this.preScanOnlyFlag = "true";
-              finish(found);
-              return;
+        const doneErr = (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err || new Error("Image failed to load"));
+        };
+        img.onload = () => doneOk();
+        img.onerror = (e) => doneErr(e);
+        img.src = srcUrl;
+        if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          doneOk();
+        }
+      });
+      if (typeof img.decode === "function") {
+        try {
+          await img.decode();
+        } catch (decodeErr) {
+          if (!(img.naturalWidth > 0 && img.naturalHeight > 0)) {
+            throw decodeErr;
+          }
+        }
+      }
+      const hasNaturalDims =
+        typeof img.naturalWidth === "number" || typeof img.decode === "function";
+      if (hasNaturalDims && !(img.naturalWidth > 0 && img.naturalHeight > 0)) {
+        throw new Error("Decoded image has naturalWidth=0");
+      }
+      return img;
+    },
+
+    readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        if (!file || typeof FileReader === "undefined") {
+          reject(new Error("FileReader unavailable"));
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = (err) => reject(err || new Error("FileReader failed"));
+        reader.readAsDataURL(file);
+      });
+    },
+
+    async runClientPreScan(url, options = {}) {
+      const seq = options && typeof options.seq === "number" ? options.seq : this.preScanSeq;
+      const isCurrent = () => seq === this.preScanSeq;
+      if (isCurrent()) {
+        this.preScanResistors = [];
+        this.preScanJson = "";
+        this.preScanOnlyFlag = "";
+      }
+
+      const scanner = await this.ensureResistorScanner();
+      if (!scanner || (!url && !(options && options.file) && !(options && options.decodedSource))) {
+        return [];
+      }
+
+      let timeoutId = null;
+      const scanTask = (async () => {
+        let bitmapToClose = null;
+        try {
+          let sourceToScan = null;
+
+          // 1. Primary path: load Image, await complete img.decode(), and require naturalWidth > 0
+          if (url) {
+            try {
+              const decodedImg = await this.decodeImageElementFromUrl(url);
+              const validDims =
+                typeof decodedImg?.naturalWidth === "number"
+                  ? decodedImg.naturalWidth > 0 && decodedImg.naturalHeight > 0
+                  : Boolean(decodedImg);
+              if (
+                decodedImg &&
+                validDims &&
+                (typeof scanner.hasDecodedCanvasPixels !== "function" ||
+                  scanner.hasDecodedCanvasPixels(decodedImg))
+              ) {
+                sourceToScan = decodedImg;
+              }
+            } catch (_imgErr) {
+              sourceToScan = null;
             }
-          } catch (_err) {
+          }
+
+          // 2. Fallback A: direct pre-decoded canvas (e.g. live webcam snapshot)
+          if (
+            !sourceToScan &&
+            options &&
+            options.decodedSource &&
+            options.decodedSource.width > 0 &&
+            options.decodedSource.height > 0
+          ) {
+            sourceToScan = options.decodedSource;
+          }
+
+          // 3. Fallback B: createImageBitmap(file) bypasses WebKit detached blob: URL lazy decoding
+          if (
+            !sourceToScan &&
+            options &&
+            options.file &&
+            typeof createImageBitmap === "function"
+          ) {
+            try {
+              const bmp = await createImageBitmap(options.file);
+              if (bmp && bmp.width > 0 && bmp.height > 0) {
+                bitmapToClose = bmp;
+                sourceToScan = bmp;
+              }
+            } catch (_bmpErr) {}
+          }
+
+          // 4. Fallback C: FileReader data URL + await img.decode() (naturalWidth > 0)
+          if (!sourceToScan && options && options.file) {
+            try {
+              const dataUrl = await this.readFileAsDataUrl(options.file);
+              if (dataUrl) {
+                const dataImg = await this.decodeImageElementFromUrl(dataUrl);
+                if (dataImg && dataImg.naturalWidth > 0 && dataImg.naturalHeight > 0) {
+                  sourceToScan = dataImg;
+                }
+              }
+            } catch (_frErr) {}
+          }
+
+          if (!sourceToScan) {
+            return [];
+          }
+
+          const found = scanner.preScanImageElement(sourceToScan);
+          if (Array.isArray(found) && found.length > 0 && isCurrent()) {
+            this.preScanResistors = found;
+            this.preScanJson = JSON.stringify(found);
+            this.preScanOnlyFlag = "true";
+            return found;
+          }
+          return [];
+        } catch (err) {
+          if (typeof console !== "undefined" && typeof console.warn === "function") {
+            console.warn("[beaker] client-resistor-prescan failed:", err);
+          }
+          if (isCurrent()) {
             this.preScanResistors = [];
             this.preScanJson = "";
             this.preScanOnlyFlag = "";
           }
-          finish([]);
-        };
-        img.onerror = () => finish([]);
-        img.src = url;
-      });
+          return [];
+        } finally {
+          if (bitmapToClose && typeof bitmapToClose.close === "function") {
+            try {
+              bitmapToClose.close();
+            } catch (_closeErr) {}
+          }
+        }
+      })();
+
+      this.preScanInFlight = scanTask;
+      try {
+        const result = await Promise.race([
+          scanTask,
+          new Promise((resolve) => {
+            timeoutId = setTimeout(() => resolve([]), 8000);
+          }),
+        ]);
+        return Array.isArray(result) ? result : [];
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (this.preScanInFlight === scanTask) {
+          this.preScanInFlight = null;
+        }
+      }
     },
 
-    submitCaptureForm() {
+    submitCaptureForm(overrides = null) {
       const form =
         (this.$el && this.$el.querySelector("#capture-analyze-form")) ||
         document.getElementById("capture-analyze-form");
@@ -5074,13 +5424,31 @@ document.addEventListener("alpine:init", () => {
         this.photoSubmitting = false;
         return;
       }
+      const effPreScanJson =
+        overrides && typeof overrides.preScanJson === "string"
+          ? overrides.preScanJson
+          : this.preScanJson;
+      const effPreScanOnly =
+        overrides && typeof overrides.preScanOnlyFlag === "string"
+          ? overrides.preScanOnlyFlag
+          : this.preScanOnlyFlag;
+      if (effPreScanJson) {
+        this.preScanJson = effPreScanJson;
+        this.preScanOnlyFlag = effPreScanOnly || "true";
+      }
+
       const syncHidden = (name, val) => {
         const el = form.querySelector(`input[name="${name}"]`);
-        if (el) el.value = val;
+        if (el) {
+          el.value = val;
+          if (typeof el.setAttribute === "function") {
+            el.setAttribute("value", val);
+          }
+        }
       };
       syncHidden("webcam_image_base64", this.inputMode === "photo" ? this.webcamDataUrl : "");
-      syncHidden("prescan_resistors_json", this.inputMode === "photo" ? this.preScanJson : "");
-      syncHidden("prescan_only", this.inputMode === "photo" ? this.preScanOnlyFlag : "");
+      syncHidden("prescan_resistors_json", this.inputMode === "photo" ? effPreScanJson : "");
+      syncHidden("prescan_only", this.inputMode === "photo" ? effPreScanOnly : "");
       syncHidden(
         "auto_llm_on_empty",
         this.inputMode === "photo" ? (this.autoLlmOnEmpty ? "true" : "false") : ""
@@ -5109,15 +5477,22 @@ document.addEventListener("alpine:init", () => {
       } catch (_err) {}
     },
 
-    async handlePhotoAcquired(url) {
+    async handlePhotoAcquired(url, options = {}) {
+      const seq = ++this.preScanSeq;
       if (!this.autoSubmitPhoto) {
-        await this.runClientPreScan(url);
+        await this.runClientPreScan(url, { ...options, seq });
         return;
       }
       this.photoSubmitting = true;
-      await this.runClientPreScan(url);
+      const found = await this.runClientPreScan(url, { ...options, seq });
+      if (seq !== this.preScanSeq) {
+        return;
+      }
+      const preScanJson = Array.isArray(found) && found.length > 0 ? JSON.stringify(found) : "";
+      const preScanOnlyFlag = preScanJson ? "true" : "";
       this.$nextTick(() => {
-        this.submitCaptureForm();
+        if (seq !== this.preScanSeq) return;
+        this.submitCaptureForm({ preScanJson, preScanOnlyFlag });
       });
     },
 
@@ -5173,7 +5548,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onCameraFile(event) {
-      const file = event.target.files && event.target.files[0];
+      const file = event && event.target && event.target.files && event.target.files[0];
       if (!file) return;
       if (this.$refs.uploadInput) this.$refs.uploadInput.value = "";
       this.webcamDataUrl = "";
@@ -5184,11 +5559,10 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
-      this.handlePhotoAcquired(this.previewUrl);
+      this.handlePhotoAcquired(this.previewUrl, { file });
     },
 
-    onUploadFile(event) {
-      const file = event.target.files && event.target.files[0];
+    processSelectedUploadFile(file) {
       if (!file) return;
       if (this.$refs.cameraInput) this.$refs.cameraInput.value = "";
       this.webcamDataUrl = "";
@@ -5199,7 +5573,17 @@ document.addEventListener("alpine:init", () => {
       const kb = Math.max(1, Math.round(file.size / 1024));
       this.previewLabel = `${file.name} (${kb} KB)`;
       this.webcamError = "";
-      this.handlePhotoAcquired(this.previewUrl);
+      this.handlePhotoAcquired(this.previewUrl, { file });
+    },
+
+    onUploadFile(event) {
+      const file = event && event.target && event.target.files && event.target.files[0];
+      if (!file) return;
+      if (this._lastDropFile === file && Date.now() - this._lastDropAt < 250) {
+        this._lastDropFile = null;
+        return;
+      }
+      this.processSelectedUploadFile(file);
     },
 
     async startWebcam() {
@@ -5259,7 +5643,7 @@ document.addEventListener("alpine:init", () => {
       this.previewUrl = dataUrl;
       this.previewLabel = `Webcam ${w}×${h} px JPEG`;
       this.stopWebcam();
-      this.handlePhotoAcquired(dataUrl);
+      this.handlePhotoAcquired(dataUrl, { decodedSource: canvas });
     },
 
     stopWebcam() {
@@ -5276,6 +5660,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     clearPhoto() {
+      this.preScanSeq += 1;
       this.stopWebcam();
       this.revokeObjectUrl();
       this.previewUrl = "";

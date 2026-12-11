@@ -15,14 +15,24 @@
     </div>
   </div>
 {% else %}
-  <div class="alert-banner alert-banner-amber" role="alert" style="margin-top: 14px; margin-bottom: 0;">
-    <div>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+  {% set is_guru_llm_err = (theme_ctx is defined and theme_ctx.initial_error_style == "guru") %}
+  <div
+    data-error-banner="llm-test-error"
+    class="alert-banner {% if is_guru_llm_err %}alert-guru-meditation{% else %}alert-banner-amber{% endif %}"
+    role="alert"
+    style="margin-top: 14px; margin-bottom: 0;"
+  >
+    <div class="capture-fallback-banner-body">
+      <div class="guru-meditation-heading mono">
+        <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
+        <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }} · {{ test_outcome.provider }} · {{ test_outcome.model }}</div>
+      </div>
+      <div class="capture-standard-only" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         <span class="badge badge-danger">{{ icon("x", size=14) }} <span>{{ t("admin.test_fail_badge") }}</span></span>
         <span class="badge mono">{{ test_outcome.provider }} · {{ test_outcome.model }}</span>
         <span class="badge mono">{{ test_outcome.latency_ms }} ms</span>
       </div>
-      <div class="mono" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
+      <div class="mono capture-fallback-banner-reason" style="margin-top: 6px; font-size: 0.84rem; word-break: break-word;">
         {{ test_outcome.message }}
       </div>
     </div>

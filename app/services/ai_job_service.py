@@ -428,6 +428,8 @@ class AiJobService:
         staged_image_url: str | None = None,
         image_meta: ProcessedCaptureImage | None = None,
         image_bytes: bytes | None = None,
+        provider_override: str | None = None,
+        model_override: str | None = None,
     ) -> AiCaptureJob:
         existing_running = cls.get_running_job_for_user(user_id)
         if existing_running is not None:
@@ -457,17 +459,34 @@ class AiJobService:
         cls._jobs[job_id] = job
         cls._latest_by_user[user_id] = job_id
         job.task = asyncio.create_task(
-            cls._run_background(job, image_bytes=image_bytes),
+            cls._run_background(
+                job,
+                image_bytes=image_bytes,
+                provider_override=provider_override,
+                model_override=model_override,
+            ),
             name=f"beaker-ai-capture-{job_id}",
         )
         return job
 
     @classmethod
-    async def _run_background(cls, job: AiCaptureJob, *, image_bytes: bytes | None = None) -> None:
+    async def _run_background(
+        cls,
+        job: AiCaptureJob,
+        *,
+        image_bytes: bytes | None = None,
+        provider_override: str | None = None,
+        model_override: str | None = None,
+    ) -> None:
         try:
             job.stage = "calling_llm"
             job.progress_pct = 45
             session_factory = get_session_factory()
+            override_kwargs: dict[str, Any] = {}
+            if provider_override:
+                override_kwargs["provider_override"] = provider_override
+            if model_override:
+                override_kwargs["model_override"] = model_override
             async with session_factory() as bg_session:
                 outcome = await LLMService.capture_multimodal(
                     session=bg_session,
@@ -477,6 +496,7 @@ class AiJobService:
                     target_language=job.target_language,
                     job_id=job.job_id,
                     record_usage=True,
+                    **override_kwargs,
                 )
 
             job.stage = "matching_footprints"

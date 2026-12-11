@@ -71,6 +71,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.default_locale",
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
+        "appearance.error_banner_style",
     }
 )
 
@@ -109,6 +110,7 @@ class EffectiveKioskConfig:
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
+    error_banner_style: Literal["standard", "guru"] = "standard"
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -430,12 +432,22 @@ class SettingsService:
             else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
         )
 
+        err_style_raw = str(
+            rows["appearance.error_banner_style"].value_json
+            if "appearance.error_banner_style" in rows
+            else "standard"
+        ).strip().lower()
+        error_banner_style: Literal["standard", "guru"] = (
+            "guru" if err_style_raw == "guru" else "standard"
+        )
+
         return EffectiveKioskConfig(
             label_default_format=label_fmt,
             kiosk_default_theme=theme,
             kiosk_default_locale=locale,
             kiosk_auto_logout_seconds=max(10, logout_sec),
             kiosk_force_touch_mode=bool(force_touch),
+            error_banner_style=error_banner_style,
         )
 
     @classmethod
@@ -457,6 +469,7 @@ class SettingsService:
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
+                "appearance.error_banner_style": kiosk.error_banner_style,
             },
             "themes": {
                 "builtin": [t.to_dict() for t in theme_loader.builtin_themes()],

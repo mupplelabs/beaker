@@ -12,6 +12,12 @@ from PIL import Image, UnidentifiedImageError
 from app.config import Settings, get_settings
 
 ThemeBase = Literal["light", "dark"]
+ErrorBannerStyle = Literal["standard", "guru"]
+
+
+def normalize_error_style(value: str | None) -> ErrorBannerStyle:
+    clean = (value or "").strip().lower()
+    return "guru" if clean == "guru" else "standard"
 
 ALLOWED_ASSET_EXTENSIONS = frozenset({".svg", ".png", ".ico", ".webp", ".jpg", ".jpeg"})
 ALLOWED_UPLOAD_ASSET_EXTENSIONS = frozenset({".svg", ".png", ".ico", ".webp"})
@@ -27,7 +33,7 @@ class BrandingAssetTooLargeError(ValueError):
 
 _COMMENT_BLOCK_RE = re.compile(r"/\*(.*?)\*/", re.DOTALL)
 _HEADER_TAG_RE = re.compile(
-    r"@(theme-name|base|app-logo|favicon|apple-touch-icon)\s*:\s*([^\r\n@]+?)(?=\s+@[a-z-]+:|\r|\n|$)",
+    r"@(theme-name|base|app-logo|favicon|apple-touch-icon|error-style)\s*:\s*([^\r\n@]+?)(?=\s+@[a-z-]+:|\r|\n|$)",
     re.IGNORECASE,
 )
 _SLUG_CLEAN_RE = re.compile(r"[^a-z0-9_-]+")
@@ -136,6 +142,7 @@ def build_custom_theme_css(
     app_logo: str | None = None,
     favicon: str | None = None,
     apple_touch_icon: str | None = None,
+    error_style: ErrorBannerStyle = "standard",
 ) -> str:
     """Format a validated Beaker Custom Theme CSS stylesheet from metadata + token values."""
     clean_name = _sanitize_header_line(name)
@@ -167,6 +174,8 @@ def build_custom_theme_css(
         header_lines.append(f" * @favicon: {clean_fav}")
     if clean_touch:
         header_lines.append(f" * @apple-touch-icon: {clean_touch}")
+    if normalize_error_style(error_style) == "guru":
+        header_lines.append(" * @error-style: guru")
     header_lines.append(" */")
 
     body_lines = [
@@ -234,6 +243,7 @@ class ThemeDefinition:
     builtin: bool
     filename: str | None = None
     css_url: str | None = None
+    error_style: ErrorBannerStyle = "standard"
     branding: ThemeBranding = ThemeBranding(
         app_logo="/static/branding/beaker-logo-light.svg",
         favicon="/static/branding/favicon-light.svg",
@@ -248,6 +258,7 @@ class ThemeDefinition:
             "builtin": self.builtin,
             "filename": self.filename,
             "css_url": self.css_url,
+            "error_style": self.error_style,
             "branding": self.branding.to_dict(),
         }
 
@@ -259,6 +270,7 @@ class ParsedThemeHeader:
     app_logo: str | None = None
     favicon: str | None = None
     apple_touch_icon: str | None = None
+    error_style: ErrorBannerStyle = "standard"
 
 
 def default_branding_for_base(base: ThemeBase) -> ThemeBranding:
@@ -311,6 +323,7 @@ def parse_theme_header(css_text: str) -> ParsedThemeHeader:
         app_logo=raw_fields.get("app-logo") or None,
         favicon=raw_fields.get("favicon") or None,
         apple_touch_icon=raw_fields.get("apple-touch-icon") or None,
+        error_style=normalize_error_style(raw_fields.get("error-style")),
     )
 
 
@@ -480,6 +493,7 @@ class ThemeLoaderService:
                     builtin=False,
                     filename=css_file.name,
                     css_url=f"/custom-themes/{css_file.name}?v={mtime}",
+                    error_style=parsed.error_style,
                     branding=ThemeBranding(
                         app_logo=logo_url,
                         favicon=fav_url,
@@ -512,6 +526,7 @@ class ThemeLoaderService:
         app_logo: str | None = None,
         favicon: str | None = None,
         apple_touch_icon: str | None = None,
+        error_style: ErrorBannerStyle = "standard",
     ) -> ThemeDefinition:
         """Write a validated Custom Theme CSS file into custom_themes_dir and reload the registry."""
         self.ensure_directories()
@@ -522,6 +537,7 @@ class ThemeLoaderService:
             app_logo=app_logo,
             favicon=favicon,
             apple_touch_icon=apple_touch_icon,
+            error_style=error_style,
         )
         safe_slug = _slugify_stem(slug or name)
         themes_root = self.settings.custom_themes_dir.resolve()
@@ -659,9 +675,15 @@ class ThemeLoaderService:
             return clean
         return fallback
 
-    def resolve_theme_context(self, default_choice: str | None) -> dict[str, Any]:
+    def resolve_theme_context(
+        self,
+        default_choice: str | None,
+        *,
+        global_error_style: str | None = "standard",
+    ) -> dict[str, Any]:
         """Build complete server & client theme registry and fallback branding context for base.html."""
         choice = self.normalize_theme_choice(default_choice, fallback="system")
+        norm_global_err = normalize_error_style(global_error_style)
         builtins = {t.id: t for t in self.builtin_themes()}
         customs = {t.id: t for t in self.get_custom_themes()}
 
@@ -678,6 +700,15 @@ class ThemeLoaderService:
             initial_base = "light"
             initial_branding = builtins["light"].branding
 
+        initial_error_style: ErrorBannerStyle = (
+            "guru"
+            if (
+                norm_global_err == "guru"
+                or (active_custom is not None and active_custom.error_style == "guru")
+            )
+            else "standard"
+        )
+
         registry: dict[str, dict[str, Any]] = {
             "light": builtins["light"].to_dict(),
             "dark": builtins["dark"].to_dict(),
@@ -690,6 +721,8 @@ class ThemeLoaderService:
             "initial_base_theme": initial_base,
             "active_custom_theme": active_custom,
             "initial_branding": initial_branding,
+            "global_error_banner_style": norm_global_err,
+            "initial_error_style": initial_error_style,
             "builtin_themes": list(builtins.values()),
             "custom_themes": list(customs.values()),
             "theme_registry": registry,

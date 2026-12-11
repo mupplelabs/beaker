@@ -1125,4 +1125,83 @@ async def test_custom_theme_chip_preview_and_admin_deletion(client: AsyncClient)
     assert not (get_settings().custom_themes_dir / "crt-green.css").exists()
 
 
+async def test_custom_theme_error_style_guru_header_and_global_override_switch(
+    client: AsyncClient,
+) -> None:
+    amiga_css = (
+        "/*\n"
+        " * @theme-name: Amiga Workbench 1.3\n"
+        " * @base: dark\n"
+        " * @error-style: guru\n"
+        " */\n"
+        ":root {\n"
+        "  --bg-canvas: #0055aa;\n"
+        "  --accent-primary: #ff8800;\n"
+        "}\n"
+    )
+    css_path = get_settings().custom_themes_dir / "amiga-wb.css"
+    css_path.parent.mkdir(parents=True, exist_ok=True)
+    css_path.write_text(amiga_css, encoding="utf-8")
+
+    reload_resp = await client.post("/api/admin/themes/reload")
+    assert reload_resp.status_code == 200
+    custom_list = reload_resp.json()["custom"]
+    amiga_entry = next(item for item in custom_list if item["id"] == "amiga-wb")
+    assert amiga_entry["error_style"] == "guru"
+
+    # 1. /admin?tab=themes exposes Error Banner Style: Standard | Guru Meditation (Amiga)
+    themes_page = await client.get("/admin?tab=themes")
+    assert themes_page.status_code == 200
+    assert "Error Banner Style" in themes_page.text
+    assert 'id="error-banner-style-standard"' in themes_page.text
+    assert 'id="error-banner-style-guru"' in themes_page.text
+    assert "Guru Meditation (Amiga)" in themes_page.text
+    assert "dark · guru" in themes_page.text
+
+    # 2. Selecting amiga-wb as default theme activates data-error-style="guru" via @error-style: guru
+    await client.post(
+        "/admin/settings/appearance",
+        data={"kiosk_default_theme": "amiga-wb"},
+        headers={"HX-Request": "true"},
+    )
+    home_amiga = await client.get("/")
+    assert 'data-custom-theme="amiga-wb"' in home_amiga.text
+    assert 'data-error-style="guru"' in home_amiga.text
+
+    # 3. Switching back to built-in light theme uses data-error-style="standard" until global override is enabled
+    await client.post(
+        "/admin/settings/appearance",
+        data={"kiosk_default_theme": "light"},
+        headers={"HX-Request": "true"},
+    )
+    home_light = await client.get("/")
+    assert 'data-error-style="standard"' in home_light.text
+
+    # 4. Global override Error Banner Style -> Guru Meditation (Amiga) forces guru even on built-in light theme
+    override_resp = await client.post(
+        "/admin/settings/appearance",
+        data={"error_banner_style": "guru"},
+        headers={"HX-Request": "true"},
+    )
+    assert override_resp.status_code == 200
+    assert 'id="error-banner-style-guru"' in override_resp.text
+
+    home_forced_guru = await client.get("/")
+    assert 'data-theme="light"' in home_forced_guru.text
+    assert 'data-error-style="guru"' in home_forced_guru.text
+
+    snap = (await client.get("/api/admin/settings")).json()
+    assert snap["runtime"]["appearance.error_banner_style"] == "guru"
+    assert snap["runtime"]["kiosk.default_theme"] == "light"
+
+    # 5. Resetting global override back to standard restores standard error style on light theme
+    await client.post(
+        "/api/admin/settings/appearance",
+        json={"error_banner_style": "standard"},
+    )
+    home_reset = await client.get("/")
+    assert 'data-error-style="standard"' in home_reset.text
+
+
+
 

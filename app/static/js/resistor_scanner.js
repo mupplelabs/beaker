@@ -12,6 +12,9 @@
   if (root) {
     root.BeakerResistorScanner = exported;
   }
+  if (typeof window !== "undefined") {
+    window.BeakerResistorScanner = exported;
+  }
 })(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
   "use strict";
 
@@ -2382,9 +2385,49 @@
     return c;
   }
 
+  function resolveSourceDimensions(sourceEl, srcW, srcH) {
+    if (srcW > 0 && srcH > 0) {
+      return { w0: srcW, h0: srcH };
+    }
+    if (!sourceEl) {
+      return { w0: 0, h0: 0 };
+    }
+    const isImgTag = Boolean(sourceEl.tagName && String(sourceEl.tagName).toUpperCase() === "IMG");
+    if (isImgTag) {
+      return {
+        w0: Number(sourceEl.naturalWidth) || 0,
+        h0: Number(sourceEl.naturalHeight) || 0,
+      };
+    }
+    return {
+      w0: Number(sourceEl.naturalWidth || sourceEl.videoWidth || sourceEl.width) || 0,
+      h0: Number(sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height) || 0,
+    };
+  }
+
+  function hasDecodedCanvasPixels(sourceEl) {
+    const { w0, h0 } = resolveSourceDimensions(sourceEl, 0, 0);
+    if (!w0 || !h0) return false;
+    const probeW = Math.min(32, Math.max(4, w0));
+    const probeH = Math.min(32, Math.max(4, h0));
+    const probeCanvas = createOffscreenCanvas(probeW, probeH);
+    if (!probeCanvas) return true;
+    const ctx = probeCanvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return true;
+    try {
+      ctx.drawImage(sourceEl, 0, 0, probeW, probeH);
+      const data = ctx.getImageData(0, 0, probeW, probeH).data;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > 0) return true;
+      }
+      return false;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function locateAllResistorBodies(sourceEl, srcW, srcH) {
-    const w0 = srcW || sourceEl.naturalWidth || sourceEl.videoWidth || sourceEl.width || 0;
-    const h0 = srcH || sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height || 0;
+    const { w0, h0 } = resolveSourceDimensions(sourceEl, srcW, srcH);
     if (!w0 || !h0) return [];
 
     const workMax = 420;
@@ -2407,8 +2450,7 @@
    * refines onto the inner resistor body if possible so end-caps/leads do not skew scan bounds.
    */
   function scanResistorBoxCrop(sourceEl, normBox, options = {}) {
-    const srcW = sourceEl && (sourceEl.naturalWidth || sourceEl.videoWidth || sourceEl.width || 0);
-    const srcH = sourceEl && (sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height || 0);
+    const { w0: srcW, h0: srcH } = resolveSourceDimensions(sourceEl, 0, 0);
     if (!srcW || !srcH) {
       return { detected: false, segmentCount: 0, segments: [] };
     }
@@ -2916,8 +2958,7 @@
    * resistance value using Majority Vote across individual boxes (`boxes: [...]`, `quantity = boxes.length`).
    */
   function preScanImageElement(sourceEl, explicitLocale = null, options = {}) {
-    const srcW = sourceEl && (sourceEl.naturalWidth || sourceEl.videoWidth || sourceEl.width || 0);
-    const srcH = sourceEl && (sourceEl.naturalHeight || sourceEl.videoHeight || sourceEl.height || 0);
+    const { w0: srcW, h0: srcH } = resolveSourceDimensions(sourceEl, 0, 0);
     if (!srcW || !srcH) return [];
 
     const clusters = locateAllResistorBodies(sourceEl, srcW, srcH);
@@ -3211,6 +3252,7 @@
     flipBands,
     calculateFromBands,
     analyzeHorizontalStripImageData,
+    hasDecodedCanvasPixels,
     locateResistorBodiesInRgba,
     locateAllResistorBodies,
     scanResistorBoxCrop,

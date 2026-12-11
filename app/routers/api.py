@@ -1066,17 +1066,25 @@ async def update_appearance_settings_api(
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
     theme_loader = get_theme_loader_service()
-    raw_choice = body.kiosk_default_theme.strip().lower()
-    if not theme_loader.is_valid_theme_choice(raw_choice):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+    updates: dict[str, object] = {}
+    if body.kiosk_default_theme is not None:
+        raw_choice = body.kiosk_default_theme.strip().lower()
+        if not theme_loader.is_valid_theme_choice(raw_choice):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
+            )
+        updates["kiosk.default_theme"] = raw_choice
+    if body.error_banner_style is not None:
+        updates["appearance.error_banner_style"] = (
+            "guru" if body.error_banner_style == "guru" else "standard"
         )
-    await SettingsService.update_many(
-        session,
-        {"kiosk.default_theme": raw_choice},
-        user_id=current_user.id,
-    )
+    if updates:
+        await SettingsService.update_many(
+            session,
+            updates,
+            user_id=current_user.id,
+        )
     return await SettingsService.get_public_admin_snapshot(session)
 
 
@@ -1095,6 +1103,7 @@ async def save_custom_theme_api(
             app_logo=body.app_logo,
             favicon=body.favicon,
             apple_touch_icon=body.apple_touch_icon,
+            error_style=body.error_style,
         )
     except ValueError as exc:
         raise HTTPException(

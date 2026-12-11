@@ -794,4 +794,388 @@ if (fp.currentIndex !== 0 || fp.activeBoxIndexLabel(0) !== "1/1") {{
     assert proc.stdout.strip() == "OK"
 
 
+async def test_ai_provider_unavailable_clear_error_diagnostics_and_fallback_banner(
+    client: AsyncClient,
+) -> None:
+    import httpx
+    from app.services.llm_service import LLMProviderRequestError, describe_llm_provider_error
+
+    # 1. Verify empty-string httpx.ConnectTimeout("") and HTTP errors never produce a dangling colon
+    timeout_err = LLMProviderRequestError(
+        provider="openai_compatible",
+        endpoint="http://192.168.178.39:8000/v1",
+        model="Qwen4-35B-A3B",
+        cause=httpx.ConnectTimeout(""),
+    )
+    msg_de = describe_llm_provider_error(
+        timeout_err,
+        provider="openai_compatible",
+        endpoint="http://192.168.178.39:8000/v1",
+        model="Qwen4-35B-A3B",
+        lang="de",
+    )
+    msg_en = describe_llm_provider_error(
+        timeout_err,
+        provider="openai_compatible",
+        endpoint="http://192.168.178.39:8000/v1",
+        model="Qwen4-35B-A3B",
+        lang="en",
+    )
+    assert not msg_de.rstrip().endswith(":")
+    assert not msg_en.rstrip().endswith(":")
+    assert "http://192.168.178.39:8000/v1" in msg_de
+    assert "Verbindungs-Timeout" in msg_de
+    assert "connection timed out" in msg_en.lower()
+
+    refused_de = describe_llm_provider_error(
+        httpx.ConnectError(""),
+        provider="openai_compatible",
+        endpoint="http://192.168.178.39:8000/v1",
+        lang="de",
+    )
+    assert "abgelehnt" in refused_de
+
+    http_401_de = describe_llm_provider_error(
+        LLMProviderRequestError(provider="gemini", status_code=401),
+        provider="gemini",
+        lang="de",
+    )
+    assert "HTTP 401" in http_401_de and "API-Key" in http_401_de
+
+    # 2. Verify German Component Review Inspector renders visible amber banner + Retry AI + AI Settings
+    client.cookies.set("beaker_locale", "de")
+    png_bytes = _make_png_bytes(640, 480)
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=timeout_err,
+    ):
+        resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "", "storage_location_id": ""},
+            files={"upload_image": ("esp32_offline.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        admin_test = await client.post(
+            "/admin/llm/test",
+            data={
+                "provider": "openai_compatible",
+                "base_url": "http://192.168.178.39:8000/v1",
+                "model": "Qwen4-35B-A3B",
+                "api_key": "",
+            },
+        )
+
+    assert resp.status_code == 200
+    html_de = resp.text
+    assert 'id="capture-ai-fallback-banner"' in html_de
+    assert "KI-Anbieter nicht erreichbar — Offline-Entwurf aktiv" in html_de
+    assert "Verbindungs-Timeout" in html_de
+    assert 'id="fallback-retry-ai-btn"' in html_de
+    assert "Erneut mit KI versuchen" in html_de
+    assert "KI-Einstellungen" in html_de
+    assert ": \n" not in html_de and '):">' not in html_de
+
+    assert admin_test.status_code == 200
+    assert "http://192.168.178.39:8000/v1" in admin_test.text
+    assert "Verbindungs-Timeout" in admin_test.text
+
+
+async def test_anytime_reanalyze_with_overwrite_confirm_dialog_and_model_override(
+    client: AsyncClient,
+) -> None:
+    import asyncio
+
+    # 1. Initial Vision-LLM run produces an unsatisfactory 1-box guess
+    async def _initial_weak_model(*_args, **_kwargs):
+        return {
+            "components": [
+                {
+                    "component_class": "ic",
+                    "suggested_name": "Unknown IC",
+                    "category_path": ["Electronics", "Integrated Circuits"],
+                    "quantity": 1,
+                    "ymin": 0.20,
+                    "xmin": 0.25,
+                    "ymax": 0.65,
+                    "xmax": 0.75,
+                    "ocr_text": "???",
+                    "mpn": "",
+                    "package": "SOIC-8",
+                    "confidence": 0.61,
+                }
+            ]
+        }
+
+    client.cookies.set("beaker_locale", "de")
+    png_bytes = _make_png_bytes(800, 600)
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_initial_weak_model,
+    ):
+        resp1 = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "", "storage_location_id": ""},
+            files={"upload_image": ("soic8_chip.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+
+    assert resp1.status_code == 200
+    html1 = resp1.text
+    # Re-analyze button + overwrite confirmation modal + provider/model picker are present even after full AI run
+    assert 'id="stage-analyze-full-ai-btn"' in html1
+    assert 'openReanalyzeConfirm()' in html1
+    assert 'id="reanalyze-ai-confirm-dialog"' in html1
+    assert "KI-Analyse erneut starten?" in html1
+    assert "Vorhandene Bounding-Boxen (1)" in html1
+    assert "Überschreiben &amp; neu analysieren" in html1 or "Überschreiben & neu analysieren" in html1
+    assert 'id="reanalyze-provider-select"' in html1
+    assert 'id="reanalyze-model-select"' in html1
+    assert 'id="confirm-reanalyze-ai-btn"' in html1
+
+    # Extract job_id & staged_image_url
+    j_marker = 'data-job-id="'
+    j_start = html1.index(j_marker) + len(j_marker)
+    job1_id = html1[j_start : html1.index('"', j_start)]
+    s_marker = 'data-staged-image="'
+    s_start = html1.index(s_marker) + len(s_marker)
+    staged_url = html1[s_start : html1.index('"', s_start)]
+
+    # 2. Fetch selectable models via /items/capture/llm-models
+    models_resp = await client.get("/items/capture/llm-models", params={"provider": "gemini"})
+    assert models_resp.status_code == 200
+    models_json = models_resp.json()
+    assert models_json["ok"] is True
+    assert models_json["provider"] == "gemini"
+    assert len(models_json["models"]) >= 1
+
+    # 3. User confirms overwrite and switches to another provider + model (`gemini` / `gemini-2.5-pro`)
+    seen_override: dict[str, str | None] = {"model": None}
+
+    async def _better_gemini_model(_sys: str, _usr: str, *, model: str | None = None, **_kw):
+        seen_override["model"] = model
+        return {
+            "components": [
+                {
+                    "component_class": "ic",
+                    "suggested_name": "NE555DR Precision Timer",
+                    "category_path": ["Electronics", "Integrated Circuits"],
+                    "quantity": 1,
+                    "ymin": 0.22,
+                    "xmin": 0.26,
+                    "ymax": 0.64,
+                    "xmax": 0.74,
+                    "ocr_text": "TI NE555DR",
+                    "mpn": "NE555DR",
+                    "package": "SOIC-8",
+                    "confidence": 0.98,
+                }
+            ]
+        }
+
+    with patch(
+        "app.services.llm_service.LLMService._call_gemini",
+        side_effect=_better_gemini_model,
+    ):
+        re_resp = await client.post(
+            "/items/capture/jobs/reanalyze-ai",
+            data={
+                "job_id": job1_id,
+                "staged_image_url": staged_url,
+                "prompt_text": "TI SOIC-8 timer",
+                "provider_override": "gemini",
+                "model_override": "gemini-2.5-pro",
+            },
+            headers={"HX-Request": "true"},
+        )
+        assert re_resp.status_code == 200
+        new_job_id = json.loads(re_resp.headers["HX-Trigger"])["beakerAiJobState"]["jobId"]
+
+        for _ in range(40):
+            j_obj = AiJobService.get_job(new_job_id)
+            if j_obj is not None and j_obj.status == "completed":
+                break
+            await asyncio.sleep(0.05)
+
+    assert seen_override["model"] == "gemini-2.5-pro"
+    poll_resp = await client.get(
+        f"/items/capture/jobs/{new_job_id}/poll",
+        headers={"HX-Request": "true"},
+    )
+    assert poll_resp.status_code == 200
+    assert "NE555DR Precision Timer" in poll_resp.text
+    assert "gemini:gemini-2.5-pro" in poll_resp.text
+    # And the user can STILL re-analyze again anytime afterwards
+    assert 'id="stage-analyze-full-ai-btn"' in poll_resp.text
+
+
+async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_restore(
+    client: AsyncClient,
+) -> None:
+    import httpx
+    import shutil
+    import subprocess
+
+    # 1. CSS verification: .alert-guru-meditation (#000000, 2px solid #DD2222, @keyframes guru-blink, prefers-reduced-motion)
+    css_path = Path(__file__).resolve().parents[1] / "app" / "static" / "css" / "beaker.css"
+    css_text = css_path.read_text(encoding="utf-8")
+    assert "@keyframes guru-blink" in css_text
+    assert ".alert-guru-meditation" in css_text
+    assert "#000000" in css_text
+    assert "2px solid #DD2222" in css_text
+    assert "var(--font-mono)" in css_text
+    assert "@media (prefers-reduced-motion: reduce)" in css_text
+    reduced_slice = css_text[css_text.index("@media (prefers-reduced-motion: reduce)") :]
+    assert "animation: none !important;" in reduced_slice
+
+    async def _fail_conn_refused(*_args, **_kwargs):
+        raise httpx.ConnectError("All connection attempts failed")
+
+    client.cookies.set("beaker_locale", "de")
+    png_bytes = _make_png_bytes(640, 480)
+
+    # 2. Standard mode: renders alert-banner-amber + Ignorieren button + clickable bottom statusbar indicator
+    await client.post(
+        "/admin/settings/appearance",
+        data={"kiosk_default_theme": "dark", "error_banner_style": "standard"},
+        headers={"HX-Request": "true"},
+    )
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_fail_conn_refused,
+    ):
+        std_resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "BC547B TO-92", "storage_location_id": ""},
+            files={"upload_image": ("bc547_std.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+
+    assert std_resp.status_code == 200
+    std_html = std_resp.text
+    assert "alert-banner-amber" in std_html
+    assert "alert-guru-meditation" not in std_html
+    assert 'x-show="!errorBannerDismissed"' in std_html
+    assert 'id="fallback-ignore-error-btn"' in std_html
+    assert 'title="Fehlerbanner ausblenden und im Offline-Entwurf weiterarbeiten"' in std_html
+    assert ">Ignorieren<" in std_html
+    assert 'id="telemetry-restore-error-banner-btn"' in std_html
+    assert "Offline-Heuristik · KI nicht erreichbar" in std_html
+    assert '@click="restoreErrorBanner()"' in std_html
+
+    # 3. Guru Meditation mode: renders .alert-guru-meditation with Software Failure., code/message, and 3 action buttons
+    await client.post(
+        "/admin/settings/appearance",
+        data={"error_banner_style": "guru"},
+        headers={"HX-Request": "true"},
+    )
+    with patch(
+        "app.services.llm_service.LLMService._call_openai_compatible",
+        side_effect=_fail_conn_refused,
+    ):
+        guru_resp = await client.post(
+            "/items/capture/analyze",
+            data={"prompt_text": "BC547B TO-92", "storage_location_id": ""},
+            files={"upload_image": ("bc547_guru.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        llm_test_guru = await client.post(
+            "/admin/llm/test",
+            data={
+                "provider": "openai_compatible",
+                "base_url": "http://127.0.0.1:9999/v1",
+                "model": "qwen2.5-vl",
+                "api_key": "",
+            },
+        )
+
+    assert guru_resp.status_code == 200
+    guru_html = guru_resp.text
+    assert "alert-guru-meditation" in guru_html
+    assert "Software Failure." in guru_html
+    assert "Guru Meditation #8000000B.4245414B" in guru_html
+    assert "Erneut mit KI versuchen" in guru_html
+    assert "KI-Einstellungen" in guru_html
+    assert "Ignorieren" in guru_html
+    assert "Offline-Heuristik · KI nicht erreichbar" in guru_html
+
+    assert llm_test_guru.status_code == 200
+    assert "alert-guru-meditation" in llm_test_guru.text
+    assert "Software Failure." in llm_test_guru.text
+
+    # 4. Node JS unit check for dismissErrorBanner() / restoreErrorBanner() & live @error-style: guru theme switch
+    node_bin = shutil.which("node")
+    if node_bin:
+        js_script = """
+        const fs = require("fs");
+        let registered = {};
+        const bannerEl = {
+          classes: new Set(["alert-banner", "alert-banner-amber"]),
+          classList: {
+            toggle(cls, force) {
+              if (force) bannerEl.classes.add(cls);
+              else bannerEl.classes.delete(cls);
+            }
+          }
+        };
+        const rootAttrs = {};
+        global.window = {
+          BEAKER_I18N: {},
+          BEAKER_DEFAULT_THEME: "light",
+          BEAKER_ERROR_BANNER_STYLE: "standard",
+          BEAKER_THEMES: {
+            light: { id: "light", base: "light", builtin: true, error_style: "standard", branding: {} },
+            "amiga-wb": { id: "amiga-wb", base: "dark", builtin: false, error_style: "guru", css_url: "/custom-themes/amiga-wb.css", branding: {} }
+          },
+          addEventListener() {},
+          matchMedia: () => ({ matches: false, addEventListener() {} }),
+        };
+        global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+        global.CustomEvent = function(type, init) { this.type = type; this.detail = init && init.detail; };
+        global.document = {
+          documentElement: {
+            getAttribute: (k) => rootAttrs[k] || null,
+            setAttribute: (k, v) => { rootAttrs[k] = String(v); },
+            removeAttribute: (k) => { delete rootAttrs[k]; },
+          },
+          head: { appendChild() {} },
+          createElement: () => ({ setAttribute() {}, removeAttribute() {}, getAttribute: () => null }),
+          querySelector: () => null,
+          querySelectorAll: (sel) => sel === "[data-error-banner]" ? [bannerEl] : [],
+          getElementById: () => null,
+          addEventListener: (ev, fn) => { if (ev === "alpine:init") global.__alpineInit = fn; },
+          dispatchEvent() {},
+        };
+        global.Alpine = { data: (name, fn) => { registered[name] = fn; } };
+        const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+        eval(code);
+        global.__alpineInit();
+
+        const fp = registered.footprintPicker("", "", 1);
+        fp.scheduleSaveState = () => {};
+        if (fp.errorBannerDismissed !== false) throw new Error("Expected initial errorBannerDismissed=false");
+        fp.dismissErrorBanner();
+        if (fp.errorBannerDismissed !== true) throw new Error("Expected dismissErrorBanner to set true");
+        const snap = fp.serializeInspectorState();
+        if (snap.errorBannerDismissed !== true) throw new Error("Expected snapshot to persist errorBannerDismissed=true");
+        fp.restoreErrorBanner();
+        if (fp.errorBannerDismissed !== false) throw new Error("Expected restoreErrorBanner to set false");
+        fp.applySavedSnapshot(snap);
+        if (fp.errorBannerDismissed !== true) throw new Error("Expected applySavedSnapshot to restore true");
+
+        window.setBeakerTheme("amiga-wb", { persist: false });
+        if (rootAttrs["data-error-style"] !== "guru") throw new Error("Expected amiga-wb to activate guru error style");
+        if (!bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to gain alert-guru-meditation");
+        window.setBeakerTheme("light", { persist: false });
+        if (rootAttrs["data-error-style"] !== "standard") throw new Error("Expected light to restore standard error style");
+        if (bannerEl.classes.has("alert-guru-meditation")) throw new Error("Expected bannerEl to drop alert-guru-meditation");
+        console.log("GURU_JS_OK");
+        """
+        proc = subprocess.run([node_bin, "-e", js_script], capture_output=True, text=True, check=False)
+        assert proc.returncode == 0, f"Node check failed: {proc.stderr or proc.stdout}"
+        assert "GURU_JS_OK" in proc.stdout
+
+
+
+
+
 

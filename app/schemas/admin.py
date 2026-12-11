@@ -36,7 +36,8 @@ class KioskSettingsUpdateRequest(BaseModel):
 
 
 class AppearanceSettingsUpdateRequest(BaseModel):
-    kiosk_default_theme: str = Field(default="system", min_length=1, max_length=120)
+    kiosk_default_theme: str | None = Field(default=None, min_length=1, max_length=120)
+    error_banner_style: Literal["standard", "guru"] | None = None
 
 
 class CustomThemeSaveRequest(BaseModel):
@@ -47,6 +48,7 @@ class CustomThemeSaveRequest(BaseModel):
     app_logo: str | None = Field(default=None, max_length=256)
     favicon: str | None = Field(default=None, max_length=256)
     apple_touch_icon: str | None = Field(default=None, max_length=256)
+    error_style: Literal["standard", "guru"] = "standard"
 
 
 class GenericSettingsUpdateRequest(BaseModel):

@@ -40,7 +40,8 @@
   if (typeof window.updateBeakerThemeRegistry === "function") {
     window.updateBeakerThemeRegistry(
       {{ theme_registry_json | safe }},
-      {{ kiosk_cfg.kiosk_default_theme | tojson }}
+      {{ kiosk_cfg.kiosk_default_theme | tojson }},
+      {{ kiosk_cfg.error_banner_style | tojson }}
     );
   }
 </script>
@@ -104,6 +105,49 @@
     </div>
   </div>
 
+  <!-- Row 1b: Global Error Banner Style Override (Standard | Guru Meditation) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span id="error-banner-style-heading" class="settings-row-title">{{ t("admin.error_banner_style_label") }}</span>
+      <p class="settings-row-desc">{{ t("admin.error_banner_style_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/settings/appearance"
+        method="POST"
+        hx-post="/admin/settings/appearance"
+        hx-target="#admin-pane-themes"
+        hx-swap="innerHTML"
+        class="error-style-seg-form"
+        role="group"
+        aria-labelledby="error-banner-style-heading"
+      >
+        <div class="error-style-seg-group" data-testid="error-banner-style-switch">
+          <button
+            type="submit"
+            id="error-banner-style-standard"
+            name="error_banner_style"
+            value="standard"
+            class="btn error-style-seg-btn {% if kiosk_cfg.error_banner_style != 'guru' %}is-active{% endif %}"
+            aria-pressed="{{ 'true' if kiosk_cfg.error_banner_style != 'guru' else 'false' }}"
+          >
+            <span>{{ t("admin.error_banner_style_standard") }}</span>
+          </button>
+          <button
+            type="submit"
+            id="error-banner-style-guru"
+            name="error_banner_style"
+            value="guru"
+            class="btn error-style-seg-btn error-style-seg-btn-guru mono {% if kiosk_cfg.error_banner_style == 'guru' %}is-active{% endif %}"
+            aria-pressed="{{ 'true' if kiosk_cfg.error_banner_style == 'guru' else 'false' }}"
+          >
+            <span>{{ t("admin.error_banner_style_guru") }}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Row 2: Custom Themes (/data/custom_themes/*.css) Chip List + Reload Custom Themes -->
   <div class="settings-row">
     <div class="settings-row-info">
@@ -123,7 +167,7 @@
               >
                 {{ icon("palette", size=13) }}
                 <span>{{ ct.filename }}</span>
-                <span style="color: var(--text-secondary);">({{ ct.base }})</span>
+                <span style="color: var(--text-secondary);">({{ ct.base }}{% if ct.error_style == "guru" %} · guru{% endif %})</span>
               </button>
               {% if is_sys_admin %}
                 <form

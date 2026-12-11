@@ -138,7 +138,10 @@ async def _base_context(
         force_kiosk_mode = kiosk_cfg.kiosk_force_touch_mode
 
     theme_loader = get_theme_loader_service()
-    theme_ctx = theme_loader.resolve_theme_context(kiosk_cfg.kiosk_default_theme)
+    theme_ctx = theme_loader.resolve_theme_context(
+        kiosk_cfg.kiosk_default_theme,
+        global_error_style=kiosk_cfg.error_banner_style,
+    )
 
     ctx: dict[str, Any] = {
         "request": request,
@@ -152,7 +155,9 @@ async def _base_context(
         "theme_registry_json": json.dumps(theme_ctx["theme_registry"], ensure_ascii=False),
         "custom_themes": theme_ctx["custom_themes"],
         "builtin_themes": theme_ctx["builtin_themes"],
+        "llm_provider_label": llm_cfg.provider,
         "llm_model_label": llm_cfg.model,
+        "llm_initial_models": LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model),
         "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
         "can_access_admin": can_access_admin,
@@ -1145,8 +1150,15 @@ async def start_capture_job_route(
     loc_err_qs = f"&location_id={loc_int}" if loc_int is not None else ""
     is_htmx = request.headers.get("HX-Request") == "true"
 
-    # If a job is already running for this user, attach to it cleanly
+    # If a job is already running for this user, only attach to it when no instant client pre-scan hits exist
+    has_client_prescan_hits = (
+        bool(prescan_resistors_json.strip())
+        and _build_prescan_resistor_outcome(prescan_resistors_json) is not None
+    )
     existing_running = AiJobService.get_running_job_for_user(current_user.id)
+    if existing_running is not None and has_client_prescan_hits:
+        AiJobService.cancel_job(existing_running.job_id)
+        existing_running = None
     if existing_running is not None:
         if is_htmx:
             locations = await InventoryService.list_locations(session)
@@ -1583,6 +1595,30 @@ async def save_capture_inspector_state_route(
     }
 
 
+@router.get("/items/capture/llm-models")
+async def capture_list_llm_models_route(
+    provider: str = "",
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> dict[str, Any]:
+    prov = (
+        provider  # type: ignore[assignment]
+        if provider in ("openai_compatible", "gemini", "anthropic")
+        else None
+    )
+    outcome = await LLMService.list_provider_models(
+        session,
+        provider=prov,  # type: ignore[arg-type]
+    )
+    return {
+        "ok": True,
+        "provider": outcome.provider,
+        "models": outcome.models,
+        "selected_model": outcome.selected_model,
+        "source": outcome.source,
+    }
+
+
 @router.post("/items/capture/jobs/reanalyze-ai", response_class=HTMLResponse)
 async def reanalyze_capture_with_ai_route(
     request: Request,
@@ -1590,6 +1626,8 @@ async def reanalyze_capture_with_ai_route(
     staged_image_url: str = Form(default=""),
     prompt_text: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    provider_override: str = Form(default=""),
+    model_override: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> Response:
@@ -1704,6 +1742,13 @@ async def reanalyze_capture_with_ai_route(
     await AiJobService.consume_for_user(session, current_user.id)
     await AiJobService.clear_persisted_session_for_user(session, current_user.id)
 
+    clean_prov_override = (
+        provider_override.strip()
+        if provider_override.strip() in ("openai_compatible", "gemini", "anthropic")
+        else None
+    )
+    clean_model_override = model_override.strip() or None
+
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=eff_prompt,
@@ -1712,6 +1757,8 @@ async def reanalyze_capture_with_ai_route(
         staged_image_url=eff_staged_url or None,
         image_meta=processed_img,
         image_bytes=processed_img.jpeg_bytes if processed_img else None,
+        provider_override=clean_prov_override,
+        model_override=clean_model_override,
     )
 
     if is_htmx:
@@ -2784,6 +2831,14 @@ async def test_llm_connection_htmx(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> HTMLResponse:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    target_lang: Literal["en", "de"] = "de" if locale == "de" else "en"
     prov = (
         provider  # type: ignore[assignment]
         if provider in ("openai_compatible", "gemini", "anthropic")
@@ -2795,6 +2850,7 @@ async def test_llm_connection_htmx(
         base_url=base_url or None,
         model=model or None,
         api_key=api_key or None,
+        lang=target_lang,
     )
     ctx = await _base_context(request, session, current_user, active_nav="admin", test_outcome=outcome)
     return templates.TemplateResponse(request, "partials/llm_test_result.html", ctx)
@@ -2837,19 +2893,27 @@ async def save_kiosk_settings_form(
 @router.post("/admin/settings/appearance")
 async def save_appearance_settings_form(
     request: Request,
-    kiosk_default_theme: str = Form(default="system"),
+    kiosk_default_theme: str | None = Form(default=None),
+    error_banner_style: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
-    theme_choice = get_theme_loader_service().normalize_theme_choice(
-        kiosk_default_theme,
-        fallback="system",
-    )
-    await SettingsService.update_many(
-        session,
-        {"kiosk.default_theme": theme_choice},
-        user_id=current_user.id,
-    )
+    updates: dict[str, Any] = {}
+    if kiosk_default_theme is not None and kiosk_default_theme.strip():
+        updates["kiosk.default_theme"] = get_theme_loader_service().normalize_theme_choice(
+            kiosk_default_theme,
+            fallback="system",
+        )
+    if error_banner_style is not None and error_banner_style.strip():
+        updates["appearance.error_banner_style"] = (
+            "guru" if error_banner_style.strip().lower() == "guru" else "standard"
+        )
+    if updates:
+        await SettingsService.update_many(
+            session,
+            updates,
+            user_id=current_user.id,
+        )
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(
             request,
@@ -2906,10 +2970,12 @@ async def save_custom_theme_admin_form(
     footprint_fg: str = Form(default=""),
     font_sans: str = Form(default=""),
     font_mono: str = Form(default=""),
+    error_style: str = Form(default="standard"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     norm_base = "dark" if theme_base.strip().lower() == "dark" else "light"
+    norm_err_style = "guru" if error_style.strip().lower() == "guru" else "standard"
     tokens = {
         "--bg-canvas": bg_canvas,
         "--bg-surface": bg_surface,
@@ -2937,6 +3003,7 @@ async def save_custom_theme_admin_form(
             app_logo=app_logo,
             favicon=favicon,
             apple_touch_icon=apple_touch_icon,
+            error_style=norm_err_style,  # type: ignore[arg-type]
         )
     except ValueError as exc:
         if request.headers.get("HX-Request") == "true":

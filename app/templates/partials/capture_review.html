@@ -25,9 +25,20 @@
     {% endif %}
 
     {% if capture_error is defined and capture_error %}
-      <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 0;">
-        <div>
-          <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
+      {% set is_guru_step1 = (theme_ctx is defined and theme_ctx.initial_error_style == "guru") %}
+      <div
+        data-error-banner="capture-step1-error"
+        class="alert-banner {% if is_guru_step1 %}alert-guru-meditation{% else %}alert-banner-amber{% endif %}"
+        role="alert"
+        style="margin-bottom: 0;"
+      >
+        <div class="capture-fallback-banner-body">
+          <div class="guru-meditation-heading mono">
+            <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
+            <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }}</div>
+          </div>
+          <strong class="capture-standard-only" style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
+          <p class="capture-fallback-banner-reason guru-only-reason">{{ capture_error }}</p>
         </div>
       </div>
     {% endif %}
@@ -163,6 +174,9 @@
     data-preselected-location="{{ preselected_location_id or '' }}"
     data-explicit-location="{{ explicit_location_id if (explicit_location_id is defined and explicit_location_id is not none) else '' }}"
     data-prefill-value="{{ prefill_value if (prefill_value is defined and prefill_value) else '' }}"
+    data-llm-provider="{{ llm_provider_label | default('openai_compatible') }}"
+    data-llm-model="{{ llm_model_label | default('') }}"
+    data-llm-models="{{ (llm_initial_models | default([])) | tojson | forceescape }}"
     data-saved-inspector-state="{{ (eff_saved_state | tojson | forceescape) if eff_saved_state else '' }}"
     @keydown.window="onInspectorKeydown($event)"
     @keyup.window="onInspectorKeyup($event)"
@@ -172,22 +186,34 @@
     {% if job_is_running %}
       {% include "partials/capture_job_progress.html" %}
     {% endif %}
-    {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-      <input
-        type="hidden"
-        id="inspector-ai-prompt-hidden"
-        name="prompt_text"
-        value="{{ eff_prompt }}"
-        :value="aiPromptHint"
-      >
-      <input
-        type="hidden"
-        id="inspector-ai-loc-hidden"
-        name="storage_location_id"
-        value="{{ (preselected_location_id | string) if preselected_location_id else '' }}"
-        :value="(items[currentIndex] && items[currentIndex].storageLocationId) ? items[currentIndex].storageLocationId : preselectedLocationId"
-      >
-    {% endif %}
+    <input
+      type="hidden"
+      id="inspector-ai-prompt-hidden"
+      name="prompt_text"
+      value="{{ eff_prompt }}"
+      :value="aiPromptHint"
+    >
+    <input
+      type="hidden"
+      id="inspector-ai-loc-hidden"
+      name="storage_location_id"
+      value="{{ (preselected_location_id | string) if preselected_location_id else '' }}"
+      :value="(items[currentIndex] && items[currentIndex].storageLocationId) ? items[currentIndex].storageLocationId : preselectedLocationId"
+    >
+    <input
+      type="hidden"
+      id="inspector-ai-provider-override"
+      name="provider_override"
+      value="{{ llm_provider_label | default('openai_compatible') }}"
+      :value="reanalyzeProvider"
+    >
+    <input
+      type="hidden"
+      id="inspector-ai-model-override"
+      name="model_override"
+      value="{{ llm_model_label | default('') }}"
+      :value="reanalyzeModel"
+    >
     <!-- Zone A: Compact Top Navigation Strip (Input Form Collapsed Away) -->
     <div
       class="capture-review-topbar"
@@ -231,11 +257,98 @@
           <span class="badge badge-info">{{ icon("x", size=14) }} <span>{{ t("capture.job_cancelled_msg") }}</span></span>
         {% endif %}
 
+        {% if not eff_staged_url %}
+          <button
+            type="button"
+            id="stage-analyze-full-ai-btn"
+            data-testid="analyze-full-ai-toolbar-btn"
+            class="btn visual-tool-btn visual-reanalyze-ai-btn"
+            @click="openReanalyzeConfirm()"
+            aria-label="{{ t('capture.reanalyze_confirm_title') }}"
+            title="{{ t('capture.reanalyze_confirm_title') }}"
+          >
+            {{ icon("sparkles", size=15) }}
+            <span>{{ t("capture.analyze_full_ai_short") }}</span>
+          </button>
+        {% endif %}
+
         {% if capture_error is defined and capture_error %}
           <span class="badge badge-warn">{{ icon("alert-triangle", size=14) }} <span>{{ capture_error }}</span></span>
         {% endif %}
       </div>
     </div>
+
+    {% if outcome is defined and outcome and outcome.used_fallback %}
+      {% set is_guru_error = (theme_ctx is defined and theme_ctx.initial_error_style == "guru") %}
+      <div
+        id="capture-ai-fallback-banner"
+        data-testid="capture-ai-fallback-banner"
+        data-error-banner="capture-fallback"
+        class="alert-banner capture-fallback-banner {% if is_guru_error %}alert-guru-meditation{% else %}alert-banner-amber{% endif %}"
+        x-show="!errorBannerDismissed"
+        role="alert"
+      >
+        <div class="capture-fallback-banner-body">
+          <div class="guru-meditation-heading mono">
+            <div class="guru-meditation-failure-line">{{ t("capture.guru_failure_line") }}</div>
+            <div class="guru-meditation-code-line">{{ t("capture.guru_code_prefix") }}</div>
+          </div>
+          <div class="capture-fallback-banner-title capture-standard-only">
+            {{ icon("alert-triangle", size=16) }}
+            <strong>{{ t("capture.fallback_banner_title") }}</strong>
+          </div>
+          <p class="capture-fallback-banner-reason">
+            {{ outcome.warning or t("capture.fallback_notice") }}
+          </p>
+          <p class="capture-fallback-banner-hint capture-standard-only">
+            {{ t("capture.fallback_preserved_hint") }}
+          </p>
+        </div>
+
+        <div class="capture-fallback-banner-actions">
+          {% if eff_staged_url or eff_prompt %}
+            <button
+              type="button"
+              id="fallback-retry-ai-btn"
+              class="btn btn-primary capture-fallback-action-btn"
+              @click="onFallbackRetryClick($event)"
+              hx-post="/items/capture/jobs/reanalyze-ai"
+              hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+              hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden, #inspector-ai-provider-override, #inspector-ai-model-override"
+              hx-target="#capture-review-stage"
+              hx-swap="innerHTML"
+            >
+              {{ icon("refresh-cw", size=14) }}
+              <span>{{ t("capture.fallback_retry_btn") }}</span>
+            </button>
+          {% endif %}
+
+          {% if current_user is defined and current_user.has_permission("system:admin") %}
+            <a
+              href="/admin?tab=llm"
+              id="fallback-ai-settings-btn"
+              class="btn capture-fallback-action-btn"
+            >
+              {{ icon("settings", size=14) }}
+              <span>{{ t("capture.fallback_settings_btn") }}</span>
+            </a>
+          {% endif %}
+
+          <button
+            type="button"
+            id="fallback-ignore-error-btn"
+            data-testid="fallback-ignore-error-btn"
+            class="btn capture-fallback-action-btn capture-fallback-ignore-btn"
+            @click="dismissErrorBanner()"
+            title="{{ t('capture.fallback_ignore_title') }}"
+            aria-label="{{ t('capture.fallback_ignore_title') }}"
+          >
+            {{ icon("x", size=14) }}
+            <span>{{ t("capture.fallback_ignore_btn") }}</span>
+          </button>
+        </div>
+      </div>
+    {% endif %}
 
     <datalist id="existing-categories-datalist">
       {% for _cid, parts in cat_paths.items() %}
@@ -519,44 +632,38 @@
                       </svg>
                     </button>
 
-                    {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-                      <button
-                        type="button"
-                        id="stage-analyze-full-ai-btn"
-                        data-testid="analyze-full-ai-toolbar-btn"
-                        class="btn btn-accent visual-tool-btn visual-analyze-ai-btn"
-                        @click="discardPreScanForFullAi()"
-                        hx-post="/items/capture/jobs/reanalyze-ai"
-                        hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
-                        hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden"
-                        hx-target="#capture-review-stage"
-                        hx-swap="innerHTML"
-                        aria-label="{{ t('capture.analyze_full_ai_title') }}"
-                        title="{{ t('capture.analyze_full_ai_title') }}"
-                      >
-                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
-                          <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
-                        </svg>
-                        <span>{{ t("capture.analyze_full_ai_short") }}</span>
-                      </button>
+                    {% set is_prescan_or_fallback = (outcome is defined and outcome and (outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") or outcome.used_fallback)) %}
+                    <button
+                      type="button"
+                      id="stage-analyze-full-ai-btn"
+                      data-testid="analyze-full-ai-toolbar-btn"
+                      class="btn visual-tool-btn {{ 'btn-accent visual-analyze-ai-btn' if is_prescan_or_fallback else 'visual-reanalyze-ai-btn' }}"
+                      @click="openReanalyzeConfirm()"
+                      aria-label="{{ t('capture.analyze_full_ai_title') }}"
+                      title="{{ t('capture.analyze_full_ai_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
+                        <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
+                      </svg>
+                      <span>{{ t("capture.analyze_full_ai_short") }}</span>
+                    </button>
 
-                      <button
-                        type="button"
-                        id="inspector-ai-note-toggle-btn"
-                        class="btn visual-tool-btn visual-icon-only-btn visual-ai-note-btn"
-                        :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
-                        :aria-expanded="aiNoteOpen.toString()"
-                        @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
-                        aria-label="{{ t('capture.add_note_icon_title') }}"
-                        title="{{ t('capture.add_note_icon_title') }}"
-                      >
-                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"></path>
-                          <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                        </svg>
-                      </button>
-                    {% endif %}
+                    <button
+                      type="button"
+                      id="inspector-ai-note-toggle-btn"
+                      class="btn visual-tool-btn visual-icon-only-btn visual-ai-note-btn"
+                      :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
+                      :aria-expanded="aiNoteOpen.toString()"
+                      @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
+                      aria-label="{{ t('capture.add_note_icon_title') }}"
+                      title="{{ t('capture.add_note_icon_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"></path>
+                        <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                      </svg>
+                    </button>
 
                     <span
                       class="visual-toolbar-divider"
@@ -585,27 +692,25 @@
                   </div>
                 </div>
 
-                {% if outcome is defined and outcome and outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") %}
-                  <div
-                    class="visual-ai-inline-note"
-                    data-testid="visual-ai-note-overlay"
-                    x-show="aiNoteOpen"
-                    {% if not eff_prompt %}x-cloak{% endif %}
+                <div
+                  class="visual-ai-inline-note"
+                  data-testid="visual-ai-note-overlay"
+                  x-show="aiNoteOpen"
+                  {% if not eff_prompt %}x-cloak{% endif %}
+                >
+                  <input
+                    type="text"
+                    id="inspector-ai-prompt-input"
+                    x-ref="inspectorAiHintInput"
+                    x-model="aiPromptHint"
+                    @input.stop
+                    @change.stop
+                    @keydown.enter.prevent.stop="openReanalyzeConfirm()"
+                    @keydown.escape.prevent.stop="aiNoteOpen = false"
+                    placeholder="{{ t('capture.note_hint_placeholder') }}"
+                    aria-label="{{ t('capture.note_hint_label') }}"
                   >
-                    <input
-                      type="text"
-                      id="inspector-ai-prompt-input"
-                      x-ref="inspectorAiHintInput"
-                      x-model="aiPromptHint"
-                      @input.stop
-                      @change.stop
-                      @keydown.enter.prevent.stop="triggerFullAiReanalyze()"
-                      @keydown.escape.prevent.stop="aiNoteOpen = false"
-                      placeholder="{{ t('capture.note_hint_placeholder') }}"
-                      aria-label="{{ t('capture.note_hint_label') }}"
-                    >
-                  </div>
-                {% endif %}
+                </div>
               </div>
             {% endif %}
 
@@ -1826,9 +1931,16 @@
               ></span>
 
               {% if outcome is defined and outcome and outcome.used_fallback %}
-                <span class="inspector-telemetry-fallback" title="{{ outcome.warning or t('capture.fallback_notice') }}">
-                  · {{ icon("alert-triangle", size=13) }} {{ t("capture.fallback_short") }}
-                </span>
+                <span aria-hidden="true" class="inspector-telemetry-sep"> · </span>
+                <button
+                  type="button"
+                  id="telemetry-restore-error-banner-btn"
+                  data-testid="telemetry-fallback-indicator"
+                  class="inspector-telemetry-fallback inspector-telemetry-fallback-btn mono"
+                  @click="restoreErrorBanner()"
+                  :aria-expanded="(!errorBannerDismissed).toString()"
+                  title="{{ (outcome.warning ~ ' — ' ~ t('capture.fallback_restore_title')) if outcome.warning else t('capture.fallback_restore_title') }}"
+                ><span aria-hidden="true">⚠</span> <span>{{ t("capture.fallback_statusbar") }}</span></button>
               {% endif %}
             </span>
           </div>
@@ -1928,6 +2040,110 @@
 
         <div class="empty-state" x-show="!loading && results.length === 0" x-cloak style="margin-top: 12px;">
           <p style="margin: 0;">{{ t("footprints.no_results") }}</p>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Confirm Re-run AI Analysis & Overwrite Boxes + Optional Model Switch -->
+    <dialog
+      x-ref="reanalyzeConfirmDialog"
+      id="reanalyze-ai-confirm-dialog"
+      data-testid="reanalyze-ai-confirm-dialog"
+      class="kiosk-dialog reanalyze-confirm-dialog"
+      aria-labelledby="reanalyze-modal-title"
+      @click="if ($event.target === $el) closeReanalyzeConfirm()"
+    >
+      <div class="dialog-header">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          {{ icon("alert-triangle", size=18) }}
+          <h3 id="reanalyze-modal-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright);">
+            {{ t("capture.reanalyze_confirm_title") }}
+          </h3>
+        </div>
+        <button type="button" class="btn" @click="closeReanalyzeConfirm()">{{ t("common.close") }}</button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 14px;">
+          <p
+            style="margin: 0; font-size: 0.84rem; line-height: 1.45;"
+            x-text="reanalyzeOverwriteWarningText()"
+          >{{ t("capture.reanalyze_confirm_warn_boxes", count=(box_list | length) or 1) }}</p>
+        </div>
+
+        <div class="reanalyze-model-grid">
+          <div class="field-group" style="margin-block-end: 0;">
+            <label for="reanalyze-provider-select">{{ t("capture.reanalyze_provider_label") }}</label>
+            <select
+              id="reanalyze-provider-select"
+              x-model="reanalyzeProvider"
+              @change="loadReanalyzeModels(reanalyzeProvider)"
+            >
+              <option value="openai_compatible">{{ t("admin.provider_openai") }}</option>
+              <option value="gemini">{{ t("admin.provider_gemini") }}</option>
+              <option value="anthropic">{{ t("admin.provider_anthropic") }}</option>
+            </select>
+          </div>
+
+          <div class="field-group" style="margin-block-end: 0;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+              <label for="reanalyze-model-select" style="margin-bottom: 0;">{{ t("capture.reanalyze_model_label") }}</label>
+              <span class="spinner" x-show="reanalyzeModelsLoading" x-cloak style="width: 13px; height: 13px;" aria-hidden="true"></span>
+            </div>
+            <select
+              id="reanalyze-model-select"
+              class="mono"
+              x-model="reanalyzeModel"
+            >
+              <template x-for="mName in reanalyzeModels" :key="mName">
+                <option :value="mName" :selected="mName === reanalyzeModel" x-text="mName"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-group" style="margin-top: 12px; margin-block-end: 14px;">
+          <label for="reanalyze-prompt-hint-input">{{ t("capture.note_hint_label") }}</label>
+          <input
+            type="text"
+            id="reanalyze-prompt-hint-input"
+            x-model="aiPromptHint"
+            @keydown.enter.prevent="triggerConfirmReanalyzeBtn()"
+            placeholder="{{ t('capture.note_hint_placeholder') }}"
+          >
+        </div>
+
+        <div class="reanalyze-confirm-actions">
+          {% if current_user is defined and current_user.has_permission("system:admin") %}
+            <a href="/admin" class="btn" style="margin-inline-end: auto;">
+              {{ icon("settings", size=14) }}
+              <span>{{ t("capture.fallback_settings_btn") }}</span>
+            </a>
+          {% endif %}
+
+          <button
+            type="button"
+            class="btn"
+            @click="closeReanalyzeConfirm()"
+          >
+            {{ t("common.cancel") }}
+          </button>
+
+          <button
+            type="button"
+            id="confirm-reanalyze-ai-btn"
+            data-testid="confirm-reanalyze-ai-btn"
+            class="btn btn-accent"
+            @click="confirmFullAiReanalyze()"
+            hx-post="/items/capture/jobs/reanalyze-ai"
+            hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
+            hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden, #inspector-ai-provider-override, #inspector-ai-model-override"
+            hx-target="#capture-review-stage"
+            hx-swap="innerHTML"
+          >
+            {{ icon("sparkles", size=15) }}
+            <span>{{ t("capture.reanalyze_confirm_btn") }}</span>
+          </button>
         </div>
       </div>
     </dialog>

@@ -4,6 +4,7 @@
   lang="{{ locale }}"
   data-theme="{{ theme_ctx.initial_base_theme }}"
   data-theme-mode="{{ theme_ctx.default_theme_mode }}"
+  data-error-style="{{ theme_ctx.initial_error_style }}"
   {% if theme_ctx.active_custom_theme %}data-custom-theme="{{ theme_ctx.active_custom_theme.id }}"{% endif %}
 >
 <head>
@@ -17,7 +18,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=50">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=56">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -26,6 +27,7 @@
 
   <script>
     window.BEAKER_DEFAULT_THEME = {{ theme_ctx.default_theme_mode | tojson }};
+    window.BEAKER_ERROR_BANNER_STYLE = {{ theme_ctx.global_error_banner_style | tojson }};
     window.BEAKER_THEMES = {{ theme_registry_json | safe }};
     (function () {
       try {
@@ -56,6 +58,8 @@
         } else {
           root.removeAttribute("data-custom-theme");
         }
+        var errStyle = (window.BEAKER_ERROR_BANNER_STYLE === "guru" || (customEntry && customEntry.error_style === "guru")) ? "guru" : "standard";
+        root.setAttribute("data-error-style", errStyle);
         var meta = document.querySelector('meta[name="color-scheme"]');
         if (meta) meta.setAttribute("content", base);
 
@@ -87,8 +91,8 @@
 
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
-  <script src="/static/js/resistor_scanner.js?v=35" defer></script>
-  <script src="/static/js/beaker.js?v=44" defer></script>
+  <script src="/static/js/resistor_scanner.js?v=37" defer></script>
+  <script src="/static/js/beaker.js?v=49" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
