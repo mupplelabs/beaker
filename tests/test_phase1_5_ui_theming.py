@@ -1160,7 +1160,8 @@ async def test_custom_theme_error_style_guru_header_and_global_override_switch(
 
     themes_page = await client.get("/admin?tab=themes")
     assert themes_page.status_code == 200
-    assert "Guru Meditation (Amiga)" in themes_page.text
+    assert ">Guru Meditation<" in themes_page.text
+    assert "Guru Meditation (Amiga)" not in themes_page.text
     assert 'id="guru-meditation-enabled-toggle"' in themes_page.text
     assert 'id="error-banner-style-standard"' not in themes_page.text
     assert 'id="error-banner-style-guru"' not in themes_page.text
