@@ -288,14 +288,11 @@
       >
         <div class="capture-fallback-banner-body">
           <div class="capture-fallback-banner-title">
-            {{ icon("alert-triangle", size=16) }}
+            {{ icon("alert-triangle", size=15) }}
             <strong>{{ t("capture.fallback_banner_title") }}</strong>
           </div>
           <p class="capture-fallback-banner-reason">
             {{ outcome.warning or t("capture.fallback_notice") }}
-          </p>
-          <p class="capture-fallback-banner-hint">
-            {{ t("capture.fallback_preserved_hint") }}
           </p>
         </div>
 
@@ -304,16 +301,17 @@
             <button
               type="button"
               id="fallback-retry-ai-btn"
-              class="btn btn-primary capture-fallback-action-btn"
+              class="btn btn-primary capture-fallback-action-btn capture-fallback-icon-btn"
               @click="onFallbackRetryClick($event)"
               hx-post="/items/capture/jobs/reanalyze-ai"
               hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
               hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden, #inspector-ai-provider-override, #inspector-ai-model-override"
               hx-target="#capture-review-stage"
               hx-swap="innerHTML"
+              title="{{ t('capture.fallback_retry_btn') }}"
+              aria-label="{{ t('capture.fallback_retry_btn') }}"
             >
-              <span>{{ icon("refresh-cw", size=14) }}</span>
-              <span>{{ t("capture.fallback_retry_btn") }}</span>
+              {{ icon("refresh-cw", size=16) }}
             </button>
           {% endif %}
 
@@ -321,10 +319,11 @@
             <a
               href="/admin?tab=llm"
               id="fallback-ai-settings-btn"
-              class="btn capture-fallback-action-btn"
+              class="btn capture-fallback-action-btn capture-fallback-icon-btn"
+              title="{{ t('capture.fallback_settings_btn') }}"
+              aria-label="{{ t('capture.fallback_settings_btn') }}"
             >
-              <span>{{ icon("settings", size=14) }}</span>
-              <span>{{ t("capture.fallback_settings_btn") }}</span>
+              {{ icon("settings", size=16) }}
             </a>
           {% endif %}
 
@@ -332,13 +331,12 @@
             type="button"
             id="fallback-ignore-error-btn"
             data-testid="fallback-ignore-error-btn"
-            class="btn capture-fallback-action-btn capture-fallback-ignore-btn"
+            class="btn capture-fallback-action-btn capture-fallback-icon-btn capture-fallback-ignore-btn"
             @click="dismissErrorBanner()"
             title="{{ t('capture.fallback_ignore_title') }}"
             aria-label="{{ t('capture.fallback_ignore_title') }}"
           >
-            <span>{{ icon("x", size=14) }}</span>
-            <span>{{ t("capture.fallback_ignore_btn") }}</span>
+            {{ icon("x", size=16) }}
           </button>
         </div>
       </div>

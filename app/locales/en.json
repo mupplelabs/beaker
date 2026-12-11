@@ -300,7 +300,7 @@
     "fallback_statusbar_compact": "AI offline",
     "fallback_restore_title": "Show error banner again",
     "guru_failure_line": "Software Failure.   Use the alert controls below to continue.",
-    "fallback_notice": "Vision/Text LLM endpoint was unreachable — pre-filled using BEAKER's offline heuristic parser. Your photo and input are preserved below.",
+    "fallback_notice": "AI endpoint unreachable — pre-filled via offline heuristic.",
     "new_category_alert": "New Category Path Proposed",
     "new_category_desc": "This category path does not exist yet and will be created when you confirm.",
     "approve_new_category": "Approve & create this new category path",

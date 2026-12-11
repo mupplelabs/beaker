@@ -1095,10 +1095,15 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     assert "alert-banner-amber" in std_html
     assert "alert-guru-meditation" not in std_html
     assert 'x-show="!errorBannerDismissed"' in std_html
+    assert 'id="fallback-retry-ai-btn"' in std_html
+    assert 'id="fallback-ai-settings-btn"' in std_html
     assert 'id="fallback-ignore-error-btn"' in std_html
-    assert "Erneut mit KI versuchen" in std_html
-    assert "KI-Einstellungen" in std_html
-    assert ">Ignorieren<" in std_html
+    assert 'title="Erneut mit KI versuchen"' in std_html
+    assert 'title="KI-Einstellungen"' in std_html
+    assert 'title="Fehlerbanner ausblenden und im Offline-Entwurf weiterarbeiten"' in std_html
+    assert "capture-fallback-banner-hint" not in std_html
+    assert "Dein Foto bleibt erhalten." not in std_html
+    assert ">Ignorieren<" not in std_html
     assert 'id="telemetry-restore-error-banner-btn"' in std_html
     assert "Offline-Heuristik · KI-Anbieter nicht erreichbar" in std_html
     assert '>KI offline<' in std_html
@@ -1177,12 +1182,13 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
     assert m2 is not None, "Expected 8+8 uppercase hex Guru Meditation UUID on occurrence 2"
     assert m1.group(1) != m2.group(1), "Expected freshly generated random UUID on each error occurrence"
 
-    # Regular BEAKER banner remains below in standard BEAKER design with all 3 localized buttons
+    # Regular BEAKER banner remains below in standard BEAKER design with compact 2-line text and 3 icon-only buttons
     assert 'class="alert-banner capture-fallback-banner alert-banner-amber"' in p1
     assert "alert-guru-meditation" not in p1
-    assert "Erneut mit KI versuchen" in p1
-    assert "KI-Einstellungen" in p1
-    assert ">Ignorieren<" in p1
+    assert 'title="Erneut mit KI versuchen"' in p1
+    assert 'title="KI-Einstellungen"' in p1
+    assert 'title="Fehlerbanner ausblenden und im Offline-Entwurf weiterarbeiten"' in p1
+    assert "capture-fallback-banner-hint" not in p1
     assert "Offline-Heuristik · KI-Anbieter nicht erreichbar" in p1
     assert ">KI offline<" in p1
 

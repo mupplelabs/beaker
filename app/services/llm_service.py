@@ -260,27 +260,15 @@ def describe_llm_provider_error(
 
     if isinstance(root_exc, httpx.ConnectTimeout):
         if is_de:
-            return (
-                f"KI-Server unter {target} antwortet nicht (Verbindungs-Timeout). "
-                "Bitte prüfen, ob der KI-Dienst (z. B. LM Studio / Ollama / vLLM) läuft und im Netzwerk erreichbar ist."
-            )
-        return (
-            f"AI server at {target} did not respond (connection timed out). "
-            "Verify that your AI service (e.g. LM Studio / Ollama / vLLM) is running and reachable on the network."
-        )
+            return f"Keine Antwort von {target} (Verbindungs-Timeout)."
+        return f"No response from {target} (connection timed out)."
 
     if isinstance(root_exc, (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout, httpx.TimeoutException)):
-        model_note_de = f" für Modell „{eff_model}“" if eff_model else ""
-        model_note_en = f' for model "{eff_model}"' if eff_model else ""
+        model_note_de = f" ({eff_model})" if eff_model else ""
+        model_note_en = f" ({eff_model})" if eff_model else ""
         if is_de:
-            return (
-                f"Zeitüberschreitung beim Warten auf die KI-Antwort von {target}{model_note_de} "
-                "(Modell lädt ggf. noch oder die Anfrage dauerte zu lange)."
-            )
-        return (
-            f"Timed out waiting for AI inference response from {target}{model_note_en} "
-            "(model may still be loading or the request took too long)."
-        )
+            return f"Zeitüberschreitung beim Warten auf Antwort von {target}{model_note_de}."
+        return f"Timed out waiting for AI response from {target}{model_note_en}."
 
     is_ip_target = bool(re.search(r"://(?:\d{1,3}\.){3}\d{1,3}(?::|/|$)", target))
     if isinstance(root_exc, httpx.ConnectError):
@@ -290,17 +278,11 @@ def describe_llm_provider_error(
             or "getaddrinfo" in low_msg
         ):
             if is_de:
-                return f"Hostname von {target} konnte nicht aufgelöst werden (DNS-/Netzwerkverbindung oder Base-URL prüfen)."
-            return f"Could not resolve hostname for {target} (check DNS/network connectivity or Base URL)."
+                return f"Hostname von {target} konnte nicht aufgelöst werden."
+            return f"Could not resolve hostname for {target}."
         if is_de:
-            return (
-                f"Verbindung zu {target} abgelehnt bzw. nicht erreichbar — "
-                "bitte prüfen, ob der KI-Server gestartet ist und IP-Adresse/Port stimmen."
-            )
-        return (
-            f"Could not connect to {target} (connection refused or host unreachable) — "
-            "verify that the AI server is started and IP/port are correct."
-        )
+            return f"Verbindung zu {target} abgelehnt — Dienst oder IP/Port prüfen."
+        return f"Could not connect to {target} (connection refused or host unreachable)."
 
     if isinstance(root_exc, httpx.RequestError):
         detail = raw_msg or type(root_exc).__name__

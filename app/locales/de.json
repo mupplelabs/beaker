@@ -300,7 +300,7 @@
     "fallback_statusbar_compact": "KI offline",
     "fallback_restore_title": "Fehlerbanner wieder einblenden",
     "guru_failure_line": "Software Failure.   Use the alert controls below to continue.",
-    "fallback_notice": "Vision-/Text-LLM-Server nicht erreichbar — Entwurf wurde per Offline-Heuristik erstellt. Dein Foto und deine Eingabe bleiben vollständig erhalten.",
+    "fallback_notice": "KI-Endpunkt nicht erreichbar — Entwurf per Offline-Heuristik vorbefüllt.",
     "new_category_alert": "Neue Kategorie vorgeschlagen",
     "new_category_desc": "Dieser Kategoriepfad existiert noch nicht und wird erst beim Speichern angelegt.",
     "approve_new_category": "Neue Kategorie beim Speichern anlegen",
