@@ -80,6 +80,10 @@ Modeled after `mupplelabs/PartLens`, Beaker supports **English (`en`, default)**
   * Each domain plugin may provide optional translation files under `plugins/<module_name>/locales/{en,de}.json` for domain-specific attribute labels and tool UIs.
 * **AI / LLM Output Localization:**
   * Every LLM prompt receives the target language (`target_language: "en" | "de"`). While technical identifiers (`mpn`, `package`, `footprint`, `voltage`) remain standardized, `suggested_name`, `description`, and `category_path` are generated in the active language.
+* **Bilingual Category Index & Taxonomy Resolution (`CategoryResolverService`):**
+  - Categories are keyed by a language-neutral hierarchical `slug` (e.g., `electronics.passives.resistors`) paired with localized labels (`name_en`, `name_de`) and a normalized `aliases` array (e.g., `["Resistor", "Widerstand", "SMD Resistors"]`).
+  - Domain plugins ship curated seed taxonomies (`plugins/<domain>/categories.yaml`) loaded idempotently at startup so common categories exist bilingually out of the box.
+  - Before flagging an LLM-suggested category as *"New Category"*, `CategoryResolverService` matches the normalized suggestion case-insensitively against `slug`, `name_en`, `name_de`, and `aliases` across both languages to prevent duplicate EN/DE entries (such as `"Resistors"` alongside `"Widerstände"`).
 
 ### 3.3 App-Shell, Desktop Master-Detail & Touch-Kiosk Layout
 To support both high-density desktop inventory management and glove-/finger-friendly workbench kiosk terminals without maintaining two separate frontends, Beaker uses an **adaptive full-width App-Shell**:
@@ -158,8 +162,15 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
    * `image_path` (locally stored photo of drawer/shelf for visual orientation).
    * `hardware_config` (JSON, optional: ESP32 IP/host, LED strip index array `[6, 7]`, default color).
    * `location_type` (Enum: `STANDARD`, `COLLECTION` — supports multi-part trays/foam boards with an annotated overview photo and interactive SVG bounding-box overlays linking `{x, y, w, h, item_id}` directly to item detail drawers).
-4. **`Category` (Category Tree):**
-   * `id`, `parent_id`, `name`, `plugin_type` (optional domain filter).
+4. **`Category` (Hierarchical Bilingual Category Index):**
+   - `id` (Integer, Primary Key)
+   - `parent_id` (FK `Category`, nullable — supports multi-level hierarchies such as `Electronics → Passives → Resistors`)
+   - `slug` (String, Unique, Indexed — canonical language-neutral index key, e.g., `"electronics.passives.resistors"`)
+   - `plugin_type` (String, Indexed — e.g., `"electronics"`, `"fasteners"`, `"filament"`, `"literature"`)
+   - `name_en` (String — canonical English display label, fallback when `name_de` is unset)
+   - `name_de` (String, nullable — German display label, fallback to `name_en` when unset)
+   - `aliases` (JSON array of strings — synonyms, abbreviations, and singular/plural variants used by `CategoryResolverService`)
+   - `is_system` (Boolean, default `false` — `true` for seeded plugin taxonomy entries, `false` for user- or AI-created categories)
 5. **`Item` (Item Master Data):**
    * `id`, `plugin_type` (`"electronics"`, `"filament"`, `"fasteners"`, `"literature"`), `name`, `description`.
    * `category_id` (FK `Category`), `unit` (`"pcs"`, `"g"`, `"ml"`), `min_quantity` (global minimum threshold across all locations).
@@ -293,7 +304,10 @@ Every AI inference call (text or vision) receives `target_language` (`"en"` or `
 {
   "suggested_name": "ESP32-WROOM-32D",
   "description": "Wi-Fi + Bluetooth + BLE MCU module, 4MB Flash",
+  "category_slug": "electronics.microcontrollers.esp32",
   "category_path": ["Electronics", "Microcontrollers", "ESP32"],
+  "suggested_category_en": "ESP32",
+  "suggested_category_de": "ESP32",
   "is_new_category": false,
   "suggested_unit": "pcs",
   "attributes": {
