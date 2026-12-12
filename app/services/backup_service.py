@@ -204,6 +204,7 @@ class BackupService:
         for s in summaries:
             it = s.item
             attrs = it.attributes or {}
+            unassigned_qty = max(0.0, float(it.unassigned_quantity or 0.0))
             if s.stocks:
                 for st, _loc, crumb in s.stocks:
                     writer.writerow(
@@ -225,6 +226,26 @@ class BackupService:
                             attrs.get("datasheet_url", ""),
                         ]
                     )
+                if unassigned_qty > 0.0:
+                    writer.writerow(
+                        [
+                            it.code or "",
+                            it.name,
+                            it.description or "",
+                            s.category_path if s.category_path != "—" else "",
+                            "",
+                            unassigned_qty,
+                            it.min_quantity,
+                            it.unit,
+                            attrs.get("value", ""),
+                            attrs.get("footprint", ""),
+                            attrs.get("package", ""),
+                            attrs.get("mpn", ""),
+                            attrs.get("manufacturer", ""),
+                            attrs.get("voltage", ""),
+                            attrs.get("datasheet_url", ""),
+                        ]
+                    )
             else:
                 writer.writerow(
                     [
@@ -233,7 +254,7 @@ class BackupService:
                         it.description or "",
                         s.category_path if s.category_path != "—" else "",
                         "",
-                        0,
+                        unassigned_qty,
                         it.min_quantity,
                         it.unit,
                         attrs.get("value", ""),
@@ -263,6 +284,8 @@ class BackupService:
                     "category_path": s.category_path if s.category_path != "—" else None,
                     "unit": it.unit,
                     "min_quantity": it.min_quantity,
+                    "unassigned_quantity": max(0.0, float(it.unassigned_quantity or 0.0)),
+                    "total_quantity": s.total_quantity,
                     "restock_status": it.restock_status.value,
                     "attributes": it.attributes,
                     "stocks": [

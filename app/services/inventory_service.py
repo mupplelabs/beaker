@@ -179,6 +179,7 @@ class ItemSummaryView:
     total_quantity: float
     stocks: list[tuple[ItemStock, StorageLocation, str]]
     is_low_stock: bool
+    unassigned_quantity: float = 0.0
 
 
 @dataclass
@@ -742,6 +743,7 @@ class InventoryService:
             else:
                 clean_attrs = {k: v for k, v in attributes.items() if v not in (None, "")}
 
+        qty = max(0.0, float(initial_quantity or 0.0))
         item = Item(
             plugin_type=plugin_type,
             name=name.strip(),
@@ -749,6 +751,7 @@ class InventoryService:
             category_id=resolved_cat_id,
             unit=(unit or "pcs").strip(),
             min_quantity=max(0.0, float(min_quantity or 0.0)),
+            unassigned_quantity=qty if storage_location_id is None else 0.0,
             attributes=clean_attrs,
             image_path=image_path,
             created_by_user_id=user_id if user_id > 0 else None,
@@ -759,7 +762,6 @@ class InventoryService:
         item.code = QrService.format_item_code(item.id)
 
         if storage_location_id is not None:
-            qty = max(0.0, float(initial_quantity or 0.0))
             stock = ItemStock(
                 item_id=item.id,
                 storage_location_id=storage_location_id,
@@ -893,6 +895,7 @@ class InventoryService:
             ItemStock.storage_location_id == storage_location_id,
         )
         stock = (await session.execute(stmt)).scalar_one_or_none()
+        was_new_location = stock is None
         old_qty = stock.quantity if stock is not None else 0.0
         if stock is None:
             stock = ItemStock(
@@ -909,6 +912,11 @@ class InventoryService:
         else:
             new_qty = max(0.0, old_qty + float(delta))
             effective_delta = new_qty - old_qty
+
+        unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+        if was_new_location and effective_delta > 0.0 and unassigned_qty > 0.0:
+            transferred = min(unassigned_qty, effective_delta)
+            item.unassigned_quantity = max(0.0, unassigned_qty - transferred)
 
         stock.quantity = new_qty
         if fill_level is not None:
@@ -933,12 +941,38 @@ class InventoryService:
         await session.refresh(stock)
         return stock
 
+    @classmethod
+    async def adjust_unassigned_stock(
+        cls,
+        session: AsyncSession,
+        *,
+        item_id: int,
+        delta: float = 0.0,
+        set_quantity: float | None = None,
+    ) -> Item:
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found")
+        old_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+        if set_quantity is not None:
+            new_qty = max(0.0, float(set_quantity))
+        else:
+            new_qty = max(0.0, old_qty + float(delta))
+        item.unassigned_quantity = new_qty
+        item.updated_at = utcnow()
+        await session.flush()
+        await cls.recalculate_restock_flag(session, item)
+        await session.commit()
+        await session.refresh(item)
+        return item
+
     @staticmethod
     async def recalculate_restock_flag(session: AsyncSession, item: Item) -> None:
         assert item.id is not None
         stmt = select(ItemStock).where(ItemStock.item_id == item.id)
         stocks = list((await session.execute(stmt)).scalars().all())
-        total_qty = sum(s.quantity for s in stocks)
+        unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+        total_qty = sum(s.quantity for s in stocks) + unassigned_qty
         has_low_fill = any(s.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for s in stocks)
         below_min = item.min_quantity > 0 and total_qty <= item.min_quantity
         zero_with_stock_row = bool(stocks) and total_qty <= 0 and item.min_quantity >= 0
@@ -968,7 +1002,8 @@ class InventoryService:
             (st, loc, loc_crumbs.get(loc.id or 0, loc.name))
             for st, loc in rows
         ]
-        total_qty = sum(st.quantity for st, _, _ in stocks)
+        unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+        total_qty = sum(st.quantity for st, _, _ in stocks) + unassigned_qty
         has_low_fill = any(st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in stocks)
         is_low = (
             item.restock_status in (RestockStatus.NEEDED, RestockStatus.ORDERED)
@@ -982,6 +1017,7 @@ class InventoryService:
             total_quantity=total_qty,
             stocks=stocks,
             is_low_stock=is_low,
+            unassigned_quantity=unassigned_qty,
         )
 
     @staticmethod
@@ -1128,7 +1164,8 @@ class InventoryService:
                 if not all(term in haystack for term in parsed_q.free_terms):
                     continue
 
-            total_qty = sum(st.quantity for st, _, _ in item_stocks)
+            unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+            total_qty = sum(st.quantity for st, _, _ in item_stocks) + unassigned_qty
             has_low_fill = any(
                 st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in item_stocks
             )
@@ -1144,6 +1181,7 @@ class InventoryService:
                     total_quantity=total_qty,
                     stocks=item_stocks,
                     is_low_stock=is_low,
+                    unassigned_quantity=unassigned_qty,
                 )
             )
         return results
@@ -1177,7 +1215,8 @@ class InventoryService:
                     location=loc,
                     location_breadcrumb=loc_crumbs.get(loc.id or 0, loc.name),
                     category_path=cat_str,
-                    total_quantity=float(totals.get(item.id, st.quantity) or 0.0),
+                    total_quantity=float(totals.get(item.id, st.quantity) or 0.0)
+                    + max(0.0, float(item.unassigned_quantity or 0.0)),
                 )
             )
         return out

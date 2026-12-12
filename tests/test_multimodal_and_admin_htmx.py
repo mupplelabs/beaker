@@ -731,3 +731,174 @@ async def test_multi_component_photo_grouping_and_batch_creation(client: AsyncCl
         i2 = (await session.execute(select(Item).where(Item.name == "LM358P Dual Op-Amp"))).scalar_one()
         assert i1.image_path is not None and i1.image_path.startswith("/uploads/item_")
         assert i2.image_path == i1.image_path
+
+
+@pytest.mark.asyncio
+async def test_inspector_import_preserves_detected_quantity_without_location(client: AsyncClient) -> None:
+    # 1. Single-part Inspector save (/items/create) without selecting a storage location
+    single_resp = await client.post(
+        "/items/create",
+        data={
+            "name": "470 kOhm Widerstand",
+            "description": "Bedrahteter Kohleschicht-Widerstand, 470 kΩ ±5%",
+            "category_path_str": "Electronics > Resistors",
+            "approve_new_category": "true",
+            "storage_location_id": "",
+            "initial_quantity": "8",
+            "min_quantity": "2",
+            "unit": "pcs",
+            "attr_component_class": "resistor",
+            "attr_value": "470 kΩ ±5%",
+            "attr_package": "Axial",
+            "attr_footprint": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal",
+        },
+        follow_redirects=False,
+    )
+    assert single_resp.status_code == 303
+    single_url = single_resp.headers["location"]
+    single_id = int(single_url.rsplit("/", 1)[-1])
+
+    # 2. Multi-part Inspector save (/items/create-batch) without selecting storage locations
+    batch_resp = await client.post(
+        "/items/create-batch",
+        data={
+            "staged_image_url": "",
+            "item_count": "2",
+            "include__0": "true",
+            "name__0": "TL072CP",
+            "category_path_str__0": "Electronics > Integrated Circuits (ICs)",
+            "approve_new_category__0": "true",
+            "storage_location_id__0": "",
+            "initial_quantity__0": "4",
+            "min_quantity__0": "2",
+            "unit__0": "pcs",
+            "attr_mpn__0": "TL072CP",
+            "include__1": "true",
+            "name__1": "LT1013CP",
+            "category_path_str__1": "Electronics > Integrated Circuits (ICs)",
+            "approve_new_category__1": "true",
+            "storage_location_id__1": "",
+            "initial_quantity__1": "3",
+            "min_quantity__1": "2",
+            "unit__1": "pcs",
+            "attr_mpn__1": "LT1013CP",
+        },
+        follow_redirects=False,
+    )
+    assert batch_resp.status_code == 303
+
+    items_resp = await client.get("/api/items")
+    assert items_resp.status_code == 200
+    by_name = {it["name"]: it for it in items_resp.json()}
+
+    assert by_name["470 kOhm Widerstand"]["total_quantity"] == 8.0
+    assert by_name["470 kOhm Widerstand"]["restock_status"] == "OK"
+    assert by_name["470 kOhm Widerstand"]["is_low_stock"] is False
+
+    assert by_name["TL072CP"]["total_quantity"] == 4.0
+    assert by_name["TL072CP"]["restock_status"] == "OK"
+    assert by_name["LT1013CP"]["total_quantity"] == 3.0
+    assert by_name["LT1013CP"]["restock_status"] == "OK"
+
+    # 3. Detail view displays 8 pcs and prefills bin assignment quantity with 8
+    bin_resp = await client.post("/api/locations", json={"name": "Sortimentkasten 1"})
+    assert bin_resp.status_code == 201
+    bin_id = bin_resp.json()["id"]
+
+    detail_resp = await client.get(single_url)
+    assert detail_resp.status_code == 200
+    assert "8 pcs" in detail_resp.text
+    assert 'value="8"' in detail_resp.text
+
+    # 4. Assigning a bin transfers the unassigned stock into the bin without double-counting
+    assign_resp = await client.post(
+        "/stocks/adjust",
+        data={
+            "item_id": str(single_id),
+            "storage_location_id": str(bin_id),
+            "delta": "8",
+        },
+        follow_redirects=False,
+    )
+    assert assign_resp.status_code == 303
+
+    items_after = {it["name"]: it for it in (await client.get("/api/items")).json()}
+    assert items_after["470 kOhm Widerstand"]["total_quantity"] == 8.0
+
+    # Subsequent +1 adjustment on the assigned bin increments total stock to 9
+    await client.post(
+        "/stocks/adjust",
+        data={
+            "item_id": str(single_id),
+            "storage_location_id": str(bin_id),
+            "delta": "1",
+        },
+        follow_redirects=False,
+    )
+    items_final = {it["name"]: it for it in (await client.get("/api/items")).json()}
+    assert items_final["470 kOhm Widerstand"]["total_quantity"] == 9.0
+
+
+@pytest.mark.asyncio
+async def test_multi_group_batch_import_shows_all_groups_even_with_many_low_stock_items(
+    client: AsyncClient,
+) -> None:
+    # Seed > 12 existing low-stock items so low-stock entries exceed the 12-row dashboard cap
+    for idx in range(14):
+        resp = await client.post(
+            "/api/items",
+            json={
+                "name": f"Legacy Low Stock Part {idx}",
+                "unit": "pcs",
+                "min_quantity": 2,
+                "initial_quantity": 0,
+            },
+        )
+        assert resp.status_code == 201
+
+    bin_a = (await client.post("/api/locations", json={"name": "Fach 1"})).json()
+    bin_b = (await client.post("/api/locations", json={"name": "Fach 2"})).json()
+
+    # Batch-import 2 component groups: TL072CP (qty=2 <= min=2) and LT1013CP (qty=4 > min=2)
+    batch_resp = await client.post(
+        "/items/create-batch",
+        data={
+            "staged_image_url": "",
+            "item_count": "2",
+            "include__0": "true",
+            "name__0": "TL072CP Batch Group",
+            "category_path_str__0": "Electronics > Integrated Circuits (ICs)",
+            "approve_new_category__0": "true",
+            "storage_location_id__0": str(bin_b["id"]),
+            "initial_quantity__0": "2",
+            "min_quantity__0": "2",
+            "unit__0": "pcs",
+            "attr_mpn__0": "TL072CP",
+            "include__1": "true",
+            "name__1": "LT1013CP Batch Group",
+            "category_path_str__1": "Electronics > Integrated Circuits (ICs)",
+            "approve_new_category__1": "true",
+            "storage_location_id__1": str(bin_a["id"]),
+            "initial_quantity__1": "4",
+            "min_quantity__1": "2",
+            "unit__1": "pcs",
+            "attr_mpn__1": "LT1013CP",
+        },
+        follow_redirects=False,
+    )
+    assert batch_resp.status_code == 303
+    assert batch_resp.headers["location"] == "/?batch_created=2"
+
+    all_items = {it["name"]: it for it in (await client.get("/api/items")).json()}
+    tl_item = all_items["TL072CP Batch Group"]
+    lt_item = all_items["LT1013CP Batch Group"]
+    assert tl_item["total_quantity"] == 2.0
+    assert lt_item["total_quantity"] == 4.0
+
+    # Landing page /?batch_created=2 must display BOTH newly imported component groups
+    dash_resp = await client.get(batch_resp.headers["location"])
+    assert dash_resp.status_code == 200
+    assert f'id="dash-item-row-{tl_item["id"]}"' in dash_resp.text
+    assert f'id="dash-item-row-{lt_item["id"]}"' in dash_resp.text
+
+

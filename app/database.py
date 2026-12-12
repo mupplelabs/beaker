@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -88,6 +88,16 @@ async def configure_engine(database_url: str) -> AsyncEngine:
     return _engine
 
 
+def _ensure_legacy_columns(sync_conn: Any) -> None:
+    inspector = inspect(sync_conn)
+    if inspector.has_table("items"):
+        existing_cols = {col["name"] for col in inspector.get_columns("items")}
+        if "unassigned_quantity" not in existing_cols:
+            sync_conn.execute(
+                text("ALTER TABLE items ADD COLUMN unassigned_quantity FLOAT NOT NULL DEFAULT 0.0")
+            )
+
+
 async def init_db() -> None:
     """Ensure all SQLModel tables exist (safe idempotent fallback alongside Alembic)."""
     import app.models  # noqa: F401
@@ -95,6 +105,7 @@ async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
+        await conn.run_sync(_ensure_legacy_columns)
 
 
 async def dispose_engine() -> None:

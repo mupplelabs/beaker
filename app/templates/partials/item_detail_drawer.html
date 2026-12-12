@@ -102,8 +102,8 @@
           </div>
         </div>
 
-        {% if summary.stocks %}
-          {% set primary_st, primary_loc, _primary_crumb = summary.stocks[0] %}
+        {% if summary.stocks or summary.unassigned_quantity > 0 %}
+          {% set primary_loc_id = summary.stocks[0][1].id if summary.stocks else "" %}
           <div class="drawer-stock-quick">
             <form
               method="POST"
@@ -113,7 +113,7 @@
               hx-swap="innerHTML"
             >
               <input type="hidden" name="item_id" value="{{ item.id }}">
-              <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+              <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
               <input type="hidden" name="delta" value="-1">
               <input type="hidden" name="view_mode" value="item_drawer">
               <button
@@ -131,7 +131,7 @@
               hx-swap="innerHTML"
             >
               <input type="hidden" name="item_id" value="{{ item.id }}">
-              <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+              <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
               <input type="hidden" name="delta" value="1">
               <input type="hidden" name="view_mode" value="item_drawer">
               <button

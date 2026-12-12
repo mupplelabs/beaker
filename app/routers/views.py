@@ -407,10 +407,16 @@ async def kiosk_dashboard(
         location_id=loc_int,
     )
     if not q.strip() and cat_int is None and loc_int is None:
-        dashboard_items = sorted(
-            items,
-            key=lambda s: (not s.is_low_stock, -(s.item.id or 0)),
-        )[:12]
+        recent_quota = max(6, int(batch_created or 0))
+        max_rows = max(12, recent_quota)
+        recent_slice = items[:recent_quota]
+        seen_ids = {s.item.id for s in recent_slice if s.item.id is not None}
+        low_stock_rest = [
+            s for s in items if s.is_low_stock and s.item.id not in seen_ids
+        ]
+        seen_ids.update(s.item.id for s in low_stock_rest if s.item.id is not None)
+        other_rest = [s for s in items if s.item.id not in seen_ids]
+        dashboard_items = (recent_slice + low_stock_rest + other_rest)[:max_rows]
     else:
         dashboard_items = items
 
@@ -2506,26 +2512,35 @@ async def item_detail_view(
 async def adjust_stock_htmx(
     request: Request,
     item_id: int = Form(...),
-    storage_location_id: int = Form(...),
+    storage_location_id: str = Form(default=""),
     delta: float = Form(default=0.0),
     view_mode: str = Form(default="location_row"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
 ) -> Response:
-    await InventoryService.adjust_stock(
-        session,
-        item_id=item_id,
-        storage_location_id=storage_location_id,
-        user_id=current_user.id,
-        delta=delta,
-        reason=TransactionReason.USAGE if delta < 0 else TransactionReason.INVENTORY,
-    )
+    loc_raw = storage_location_id.strip()
+    loc_int = int(loc_raw) if loc_raw.isdigit() else None
+    if loc_int is not None:
+        await InventoryService.adjust_stock(
+            session,
+            item_id=item_id,
+            storage_location_id=loc_int,
+            user_id=current_user.id,
+            delta=delta,
+            reason=TransactionReason.USAGE if delta < 0 else TransactionReason.INVENTORY,
+        )
+    else:
+        await InventoryService.adjust_unassigned_stock(
+            session,
+            item_id=item_id,
+            delta=delta,
+        )
 
     if request.headers.get("HX-Request") != "true":
         referer = request.headers.get("referer") or f"/items/{item_id}"
         return RedirectResponse(url=referer, status_code=303)
 
-    if view_mode in ("dashboard_card", "dashboard_row", "inventory_row", "item_drawer"):
+    if loc_int is None or view_mode in ("dashboard_card", "dashboard_row", "inventory_row", "item_drawer"):
         summary = await InventoryService.get_item_summary(session, item_id)
         if summary is None:
             return HTMLResponse("")
@@ -2545,7 +2560,7 @@ async def adjust_stock_htmx(
         ctx = await _base_context(request, session, current_user, s=summary)
         return templates.TemplateResponse(request, "partials/item_card.html", ctx)
 
-    rows = await InventoryService.get_location_stocks(session, storage_location_id)
+    rows = await InventoryService.get_location_stocks(session, loc_int)
     matched = next((r for r in rows if r.item.id == item_id), None)
     if matched is None:
         return HTMLResponse("")

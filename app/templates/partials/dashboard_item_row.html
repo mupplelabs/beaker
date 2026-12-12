@@ -59,8 +59,8 @@
   </td>
 
   <td class="td-card-actions">
-    {% if s.stocks %}
-      {% set primary_loc = s.stocks[0][1] %}
+    {% if s.stocks or s.unassigned_quantity > 0 %}
+      {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
       <div style="display: flex; justify-content: flex-end; gap: 8px;">
         <form
           method="POST"
@@ -70,7 +70,7 @@
           hx-swap="outerHTML"
         >
           <input type="hidden" name="item_id" value="{{ s.item.id }}">
-          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
           <input type="hidden" name="delta" value="-1">
           <input type="hidden" name="view_mode" value="dashboard_row">
           <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ s.item.name }}">−1</button>
@@ -84,7 +84,7 @@
           hx-swap="outerHTML"
         >
           <input type="hidden" name="item_id" value="{{ s.item.id }}">
-          <input type="hidden" name="storage_location_id" value="{{ primary_loc.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
           <input type="hidden" name="delta" value="1">
           <input type="hidden" name="view_mode" value="dashboard_row">
           <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ s.item.name }}">+1</button>

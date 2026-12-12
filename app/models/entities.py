@@ -109,6 +109,7 @@ class Item(SQLModel, table=True):
     category_id: int | None = Field(default=None, foreign_key="categories.id", index=True)
     unit: str = Field(default="pcs", max_length=24)
     min_quantity: float = Field(default=0.0)
+    unassigned_quantity: float = Field(default=0.0)
     restock_status: RestockStatus = Field(default=RestockStatus.OK, index=True)
     restock_note: str | None = Field(default=None, max_length=512)
     attributes: dict[str, Any] = Field(
