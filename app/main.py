@@ -8,7 +8,12 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import api_router, views_router
-from app.services import AuthService, InventoryService, get_theme_loader_service
+from app.services import (
+    AuthService,
+    CategoryResolverService,
+    InventoryService,
+    get_theme_loader_service,
+)
 
 
 @asynccontextmanager
@@ -25,6 +30,7 @@ async def lifespan(_app: FastAPI):
     session_factory = get_session_factory()
     async with session_factory() as session:
         await AuthService.bootstrap_defaults(session)
+        await CategoryResolverService.seed_all_plugins(session)
         await InventoryService.bootstrap_starter_taxonomy(session)
 
     yield

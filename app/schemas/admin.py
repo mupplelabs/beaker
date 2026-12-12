@@ -57,7 +57,9 @@ class GenericSettingsUpdateRequest(BaseModel):
 
 
 class CategoryRenameRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
+    name: str | None = Field(default=None, max_length=120)
+    name_en: str | None = Field(default=None, max_length=120)
+    name_de: str | None = Field(default=None, max_length=120)
 
 
 class CategoryMergeRequest(BaseModel):

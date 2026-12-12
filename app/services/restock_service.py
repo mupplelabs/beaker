@@ -27,8 +27,13 @@ class RestockService:
     """Restock / shopping list workflow, status transitions, stock receipt, and CSV export."""
 
     @classmethod
-    async def list_restock_items(cls, session: AsyncSession) -> list[RestockEntry]:
-        all_summaries = await InventoryService.search_items(session)
+    async def list_restock_items(
+        cls,
+        session: AsyncSession,
+        *,
+        locale: str = "en",
+    ) -> list[RestockEntry]:
+        all_summaries = await InventoryService.search_items(session, locale=locale)
         entries: list[RestockEntry] = []
         for s in all_summaries:
             if s.is_low_stock:

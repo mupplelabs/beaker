@@ -1,0 +1,266 @@
+# Curated bilingual starter taxonomy for the Electronics domain plugin (SPEC.md Sections 3.2 & 5.2 #4)
+plugin_type: electronics
+categories:
+  - slug: electronics
+    parent_slug: null
+    name_en: Electronics
+    name_de: Elektronik
+    aliases:
+      - Electronic Components
+      - Elektronikbauteile
+      - Bauteile
+
+  - slug: electronics.passives
+    parent_slug: electronics
+    name_en: Passives
+    name_de: Passive Bauteile
+    aliases:
+      - Passive Components
+      - Passive Bauelemente
+      - Passive
+
+  - slug: electronics.passives.resistors
+    parent_slug: electronics.passives
+    name_en: Resistors
+    name_de: Widerstände
+    aliases:
+      - Resistor
+      - Widerstand
+      - SMD Resistors
+      - SMD-Widerstände
+      - Through-Hole Resistors
+      - THT-Widerstände
+      - Potentiometers
+      - Potentiometer
+      - Trimmer
+
+  - slug: electronics.passives.capacitors
+    parent_slug: electronics.passives
+    name_en: Capacitors
+    name_de: Kondensatoren
+    aliases:
+      - Capacitor
+      - Kondensator
+      - MLCC
+      - Ceramic Capacitors
+      - Keramikkondensatoren
+      - Electrolytic Capacitors
+      - Elektrolytkondensatoren
+      - Elko
+      - Elkos
+
+  - slug: electronics.passives.inductors
+    parent_slug: electronics.passives
+    name_en: Inductors & Ferrites
+    name_de: Spulen & Induktivitäten
+    aliases:
+      - Inductor
+      - Inductors
+      - Spule
+      - Spulen
+      - Induktivität
+      - Induktivitäten
+      - Ferrite
+      - Ferrites
+      - Choke
+      - Drossel
+
+  - slug: electronics.passives.crystals
+    parent_slug: electronics.passives
+    name_en: Crystals & Oscillators
+    name_de: Quarze & Oszillatoren
+    aliases:
+      - Crystal
+      - Crystals
+      - Quarz
+      - Quarze
+      - Oscillator
+      - Oscillators
+      - Oszillator
+      - Oszillatoren
+      - Resonator
+
+  - slug: electronics.semiconductors
+    parent_slug: electronics
+    name_en: Semiconductors
+    name_de: Halbleiter
+    aliases:
+      - Semiconductor
+      - Discrete Semiconductors
+      - Diskrete Halbleiter
+
+  - slug: electronics.semiconductors.transistors
+    parent_slug: electronics.semiconductors
+    name_en: Transistors
+    name_de: Transistoren
+    aliases:
+      - Transistor
+      - BJT
+      - MOSFET
+      - MOSFETs
+      - FET
+      - JFET
+      - IGBT
+
+  - slug: electronics.semiconductors.diodes
+    parent_slug: electronics.semiconductors
+    name_en: Diodes & LEDs
+    name_de: Dioden & LEDs
+    aliases:
+      - Diode
+      - Diodes
+      - Dioden
+      - LED
+      - LEDs
+      - Leuchtdiode
+      - Leuchtdioden
+      - Diodes & Rectifiers
+      - Dioden & Gleichrichter
+      - Rectifier
+      - Gleichrichter
+      - Zener
+      - Schottky
+
+  - slug: electronics.ics
+    parent_slug: electronics
+    name_en: Integrated Circuits
+    name_de: Integrierte Schaltkreise
+    aliases:
+      - Integrated Circuits (ICs)
+      - Integrierte Schaltkreise (ICs)
+      - Integrated Circuit
+      - Integrierter Schaltkreis
+      - IC
+      - ICs
+
+  - slug: electronics.ics.analog
+    parent_slug: electronics.ics
+    name_en: Analog ICs
+    name_de: Analog-ICs
+    aliases:
+      - Analog IC
+      - Op-Amp
+      - Op-Amps
+      - Operationsverstärker
+      - Comparator
+      - Comparators
+
+  - slug: electronics.ics.logic
+    parent_slug: electronics.ics
+    name_en: Logic ICs
+    name_de: Logik-ICs
+    aliases:
+      - Logic IC
+      - Digital Logic
+      - Logikbausteine
+      - CMOS Logic
+      - TTL Logic
+
+  - slug: electronics.ics.power
+    parent_slug: electronics.ics
+    name_en: Power Management ICs
+    name_de: Spannungsregler & Power-ICs
+    aliases:
+      - Voltage Regulators
+      - Voltage Regulator
+      - Spannungsregler
+      - LDO
+      - Buck Converter
+      - Boost Converter
+      - DC-DC Converter
+
+  - slug: electronics.ics.interfaces
+    parent_slug: electronics.ics
+    name_en: Interface & Driver ICs
+    name_de: Schnittstellen- & Treiber-ICs
+    aliases:
+      - Interface ICs
+      - Driver ICs
+      - Treiber-ICs
+      - Transceiver
+
+  - slug: electronics.microcontrollers
+    parent_slug: electronics
+    name_en: Microcontrollers
+    name_de: Mikrocontroller
+    aliases:
+      - Microcontroller
+      - MCU
+      - MCUs
+
+  - slug: electronics.boards
+    parent_slug: electronics
+    name_en: Development Boards & Modules
+    name_de: Entwicklungsboards & Module
+    aliases:
+      - Development Boards
+      - Development Board
+      - Entwicklungsboards
+      - Entwicklungsboard
+      - Breakout Boards
+      - Breakout Modules
+
+  - slug: electronics.sensors
+    parent_slug: electronics
+    name_en: Sensors
+    name_de: Sensoren
+    aliases:
+      - Sensor
+      - Sensor Modules
+      - Sensormodule
+
+  - slug: electronics.displays
+    parent_slug: electronics
+    name_en: Displays & Optoelectronics
+    name_de: Displays & Optoelektronik
+    aliases:
+      - Display
+      - Displays
+      - OLED
+      - LCD
+      - Seven-Segment
+      - 7-Segment
+      - Optocoupler
+      - Optokoppler
+
+  - slug: electronics.electromechanical
+    parent_slug: electronics
+    name_en: Electromechanical
+    name_de: Elektromechanik
+    aliases:
+      - Electromechanical Components
+      - Elektromechanische Bauteile
+
+  - slug: electronics.electromechanical.connectors
+    parent_slug: electronics.electromechanical
+    name_en: Connectors
+    name_de: Steckverbinder
+    aliases:
+      - Connector
+      - Pin Headers
+      - Stiftleisten
+      - Buchsenleisten
+      - Terminal Blocks
+      - Schraubklemmen
+      - JST
+
+  - slug: electronics.electromechanical.switches
+    parent_slug: electronics.electromechanical
+    name_en: Switches & Buttons
+    name_de: Schalter & Taster
+    aliases:
+      - Switch
+      - Switches
+      - Schalter
+      - Button
+      - Buttons
+      - Taster
+      - Pushbutton
+
+  - slug: electronics.electromechanical.relays
+    parent_slug: electronics.electromechanical
+    name_en: Relays
+    name_de: Relais
+    aliases:
+      - Relay
+      - Solid State Relay

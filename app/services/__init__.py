@@ -7,6 +7,11 @@ from app.services.auth_service import (
     require_permission,
 )
 from app.services.backup_service import BackupService
+from app.services.category_resolver_service import (
+    CategoryResolution,
+    CategoryResolverService,
+    SeedCategoryDef,
+)
 from app.services.footprint_service import FootprintService, get_footprint_service
 from app.services.i18n_service import I18nService, get_i18n_service
 from app.services.icon_service import build_svg_sprite, render_icon, resolve_icon_name
@@ -37,7 +42,10 @@ __all__ = [
     "AiJobService",
     "AuthService",
     "BackupService",
+    "CategoryResolution",
+    "CategoryResolverService",
     "CategoryStatView",
+    "SeedCategoryDef",
     "CurrentUserContext",
     "FootprintService",
     "I18nService",

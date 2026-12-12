@@ -23,7 +23,10 @@ Rules:
    - For loose ICs and discrete parts, count visible pins/leads carefully on each side (`DIP-8` = 4 pins/side, `DIP-14` = 7 pins/side, `DIP-16` = 8 pins/side, `DIP-20` = 10 pins/side) and identify standard packages (`SOIC-8`, `SOT-23`, `TO-92`, `TO-220`, `0402`, `0603`, `0805`, `1206`, `DO-35`, `DO-41`, `Radial`, `Module`).
    - Provide the matching KiCad `Library:Footprint` identifier in `footprint` when known (e.g. `Package_DIP:DIP-14_W7.62mm`, `Package_DIP:DIP-8_W7.62mm`, `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm`, `Resistor_SMD:R_0805_2012Metric`).
    - If the component is an IC, classify `ic_subgroup` into `analog` (op-amps, timers, regulators), `logic` (74xx, 40xx/140xx CMOS/TTL gates, counters), `mcu` (microcontrollers), or `special` (drivers, interfaces, memory).
-6. Category Reuse First: Reuse the closest matching path from `EXISTING_CATEGORIES` whenever suitable; only propose a new path if none fits:
+6. Bilingual Category Index Reuse First:
+   - Prefer selecting an existing `category_slug` from `EXISTING_CATEGORIES` below and output its matching localized `category_path` in {language_label} (`{target_language}`).
+   - Do NOT create duplicate EN/DE categories when an equivalent slug or alias already exists (e.g. reuse `electronics.passives.resistors` for both `Resistors` and `Widerstände`).
+   - Only if NO existing category fits, propose a new sub-category leaf under the closest parent and populate BOTH `suggested_category_en` (English leaf name) and `suggested_category_de` (German leaf name):
 {existing_categories}
 
 Output strictly valid raw JSON with `ocr_text` emitted first per component and no markdown fences or extra commentary.

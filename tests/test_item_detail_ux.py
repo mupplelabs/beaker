@@ -322,8 +322,8 @@ async def test_clickable_category_breadcrumbs_and_recursive_inventory_filter(
     header_crumb = dhtml.split('class="item-header-crumb-row mono"', 1)[1].split("</div>", 1)[0]
 
     for cid, cname in [
-        (elec_id, "Electronics"),
-        (ic_id, "Integrated Circuits"),
+        (elec_id, "Elektronik"),
+        (ic_id, "Integrierte Schaltkreise"),
         (mcu_id, "Microcontrollers"),
     ]:
         assert f'href="/inventory?category_id={cid}"' in header_crumb
@@ -345,8 +345,8 @@ async def test_clickable_category_breadcrumbs_and_recursive_inventory_filter(
     drawer_crumb = dr_html.split('class="drawer-hero-crumb"', 1)[1].split("</div>", 1)[0]
 
     for cid, cname in [
-        (elec_id, "Electronics"),
-        (ic_id, "Integrated Circuits"),
+        (elec_id, "Elektronik"),
+        (ic_id, "Integrierte Schaltkreise"),
         (mcu_id, "Microcontrollers"),
     ]:
         assert f'href="/inventory?category_id={cid}"' in drawer_crumb

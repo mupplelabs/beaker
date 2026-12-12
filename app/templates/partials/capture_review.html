@@ -137,7 +137,10 @@
       "mpn": dattrs.get("mpn", ""),
       "quantity": eff_qty,
       "quantityManualOverride": false,
+      "categorySlug": (ditem.category_slug or ""),
       "categoryPath": (ditem.category_path | join(" > ")),
+      "suggestedCategoryEn": (ditem.suggested_category_en or ""),
+      "suggestedCategoryDe": (ditem.suggested_category_de or ""),
       "isNewCategory": (true if ditem.is_new_category else false),
       "approveNewCategory": true,
       "storageLocationId": ((preselected_location_id | string) if preselected_location_id else ""),
@@ -1409,6 +1412,27 @@
                           :value="itemField({{ idx }}, 'approveNewCategory') ? 'true' : 'false'"
                           value="true"
                         >
+                        <input
+                          type="hidden"
+                          name="category_slug{{ sfx }}"
+                          :name="fieldName('category_slug', {{ idx }})"
+                          :value="itemField({{ idx }}, 'categorySlug') || ''"
+                          value="{{ ditem.category_slug or '' }}"
+                        >
+                        <input
+                          type="hidden"
+                          name="suggested_category_en{{ sfx }}"
+                          :name="fieldName('suggested_category_en', {{ idx }})"
+                          :value="itemField({{ idx }}, 'suggestedCategoryEn') || ''"
+                          value="{{ ditem.suggested_category_en or '' }}"
+                        >
+                        <input
+                          type="hidden"
+                          name="suggested_category_de{{ sfx }}"
+                          :name="fieldName('suggested_category_de', {{ idx }})"
+                          :value="itemField({{ idx }}, 'suggestedCategoryDe') || ''"
+                          value="{{ ditem.suggested_category_de or '' }}"
+                        >
                       </div>
 
                       <div class="field-group">
@@ -1879,6 +1903,21 @@
                           type="hidden"
                           :name="fieldName('approve_new_category', initialServerCount + dOff)"
                           :value="dynIt.approveNewCategory ? 'true' : 'false'"
+                        >
+                        <input
+                          type="hidden"
+                          :name="fieldName('category_slug', initialServerCount + dOff)"
+                          :value="dynIt.categorySlug || ''"
+                        >
+                        <input
+                          type="hidden"
+                          :name="fieldName('suggested_category_en', initialServerCount + dOff)"
+                          :value="dynIt.suggestedCategoryEn || ''"
+                        >
+                        <input
+                          type="hidden"
+                          :name="fieldName('suggested_category_de', initialServerCount + dOff)"
+                          :value="dynIt.suggestedCategoryDe || ''"
                         >
                       </div>
 

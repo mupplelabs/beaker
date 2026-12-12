@@ -4637,6 +4637,9 @@ document.addEventListener("alpine:init", () => {
         if (data.suggested_name) it.name = data.suggested_name;
         if (typeof data.description === "string") it.description = data.description;
         if (data.category_path_str) it.categoryPath = data.category_path_str;
+        if (typeof data.category_slug === "string") it.categorySlug = data.category_slug;
+        if (typeof data.suggested_category_en === "string") it.suggestedCategoryEn = data.suggested_category_en;
+        if (typeof data.suggested_category_de === "string") it.suggestedCategoryDe = data.suggested_category_de;
         it.isNewCategory = Boolean(data.is_new_category);
         if (data.suggested_unit) it.unit = data.suggested_unit;
         if (typeof data.ocr_text === "string") {

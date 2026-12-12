@@ -8700,3 +8700,45 @@ body.kiosk-mode .theme-file-chip-delete {
     box-shadow: none !important;
   }
 }
+
+
+/* Bilingual Category Index Admin Controls & Kiosk Touch Targets */
+.admin-cat-bilingual-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-cat-lang-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-cat-lang-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 26px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.admin-cat-bilingual-form input.admin-cat-touch-input {
+  inline-size: 168px;
+  min-block-size: 36px;
+  padding: 5px 10px;
+}
+
+.kiosk-mode .admin-cat-touch-btn,
+.kiosk-mode .admin-cat-touch-input,
+.kiosk-mode .admin-cat-bilingual-form input.admin-cat-touch-input {
+  min-block-size: 48px !important;
+  min-inline-size: 48px;
+}

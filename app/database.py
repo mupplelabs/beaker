@@ -89,6 +89,8 @@ async def configure_engine(database_url: str) -> AsyncEngine:
 
 
 def _ensure_legacy_columns(sync_conn: Any) -> None:
+    from app.services.category_resolver_service import CategoryResolverService
+
     inspector = inspect(sync_conn)
     if inspector.has_table("items"):
         existing_cols = {col["name"] for col in inspector.get_columns("items")}
@@ -96,6 +98,10 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE items ADD COLUMN unassigned_quantity FLOAT NOT NULL DEFAULT 0.0")
             )
+    if inspector.has_table("categories"):
+        cat_cols = {col["name"] for col in inspector.get_columns("categories")}
+        if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:
+            CategoryResolverService.migrate_and_deduplicate_categories_sync(sync_conn)
 
 
 async def init_db() -> None:

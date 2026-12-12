@@ -22,6 +22,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas.llm import ElectronicsAttributes
+from app.services.category_resolver_service import CategoryResolverService
 from app.services.qr_service import QrService
 
 
@@ -188,6 +189,11 @@ class CategoryStatView:
     path_str: str
     item_count: int
     child_count: int
+    path_en_str: str = ""
+    path_de_str: str = ""
+    display_name: str = ""
+    missing_translation: bool = False
+    missing_lang: str | None = None
 
 
 class InventoryService:
@@ -421,11 +427,16 @@ class InventoryService:
         stmt = select(Category)
         if plugin_type:
             stmt = stmt.where(or_(Category.plugin_type == plugin_type, Category.plugin_type.is_(None)))
-        stmt = stmt.order_by(Category.parent_id.is_not(None), Category.name)
+        stmt = stmt.order_by(Category.parent_id.is_not(None), Category.name_en, Category.slug)
         return list((await session.execute(stmt)).scalars().all())
 
     @classmethod
-    async def build_category_paths(cls, session: AsyncSession) -> dict[int, list[str]]:
+    async def build_category_paths(
+        cls,
+        session: AsyncSession,
+        *,
+        locale: str = "en",
+    ) -> dict[int, list[str]]:
         cats = await cls.list_categories(session)
         by_id = {c.id: c for c in cats if c.id is not None}
         paths: dict[int, list[str]] = {}
@@ -435,7 +446,7 @@ class InventoryService:
             curr = by_id.get(cat_id)
             while curr is not None and curr.id is not None and curr.id not in visited:
                 visited.add(curr.id)
-                parts.append(curr.name)
+                parts.append(curr.display_name(locale))
                 curr = by_id.get(curr.parent_id) if curr.parent_id else None
             paths[cat_id] = list(reversed(parts))
         return paths
@@ -445,6 +456,8 @@ class InventoryService:
         cls,
         session: AsyncSession,
         category_id: int | None,
+        *,
+        locale: str = "en",
     ) -> list[dict[str, Any]]:
         if category_id is None:
             return []
@@ -458,7 +471,10 @@ class InventoryService:
             chain.append(
                 {
                     "id": curr.id,
-                    "name": curr.name,
+                    "slug": curr.slug,
+                    "name": curr.display_name(locale),
+                    "name_en": curr.name_en,
+                    "name_de": curr.name_de,
                     "plugin_type": curr.plugin_type or "electronics",
                 }
             )
@@ -483,15 +499,26 @@ class InventoryService:
         return descendants
 
     @classmethod
-    async def category_path_exists(cls, session: AsyncSession, path_parts: list[str]) -> int | None:
+    async def category_path_exists(
+        cls,
+        session: AsyncSession,
+        path_parts: list[str],
+        *,
+        category_slug: str | None = None,
+        plugin_type: str = "electronics",
+    ) -> int | None:
         clean = [p.strip() for p in path_parts if p and p.strip()]
-        if not clean:
+        if not clean and not category_slug:
             return None
-        paths = await cls.build_category_paths(session)
-        lower_target = [p.lower() for p in clean]
-        for cat_id, existing_parts in paths.items():
-            if [p.lower() for p in existing_parts] == lower_target:
-                return cat_id
+        cats = await cls.list_categories(session)
+        resolution = CategoryResolverService.resolve_llm_category(
+            cats,
+            category_slug=category_slug,
+            category_path=clean,
+            plugin_type=plugin_type,
+        )
+        if not resolution.is_new_category and resolution.matched_category is not None:
+            return resolution.matched_category.id
         return None
 
     @classmethod
@@ -500,32 +527,130 @@ class InventoryService:
         session: AsyncSession,
         path_parts: list[str],
         plugin_type: str = "electronics",
+        *,
+        category_slug: str | None = None,
+        suggested_category_en: str | None = None,
+        suggested_category_de: str | None = None,
+        strict_hierarchy: bool = False,
     ) -> Category | None:
         clean = [p.strip() for p in path_parts if p and p.strip()]
         if not clean:
             return None
-        parent_id: int | None = None
-        current: Category | None = None
-        for part in clean:
-            stmt = select(Category).where(
-                func.lower(Category.name) == part.lower(),
-                Category.parent_id == parent_id
-                if parent_id is not None
-                else Category.parent_id.is_(None),
+
+        cats = await cls.list_categories(session)
+        if not strict_hierarchy:
+            resolution = CategoryResolverService.resolve_llm_category(
+                cats,
+                category_slug=category_slug,
+                category_path=clean,
+                suggested_category_en=suggested_category_en,
+                suggested_category_de=suggested_category_de,
+                plugin_type=plugin_type,
             )
-            found = (await session.execute(stmt)).scalar_one_or_none()
+            if not resolution.is_new_category and resolution.matched_category is not None:
+                return resolution.matched_category
+
+        taken_slugs = {c.slug.strip().lower() for c in cats if c.slug and c.slug.strip()}
+        parent_cat: Category | None = None
+        current: Category | None = None
+
+        for idx, part in enumerate(clean):
+            parent_id = parent_cat.id if parent_cat is not None else None
+            part_vars = CategoryResolverService.expand_norm_variants(part)
+            siblings = [
+                c
+                for c in cats
+                if c.parent_id == parent_id
+                and (not plugin_type or (c.plugin_type or plugin_type) == plugin_type or parent_id is not None)
+            ]
+
+            found: Category | None = None
+            for sib in siblings:
+                prim_vars = (
+                    CategoryResolverService.expand_norm_variants(sib.name_en)
+                    | CategoryResolverService.expand_norm_variants(sib.name_de)
+                )
+                if part_vars & prim_vars:
+                    found = sib
+                    break
+            if found is None and not strict_hierarchy:
+                for sib in siblings:
+                    if part_vars & CategoryResolverService.category_match_variants(sib):
+                        found = sib
+                        break
+
+            is_leaf = idx == len(clean) - 1
             if found is None:
-                found = Category(name=part, parent_id=parent_id, plugin_type=plugin_type)
+                eff_en = ""
+                eff_de: str | None = None
+
+                if is_leaf and (suggested_category_en or suggested_category_de):
+                    s_en = (suggested_category_en or "").strip()
+                    s_de = (suggested_category_de or "").strip()
+                    # Only apply AI bilingual labels if the user did not manually replace the leaf with an unrelated name
+                    hint_vars = (
+                        CategoryResolverService.expand_norm_variants(s_en)
+                        | CategoryResolverService.expand_norm_variants(s_de)
+                    )
+                    if not hint_vars or (part_vars & hint_vars):
+                        eff_en = s_en
+                        eff_de = s_de or None
+
+                if not eff_en and not eff_de:
+                    detected = CategoryResolverService.detect_label_language(part)
+                    if detected == "both":
+                        eff_en = part
+                        eff_de = part
+                    elif detected == "de":
+                        eff_en = ""
+                        eff_de = part
+                    else:
+                        eff_en = part
+                        eff_de = None
+
+                desired_slug = (
+                    category_slug.strip().lower()
+                    if (is_leaf and category_slug and category_slug.strip())
+                    else CategoryResolverService.build_slug(
+                        parent_cat.slug if parent_cat is not None else None,
+                        eff_en or eff_de or part,
+                        plugin_type=plugin_type,
+                    )
+                )
+                unique_slug = CategoryResolverService.make_unique_slug(desired_slug, taken_slugs)
+                found = Category(
+                    parent_id=parent_id,
+                    slug=unique_slug,
+                    plugin_type=plugin_type,
+                    name_en=eff_en,
+                    name_de=eff_de,
+                    aliases=[],
+                    is_system=False,
+                )
                 session.add(found)
                 await session.flush()
+                cats.append(found)
+            elif is_leaf and (suggested_category_en or suggested_category_de):
+                if not (found.name_en or "").strip() and suggested_category_en and suggested_category_en.strip():
+                    found.name_en = suggested_category_en.strip()
+                if not (found.name_de or "").strip() and suggested_category_de and suggested_category_de.strip():
+                    found.name_de = suggested_category_de.strip()
+
             current = found
-            parent_id = found.id
+            parent_cat = found
         return current
 
     @classmethod
-    async def list_categories_with_stats(cls, session: AsyncSession) -> list[CategoryStatView]:
+    async def list_categories_with_stats(
+        cls,
+        session: AsyncSession,
+        *,
+        locale: str = "en",
+    ) -> list[CategoryStatView]:
         cats = await cls.list_categories(session)
-        paths = await cls.build_category_paths(session)
+        paths_loc = await cls.build_category_paths(session, locale=locale)
+        paths_en = await cls.build_category_paths(session, locale="en")
+        paths_de = await cls.build_category_paths(session, locale="de")
         item_counts_rows = (
             await session.execute(
                 select(Item.category_id, func.count(Item.id))
@@ -540,16 +665,30 @@ class InventoryService:
             if c.parent_id is not None:
                 child_counts[c.parent_id] = child_counts.get(c.parent_id, 0) + 1
 
-        views = [
-            CategoryStatView(
-                category=c,
-                path_str=" › ".join(paths.get(c.id or 0, [c.name])),
-                item_count=item_counts.get(c.id or 0, 0),
-                child_count=child_counts.get(c.id or 0, 0),
+        views: list[CategoryStatView] = []
+        for c in cats:
+            if c.id is None:
+                continue
+            has_en = bool((c.name_en or "").strip())
+            has_de = bool((c.name_de or "").strip())
+            missing_lang: str | None = None
+            if not has_en:
+                missing_lang = "en"
+            elif not has_de:
+                missing_lang = "de"
+            views.append(
+                CategoryStatView(
+                    category=c,
+                    path_str=" › ".join(paths_loc.get(c.id, [c.display_name(locale)])),
+                    path_en_str=" › ".join(paths_en.get(c.id, [c.display_name("en")])),
+                    path_de_str=" › ".join(paths_de.get(c.id, [c.display_name("de")])),
+                    display_name=c.display_name(locale),
+                    missing_translation=not (has_en and has_de),
+                    missing_lang=missing_lang,
+                    item_count=item_counts.get(c.id, 0),
+                    child_count=child_counts.get(c.id, 0),
+                )
             )
-            for c in cats
-            if c.id is not None
-        ]
         views.sort(key=lambda v: v.path_str.lower())
         return views
 
@@ -559,29 +698,67 @@ class InventoryService:
         session: AsyncSession,
         *,
         category_id: int,
-        new_name: str,
+        new_name: str | None = None,
+        name_en: str | None = None,
+        name_de: str | None = None,
     ) -> Category:
-        clean_name = (new_name or "").strip()
-        if not clean_name:
-            raise ValueError("Category name must not be empty.")
         cat = await session.get(Category, category_id)
         if cat is None:
             raise ValueError(f"Category {category_id} not found.")
 
-        sibling_stmt = select(Category).where(
-            Category.id != category_id,
-            func.lower(Category.name) == clean_name.lower(),
-            Category.parent_id == cat.parent_id
-            if cat.parent_id is not None
-            else Category.parent_id.is_(None),
-        )
-        duplicate = (await session.execute(sibling_stmt)).scalar_one_or_none()
-        if duplicate is not None:
-            raise ValueError(
-                f"Another sibling category named '{clean_name}' already exists; use Merge instead."
-            )
+        bilingual_mode = name_en is not None or name_de is not None
+        if bilingual_mode:
+            clean_en = (name_en if name_en is not None else cat.name_en or "").strip()
+            clean_de_raw = (name_de if name_de is not None else cat.name_de or "").strip()
+            clean_de: str | None = clean_de_raw or None
+            if not clean_en and not clean_de:
+                raise ValueError("Category name must not be empty.")
+        else:
+            clean_legacy = (new_name or "").strip()
+            if not clean_legacy:
+                raise ValueError("Category name must not be empty.")
+            clean_en = clean_legacy
+            clean_de = cat.name_de
+            if clean_de and clean_de == cat.name_en:
+                clean_de = None
 
-        cat.name = clean_name
+        siblings = list(
+            (
+                await session.execute(
+                    select(Category).where(
+                        Category.id != category_id,
+                        Category.parent_id == cat.parent_id
+                        if cat.parent_id is not None
+                        else Category.parent_id.is_(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for sib in siblings:
+            if clean_en and sib.name_en and sib.name_en.strip().lower() == clean_en.lower():
+                raise ValueError(
+                    f"Another sibling category named '{clean_en}' already exists; use Merge instead."
+                )
+            if clean_de and sib.name_de and sib.name_de.strip().lower() == clean_de.lower():
+                raise ValueError(
+                    f"Another sibling category named '{clean_de}' already exists; use Merge instead."
+                )
+
+        cat.name_en = clean_en
+        cat.name_de = clean_de
+        if not cat.is_system:
+            all_cats = await cls.list_categories(session)
+            parent_cat = next((c for c in all_cats if c.id == cat.parent_id), None)
+            taken = {c.slug.strip().lower() for c in all_cats if c.id != cat.id and c.slug}
+            desired = CategoryResolverService.build_slug(
+                parent_cat.slug if parent_cat else None,
+                clean_en or clean_de or cat.slug,
+                plugin_type=cat.plugin_type or "electronics",
+            )
+            cat.slug = CategoryResolverService.make_unique_slug(desired, taken)
+
         await session.commit()
         await session.refresh(cat)
         return cat
@@ -598,6 +775,7 @@ class InventoryService:
         if cat is None:
             raise ValueError(f"Category {category_id} not found.")
 
+        parent_cat: Category | None = None
         if new_parent_id is not None:
             if new_parent_id == category_id:
                 raise ValueError("A category cannot be moved inside itself.")
@@ -608,20 +786,41 @@ class InventoryService:
             if new_parent_id in descendants:
                 raise ValueError("Cannot move a category under one of its own descendants.")
 
-        sibling_stmt = select(Category).where(
-            Category.id != category_id,
-            func.lower(Category.name) == cat.name.lower(),
-            Category.parent_id == new_parent_id
-            if new_parent_id is not None
-            else Category.parent_id.is_(None),
-        )
-        duplicate = (await session.execute(sibling_stmt)).scalar_one_or_none()
-        if duplicate is not None:
-            raise ValueError(
-                f"Target parent already has a category named '{cat.name}'; use Merge instead."
+        siblings = list(
+            (
+                await session.execute(
+                    select(Category).where(
+                        Category.id != category_id,
+                        Category.parent_id == new_parent_id
+                        if new_parent_id is not None
+                        else Category.parent_id.is_(None),
+                    )
+                )
             )
+            .scalars()
+            .all()
+        )
+        cat_label_en = (cat.name_en or "").strip().lower()
+        cat_label_de = (cat.name_de or "").strip().lower()
+        for sib in siblings:
+            if (cat_label_en and (sib.name_en or "").strip().lower() == cat_label_en) or (
+                cat_label_de and (sib.name_de or "").strip().lower() == cat_label_de
+            ):
+                raise ValueError(
+                    f"Target parent already has a category named '{cat.display_name('en')}'; use Merge instead."
+                )
 
         cat.parent_id = new_parent_id
+        if not cat.is_system:
+            all_cats = await cls.list_categories(session)
+            taken = {c.slug.strip().lower() for c in all_cats if c.id != cat.id and c.slug}
+            desired = CategoryResolverService.build_slug(
+                parent_cat.slug if parent_cat else None,
+                cat.name_en or cat.name_de or cat.slug,
+                plugin_type=cat.plugin_type or "electronics",
+            )
+            cat.slug = CategoryResolverService.make_unique_slug(desired, taken)
+
         await session.commit()
         await session.refresh(cat)
         return cat
@@ -665,6 +864,18 @@ class InventoryService:
     ) -> dict[str, int]:
         assert source.id is not None and target.id is not None
 
+        if not (target.name_en or "").strip() and (source.name_en or "").strip():
+            target.name_en = source.name_en.strip()
+        if not (target.name_de or "").strip() and (source.name_de or "").strip():
+            target.name_de = source.name_de.strip()
+
+        extra_aliases = [
+            lbl.strip()
+            for lbl in [source.name_en or "", source.name_de or "", *(source.aliases or [])]
+            if lbl and lbl.strip() and lbl.strip() not in (target.name_en, target.name_de)
+        ]
+        target.aliases = list(dict.fromkeys([*(target.aliases or []), *extra_aliases]))
+
         items = list(
             (await session.execute(select(Item).where(Item.category_id == source.id))).scalars().all()
         )
@@ -678,14 +889,34 @@ class InventoryService:
             .scalars()
             .all()
         )
+        target_children = list(
+            (
+                await session.execute(
+                    select(Category).where(
+                        Category.parent_id == target.id,
+                        Category.id != source.id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         reparented = 0
         for child in children:
-            clash_stmt = select(Category).where(
-                Category.parent_id == target.id,
-                func.lower(Category.name) == child.name.lower(),
-                Category.id != child.id,
+            child_en = (child.name_en or "").strip().lower()
+            child_de = (child.name_de or "").strip().lower()
+            clash = next(
+                (
+                    tc
+                    for tc in target_children
+                    if tc.id != child.id
+                    and (
+                        (child_en and (tc.name_en or "").strip().lower() == child_en)
+                        or (child_de and (tc.name_de or "").strip().lower() == child_de)
+                    )
+                ),
+                None,
             )
-            clash = (await session.execute(clash_stmt)).scalar_one_or_none()
             if clash is not None:
                 sub = await cls._merge_category_nodes(session, child, clash, commit=False)
                 moved_items += sub["moved_items"]
@@ -717,7 +948,10 @@ class InventoryService:
         plugin_type: str = "electronics",
         description: str | None = None,
         category_id: int | None = None,
+        category_slug: str | None = None,
         category_path: list[str] | None = None,
+        suggested_category_en: str | None = None,
+        suggested_category_de: str | None = None,
         allow_create_category: bool = True,
         unit: str = "pcs",
         min_quantity: float = 0.0,
@@ -728,12 +962,24 @@ class InventoryService:
         image_path: str | None = None,
     ) -> Item:
         resolved_cat_id = category_id
-        if resolved_cat_id is None and category_path:
-            existing_id = await cls.category_path_exists(session, category_path)
+        if resolved_cat_id is None and (category_path or category_slug):
+            existing_id = await cls.category_path_exists(
+                session,
+                category_path or [],
+                category_slug=category_slug,
+                plugin_type=plugin_type,
+            )
             if existing_id is not None:
                 resolved_cat_id = existing_id
-            elif allow_create_category:
-                cat = await cls.ensure_category_path(session, category_path, plugin_type=plugin_type)
+            elif allow_create_category and category_path:
+                cat = await cls.ensure_category_path(
+                    session,
+                    category_path,
+                    plugin_type=plugin_type,
+                    category_slug=category_slug,
+                    suggested_category_en=suggested_category_en,
+                    suggested_category_de=suggested_category_de,
+                )
                 resolved_cat_id = cat.id if cat else None
 
         clean_attrs: dict[str, Any] = {}
@@ -795,7 +1041,10 @@ class InventoryService:
         name: str,
         description: str | None = None,
         category_id: int | None = None,
+        category_slug: str | None = None,
         category_path: list[str] | None = None,
+        suggested_category_en: str | None = None,
+        suggested_category_de: str | None = None,
         allow_create_category: bool = True,
         unit: str = "pcs",
         min_quantity: float = 0.0,
@@ -810,17 +1059,25 @@ class InventoryService:
             raise ValueError("Component name must not be empty.")
 
         resolved_cat_id = category_id
-        if resolved_cat_id is None and category_path is not None:
-            clean_parts = [p.strip() for p in category_path if p and p.strip()]
-            if clean_parts:
-                existing_id = await cls.category_path_exists(session, clean_parts)
+        if resolved_cat_id is None and (category_path is not None or category_slug):
+            clean_parts = [p.strip() for p in (category_path or []) if p and p.strip()]
+            if clean_parts or category_slug:
+                existing_id = await cls.category_path_exists(
+                    session,
+                    clean_parts,
+                    category_slug=category_slug,
+                    plugin_type=item.plugin_type or "electronics",
+                )
                 if existing_id is not None:
                     resolved_cat_id = existing_id
-                elif allow_create_category:
+                elif allow_create_category and clean_parts:
                     cat = await cls.ensure_category_path(
                         session,
                         clean_parts,
                         plugin_type=item.plugin_type or "electronics",
+                        category_slug=category_slug,
+                        suggested_category_en=suggested_category_en,
+                        suggested_category_de=suggested_category_de,
                     )
                     resolved_cat_id = cat.id if cat else item.category_id
                 else:
@@ -985,12 +1242,18 @@ class InventoryService:
                 item.restock_status = RestockStatus.OK
 
     @classmethod
-    async def get_item_summary(cls, session: AsyncSession, item_id: int) -> ItemSummaryView | None:
+    async def get_item_summary(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        locale: str = "en",
+    ) -> ItemSummaryView | None:
         item = await session.get(Item, item_id)
         if item is None:
             return None
         loc_crumbs = await cls.build_location_breadcrumbs(session)
-        cat_paths = await cls.build_category_paths(session)
+        cat_paths = await cls.build_category_paths(session, locale=locale)
         stmt = (
             select(ItemStock, StorageLocation)
             .join(StorageLocation, ItemStock.storage_location_id == StorageLocation.id)
@@ -1089,9 +1352,25 @@ class InventoryService:
         location_id: int | None = None,
         plugin_type: str | None = None,
         class_filter: str | None = None,
+        *,
+        locale: str = "en",
     ) -> list[ItemSummaryView]:
         loc_crumbs = await cls.build_location_breadcrumbs(session)
-        cat_paths = await cls.build_category_paths(session)
+        cat_paths = await cls.build_category_paths(session, locale=locale)
+        cat_paths_en = await cls.build_category_paths(session, locale="en")
+        cat_paths_de = await cls.build_category_paths(session, locale="de")
+        all_cats = await cls.list_categories(session)
+        cat_search_blobs: dict[int, str] = {}
+        for c in all_cats:
+            if c.id is not None:
+                cat_search_blobs[c.id] = " ".join(
+                    [
+                        " ".join(cat_paths_en.get(c.id, [])),
+                        " ".join(cat_paths_de.get(c.id, [])),
+                        c.slug or "",
+                        " ".join(str(a) for a in (c.aliases or [])),
+                    ]
+                )
         parsed_q = cls.parse_search_query(query)
 
         items_stmt = select(Item).order_by(Item.updated_at.desc(), Item.id.desc())
@@ -1138,6 +1417,7 @@ class InventoryService:
                 continue
 
             cat_str = " › ".join(cat_paths.get(item.category_id or 0, [])) if item.category_id else ""
+            cat_bilingual_blob = cat_search_blobs.get(item.category_id or 0, cat_str)
             locs_blob = " ".join(
                 f"{loc.name} {loc.code or ''} {crumb}" for _, loc, crumb in item_stocks
             ).lower()
@@ -1145,7 +1425,7 @@ class InventoryService:
                 continue
 
             if eff_class_filters and not all(
-                cls._matches_class_filter(item, cat_str, cf) for cf in eff_class_filters
+                cls._matches_class_filter(item, cat_bilingual_blob, cf) for cf in eff_class_filters
             ):
                 continue
 
@@ -1157,6 +1437,7 @@ class InventoryService:
                         item.code or "",
                         item.description or "",
                         cat_str,
+                        cat_bilingual_blob,
                         attrs_blob,
                         locs_blob,
                     ]
@@ -1187,9 +1468,15 @@ class InventoryService:
         return results
 
     @classmethod
-    async def get_location_stocks(cls, session: AsyncSession, location_id: int) -> list[StockRowView]:
+    async def get_location_stocks(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        *,
+        locale: str = "en",
+    ) -> list[StockRowView]:
         loc_crumbs = await cls.build_location_breadcrumbs(session)
-        cat_paths = await cls.build_category_paths(session)
+        cat_paths = await cls.build_category_paths(session, locale=locale)
         stmt = (
             select(ItemStock, Item, StorageLocation)
             .join(Item, ItemStock.item_id == Item.id)
@@ -1244,19 +1531,5 @@ class InventoryService:
 
     @classmethod
     async def bootstrap_starter_taxonomy(cls, session: AsyncSession) -> None:
-        """Seed baseline electronics categories if the category table is empty."""
-        existing = (await session.execute(select(func.count(Category.id)))).scalar_one()
-        if existing > 0:
-            return
-        starter_paths = [
-            ["Electronics", "Resistors"],
-            ["Electronics", "Capacitors"],
-            ["Electronics", "Semiconductors", "Transistors"],
-            ["Electronics", "Semiconductors", "Diodes & LEDs"],
-            ["Electronics", "Integrated Circuits"],
-            ["Electronics", "Microcontrollers"],
-            ["Electronics", "Connectors"],
-        ]
-        for path in starter_paths:
-            await cls.ensure_category_path(session, path, plugin_type="electronics")
-        await session.commit()
+        """Idempotently seed bilingual starter categories from `plugins/*/categories.yaml` (`is_system=True`)."""
+        await CategoryResolverService.seed_all_plugins(session)

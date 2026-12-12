@@ -8,6 +8,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
@@ -53,6 +54,7 @@ from app.services import (
     RestockService,
     SettingsService,
     get_current_user,
+    get_i18n_service,
     get_footprint_service,
     get_i18n_service,
     get_theme_loader_service,
@@ -461,16 +463,31 @@ async def delete_location_api(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+async def _resolve_api_locale(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+) -> str:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    return get_i18n_service().resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+
+
 @router.get("/items")
 async def list_items_api(
+    request: Request,
     q: str = Query(default=""),
     plugin_type: str | None = Query(default=None),
     class_filter: str | None = Query(default=None, alias="class"),
     category_id: int | None = Query(default=None),
     location_id: int | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> list[dict[str, object]]:
+    locale = await _resolve_api_locale(request, session, current_user)
     summaries = await InventoryService.search_items(
         session,
         query=q,
@@ -478,6 +495,7 @@ async def list_items_api(
         location_id=location_id,
         plugin_type=plugin_type,
         class_filter=class_filter,
+        locale=locale,
     )
     return [
         {
@@ -518,7 +536,10 @@ async def create_item_api(
         plugin_type=body.plugin_type,
         description=body.description,
         category_id=body.category_id,
+        category_slug=body.category_slug,
         category_path=body.category_path,
+        suggested_category_en=body.suggested_category_en,
+        suggested_category_de=body.suggested_category_de,
         allow_create_category=can_approve_cat,
         unit=body.unit,
         min_quantity=body.min_quantity,
@@ -587,7 +608,10 @@ async def update_item_api(
             name=body.name,
             description=body.description,
             category_id=body.category_id,
+            category_slug=body.category_slug,
             category_path=body.category_path,
+            suggested_category_en=body.suggested_category_en,
+            suggested_category_de=body.suggested_category_de,
             allow_create_category=can_approve_cat,
             unit=body.unit,
             min_quantity=body.min_quantity,
@@ -949,18 +973,32 @@ async def test_llm_connection_api(
 
 @router.get("/admin/categories")
 async def list_admin_categories_api(
+    request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> list[dict[str, object]]:
-    stats = await InventoryService.list_categories_with_stats(session)
+    locale = await _resolve_api_locale(request, session, current_user)
+    stats = await InventoryService.list_categories_with_stats(session, locale=locale)
     return [
         {
             "id": v.category.id,
-            "name": v.category.name,
+            "slug": v.category.slug,
+            "plugin_type": v.category.plugin_type,
+            "name": v.category.display_name("en"),
+            "display_name": v.display_name,
+            "name_en": v.category.name_en,
+            "name_de": v.category.name_de,
+            "aliases": v.category.aliases or [],
+            "is_system": v.category.is_system,
+            "missing_translation": v.missing_translation,
+            "missing_lang": v.missing_lang,
             "parent_id": v.category.parent_id,
-            "path": v.path_str,
+            "path": v.path_en_str,
+            "display_path": v.path_str,
+            "path_en": v.path_en_str,
+            "path_de": v.path_de_str,
             "item_count": v.item_count,
             "child_count": v.child_count,
         }
@@ -982,10 +1020,33 @@ async def rename_category_api(
             session,
             category_id=category_id,
             new_name=body.name,
+            name_en=body.name_en,
+            name_de=body.name_de,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return {"id": cat.id, "name": cat.name, "parent_id": cat.parent_id}
+    return {
+        "id": cat.id,
+        "slug": cat.slug,
+        "name": cat.display_name("en"),
+        "name_en": cat.name_en,
+        "name_de": cat.name_de,
+        "missing_translation": cat.has_missing_translation,
+        "parent_id": cat.parent_id,
+    }
+
+
+@router.post("/admin/categories/auto-translate")
+async def auto_translate_categories_api(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> dict[str, object]:
+    locale = await _resolve_api_locale(request, session, current_user)
+    target_lang = "de" if locale.startswith("de") else "en"
+    return await LLMService.auto_translate_missing_categories(session, lang=target_lang)
 
 
 @router.post("/admin/categories/merge")

@@ -51,7 +51,10 @@ class LLMCaptureResult(BaseModel):
     ocr_text: str | None = Field(default=None)
     suggested_name: str = Field(..., min_length=1)
     description: str = Field(default="")
+    category_slug: str | None = Field(default=None)
     category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
+    suggested_category_en: str | None = Field(default=None)
+    suggested_category_de: str | None = Field(default=None)
     is_new_category: bool = Field(default=False)
     suggested_unit: str = Field(default="pcs")
     detected_quantity: int = Field(default=1, ge=1)
@@ -96,7 +99,10 @@ class LLMComponentStructuredItem(BaseModel):
     component_class: str = Field(default="other")
     suggested_name: str = Field(..., min_length=1)
     description: str = Field(default="")
+    category_slug: str | None = Field(default=None)
     category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
+    suggested_category_en: str | None = Field(default=None)
+    suggested_category_de: str | None = Field(default=None)
     attributes: ElectronicsAttributes = Field(default_factory=ElectronicsAttributes)
     mpn: str | None = None
     manufacturer: str | None = None
@@ -132,6 +138,9 @@ class LLMCropCaptureSchema(BaseModel):
     description: str = Field(default="")
     category_path: list[str] = Field(default_factory=lambda: ["Electronics"])
     attributes: ElectronicsAttributes = Field(default_factory=ElectronicsAttributes)
+    category_slug: str | None = Field(default=None)
+    suggested_category_en: str | None = Field(default=None)
+    suggested_category_de: str | None = Field(default=None)
     confidence: float = Field(default=0.9, ge=0.0, le=1.0)
 
 

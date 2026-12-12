@@ -134,6 +134,7 @@
       {% set full_saved = saved %}
       {% set full_error = error_msg %}
       {% set full_merged = merged_count %}
+      {% set full_translated = translated_count %}
       {% set full_backup = backup_created %}
       {% set full_imported = imported_count %}
 
@@ -201,6 +202,7 @@
             {% set saved = full_saved if active_tab == "categories" else "" %}
             {% set error_msg = full_error if active_tab == "categories" else "" %}
             {% set merged_count = full_merged if active_tab == "categories" else none %}
+            {% set translated_count = full_translated if active_tab == "categories" else none %}
             {% include "partials/admin_tab_categories.html" %}
           </div>
         </div>

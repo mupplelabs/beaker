@@ -94,8 +94,28 @@ class Category(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     parent_id: int | None = Field(default=None, foreign_key="categories.id", index=True)
-    name: str = Field(index=True, max_length=120)
-    plugin_type: str | None = Field(default="electronics", index=True, max_length=64)
+    slug: str = Field(index=True, unique=True, max_length=160)
+    plugin_type: str = Field(default="electronics", index=True, max_length=64)
+    name_en: str = Field(default="", index=True, max_length=120)
+    name_de: str | None = Field(default=None, max_length=120)
+    aliases: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    is_system: bool = Field(default=False)
+
+    def display_name(self, locale: str = "en") -> str:
+        norm = (locale or "en").strip().lower()
+        en = (self.name_en or "").strip()
+        de = (self.name_de or "").strip()
+        if norm.startswith("de"):
+            return de or en
+        return en or de
+
+    @property
+    def name(self) -> str:
+        return self.display_name("en")
+
+    @property
+    def has_missing_translation(self) -> bool:
+        return not bool((self.name_en or "").strip() and (self.name_de or "").strip())
 
 
 class Item(SQLModel, table=True):

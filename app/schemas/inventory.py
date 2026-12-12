@@ -20,7 +20,10 @@ class LocationUpdate(BaseModel):
 
 
 class CategoryCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120)
+    name: str | None = Field(default=None, max_length=120)
+    name_en: str | None = Field(default=None, max_length=120)
+    name_de: str | None = Field(default=None, max_length=120)
+    slug: str | None = Field(default=None, max_length=160)
     parent_id: int | None = None
     plugin_type: str = "electronics"
 
@@ -30,7 +33,10 @@ class ItemCreateRequest(BaseModel):
     description: str | None = None
     plugin_type: str = "electronics"
     category_id: int | None = None
+    category_slug: str | None = None
     category_path: list[str] | None = None
+    suggested_category_en: str | None = None
+    suggested_category_de: str | None = None
     approve_new_category: bool = True
     unit: str = "pcs"
     min_quantity: float = Field(default=0.0, ge=0.0)
@@ -47,7 +53,10 @@ class ItemUpdateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     description: str | None = None
     category_id: int | None = None
+    category_slug: str | None = None
     category_path: list[str] | None = None
+    suggested_category_en: str | None = None
+    suggested_category_de: str | None = None
     approve_new_category: bool = True
     unit: str = "pcs"
     min_quantity: float = Field(default=0.0, ge=0.0)

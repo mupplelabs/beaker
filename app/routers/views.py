@@ -77,6 +77,19 @@ templates.env.globals["render_svg_icon"] = render_icon
 templates.env.globals["new_guru_code"] = _new_guru_code
 
 
+async def _resolve_view_locale(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+) -> str:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    return get_i18n_service().resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+
+
 async def _base_context(
     request: Request,
     session: AsyncSession,
@@ -94,7 +107,7 @@ async def _base_context(
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
     t_fn = i18n.make_translator(locale)
-    restock_entries = await RestockService.list_restock_items(session)
+    restock_entries = await RestockService.list_restock_items(session, locale=locale)
     total_items_q = (await session.execute(select(func.count(Item.id)))).scalar_one()
     domain_rows = (
         await session.execute(
@@ -192,6 +205,7 @@ async def _build_location_master_detail_data(
     selected_id: int | None = None,
     *,
     require_selected: bool = False,
+    locale: str = "en",
 ) -> dict[str, Any]:
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -265,7 +279,7 @@ async def _build_location_master_detail_data(
         sid = selected_loc.id
         breadcrumb = loc_crumbs.get(sid, selected_loc.name)
         child_locs = children_map.get(sid, [])
-        stock_rows = await InventoryService.get_location_stocks(session, sid)
+        stock_rows = await InventoryService.get_location_stocks(session, sid, locale=locale)
         total_stock_qty = sum(float(r.stock.quantity or 0.0) for r in stock_rows)
         qr_svg = QrService.generate_svg(selected_loc.code or f"BKR:LOC:{sid}", box_size=6, border=2)
         recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
@@ -364,7 +378,8 @@ async def omni_search_htmx(
             if len(matched_locations) >= 6:
                 break
         matched_locations = matched_locations[:6]
-        matched_items = (await InventoryService.search_items(session, query=clean_q))[:8]
+        locale = await _resolve_view_locale(request, session, current_user)
+        matched_items = (await InventoryService.search_items(session, query=clean_q, locale=locale))[:8]
 
     ctx = await _base_context(
         request,
@@ -400,11 +415,13 @@ async def kiosk_dashboard(
         if parsed.kind == "item" and parsed.entity_id is not None:
             return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
 
+    locale = await _resolve_view_locale(request, session, current_user)
     items = await InventoryService.search_items(
         session,
         query=q,
         category_id=cat_int,
         location_id=loc_int,
+        locale=locale,
     )
     if not q.strip() and cat_int is None and loc_int is None:
         recent_quota = max(6, int(batch_created or 0))
@@ -422,7 +439,7 @@ async def kiosk_dashboard(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
 
     ctx = await _base_context(
         request,
@@ -498,6 +515,7 @@ async def inventory_master_view(
     else:
         clean_domain = "electronics"
 
+    locale = await _resolve_view_locale(request, session, current_user)
     items = await InventoryService.search_items(
         session,
         query=q,
@@ -505,13 +523,14 @@ async def inventory_master_view(
         location_id=loc_int,
         plugin_type=clean_domain,
         class_filter=clean_class or None,
+        locale=locale,
     )
     if only_low:
         items = [s for s in items if s.is_low_stock]
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
 
     ctx = await _base_context(
         request,
@@ -557,10 +576,12 @@ async def locations_index(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
     md_data = await _build_location_master_detail_data(
         session,
         selected_id=selected,
         require_selected=False,
+        locale=locale,
     )
     ctx = await _base_context(
         request,
@@ -604,10 +625,12 @@ async def location_dashboard(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
     md_data = await _build_location_master_detail_data(
         session,
         selected_id=location_id,
         require_selected=True,
+        locale=locale,
     )
     ctx = await _base_context(
         request,
@@ -706,7 +729,6 @@ async def capture_item_view(
 ) -> HTMLResponse:
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
     fp_service = get_footprint_service()
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     i18n = get_i18n_service()
@@ -715,6 +737,7 @@ async def capture_item_view(
         user=current_user.user,
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
     t_fn = i18n.make_translator(locale)
 
     explicit_location_id = location_id
@@ -794,17 +817,21 @@ def _build_prescan_resistor_outcome(
         else (existing_cat_paths or [])
     )
     known_norm: set[str] = set()
+    matched_resistor_path: list[str] | None = None
     for path in raw_paths:
         if isinstance(path, str):
-            parts = [p.strip().lower() for p in path.replace("›", ">").split(">") if p.strip()]
+            orig_parts = [p.strip() for p in path.replace("›", ">").split(">") if p.strip()]
         elif isinstance(path, (list, tuple)):
-            parts = [str(p).strip().lower() for p in path if str(p).strip()]
+            orig_parts = [str(p).strip() for p in path if str(p).strip()]
         else:
             continue
-        if parts:
-            known_norm.add(" > ".join(parts))
-    resistor_cat = ["Electronics", "Resistors"]
-    is_new_cat = bool(known_norm) and ("electronics > resistors" not in known_norm)
+        if orig_parts:
+            low_parts = [p.lower() for p in orig_parts]
+            known_norm.add(" > ".join(low_parts))
+            if low_parts[-1] in ("resistors", "widerstände", "widerstaende"):
+                matched_resistor_path = orig_parts
+    resistor_cat = matched_resistor_path or ["Electronics", "Resistors"]
+    is_new_cat = bool(known_norm) and (matched_resistor_path is None)
 
     items: list[LLMCaptureResult] = []
     detections: list[DetectedBox] = []
@@ -956,7 +983,10 @@ def _build_prescan_resistor_outcome(
                 ocr_text=None,
                 suggested_name=name_str,
                 description=desc_str,
+                category_slug="electronics.passives.resistors",
                 category_path=list(resistor_cat),
+                suggested_category_en="Resistors",
+                suggested_category_de="Widerstände",
                 is_new_category=is_new_cat,
                 suggested_unit="pcs",
                 detected_quantity=len(grp_boxes),
@@ -1177,7 +1207,7 @@ async def start_capture_job_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-            cat_paths = await InventoryService.build_category_paths(session)
+            cat_paths = await InventoryService.build_category_paths(session, locale=locale)
             placeholder = _build_analyzing_placeholder_draft(t_fn)
             ctx = await _base_context(
                 request,
@@ -1225,7 +1255,7 @@ async def start_capture_job_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-            cat_paths = await InventoryService.build_category_paths(session)
+            cat_paths = await InventoryService.build_category_paths(session, locale=locale)
             ctx = await _base_context(
                 request,
                 session,
@@ -1244,7 +1274,7 @@ async def start_capture_job_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-            cat_paths = await InventoryService.build_category_paths(session)
+            cat_paths = await InventoryService.build_category_paths(session, locale=locale)
             ctx = await _base_context(
                 request,
                 session,
@@ -1291,7 +1321,7 @@ async def start_capture_job_route(
         bool(staged_image_url) and not eff_auto_llm_empty
     )
     cat_paths_prescan = (
-        await InventoryService.build_category_paths(session)
+        await InventoryService.build_category_paths(session, locale=locale)
         if need_offline_inspector
         else None
     )
@@ -1372,7 +1402,7 @@ async def start_capture_job_route(
     if is_htmx:
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        cat_paths = cat_paths_prescan or await InventoryService.build_category_paths(session)
+        cat_paths = cat_paths_prescan or await InventoryService.build_category_paths(session, locale=locale)
         placeholder = _build_analyzing_placeholder_draft(t_fn)
         ctx = await _base_context(
             request,
@@ -1435,7 +1465,7 @@ async def poll_capture_job_htmx(
 
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        cat_paths = await InventoryService.build_category_paths(session)
+        cat_paths = await InventoryService.build_category_paths(session, locale=locale)
         placeholder = _build_analyzing_placeholder_draft(t_fn)
         ctx = await _base_context(
             request,
@@ -1460,7 +1490,7 @@ async def poll_capture_job_htmx(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
 
     outcome = job.outcome if (job and job.status == "completed") else None
     capture_error: str | None = None
@@ -1547,7 +1577,7 @@ async def cancel_capture_job_route(
     ):
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        cat_paths = await InventoryService.build_category_paths(session)
+        cat_paths = await InventoryService.build_category_paths(session, locale=locale)
         ctx = await _base_context(
             request,
             session,
@@ -1661,7 +1691,7 @@ async def reanalyze_capture_with_ai_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-            cat_paths = await InventoryService.build_category_paths(session)
+            cat_paths = await InventoryService.build_category_paths(session, locale=locale)
             placeholder = _build_analyzing_placeholder_draft(t_fn)
             ctx = await _base_context(
                 request,
@@ -1714,7 +1744,7 @@ async def reanalyze_capture_with_ai_route(
         if is_htmx:
             locations = await InventoryService.list_locations(session)
             loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-            cat_paths = await InventoryService.build_category_paths(session)
+            cat_paths = await InventoryService.build_category_paths(session, locale=locale)
             ctx = await _base_context(
                 request,
                 session,
@@ -1778,7 +1808,7 @@ async def reanalyze_capture_with_ai_route(
     if is_htmx:
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        cat_paths = await InventoryService.build_category_paths(session)
+        cat_paths = await InventoryService.build_category_paths(session, locale=locale)
         placeholder = _build_analyzing_placeholder_draft(t_fn)
         ctx = await _base_context(
             request,
@@ -1816,9 +1846,10 @@ async def dismiss_capture_review_route(
 ) -> Response:
     await AiJobService.consume_for_user(session, current_user.id)
     if request.headers.get("HX-Request") == "true":
+        locale = await _resolve_view_locale(request, session, current_user)
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-        cat_paths = await InventoryService.build_category_paths(session)
+        cat_paths = await InventoryService.build_category_paths(session, locale=locale)
         ctx = await _base_context(
             request,
             session,
@@ -1868,7 +1899,7 @@ async def analyze_capture_htmx(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
 
     raw_bytes: bytes | None = None
     capture_error: str | None = None
@@ -2034,8 +2065,11 @@ async def capture_analyze_crop_endpoint(
         "ocr_text": draft.ocr_text or "",
         "suggested_name": draft.suggested_name,
         "description": draft.description,
+        "category_slug": draft.category_slug or "",
         "category_path": draft.category_path,
         "category_path_str": " > ".join(draft.category_path),
+        "suggested_category_en": draft.suggested_category_en or "",
+        "suggested_category_de": draft.suggested_category_de or "",
         "is_new_category": draft.is_new_category,
         "suggested_unit": draft.suggested_unit,
         "attributes": attrs,
@@ -2063,7 +2097,10 @@ async def create_item_form(
     name: str = Form(...),
     description: str = Form(default=""),
     category_id: str = Form(default=""),
+    category_slug: str = Form(default=""),
     category_path_str: str = Form(default=""),
+    suggested_category_en: str = Form(default=""),
+    suggested_category_de: str = Form(default=""),
     approve_new_category: str = Form(default="true"),
     unit: str = Form(default="pcs"),
     min_quantity: float = Form(default=0.0),
@@ -2129,7 +2166,10 @@ async def create_item_form(
         plugin_type="electronics",
         description=description,
         category_id=cat_int,
+        category_slug=category_slug.strip() or None,
         category_path=cat_parts or None,
+        suggested_category_en=suggested_category_en.strip() or None,
+        suggested_category_de=suggested_category_de.strip() or None,
         allow_create_category=can_approve,
         unit=unit,
         min_quantity=min_quantity,
@@ -2226,6 +2266,9 @@ async def create_items_batch_form(
             continue
 
         description = str(form.get(f"description__{idx}") or "").strip()
+        cat_slug = str(form.get(f"category_slug__{idx}") or "").strip() or None
+        sugg_cat_en = str(form.get(f"suggested_category_en__{idx}") or "").strip() or None
+        sugg_cat_de = str(form.get(f"suggested_category_de__{idx}") or "").strip() or None
         cat_str = str(form.get(f"category_path_str__{idx}") or "")
         cat_parts = [
             p.strip()
@@ -2270,7 +2313,10 @@ async def create_items_batch_form(
             user_id=current_user.id,
             plugin_type="electronics",
             description=description,
+            category_slug=cat_slug,
             category_path=cat_parts or None,
+            suggested_category_en=sugg_cat_en,
+            suggested_category_de=sugg_cat_de,
             allow_create_category=can_approve,
             unit=unit,
             min_quantity=min_qty,
@@ -2335,7 +2381,8 @@ async def _render_item_drawer_response(
     *,
     item_saved: bool = False,
 ) -> HTMLResponse:
-    summary = await InventoryService.get_item_summary(session, item_id)
+    locale = await _resolve_view_locale(request, session, current_user)
+    summary = await InventoryService.get_item_summary(session, item_id, locale=locale)
     if summary is None:
         raise HTTPException(status_code=404, detail="Item not found")
 
@@ -2348,7 +2395,11 @@ async def _render_item_drawer_response(
         box_size=3,
         border=1,
     )
-    category_path = await InventoryService.resolve_category_chain(session, summary.item.category_id)
+    category_path = await InventoryService.resolve_category_chain(
+        session,
+        summary.item.category_id,
+        locale=locale,
+    )
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
@@ -2468,14 +2519,19 @@ async def item_detail_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    summary = await InventoryService.get_item_summary(session, item_id)
+    locale = await _resolve_view_locale(request, session, current_user)
+    summary = await InventoryService.get_item_summary(session, item_id, locale=locale)
     if summary is None:
         raise HTTPException(status_code=404, detail="Item not found")
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session)
-    category_path = await InventoryService.resolve_category_chain(session, summary.item.category_id)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    category_path = await InventoryService.resolve_category_chain(
+        session,
+        summary.item.category_id,
+        locale=locale,
+    )
     fp_resolved = get_footprint_service().resolve_one(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
@@ -2540,8 +2596,9 @@ async def adjust_stock_htmx(
         referer = request.headers.get("referer") or f"/items/{item_id}"
         return RedirectResponse(url=referer, status_code=303)
 
+    locale = await _resolve_view_locale(request, session, current_user)
     if loc_int is None or view_mode in ("dashboard_card", "dashboard_row", "inventory_row", "item_drawer"):
-        summary = await InventoryService.get_item_summary(session, item_id)
+        summary = await InventoryService.get_item_summary(session, item_id, locale=locale)
         if summary is None:
             return HTMLResponse("")
         if view_mode == "dashboard_row":
@@ -2560,7 +2617,7 @@ async def adjust_stock_htmx(
         ctx = await _base_context(request, session, current_user, s=summary)
         return templates.TemplateResponse(request, "partials/item_card.html", ctx)
 
-    rows = await InventoryService.get_location_stocks(session, loc_int)
+    rows = await InventoryService.get_location_stocks(session, loc_int, locale=locale)
     matched = next((r for r in rows if r.item.id == item_id), None)
     if matched is None:
         return HTMLResponse("")
@@ -2594,7 +2651,8 @@ async def print_label_view(
         meta_line = loc.description or ""
         back_url = f"/locations/{entity_id}"
     elif entity_type == "item":
-        summary = await InventoryService.get_item_summary(session, entity_id)
+        locale = await _resolve_view_locale(request, session, current_user)
+        summary = await InventoryService.get_item_summary(session, entity_id, locale=locale)
         if summary is None:
             raise HTTPException(status_code=404, detail="Item not found")
         code = summary.item.code or f"BKR:ITEM:{summary.item.id}"
@@ -2632,7 +2690,8 @@ async def restock_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    entries = await RestockService.list_restock_items(session)
+    locale = await _resolve_view_locale(request, session, current_user)
+    entries = await RestockService.list_restock_items(session, locale=locale)
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     ctx = await _base_context(
@@ -2695,6 +2754,7 @@ async def _admin_context(
     saved: str = "",
     error: str = "",
     merged: int | None = None,
+    translated: int | None = None,
     imported: int | None = None,
     skipped: int | None = None,
     backup_created: str = "",
@@ -2731,8 +2791,14 @@ async def _admin_context(
     llm_initial_models = LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model)
     ai_telemetry = await LLMService.get_usage_telemetry(session) if is_sys_admin else None
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    locale = get_i18n_service().resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
     readonly_env = SettingsService.get_readonly_env_info()
-    category_stats = await InventoryService.list_categories_with_stats(session)
+    category_stats = await InventoryService.list_categories_with_stats(session, locale=locale)
+    missing_translation_count = sum(1 for v in category_stats if v.missing_translation)
     backups = BackupService.list_backups() if is_sys_admin else []
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -2753,12 +2819,14 @@ async def _admin_context(
         kiosk_cfg=kiosk_cfg,
         readonly_env=readonly_env,
         category_stats=category_stats,
+        missing_translation_count=missing_translation_count,
         backups=backups,
         locations=locations,
         loc_crumbs=loc_crumbs,
         saved=saved,
         error_msg=error,
         merged_count=merged,
+        translated_count=translated,
         imported_count=imported,
         skipped_count=skipped,
         backup_created=backup_created,
@@ -2774,6 +2842,7 @@ async def admin_dialog_view(
     saved: str = Query(default=""),
     error: str = Query(default=""),
     merged: int | None = Query(default=None),
+    translated: int | None = Query(default=None),
     imported: int | None = Query(default=None),
     skipped: int | None = Query(default=None),
     backup_created: str = Query(default=""),
@@ -2790,6 +2859,7 @@ async def admin_dialog_view(
         saved=saved,
         error=error,
         merged=merged,
+        translated=translated,
         imported=imported,
         skipped=skipped,
         backup_created=backup_created,
@@ -3109,6 +3179,7 @@ async def delete_custom_theme_admin_form(
 async def create_category_admin_form(
     request: Request,
     category_path_str: str = Form(...),
+    name_de: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
@@ -3120,7 +3191,16 @@ async def create_category_admin_form(
         if p.strip()
     ]
     if parts:
-        await InventoryService.ensure_category_path(session, parts, plugin_type="electronics")
+        clean_de = name_de.strip() or None
+        sugg_en = parts[-1] if clean_de else None
+        await InventoryService.ensure_category_path(
+            session,
+            parts,
+            plugin_type="electronics",
+            suggested_category_en=sugg_en,
+            suggested_category_de=clean_de,
+            strict_hierarchy=True,
+        )
         await session.commit()
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(
@@ -3138,14 +3218,22 @@ async def create_category_admin_form(
 async def rename_category_admin_form(
     request: Request,
     category_id: int,
-    name: str = Form(...),
+    name: str = Form(default=""),
+    name_en: str | None = Form(default=None),
+    name_de: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> Response:
     try:
-        await InventoryService.rename_category(session, category_id=category_id, new_name=name)
+        await InventoryService.rename_category(
+            session,
+            category_id=category_id,
+            new_name=name or None,
+            name_en=name_en,
+            name_de=name_de,
+        )
     except ValueError as exc:
         if request.headers.get("HX-Request") == "true":
             ctx = await _admin_context(
@@ -3172,6 +3260,40 @@ async def rename_category_admin_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
+
+
+@router.post("/admin/categories/auto-translate")
+async def auto_translate_categories_admin_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    locale = await _resolve_view_locale(request, session, current_user)
+    target_lang: Literal["en", "de"] = "de" if locale.startswith("de") else "en"
+    result = await LLMService.auto_translate_missing_categories(session, lang=target_lang)
+    translated_cnt = int(result.get("translated_count") or 0)
+    warn_txt = str(result.get("warning") or "").strip()
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            translated=translated_cnt,
+            error=warn_txt,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+
+    from urllib.parse import quote
+
+    err_qs = f"&error={quote(warn_txt)}" if warn_txt else ""
+    return RedirectResponse(
+        url=f"/admin?tab=categories&translated={translated_cnt}{err_qs}",
+        status_code=303,
+    )
 
 
 @router.post("/admin/categories/move")

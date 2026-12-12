@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import AiUsageLog
+from app.models import AiUsageLog, Category
 from app.schemas.llm import (
     DetectedBox,
     ElectronicsAttributes,
@@ -24,6 +24,7 @@ from app.schemas.llm import (
     LLMCropCaptureSchema,
     LLMMultiCaptureSchema,
 )
+from app.services.category_resolver_service import CategoryResolverService
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
@@ -119,6 +120,11 @@ _provider_token_usage: ContextVar[TokenUsageMetrics | None] = ContextVar(
 _crop_inference_mode: ContextVar[bool] = ContextVar(
     "_crop_inference_mode",
     default=False,
+)
+
+_custom_schema_override: ContextVar[dict[str, Any] | None] = ContextVar(
+    "_custom_schema_override",
+    default=None,
 )
 
 
@@ -455,10 +461,22 @@ def _build_gemini_multi_schema() -> dict[str, Any]:
                             "type": "STRING",
                             "description": "Localized short technical description",
                         },
+                        "category_slug": {
+                            "type": "STRING",
+                            "description": "Canonical language-neutral category slug from EXISTING_CATEGORIES (e.g. 'electronics.passives.resistors')",
+                        },
                         "category_path": {
                             "type": "ARRAY",
                             "items": {"type": "STRING"},
                             "description": "Category hierarchy path segments",
+                        },
+                        "suggested_category_en": {
+                            "type": "STRING",
+                            "description": "English leaf label when proposing a new category",
+                        },
+                        "suggested_category_de": {
+                            "type": "STRING",
+                            "description": "German leaf label when proposing a new category",
                         },
                         "mpn": {"type": "STRING", "description": "Clean Manufacturer Part Number derived from ocr_text without lot code"},
                         "manufacturer": {"type": "STRING", "description": "Manufacturer name"},
@@ -550,6 +568,12 @@ def _build_gemini_crop_schema() -> dict[str, Any]:
                 },
                 "required": ["component_class", "mpn", "package"],
             },
+            "category_slug": {
+                "type": "STRING",
+                "description": "Canonical language-neutral category slug from EXISTING_CATEGORIES",
+            },
+            "suggested_category_en": {"type": "STRING"},
+            "suggested_category_de": {"type": "STRING"},
             "confidence": {"type": "NUMBER", "description": "Confidence score [0.0 - 1.0]"},
         },
         "required": [
@@ -577,7 +601,10 @@ def _build_openai_multi_schema() -> dict[str, Any]:
                         "component_class": {"type": "string", "enum": COMPONENT_CLASS_NAMES},
                         "suggested_name": {"type": "string"},
                         "description": {"type": "string"},
+                        "category_slug": {"type": ["string", "null"]},
                         "category_path": {"type": "array", "items": {"type": "string"}},
+                        "suggested_category_en": {"type": ["string", "null"]},
+                        "suggested_category_de": {"type": ["string", "null"]},
                         "mpn": {"type": ["string", "null"]},
                         "manufacturer": {"type": ["string", "null"]},
                         "package": {"type": ["string", "null"]},
@@ -623,6 +650,9 @@ def _build_openai_crop_schema() -> dict[str, Any]:
                 },
                 "required": ["component_class", "mpn", "package"],
             },
+            "category_slug": {"type": ["string", "null"]},
+            "suggested_category_en": {"type": ["string", "null"]},
+            "suggested_category_de": {"type": ["string", "null"]},
             "confidence": {"type": "number"},
         },
         "required": ["ocr_text", "suggested_name", "description", "category_path", "attributes", "confidence"],
@@ -679,6 +709,7 @@ class LLMService:
         existing_paths: list[list[str]],
         *,
         is_crop: bool = False,
+        category_index_lines: list[str] | None = None,
     ) -> str:
         settings = get_settings()
         prompt_file = settings.repo_root / "plugins" / "electronics" / "prompt.txt"
@@ -688,11 +719,14 @@ class LLMService:
             else "Extract structured electronics metadata as JSON in {language_label}."
         )
         language_label = "German (Deutsch)" if target_language == "de" else "English"
-        formatted_paths = (
-            "\n".join(f"- {' > '.join(p)}" for p in existing_paths)
-            if existing_paths
-            else "- (None yet)"
-        )
+        if category_index_lines:
+            formatted_paths = "\n".join(category_index_lines)
+        else:
+            formatted_paths = (
+                "\n".join(f"- {' > '.join(p)}" for p in existing_paths)
+                if existing_paths
+                else "- (None yet)"
+            )
         if is_crop:
             crop_example = {
                 "ocr_text": "2A572M\nL072CP",
@@ -703,9 +737,9 @@ class LLMService:
                     else "Low-Noise Dual JFET-Input Operational Amplifier, DIP-8"
                 ),
                 "category_path": (
-                    ["Elektronik", "Integrierte Schaltkreise (ICs)", "Analog-ICs"]
+                    ["Elektronik", "Integrierte Schaltkreise", "Analog-ICs"]
                     if target_language == "de"
-                    else ["Electronics", "Integrated Circuits (ICs)", "Analog ICs"]
+                    else ["Electronics", "Integrated Circuits", "Analog ICs"]
                 ),
                 "attributes": {
                     "component_class": "ic",
@@ -717,6 +751,9 @@ class LLMService:
                     "voltage": "±18V",
                     "ic_subgroup": "analog",
                 },
+                "category_slug": "electronics.ics.analog",
+                "suggested_category_en": "Analog ICs",
+                "suggested_category_de": "Analog-ICs",
                 "confidence": 0.96,
             }
             return (
@@ -738,11 +775,14 @@ class LLMService:
                 if target_language == "de"
                 else "Low-Noise Dual JFET-Input Operational Amplifier, DIP-8"
             ),
+            "category_slug": "electronics.ics.analog",
             "category_path": (
-                ["Elektronik", "Integrierte Schaltkreise (ICs)", "Analog-ICs"]
+                ["Elektronik", "Integrierte Schaltkreise", "Analog-ICs"]
                 if target_language == "de"
-                else ["Electronics", "Integrated Circuits (ICs)", "Analog ICs"]
+                else ["Electronics", "Integrated Circuits", "Analog ICs"]
             ),
+            "suggested_category_en": "Analog ICs",
+            "suggested_category_de": "Analog-ICs",
             "mpn": "TL072CP",
             "manufacturer": "Texas Instruments",
             "package": "DIP-8",
@@ -820,9 +860,20 @@ class LLMService:
                 timeout_seconds=llm_cfg.timeout_seconds,
                 auto_llm_on_empty_prescan=llm_cfg.auto_llm_on_empty_prescan,
             )
-        cat_paths_map = await InventoryService.build_category_paths(session)
+        all_categories = await InventoryService.list_categories(session, plugin_type="electronics")
+        cat_paths_map = await InventoryService.build_category_paths(session, locale=target_language)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
-        system_prompt = cls._build_system_prompt(target_language, existing_paths, is_crop=is_crop)
+        prompt_index_lines = await CategoryResolverService.build_prompt_index(
+            session,
+            locale=target_language,
+            plugin_type="electronics",
+        )
+        system_prompt = cls._build_system_prompt(
+            target_language,
+            existing_paths,
+            is_crop=is_crop,
+            category_index_lines=prompt_index_lines,
+        )
 
         clean_prompt = (prompt_text or "").strip()
         base_vision_prompt = DEFAULT_CROP_VISION_PROMPT if is_crop else DEFAULT_VISION_PROMPT
@@ -914,6 +965,7 @@ class LLMService:
             target_language,
             existing_paths,
             has_image=bool(image_bytes),
+            categories=all_categories,
         )
         return CaptureInferenceOutcome(
             result=items[0],
@@ -929,6 +981,190 @@ class LLMService:
             warning=warning_msg,
             warning_en=warning_msg_en,
         )
+
+    @classmethod
+    async def auto_translate_missing_categories(
+        cls,
+        session: AsyncSession,
+        *,
+        lang: Literal["en", "de"] = "en",
+    ) -> dict[str, Any]:
+        """Batch-translate all one-sided categories (missing `name_en` or `name_de`) via configured LLM."""
+        all_cats = await InventoryService.list_categories(session)
+        by_id = {c.id: c for c in all_cats if c.id is not None}
+        missing = [c for c in all_cats if c.id is not None and c.has_missing_translation]
+        if not missing:
+            return {
+                "translated_count": 0,
+                "remaining_count": 0,
+                "used_fallback": False,
+                "warning": None,
+            }
+
+        batch_items: list[dict[str, Any]] = []
+        for c in missing:
+            assert c.id is not None
+            parent = by_id.get(c.parent_id) if c.parent_id else None
+            batch_items.append(
+                {
+                    "id": c.id,
+                    "slug": c.slug,
+                    "domain": c.plugin_type or "electronics",
+                    "parent_en": parent.name_en if parent else "",
+                    "parent_de": (parent.name_de or "") if parent else "",
+                    "name_en": c.name_en or "",
+                    "name_de": c.name_de or "",
+                }
+            )
+
+        openai_schema = {
+            "type": "object",
+            "properties": {
+                "translations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name_en": {"type": "string"},
+                            "name_de": {"type": "string"},
+                        },
+                        "required": ["id", "name_en", "name_de"],
+                    },
+                }
+            },
+            "required": ["translations"],
+        }
+        gemini_schema = {
+            "type": "OBJECT",
+            "properties": {
+                "translations": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "id": {"type": "INTEGER"},
+                            "name_en": {"type": "STRING"},
+                            "name_de": {"type": "STRING"},
+                        },
+                        "required": ["id", "name_en", "name_de"],
+                    },
+                }
+            },
+            "required": ["translations"],
+        }
+
+        sys_prompt = (
+            "You are a bilingual (English & German) electronics and makerspace taxonomy translator for BEAKER. "
+            "For each category entry in the input list, keep the existing non-empty label unchanged and fill in "
+            "concise, idiomatic workshop terminology for the missing language (`name_en` and `name_de`). "
+            "Return strictly valid JSON with root key `translations`."
+        )
+        user_prompt = json.dumps({"categories": batch_items}, ensure_ascii=False, indent=2)
+
+        llm_cfg = await SettingsService.get_effective_llm_config(session)
+        _provider_token_usage.set(None)
+        override_tok = _custom_schema_override.set(
+            {
+                "name": "BeakerCategoryBatchTranslation",
+                "openai": openai_schema,
+                "gemini": gemini_schema,
+                "tail_instruction": (
+                    "Output strictly valid raw JSON with root object `{\"translations\": [{\"id\": ..., \"name_en\": \"...\", \"name_de\": \"...\"}]}` "
+                    "and no markdown fences."
+                ),
+            }
+        )
+        t0 = time.perf_counter()
+        raw_resp: Any = None
+        used_fallback = False
+        warning_msg: str | None = None
+
+        try:
+            raw_resp = await cls._dispatch_provider(llm_cfg, sys_prompt, user_prompt)
+        except Exception as exc:
+            used_fallback = True
+            warning_msg = describe_llm_provider_error(
+                exc,
+                provider=llm_cfg.provider,
+                endpoint=llm_cfg.base_url,
+                model=llm_cfg.model,
+                lang=lang,
+            )
+        finally:
+            _custom_schema_override.reset(override_tok)
+
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if not used_fallback:
+            usage = _provider_token_usage.get()
+            p_tok = usage.prompt_tokens if (usage and usage.total_tokens > 0) else max(1, (len(sys_prompt) + len(user_prompt)) // 4)
+            c_tok = usage.completion_tokens if (usage and usage.total_tokens > 0) else max(1, len(json.dumps(raw_resp, default=str)) // 4)
+            session.add(
+                AiUsageLog(
+                    job_id=f"cat-i18n-{uuid.uuid4().hex[:8]}",
+                    provider=llm_cfg.provider,
+                    model=llm_cfg.model,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    total_tokens=p_tok + c_tok,
+                    duration_ms=elapsed_ms,
+                )
+            )
+
+        parsed_rows: list[dict[str, Any]] = []
+        if isinstance(raw_resp, dict) and isinstance(raw_resp.get("translations"), list):
+            parsed_rows = [r for r in raw_resp["translations"] if isinstance(r, dict)]
+        elif isinstance(raw_resp, list):
+            parsed_rows = [r for r in raw_resp if isinstance(r, dict)]
+
+        by_resp_id: dict[int, dict[str, Any]] = {}
+        for row in parsed_rows:
+            try:
+                by_resp_id[int(row["id"])] = row
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        translated_count = 0
+        for cat in missing:
+            assert cat.id is not None
+            cur_en = (cat.name_en or "").strip()
+            cur_de = (cat.name_de or "").strip()
+            new_en = cur_en
+            new_de = cur_de
+
+            llm_entry = by_resp_id.get(cat.id)
+            if llm_entry is not None:
+                if not new_en and str(llm_entry.get("name_en") or "").strip():
+                    new_en = str(llm_entry["name_en"]).strip()
+                if not new_de and str(llm_entry.get("name_de") or "").strip():
+                    new_de = str(llm_entry["name_de"]).strip()
+
+            if not new_en or not new_de:
+                source_lbl = cur_en or cur_de
+                glossary_hit = CategoryResolverService.lookup_glossary_translation(source_lbl)
+                if glossary_hit is not None:
+                    g_en, g_de, _ = glossary_hit
+                    if not new_en:
+                        new_en = g_en
+                    if not new_de:
+                        new_de = g_de
+                elif CategoryResolverService.detect_label_language(source_lbl) == "both":
+                    new_en = new_en or source_lbl
+                    new_de = new_de or source_lbl
+
+            if (new_en and new_en != cur_en) or (new_de and new_de != cur_de):
+                cat.name_en = new_en
+                cat.name_de = new_de or None
+                translated_count += 1
+
+        await session.commit()
+        remaining = sum(1 for c in missing if c.has_missing_translation)
+        return {
+            "translated_count": translated_count,
+            "remaining_count": remaining,
+            "used_fallback": used_fallback,
+            "warning": warning_msg if remaining > 0 else None,
+        }
 
     @staticmethod
     async def get_usage_telemetry(session: AsyncSession, limit_recent: int = 12) -> dict[str, Any]:
@@ -1379,6 +1615,7 @@ class LLMService:
         existing_paths: list[list[str]],
         *,
         has_image: bool = False,
+        categories: list[Category] | None = None,
     ) -> tuple[list[LLMCaptureResult], list[DetectedBox]]:
         raw_list = cls._normalize_raw_components(raw)
         if not raw_list:
@@ -1503,18 +1740,40 @@ class LLMService:
 
             if group_key not in groups:
                 cat_path_raw = c.get("category_path") or ["Electronics"]
+                raw_slug = str(c.get("category_slug") or "").strip() or None
+                raw_sugg_en = str(c.get("suggested_category_en") or "").strip() or None
+                raw_sugg_de = str(c.get("suggested_category_de") or "").strip() or None
                 norm_model = LLMCaptureResult(
                     suggested_name=sugg_name,
                     description=str(c.get("description") or "").strip(),
+                    category_slug=raw_slug,
                     category_path=cat_path_raw,
+                    suggested_category_en=raw_sugg_en,
+                    suggested_category_de=raw_sugg_de,
                     suggested_unit=str(c.get("suggested_unit") or "pcs").strip() or "pcs",
                     detected_quantity=qty_int,
                     attributes=attrs,
                     ocr_text=ocr_raw,
                     confidence=conf,
                 )
-                target_tuple = tuple(p.lower() for p in norm_model.category_path)
-                norm_model.is_new_category = target_tuple not in existing_tuples
+                if categories is not None and len(categories) > 0:
+                    resolved = CategoryResolverService.resolve_llm_category(
+                        categories,
+                        category_slug=raw_slug,
+                        category_path=norm_model.category_path,
+                        suggested_category_en=raw_sugg_en,
+                        suggested_category_de=raw_sugg_de,
+                        target_language=target_language,
+                        plugin_type="electronics",
+                    )
+                    norm_model.category_slug = resolved.category_slug
+                    norm_model.category_path = resolved.category_path
+                    norm_model.suggested_category_en = resolved.suggested_category_en
+                    norm_model.suggested_category_de = resolved.suggested_category_de
+                    norm_model.is_new_category = resolved.is_new_category
+                else:
+                    target_tuple = tuple(p.lower() for p in norm_model.category_path)
+                    norm_model.is_new_category = target_tuple not in existing_tuples
                 groups[group_key] = {
                     "item": norm_model,
                     "raw_boxes": [
@@ -1618,9 +1877,14 @@ class LLMService:
         else:
             user_content = user_text
 
+        custom_override = _custom_schema_override.get()
         is_crop = _crop_inference_mode.get()
-        schema_dict = _build_openai_crop_schema() if is_crop else _build_openai_multi_schema()
-        schema_name = "BeakerCropComponentCapture" if is_crop else "BeakerComponentCapture"
+        if custom_override is not None:
+            schema_dict = custom_override["openai"]
+            schema_name = str(custom_override.get("name") or "BeakerStructuredOutput")
+        else:
+            schema_dict = _build_openai_crop_schema() if is_crop else _build_openai_multi_schema()
+            schema_name = "BeakerCropComponentCapture" if is_crop else "BeakerComponentCapture"
         payload: dict[str, Any] = {
             "model": eff_model,
             "messages": [
@@ -1716,15 +1980,23 @@ class LLMService:
             eff_model = raw_model or "gemini-2.5-flash"
 
         is_crop = _crop_inference_mode.get()
-        json_tail = (
-            "Output strictly valid raw JSON with a single root object starting with 'ocr_text'. "
-            "Do not include markdown code fences or extra text."
-            if is_crop
-            else "Output strictly valid raw JSON with a single root object containing the 'components' array (with 'ocr_text' first in each item). "
-            "Do not include markdown code fences or extra text."
-        )
+        custom_override = _custom_schema_override.get()
+        if custom_override is not None:
+            json_tail = str(
+                custom_override.get("tail_instruction")
+                or "Output strictly valid raw JSON matching the requested schema without markdown fences."
+            )
+            gemini_schema = custom_override["gemini"]
+        else:
+            json_tail = (
+                "Output strictly valid raw JSON with a single root object starting with 'ocr_text'. "
+                "Do not include markdown code fences or extra text."
+                if is_crop
+                else "Output strictly valid raw JSON with a single root object containing the 'components' array (with 'ocr_text' first in each item). "
+                "Do not include markdown code fences or extra text."
+            )
+            gemini_schema = _build_gemini_crop_schema() if is_crop else _build_gemini_multi_schema()
         combined_prompt = f"{system_prompt}\n\nUser input:\n{user_text}\n{json_tail}"
-        gemini_schema = _build_gemini_crop_schema() if is_crop else _build_gemini_multi_schema()
         b64_img = base64.b64encode(image_bytes).decode("ascii") if image_bytes else None
 
         async def _generate_content_rest(m_name: str) -> Any:

@@ -18,11 +18,19 @@
   </div>
 {% endif %}
 
+{% if translated_count is defined and translated_count is not none %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_translated", count=translated_count) }}</span></strong>
+  </div>
+{% endif %}
+
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
+
+{% set eff_missing_count = missing_translation_count if (missing_translation_count is defined and missing_translation_count is not none) else 0 %}
 
 <!-- Card 1: Create, Move (Re-parent) & Merge Duplicate Categories -->
 <section class="settings-card" aria-labelledby="catalogs-actions-heading">
@@ -34,7 +42,7 @@
       </h2>
       <p class="settings-card-subtitle">{{ t("admin.cat_desc") }}</p>
     </div>
-    <a href="/locations" class="btn" style="padding: 6px 12px; min-block-size: 34px; font-size: 0.8rem;">
+    <a href="/locations" class="btn admin-cat-touch-btn" style="padding: 6px 12px; min-block-size: 36px; font-size: 0.8rem;">
       {{ icon("archive", size=14) }}
       <span>{{ locations | length }} {{ t("nav.locations_short") }}</span>
       {{ icon("arrow-up-right", size=14) }}
@@ -61,9 +69,19 @@
           id="new-cat-path"
           name="category_path_str"
           required
+          class="admin-cat-touch-input"
           placeholder="Electronics > Sensors > Environmental"
         >
-        <button type="submit" class="btn btn-primary" style="padding: 7px 14px; min-block-size: 38px;">
+        <label for="new-cat-name-de" class="visually-hidden">{{ t("admin.cat_col_de") }}</label>
+        <input
+          type="text"
+          id="new-cat-name-de"
+          name="name_de"
+          class="admin-cat-touch-input"
+          style="max-inline-size: 185px;"
+          placeholder="{{ t('admin.cat_add_de_placeholder') }}"
+        >
+        <button type="submit" class="btn btn-primary admin-cat-touch-btn" style="padding: 7px 14px; min-block-size: 38px;">
           {{ icon("plus", size=15) }}
           <span>{{ t("admin.cat_add_btn") }}</span>
         </button>
@@ -77,7 +95,7 @@
       <label for="move-cat-id" class="settings-row-title">{{ t("admin.move_cat_heading") }}</label>
       <p class="settings-row-desc">{{ t("admin.move_cat_desc") }}</p>
     </div>
-    <div class="settings-row-control" style="max-inline-size: 520px;">
+    <div class="settings-row-control" style="max-inline-size: 560px;">
       <form
         action="/admin/categories/move"
         method="POST"
@@ -86,19 +104,19 @@
         hx-swap="innerHTML"
         style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
       >
-        <select id="move-cat-id" name="category_id" required style="min-inline-size: 175px;">
+        <select id="move-cat-id" name="category_id" required class="admin-cat-touch-input" style="min-inline-size: 175px;">
           {% for v in category_stats %}
             <option value="{{ v.category.id }}">{{ v.path_str }}</option>
           {% endfor %}
         </select>
         <label for="move-cat-parent" class="visually-hidden">{{ t("admin.move_cat_parent_label") }}</label>
-        <select id="move-cat-parent" name="new_parent_id" style="min-inline-size: 175px;">
+        <select id="move-cat-parent" name="new_parent_id" class="admin-cat-touch-input" style="min-inline-size: 175px;">
           <option value="">{{ t("admin.move_cat_root_option") }}</option>
           {% for v in category_stats %}
             <option value="{{ v.category.id }}">→ {{ v.path_str }}</option>
           {% endfor %}
         </select>
-        <button type="submit" id="move-category-submit-btn" class="btn" style="padding: 7px 13px; min-block-size: 38px;">
+        <button type="submit" id="move-category-submit-btn" class="btn admin-cat-touch-btn" style="padding: 7px 13px; min-block-size: 38px;">
           {{ icon("git-branch", size=15) }}
           <span>{{ t("admin.move_cat_btn") }}</span>
         </button>
@@ -112,7 +130,7 @@
       <label for="merge-source-cat" class="settings-row-title">{{ t("admin.merge_heading") }}</label>
       <p class="settings-row-desc">{{ t("admin.merge_desc") }}</p>
     </div>
-    <div class="settings-row-control" style="max-inline-size: 520px;">
+    <div class="settings-row-control" style="max-inline-size: 560px;">
       <form
         action="/admin/categories/merge"
         method="POST"
@@ -121,18 +139,18 @@
         hx-swap="innerHTML"
         style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
       >
-        <select id="merge-source-cat" name="source_category_id" aria-label="{{ t('admin.merge_source_label') }}" required style="min-inline-size: 175px;">
+        <select id="merge-source-cat" name="source_category_id" aria-label="{{ t('admin.merge_source_label') }}" required class="admin-cat-touch-input" style="min-inline-size: 175px;">
           {% for v in category_stats %}
             <option value="{{ v.category.id }}">{{ v.path_str }} ({{ v.item_count }})</option>
           {% endfor %}
         </select>
         <label for="merge-target-cat" class="visually-hidden">{{ t("admin.merge_target_label") }}</label>
-        <select id="merge-target-cat" name="target_category_id" aria-label="{{ t('admin.merge_target_label') }}" required style="min-inline-size: 175px;">
+        <select id="merge-target-cat" name="target_category_id" aria-label="{{ t('admin.merge_target_label') }}" required class="admin-cat-touch-input" style="min-inline-size: 175px;">
           {% for v in category_stats %}
             <option value="{{ v.category.id }}" {% if loop.index == 2 %}selected{% endif %}>→ {{ v.path_str }} ({{ v.item_count }})</option>
           {% endfor %}
         </select>
-        <button type="submit" class="btn btn-merge-warn" style="padding: 7px 13px; min-block-size: 38px;">
+        <button type="submit" id="merge-categories-submit-btn" class="btn btn-merge-warn admin-cat-touch-btn" style="padding: 7px 13px; min-block-size: 38px;">
           {{ icon("git-branch", size=15) }}
           <span>{{ t("admin.merge_short_btn") }}</span>
         </button>
@@ -155,14 +173,54 @@
   </div>
 </section>
 
-<!-- Card 2: Category Tree Table with Inline Leaf Rename -->
+<!-- Card 2: Bilingual Category Index Table with Inline EN/DE Edit & LLM Auto-Translate -->
 <section class="settings-card" aria-labelledby="cat-tree-table-heading">
-  <div class="settings-card-header">
+  <div class="settings-card-header" style="flex-wrap: wrap; gap: 12px;">
     <div>
       <h3 id="cat-tree-table-heading" class="settings-card-title">
         {{ icon("edit", size=16) }}
         <span>{{ t("admin.cat_table_heading") }}</span>
       </h3>
+      <p class="settings-card-subtitle">{{ t("admin.cat_table_desc") }}</p>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+      {% if eff_missing_count > 0 %}
+        <span class="badge badge-warn" data-testid="missing-translation-summary-badge">
+          {{ icon("alert-triangle", size=13) }}
+          <span>{{ t("admin.cat_missing_count_badge", count=eff_missing_count) }}</span>
+        </span>
+      {% else %}
+        <span class="badge badge-ok" data-testid="all-bilingual-summary-badge">
+          {{ icon("check", size=13) }}
+          <span>{{ t("admin.cat_all_translated_badge") }}</span>
+        </span>
+      {% endif %}
+
+      <form
+        action="/admin/categories/auto-translate"
+        method="POST"
+        hx-post="/admin/categories/auto-translate"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+        hx-disabled-elt="find button"
+        hx-indicator="#cat-auto-translate-indicator"
+        style="display: inline-flex; align-items: center; gap: 8px;"
+      >
+        <button
+          type="submit"
+          id="admin-cat-auto-translate-btn"
+          class="btn btn-accent admin-cat-touch-btn"
+          style="padding: 7px 14px; min-block-size: 38px;"
+          {% if eff_missing_count == 0 %}disabled{% endif %}
+        >
+          {{ icon("sparkles", size=15) }}
+          <span>{{ t("admin.cat_auto_translate_btn") }}</span>
+        </button>
+        <span id="cat-auto-translate-indicator" class="htmx-indicator mono" style="font-size: 0.78rem; color: var(--text-muted);">
+          {{ t("admin.cat_auto_translating") }}
+        </span>
+      </form>
     </div>
   </div>
 
@@ -177,9 +235,23 @@
       </thead>
       <tbody>
         {% for v in category_stats %}
-          <tr>
+          <tr data-category-id="{{ v.category.id }}" data-category-slug="{{ v.category.slug }}">
             <td>
-              <span class="mono" style="font-size: 0.85rem;">{{ v.path_str }}</span>
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                <span class="mono" style="font-size: 0.85rem; font-weight: 600;">{{ v.path_str }}</span>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span class="mono" style="font-size: 0.74rem; color: var(--text-muted);">{{ v.category.slug }}</span>
+                  {% if v.category.is_system %}
+                    <span class="badge mono" style="font-size: 0.68rem; padding: 1px 6px;">{{ t("admin.cat_system_badge") }}</span>
+                  {% endif %}
+                  {% if v.missing_translation %}
+                    <span class="badge badge-warn" data-testid="missing-translation-badge">
+                      {{ icon("alert-triangle", size=12) }}
+                      <span>{{ t("admin.cat_missing_translation") }}</span>
+                    </span>
+                  {% endif %}
+                </div>
+              </div>
             </td>
             <td class="num-col">{{ v.item_count }}</td>
             <td>
@@ -189,20 +261,39 @@
                 hx-post="/admin/categories/{{ v.category.id }}/rename"
                 hx-target="#admin-pane-categories"
                 hx-swap="innerHTML"
-                style="display: flex; gap: 8px; align-items: center;"
+                class="admin-cat-bilingual-form"
               >
-                <label for="rename-cat-{{ v.category.id }}" class="visually-hidden">
-                  {{ t("admin.cat_col_rename") }} {{ v.category.name }}
-                </label>
-                <input
-                  type="text"
-                  id="rename-cat-{{ v.category.id }}"
-                  name="name"
-                  value="{{ v.category.name }}"
-                  required
-                  style="max-width: 210px; min-block-size: 34px; padding: 5px 10px;"
-                >
-                <button type="submit" class="btn" style="padding: 6px 12px; min-block-size: 34px;">
+                <div class="admin-cat-lang-field">
+                  <label for="rename-cat-en-{{ v.category.id }}" class="admin-cat-lang-tag mono">
+                    <span aria-hidden="true">EN</span>
+                    <span class="visually-hidden">{{ t("admin.cat_col_en") }}</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="rename-cat-en-{{ v.category.id }}"
+                    name="name_en"
+                    value="{{ v.category.name_en or '' }}"
+                    placeholder="{{ t('admin.cat_en_placeholder') }}"
+                    class="admin-cat-touch-input"
+                  >
+                </div>
+
+                <div class="admin-cat-lang-field">
+                  <label for="rename-cat-de-{{ v.category.id }}" class="admin-cat-lang-tag mono">
+                    <span aria-hidden="true">DE</span>
+                    <span class="visually-hidden">{{ t("admin.cat_col_de") }}</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="rename-cat-de-{{ v.category.id }}"
+                    name="name_de"
+                    value="{{ v.category.name_de or '' }}"
+                    placeholder="{{ t('admin.cat_de_placeholder') }}"
+                    class="admin-cat-touch-input"
+                  >
+                </div>
+
+                <button type="submit" class="btn admin-cat-touch-btn" style="padding: 6px 12px; min-block-size: 36px;">
                   {{ t("admin.cat_rename_btn") }}
                 </button>
               </form>
