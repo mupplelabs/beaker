@@ -88,18 +88,19 @@
 
   {% if not in_capture_stage %}
     <div
-      class="alert-banner"
+      class="alert-banner alert-banner-resume"
+      data-no-dismiss="true"
       role="status"
       x-show="aiJobRunning"
       {% if not ai_job_running %}x-cloak{% endif %}
-      style="align-items: center; justify-content: space-between; flex-wrap: wrap;"
     >
-      <div style="display: flex; align-items: center; gap: 8px;">
+      <div class="global-bar-title">
         <span class="spinner" aria-hidden="true"></span>
         <span>{{ t("capture.job_running_title") }}</span>
       </div>
-      <a href="/items/capture" class="btn btn-primary" style="padding: 6px 12px;">
-        {{ t("nav.ai_job_view_btn") }} →
+      <a href="/items/capture" class="btn btn-primary global-bar-cta">
+        <span>{{ t("nav.ai_job_view_btn") }}</span>
+        {{ icon("arrow-right", size=15) }}
       </a>
     </div>
   {% endif %}

@@ -186,3 +186,20 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
     assert "capture-mobile-quick-badge" in html
     assert "Filter (0)" in items_alias.text
     assert "inventory-sheet-reset-link" in items_alias.text
+
+    # 8. Compact 2-Row Mobile Global Resume Banner & Top-Right Alert Dismiss Buttons
+    dash_with_resume_and_flash = await client.get("/?batch_created=2")
+    assert dash_with_resume_and_flash.status_code == 200
+    resume_html = dash_with_resume_and_flash.text
+    assert 'id="review-resume-global-bar"' in resume_html
+    assert 'id="review-resume-dismiss-btn"' in resume_html
+    assert 'aria-label="Dismiss"' in resume_html
+    assert 'title="Dismiss"' in resume_html
+    assert "Component Review Inspector paused (" in resume_html
+    assert '<span class="hide-on-mobile"> — view &amp; edits saved</span>)' in resume_html
+    assert '<span class="show-on-mobile-only">Return to Inspector</span>' in resume_html
+    assert "alert-banner-close-btn" in resume_html
+
+    js = (await client.get("/static/js/beaker.js")).text
+    assert "window.enhanceBeakerAlertBanners" in js
+    assert "window.dismissBeakerAlertBanner" in js

@@ -196,6 +196,62 @@ window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, opti
   });
 };
 
+window.dismissBeakerAlertBanner = function dismissBeakerAlertBanner(bannerEl) {
+  if (!bannerEl) return;
+  if (typeof bannerEl.setAttribute === "function") {
+    if (bannerEl.hasAttribute && bannerEl.hasAttribute("data-error-banner")) {
+      bannerEl.setAttribute("data-error-dismissed", "true");
+    }
+    bannerEl.setAttribute("hidden", "hidden");
+  }
+  bannerEl.hidden = true;
+  if (bannerEl.style) {
+    bannerEl.style.display = "none";
+  }
+  if (typeof window.syncGuruMeditationBar === "function") {
+    window.syncGuruMeditationBar();
+  }
+};
+
+window.enhanceBeakerAlertBanners = function enhanceBeakerAlertBanners(root = document) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  const dismissLabel =
+    (typeof window.beakerT === "function" && window.beakerT("nav.review_dismiss_btn")) || "Dismiss";
+  const banners = root.querySelectorAll('.alert-banner[role="status"], .alert-banner[role="alert"]');
+  banners.forEach((banner) => {
+    if (!banner || banner.getAttribute("data-has-close") === "true") return;
+    if (banner.getAttribute("data-no-dismiss") === "true") return;
+    if (typeof banner.closest === "function" && banner.closest("dialog")) return;
+    if (banner.classList && banner.classList.contains("capture-fallback-banner")) return;
+    if (banner.querySelector(".alert-banner-close-btn, button, a.btn")) return;
+
+    banner.setAttribute("data-has-close", "true");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn alert-banner-close-btn";
+    btn.setAttribute("aria-label", dismissLabel);
+    btn.setAttribute("title", dismissLabel);
+    btn.innerHTML =
+      '<svg class="beaker-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    btn.addEventListener("click", () => window.dismissBeakerAlertBanner(banner));
+    banner.appendChild(btn);
+  });
+};
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  const _runBannerEnhance = (evt) => {
+    const scope = (evt && evt.detail && evt.detail.elt) || document;
+    window.enhanceBeakerAlertBanners(scope.querySelectorAll ? scope : document);
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => window.enhanceBeakerAlertBanners(document));
+  } else {
+    window.enhanceBeakerAlertBanners(document);
+  }
+  document.addEventListener("htmx:afterSwap", _runBannerEnhance);
+  document.addEventListener("htmx:afterSettle", _runBannerEnhance);
+}
+
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
   const segBtns = document.querySelectorAll("[data-theme-option]");
   segBtns.forEach((btn) => {

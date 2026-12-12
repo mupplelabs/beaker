@@ -13,10 +13,17 @@
 </div>
 
 {% if batch_created %}
-  <div class="alert-banner alert-banner-emerald" role="status">
-    <div>
+  <div class="alert-banner alert-banner-emerald" role="status" data-has-close="true">
+    <div class="alert-banner-content">
       <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("dashboard.batch_created_msg", count=batch_created) }}</span></strong>
     </div>
+    <button
+      type="button"
+      class="btn alert-banner-close-btn"
+      onclick="window.dismissBeakerAlertBanner && window.dismissBeakerAlertBanner(this.closest('.alert-banner'))"
+      aria-label="{{ t('nav.review_dismiss_btn') }}"
+      title="{{ t('nav.review_dismiss_btn') }}"
+    >{{ icon("x", size=15) }}</button>
   </div>
 {% endif %}
 

@@ -17,10 +17,17 @@
        ===================================================================== -->
   <div class="capture-step1-shell">
     {% if capture_cancelled is defined and capture_cancelled %}
-      <div class="alert-banner" role="status" style="margin-bottom: 0;">
-        <div>
+      <div class="alert-banner" role="status" data-has-close="true" style="margin-bottom: 0;">
+        <div class="alert-banner-content">
           <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("x", size=15) }} <span>{{ t("capture.job_cancelled_msg") }}</span></strong>
         </div>
+        <button
+          type="button"
+          class="btn alert-banner-close-btn"
+          onclick="window.dismissBeakerAlertBanner && window.dismissBeakerAlertBanner(this.closest('.alert-banner'))"
+          aria-label="{{ t('nav.review_dismiss_btn') }}"
+          title="{{ t('nav.review_dismiss_btn') }}"
+        >{{ icon("x", size=15) }}</button>
       </div>
     {% endif %}
 
@@ -28,13 +35,21 @@
       <div
         data-error-banner="capture-step1-error"
         data-error-event-id="{{ new_guru_code() }}"
+        data-has-close="true"
         class="alert-banner alert-banner-amber"
         role="alert"
         style="margin-bottom: 0;"
       >
-        <div class="capture-fallback-banner-body">
+        <div class="capture-fallback-banner-body alert-banner-content">
           <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=15) }} <span>{{ capture_error }}</span></strong>
         </div>
+        <button
+          type="button"
+          class="btn alert-banner-close-btn"
+          onclick="window.dismissBeakerAlertBanner && window.dismissBeakerAlertBanner(this.closest('.alert-banner'))"
+          aria-label="{{ t('nav.review_dismiss_btn') }}"
+          title="{{ t('nav.review_dismiss_btn') }}"
+        >{{ icon("x", size=15) }}</button>
       </div>
     {% endif %}
 
