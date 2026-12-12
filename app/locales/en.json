@@ -135,6 +135,10 @@
     "col_stock": "Total Stock",
     "col_actions": "Quick Book & Detail",
     "inspect_btn": "Inspect",
+    "filter_btn": "Filter",
+    "filter_sheet_title": "Filter Inventory",
+    "filter_reset_btn": "Reset",
+    "filter_apply_btn": "Show Results",
     "locate_phase2_hint": "Pick-by-Light LED trigger arrives in Phase 2"
   },
   "projects": {
@@ -353,6 +357,11 @@
     "tab_loupe": "Marking Loupe",
     "tab_loupe_title": "Marking Loupe (M)",
     "tab_loupe_hint": "Toggle between full overview and zoomed active box crop (Shortcut M)",
+    "mobile_back_btn": "Back",
+    "mobile_tab_details": "Details",
+    "mobile_tab_image": "Image & Boxes",
+    "qty_decrease": "Decrease quantity",
+    "qty_increase": "Increase quantity",
     "draw_box_btn": "+ Draw Box",
     "draw_box_title": "Draw New Box (N)",
     "draw_box_active_btn": "Cancel Draw (Esc)",

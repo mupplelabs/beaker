@@ -445,6 +445,7 @@ VALID_INVENTORY_DOMAINS = ("electronics", "filament", "fasteners", "literature")
 
 
 @router.get("/inventory", response_class=HTMLResponse)
+@router.get("/items", response_class=HTMLResponse, include_in_schema=False)
 async def inventory_master_view(
     request: Request,
     q: str = Query(default=""),

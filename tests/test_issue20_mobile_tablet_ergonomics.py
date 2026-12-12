@@ -144,3 +144,36 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
     assert "env(safe-area-inset-bottom" in css
     assert "max-block-size: 90dvh" in css
     assert "--touch-min: 48px" in css
+    assert "background: var(--bg-primary);" in css
+    assert "position: sticky;" in css
+
+    # 5. Slim Mobile Header + Dashboard & Inventory (/inventory and /items) mobile decluttering
+    assert 'id="topbar-capture-btn"' in html
+    capture_btn_pos = html.index('id="topbar-capture-btn"')
+    capture_btn_snippet = html[capture_btn_pos : capture_btn_pos + 160]
+    assert "hide-on-mobile" in capture_btn_snippet
+    assert 'class="page-subtitle hide-on-mobile"' in html
+    assert 'class="kpi-sub hide-on-mobile"' in html
+
+    items_alias = await client.get("/items")
+    assert items_alias.status_code == 200
+    assert 'id="inventory-mobile-filter-btn"' in items_alias.text
+    assert 'id="inventory-mobile-filter-sheet"' in items_alias.text
+    assert "inventoryFilterSheet(" in items_alias.text
+
+    # 6. Mobile 2-Tab Component Review Inspector (< 1/X > switcher, Details / Image & Boxes tabs, +/- qty)
+    review_resp = await client.post(
+        "/items/capture/analyze",
+        data={"prompt_text": "2x TL072CP DIP-8 op-amp", "storage_location_id": str(bin_id)},
+        headers={"HX-Request": "true"},
+    )
+    assert review_resp.status_code == 200
+    rev_html = review_resp.text
+    assert 'id="mobile-inspector-box-switcher"' in rev_html
+    assert 'id="mobile-inspector-tabs"' in rev_html
+    assert 'id="mobile-inspector-tab-details"' in rev_html
+    assert 'id="mobile-inspector-tab-image"' in rev_html
+    assert 'data-mobile-tab="details"' in rev_html
+    assert 'data-testid="inspector-qty-stepper-0"' in rev_html
+    assert "stepItemQuantity(0, -1)" in rev_html
+    assert "stepItemQuantity(0, 1)" in rev_html

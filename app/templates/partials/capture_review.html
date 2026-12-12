@@ -227,15 +227,50 @@
           hx-swap="innerHTML"
           hx-push-url="/items/capture"
         >
-          ← {{ t("capture.back_new_scan_btn") }}
+          ← <span class="hide-on-mobile">{{ t("capture.back_new_scan_btn") }}</span><span class="show-on-mobile-only">{{ t("capture.mobile_back_btn") }}</span>
         </button>
 
-        <h1 id="review-stage-heading" style="margin: 0; font-size: 1.05rem; color: var(--text-bright);">
+        <h1 id="review-stage-heading" class="hide-on-mobile" style="margin: 0; font-size: 1.05rem; color: var(--text-bright);">
           {{ t("capture.review_title") }}
         </h1>
       </div>
 
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <!-- Mobile (< 768px) Single-Line Box / Part Switcher (< 1/X >) -->
+      <div
+        id="mobile-inspector-box-switcher"
+        data-testid="mobile-inspector-box-switcher"
+        class="mobile-inspector-box-switcher show-on-mobile-only"
+      >
+        <button
+          type="button"
+          id="mobile-box-prev-btn"
+          class="btn mobile-box-step-btn mono"
+          @click="mobilePrevPartOrBox()"
+          :disabled="!mobileCanStepPartOrBox()"
+          aria-label="{{ t('capture.inspector_prev_btn') }}"
+          title="{{ t('capture.inspector_prev_btn') }}"
+        >
+          {{ icon("chevron-left", size=16) }}
+        </button>
+        <span
+          class="mobile-box-counter-pill mono"
+          data-testid="mobile-box-counter-label"
+          x-text="mobilePartOrBoxLabel()"
+        >1/{{ items_list | length }}</span>
+        <button
+          type="button"
+          id="mobile-box-next-btn"
+          class="btn mobile-box-step-btn mono"
+          @click="mobileNextPartOrBox()"
+          :disabled="!mobileCanStepPartOrBox()"
+          aria-label="{{ t('capture.inspector_next_btn') }}"
+          title="{{ t('capture.inspector_next_btn') }}"
+        >
+          {{ icon("chevron-right", size=16) }}
+        </button>
+      </div>
+
+      <div class="capture-review-topbar-badges hide-on-mobile" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
         {% if is_multi %}
           <span class="badge badge-ok mono">
             {{ icon("check", size=14) }}
@@ -370,8 +405,50 @@
         <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
         <input type="hidden" name="item_count" value="{{ items_list | length }}" :value="items.length">
 
+        <!-- Mobile (< 768px) 2-Tab Switcher: Details (default) | Image & Boxes -->
+        <div
+          id="mobile-inspector-tabs"
+          data-testid="mobile-inspector-tabs"
+          class="mobile-inspector-tabs show-on-mobile-only"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="mobile-inspector-tab-details"
+            class="mobile-inspector-tab-btn is-active"
+            :class="mobileInspectorTab === 'details' ? 'is-active' : ''"
+            :aria-selected="mobileInspectorTab === 'details' ? 'true' : 'false'"
+            @click="setMobileInspectorTab('details')"
+          >
+            {{ icon("clipboard-list", size=16) }}
+            <span>{{ t("capture.mobile_tab_details") }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="mobile-inspector-tab-image"
+            class="mobile-inspector-tab-btn"
+            :class="mobileInspectorTab === 'image' ? 'is-active' : ''"
+            :aria-selected="mobileInspectorTab === 'image' ? 'true' : 'false'"
+            @click="setMobileInspectorTab('image')"
+          >
+            {{ icon("image", size=16) }}
+            <span>{{ t("capture.mobile_tab_image") }}</span>
+            <span
+              class="badge mono mobile-tab-count-pill"
+              x-show="totalBoxCount() > 0"
+              x-text="totalBoxCount()"
+            >{{ ns.total_boxes }}</span>
+          </button>
+        </div>
+
         <!-- Zone B: 62% Left Visual Stage + 38% Right PartLens-Style Inspector -->
-        <div class="capture-inspector-grid">
+        <div
+          class="capture-inspector-grid"
+          data-mobile-tab="details"
+          :data-mobile-tab="mobileInspectorTab"
+        >
           <!-- ===============================================================
                Left Column (~62%): 1-Row Top Toolbar + Large Canvas + Bottom Zoom Bar
                =============================================================== -->
@@ -883,7 +960,7 @@
                 <button
                   type="button"
                   class="inspector-header-crop-well"
-                  @click="fullImageSelected ? setStageViewMode('overview') : toggleStageViewMode()"
+                  @click="onHeaderCropClick()"
                   title="{{ t('capture.tab_loupe_hint') }}"
                 >
                   <canvas
@@ -956,7 +1033,7 @@
                       aria-hidden="true"
                     ></span>
                     <span x-show="!itemField(currentIndex, 'analyzingCrop')" aria-hidden="true">{{ icon("sparkles", size=15) }}</span>
-                    <span x-text="itemField(currentIndex, 'analyzingCrop') ? '{{ t('capture.analyze_crop_running') }}' : '{{ t('capture.analyze_crop_btn') }}'">
+                    <span class="hide-on-mobile" x-text="itemField(currentIndex, 'analyzingCrop') ? '{{ t('capture.analyze_crop_running') }}' : '{{ t('capture.analyze_crop_btn') }}'">
                       {{ t("capture.analyze_crop_btn") }}
                     </span>
                   </button>
@@ -968,11 +1045,13 @@
                   x-show="items.length > 1"
                   {% if not is_multi %}x-cloak{% endif %}
                   :class="isIncluded(currentIndex) ? 'btn-danger' : ''"
+                  :aria-label="isIncluded(currentIndex) ? '{{ t('capture.ignore_part_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
+                  :title="isIncluded(currentIndex) ? '{{ t('capture.ignore_part_btn') }}' : '{{ t('capture.quick_include_btn') }}'"
                   @click="toggleBatchItem(currentIndex)"
                 >
                   <span x-show="isIncluded(currentIndex)">{{ icon("x", size=14) }}</span>
                   <span x-show="!isIncluded(currentIndex)" x-cloak>{{ icon("rotate-ccw", size=14) }}</span>
-                  <span x-text="isIncluded(currentIndex) ? '{{ t('capture.ignore_part_btn') }}' : '{{ t('capture.quick_include_btn') }}'">
+                  <span class="hide-on-mobile" x-text="isIncluded(currentIndex) ? '{{ t('capture.ignore_part_btn') }}' : '{{ t('capture.quick_include_btn') }}'">
                     {{ t("capture.ignore_part_btn") }}
                   </span>
                 </button>
@@ -989,7 +1068,7 @@
                   hx-push-url="/items/capture"
                 >
                   {{ icon("x", size=14) }}
-                  <span>{{ t("capture.ignore_part_btn") }}</span>
+                  <span class="hide-on-mobile">{{ t("capture.ignore_part_btn") }}</span>
                 </button>
               </div>
             </div>
@@ -1078,20 +1157,36 @@
 
                       <div class="field-group">
                         <label for="inspector-qty-{{ idx }}">{{ t("capture.field_qty_short") }}</label>
-                        <input
-                          type="number"
-                          inputmode="numeric"
-                          step="any"
-                          min="0"
-                          id="inspector-qty-{{ idx }}"
-                          name="initial_quantity{{ sfx }}"
-                          :name="fieldName('initial_quantity', {{ idx }})"
-                          class="mono"
-                          value="{{ ns.fp_init[idx].quantity }}"
-                          x-model.number="items[{{ idx }}].quantity"
-                          @input="markQuantityManual({{ idx }})"
-                          @change="markQuantityManual({{ idx }})"
-                        >
+                        <div class="inspector-qty-stepper" data-testid="inspector-qty-stepper-{{ idx }}">
+                          <button
+                            type="button"
+                            class="btn inspector-qty-step-btn mono"
+                            @click="stepItemQuantity({{ idx }}, -1)"
+                            aria-label="{{ t('capture.qty_decrease') }}"
+                            title="{{ t('capture.qty_decrease') }}"
+                          >−</button>
+                          <input
+                            type="number"
+                            inputmode="numeric"
+                            step="any"
+                            min="0"
+                            id="inspector-qty-{{ idx }}"
+                            name="initial_quantity{{ sfx }}"
+                            :name="fieldName('initial_quantity', {{ idx }})"
+                            class="mono"
+                            value="{{ ns.fp_init[idx].quantity }}"
+                            x-model.number="items[{{ idx }}].quantity"
+                            @input="markQuantityManual({{ idx }})"
+                            @change="markQuantityManual({{ idx }})"
+                          >
+                          <button
+                            type="button"
+                            class="btn inspector-qty-step-btn mono"
+                            @click="stepItemQuantity({{ idx }}, 1)"
+                            aria-label="{{ t('capture.qty_increase') }}"
+                            title="{{ t('capture.qty_increase') }}"
+                          >+</button>
+                        </div>
                       </div>
                     </div>
 
@@ -1478,18 +1573,34 @@
 
                       <div class="field-group">
                         <label :for="'inspector-qty-' + (initialServerCount + dOff)">{{ t("capture.field_qty_short") }}</label>
-                        <input
-                          type="number"
-                          inputmode="numeric"
-                          step="any"
-                          min="0"
-                          :id="'inspector-qty-' + (initialServerCount + dOff)"
-                          :name="fieldName('initial_quantity', initialServerCount + dOff)"
-                          class="mono"
-                          x-model.number="dynIt.quantity"
-                          @input="markQuantityManual(initialServerCount + dOff)"
-                          @change="markQuantityManual(initialServerCount + dOff)"
-                        >
+                        <div class="inspector-qty-stepper">
+                          <button
+                            type="button"
+                            class="btn inspector-qty-step-btn mono"
+                            @click="stepItemQuantity(initialServerCount + dOff, -1)"
+                            aria-label="{{ t('capture.qty_decrease') }}"
+                            title="{{ t('capture.qty_decrease') }}"
+                          >−</button>
+                          <input
+                            type="number"
+                            inputmode="numeric"
+                            step="any"
+                            min="0"
+                            :id="'inspector-qty-' + (initialServerCount + dOff)"
+                            :name="fieldName('initial_quantity', initialServerCount + dOff)"
+                            class="mono"
+                            x-model.number="dynIt.quantity"
+                            @input="markQuantityManual(initialServerCount + dOff)"
+                            @change="markQuantityManual(initialServerCount + dOff)"
+                          >
+                          <button
+                            type="button"
+                            class="btn inspector-qty-step-btn mono"
+                            @click="stepItemQuantity(initialServerCount + dOff, 1)"
+                            aria-label="{{ t('capture.qty_increase') }}"
+                            title="{{ t('capture.qty_increase') }}"
+                          >+</button>
+                        </div>
                       </div>
                     </div>
 

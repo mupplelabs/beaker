@@ -2,10 +2,10 @@
 {% block title %}{{ t("dashboard.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header dashboard-page-header">
   <div>
     <h1>{{ t("dashboard.heading") }}</h1>
-    <p class="page-subtitle">{{ t("dashboard.subheading") }}</p>
+    <p class="page-subtitle hide-on-mobile">{{ t("dashboard.subheading") }}</p>
   </div>
 </div>
 
@@ -27,7 +27,7 @@
       <span class="badge badge-info">{{ icon("package", size=15) }}</span>
     </div>
     <span class="kpi-value">{{ global_item_count }}</span>
-    <span class="kpi-sub">{{ t("dashboard.stat_items_sub") }}</span>
+    <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_items_sub") }}</span>
   </a>
 
   <a href="/locations" class="kpi-card">
@@ -36,7 +36,7 @@
       <span class="badge">{{ icon("archive", size=15) }}</span>
     </div>
     <span class="kpi-value">{{ global_bin_count }}</span>
-    <span class="kpi-sub">{{ t("dashboard.stat_locations_sub") }}</span>
+    <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_locations_sub") }}</span>
   </a>
 
   <a href="/restock" class="kpi-card {% if restock_count > 0 %}kpi-card-alert{% endif %}">
@@ -47,7 +47,7 @@
       </span>
     </div>
     <span class="kpi-value" style="{{ 'color: var(--amber);' if restock_count > 0 else '' }}">{{ restock_count }}</span>
-    <span class="kpi-sub">{{ t("dashboard.stat_restock_sub") }}</span>
+    <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_restock_sub") }}</span>
   </a>
 
   <a href="/items/capture" class="kpi-card">
@@ -56,7 +56,7 @@
       <span class="badge badge-ok">{{ icon("cpu", size=15) }}</span>
     </div>
     <span class="kpi-value">{{ footprint_total }}</span>
-    <span class="kpi-sub">{{ t("dashboard.stat_footprints_sub") }}</span>
+    <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_footprints_sub") }}</span>
   </a>
 </section>
 

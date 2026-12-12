@@ -811,6 +811,65 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
+  // Mobile Inventory Filter Bottom-Sheet Controller (< 768px)
+  // -----------------------------------------------------------------------
+  Alpine.data("inventoryFilterSheet", (initLoc = "", initCat = "", initLow = false) => ({
+    mobileFiltersOpen: false,
+    locVal: String(initLoc || ""),
+    catVal: String(initCat || ""),
+    lowVal: Boolean(initLow),
+
+    activeFilterCount() {
+      let c = 0;
+      if (this.locVal) c += 1;
+      if (this.catVal) c += 1;
+      if (this.lowVal) c += 1;
+      return c;
+    },
+
+    openMobileFilters() {
+      this.mobileFiltersOpen = true;
+    },
+
+    closeMobileFilters() {
+      this.mobileFiltersOpen = false;
+    },
+
+    resetMobileFilters() {
+      this.locVal = "";
+      this.catVal = "";
+      this.lowVal = false;
+      const locEl = document.getElementById("inv-filter-location");
+      const catEl = document.getElementById("inv-filter-category");
+      const lowEl = document.getElementById("inv-low-only");
+      if (locEl) locEl.value = "";
+      if (catEl) catEl.value = "";
+      if (lowEl) lowEl.checked = false;
+      const formEl = this.$refs.filterForm;
+      if (formEl) {
+        if (window.htmx) {
+          window.htmx.trigger(formEl, "submit");
+        } else {
+          formEl.requestSubmit();
+        }
+      }
+      this.mobileFiltersOpen = false;
+    },
+
+    applyMobileFilters() {
+      const formEl = this.$refs.filterForm;
+      if (formEl) {
+        if (window.htmx) {
+          window.htmx.trigger(formEl, "submit");
+        } else {
+          formEl.requestSubmit();
+        }
+      }
+      this.mobileFiltersOpen = false;
+    },
+  }));
+
+  // -----------------------------------------------------------------------
   // In-Browser QR & Barcode Scanner Modal Controller (html5-qrcode)
   // -----------------------------------------------------------------------
   Alpine.data("qrScannerModal", () => ({
@@ -1772,6 +1831,7 @@ document.addEventListener("alpine:init", () => {
     fullImageSelected: false,
     macroCursorMap: {},
     boxCursorByUid: {},
+    mobileInspectorTab: "details",
     stageViewMode: "overview",
     drawBoxMode: false,
     clearedBoxesUndoSnapshot: null,
@@ -3704,6 +3764,89 @@ document.addEventListener("alpine:init", () => {
       if (!it) return;
       it.quantityManualOverride = true;
       this.scheduleSaveState(false);
+    },
+
+    stepItemQuantity(idx, delta) {
+      const it = this.items[idx];
+      if (!it) return;
+      const cur = Number(it.quantity);
+      const base = Number.isFinite(cur) ? cur : 1;
+      const next = Math.max(0, Math.round((base + delta) * 1000) / 1000);
+      it.quantity = next;
+      this.markQuantityManual(idx);
+    },
+
+    setMobileInspectorTab(tab) {
+      const nextTab = tab === "image" ? "image" : "details";
+      this.mobileInspectorTab = nextTab;
+      this.$nextTick(() => {
+        this.onStageWindowResize();
+        this.renderHeaderCrop();
+        if (this.stageViewMode === "loupe") {
+          this.renderMacroCrop();
+        }
+      });
+    },
+
+    onHeaderCropClick() {
+      const isMobile =
+        typeof window !== "undefined" &&
+        window.matchMedia &&
+        window.matchMedia("(max-width: 767px)").matches;
+      if (isMobile) {
+        if (this.fullImageSelected) {
+          this.setStageViewMode("overview");
+        }
+        this.setMobileInspectorTab("image");
+        return;
+      }
+      if (this.fullImageSelected) {
+        this.setStageViewMode("overview");
+      } else {
+        this.toggleStageViewMode();
+      }
+    },
+
+    mobileCanStepPartOrBox() {
+      const vis = this.visibleItemIndices();
+      if (this.fullImageSelected) return vis.length >= 1;
+      if (vis.length > 1) return true;
+      return this.itemBoxCount(this.currentIndex) > 1;
+    },
+
+    mobilePartOrBoxLabel() {
+      const vis = this.visibleItemIndices();
+      if (vis.length > 1 || this.fullImageSelected) {
+        const pos = Math.max(0, vis.indexOf(this.currentIndex));
+        return `${pos + 1}/${vis.length}`;
+      }
+      const bCount = this.itemBoxCount(this.currentIndex);
+      if (bCount > 1) {
+        return this.activeBoxIndexLabel(this.currentIndex);
+      }
+      return "1/1";
+    },
+
+    mobilePrevPartOrBox() {
+      const vis = this.visibleItemIndices();
+      if (vis.length > 1 || this.fullImageSelected) {
+        this.prevItem();
+        return;
+      }
+      if (this.itemBoxCount(this.currentIndex) > 1) {
+        this.stepMacroBox(-1);
+      }
+    },
+
+    mobileNextPartOrBox() {
+      const vis = this.visibleItemIndices();
+      if (vis.length > 1 || this.fullImageSelected) {
+        this.nextItem();
+        return;
+      }
+      if (this.itemBoxCount(this.currentIndex) > 1) {
+        this.stepMacroBox(1);
+      }
     },
 
     totalBoxCount() {

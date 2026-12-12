@@ -2,17 +2,17 @@
 {% block title %}{{ t("inventory.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header inventory-page-header">
   <div>
     <h1>{{ t("inventory.heading") }}</h1>
-    <p class="page-subtitle">{{ t("inventory.subheading") }}</p>
+    <p class="page-subtitle hide-on-mobile">{{ t("inventory.subheading") }}</p>
   </div>
 </div>
 
 <!-- =========================================================================
      Strict Per-Item-Class Domain Tabs (No Mixed Cross-Domain Global List)
      ========================================================================= -->
-<div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist" style="margin-bottom: 14px;">
+<div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist inventory-domain-tablist" style="margin-bottom: 14px;">
   <a
     href="/inventory?domain=electronics"
     role="tab"
@@ -63,7 +63,7 @@
 
 {% if selected_domain == "electronics" %}
   <!-- Quick Electronics Sub-Class Filter Pills -->
-  <div class="segmented-pills" role="group" aria-label="Electronics component classes" style="margin-bottom: 14px;">
+  <div class="segmented-pills inventory-class-pills" role="group" aria-label="Electronics component classes" style="margin-bottom: 14px;">
     {% for cls_key, cls_lbl in [
       ("", t("inventory.class_all")),
       ("ic", t("inventory.class_ic")),
@@ -85,9 +85,17 @@
   </div>
 {% endif %}
 
-<!-- Search & Facet Filter Panel -->
-<section class="panel" style="margin-bottom: 18px;" aria-label="{{ t('dashboard.search_label') }}">
+<!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Compact Row + Filter Bottom-Sheet) -->
+{% set init_filter_count = (1 if selected_location_id else 0) + (1 if selected_category_id else 0) + (1 if low_only else 0) %}
+<section
+  class="panel inventory-search-panel"
+  style="margin-bottom: 18px;"
+  aria-label="{{ t('dashboard.search_label') }}"
+  x-data="inventoryFilterSheet('{{ selected_location_id or '' }}', '{{ selected_category_id or '' }}', {{ 'true' if low_only else 'false' }})"
+  @keydown.escape.window="closeMobileFilters()"
+>
   <form
+    x-ref="filterForm"
     action="/inventory"
     method="GET"
     hx-get="/inventory"
@@ -99,64 +107,148 @@
     <input type="hidden" name="domain" value="{{ selected_domain }}">
     <input type="hidden" name="class" value="{{ selected_class | default('') }}">
 
-    <div class="field-group" style="margin-block-end: 0;">
-      <label for="inv-search-q">{{ t("dashboard.search_label") }}</label>
-      <input
-        type="search"
-        id="inv-search-q"
-        name="q"
-        value="{{ q }}"
-        placeholder="{{ t('nav.omni_placeholder') }}"
-        autocorrect="off"
-        spellcheck="false"
-      >
-    </div>
-
-    <div class="field-group" style="margin-block-end: 0;">
-      <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>
-      <select id="inv-filter-location" name="location_id">
-        <option value="">{{ t("dashboard.filter_location") }}</option>
-        {% for loc in locations %}
-          <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
-            {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-          </option>
-        {% endfor %}
-      </select>
-    </div>
-
-    <div class="field-group" style="margin-block-end: 0;">
-      <label for="inv-filter-category">{{ t("dashboard.filter_category") }}</label>
-      <select id="inv-filter-category" name="category_id">
-        <option value="">{{ t("dashboard.filter_category") }}</option>
-        {% for cid, parts in cat_paths.items() %}
-          <option value="{{ cid }}" {% if selected_category_id == cid %}selected{% endif %}>
-            {{ parts | join(" › ") }}
-          </option>
-        {% endfor %}
-      </select>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 10px;">
-      <label for="inv-low-only" class="btn" style="cursor: pointer; gap: 8px;">
+    <div class="field-group inventory-search-row" style="margin-block-end: 0;">
+      <label for="inv-search-q" class="hide-on-mobile">{{ t("dashboard.search_label") }}</label>
+      <div class="inventory-search-inline-bar">
         <input
-          type="checkbox"
-          id="inv-low-only"
-          name="low_only"
-          value="1"
-          {% if low_only %}checked{% endif %}
-          style="width: 18px; height: 18px;"
+          type="search"
+          id="inv-search-q"
+          name="q"
+          value="{{ q }}"
+          aria-label="{{ t('dashboard.search_label') }}"
+          placeholder="{{ t('nav.omni_placeholder') }}"
+          autocorrect="off"
+          spellcheck="false"
         >
-        <span>{{ t("inventory.low_only_label") }}</span>
-      </label>
-      <button
-        type="submit"
-        id="inventory-search-submit-btn"
-        class="btn btn-primary btn-icon-compact"
-        title="{{ t('dashboard.search_btn') }}"
-        aria-label="{{ t('dashboard.search_btn') }}"
-      >
-        {{ icon("search", size=18) }}
-      </button>
+        <button
+          type="button"
+          id="inventory-mobile-filter-btn"
+          data-testid="inventory-mobile-filter-btn"
+          class="btn inventory-mobile-filter-btn show-on-mobile-only"
+          :class="activeFilterCount() > 0 ? 'is-active' : ''"
+          :aria-expanded="mobileFiltersOpen.toString()"
+          aria-controls="inventory-mobile-filter-sheet"
+          @click="openMobileFilters()"
+        >
+          {{ icon("filter", size=16) }}
+          <span>{{ t("inventory.filter_btn") }}</span>
+          <span
+            class="badge badge-info mono inventory-filter-count-badge"
+            x-show="activeFilterCount() > 0"
+            {% if init_filter_count == 0 %}x-cloak{% endif %}
+            x-text="activeFilterCount()"
+          >{{ init_filter_count }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div
+      class="slide-drawer-backdrop inventory-filter-backdrop"
+      x-show="mobileFiltersOpen"
+      x-cloak
+      @click="closeMobileFilters()"
+      aria-hidden="true"
+    ></div>
+
+    <div
+      id="inventory-mobile-filter-sheet"
+      data-testid="inventory-mobile-filter-sheet"
+      class="inventory-facets-sheet"
+      :class="mobileFiltersOpen ? 'is-mobile-open' : ''"
+      role="group"
+      aria-label="{{ t('inventory.filter_sheet_title') }}"
+    >
+      <div class="slide-drawer-header inventory-sheet-header show-on-mobile-only">
+        <h2 style="margin: 0; font-size: 1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+          {{ icon("filter", size=17) }}
+          <span>{{ t("inventory.filter_sheet_title") }}</span>
+        </h2>
+        <button
+          type="button"
+          class="btn btn-icon-compact"
+          @click="closeMobileFilters()"
+          aria-label="{{ t('common.close') }}"
+        >
+          {{ icon("x", size=18) }}
+        </button>
+      </div>
+
+      <div class="inventory-sheet-body">
+        <div class="field-group" style="margin-block-end: 0;">
+          <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>
+          <select
+            id="inv-filter-location"
+            name="location_id"
+            @change="locVal = $event.target.value"
+          >
+            <option value="">{{ t("dashboard.filter_location") }}</option>
+            {% for loc in locations %}
+              <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
+                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="field-group" style="margin-block-end: 0;">
+          <label for="inv-filter-category">{{ t("dashboard.filter_category") }}</label>
+          <select
+            id="inv-filter-category"
+            name="category_id"
+            @change="catVal = $event.target.value"
+          >
+            <option value="">{{ t("dashboard.filter_category") }}</option>
+            {% for cid, parts in cat_paths.items() %}
+              <option value="{{ cid }}" {% if selected_category_id == cid %}selected{% endif %}>
+                {{ parts | join(" › ") }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="inventory-low-stock-actions" style="display: flex; align-items: center; gap: 10px;">
+          <label for="inv-low-only" class="btn inventory-low-only-toggle" style="cursor: pointer; gap: 8px;">
+            <input
+              type="checkbox"
+              id="inv-low-only"
+              name="low_only"
+              value="1"
+              {% if low_only %}checked{% endif %}
+              @change="lowVal = $event.target.checked"
+              style="width: 18px; height: 18px;"
+            >
+            <span>{{ t("inventory.low_only_label") }}</span>
+          </label>
+          <button
+            type="submit"
+            id="inventory-search-submit-btn"
+            class="btn btn-primary btn-icon-compact hide-on-mobile"
+            title="{{ t('dashboard.search_btn') }}"
+            aria-label="{{ t('dashboard.search_btn') }}"
+          >
+            {{ icon("search", size=18) }}
+          </button>
+        </div>
+      </div>
+
+      <div class="drawer-sticky-footer inventory-sheet-footer show-on-mobile-only">
+        <button
+          type="button"
+          class="btn"
+          @click="resetMobileFilters()"
+        >
+          {{ t("inventory.filter_reset_btn") }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-primary"
+          style="flex: 1 1 auto;"
+          @click="applyMobileFilters()"
+        >
+          {{ icon("check", size=16) }}
+          <span>{{ t("inventory.filter_apply_btn") }}</span>
+        </button>
+      </div>
     </div>
   </form>
 </section>

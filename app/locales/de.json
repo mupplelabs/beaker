@@ -135,6 +135,10 @@
     "col_stock": "Gesamtbestand",
     "col_actions": "Buchung & Details",
     "inspect_btn": "Details",
+    "filter_btn": "Filter",
+    "filter_sheet_title": "Bestand filtern",
+    "filter_reset_btn": "Zurücksetzen",
+    "filter_apply_btn": "Ergebnisse anzeigen",
     "locate_phase2_hint": "Pick-by-Light-LED-Ansteuerung folgt in Phase 2"
   },
   "projects": {
@@ -353,6 +357,11 @@
     "tab_loupe": "Marking-Lupe",
     "tab_loupe_title": "Marking-Lupe (M)",
     "tab_loupe_hint": "Zwischen Gesamtansicht und zentrierter Beschriftungs-Lupe wechseln (Taste M)",
+    "mobile_back_btn": "Zurück",
+    "mobile_tab_details": "Details",
+    "mobile_tab_image": "Bild & Boxen",
+    "qty_decrease": "Menge verringern",
+    "qty_increase": "Menge erhöhen",
     "draw_box_btn": "+ Box zeichnen",
     "draw_box_title": "Neue Box zeichnen (N)",
     "draw_box_active_btn": "Zeichnen beenden (Esc)",
