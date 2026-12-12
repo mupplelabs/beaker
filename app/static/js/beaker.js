@@ -1094,6 +1094,11 @@ document.addEventListener("alpine:init", () => {
     },
 
     notifyInspectorViewport() {
+      const vp = this.$refs && this.$refs.viewportEl;
+      if (vp) {
+        if (vp.scrollTop) vp.scrollTop = 0;
+        if (vp.scrollLeft) vp.scrollLeft = 0;
+      }
       if (!this.inspectorMode || typeof this.onStageViewportChange !== "function") return;
       const { w, h } = this.baseDimensions();
       const s = Number(this.zoomScale) || 1;
@@ -1963,6 +1968,10 @@ document.addEventListener("alpine:init", () => {
     reanalyzeModels: [],
     reanalyzeModelsLoading: false,
     _resistorFeedbackTimer: null,
+    existingCategories: [],
+    categoryDropdownIdx: null,
+    categoryFilterActive: false,
+    categoryActiveOptionIdx: -1,
 
     buildInitialResistorAnalyzer(it) {
       const S = window.BeakerResistorScanner;
@@ -2097,9 +2106,179 @@ document.addEventListener("alpine:init", () => {
       return String(it.componentClass || "").trim().toLowerCase() === "resistor";
     },
 
+    normalizeCategoryPathString(val) {
+      return String(val || "")
+        .split(">")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+        .join(" > ");
+    },
+
+    isExistingCategoryPath(val) {
+      const norm = this.normalizeCategoryPathString(val);
+      if (!norm) return false;
+      return (this.existingCategories || []).some(
+        (cat) => this.normalizeCategoryPathString(cat) === norm
+      );
+    },
+
+    isCategoryDropdownOpen(idx) {
+      return this.categoryDropdownIdx === idx;
+    },
+
+    isCategoryCurrentValue(idx, opt) {
+      const it = this.items[idx];
+      if (!it) return false;
+      const cur = this.normalizeCategoryPathString(it.categoryPath);
+      return Boolean(cur) && cur === this.normalizeCategoryPathString(opt);
+    },
+
+    categoryOptionsFor(idx) {
+      const all = Array.isArray(this.existingCategories) ? this.existingCategories : [];
+      if (!all.length) return [];
+      if (!this.categoryFilterActive || this.categoryDropdownIdx !== idx) {
+        return all;
+      }
+      const it = this.items[idx];
+      const q = String((it && it.categoryPath) || "").trim().toLowerCase();
+      if (!q) return all;
+      return all.filter((opt) => String(opt || "").toLowerCase().includes(q));
+    },
+
+    scrollActiveCategoryOptionIntoView(idx) {
+      if (!this.$el || typeof this.$el.querySelector !== "function") return;
+      const listEl = this.$el.querySelector(`[data-cat-dropdown="${idx}"]`);
+      if (!listEl) return;
+      const activeEl = listEl.querySelector(".cat-combobox-option.is-active");
+      if (!activeEl) return;
+      const top = activeEl.offsetTop;
+      const bottom = top + activeEl.offsetHeight;
+      if (top < listEl.scrollTop) {
+        listEl.scrollTop = Math.max(0, top - 4);
+      } else if (bottom > listEl.scrollTop + listEl.clientHeight) {
+        listEl.scrollTop = bottom - listEl.clientHeight + 4;
+      }
+    },
+
+    openCategoryDropdown(idx, filterByInput = false) {
+      this.categoryDropdownIdx = idx;
+      this.categoryFilterActive = Boolean(filterByInput);
+      const opts = this.categoryOptionsFor(idx);
+      const matchIdx = opts.findIndex((opt) => this.isCategoryCurrentValue(idx, opt));
+      this.categoryActiveOptionIdx = matchIdx >= 0 ? matchIdx : -1;
+      if (this.$nextTick) {
+        this.$nextTick(() => this.scrollActiveCategoryOptionIntoView(idx));
+      }
+    },
+
+    onCategoryInputClick(idx) {
+      if (!this.isCategoryDropdownOpen(idx)) {
+        this.openCategoryDropdown(idx, false);
+      }
+    },
+
+    closeCategoryDropdown() {
+      this.categoryDropdownIdx = null;
+      this.categoryFilterActive = false;
+      this.categoryActiveOptionIdx = -1;
+    },
+
+    toggleCategoryDropdown(idx) {
+      if (this.isCategoryDropdownOpen(idx)) {
+        if (this.categoryFilterActive) {
+          this.openCategoryDropdown(idx, false);
+          return;
+        }
+        this.closeCategoryDropdown();
+        return;
+      }
+      this.openCategoryDropdown(idx, false);
+      if (this.$el && typeof this.$el.querySelector === "function") {
+        const inputEl = this.$el.querySelector(`#inspector-cat-${idx}`);
+        if (inputEl && typeof inputEl.focus === "function") {
+          inputEl.focus();
+        }
+      }
+    },
+
+    onCategoryInput(idx) {
+      this.categoryDropdownIdx = idx;
+      this.categoryFilterActive = true;
+      this.categoryActiveOptionIdx = -1;
+      this.onCategoryPathEdited(idx);
+    },
+
+    selectCategoryOption(idx, opt) {
+      const it = this.items[idx];
+      if (!it) return;
+      it.categoryPath = String(opt || "");
+      this.closeCategoryDropdown();
+      this.onCategoryPathEdited(idx);
+    },
+
+    onCategoryKeydown(event, idx) {
+      if (!event) return;
+      if (event.key === "Tab") {
+        this.closeCategoryDropdown();
+        return;
+      }
+      if (event.key === "Escape") {
+        if (this.isCategoryDropdownOpen(idx)) {
+          event.preventDefault();
+          event.stopPropagation();
+          this.closeCategoryDropdown();
+        }
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!this.isCategoryDropdownOpen(idx)) {
+          const all = this.existingCategories || [];
+          if (!all.length) return;
+          event.preventDefault();
+          this.openCategoryDropdown(idx, false);
+          if (this.categoryActiveOptionIdx < 0) {
+            this.categoryActiveOptionIdx = event.key === "ArrowDown" ? 0 : all.length - 1;
+          }
+          if (this.$nextTick) {
+            this.$nextTick(() => this.scrollActiveCategoryOptionIntoView(idx));
+          }
+          return;
+        }
+        const opts = this.categoryOptionsFor(idx);
+        if (!opts.length) return;
+        event.preventDefault();
+        if (event.key === "ArrowDown") {
+          this.categoryActiveOptionIdx =
+            this.categoryActiveOptionIdx < 0
+              ? 0
+              : (this.categoryActiveOptionIdx + 1) % opts.length;
+        } else {
+          this.categoryActiveOptionIdx =
+            this.categoryActiveOptionIdx <= 0
+              ? opts.length - 1
+              : this.categoryActiveOptionIdx - 1;
+        }
+        if (this.$nextTick) {
+          this.$nextTick(() => this.scrollActiveCategoryOptionIntoView(idx));
+        }
+        return;
+      }
+      if (event.key === "Enter" && this.isCategoryDropdownOpen(idx)) {
+        const opts = this.categoryOptionsFor(idx);
+        if (this.categoryActiveOptionIdx >= 0 && this.categoryActiveOptionIdx < opts.length) {
+          event.preventDefault();
+          this.selectCategoryOption(idx, opts[this.categoryActiveOptionIdx]);
+        }
+      }
+    },
+
     onCategoryPathEdited(idx) {
       const it = this.items[idx];
       if (!it) return;
+      if (Array.isArray(this.existingCategories) && this.existingCategories.length > 0) {
+        const trimmed = String(it.categoryPath || "").trim();
+        it.isNewCategory = Boolean(trimmed) && !this.isExistingCategoryPath(trimmed);
+      }
       if (this.isResistorItem(idx)) {
         this.ensureResistorAnalyzer(idx);
         if (this.macroImageLoaded && !it.resistorAnalyzer.scannedOnce) {
@@ -3417,11 +3596,13 @@ document.addEventListener("alpine:init", () => {
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
       if (changed) {
+        this.closeCategoryDropdown();
         this.macroRotation = 0;
         this.resistorScanPreviewVisible = false;
         this.resetLoupeViewportState();
       }
       this.$nextTick(() => {
+        this.lockInspectorViewportScroll();
         this.renderMacroCrop();
         this.scrollActivePillIntoView();
         if (
@@ -3441,6 +3622,31 @@ document.addEventListener("alpine:init", () => {
       this.scheduleSaveState(false);
     },
 
+    lockInspectorViewportScroll() {
+      const stage = this.$refs && this.$refs.inspectorStageEl;
+      if (stage) {
+        if (stage.scrollTop) stage.scrollTop = 0;
+        if (stage.scrollLeft) stage.scrollLeft = 0;
+      }
+      const well = this.$refs && this.$refs.macroWell;
+      if (well) {
+        if (well.scrollTop) well.scrollTop = 0;
+        if (well.scrollLeft) well.scrollLeft = 0;
+      }
+      if (
+        typeof window !== "undefined" &&
+        Number(window.innerWidth) >= 960 &&
+        Number(window.innerHeight) >= 520 &&
+        typeof document !== "undefined" &&
+        typeof document.getElementById === "function"
+      ) {
+        const mainEl = document.getElementById("main-content");
+        if (mainEl && mainEl.scrollTop) {
+          mainEl.scrollTop = 0;
+        }
+      }
+    },
+
     scrollActivePillIntoView() {
       const track = this.$refs && this.$refs.selectionPillsTrack;
       if (!track || typeof track.querySelector !== "function") return;
@@ -3448,8 +3654,32 @@ document.addEventListener("alpine:init", () => {
         ? ".visual-selection-pill-full"
         : `[data-pill-index="${this.currentIndex}"]`;
       const pill = track.querySelector(selector);
-      if (pill && typeof pill.scrollIntoView === "function") {
-        pill.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (!pill) return;
+      const pad = 6;
+      if (
+        typeof pill.getBoundingClientRect === "function" &&
+        typeof track.getBoundingClientRect === "function"
+      ) {
+        const trackRect = track.getBoundingClientRect();
+        const pillRect = pill.getBoundingClientRect();
+        if (trackRect && pillRect && trackRect.width > 0) {
+          if (pillRect.left < trackRect.left) {
+            track.scrollLeft = Math.max(0, (Number(track.scrollLeft) || 0) + (pillRect.left - trackRect.left) - pad);
+          } else if (pillRect.right > trackRect.right) {
+            track.scrollLeft = Math.max(0, (Number(track.scrollLeft) || 0) + (pillRect.right - trackRect.right) + pad);
+          }
+          return;
+        }
+      }
+      const trackWidth = Number(track.clientWidth) || 0;
+      if (trackWidth <= 0) return;
+      const pillLeft = Number(pill.offsetLeft) || 0;
+      const pillRight = pillLeft + (Number(pill.offsetWidth) || 0);
+      const curScroll = Number(track.scrollLeft) || 0;
+      if (pillLeft < curScroll) {
+        track.scrollLeft = Math.max(0, pillLeft - pad);
+      } else if (pillRight > curScroll + trackWidth) {
+        track.scrollLeft = Math.max(0, pillRight - trackWidth + pad);
       }
     },
 
@@ -3588,7 +3818,11 @@ document.addEventListener("alpine:init", () => {
       }
       this.resetStageZoom();
       window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
-      this.$nextTick(() => this.renderHeaderCrop());
+      this.$nextTick(() => {
+        this.lockInspectorViewportScroll();
+        this.scrollActivePillIntoView();
+        this.renderHeaderCrop();
+      });
     },
 
     activeConfidencePct() {
@@ -4476,6 +4710,19 @@ document.addEventListener("alpine:init", () => {
         this.reanalyzeModels = [this.reanalyzeModel];
       }
       try {
+        const rawCats = this.$el.dataset.existingCategories;
+        if (rawCats) {
+          const parsedCats = JSON.parse(rawCats);
+          if (Array.isArray(parsedCats)) {
+            this.existingCategories = parsedCats
+              .map((c) => String(c || "").trim())
+              .filter(Boolean);
+          }
+        }
+      } catch (_cErr) {
+        this.existingCategories = [];
+      }
+      try {
         const rawDet = this.$el.dataset.detections;
         if (rawDet) {
           const parsedDet = JSON.parse(rawDet);
@@ -4621,9 +4868,13 @@ document.addEventListener("alpine:init", () => {
 
       let contextMutated = false;
       const explicitLoc = (this.$el.dataset.explicitLocation || "").trim();
-      if (explicitLoc && this.items[this.currentIndex] && !this.items[this.currentIndex].storageLocationId) {
-        this.items[this.currentIndex].storageLocationId = explicitLoc;
-        contextMutated = true;
+      if (explicitLoc) {
+        this.items.forEach((it) => {
+          if (it && !it.storageLocationId) {
+            it.storageLocationId = explicitLoc;
+            contextMutated = true;
+          }
+        });
       }
       const prefillVal = (this.$el.dataset.prefillValue || "").trim();
       if (prefillVal && this.items[this.currentIndex] && !this.items[this.currentIndex].value) {
@@ -4715,6 +4966,7 @@ document.addEventListener("alpine:init", () => {
       }
 
       this.$nextTick(() => {
+        this.lockInspectorViewportScroll();
         this.syncAccordionDomState();
         if (this.$refs.inspectorScrollEl && this.inspectorScrollTop > 0) {
           this.$refs.inspectorScrollEl.scrollTop = this.inspectorScrollTop;
@@ -5129,12 +5381,14 @@ document.addEventListener("alpine:init", () => {
     },
 
     onStageWindowResize() {
+      this.lockInspectorViewportScroll();
       if (this.stageViewMode === "loupe") {
         this.$nextTick(() => this.renderMacroCrop());
       }
     },
 
     renderMacroCrop() {
+      this.lockInspectorViewportScroll();
       this.renderHeaderCrop();
       const canvas = this.$refs.macroCanvas;
       const img = this.macroSourceImg;

@@ -1321,6 +1321,139 @@ async def test_guru_meditation_error_banner_and_ignore_dismiss_with_statusbar_re
         assert "GURU_JS_OK" in proc.stdout
 
 
+def test_desktop_viewport_height_chain_and_horizontal_only_pill_scroll() -> None:
+    import re
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    css = (repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+
+    desktop_lock_idx = css.index("@media (min-width: 960px) and (min-height: 520px)")
+    desktop_lock_block = css[desktop_lock_idx : desktop_lock_idx + 1800]
+
+    assert ".app-main:has(.capture-review-workspace)" in desktop_lock_block
+    assert "overflow-y: hidden;" in desktop_lock_block
+    assert ".capture-stage-shell:has(.capture-review-workspace)" in desktop_lock_block
+    assert "grid-template-rows: minmax(0, 1fr);" in desktop_lock_block
+    assert "container-type: size;" in desktop_lock_block
+    assert "max-block-size: calc(100cqh - 16px);" in desktop_lock_block
+
+    sticky_match = re.search(
+        r"\.capture-review-workspace\s+\.review-sticky-bar\s*\{([^}]*)\}",
+        desktop_lock_block,
+        re.S,
+    )
+    assert sticky_match is not None
+    assert "position: relative" in sticky_match.group(1)
+    assert "flex-shrink: 0" in sticky_match.group(1)
+
+    osascript_bin = shutil.which("osascript")
+    if not osascript_bin:
+        return
+
+    js_source = (repo_root / "app" / "static" / "js" / "beaker.js").read_text(encoding="utf-8")
+    harness = f"""
+var registered = {{}};
+var setTimeout = function() {{ return 1; }};
+var clearTimeout = function() {{}};
+var mainContentEl = {{ scrollTop: 185, scrollLeft: 0 }};
+var window = {{
+  innerWidth: 1440,
+  innerHeight: 820,
+  BEAKER_BBOX_MIN_SIZE: 0.02,
+  beakerClampNormalizedBox: function(r) {{ return r; }},
+  beakerT: function(k) {{ return k; }},
+  addEventListener: function() {{}},
+  removeEventListener: function() {{}},
+  dispatchEvent: function() {{}}
+}};
+var CustomEvent = function(name, opts) {{ this.type = name; this.detail = opts ? opts.detail : null; }};
+var document = {{
+  documentElement: {{ getAttribute: function() {{ return "light"; }}, setAttribute: function() {{}} }},
+  addEventListener: function(ev, fn) {{ if (ev === "alpine:init") window.__init = fn; }},
+  removeEventListener: function() {{}},
+  getElementById: function(id) {{ return id === "main-content" ? mainContentEl : null; }},
+  querySelector: function() {{ return null; }},
+  querySelectorAll: function() {{ return []; }}
+}};
+var Alpine = {{ data: function(name, fn) {{ registered[name] = fn; }} }};
+{js_source}
+if (window.__init) window.__init();
+
+var scrollIntoViewCalls = 0;
+var pills = {{
+  '[data-pill-index="0"]': {{
+    getBoundingClientRect: function() {{ return {{ left: 10, right: 120, width: 110 }}; }},
+    scrollIntoView: function() {{ scrollIntoViewCalls++; }}
+  }},
+  '[data-pill-index="1"]': {{
+    getBoundingClientRect: function() {{ return {{ left: 340, right: 470, width: 130 }}; }},
+    scrollIntoView: function() {{ scrollIntoViewCalls++; }}
+  }},
+  '.visual-selection-pill-full': {{
+    getBoundingClientRect: function() {{ return {{ left: -40, right: 50, width: 90 }}; }},
+    scrollIntoView: function() {{ scrollIntoViewCalls++; }}
+  }}
+}};
+var trackEl = {{
+  scrollLeft: 20,
+  clientWidth: 300,
+  getBoundingClientRect: function() {{ return {{ left: 0, right: 300, width: 300 }}; }},
+  querySelector: function(sel) {{ return pills[sel] || null; }}
+}};
+var stageEl = {{ scrollTop: 64, scrollLeft: 12, clientWidth: 640, clientHeight: 420 }};
+var wellEl = {{ scrollTop: 32, scrollLeft: 8, clientWidth: 640, clientHeight: 420 }};
+
+var fp = registered.footprintPicker("", "", 2);
+fp.items = [
+  {{ uid: "u0", name: "R1", included: true, boxes: [{{ x: 0.1, y: 0.1, w: 0.2, h: 0.1 }}, {{ x: 0.1, y: 0.3, w: 0.2, h: 0.1 }}] }},
+  {{ uid: "u1", name: "R2", included: true, boxes: [{{ x: 0.4, y: 0.4, w: 0.2, h: 0.1 }}] }}
+];
+fp.$refs = {{
+  selectionPillsTrack: trackEl,
+  inspectorStageEl: stageEl,
+  macroWell: wellEl
+}};
+fp.$nextTick = function(cb) {{ cb(); }};
+fp.renderMacroCrop = function() {{ fp.lockInspectorViewportScroll(); }};
+fp.renderHeaderCrop = function() {{}};
+fp.scheduleSaveState = function() {{}};
+fp.isResistorItem = function() {{ return false; }};
+
+fp.selectBoxOnStage(1, 0);
+if (scrollIntoViewCalls !== 0) throw new Error("scrollIntoView must never be called");
+if (trackEl.scrollLeft <= 20) throw new Error("Expected horizontal track.scrollLeft advance, got " + trackEl.scrollLeft);
+if (mainContentEl.scrollTop !== 0) throw new Error("Expected #main-content scrollTop reset to 0, got " + mainContentEl.scrollTop);
+if (stageEl.scrollTop !== 0 || wellEl.scrollTop !== 0) throw new Error("Expected stage/well scrollTop locked at 0");
+
+fp.selectFullImageOverview();
+if (scrollIntoViewCalls !== 0) throw new Error("scrollIntoView must never be called on full image");
+if (trackEl.scrollLeft >= 190) throw new Error("Expected horizontal track.scrollLeft to scroll left for full image pill, got " + trackEl.scrollLeft);
+
+var vpEl = {{ scrollTop: 48, scrollLeft: 19, clientWidth: 640, clientHeight: 420 }};
+var bs = registered.bboxPhotoStage();
+bs.inspectorMode = true;
+bs.$refs = {{
+  viewportEl: vpEl,
+  stageEl: {{ offsetWidth: 600, offsetHeight: 400 }}
+}};
+bs.onStageViewportChange = function() {{}};
+bs.stepZoom(1);
+if (vpEl.scrollTop !== 0 || vpEl.scrollLeft !== 0) throw new Error("Expected viewportEl scrollTop/scrollLeft locked at 0 on zoom");
+"VIEWPORT_LOCK_OK";
+"""
+    proc = subprocess.run(
+        [osascript_bin, "-l", "JavaScript", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"JXA check failed: {proc.stderr or proc.stdout}"
+    assert "VIEWPORT_LOCK_OK" in proc.stdout
+
+
+
 
 
 

@@ -166,6 +166,14 @@
 
   {% set first_fp = ns.fp_init[0].footprint if ns.fp_init else "" %}
   {% set first_img = ns.fp_init[0].imageUrl if ns.fp_init else "" %}
+  {% set cat_ns = namespace(paths=[]) %}
+  {% for _cid, parts in cat_paths.items() %}
+    {% set p_str = parts | join(" > ") %}
+    {% if p_str and (p_str not in cat_ns.paths) %}
+      {% set cat_ns.paths = cat_ns.paths + [p_str] %}
+    {% endif %}
+  {% endfor %}
+  {% set sorted_cat_paths = cat_ns.paths | sort %}
 
   <section
     class="capture-review-workspace{{ ' is-ai-analyzing' if job_is_running else '' }}"
@@ -174,6 +182,7 @@
     x-data="footprintPicker('{{ first_fp | e }}', '{{ first_img | e }}', {{ items_list | length }})"
     data-job-id="{{ eff_job_id }}"
     data-user-id="{{ current_user.id }}"
+    data-existing-categories="{{ sorted_cat_paths | tojson | forceescape }}"
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
     data-detections="{{ ns.det_init | tojson | forceescape }}"
     data-staged-image="{{ eff_staged_url }}"
@@ -230,7 +239,7 @@
       :inert="aiJobRunning"
       {% if job_is_running %}inert{% endif %}
     >
-      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <div class="capture-review-topbar-left" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
         <button
           type="button"
           class="btn capture-back-btn"
@@ -410,6 +419,7 @@
       enctype="multipart/form-data"
       @input="scheduleSaveState()"
       @change="scheduleSaveState()"
+      @invalid.capture="mobileInspectorTab = 'details'"
       @toggle.capture="onDetailsCaptureToggle($event)"
       @submit="onReviewFormSubmit()"
     >
@@ -1320,19 +1330,65 @@
                             {% if not ditem.is_new_category %}x-cloak{% endif %}
                           >★ {{ t("capture.new_category_alert") }}</span>
                         </div>
-                        <input
-                          type="text"
-                          id="inspector-cat-{{ idx }}"
-                          name="category_path_str{{ sfx }}"
-                          :name="fieldName('category_path_str', {{ idx }})"
-                          list="existing-categories-datalist"
-                          class="mono"
-                          value="{{ ditem.category_path | join(' > ') }}"
-                          x-model="items[{{ idx }}].categoryPath"
-                          @input="onCategoryPathEdited({{ idx }})"
-                          @change="onCategoryPathEdited({{ idx }})"
-                          placeholder="Electronics > Integrated Circuits"
+                        <div
+                          class="cat-combobox-wrap"
+                          @click.outside="if (categoryDropdownIdx === {{ idx }}) closeCategoryDropdown()"
                         >
+                          <input
+                            type="text"
+                            id="inspector-cat-{{ idx }}"
+                            name="category_path_str{{ sfx }}"
+                            :name="fieldName('category_path_str', {{ idx }})"
+                            class="mono cat-combobox-input"
+                            value="{{ ditem.category_path | join(' > ') }}"
+                            x-model="items[{{ idx }}].categoryPath"
+                            @focus="openCategoryDropdown({{ idx }}, false)"
+                            @click="onCategoryInputClick({{ idx }})"
+                            @input="onCategoryInput({{ idx }})"
+                            @change="onCategoryPathEdited({{ idx }})"
+                            @keydown="onCategoryKeydown($event, {{ idx }})"
+                            placeholder="Electronics > Integrated Circuits"
+                            autocomplete="off"
+                            role="combobox"
+                            aria-autocomplete="list"
+                            :aria-expanded="isCategoryDropdownOpen({{ idx }}) ? 'true' : 'false'"
+                          >
+                          <button
+                            type="button"
+                            class="cat-combobox-toggle"
+                            tabindex="-1"
+                            aria-label="{{ t('capture.field_category_short') }}"
+                            @mousedown.prevent
+                            @click="toggleCategoryDropdown({{ idx }})"
+                          >
+                            {{ icon("chevron-down", size=14) }}
+                          </button>
+                          <div
+                            class="cat-combobox-dropdown"
+                            data-cat-dropdown="{{ idx }}"
+                            x-show="isCategoryDropdownOpen({{ idx }}) && categoryOptionsFor({{ idx }}).length > 0"
+                            x-cloak
+                            role="listbox"
+                            aria-label="{{ t('capture.field_category_short') }}"
+                          >
+                            <template x-for="(catOpt, cOptIdx) in categoryOptionsFor({{ idx }})" :key="catOpt">
+                              <button
+                                type="button"
+                                class="cat-combobox-option mono"
+                                :class="{
+                                  'is-active': categoryActiveOptionIdx === cOptIdx,
+                                  'is-current': isCategoryCurrentValue({{ idx }}, catOpt)
+                                }"
+                                role="option"
+                                :aria-selected="isCategoryCurrentValue({{ idx }}, catOpt) ? 'true' : 'false'"
+                                @mouseenter="categoryActiveOptionIdx = cOptIdx"
+                                @mousedown.prevent
+                                @click="selectCategoryOption({{ idx }}, catOpt)"
+                                x-text="catOpt"
+                              ></button>
+                            </template>
+                          </div>
+                        </div>
                         <label
                           class="hide-on-mobile"
                           style="display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 0.76rem; color: var(--emerald); cursor: pointer;"
@@ -1750,17 +1806,75 @@
                     <div class="inspector-core-grid-row2">
                       <div class="field-group">
                         <label :for="'inspector-cat-' + (initialServerCount + dOff)">{{ t("capture.field_category_short") }}</label>
-                        <input
-                          type="text"
-                          :id="'inspector-cat-' + (initialServerCount + dOff)"
-                          :name="fieldName('category_path_str', initialServerCount + dOff)"
-                          list="existing-categories-datalist"
-                          class="mono"
-                          x-model="dynIt.categoryPath"
-                          @input="onCategoryPathEdited(initialServerCount + dOff)"
-                          @change="onCategoryPathEdited(initialServerCount + dOff)"
-                          placeholder="Electronics > Integrated Circuits"
+                        <div
+                          class="cat-combobox-wrap"
+                          @click.outside="if (categoryDropdownIdx === (initialServerCount + dOff)) closeCategoryDropdown()"
                         >
+                          <input
+                            type="text"
+                            :id="'inspector-cat-' + (initialServerCount + dOff)"
+                            :name="fieldName('category_path_str', initialServerCount + dOff)"
+                            class="mono cat-combobox-input"
+                            x-model="dynIt.categoryPath"
+                            @focus="openCategoryDropdown(initialServerCount + dOff, false)"
+                            @click="onCategoryInputClick(initialServerCount + dOff)"
+                            @input="onCategoryInput(initialServerCount + dOff)"
+                            @change="onCategoryPathEdited(initialServerCount + dOff)"
+                            @keydown="onCategoryKeydown($event, initialServerCount + dOff)"
+                            placeholder="Electronics > Integrated Circuits"
+                            autocomplete="off"
+                            role="combobox"
+                            aria-autocomplete="list"
+                            :aria-expanded="isCategoryDropdownOpen(initialServerCount + dOff) ? 'true' : 'false'"
+                          >
+                          <button
+                            type="button"
+                            class="cat-combobox-toggle"
+                            tabindex="-1"
+                            aria-label="{{ t('capture.field_category_short') }}"
+                            @mousedown.prevent
+                            @click="toggleCategoryDropdown(initialServerCount + dOff)"
+                          >
+                            {{ icon("chevron-down", size=14) }}
+                          </button>
+                          <div
+                            class="cat-combobox-dropdown"
+                            :data-cat-dropdown="initialServerCount + dOff"
+                            x-show="isCategoryDropdownOpen(initialServerCount + dOff) && categoryOptionsFor(initialServerCount + dOff).length > 0"
+                            x-cloak
+                            role="listbox"
+                            aria-label="{{ t('capture.field_category_short') }}"
+                          >
+                            <template x-for="(catOpt, cOptIdx) in categoryOptionsFor(initialServerCount + dOff)" :key="catOpt">
+                              <button
+                                type="button"
+                                class="cat-combobox-option mono"
+                                :class="{
+                                  'is-active': categoryActiveOptionIdx === cOptIdx,
+                                  'is-current': isCategoryCurrentValue(initialServerCount + dOff, catOpt)
+                                }"
+                                role="option"
+                                :aria-selected="isCategoryCurrentValue(initialServerCount + dOff, catOpt) ? 'true' : 'false'"
+                                @mouseenter="categoryActiveOptionIdx = cOptIdx"
+                                @mousedown.prevent
+                                @click="selectCategoryOption(initialServerCount + dOff, catOpt)"
+                                x-text="catOpt"
+                              ></button>
+                            </template>
+                          </div>
+                        </div>
+                        <label
+                          style="display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 0.76rem; color: var(--emerald); cursor: pointer;"
+                          x-show="Boolean(dynIt.isNewCategory)"
+                          x-cloak
+                        >
+                          <input
+                            type="checkbox"
+                            style="width: 18px; height: 18px;"
+                            x-model="dynIt.approveNewCategory"
+                          >
+                          <span style="display: inline-flex; align-items: center; gap: 5px;">{{ icon("star", size=14) }} <span>{{ t("capture.new_category_alert") }}</span></span>
+                        </label>
                         <input
                           type="hidden"
                           :name="fieldName('approve_new_category', initialServerCount + dOff)"
