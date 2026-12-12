@@ -7,6 +7,9 @@
     <h1>{{ t("dashboard.heading") }}</h1>
     <p class="page-subtitle hide-on-mobile">{{ t("dashboard.subheading") }}</p>
   </div>
+  {% if settings.auth_mode == "disabled" %}
+    <span class="badge badge-ok mono dashboard-homelab-pill show-on-mobile-only">HOME-LAB</span>
+  {% endif %}
 </div>
 
 {% if batch_created %}
@@ -76,7 +79,7 @@
           {{ icon("package", size=18) }}
           <span>{{ t("dashboard.recent_low_title") }}</span>
         </h2>
-        <p style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+        <p class="hide-on-mobile" style="margin: 3px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
           {{ t("dashboard.recent_low_sub") }}
         </p>
       </div>

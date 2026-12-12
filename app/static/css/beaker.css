@@ -821,9 +821,40 @@ textarea:user-invalid {
   inline-size: 100%;
 }
 
-.inventory-search-inline-bar input[type="search"] {
+.inventory-search-input-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-inline-size: 0;
+  display: flex;
+  align-items: center;
+}
+
+.inventory-search-input-wrap input[type="search"] {
+  flex: 1 1 auto;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.inspector-confidence-pill-btn {
+  appearance: none;
+  font-family: var(--font-mono);
+  cursor: default;
+}
+
+.inspector-cat-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block-end: 3px;
+}
+
+.inspector-cat-label-row > label {
+  margin-block-end: 0 !important;
+}
+
+.mobile-telemetry-popover {
+  display: none;
 }
 
 .inventory-facets-sheet,
@@ -5480,12 +5511,26 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .page-header {
-    margin-bottom: 14px;
-    gap: 10px;
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .dashboard-page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+
+  .dashboard-homelab-pill {
+    font-size: 0.64rem;
+    padding: 2px 8px;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
   }
 
   .page-header h1 {
-    font-size: 1.28rem;
+    font-size: 1.2rem;
   }
 
   .page-subtitle {
@@ -5503,8 +5548,12 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .kpi-card {
-    padding: 8px 10px;
-    gap: 2px;
+    padding: 10px 12px;
+    gap: 4px;
+  }
+
+  .kpi-label {
+    font-size: 0.68rem;
   }
 
   .kpi-card .kpi-sub {
@@ -5512,63 +5561,98 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .kpi-value {
-    font-size: 1.24rem;
+    font-size: 1.35rem;
     line-height: 1.1;
   }
 
+  /* Streamlined Dashboard / Capture Card (3-Col Icon Tabs + Pure Dropzone) */
   .capture-step1-card {
     padding: 12px;
   }
 
   .capture-step1-card .capture-step1-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
     margin-bottom: 10px;
   }
 
-  .capture-step1-card .capture-step1-header p {
-    display: -webkit-box;
-    -webkit-line-clamp: 1;
-    line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  .capture-step1-card .capture-step1-header > div:first-child {
+    flex: 0 0 auto;
   }
 
-  /* Compact Single-Row Scrollable Domain Tabs & Class Pills on /inventory */
-  .inventory-domain-tablist,
-  .inventory-class-pills {
-    flex-wrap: nowrap !important;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    margin-bottom: 8px !important;
+  .capture-step1-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    inline-size: 100%;
   }
 
-  .inventory-domain-tablist::-webkit-scrollbar,
-  .inventory-class-pills::-webkit-scrollbar {
-    display: none;
-  }
-
-  .inventory-domain-tablist .admin-tab-btn,
-  .inventory-class-pills .segmented-pill {
-    flex-shrink: 0;
+  .capture-mobile-quick-badge {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-secondary);
     white-space: nowrap;
   }
 
-  /* Compact Inventory Search Row + Mobile Filter Button + Filter Bottom-Sheet */
+  .capture-step1-card .capture-mode-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    inline-size: 100%;
+    padding: 4px;
+    gap: 6px;
+  }
+
+  .capture-step1-card .capture-mode-icon-pill {
+    inline-size: 100%;
+    min-block-size: 44px;
+    justify-content: center;
+  }
+
+  .capture-photo-tab-body {
+    margin-block-end: 0 !important;
+  }
+
+  .capture-dropzone-tip,
+  .capture-photo-subbar,
+  .capture-auto-llm-row,
+  .capture-target-bin-group.is-photo-mode {
+    display: none !important;
+  }
+
+  /* Direct Top Search + Filter (X) Bar on /inventory (Title/Tabs moved into Sheet) */
+  .inventory-page-header,
+  .inventory-domain-tablist,
+  .inventory-class-pills {
+    display: none !important;
+  }
+
   .inventory-search-panel {
     padding: 8px 10px;
     margin-bottom: 10px !important;
   }
 
-  .inventory-search-inline-bar input[type="search"] {
-    min-block-size: 44px;
+  .inventory-search-lead-icon {
+    position: absolute;
+    inset-inline-start: 11px;
+    color: var(--text-secondary);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .inventory-search-input-wrap input[type="search"] {
+    min-block-size: 42px;
+    padding-inline-start: 34px;
+    font-size: 0.84rem;
   }
 
   .inventory-mobile-filter-btn {
-    min-block-size: 44px;
+    min-block-size: 42px;
     min-inline-size: 44px;
     padding: 0 12px;
     gap: 6px;
+    font-size: 0.8rem;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -5579,9 +5663,21 @@ details.inspector-accordion:not([open])::details-content {
     color: var(--text-bright);
   }
 
-  .inventory-filter-count-badge {
-    padding: 1px 6px;
-    font-size: 0.7rem;
+  .inventory-sheet-reset-link {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--primary);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 6px 4px;
+  }
+
+  .inventory-sheet-mobile-classes {
+    display: flex !important;
+    flex-direction: column;
   }
 
   .inventory-filter-backdrop {
@@ -6021,32 +6117,47 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .capture-back-btn {
-    min-block-size: 44px;
-    padding: 6px 12px;
+    min-block-size: 38px;
+    padding: 5px 10px;
+    font-size: 0.78rem;
     white-space: nowrap;
+  }
+
+  .mobile-review-subheader-title {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .mobile-inspector-box-switcher {
     align-items: center;
-    gap: 4px;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--border);
     flex-shrink: 0;
   }
 
   .mobile-box-step-btn {
-    min-block-size: 44px;
-    min-inline-size: 44px;
+    min-block-size: 34px;
+    min-inline-size: 32px;
     padding: 0;
+    border: 0;
+    background: transparent;
     justify-content: center;
   }
 
   .mobile-box-counter-pill {
-    min-inline-size: 46px;
-    padding: 6px 8px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-elevated);
-    border: 1px solid var(--border);
+    min-inline-size: 36px;
+    padding: 2px 4px;
+    border: 0;
+    background: transparent;
     color: var(--text-bright);
-    font-size: 0.82rem;
+    font-size: 0.76rem;
     font-weight: 700;
     text-align: center;
     white-space: nowrap;
@@ -6129,30 +6240,87 @@ details.inspector-accordion:not([open])::details-content {
     gap: 6px;
   }
 
+  .visual-group-skip-btn {
+    display: none !important;
+  }
+
   .visual-selection-pill {
-    min-block-size: 38px;
+    min-block-size: 36px;
     padding: 4px 10px;
   }
 
-  /* Compact 1-Row Part Header (Mini-Thumbnail + Title + Confidence Pill) & Touch Fields */
+  /* Compact 1-Row Part Preview Banner (52px Crop + #1 Title + Tappable 95% Popover Pill) */
   .inspector-header-card {
     flex-wrap: nowrap;
-    padding: 6px 10px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 10px;
   }
 
   .inspector-header-meta {
     flex: 1 1 0%;
     min-inline-size: 0;
+    cursor: pointer;
   }
 
   .inspector-header-crop-well {
-    inline-size: 44px;
-    block-size: 44px;
+    inline-size: 52px;
+    block-size: 52px;
+    border-radius: var(--radius-md);
   }
 
   .inspector-crop-dim-badge {
     display: none !important;
+  }
+
+  .inspector-confidence-pill-btn {
+    cursor: pointer;
+    gap: 4px;
+    padding: 2px 8px;
+  }
+
+  .inspector-confidence-info-icon {
+    opacity: 0.8;
+    align-items: center;
+  }
+
+  .mobile-tap-canvas-hint {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-telemetry-popover {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 6px 10px 0;
+    padding: 7px 11px;
+    border-radius: var(--radius-md);
+    background: var(--surface-elevated);
+    border: 1px solid var(--border-hover);
+    font-size: 0.72rem;
+    color: var(--text-primary);
+  }
+
+  .mobile-telemetry-popover-text {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-telemetry-popover-close {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    padding: 2px 4px;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .inspector-nav-actions {
@@ -6162,8 +6330,8 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .inspector-header-btn {
-    min-block-size: 44px;
-    min-inline-size: 44px;
+    min-block-size: 38px;
+    min-inline-size: 38px;
     padding: 0;
     justify-content: center;
   }
@@ -6175,19 +6343,97 @@ details.inspector-accordion:not([open])::details-content {
   .inspector-field-name-row,
   .inspector-core-grid-row1,
   .inspector-core-grid-row2 {
-    margin-block-end: 6px !important;
+    margin-block-end: 7px !important;
   }
 
   .inspector-body-scroll input[type="text"],
-  .inspector-body-scroll input[type="number"],
   .inspector-body-scroll input[type="url"],
   .inspector-body-scroll select {
+    min-block-size: 40px;
+  }
+
+  /* Unified Pill Container for Quantity Stepper ([ − ] 1 [ + ]) */
+  .inspector-qty-stepper {
     min-block-size: 42px;
+    padding: 2px;
+    gap: 2px;
+    align-items: center;
+    border-radius: var(--radius-md);
+    background: var(--bg-editor);
+    border: 1px solid var(--border);
+  }
+
+  .inspector-qty-stepper input[type="number"] {
+    min-block-size: 36px;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-weight: 700;
+    padding: 0 2px;
   }
 
   .inspector-qty-step-btn {
-    min-block-size: 42px;
-    min-inline-size: 42px;
+    min-block-size: 36px;
+    min-inline-size: 38px;
+    border-color: transparent;
+    background: var(--surface-elevated);
+    border-radius: calc(var(--radius-md) - 3px);
+  }
+
+  /* Compact Mobile OCR Card: Header + Token Chips without duplicate raw dump */
+  .inspector-ocr-panel {
+    padding: 7px 9px;
+    margin-block-end: 6px !important;
+  }
+
+  .inspector-ocr-panel .inspector-ocr-raw-badge,
+  .inspector-ocr-panel .ocr-expand-toggle {
+    display: none !important;
+  }
+
+  .mobile-new-cat-inline-badge {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  /* Collapsible KiCad Footprint Row & Hidden Duplicate Object List in Details Tab */
+  .mobile-footprint-disclosure {
+    appearance: none;
+    inline-size: 100%;
+    min-block-size: 38px;
+    margin-block: 4px 6px;
+    padding: 6px 10px;
+    border-radius: var(--radius-md);
+    background: var(--surface-elevated);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .mobile-footprint-summary {
+    font-size: 0.72rem;
+    color: var(--text-bright);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .footprint-light-card:not(.is-mobile-expanded) {
+    display: none !important;
+  }
+
+  .inspector-objects-section {
+    display: none !important;
   }
 
   .inspector-object-select-btn,
@@ -6213,16 +6459,17 @@ details.inspector-accordion:not([open])::details-content {
     font-size: 0.76rem;
   }
 
+  /* Full Available Height for Bounding-Box Stage in "Image & Boxes" Tab */
   .inspector-photo-stage {
-    min-block-size: 220px;
-    block-size: 36dvh;
-    max-block-size: 38dvh;
+    min-block-size: 280px;
+    block-size: calc(100dvh - 374px);
+    max-block-size: calc(100dvh - 374px);
     padding: 0;
     overflow: hidden;
   }
 
   .inspector-photo-stage .photo-bbox-stage img {
-    max-block-size: calc(36dvh - 12px);
+    max-block-size: calc(100dvh - 390px);
   }
 
   .inspector-chip-list {
@@ -6258,19 +6505,22 @@ details.inspector-accordion:not([open])::details-content {
   }
 
   .review-sticky-actions {
+    display: grid;
+    grid-template-columns: 4fr 8fr;
     inline-size: 100%;
     margin-inline-start: 0;
-    justify-content: space-between;
     gap: 10px;
   }
 
   .review-sticky-actions > .btn {
-    min-block-size: 46px;
+    inline-size: 100%;
+    min-block-size: 44px;
+    justify-content: center;
   }
 
   .review-primary-save-btn {
-    flex: 1 1 auto;
     justify-content: center;
+    padding-inline: 12px;
   }
 
   .master-detail-locations > aside.panel {
@@ -6301,19 +6551,26 @@ details.inspector-accordion:not([open])::details-content {
     display: none;
   }
 
+  /* Compact 1-Band Mobile Part Cards (No Divider Line, No Normal In-Stock Noise) */
+  .badge-in-stock-normal,
+  .data-table-cards .mobile-inline-specs {
+    display: none !important;
+  }
+
   .data-table-cards tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "main stock"
       "bin  actions";
-    gap: 10px 12px;
-    padding: 12px;
-    margin-block-end: 10px;
+    gap: 5px 10px;
+    padding: 10px 12px;
+    margin-block-end: 8px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-card);
+    align-items: center;
   }
 
   .data-table-cards tbody tr:last-child {
@@ -6338,23 +6595,37 @@ details.inspector-accordion:not([open])::details-content {
   .data-table-cards .td-card-stock {
     grid-area: stock;
     text-align: right;
-    align-self: start;
+    align-self: end;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .data-table-cards .td-card-stock .qty-readout {
+    font-size: 0.92rem !important;
   }
 
   .data-table-cards .td-card-bin {
     grid-area: bin;
     align-self: center;
     min-inline-size: 0;
-    padding-top: 8px;
-    border-top: 1px solid var(--border-subtle);
+    padding-top: 0;
+    border-top: 0;
   }
 
   .data-table-cards .td-card-actions {
     grid-area: actions;
     justify-self: end;
     align-self: center;
-    padding-top: 8px;
-    border-top: 1px solid var(--border-subtle);
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .data-table-cards .td-card-actions .btn-stepper {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    padding: 0;
   }
 
   /* Location Bin Stock Table (3 columns: main, stock, actions) -> 2-Row Card */

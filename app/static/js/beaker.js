@@ -813,18 +813,36 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Mobile Inventory Filter Bottom-Sheet Controller (< 768px)
   // -----------------------------------------------------------------------
-  Alpine.data("inventoryFilterSheet", (initLoc = "", initCat = "", initLow = false) => ({
+  Alpine.data("inventoryFilterSheet", (initLoc = "", initCat = "", initLow = false, initClass = "") => ({
     mobileFiltersOpen: false,
     locVal: String(initLoc || ""),
     catVal: String(initCat || ""),
     lowVal: Boolean(initLow),
+    clsVal: String(initClass || ""),
 
     activeFilterCount() {
       let c = 0;
       if (this.locVal) c += 1;
       if (this.catVal) c += 1;
       if (this.lowVal) c += 1;
+      if (this.clsVal) c += 1;
       return c;
+    },
+
+    setClassFilter(clsKey) {
+      this.clsVal = String(clsKey || "");
+      const clsEl = document.getElementById("inv-filter-class");
+      if (clsEl) clsEl.value = this.clsVal;
+      const formEl = this.$refs.filterForm;
+      if (formEl) {
+        this.$nextTick(() => {
+          if (window.htmx) {
+            window.htmx.trigger(formEl, "submit");
+          } else {
+            formEl.requestSubmit();
+          }
+        });
+      }
     },
 
     openMobileFilters() {
@@ -839,12 +857,15 @@ document.addEventListener("alpine:init", () => {
       this.locVal = "";
       this.catVal = "";
       this.lowVal = false;
+      this.clsVal = "";
       const locEl = document.getElementById("inv-filter-location");
       const catEl = document.getElementById("inv-filter-category");
       const lowEl = document.getElementById("inv-low-only");
+      const clsEl = document.getElementById("inv-filter-class");
       if (locEl) locEl.value = "";
       if (catEl) catEl.value = "";
       if (lowEl) lowEl.checked = false;
+      if (clsEl) clsEl.value = "";
       const formEl = this.$refs.filterForm;
       if (formEl) {
         if (window.htmx) {
@@ -853,7 +874,6 @@ document.addEventListener("alpine:init", () => {
           formEl.requestSubmit();
         }
       }
-      this.mobileFiltersOpen = false;
     },
 
     applyMobileFilters() {
@@ -1832,6 +1852,8 @@ document.addEventListener("alpine:init", () => {
     macroCursorMap: {},
     boxCursorByUid: {},
     mobileInspectorTab: "details",
+    mobileTelemetryOpen: false,
+    mobileFootprintExpanded: false,
     stageViewMode: "overview",
     drawBoxMode: false,
     clearedBoxesUndoSnapshot: null,

@@ -235,6 +235,8 @@
         </h1>
       </div>
 
+      <span class="mobile-review-subheader-title show-on-mobile-only">{{ t("capture.mobile_review_label") }}</span>
+
       <!-- Mobile (< 768px) Single-Line Box / Part Switcher (< 1/X >) -->
       <div
         id="mobile-inspector-box-switcher"
@@ -975,7 +977,7 @@
                 </div>
               {% endif %}
 
-              <div class="inspector-header-meta">
+              <div class="inspector-header-meta" @click="onHeaderCropClick()">
                 <div class="inspector-header-title-row">
                   <span
                     class="inspector-header-index mono"
@@ -1005,12 +1007,23 @@
                     ></span>
                   {% endif %}
 
-                  <span
-                    class="badge mono {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }}"
+                  <button
+                    type="button"
+                    id="inspector-confidence-pill-btn"
+                    data-testid="inspector-confidence-pill-btn"
+                    class="badge mono inspector-confidence-pill-btn {{ 'badge-ok' if draft.confidence >= 0.8 else 'badge-warn' }}"
                     :class="activeConfidencePct() >= 80 ? 'badge-ok' : 'badge-warn'"
+                    :aria-expanded="mobileTelemetryOpen.toString()"
                     title="{{ t('capture.confidence_label') }}"
-                    x-text="activeConfidencePct() + '%'"
-                  >{{ (draft.confidence * 100) | round | int }}%</span>
+                    @click.stop="mobileTelemetryOpen = !mobileTelemetryOpen"
+                  >
+                    <span x-text="activeConfidencePct() + '%'">{{ (draft.confidence * 100) | round | int }}%</span>
+                    <span class="inspector-confidence-info-icon show-on-mobile-only" aria-hidden="true">{{ icon("info", size=11) }}</span>
+                  </button>
+
+                  {% if eff_staged_url %}
+                    <span class="mobile-tap-canvas-hint show-on-mobile-only">{{ t("capture.mobile_tap_canvas_hint") }}</span>
+                  {% endif %}
                 </div>
               </div>
 
@@ -1019,11 +1032,12 @@
                   <button
                     type="button"
                     id="inspector-analyze-crop-btn"
-                    class="btn inspector-header-btn inspector-identify-crop-btn"
+                    class="btn inspector-header-btn inspector-identify-crop-btn hide-on-mobile"
                     :class="(itemField(currentIndex, 'isManualBox') || itemField(currentIndex, 'isSplitChild')) ? 'btn-primary' : ''"
                     x-show="canAnalyzeCrop(currentIndex) && !fullImageSelected"
                     :disabled="Boolean(itemField(currentIndex, 'analyzingCrop'))"
                     @click="analyzeActiveCrop(currentIndex)"
+                    aria-label="{{ t('capture.analyze_crop_btn') }}"
                     title="{{ t('capture.analyze_crop_hint') }}"
                   >
                     <span
@@ -1058,9 +1072,11 @@
 
                 <button
                   type="button"
-                  class="btn inspector-header-btn btn-danger"
+                  class="btn inspector-header-btn btn-danger hide-on-mobile"
                   x-show="items.length <= 1"
                   {% if is_multi %}x-cloak{% endif %}
+                  aria-label="{{ t('capture.ignore_part_btn') }}"
+                  title="{{ t('capture.ignore_part_btn') }}"
                   @click="clearPersistedState()"
                   hx-post="/items/capture/jobs/dismiss"
                   hx-target="#capture-review-stage"
@@ -1071,6 +1087,33 @@
                   <span class="hide-on-mobile">{{ t("capture.ignore_part_btn") }}</span>
                 </button>
               </div>
+            </div>
+
+            {# On-Demand Mobile Telemetry Popover (toggled by tapping the 95% confidence badge) #}
+            {% set mob_tele_parts = [] %}
+            {% if image_meta is defined and image_meta %}
+              {% set _ = mob_tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
+            {% endif %}
+            {% if outcome is defined and outcome and outcome.provider_used %}
+              {% set _ = mob_tele_parts.append(outcome.provider_used) %}
+              {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
+                {% set _ = mob_tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
+              {% endif %}
+            {% endif %}
+            <div
+              id="mobile-telemetry-popover"
+              data-testid="mobile-telemetry-popover"
+              class="mobile-telemetry-popover mono"
+              x-show="mobileTelemetryOpen"
+              x-cloak
+            >
+              <span class="mobile-telemetry-popover-text">{{ (mob_tele_parts | join(" · ")) if mob_tele_parts else (((draft.confidence * 100) | round | int | string) ~ "%") }}</span>
+              <button
+                type="button"
+                class="mobile-telemetry-popover-close"
+                @click="mobileTelemetryOpen = false"
+                aria-label="{{ t('common.close') }}"
+              >✕</button>
             </div>
 
             <!-- Compact Inspector Fields + Navigation & OBJECTS IN IMAGE List -->
@@ -1254,7 +1297,14 @@
                     <!-- Core Fields 3 & 5: Category + Target Storage Location -->
                     <div class="inspector-core-grid-row2">
                       <div class="field-group">
-                        <label for="inspector-cat-{{ idx }}">{{ t("capture.field_category_short") }}</label>
+                        <div class="inspector-cat-label-row">
+                          <label for="inspector-cat-{{ idx }}">{{ t("capture.field_category_short") }}</label>
+                          <span
+                            class="mobile-new-cat-inline-badge show-on-mobile-only"
+                            x-show="Boolean(itemField({{ idx }}, 'isNewCategory'))"
+                            {% if not ditem.is_new_category %}x-cloak{% endif %}
+                          >★ {{ t("capture.new_category_alert") }}</span>
+                        </div>
                         <input
                           type="text"
                           id="inspector-cat-{{ idx }}"
@@ -1269,6 +1319,7 @@
                           placeholder="Electronics > Integrated Circuits"
                         >
                         <label
+                          class="hide-on-mobile"
                           style="display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 0.76rem; color: var(--emerald); cursor: pointer;"
                           x-show="Boolean(itemField({{ idx }}, 'isNewCategory'))"
                           {% if not ditem.is_new_category %}x-cloak{% endif %}
@@ -1311,8 +1362,25 @@
                       {% include "partials/capture_resistor_widget.html" %}
                     </template>
 
-                    <!-- Core Field 4: Footprint Preview on High-Contrast Light Box + Picker -->
-                    <div class="footprint-light-card">
+                    <!-- Core Field 4: Footprint Preview on High-Contrast Light Box + Picker (Collapsible on < 768px) -->
+                    <button
+                      type="button"
+                      class="mobile-footprint-disclosure show-on-mobile-only"
+                      :aria-expanded="mobileFootprintExpanded.toString()"
+                      @click="mobileFootprintExpanded = !mobileFootprintExpanded"
+                    >
+                      <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
+                        {{ icon("ruler", size=14) }}
+                        <span>{{ t("capture.field_footprint") }}</span>
+                        <span
+                          class="mono mobile-footprint-summary"
+                          x-show="Boolean(fpIdFor({{ idx }}))"
+                          x-text="fpIdFor({{ idx }})"
+                        >{{ ns.fp_init[idx].footprint }}</span>
+                      </span>
+                      <span class="mono" x-text="mobileFootprintExpanded ? '▾' : '▸'">▸</span>
+                    </button>
+                    <div class="footprint-light-card" :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''">
                       <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
                         <img
                           x-show="fpImgFor({{ idx }})"
@@ -1704,7 +1772,24 @@
                       {% include "partials/capture_resistor_widget.html" %}
                     </template>
 
-                    <div class="footprint-light-card">
+                    <button
+                      type="button"
+                      class="mobile-footprint-disclosure show-on-mobile-only"
+                      :aria-expanded="mobileFootprintExpanded.toString()"
+                      @click="mobileFootprintExpanded = !mobileFootprintExpanded"
+                    >
+                      <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
+                        {{ icon("ruler", size=14) }}
+                        <span>{{ t("capture.field_footprint") }}</span>
+                        <span
+                          class="mono mobile-footprint-summary"
+                          x-show="Boolean(fpIdFor(initialServerCount + dOff))"
+                          x-text="fpIdFor(initialServerCount + dOff)"
+                        ></span>
+                      </span>
+                      <span class="mono" x-text="mobileFootprintExpanded ? '▾' : '▸'">▸</span>
+                    </button>
+                    <div class="footprint-light-card" :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''">
                       <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
                         <img
                           x-show="fpImgFor(initialServerCount + dOff)"

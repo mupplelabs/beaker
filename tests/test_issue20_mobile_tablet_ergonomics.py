@@ -174,6 +174,15 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
     assert 'id="mobile-inspector-tab-details"' in rev_html
     assert 'id="mobile-inspector-tab-image"' in rev_html
     assert 'data-mobile-tab="details"' in rev_html
+    assert 'id="inspector-confidence-pill-btn"' in rev_html
+    assert 'id="mobile-telemetry-popover"' in rev_html
+    assert 'class="mobile-footprint-disclosure show-on-mobile-only"' in rev_html
     assert 'data-testid="inspector-qty-stepper-0"' in rev_html
     assert "stepItemQuantity(0, -1)" in rev_html
     assert "stepItemQuantity(0, 1)" in rev_html
+
+    # 7. Mockup decluttering hooks on Dashboard & Inventory
+    assert "dashboard-homelab-pill" in html
+    assert "capture-mobile-quick-badge" in html
+    assert "Filter (0)" in items_alias.text
+    assert "inventory-sheet-reset-link" in items_alias.text

@@ -79,7 +79,7 @@
     {% elif s.is_low_stock %}
       <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
     {% else %}
-      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
+      <span class="badge badge-ok badge-in-stock-normal">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
     {% endif %}
   </td>
 

@@ -27,12 +27,15 @@
   data-clear-inspector-on-init="{{ 'false' if (not in_capture_stage and pending_review_job is defined and pending_review_job) else 'true' }}"
 >
   <div class="capture-step1-header">
-    <div>
-      <{{ heading_tag }} id="ai-capture-heading" style="margin: 0; font-size: {{ '1.22rem' if in_capture_stage else '1.12rem' }}; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-        {{ icon("sparkles", size=19) }}
-        <span>{{ t("capture.step1_title") }}</span>
-      </{{ heading_tag }}>
-      <p style="margin: 4px 0 0; font-size: {{ '0.85rem' if in_capture_stage else '0.82rem' }}; color: var(--text-secondary);">
+    <div class="capture-step1-title-block">
+      <div class="capture-step1-title-row">
+        <{{ heading_tag }} id="ai-capture-heading" style="margin: 0; font-size: {{ '1.22rem' if in_capture_stage else '1.12rem' }}; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
+          {{ icon("sparkles", size=19) }}
+          <span>{{ t("capture.step1_title") }}</span>
+        </{{ heading_tag }}>
+        <span class="capture-mobile-quick-badge show-on-mobile-only">{{ t("capture.mobile_quick_scan_badge") }}</span>
+      </div>
+      <p class="capture-step1-subtitle hide-on-mobile" style="margin: 4px 0 0; font-size: {{ '0.85rem' if in_capture_stage else '0.82rem' }}; color: var(--text-secondary);">
         {{ t("capture.step1_subtitle") }}
       </p>
     </div>
@@ -126,7 +129,7 @@
       <input type="hidden" name="auto_llm_on_empty" :value="inputMode === 'photo' ? (autoLlmOnEmpty ? 'true' : 'false') : ''">
 
       <!-- Tab 1: Compact Dropzone + Live Webcam + Collapsed Note Toggle -->
-      <div x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
+      <div class="capture-photo-tab-body" x-show="inputMode === 'photo'" style="margin-block-end: 14px;">
         <input
           type="file"
           id="capture-camera-input"
@@ -229,6 +232,7 @@
 
         <label
           for="capture-auto-llm-toggle"
+          class="capture-auto-llm-row"
           style="display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 0.81rem; color: var(--text-secondary); cursor: pointer; user-select: none;"
         >
           <input
@@ -266,7 +270,11 @@
         >{% if eff_prompt %}{{ eff_prompt }}{% elif eff_prefill %}Resistor {{ eff_prefill }}{% endif %}</textarea>
       </div>
 
-      <div class="field-group" :style="inputMode === 'photo' ? 'margin-block-end: 0;' : 'margin-block-end: 18px;'">
+      <div
+        class="field-group capture-target-bin-group"
+        :class="inputMode === 'photo' ? 'is-photo-mode' : ''"
+        :style="inputMode === 'photo' ? 'margin-block-end: 0;' : 'margin-block-end: 18px;'"
+      >
         <label for="capture-target-bin">{{ t("capture.target_bin_label") }}</label>
         <select id="capture-target-bin" name="storage_location_id">
           <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
