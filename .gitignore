@@ -32,7 +32,9 @@ env/
 *.key
 
 # --- BEAKER Runtime Data, SQLite & Backups ---
-data/
+/data/
+plugins/*/data/footprints/images/
+plugins/*/data/footprints/index.json
 *.db
 *.db-wal
 *.db-shm

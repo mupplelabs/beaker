@@ -70,3 +70,38 @@ class CategoryMergeRequest(BaseModel):
 class CategoryMoveRequest(BaseModel):
     category_id: int
     new_parent_id: int | None = None
+
+
+class SystemSettingItemSchema(BaseModel):
+    key: str
+    value: Any
+    is_secret: bool = False
+    updated_at: str | None = None
+
+
+class DomainInventoryStatSchema(BaseModel):
+    domain: str
+    display_name: str
+    items_count: int = 0
+    stock_units: float = 0.0
+    low_stock_count: int = 0
+
+
+class WorkshopStatisticsResponse(BaseModel):
+    app: str = "BEAKER"
+    version: str
+    total_items: int
+    total_stock_units: float
+    unassigned_units: float
+    total_locations: int
+    total_categories: int
+    low_stock_items: int
+    restock_needed_items: int
+    footprints_indexed: int
+    footprints_with_graphics: int
+    custom_footprints_count: int
+    plugins_loaded: int
+    tools_loaded: int
+    ai_requests_total: int = 0
+    ai_tokens_total: int = 0
+    by_domain: list[DomainInventoryStatSchema] = Field(default_factory=list)

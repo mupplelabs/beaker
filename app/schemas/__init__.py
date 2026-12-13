@@ -4,11 +4,14 @@ from app.schemas.admin import (
     CategoryMoveRequest,
     CategoryRenameRequest,
     CustomThemeSaveRequest,
+    DomainInventoryStatSchema,
     GenericSettingsUpdateRequest,
     KioskSettingsUpdateRequest,
     LLMConnectionTestRequest,
     LLMModelsQueryRequest,
     LLMSettingsUpdateRequest,
+    SystemSettingItemSchema,
+    WorkshopStatisticsResponse,
 )
 from app.schemas.inventory import (
     CategoryCreate,
@@ -42,6 +45,7 @@ __all__ = [
     "CsvMappingConfirmRequest",
     "CustomThemeSaveRequest",
     "DetectedBox",
+    "DomainInventoryStatSchema",
     "ElectronicsAttributes",
     "GenericSettingsUpdateRequest",
     "ItemCreateRequest",
@@ -59,5 +63,7 @@ __all__ = [
     "RestockReceiveRequest",
     "RestockUpdateRequest",
     "StockAdjustRequest",
+    "SystemSettingItemSchema",
     "TextCaptureRequest",
+    "WorkshopStatisticsResponse",
 ]

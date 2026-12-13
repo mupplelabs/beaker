@@ -2,13 +2,15 @@
 <tr id="dash-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
   <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-      {% if s.item.image_path %}
-        <img
-          src="{{ s.item.image_path }}"
-          alt="{{ s.item.name }}"
-          loading="lazy"
-          style="width: 38px; height: 38px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
-        >
+      {% set thumb_url = s.effective_thumb_url %}
+      {% if thumb_url %}
+        <div class="item-thumb-box item-thumb-box-sm {{ 'item-thumb-footprint' if s.thumb_is_footprint else '' }}">
+          <img
+            src="{{ thumb_url }}"
+            alt="{{ s.item.name }}"
+            loading="lazy"
+          >
+        </div>
       {% endif %}
       <div style="min-width: 0;">
         <a

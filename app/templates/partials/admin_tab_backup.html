@@ -97,6 +97,24 @@
     </div>
   </div>
 
+  <!-- Row 1b: Standardized Component Interchange Export (CSV / JSON) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("interop.partdb_export_title") }}</span>
+      <p class="settings-row-desc">{{ t("interop.partdb_export_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <a href="/api/export/interchange.csv" class="btn" style="padding: 7px 12px; min-block-size: 38px;">
+        {{ icon("download", size=15) }}
+        <span>{{ t("interop.partdb_csv_btn") }}</span>
+      </a>
+      <a href="/api/export/interchange.json" class="btn" style="padding: 7px 12px; min-block-size: 38px;">
+        {{ icon("download", size=15) }}
+        <span>{{ t("interop.partdb_json_btn") }}</span>
+      </a>
+    </div>
+  </div>
+
   <!-- Row 2: CSV Import & Column-Mapping Preview -->
   <div class="settings-row" style="align-items: flex-start;">
     <div class="settings-row-info">

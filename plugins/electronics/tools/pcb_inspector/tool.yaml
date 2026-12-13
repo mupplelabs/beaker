@@ -1,0 +1,15 @@
+id: pcb_inspector
+name: "PCB Sub-Component Inspector"
+name_key: tools.pcb_inspector.name
+description: "Decompose development boards & PCBs into onboard ICs, regulators, crystals, and passives with local stock cross-check"
+description_key: tools.pcb_inspector.description
+domain: electronics
+icon: cpu
+mode: python
+order: 45
+context_categories:
+  - Development Boards & Modules
+  - Entwicklungsboards & Module
+  - electronics.boards
+permissions:
+  - item:read

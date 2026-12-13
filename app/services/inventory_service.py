@@ -182,6 +182,28 @@ class ItemSummaryView:
     is_low_stock: bool
     unassigned_quantity: float = 0.0
 
+    @property
+    def footprint_image_url(self) -> str | None:
+        from app.services.footprint_service import get_footprint_service
+
+        attrs = self.item.attributes or {}
+        fp_query = attrs.get("footprint") or attrs.get("package")
+        if not fp_query:
+            return None
+        resolved = get_footprint_service().resolve_one(str(fp_query))
+        return str(resolved["image_url"]) if (resolved and resolved.get("image_url")) else None
+
+    @property
+    def effective_thumb_url(self) -> str | None:
+        return self.item.image_path or self.footprint_image_url
+
+    @property
+    def thumb_is_footprint(self) -> bool:
+        img = (self.item.image_path or "").strip().lower()
+        if not img:
+            return bool(self.footprint_image_url)
+        return img.endswith(".svg") or "/api/footprints/image" in img
+
 
 @dataclass
 class CategoryStatView:

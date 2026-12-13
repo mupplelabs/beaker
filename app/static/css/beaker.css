@@ -9113,3 +9113,42 @@ body.kiosk-mode .theme-file-chip-delete {
   min-block-size: 48px !important;
   min-inline-size: 48px;
 }
+
+/* ==========================================================================
+   Phase 2 (#14): High-Contrast Neutral Badges for Dark-Line Footprint Previews
+   ========================================================================== */
+.item-thumb-box {
+  inline-size: 42px;
+  block-size: 42px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.item-thumb-box-sm {
+  inline-size: 38px;
+  block-size: 38px;
+}
+
+.item-thumb-box img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.item-thumb-box.item-thumb-footprint {
+  background: var(--footprint-badge-bg, #f4f4f5);
+  border-color: var(--footprint-badge-border, #cbd5e1);
+  color: var(--footprint-badge-fg, #18181b);
+  padding: 3px;
+}
+
+.item-thumb-box.item-thumb-footprint img {
+  object-fit: contain;
+}

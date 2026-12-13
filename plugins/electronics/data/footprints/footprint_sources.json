@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "custom_dir": "custom",
+  "sources": [
+    {
+      "name": "partdb-kicad-official",
+      "description": "Official Part-DB KiCad footprint lists and rendered footprint drawings",
+      "enabled": true,
+      "priority": 10,
+      "lists_repo": "https://github.com/Part-DB/kicad-library-lists.git",
+      "images_repo": "https://github.com/Part-DB/kicad-footprint-images.git",
+      "branch": "master"
+    }
+  ]
+}

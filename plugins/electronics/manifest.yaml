@@ -28,7 +28,7 @@ attributes:
     type: string
     label_key: plugins.electronics.attributes.mpn
     example: "NE555P"
-    show_in_table: true
+    show_in_table: false
   - key: manufacturer
     type: string
     label_key: plugins.electronics.attributes.manufacturer
@@ -38,7 +38,7 @@ attributes:
     type: string
     label_key: plugins.electronics.attributes.voltage
     example: "3.3V"
-    show_in_table: false
+    show_in_table: true
   - key: datasheet_url
     type: url
     label_key: plugins.electronics.attributes.datasheet_url
@@ -49,4 +49,5 @@ tools:
   - voltage_divider
   - led_series_resistor
   - rc_filter
+  - pcb_inspector
   - smd_marking_lookup

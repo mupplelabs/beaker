@@ -92,9 +92,26 @@
       "col_rc": "R / C Kombination",
       "col_fc": "Ist-fc & Abweichung"
     },
+    "pcb_inspector": {
+      "name": "PCB-Inspektor",
+      "description": "Zerlegt Entwicklungsboards & PCBs in verbaute ICs, Spannungsregler und Passive inkl. Ersatzteil-Bestandsabgleich",
+      "query_label": "Board-Modell oder IC-Aufdrucke",
+      "photo_btn": "PCB-Foto anhängen (optional)",
+      "inspect_btn": "Sub-Bauteile analysieren",
+      "board_label": "Analysierte Baugruppe",
+      "spare_coverage": "Ersatzteile vorrätig",
+      "not_in_stock": "0 auf Lager",
+      "empty_hint": "Gib IC-Aufdrucke ein (z. B. AMS1117-3.3 CH340G 100nF) oder wähle ein Board-Preset."
+    },
     "smd_marking_lookup": {
       "name": "SMD-Code-Tabelle",
       "description": "3-/4-stellige SMD-Codes, R-Dezimal, EIA-96 (1%) und MLCC-Kondensator-Aufdrucke"
     }
+  },
+  "interop": {
+    "partdb_export_title": "Kompatibler Schema-Export (CSV / JSON)",
+    "partdb_export_desc": "Exportiert Bestände im standardisierten Bauteil-Austauschformat (Name, Footprint, Storage location, Instock, MPN).",
+    "partdb_csv_btn": "Interchange CSV",
+    "partdb_json_btn": "Interchange JSON"
   }
 }

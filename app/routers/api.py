@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -14,11 +16,12 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
+from app.models import Category, Item, RestockStatus, StorageLocation, SystemSetting
 from app.schemas import (
     AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
@@ -26,6 +29,7 @@ from app.schemas import (
     CategoryRenameRequest,
     CsvMappingConfirmRequest,
     CustomThemeSaveRequest,
+    DomainInventoryStatSchema,
     GenericSettingsUpdateRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
@@ -38,7 +42,9 @@ from app.schemas import (
     RestockReceiveRequest,
     RestockUpdateRequest,
     StockAdjustRequest,
+    SystemSettingItemSchema,
     TextCaptureRequest,
+    WorkshopStatisticsResponse,
 )
 from app.services import (
     AiJobService,
@@ -822,6 +828,36 @@ async def export_inventory_json_api(
     )
 
 
+@router.get("/export/partdb.csv")
+@router.get("/export/interchange.csv")
+async def export_partdb_csv_api(
+    domain: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    csv_text = await BackupService.export_partdb_csv(session, plugin_type=domain)
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="beaker_interchange_parts.csv"'},
+    )
+
+
+@router.get("/export/partdb.json")
+@router.get("/export/interchange.json")
+async def export_partdb_json_api(
+    domain: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    json_text = await BackupService.export_partdb_json(session, plugin_type=domain)
+    return Response(
+        content=json_text,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="beaker_interchange_parts.json"'},
+    )
+
+
 @router.post("/import/csv/preview")
 async def preview_csv_import_api(
     file: UploadFile = File(...),
@@ -1367,11 +1403,133 @@ async def reload_plugins_and_tools_api(
 ) -> dict[str, object]:
     plugins = get_plugin_loader_service().reload_plugins()
     tools = get_tool_loader_service().reload_tools()
+    fp_srv = get_footprint_service()
+    fp_srv.reload()
     get_i18n_service().reload()
     return {
         "ok": True,
         "plugins_count": len(plugins),
         "tools_count": len(tools),
+        "footprints_indexed": fp_srv.total_count,
+        "custom_footprints_count": fp_srv.custom_count,
         "plugins": [p.name for p in plugins],
         "tools": [f"{t.domain}/{t.id}" for t in tools],
     }
+
+
+@router.get("/stats", response_model=WorkshopStatisticsResponse)
+async def get_workshop_statistics_api(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> WorkshopStatisticsResponse:
+    settings = get_settings()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+
+    summaries = await InventoryService.search_items(session, locale=locale)
+    loc_count = int(
+        (await session.execute(select(func.count(StorageLocation.id)))).scalar_one() or 0
+    )
+    cat_count = int(
+        (await session.execute(select(func.count(Category.id)))).scalar_one() or 0
+    )
+    restock_needed = int(
+        (
+            await session.execute(
+                select(func.count(Item.id)).where(
+                    Item.restock_status != RestockStatus.OK
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+
+    by_dom_map: dict[str, dict[str, Any]] = {}
+    for p in get_plugin_loader_service().list_plugins():
+        disp = (
+            t_fn(p.display_name_key)
+            if p.display_name_key and t_fn(p.display_name_key) != p.display_name_key
+            else p.display_name
+        )
+        by_dom_map[p.name] = {
+            "domain": p.name,
+            "display_name": disp,
+            "items_count": 0,
+            "stock_units": 0.0,
+            "low_stock_count": 0,
+        }
+
+    total_stock = 0.0
+    unassigned_total = 0.0
+    low_stock_total = 0
+    for s in summaries:
+        dom = (s.item.plugin_type or "electronics").strip().lower()
+        if dom not in by_dom_map:
+            by_dom_map[dom] = {
+                "domain": dom,
+                "display_name": dom.title(),
+                "items_count": 0,
+                "stock_units": 0.0,
+                "low_stock_count": 0,
+            }
+        bucket = by_dom_map[dom]
+        bucket["items_count"] += 1
+        bucket["stock_units"] += float(s.total_quantity or 0.0)
+        if s.is_low_stock:
+            bucket["low_stock_count"] += 1
+            low_stock_total += 1
+        total_stock += float(s.total_quantity or 0.0)
+        unassigned_total += max(0.0, float(s.item.unassigned_quantity or 0.0))
+
+    telemetry = await LLMService.get_usage_telemetry(session)
+    fp_srv = get_footprint_service()
+
+    return WorkshopStatisticsResponse(
+        app=settings.app_name,
+        version=settings.app_version,
+        total_items=len(summaries),
+        total_stock_units=round(total_stock, 3),
+        unassigned_units=round(unassigned_total, 3),
+        total_locations=loc_count,
+        total_categories=cat_count,
+        low_stock_items=low_stock_total,
+        restock_needed_items=restock_needed,
+        footprints_indexed=fp_srv.total_count,
+        footprints_with_graphics=fp_srv.image_count,
+        custom_footprints_count=fp_srv.custom_count,
+        plugins_loaded=len(get_plugin_loader_service().list_plugins()),
+        tools_loaded=len(get_tool_loader_service().list_tools(user=current_user)),
+        ai_requests_total=int(telemetry.get("total_requests", 0)),
+        ai_tokens_total=int(telemetry.get("total_tokens", 0)),
+        by_domain=[DomainInventoryStatSchema(**v) for v in by_dom_map.values()],
+    )
+
+
+@router.get("/admin/settings/schema", response_model=list[SystemSettingItemSchema])
+async def list_system_settings_schema_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> list[SystemSettingItemSchema]:
+    from app.services.settings_service import SECRET_MASK
+
+    rows = list(
+        (await session.execute(select(SystemSetting).order_by(SystemSetting.key)))
+        .scalars()
+        .all()
+    )
+    return [
+        SystemSettingItemSchema(
+            key=r.key,
+            value=SECRET_MASK if r.is_secret else r.value_json,
+            is_secret=r.is_secret,
+            updated_at=r.updated_at.isoformat() if r.updated_at else None,
+        )
+        for r in rows
+    ]

@@ -539,6 +539,11 @@ async def inventory_master_view(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    t_domain = get_i18n_service().make_translator(locale)
+    plugin_table_columns = get_plugin_loader_service().get_table_columns(
+        clean_domain,
+        t_domain,
+    )
 
     ctx = await _base_context(
         request,
@@ -547,6 +552,7 @@ async def inventory_master_view(
         active_nav="inventory",
         selected_domain=clean_domain,
         selected_class=clean_class,
+        plugin_table_columns=plugin_table_columns,
         items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -2627,7 +2633,19 @@ async def adjust_stock_htmx(
             ctx = await _base_context(request, session, current_user, s=summary)
             return templates.TemplateResponse(request, "partials/dashboard_item_row.html", ctx)
         if view_mode == "inventory_row":
-            ctx = await _base_context(request, session, current_user, s=summary)
+            row_domain = (summary.item.plugin_type or "electronics").strip().lower()
+            plugin_cols = get_plugin_loader_service().get_table_columns(
+                row_domain,
+                get_i18n_service().make_translator(locale),
+            )
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                s=summary,
+                selected_domain=row_domain,
+                plugin_table_columns=plugin_cols,
+            )
             return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
         if view_mode == "item_drawer":
             return await _render_item_drawer_response(
