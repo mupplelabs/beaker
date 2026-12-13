@@ -12,7 +12,10 @@ from app.services import (
     AuthService,
     CategoryResolverService,
     InventoryService,
+    get_i18n_service,
+    get_plugin_loader_service,
     get_theme_loader_service,
+    get_tool_loader_service,
 )
 
 
@@ -24,7 +27,11 @@ async def lifespan(_app: FastAPI):
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
     get_theme_loader_service().reload_themes()
+    get_plugin_loader_service().reload_plugins()
+    get_tool_loader_service().reload_tools()
+    get_i18n_service().reload()
 
     await init_db()
     session_factory = get_session_factory()
@@ -42,6 +49,10 @@ def create_app() -> FastAPI:
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
+    get_plugin_loader_service().reload_plugins()
+    get_tool_loader_service().reload_tools()
+    get_i18n_service().reload()
 
     application = FastAPI(
         title="BEAKER — Workshop Inventory & Smart-Shelf Kiosk",

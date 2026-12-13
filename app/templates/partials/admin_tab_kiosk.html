@@ -171,6 +171,53 @@
     </div>
   </div>
 
+  <div
+    class="settings-row"
+    x-data="{
+      pluginsCount: {{ (loaded_plugins | length) if loaded_plugins is defined else 1 }},
+      toolsCount: {{ (workbench_tools | length) if workbench_tools is defined else 5 }},
+      reloading: false,
+      reloadedMsg: '',
+      async reloadTools() {
+        this.reloading = true;
+        this.reloadedMsg = '';
+        try {
+          const resp = await fetch('/api/admin/tools/reload', { method: 'POST' });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            this.pluginsCount = data.plugins_count;
+            this.toolsCount = data.tools_count;
+            this.reloadedMsg = `${data.plugins_count} plugins · ${data.tools_count} tools`;
+          }
+        } finally {
+          this.reloading = false;
+        }
+      }
+    }"
+  >
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("workbench.admin_tools_label") }}</span>
+      <p class="settings-row-desc">{{ t("workbench.admin_tools_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <span class="badge badge-ok">
+        {{ icon("plug", size=13) }}
+        <span class="mono" x-text="reloadedMsg || (pluginsCount + ' plugins · ' + toolsCount + ' tools')"></span>
+      </span>
+      {% if is_sys_admin %}
+        <button
+          type="button"
+          class="btn wb-touch-btn"
+          @click="reloadTools()"
+          :disabled="reloading"
+        >
+          {{ icon("refresh-cw", size=14) }}
+          <span>{{ t("workbench.admin_tools_reload_btn") }}</span>
+        </button>
+      {% endif %}
+    </div>
+  </div>
+
   <div class="settings-row">
     <div class="settings-row-info">
       <span class="settings-row-title mono">PARTLENS_ENABLED</span>

@@ -53,11 +53,15 @@ from app.services import (
     QrService,
     RestockService,
     SettingsService,
+    ToolExecutionError,
+    ToolNotFoundError,
+    ToolPermissionError,
     get_current_user,
-    get_i18n_service,
     get_footprint_service,
     get_i18n_service,
+    get_plugin_loader_service,
     get_theme_loader_service,
+    get_tool_loader_service,
     require_any_permission,
     require_permission,
 )
@@ -1175,6 +1179,7 @@ async def save_custom_theme_api(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
     return {
         "saved": True,
         "theme": created.to_dict(),
@@ -1241,3 +1246,132 @@ async def upload_custom_theme_branding_asset_api(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Plugin Engine & Extensible Workbench Tools API (SPEC.md Section 8)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/tools")
+async def list_workbench_tools_api(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    plugins = get_plugin_loader_service().list_plugins()
+    tools = get_tool_loader_service().list_tools(user=current_user)
+    return {
+        "plugins": [
+            {
+                "name": p.name,
+                "version": p.version,
+                "display_name": (
+                    t_fn(p.display_name_key)
+                    if p.display_name_key and t_fn(p.display_name_key) != p.display_name_key
+                    else p.display_name
+                ),
+                "icon": p.icon,
+                "default_unit": p.default_unit,
+                "tools": list(p.tools),
+            }
+            for p in plugins
+        ],
+        "tools": [
+            {
+                "id": b.id,
+                "domain": b.domain,
+                "name": b.resolve_name(t_fn),
+                "description": b.resolve_description(t_fn),
+                "icon": b.icon,
+                "mode": b.mode,
+                "is_custom": b.is_custom,
+                "context_categories": list(b.context_categories),
+                "permissions": list(b.permissions),
+                "execute_url": f"/api/tools/{b.domain}/{b.id}/execute" if b.mode == "python" else None,
+            }
+            for b in tools
+        ],
+    }
+
+
+@router.post("/tools/{domain}/{tool_id}/execute")
+async def execute_workbench_tool_api(
+    domain: str,
+    tool_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, object]:
+    try:
+        raw_body = await request.json()
+        payload = raw_body if isinstance(raw_body, dict) else {}
+    except Exception:
+        payload = {}
+
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    loader = get_tool_loader_service()
+
+    try:
+        result = await loader.execute_tool(
+            domain,
+            tool_id,
+            payload,
+            session=session,
+            user=current_user,
+            locale=locale,
+            t=t_fn,
+        )
+    except ToolNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ToolPermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ToolExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "ok": True,
+        "domain": domain,
+        "tool_id": tool_id,
+        "result": result,
+    }
+
+
+@router.post("/admin/tools/reload")
+async def reload_plugins_and_tools_api(
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, object]:
+    plugins = get_plugin_loader_service().reload_plugins()
+    tools = get_tool_loader_service().reload_tools()
+    get_i18n_service().reload()
+    return {
+        "ok": True,
+        "plugins_count": len(plugins),
+        "tools_count": len(tools),
+        "plugins": [p.name for p in plugins],
+        "tools": [f"{t.domain}/{t.id}" for t in tools],
+    }

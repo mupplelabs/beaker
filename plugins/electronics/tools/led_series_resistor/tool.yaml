@@ -1,0 +1,21 @@
+id: led_series_resistor
+name: "LED Series Resistor"
+name_key: tools.led_series_resistor.name
+description: "Current-limiting resistor calculator with LED color Vf presets and stocked resistor matches"
+description_key: tools.led_series_resistor.description
+domain: electronics
+icon: lightbulb
+mode: python
+order: 30
+context_categories:
+  - Diodes & LEDs
+  - Dioden & LEDs
+  - Resistors
+  - Widerstände
+  - Displays & Optoelectronics
+  - Displays & Optoelektronik
+  - electronics.semiconductors.diodes
+  - electronics.passives.resistors
+  - electronics.displays
+permissions:
+  - item:read

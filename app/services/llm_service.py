@@ -711,11 +711,12 @@ class LLMService:
         is_crop: bool = False,
         category_index_lines: list[str] | None = None,
     ) -> str:
-        settings = get_settings()
-        prompt_file = settings.repo_root / "plugins" / "electronics" / "prompt.txt"
+        from app.services.plugin_service import get_plugin_loader_service
+
+        plugin_prompt = get_plugin_loader_service().load_prompt_template("electronics")
         template = (
-            prompt_file.read_text(encoding="utf-8")
-            if prompt_file.exists()
+            plugin_prompt
+            if plugin_prompt
             else "Extract structured electronics metadata as JSON in {language_label}."
         )
         language_label = "German (Deutsch)" if target_language == "de" else "English"

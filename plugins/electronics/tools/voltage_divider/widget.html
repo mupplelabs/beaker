@@ -1,0 +1,178 @@
+<div
+  class="wb-tool-card"
+  x-data="{
+    v_in: '5V',
+    v_out: '3.3V',
+    r_min: '1k',
+    r_max: '100k',
+    series: 'E24',
+    in_stock_only: false,
+    loading: false,
+    errorMsg: '',
+    result: null,
+    init() {
+      this.calculate();
+    },
+    applyPreset(vin, vout) {
+      this.v_in = vin;
+      this.v_out = vout;
+      this.calculate();
+    },
+    async calculate() {
+      this.loading = true;
+      this.errorMsg = '';
+      try {
+        const resp = await fetch('{{ execute_url }}', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            v_in: this.v_in,
+            v_out: this.v_out,
+            r_min: this.r_min,
+            r_max: this.r_max,
+            series: this.series,
+            in_stock_only: this.in_stock_only
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          this.errorMsg = data.detail || data.error || 'Calculation failed.';
+          return;
+        }
+        this.result = data.result;
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      } finally {
+        this.loading = false;
+      }
+    }
+  }"
+>
+  <!-- Common Logic-Level & Rail Presets -->
+  <div class="wb-preset-row" aria-label="Voltage divider presets">
+    <button type="button" class="btn wb-preset-chip mono" @click="applyPreset('5V', '3.3V')">5V → 3.3V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="applyPreset('12V', '3.3V')">12V → 3.3V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="applyPreset('12V', '5V')">12V → 5V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="applyPreset('24V', '3.3V')">24V → 3.3V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="applyPreset('4.2V', '3.3V')">LiPo 4.2V → 3.3V</button>
+  </div>
+
+  <form class="wb-form-grid" @submit.prevent="calculate()">
+    <div>
+      <label class="form-label" for="vd-vin">{{ t("tools.voltage_divider.vin_label") }}</label>
+      <input id="vd-vin" type="text" class="form-input mono" x-model="v_in" placeholder="5V">
+    </div>
+    <div>
+      <label class="form-label" for="vd-vout">{{ t("tools.voltage_divider.vout_label") }}</label>
+      <input id="vd-vout" type="text" class="form-input mono" x-model="v_out" placeholder="3.3V">
+    </div>
+    <div>
+      <label class="form-label" for="vd-rmin">{{ t("tools.voltage_divider.rmin_label") }}</label>
+      <input id="vd-rmin" type="text" class="form-input mono" x-model="r_min" placeholder="1k">
+    </div>
+    <div>
+      <label class="form-label" for="vd-rmax">{{ t("tools.voltage_divider.rmax_label") }}</label>
+      <input id="vd-rmax" type="text" class="form-input mono" x-model="r_max" placeholder="100k">
+    </div>
+    <div>
+      <label class="form-label" for="vd-series">{{ t("workbench.eseries_label") }}</label>
+      <select id="vd-series" class="form-input mono" x-model="series" @change="calculate()">
+        <option value="E12">E12 (10%)</option>
+        <option value="E24">E24 (5%)</option>
+        <option value="E96">E96 (1%)</option>
+      </select>
+    </div>
+    <div style="display: flex; align-items: flex-end;">
+      <label class="wb-checkbox-pill">
+        <input type="checkbox" x-model="in_stock_only" @change="calculate()">
+        <span>{{ t("workbench.in_stock_only") }}</span>
+      </label>
+    </div>
+
+    <div class="wb-form-actions">
+      <button type="submit" class="btn btn-primary wb-touch-btn" :disabled="loading">
+        {{ icon("zap", size=16) }}
+        <span x-text="loading ? '{{ t("workbench.calculating") }}' : '{{ t("workbench.calc_btn") }}'"></span>
+      </button>
+      <template x-if="result">
+        <span class="mono wb-stock-meta">
+          <span x-text="result.stocked_resistors_scanned"></span>
+          <span>{{ t("nav.electronics") }} · R2/R1 = </span>
+          <span x-text="result.ideal_ratio_r2_over_r1"></span>
+        </span>
+      </template>
+    </div>
+  </form>
+
+  <template x-if="errorMsg">
+    <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 10px;">
+      <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+    </div>
+  </template>
+
+  <template x-if="result && (!result.pairs || result.pairs.length === 0)">
+    <div class="wb-empty-state" role="status">
+      {{ icon("info", size=16) }}
+      <span>{{ t("workbench.no_stock_matches") }}</span>
+    </div>
+  </template>
+
+  <template x-if="result && result.pairs && result.pairs.length > 0">
+    <div class="wb-results-list" role="region" aria-live="polite">
+      <template x-for="(pair, idx) in result.pairs" :key="pair.r1_label + '-' + pair.r2_label + '-' + idx">
+        <div class="wb-result-row" :class="{ 'is-fully-stocked': pair.stock_count === 2 }">
+          <div class="wb-result-main">
+            <div class="mono wb-pair-values">
+              <span class="wb-pin-tag">R1</span>
+              <strong x-text="pair.r1_label"></strong>
+              <span style="color: var(--text-secondary);">/</span>
+              <span class="wb-pin-tag">R2</span>
+              <strong x-text="pair.r2_label"></strong>
+            </div>
+            <div class="mono wb-pair-metrics">
+              <span style="color: var(--text-bright); font-weight: 700;" x-text="pair.actual_vout + ' V'"></span>
+              <span
+                class="badge mono"
+                :class="Math.abs(pair.error_pct) <= 1.0 ? 'badge-ok' : ''"
+                x-text="(pair.error_pct >= 0 ? '+' : '') + pair.error_pct + '%'"
+              ></span>
+              <span style="color: var(--text-secondary);" x-text="pair.current_ma + ' mA · ' + pair.power_mw + ' mW'"></span>
+            </div>
+          </div>
+
+          <div class="wb-stock-chips">
+            <template x-if="pair.r1_stock">
+              <button
+                type="button"
+                class="btn wb-stock-chip badge-ok"
+                @click="openItemDrawer(pair.r1_stock.item_id)"
+                :title="pair.r1_stock.name + ' (' + pair.r1_stock.code + ')'"
+              >
+                {{ icon("check", size=13) }}
+                <span class="mono" x-text="'R1: ' + pair.r1_stock.total_quantity + ' ' + pair.r1_stock.unit + ' · ' + pair.r1_stock.location_name"></span>
+              </button>
+            </template>
+            <template x-if="!pair.r1_stock">
+              <span class="badge mono wb-stock-missing" x-text="'R1: 0 · ' + result.series"></span>
+            </template>
+
+            <template x-if="pair.r2_stock">
+              <button
+                type="button"
+                class="btn wb-stock-chip badge-ok"
+                @click="openItemDrawer(pair.r2_stock.item_id)"
+                :title="pair.r2_stock.name + ' (' + pair.r2_stock.code + ')'"
+              >
+                {{ icon("check", size=13) }}
+                <span class="mono" x-text="'R2: ' + pair.r2_stock.total_quantity + ' ' + pair.r2_stock.unit + ' · ' + pair.r2_stock.location_name"></span>
+              </button>
+            </template>
+            <template x-if="!pair.r2_stock">
+              <span class="badge mono wb-stock-missing" x-text="'R2: 0 · ' + result.series"></span>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>

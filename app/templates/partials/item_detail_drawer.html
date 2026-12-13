@@ -295,6 +295,29 @@
         {% endif %}
       </div>
 
+      {% if contextual_tools is defined and contextual_tools %}
+        <!-- Contextual Domain Workbench Tools (Auto-surfaced via tool.yaml context_categories) -->
+        <div class="wb-contextual-box" aria-label="{{ t('workbench.contextual_heading') }}">
+          <div class="wb-contextual-title">
+            {{ icon("toolbox", size=14) }}
+            <span>{{ t("workbench.contextual_heading") }}</span>
+          </div>
+          <div class="wb-contextual-chips">
+            {% for ctool in contextual_tools %}
+              <button
+                type="button"
+                class="btn wb-context-chip"
+                @click="openToolsDrawer('{{ ctool.id }}')"
+                title="{{ ctool.description }}"
+              >
+                {{ icon(ctool.icon, size=14) }}
+                <span>{{ ctool.name }}</span>
+              </button>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
       <!-- Secondary Collapsible Section: Captured Photo (when distinct from thumb) & Audit Trail -->
       {% if (item.image_path and thumb_url != item.image_path) or recent_transactions %}
         <details class="inspector-accordion">

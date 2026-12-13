@@ -1,0 +1,245 @@
+<div
+  class="wb-tool-card"
+  x-data="{
+    calc_mode: 'find_rc',
+    filter_type: 'lowpass',
+    cutoff_hz: '1k',
+    r_min: '470',
+    r_max: '470k',
+    resistance: '10k',
+    capacitance: '100n',
+    series: 'E24',
+    in_stock_only: false,
+    loading: false,
+    errorMsg: '',
+    result: null,
+    init() {
+      this.calculate();
+    },
+    setMode(m) {
+      this.calc_mode = m;
+      this.calculate();
+    },
+    async calculate() {
+      this.loading = true;
+      this.errorMsg = '';
+      try {
+        const resp = await fetch('{{ execute_url }}', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            calc_mode: this.calc_mode,
+            filter_type: this.filter_type,
+            cutoff_hz: this.cutoff_hz,
+            r_min: this.r_min,
+            r_max: this.r_max,
+            resistance: this.resistance,
+            capacitance: this.capacitance,
+            series: this.series,
+            in_stock_only: this.in_stock_only
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          this.errorMsg = data.detail || data.error || 'Calculation failed.';
+          return;
+        }
+        this.result = data.result;
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      } finally {
+        this.loading = false;
+      }
+    }
+  }"
+>
+  <!-- Mode & Topology Toggle Row -->
+  <div class="wb-preset-row">
+    <button
+      type="button"
+      class="btn wb-preset-chip"
+      :class="{ 'btn-primary': calc_mode === 'find_rc' }"
+      @click="setMode('find_rc')"
+    >{{ t("tools.rc_filter.mode_find") }}</button>
+    <button
+      type="button"
+      class="btn wb-preset-chip"
+      :class="{ 'btn-primary': calc_mode === 'analyze_rc' }"
+      @click="setMode('analyze_rc')"
+    >{{ t("tools.rc_filter.mode_analyze") }}</button>
+  </div>
+
+  <form class="wb-form-grid" @submit.prevent="calculate()">
+    <template x-if="calc_mode === 'find_rc'">
+      <div style="display: contents;">
+        <div>
+          <label class="form-label" for="rc-fc">{{ t("tools.rc_filter.fc_label") }}</label>
+          <input id="rc-fc" type="text" class="form-input mono" x-model="cutoff_hz" placeholder="1k">
+        </div>
+        <div>
+          <label class="form-label" for="rc-type">Topology</label>
+          <select id="rc-type" class="form-input" x-model="filter_type">
+            <option value="lowpass">{{ t("tools.rc_filter.type_lowpass") }} (-20 dB/dec)</option>
+            <option value="highpass">{{ t("tools.rc_filter.type_highpass") }} (+20 dB/dec)</option>
+          </select>
+        </div>
+        <div>
+          <label class="form-label" for="rc-rmin">{{ t("tools.voltage_divider.rmin_label") }}</label>
+          <input id="rc-rmin" type="text" class="form-input mono" x-model="r_min" placeholder="470">
+        </div>
+        <div>
+          <label class="form-label" for="rc-rmax">{{ t("tools.voltage_divider.rmax_label") }}</label>
+          <input id="rc-rmax" type="text" class="form-input mono" x-model="r_max" placeholder="470k">
+        </div>
+        <div>
+          <label class="form-label" for="rc-series">{{ t("workbench.eseries_label") }}</label>
+          <select id="rc-series" class="form-input mono" x-model="series" @change="calculate()">
+            <option value="E12">E12</option>
+            <option value="E24">E24</option>
+            <option value="E96">E96</option>
+          </select>
+        </div>
+        <div style="display: flex; align-items: flex-end;">
+          <label class="wb-checkbox-pill">
+            <input type="checkbox" x-model="in_stock_only" @change="calculate()">
+            <span>{{ t("workbench.in_stock_only") }}</span>
+          </label>
+        </div>
+      </div>
+    </template>
+
+    <template x-if="calc_mode === 'analyze_rc'">
+      <div style="display: contents;">
+        <div>
+          <label class="form-label" for="rc-r">{{ t("tools.rc_filter.r_label") }}</label>
+          <input id="rc-r" type="text" class="form-input mono" x-model="resistance" placeholder="10k">
+        </div>
+        <div>
+          <label class="form-label" for="rc-c">{{ t("tools.rc_filter.c_label") }}</label>
+          <input id="rc-c" type="text" class="form-input mono" x-model="capacitance" placeholder="100n">
+        </div>
+      </div>
+    </template>
+
+    <div class="wb-form-actions">
+      <button type="submit" class="btn btn-primary wb-touch-btn" :disabled="loading">
+        {{ icon("sliders", size=16) }}
+        <span x-text="loading ? '{{ t("workbench.calculating") }}' : '{{ t("workbench.calc_btn") }}'"></span>
+      </button>
+    </div>
+  </form>
+
+  <template x-if="errorMsg">
+    <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 10px;">
+      <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+    </div>
+  </template>
+
+  <!-- Analyze R & C Single Result -->
+  <template x-if="result && result.calc_mode === 'analyze_rc'">
+    <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 10px;" aria-live="polite">
+      <div class="wb-kpi-grid">
+        <div class="wb-kpi-cell">
+          <div class="wb-kpi-label">-3 dB Cutoff (fc)</div>
+          <div class="mono wb-kpi-val" style="color: var(--accent);" x-text="result.cutoff_label"></div>
+          <div class="mono wb-kpi-sub" x-text="result.r_label + ' · ' + result.c_label"></div>
+        </div>
+        <div class="wb-kpi-cell">
+          <div class="wb-kpi-label">{{ t("tools.rc_filter.tau_label") }}</div>
+          <div class="mono wb-kpi-val" x-text="result.tau_label"></div>
+          <div class="mono wb-kpi-sub">63.2% step response</div>
+        </div>
+      </div>
+      <div class="wb-stock-chips">
+        <template x-if="result.r_stock">
+          <button type="button" class="btn wb-stock-chip badge-ok" @click="openItemDrawer(result.r_stock.item_id)">
+            {{ icon("check", size=13) }}
+            <span class="mono" x-text="'R: ' + result.r_stock.total_quantity + ' ' + result.r_stock.unit + ' · ' + result.r_stock.location_name"></span>
+          </button>
+        </template>
+        <template x-if="!result.r_stock">
+          <span class="badge mono wb-stock-missing" x-text="'R (' + result.r_label + '): 0 in stock'"></span>
+        </template>
+
+        <template x-if="result.c_stock">
+          <button type="button" class="btn wb-stock-chip badge-ok" @click="openItemDrawer(result.c_stock.item_id)">
+            {{ icon("check", size=13) }}
+            <span class="mono" x-text="'C: ' + result.c_stock.total_quantity + ' ' + result.c_stock.unit + ' · ' + result.c_stock.location_name"></span>
+          </button>
+        </template>
+        <template x-if="!result.c_stock">
+          <span class="badge mono wb-stock-missing" x-text="'C (' + result.c_label + '): 0 in stock'"></span>
+        </template>
+      </div>
+    </div>
+  </template>
+
+  <!-- Find R & C Pairs Result -->
+  <template x-if="result && result.calc_mode === 'find_rc'">
+    <div style="margin-top: 12px;" aria-live="polite">
+      <template x-if="!result.pairs || result.pairs.length === 0">
+        <div class="wb-empty-state">
+          {{ icon("info", size=16) }}
+          <span>{{ t("workbench.no_stock_matches") }}</span>
+        </div>
+      </template>
+
+      <template x-if="result.pairs && result.pairs.length > 0">
+        <div class="wb-results-list">
+          <template x-for="(pair, idx) in result.pairs" :key="pair.r_label + '-' + pair.c_label + '-' + idx">
+            <div class="wb-result-row" :class="{ 'is-fully-stocked': pair.stock_count === 2 }">
+              <div class="wb-result-main">
+                <div class="mono wb-pair-values">
+                  <span class="wb-pin-tag">R</span>
+                  <strong x-text="pair.r_label"></strong>
+                  <span style="color: var(--text-secondary);">+</span>
+                  <span class="wb-pin-tag">C</span>
+                  <strong x-text="pair.c_label"></strong>
+                </div>
+                <div class="mono wb-pair-metrics">
+                  <span style="color: var(--text-bright); font-weight: 700;" x-text="'fc = ' + pair.actual_fc_label"></span>
+                  <span
+                    class="badge mono"
+                    :class="Math.abs(pair.error_pct) <= 1.5 ? 'badge-ok' : ''"
+                    x-text="(pair.error_pct >= 0 ? '+' : '') + pair.error_pct + '%'"
+                  ></span>
+                  <span style="color: var(--text-secondary);" x-text="'τ = ' + pair.tau_label"></span>
+                </div>
+              </div>
+
+              <div class="wb-stock-chips">
+                <template x-if="pair.r_stock">
+                  <button
+                    type="button"
+                    class="btn wb-stock-chip badge-ok"
+                    @click="openItemDrawer(pair.r_stock.item_id)"
+                  >
+                    {{ icon("check", size=13) }}
+                    <span class="mono" x-text="'R: ' + pair.r_stock.total_quantity + ' ' + pair.r_stock.unit + ' · ' + pair.r_stock.location_name"></span>
+                  </button>
+                </template>
+                <template x-if="!pair.r_stock">
+                  <span class="badge mono wb-stock-missing" x-text="'R: 0 · ' + result.series"></span>
+                </template>
+
+                <template x-if="pair.c_stock">
+                  <button
+                    type="button"
+                    class="btn wb-stock-chip badge-ok"
+                    @click="openItemDrawer(pair.c_stock.item_id)"
+                  >
+                    {{ icon("check", size=13) }}
+                    <span class="mono" x-text="'C: ' + pair.c_stock.total_quantity + ' ' + pair.c_stock.unit + ' · ' + pair.c_stock.location_name"></span>
+                  </button>
+                </template>
+                <template x-if="!pair.c_stock">
+                  <span class="badge mono wb-stock-missing">C: 0 · E-Series</span>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+  </template>
+</div>

@@ -1,0 +1,21 @@
+id: voltage_divider
+name: "Voltage Divider"
+name_key: tools.voltage_divider.name
+description: "Stock-aware R1 / R2 resistive divider solver with live E-series inventory matching"
+description_key: tools.voltage_divider.description
+domain: electronics
+icon: git-branch
+mode: python
+order: 20
+context_categories:
+  - Resistors
+  - Widerstände
+  - Voltage Regulators
+  - Spannungsregler
+  - Analog ICs
+  - Analog-ICs
+  - electronics.passives.resistors
+  - electronics.ics.power
+  - electronics.ics.analog
+permissions:
+  - item:read

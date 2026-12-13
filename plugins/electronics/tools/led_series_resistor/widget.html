@@ -1,0 +1,172 @@
+<div
+  class="wb-tool-card"
+  x-data="{
+    v_supply: '5V',
+    v_forward: '2.0V',
+    i_forward_ma: '15',
+    led_count: 1,
+    series: 'E24',
+    loading: false,
+    errorMsg: '',
+    result: null,
+    init() {
+      this.calculate();
+    },
+    setLedPreset(vf, ifMa = null) {
+      this.v_forward = vf;
+      if (ifMa !== null) this.i_forward_ma = ifMa;
+      this.calculate();
+    },
+    async calculate() {
+      this.loading = true;
+      this.errorMsg = '';
+      try {
+        const resp = await fetch('{{ execute_url }}', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            v_supply: this.v_supply,
+            v_forward: this.v_forward,
+            i_forward_ma: this.i_forward_ma,
+            led_count: Number(this.led_count || 1),
+            series: this.series
+          })
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          this.errorMsg = data.detail || data.error || 'Calculation failed.';
+          return;
+        }
+        this.result = data.result;
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      } finally {
+        this.loading = false;
+      }
+    }
+  }"
+>
+  <!-- LED Color Vf Quick Presets -->
+  <div class="wb-preset-row" aria-label="{{ t('tools.led_series_resistor.presets_label') }}">
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('1.4V')">IR 1.4V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('1.9V')">Red 1.9V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('2.0V')">Yellow 2.0V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('2.1V')">Green 2.1V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('3.1V')">Blue 3.1V</button>
+    <button type="button" class="btn wb-preset-chip mono" @click="setLedPreset('3.2V')">White 3.2V</button>
+  </div>
+
+  <form class="wb-form-grid" @submit.prevent="calculate()">
+    <div>
+      <label class="form-label" for="led-vs">{{ t("tools.led_series_resistor.vs_label") }}</label>
+      <input id="led-vs" type="text" class="form-input mono" x-model="v_supply" placeholder="5V">
+    </div>
+    <div>
+      <label class="form-label" for="led-vf">{{ t("tools.led_series_resistor.vf_label") }}</label>
+      <input id="led-vf" type="text" class="form-input mono" x-model="v_forward" placeholder="2.0V">
+    </div>
+    <div>
+      <label class="form-label" for="led-if">{{ t("tools.led_series_resistor.if_label") }}</label>
+      <input id="led-if" type="text" class="form-input mono" x-model="i_forward_ma" placeholder="15">
+    </div>
+    <div>
+      <label class="form-label" for="led-cnt">{{ t("tools.led_series_resistor.count_label") }}</label>
+      <input id="led-cnt" type="number" min="1" max="100" class="form-input mono" x-model="led_count">
+    </div>
+    <div>
+      <label class="form-label" for="led-series">{{ t("workbench.eseries_label") }}</label>
+      <select id="led-series" class="form-input mono" x-model="series" @change="calculate()">
+        <option value="E12">E12 (10%)</option>
+        <option value="E24">E24 (5%)</option>
+        <option value="E96">E96 (1%)</option>
+      </select>
+    </div>
+    <div style="display: flex; align-items: flex-end;">
+      <button type="submit" class="btn btn-primary wb-touch-btn" style="width: 100%;" :disabled="loading">
+        {{ icon("lightbulb", size=16) }}
+        <span x-text="loading ? '{{ t("workbench.calculating") }}' : '{{ t("workbench.calc_btn") }}'"></span>
+      </button>
+    </div>
+  </form>
+
+  <template x-if="errorMsg">
+    <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 10px;">
+      <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+    </div>
+  </template>
+
+  <template x-if="result">
+    <div style="margin-top: 12px; display: flex; flex-direction: column; gap: 12px;" aria-live="polite">
+      <!-- Summary KPI Strip -->
+      <div class="wb-kpi-grid">
+        <div class="wb-kpi-cell">
+          <div class="wb-kpi-label">{{ t("tools.led_series_resistor.safe_standard") }}</div>
+          <div class="mono wb-kpi-val" style="color: var(--accent);" x-text="result.r_safe_label"></div>
+          <div class="mono wb-kpi-sub" x-text="result.safe_current_ma + ' mA · ' + result.safe_power_mw + ' mW'"></div>
+        </div>
+        <div class="wb-kpi-cell">
+          <div class="wb-kpi-label">{{ t("tools.led_series_resistor.exact_r") }}</div>
+          <div class="mono wb-kpi-val" x-text="result.r_exact_label"></div>
+          <div class="mono wb-kpi-sub" x-text="'ΔV = ' + result.v_drop + ' V'"></div>
+        </div>
+        <div class="wb-kpi-cell">
+          <div class="wb-kpi-label">{{ t("tools.led_series_resistor.min_power") }}</div>
+          <div class="mono wb-kpi-val" x-text="result.recommended_wattage"></div>
+          <div class="mono wb-kpi-sub" x-text="result.series"></div>
+        </div>
+      </div>
+
+      <!-- In-Stock Alternatives -->
+      <div>
+        <div class="wb-section-heading">
+          <span>{{ t("tools.led_series_resistor.stocked_alternatives") }}</span>
+          <span class="mono wb-stock-meta" x-text="result.stocked_resistors_scanned + ' scanned'"></span>
+        </div>
+
+        <template x-if="!result.stocked_alternatives || result.stocked_alternatives.length === 0">
+          <div class="wb-empty-state">
+            {{ icon("info", size=16) }}
+            <span>{{ t("tools.led_series_resistor.no_stocked_resistors") }}</span>
+          </div>
+        </template>
+
+        <template x-if="result.stocked_alternatives && result.stocked_alternatives.length > 0">
+          <div class="wb-results-list">
+            <template x-for="opt in result.stocked_alternatives" :key="opt.item.item_id">
+              <div class="wb-result-row is-fully-stocked">
+                <div class="wb-result-main">
+                  <div class="mono wb-pair-values">
+                    <strong x-text="opt.item.value_formatted"></strong>
+                    <template x-if="opt.item.package">
+                      <span class="badge mono" x-text="opt.item.package"></span>
+                    </template>
+                    <span style="font-size: 0.78rem; color: var(--text-secondary);" x-text="opt.item.name"></span>
+                  </div>
+                  <div class="mono wb-pair-metrics">
+                    <span style="color: var(--text-bright); font-weight: 700;" x-text="'If = ' + opt.actual_current_ma + ' mA'"></span>
+                    <span style="color: var(--text-secondary);" x-text="opt.power_mw + ' mW · ' + opt.rec_wattage"></span>
+                    <span
+                      class="badge"
+                      :class="opt.is_safe_current ? 'badge-ok' : 'badge-warn'"
+                      x-text="opt.is_safe_current ? '{{ t("tools.led_series_resistor.current_safe") }}' : '{{ t("tools.led_series_resistor.current_high") }}'"
+                    ></span>
+                  </div>
+                </div>
+                <div class="wb-stock-chips">
+                  <button
+                    type="button"
+                    class="btn wb-stock-chip badge-ok"
+                    @click="openItemDrawer(opt.item.item_id)"
+                  >
+                    {{ icon("check", size=13) }}
+                    <span class="mono" x-text="opt.item.total_quantity + ' ' + opt.item.unit + ' · ' + opt.item.location_name"></span>
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+</div>

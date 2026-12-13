@@ -100,6 +100,15 @@ class CurrentUserContext:
     def has_any_permission(self, *permissions: str) -> bool:
         return any(self.has_permission(p) for p in permissions)
 
+    def can_access_plugin(self, plugin_type: str) -> bool:
+        if self.has_permission("system:admin"):
+            return True
+        allowed = self.role.allowed_plugin_types
+        if not allowed:
+            return True
+        norm = (plugin_type or "").strip().lower()
+        return norm in {str(p).strip().lower() for p in allowed}
+
 
 class AuthService:
     """Authentication, Argon2id hashing, and role/user bootstrap service."""

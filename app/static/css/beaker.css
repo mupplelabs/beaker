@@ -8742,3 +8742,374 @@ body.kiosk-mode .theme-file-chip-delete {
   min-block-size: 48px !important;
   min-inline-size: 48px;
 }
+
+/* ==========================================================================
+   Phase 2: Extensible Workbench Tools Drawer, Calculators & Contextual Chips
+   ========================================================================== */
+.wb-tool-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.wb-domain-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wb-domain-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.wb-domain-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wb-tool-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.wb-tool-tab:hover {
+  color: var(--text-bright);
+  border-color: var(--accent);
+}
+
+.wb-tool-tab.is-active {
+  background: var(--accent-subtle, rgba(16, 185, 129, 0.14));
+  border-color: var(--accent);
+  color: var(--text-bright);
+}
+
+.wb-custom-pill {
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--cyan);
+}
+
+.wb-active-tool-meta {
+  padding: 0 0 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wb-tool-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wb-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wb-preset-chip,
+.wb-touch-btn,
+.wb-context-chip,
+.wb-stock-chip {
+  min-block-size: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-touch-btn-icon {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+
+.wb-preset-chip {
+  padding: 6px 11px;
+  font-size: 0.78rem;
+}
+
+.wb-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 520px) {
+  .wb-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.wb-form-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wb-checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  font-size: 0.82rem;
+  color: var(--text-bright);
+  cursor: pointer;
+  inline-size: 100%;
+}
+
+.wb-stock-meta {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.wb-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px;
+}
+
+.wb-kpi-cell {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+
+.wb-kpi-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.wb-kpi-val {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-bright);
+  margin-top: 2px;
+}
+
+.wb-kpi-sub {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.wb-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.wb-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wb-result-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+
+.wb-result-row.is-fully-stocked {
+  border-color: var(--accent);
+}
+
+.wb-result-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.wb-pair-values {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92rem;
+  color: var(--text-bright);
+  flex-wrap: wrap;
+}
+
+.wb-pin-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.wb-pair-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.wb-stock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.wb-stock-chip {
+  padding: 6px 10px;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.wb-stock-missing {
+  min-block-size: 32px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.wb-empty-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border);
+  color: var(--text-secondary);
+  font-size: 0.83rem;
+}
+
+.wb-lookup-table-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-table-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wb-table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.wb-data-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.81rem;
+}
+
+.wb-data-table th,
+.wb-data-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.wb-data-table th {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background: var(--bg-surface-elevated);
+}
+
+.wb-cell-strong {
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.wb-contextual-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+
+.wb-contextual-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.wb-contextual-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wb-context-chip {
+  padding: 6px 11px;
+  font-size: 0.79rem;
+}
+
+.kiosk-mode .wb-tool-tab,
+.kiosk-mode .wb-preset-chip,
+.kiosk-mode .wb-touch-btn,
+.kiosk-mode .wb-touch-btn-icon,
+.kiosk-mode .wb-context-chip,
+.kiosk-mode .wb-stock-chip,
+.kiosk-mode .wb-checkbox-pill {
+  min-block-size: 48px !important;
+  min-inline-size: 48px;
+}

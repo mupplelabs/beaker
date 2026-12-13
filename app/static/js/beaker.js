@@ -635,6 +635,7 @@ document.addEventListener("alpine:init", () => {
     kioskMode: Boolean(serverForceKiosk),
     inventoryMenuOpen: true,
     toolsDrawerOpen: false,
+    activeWorkbenchToolId: "resistor_decoder",
     itemDrawerOpen: false,
     itemDrawerLoading: false,
     activeDrawerItemId: null,
@@ -780,7 +781,10 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
     },
 
-    openToolsDrawer() {
+    openToolsDrawer(toolId = null) {
+      if (toolId && typeof toolId === "string") {
+        this.activeWorkbenchToolId = toolId;
+      }
       this.itemDrawerOpen = false;
       this.userMenuOpen = false;
       this.omniOpen = false;
@@ -7232,6 +7236,21 @@ document.addEventListener("alpine:init", () => {
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Workbench Tools Tier-1 Zero-Code CSV Lookup Table Filter (SPEC.md 8)
+  // -----------------------------------------------------------------------
+  Alpine.data("workbenchLookupTable", (initialRows = []) => ({
+    query: "",
+    rows: Array.isArray(initialRows) ? initialRows : [],
+    get filteredRows() {
+      const q = (this.query || "").trim().toLowerCase();
+      if (!q) return this.rows;
+      return this.rows.filter((row) =>
+        Array.isArray(row) && row.some((cell) => String(cell || "").toLowerCase().includes(q))
+      );
     },
   }));
 });

@@ -74,6 +74,14 @@ class Settings(BaseSettings):
         return self.data_dir / "custom_themes" / "assets"
 
     @property
+    def plugins_dir(self) -> Path:
+        return self.repo_root / "plugins"
+
+    @property
+    def custom_tools_dir(self) -> Path:
+        return self.data_dir / "custom_tools"
+
+    @property
     def branding_dir(self) -> Path:
         return self.repo_root / "app" / "static" / "branding"
 

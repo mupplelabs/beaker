@@ -24,13 +24,23 @@ class I18nService:
         self.reload()
 
     def reload(self) -> None:
+        from app.services.plugin_service import get_plugin_loader_service
+        from app.services.tool_loader_service import get_tool_loader_service
+
         self._catalogs.clear()
         for code in SUPPORTED_LOCALES:
             path = self.locales_dir / f"{code}.json"
-            if path.exists():
-                self._catalogs[code] = json.loads(path.read_text(encoding="utf-8"))
-            else:
-                self._catalogs[code] = {}
+            merged: dict[str, Any] = (
+                json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            )
+            try:
+                for frag in get_plugin_loader_service().collect_locale_fragments(code):
+                    merged = self._deep_merge(merged, frag)
+                for frag in get_tool_loader_service().collect_locale_fragments(code):
+                    merged = self._deep_merge(merged, frag)
+            except Exception:
+                pass
+            self._catalogs[code] = merged
 
     def normalize_locale(self, candidate: str | None) -> str | None:
         if not candidate:

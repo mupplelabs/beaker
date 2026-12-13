@@ -1,0 +1,57 @@
+Code,Component,Value,System,Notes
+0,Resistor,0 Ω,Jumper,Zero-ohm link (1-digit)
+000,Resistor,0 Ω,3-Digit,Zero-ohm SMD jumper
+0000,Resistor,0 Ω,4-Digit,Zero-ohm precision jumper
+R10,Resistor,0.1 Ω,R-Decimal,Current-sense shunt (R = decimal point)
+R22,Resistor,0.22 Ω,R-Decimal,Current-sense shunt
+R47,Resistor,0.47 Ω,R-Decimal,Current-sense shunt
+1R0,Resistor,1.0 Ω,R-Decimal,5% / 1% SMD resistor
+2R2,Resistor,2.2 Ω,R-Decimal,5% / 1% SMD resistor
+4R7,Resistor,4.7 Ω,R-Decimal,5% / 1% SMD resistor
+100,Resistor,10 Ω,3-Digit (5%),10 × 10⁰ Ω (Note: '100' is 10 Ω, NOT 100 Ω!)
+220,Resistor,22 Ω,3-Digit (5%),22 × 10⁰ Ω
+470,Resistor,47 Ω,3-Digit (5%),47 × 10⁰ Ω
+101,Resistor,100 Ω,3-Digit (5%),10 × 10¹ Ω
+221,Resistor,220 Ω,3-Digit (5%),22 × 10¹ Ω (common LED series value)
+331,Resistor,330 Ω,3-Digit (5%),33 × 10¹ Ω (common 5V LED series value)
+471,Resistor,470 Ω,3-Digit (5%),47 × 10¹ Ω
+102,Resistor,1 kΩ,3-Digit (5%),10 × 10² Ω
+222,Resistor,2.2 kΩ,3-Digit (5%),22 × 10² Ω
+472,Resistor,4.7 kΩ,3-Digit (5%),47 × 10² Ω (common I2C pull-up)
+103,Resistor,10 kΩ,3-Digit (5%),10 × 10³ Ω (common GPIO pull-up/down)
+223,Resistor,22 kΩ,3-Digit (5%),22 × 10³ Ω
+473,Resistor,47 kΩ,3-Digit (5%),47 × 10³ Ω
+104,Resistor,100 kΩ,3-Digit (5%),10 × 10⁴ Ω
+474,Resistor,470 kΩ,3-Digit (5%),47 × 10⁴ Ω
+105,Resistor,1 MΩ,3-Digit (5%),10 × 10⁵ Ω
+1000,Resistor,100 Ω,4-Digit (1%),100 × 10⁰ Ω
+2200,Resistor,220 Ω,4-Digit (1%),220 × 10⁰ Ω
+4700,Resistor,470 Ω,4-Digit (1%),470 × 10⁰ Ω
+1001,Resistor,1 kΩ,4-Digit (1%),100 × 10¹ Ω
+4701,Resistor,4.7 kΩ,4-Digit (1%),470 × 10¹ Ω
+1002,Resistor,10 kΩ,4-Digit (1%),100 × 10² Ω
+4702,Resistor,47 kΩ,4-Digit (1%),470 × 10² Ω
+1003,Resistor,100 kΩ,4-Digit (1%),100 × 10³ Ω
+1004,Resistor,1 MΩ,4-Digit (1%),100 × 10⁴ Ω
+01Y,Resistor,1.00 Ω,EIA-96 (1%),Code 01 (100) × Y (0.01)
+01X,Resistor,10.0 Ω,EIA-96 (1%),Code 01 (100) × X/S (0.1)
+01A,Resistor,100 Ω,EIA-96 (1%),Code 01 (100) × A (1)
+34A,Resistor,221 Ω,EIA-96 (1%),Code 34 (221) × A (1)
+51A,Resistor,332 Ω,EIA-96 (1%),Code 51 (332) × A (1)
+01B,Resistor,1.00 kΩ,EIA-96 (1%),Code 01 (100) × B/H (10)
+34B,Resistor,2.21 kΩ,EIA-96 (1%),Code 34 (221) × B/H (10)
+51B,Resistor,3.32 kΩ,EIA-96 (1%),Code 51 (332) × B/H (10)
+66B,Resistor,4.75 kΩ,EIA-96 (1%),Code 66 (475) × B/H (10)
+01C,Resistor,10.0 kΩ,EIA-96 (1%),Code 01 (100) × C (100)
+66C,Resistor,47.5 kΩ,EIA-96 (1%),Code 66 (475) × C (100)
+01D,Resistor,100 kΩ,EIA-96 (1%),Code 01 (100) × D (1000)
+01E,Resistor,1.00 MΩ,EIA-96 (1%),Code 01 (100) × E (10000)
+220 (Cap),Capacitor,22 pF,EIA 3-Digit,22 × 10⁰ pF (crystal load cap)
+101 (Cap),Capacitor,100 pF,EIA 3-Digit,10 × 10¹ pF (0.1 nF)
+102 (Cap),Capacitor,1 nF,EIA 3-Digit,10 × 10² pF (1000 pF)
+103 (Cap),Capacitor,10 nF,EIA 3-Digit,10 × 10³ pF (0.01 µF)
+104 (Cap),Capacitor,100 nF,EIA 3-Digit,10 × 10⁴ pF (0.1 µF decoupling)
+224 (Cap),Capacitor,220 nF,EIA 3-Digit,22 × 10⁴ pF (0.22 µF)
+474 (Cap),Capacitor,470 nF,EIA 3-Digit,47 × 10⁴ pF (0.47 µF)
+105 (Cap),Capacitor,1 µF,EIA 3-Digit,10 × 10⁵ pF (1.0 µF)
+106 (Cap),Capacitor,10 µF,EIA 3-Digit,10 × 10⁶ pF (bulk MLCC)

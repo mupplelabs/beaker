@@ -1,0 +1,21 @@
+id: rc_filter
+name: "RC Filter (fc / τ)"
+name_key: tools.rc_filter.name
+description: "Low-pass & high-pass RC cutoff solver matching stocked Resistors and Capacitors"
+description_key: tools.rc_filter.description
+domain: electronics
+icon: sliders
+mode: python
+order: 40
+context_categories:
+  - Resistors
+  - Widerstände
+  - Capacitors
+  - Kondensatoren
+  - Analog ICs
+  - Analog-ICs
+  - electronics.passives.resistors
+  - electronics.passives.capacitors
+  - electronics.ics.analog
+permissions:
+  - item:read

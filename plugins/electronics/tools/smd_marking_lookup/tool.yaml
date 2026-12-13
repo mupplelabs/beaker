@@ -1,0 +1,18 @@
+id: smd_marking_lookup
+name: "SMD Marking Codes"
+name_key: tools.smd_marking_lookup.name
+description: "3-digit, 4-digit, R-decimal, EIA-96 (1%) resistor and MLCC capacitor code reference"
+description_key: tools.smd_marking_lookup.description
+domain: electronics
+icon: search
+mode: table
+order: 50
+context_categories:
+  - Resistors
+  - Capacitors
+  - Widerstände
+  - Kondensatoren
+  - electronics.passives.resistors
+  - electronics.passives.capacitors
+permissions:
+  - item:read

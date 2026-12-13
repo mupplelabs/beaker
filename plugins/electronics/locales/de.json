@@ -1,0 +1,100 @@
+{
+  "plugins": {
+    "electronics": {
+      "display_name": "Elektronik",
+      "description": "Elektronische Bauteile, Halbleiter, Passive, Module, Offline-Footprints und bestandsbewusste Schaltungsrechner.",
+      "attributes": {
+        "value": "Wert / Toleranz",
+        "package": "Bauform",
+        "footprint": "KiCad-Footprint",
+        "mpn": "Hersteller-Nr. (MPN)",
+        "manufacturer": "Hersteller",
+        "voltage": "Spannung",
+        "datasheet_url": "Datenblatt-URL"
+      }
+    },
+    "general": {
+      "display_name": "Eigene & Allgemein"
+    }
+  },
+  "workbench": {
+    "drawer_title": "Werkbank-Tools",
+    "drawer_subtitle": "Offline-Rechner, Nachschlagetabellen & bestandsbewusster E-Reihen-Abgleich",
+    "contextual_heading": "Werkbank-Tools",
+    "custom_badge": "Eigenes Tool",
+    "mode_table": "Tabelle",
+    "mode_widget": "Rechner",
+    "mode_python": "Bestands-Abgleich",
+    "table_search_label": "Nachschlagetabelle filtern",
+    "table_search_placeholder": "Code, Aufdruck, Wert oder Typ suchen…",
+    "table_no_matches": "Keine Tabelleneinträge passen zum Filter.",
+    "table_rows_count": "{shown} von {total} Einträgen",
+    "calc_btn": "Berechnen & Bestand prüfen",
+    "calculating": "Bestand wird abgeglichen…",
+    "in_stock_only": "Nur vorrätige Kombinationen",
+    "eseries_label": "E-Reihe",
+    "both_in_stock": "Beide vorrätig",
+    "partial_stock": "1 von 2 vorrätig",
+    "in_stock_badge": "Auf Lager",
+    "standard_eseries": "Standard-E-Reihe (0 auf Lager)",
+    "no_stock_matches": "Keine passenden Werte im Bestand gefunden — deaktiviere ‚Nur vorrätige Kombinationen‘, um Standard-E-Reihen zu sehen.",
+    "stock_summary": "{count} vorrätige Bauteile geprüft",
+    "open_item_tooltip": "Bauteil im Inventar öffnen",
+    "admin_tools_label": "Plugins & Werkbank-Tools",
+    "admin_tools_desc": "Domain-Plugins und deklarative Tool-Bundles (plugins/*/tools/ & custom_tools/).",
+    "admin_tools_reload_btn": "Eigene Tools neu laden",
+    "admin_tools_reloaded": "Plugins & Tools neu geladen ({plugins} Plugins, {tools} Tools)."
+  },
+  "tools": {
+    "resistor_decoder": {
+      "name": "Widerstands-Farbcode",
+      "description": "Bidirektionaler 4- & 5-Ring IEC 60062 Widerstands-Farbcode-Rechner"
+    },
+    "voltage_divider": {
+      "name": "Spannungsteiler",
+      "description": "Bestandsbewusster R1/R2-Spannungsteiler-Rechner mit Live-E-Reihen-Lagerabgleich",
+      "vin_label": "Eingangsspannung (Vin)",
+      "vout_label": "Ziel-Ausgang (Vout)",
+      "rmin_label": "Min R (Ω)",
+      "rmax_label": "Max R (Ω)",
+      "col_pair": "R1 (Oben) / R2 (Unten)",
+      "col_output": "Ist-Vout & Abweichung",
+      "col_current": "Idiv / Leistung",
+      "col_stock": "Werkstatt-Bestand"
+    },
+    "led_series_resistor": {
+      "name": "LED-Vorwiderstand",
+      "description": "Vorwiderstands-Rechner mit LED-Farb-Presets und passenden Lager-Widerständen",
+      "vs_label": "Versorgungsspannung (Vs)",
+      "vf_label": "LED-Flussspannung (Vf)",
+      "if_label": "Zielstrom (mA)",
+      "count_label": "LEDs in Reihe",
+      "presets_label": "LED-Farben (Vf)",
+      "exact_r": "Exakter R",
+      "safe_standard": "Sicherer Normwert",
+      "min_power": "Empf. Leistung (2×)",
+      "stocked_alternatives": "Nutzbare Widerstände im Bestand",
+      "no_stocked_resistors": "Aktuell keine Widerstände im passenden Wertebereich auf Lager.",
+      "current_safe": "Sicherer Strom",
+      "current_high": "Über Zielstrom If"
+    },
+    "rc_filter": {
+      "name": "RC-Filter (fc / τ)",
+      "description": "Tiefpass- & Hochpass-Grenzfrequenz-Rechner mit Lagerabgleich für R und C",
+      "mode_find": "R & C für Ziel-fc finden",
+      "mode_analyze": "fc aus R & C berechnen",
+      "type_lowpass": "Tiefpass",
+      "type_highpass": "Hochpass",
+      "fc_label": "Ziel-Grenzfrequenz (fc)",
+      "r_label": "Widerstand (R)",
+      "c_label": "Kapazität (C)",
+      "tau_label": "Zeitkonstante (τ = R·C)",
+      "col_rc": "R / C Kombination",
+      "col_fc": "Ist-fc & Abweichung"
+    },
+    "smd_marking_lookup": {
+      "name": "SMD-Code-Tabelle",
+      "description": "3-/4-stellige SMD-Codes, R-Dezimal, EIA-96 (1%) und MLCC-Kondensator-Aufdrucke"
+    }
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "plugins": {
+    "electronics": {
+      "display_name": "Electronics",
+      "description": "Electronic components, semiconductors, passives, modules, offline footprints, and stock-aware circuit calculators.",
+      "attributes": {
+        "value": "Value / Tolerance",
+        "package": "Package",
+        "footprint": "KiCad Footprint",
+        "mpn": "MPN",
+        "manufacturer": "Manufacturer",
+        "voltage": "Voltage Rating",
+        "datasheet_url": "Datasheet URL"
+      }
+    },
+    "general": {
+      "display_name": "Custom & General"
+    }
+  },
+  "workbench": {
+    "drawer_title": "Workbench Tools",
+    "drawer_subtitle": "Offline calculators, reference tables & stock-aware E-series matching",
+    "contextual_heading": "Workbench Tools",
+    "custom_badge": "Custom",
+    "mode_table": "Lookup Table",
+    "mode_widget": "Calculator",
+    "mode_python": "Stock-Aware",
+    "table_search_label": "Filter lookup table",
+    "table_search_placeholder": "Search code, marking, value, or type…",
+    "table_no_matches": "No table entries match your filter.",
+    "table_rows_count": "{shown} of {total} entries",
+    "calc_btn": "Calculate & Match Stock",
+    "calculating": "Matching inventory…",
+    "in_stock_only": "Only pairs in stock",
+    "eseries_label": "E-Series",
+    "both_in_stock": "Both in stock",
+    "partial_stock": "1 of 2 in stock",
+    "in_stock_badge": "In Stock",
+    "standard_eseries": "Standard E-Series (0 in stock)",
+    "no_stock_matches": "No matching values currently in inventory — try disabling 'Only pairs in stock' to view standard E-series values.",
+    "stock_summary": "{count} stocked passives scanned",
+    "open_item_tooltip": "Open item in inventory",
+    "admin_tools_label": "Plugins & Workbench Tools",
+    "admin_tools_desc": "Domain plugins and declarative tool bundles (plugins/*/tools/ & custom_tools/).",
+    "admin_tools_reload_btn": "Reload Custom Tools",
+    "admin_tools_reloaded": "Plugins & tools reloaded ({plugins} plugins, {tools} tools)."
+  },
+  "tools": {
+    "resistor_decoder": {
+      "name": "Resistor Color Code",
+      "description": "Bidirectional 4- & 5-band IEC 60062 resistor color-code calculator"
+    },
+    "voltage_divider": {
+      "name": "Voltage Divider",
+      "description": "Stock-aware R1 / R2 resistive divider solver with live E-series inventory matching",
+      "vin_label": "Input Voltage (Vin)",
+      "vout_label": "Target Output (Vout)",
+      "rmin_label": "Min R (Ω)",
+      "rmax_label": "Max R (Ω)",
+      "col_pair": "R1 (Top) / R2 (Bottom)",
+      "col_output": "Actual Vout & Error",
+      "col_current": "Idiv / Power",
+      "col_stock": "Workshop Stock"
+    },
+    "led_series_resistor": {
+      "name": "LED Series Resistor",
+      "description": "Current-limiting resistor calculator with LED color Vf presets and stocked resistor matches",
+      "vs_label": "Supply Voltage (Vs)",
+      "vf_label": "LED Forward Voltage (Vf)",
+      "if_label": "Target Current (mA)",
+      "count_label": "LEDs in Series",
+      "presets_label": "LED Color Presets",
+      "exact_r": "Exact R",
+      "safe_standard": "Safe Standard Value",
+      "min_power": "Rec. Rating (2×)",
+      "stocked_alternatives": "Usable Resistors in Your Stock",
+      "no_stocked_resistors": "No resistors near this value are currently in stock.",
+      "current_safe": "Safe current",
+      "current_high": "Above target If"
+    },
+    "rc_filter": {
+      "name": "RC Filter (fc / τ)",
+      "description": "Low-pass & high-pass RC cutoff solver matching stocked Resistors and Capacitors",
+      "mode_find": "Find R & C for Target fc",
+      "mode_analyze": "Compute fc from R & C",
+      "type_lowpass": "Low-Pass",
+      "type_highpass": "High-Pass",
+      "fc_label": "Target Cutoff (fc)",
+      "r_label": "Resistance (R)",
+      "c_label": "Capacitance (C)",
+      "tau_label": "Time Constant (τ = R·C)",
+      "col_rc": "R / C Pair",
+      "col_fc": "Actual fc & Error"
+    },
+    "smd_marking_lookup": {
+      "name": "SMD Marking Codes",
+      "description": "3-digit, 4-digit, R-decimal, EIA-96 (1%) resistor and MLCC capacitor code reference"
+    }
+  }
+}

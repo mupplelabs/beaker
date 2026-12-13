@@ -12,6 +12,11 @@ from app.services.category_resolver_service import (
     CategoryResolverService,
     SeedCategoryDef,
 )
+from app.services.eseries_stock_service import (
+    E_SERIES_MANTISSAS,
+    ESeriesStockService,
+    StockComponentMatch,
+)
 from app.services.footprint_service import FootprintService, get_footprint_service
 from app.services.i18n_service import I18nService, get_i18n_service
 from app.services.icon_service import build_svg_sprite, render_icon, resolve_icon_name
@@ -24,6 +29,12 @@ from app.services.inventory_service import (
 )
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
 from app.services.partlens_sync_service import PartLensSyncService
+from app.services.plugin_service import (
+    PluginAttributeDef,
+    PluginLoaderService,
+    PluginManifest,
+    get_plugin_loader_service,
+)
 from app.services.project_service import ProjectService
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
@@ -36,6 +47,16 @@ from app.services.theme_service import (
     get_theme_loader_service,
     parse_theme_header,
 )
+from app.services.tool_loader_service import (
+    ToolBundle,
+    ToolError,
+    ToolExecutionContext,
+    ToolExecutionError,
+    ToolLoaderService,
+    ToolNotFoundError,
+    ToolPermissionError,
+    get_tool_loader_service,
+)
 
 __all__ = [
     "AiCaptureJob",
@@ -45,6 +66,8 @@ __all__ = [
     "CategoryResolution",
     "CategoryResolverService",
     "CategoryStatView",
+    "E_SERIES_MANTISSAS",
+    "ESeriesStockService",
     "SeedCategoryDef",
     "CurrentUserContext",
     "FootprintService",
@@ -58,6 +81,9 @@ __all__ = [
     "ParsedSearchQuery",
     "ParsedThemeHeader",
     "PartLensSyncService",
+    "PluginAttributeDef",
+    "PluginLoaderService",
+    "PluginManifest",
     "ProcessedCaptureImage",
     "ProjectService",
     "ProviderModelsOutcome",
@@ -65,14 +91,24 @@ __all__ = [
     "RestockService",
     "SECRET_MASK",
     "SettingsService",
+    "StockComponentMatch",
     "ThemeBranding",
     "ThemeDefinition",
     "ThemeLoaderService",
+    "ToolBundle",
+    "ToolError",
+    "ToolExecutionContext",
+    "ToolExecutionError",
+    "ToolLoaderService",
+    "ToolNotFoundError",
+    "ToolPermissionError",
     "build_svg_sprite",
     "get_current_user",
     "get_footprint_service",
     "get_i18n_service",
+    "get_plugin_loader_service",
     "get_theme_loader_service",
+    "get_tool_loader_service",
     "parse_theme_header",
     "render_icon",
     "require_any_permission",

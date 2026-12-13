@@ -22,29 +22,153 @@
   <div class="slide-drawer-header">
     <div>
       <h2 id="workbench-tools-drawer-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
-        {{ icon("calculator", size=18) }}
-        <span>{{ t("resistor.drawer_title") }}</span>
+        {{ icon("toolbox", size=18) }}
+        <span>{{ t("workbench.drawer_title") }}</span>
       </h2>
       <p style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
-        {{ t("resistor.drawer_subtitle") }}
+        {{ t("workbench.drawer_subtitle") }}
       </p>
     </div>
-    <button type="button" class="btn btn-icon-compact" @click="closeToolsDrawer()" aria-label="{{ t('common.close') }}">
+    <button type="button" class="btn btn-icon-compact wb-touch-btn-icon" @click="closeToolsDrawer()" aria-label="{{ t('common.close') }}">
       {{ icon("x", size=18) }}
     </button>
   </div>
 
   <div class="slide-drawer-body slide-drawer-body-flush">
     <div class="drawer-detail-root">
-      <div class="drawer-detail-scroll">
-        {% include "partials/resistor_widget.html" %}
-      </div>
+      {% set tools_list = workbench_tools if (workbench_tools is defined and workbench_tools) else [] %}
+      {% if tools_list %}
+        <!-- Domain-Grouped Tool Switcher Rail (Hick's Law + Fitts' Law >= 44px / 48px Kiosk) -->
+        <div class="wb-tool-nav" role="tablist" aria-label="{{ t('workbench.drawer_title') }}">
+          {% for group in tools_list | groupby("domain_label") %}
+            <div class="wb-domain-group">
+              {% if (tools_list | groupby("domain_label") | list | length) > 1 %}
+                <span class="wb-domain-label">{{ group.grouper }}</span>
+              {% endif %}
+              <div class="wb-domain-pills">
+                {% for tool in group.list %}
+                  <button
+                    type="button"
+                    role="tab"
+                    id="wb-tab-{{ tool.id }}"
+                    aria-controls="wb-panel-{{ tool.id }}"
+                    class="wb-tool-tab"
+                    :class="{ 'is-active': activeWorkbenchToolId === '{{ tool.id }}' }"
+                    :aria-selected="activeWorkbenchToolId === '{{ tool.id }}' ? 'true' : 'false'"
+                    @click="activeWorkbenchToolId = '{{ tool.id }}'"
+                  >
+                    {{ icon(tool.icon, size=15) }}
+                    <span>{{ tool.name }}</span>
+                    {% if tool.is_custom %}
+                      <span class="wb-custom-pill">{{ t("workbench.custom_badge") }}</span>
+                    {% endif %}
+                  </button>
+                {% endfor %}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+
+        <!-- Active Tool Body -->
+        <div class="drawer-detail-scroll">
+          {% for tool in tools_list %}
+            <section
+              id="wb-panel-{{ tool.id }}"
+              role="tabpanel"
+              aria-labelledby="wb-tab-{{ tool.id }}"
+              x-show="activeWorkbenchToolId === '{{ tool.id }}'"
+              {% if not loop.first %}x-cloak{% endif %}
+            >
+              <!-- Tool Description & Mode Header -->
+              <div class="wb-active-tool-meta">
+                <div style="min-inline-size: 0;">
+                  <div style="font-size: 0.9rem; font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+                    {{ icon(tool.icon, size=16) }}
+                    <span>{{ tool.name }}</span>
+                    <span class="badge mono" style="font-size: 0.68rem;">
+                      {% if tool.mode == "python" %}
+                        {{ t("workbench.mode_python") }}
+                      {% elif tool.mode == "table" %}
+                        {{ t("workbench.mode_table") }}
+                      {% else %}
+                        {{ t("workbench.mode_widget") }}
+                      {% endif %}
+                    </span>
+                  </div>
+                  {% if tool.description %}
+                    <p style="margin: 3px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+                      {{ tool.description }}
+                    </p>
+                  {% endif %}
+                </div>
+              </div>
+
+              {% if tool.mode == "table" %}
+                <!-- Tier 1: Auto-Rendered Zero-Code Searchable Kiosk CSV Table -->
+                <div
+                  class="wb-lookup-table-wrap"
+                  x-data='workbenchLookupTable({{ tool.table_rows | tojson }})'
+                >
+                  <div class="wb-table-search-bar">
+                    <label class="sr-only" for="wb-table-filter-{{ tool.id }}">{{ t("workbench.table_search_label") }}</label>
+                    <input
+                      id="wb-table-filter-{{ tool.id }}"
+                      type="search"
+                      class="form-input"
+                      x-model="query"
+                      placeholder="{{ t('workbench.table_search_placeholder') }}"
+                    >
+                    <span class="mono wb-stock-meta" x-text="filteredRows.length + ' / ' + rows.length"></span>
+                  </div>
+
+                  <template x-if="filteredRows.length === 0">
+                    <div class="wb-empty-state">
+                      {{ icon("search", size=16) }}
+                      <span>{{ t("workbench.table_no_matches") }}</span>
+                    </div>
+                  </template>
+
+                  <template x-if="filteredRows.length > 0">
+                    <div class="wb-table-scroll">
+                      <table class="wb-data-table">
+                        <thead>
+                          <tr>
+                            {% for hdr in tool.table_headers %}
+                              <th>{{ hdr }}</th>
+                            {% endfor %}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <template x-for="(row, rIdx) in filteredRows" :key="rIdx">
+                            <tr>
+                              <template x-for="(cell, cIdx) in row" :key="cIdx">
+                                <td :class="cIdx === 0 || cIdx === 2 ? 'mono wb-cell-strong' : ''" x-text="cell"></td>
+                              </template>
+                            </tr>
+                          </template>
+                        </tbody>
+                      </table>
+                    </div>
+                  </template>
+                </div>
+              {% else %}
+                <!-- Tier 2 ('widget') & Tier 3 ('python'): Rendered Bundle Fragment -->
+                {{ tool.widget_html | safe }}
+              {% endif %}
+            </section>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="drawer-detail-scroll">
+          {% include "partials/resistor_widget.html" %}
+        </div>
+      {% endif %}
 
       <div class="drawer-sticky-footer">
         <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
-          IEC 60062 · E12 / E24 / E96
+          IEC 60062 / 60063 · E12 / E24 / E96
         </span>
-        <button type="button" class="btn drawer-footer-btn" @click="closeToolsDrawer()">
+        <button type="button" class="btn drawer-footer-btn wb-touch-btn" @click="closeToolsDrawer()">
           {{ t("common.close") }}
         </button>
       </div>

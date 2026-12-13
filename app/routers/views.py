@@ -43,7 +43,9 @@ from app.services import (
     get_current_user,
     get_footprint_service,
     get_i18n_service,
+    get_plugin_loader_service,
     get_theme_loader_service,
+    get_tool_loader_service,
     render_icon,
     require_any_permission,
     require_permission,
@@ -195,6 +197,12 @@ async def _base_context(
         "global_bin_count": int(total_bins_q or 0),
         "footprint_total": fp_srv.total_count,
         "footprint_images": fp_srv.image_count,
+        "loaded_plugins": get_plugin_loader_service().list_plugins(),
+        "workbench_tools": get_tool_loader_service().build_drawer_tools_context(
+            user=current_user,
+            t=t_fn,
+            locale=locale,
+        ),
     }
     ctx.update(extra)
     return ctx
@@ -2400,6 +2408,12 @@ async def _render_item_drawer_response(
         summary.item.category_id,
         locale=locale,
     )
+    contextual_tools = get_tool_loader_service().match_tools_for_category(
+        category_path,
+        plugin_type=summary.item.plugin_type,
+        user=current_user,
+        t=get_i18n_service().make_translator(locale),
+    )
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
@@ -2412,6 +2426,7 @@ async def _render_item_drawer_response(
         summary=summary,
         item=summary.item,
         category_path=category_path,
+        contextual_tools=contextual_tools,
         fp_resolved=fp_resolved,
         item_qr_svg=item_qr_svg,
         item_saved=item_saved,
@@ -2532,6 +2547,12 @@ async def item_detail_view(
         summary.item.category_id,
         locale=locale,
     )
+    contextual_tools = get_tool_loader_service().match_tools_for_category(
+        category_path,
+        plugin_type=summary.item.plugin_type,
+        user=current_user,
+        t=get_i18n_service().make_translator(locale),
+    )
     fp_resolved = get_footprint_service().resolve_one(
         (summary.item.attributes or {}).get("footprint")
         or (summary.item.attributes or {}).get("package")
@@ -2552,6 +2573,7 @@ async def item_detail_view(
         summary=summary,
         item=summary.item,
         category_path=category_path,
+        contextual_tools=contextual_tools,
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,

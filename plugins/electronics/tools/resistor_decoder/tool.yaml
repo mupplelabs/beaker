@@ -1,0 +1,15 @@
+id: resistor_decoder
+name: "Resistor Color-Code Decoder"
+name_key: tools.resistor_decoder.name
+description: "Bidirectional 4- & 5-band IEC 60062 resistor color-code calculator"
+description_key: tools.resistor_decoder.description
+domain: electronics
+icon: calculator
+mode: widget
+order: 10
+context_categories:
+  - Resistors
+  - Widerstände
+  - electronics.passives.resistors
+permissions:
+  - item:read

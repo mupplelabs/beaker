@@ -1,30 +1,52 @@
 name: electronics
-version: "0.1.0"
+version: "0.2.0"
 display_name: Electronics
-description: Electronic components, semiconductors, passives, modules, local KiCad & custom footprints, and resistor color-code calculator.
+display_name_key: plugins.electronics.display_name
+description: Electronic components, semiconductors, passives, modules, local KiCad & custom footprints, and stock-aware workbench calculators.
+description_key: plugins.electronics.description
+icon: cpu
 default_unit: pcs
+prompt_file: prompt.txt
+categories_file: categories.yaml
 attributes:
   - key: value
     type: string
-    example: "4.7 kΩ ±5%"
-  - key: footprint
-    type: footprint
-    example: "Package_DIP:DIP-8_W7.62mm"
+    label_key: plugins.electronics.attributes.value
+    example: "4.7 kΩ ±1%"
+    show_in_table: true
   - key: package
     type: string
-    example: "DIP-8"
+    label_key: plugins.electronics.attributes.package
+    example: "0805 / DIP-8"
+    show_in_table: true
+  - key: footprint
+    type: footprint
+    label_key: plugins.electronics.attributes.footprint
+    example: "Package_DIP:DIP-8_W7.62mm"
+    show_in_table: false
   - key: mpn
     type: string
+    label_key: plugins.electronics.attributes.mpn
     example: "NE555P"
+    show_in_table: true
   - key: manufacturer
     type: string
+    label_key: plugins.electronics.attributes.manufacturer
     example: "Texas Instruments"
+    show_in_table: false
   - key: voltage
     type: string
+    label_key: plugins.electronics.attributes.voltage
     example: "3.3V"
+    show_in_table: false
   - key: datasheet_url
     type: url
+    label_key: plugins.electronics.attributes.datasheet_url
     example: "https://www.ti.com/lit/ds/symlink/ne555.pdf"
+    show_in_table: false
 tools:
-  - resistor_color_calculator
-  - footprint_catalog
+  - resistor_decoder
+  - voltage_divider
+  - led_series_resistor
+  - rc_filter
+  - smd_marking_lookup
