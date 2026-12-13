@@ -1,0 +1,26 @@
+id: metric_thread_chart
+name: "ISO Metric Thread & Tap Chart"
+name_key: tools.metric_thread_chart.name
+description: "M1.6–M12 pitch, tap drill, clearance hole, DIN 912 / ISO 7380 Allen key, and hex nut wrench sizes"
+description_key: tools.metric_thread_chart.description
+domain: fasteners
+icon: wrench
+mode: table
+order: 15
+context_categories:
+  - Fasteners & Hardware
+  - Screws & Bolts
+  - Machine Screws
+  - Nuts
+  - Washers & Shims
+  - Standoffs & Spacers
+  - Threaded Inserts & Rivets
+  - fasteners
+  - fasteners.screws_bolts
+  - fasteners.screws_bolts.machine
+  - fasteners.nuts
+  - fasteners.washers
+  - fasteners.standoffs_spacers
+  - fasteners.inserts_rivets
+permissions:
+  - item:read

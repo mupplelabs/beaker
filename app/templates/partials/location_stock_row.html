@@ -27,6 +27,15 @@
 
   <td class="td-card-actions">
     <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+      {% if row.item.plugin_type == "fasteners" or row.stock.fill_level %}
+        {% set _fill_item_id = row.item.id %}
+        {% set _fill_loc_id = row.location.id %}
+        {% set _fill_val = row.stock.fill_level %}
+        {% set _fill_view_mode = "location_row" %}
+        {% set _fill_hx_target = "#loc-stock-row-" ~ row.item.id %}
+        {% include "partials/fill_level_buttons.html" %}
+      {% endif %}
+
       <form
         method="POST"
         action="/stocks/adjust"

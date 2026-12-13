@@ -1,0 +1,56 @@
+{
+  "plugins": {
+    "fasteners": {
+      "display_name": "Fasteners & Hardware",
+      "description": "Screws, bolts, nuts, washers, standoffs, heat-set inserts, and metric/imperial workshop hardware with 1-tap fill-level tracking.",
+      "attributes": {
+        "thread": "Thread",
+        "length": "Length",
+        "head_type": "Head Type",
+        "drive": "Drive",
+        "standard": "Standard / Norm",
+        "material": "Material"
+      }
+    }
+  },
+  "fill_level": {
+    "label": "Bin Fill Level",
+    "FULL": "Full",
+    "FULL_short": "FULL",
+    "MEDIUM": "Medium",
+    "MEDIUM_short": "MED",
+    "LOW": "Low",
+    "LOW_short": "LOW",
+    "EMPTY": "Empty",
+    "EMPTY_short": "EMPTY",
+    "unset": "Not set"
+  },
+  "collections": {
+    "type_label": "Location Type",
+    "type_standard": "Standard Bin / Shelf",
+    "type_collection": "Annotated Collection Tray (Multi-Part BBox)",
+    "badge_collection": "Collection Tray",
+    "stage_title": "Interactive Collection Tray Map",
+    "stage_hint": "Hover or tap any highlighted compartment box to open its Item Detail Drawer.",
+    "draw_mode_btn": "Annotate Compartments",
+    "done_mode_btn": "Done Annotating",
+    "draw_instruction": "Drag on the tray photo to draw a bounding box, pick the stored item, and click Link Box.",
+    "select_item_placeholder": "Select item to link…",
+    "link_box_btn": "Link Box",
+    "remove_box_label": "Remove box",
+    "no_boxes_yet": "No compartments annotated yet — click 'Annotate Compartments' to draw bounding boxes over your tray photo.",
+    "upload_tray_photo_hint": "Upload a top-down overview photo of this tray/foam board below to start annotating compartments."
+  },
+  "preview_mode": {
+    "label": "Item Preview Image",
+    "FOOTPRINT": "Footprint",
+    "CROP": "Auto-Crop",
+    "UPLOAD": "Full Photo"
+  },
+  "tools": {
+    "metric_thread_chart": {
+      "name": "ISO Metric Thread & Tap Chart",
+      "description": "M1.6–M12 pitch, tap drill, clearance hole, DIN 912 / ISO 7380 Allen key, and hex nut wrench sizes"
+    }
+  }
+}

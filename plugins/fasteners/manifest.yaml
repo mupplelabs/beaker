@@ -1,0 +1,43 @@
+name: fasteners
+version: "0.2.0"
+display_name: Fasteners & Hardware
+display_name_key: plugins.fasteners.display_name
+description: Screws, bolts, nuts, washers, standoffs, heat-set inserts, and metric/imperial workshop hardware with fill-level quick tracking.
+description_key: plugins.fasteners.description
+icon: wrench
+default_unit: pcs
+prompt_file: prompt.txt
+categories_file: categories.yaml
+attributes:
+  - key: thread
+    type: string
+    label_key: plugins.fasteners.attributes.thread
+    example: "M3"
+    show_in_table: true
+  - key: length
+    type: string
+    label_key: plugins.fasteners.attributes.length
+    example: "12 mm"
+    show_in_table: true
+  - key: head_type
+    type: string
+    label_key: plugins.fasteners.attributes.head_type
+    example: "Socket Cap"
+    show_in_table: true
+  - key: drive
+    type: string
+    label_key: plugins.fasteners.attributes.drive
+    example: "Hex / Allen"
+    show_in_table: true
+  - key: standard
+    type: string
+    label_key: plugins.fasteners.attributes.standard
+    example: "DIN 912 / ISO 4762"
+    show_in_table: false
+  - key: material
+    type: string
+    label_key: plugins.fasteners.attributes.material
+    example: "A2 Stainless"
+    show_in_table: true
+tools:
+  - metric_thread_chart

@@ -11,7 +11,9 @@ from app.models import (
     Category,
     FillLevel,
     Item,
+    ItemPreviewMode,
     ItemStock,
+    LocationType,
     PartLensExportQueue,
     ProjectBomItem,
     RestockStatus,
@@ -183,6 +185,12 @@ class ItemSummaryView:
     unassigned_quantity: float = 0.0
 
     @property
+    def primary_fill_level(self) -> FillLevel | None:
+        if not self.stocks:
+            return None
+        return self.stocks[0][0].fill_level
+
+    @property
     def footprint_image_url(self) -> str | None:
         from app.services.footprint_service import get_footprint_service
 
@@ -195,14 +203,23 @@ class ItemSummaryView:
 
     @property
     def effective_thumb_url(self) -> str | None:
-        return self.item.image_path or self.footprint_image_url
+        mode = self.item.preview_mode or ItemPreviewMode.FOOTPRINT
+        fp_url = self.footprint_image_url
+        crop_url = self.item.crop_image_path
+        full_url = self.item.image_path
+
+        if mode == ItemPreviewMode.CROP:
+            return crop_url or full_url or fp_url
+        if mode == ItemPreviewMode.UPLOAD:
+            return full_url or crop_url or fp_url
+        return fp_url or crop_url or full_url
 
     @property
     def thumb_is_footprint(self) -> bool:
-        img = (self.item.image_path or "").strip().lower()
-        if not img:
-            return bool(self.footprint_image_url)
-        return img.endswith(".svg") or "/api/footprints/image" in img
+        chosen = (self.effective_thumb_url or "").strip().lower()
+        if not chosen:
+            return False
+        return chosen.endswith(".svg") or "/api/footprints/image" in chosen
 
 
 @dataclass
@@ -262,6 +279,7 @@ class InventoryService:
         parent_id: int | None = None,
         description: str | None = None,
         image_path: str | None = None,
+        location_type: LocationType = LocationType.STANDARD,
     ) -> StorageLocation:
         clean_name = name.strip()
         loc = StorageLocation(
@@ -269,6 +287,7 @@ class InventoryService:
             parent_id=parent_id or None,
             description=description.strip() if description else None,
             image_path=image_path,
+            location_type=location_type or LocationType.STANDARD,
         )
         session.add(loc)
         await session.flush()
@@ -305,6 +324,7 @@ class InventoryService:
         description: str | None = None,
         image_path: str | None = None,
         clear_image: bool = False,
+        location_type: LocationType | None = None,
     ) -> StorageLocation:
         loc = await session.get(StorageLocation, location_id)
         if loc is None:
@@ -327,6 +347,8 @@ class InventoryService:
         loc.name = clean_name
         loc.parent_id = eff_parent
         loc.description = description.strip() if description and description.strip() else None
+        if location_type is not None:
+            loc.location_type = location_type
         if clear_image:
             loc.image_path = None
         elif image_path:
@@ -335,6 +357,92 @@ class InventoryService:
         await session.commit()
         await session.refresh(loc)
         return loc
+
+    @classmethod
+    async def add_collection_annotation(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        item_id: int,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from app.services.image_service import ImageService
+
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+
+        loc.location_type = LocationType.COLLECTION
+
+        st_stmt = select(ItemStock).where(
+            ItemStock.item_id == item_id,
+            ItemStock.storage_location_id == location_id,
+        )
+        existing_stock = (await session.execute(st_stmt)).scalar_one_or_none()
+        if existing_stock is None:
+            session.add(
+                ItemStock(
+                    item_id=item_id,
+                    storage_location_id=location_id,
+                    quantity=max(1.0, float(item.unassigned_quantity or 1.0)),
+                )
+            )
+            if (item.unassigned_quantity or 0.0) > 0.0:
+                item.unassigned_quantity = 0.0
+
+        if loc.image_path:
+            cropped_url = ImageService.save_cropped_preview(
+                loc.image_path,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+            )
+            if cropped_url:
+                item.crop_image_path = cropped_url
+
+        ann = {
+            "id": _uuid.uuid4().hex[:12],
+            "x": round(max(0.0, min(0.99, float(x))), 4),
+            "y": round(max(0.0, min(0.99, float(y))), 4),
+            "w": round(max(0.01, min(1.0, float(w))), 4),
+            "h": round(max(0.01, min(1.0, float(h))), 4),
+            "item_id": item_id,
+            "label": (label or "").strip() or item.name,
+            "code": item.code or f"ITM-{item_id}",
+        }
+        updated_list = list(loc.collection_annotations or [])
+        updated_list.append(ann)
+        loc.collection_annotations = updated_list
+        await session.commit()
+        await session.refresh(loc)
+        return ann
+
+    @classmethod
+    async def remove_collection_annotation(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        annotation_id: str,
+    ) -> list[dict[str, Any]]:
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        before = list(loc.collection_annotations or [])
+        after = [a for a in before if str(a.get("id")) != str(annotation_id)]
+        loc.collection_annotations = after
+        await session.commit()
+        await session.refresh(loc)
+        return after
 
     @classmethod
     async def delete_location(
@@ -982,6 +1090,8 @@ class InventoryService:
         fill_level: FillLevel | None = None,
         attributes: dict[str, Any] | None = None,
         image_path: str | None = None,
+        crop_image_path: str | None = None,
+        preview_mode: ItemPreviewMode = ItemPreviewMode.FOOTPRINT,
     ) -> Item:
         resolved_cat_id = category_id
         if resolved_cat_id is None and (category_path or category_slug):
@@ -1022,6 +1132,8 @@ class InventoryService:
             unassigned_quantity=qty if storage_location_id is None else 0.0,
             attributes=clean_attrs,
             image_path=image_path,
+            crop_image_path=crop_image_path,
+            preview_mode=preview_mode or ItemPreviewMode.FOOTPRINT,
             created_by_user_id=user_id if user_id > 0 else None,
         )
         session.add(item)
@@ -1072,6 +1184,8 @@ class InventoryService:
         min_quantity: float = 0.0,
         attributes: dict[str, Any] | None = None,
         image_path: str | None = None,
+        crop_image_path: str | None = None,
+        preview_mode: ItemPreviewMode | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
         if item is None:
@@ -1124,10 +1238,30 @@ class InventoryService:
 
         if image_path:
             item.image_path = image_path
+        if crop_image_path:
+            item.crop_image_path = crop_image_path
+        if preview_mode is not None:
+            item.preview_mode = preview_mode
         item.updated_at = utcnow()
 
         await session.flush()
         await cls.recalculate_restock_flag(session, item)
+        await session.commit()
+        await session.refresh(item)
+        return item
+
+    @classmethod
+    async def set_item_preview_mode(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        preview_mode: ItemPreviewMode,
+    ) -> Item:
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+        item.preview_mode = preview_mode
+        item.updated_at = utcnow()
         await session.commit()
         await session.refresh(item)
         return item

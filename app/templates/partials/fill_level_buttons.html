@@ -1,0 +1,36 @@
+{# Touch-friendly 4-state Fill-Level Quick Buttons (FULL, MEDIUM, LOW, EMPTY) — Issue #24 #}
+{% set cur_fill = _fill_val.value if (_fill_val is defined and _fill_val and _fill_val.value is defined) else (_fill_val if (_fill_val is defined and _fill_val) else "") %}
+{% if _fill_loc_id %}
+  <div class="fill-level-bar" role="group" aria-label="{{ t('fill_level.label') }}">
+    {% for lvl_key, lvl_cls in [
+      ("FULL", "fill-btn-full"),
+      ("MEDIUM", "fill-btn-medium"),
+      ("LOW", "fill-btn-low"),
+      ("EMPTY", "fill-btn-empty")
+    ] %}
+      <form
+        method="POST"
+        action="/stocks/adjust"
+        hx-post="/stocks/adjust"
+        hx-target="{{ _fill_hx_target }}"
+        hx-swap="{{ _fill_hx_swap | default('outerHTML') }}"
+        style="display: contents;"
+      >
+        <input type="hidden" name="item_id" value="{{ _fill_item_id }}">
+        <input type="hidden" name="storage_location_id" value="{{ _fill_loc_id }}">
+        <input type="hidden" name="delta" value="0">
+        <input type="hidden" name="fill_level" value="{{ lvl_key }}">
+        <input type="hidden" name="view_mode" value="{{ _fill_view_mode }}">
+        <button
+          type="submit"
+          class="btn fill-level-btn {{ lvl_cls }} {{ 'is-active' if cur_fill == lvl_key else '' }}"
+          aria-pressed="{{ 'true' if cur_fill == lvl_key else 'false' }}"
+          title="{{ t('fill_level.label') }}: {{ t('fill_level.' ~ lvl_key) }}"
+        >
+          <span class="fill-level-meter" data-level="{{ lvl_key }}" aria-hidden="true"></span>
+          <span class="mono">{{ t("fill_level." ~ lvl_key ~ "_short") }}</span>
+        </button>
+      </form>
+    {% endfor %}
+  </div>
+{% endif %}

@@ -145,9 +145,11 @@
     <aside class="panel" id="item-detail-specs-card">
       <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
 
-      {% if item.image_path %}
+      {% set cur_pm_hero = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
+      {% set hero_photo = (item.crop_image_path if (cur_pm_hero == "CROP" and item.crop_image_path) else (item.image_path or item.crop_image_path)) %}
+      {% if hero_photo %}
         <img
-          src="{{ item.image_path }}"
+          src="{{ hero_photo }}"
           alt="{{ item.name }}"
           style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
         >
@@ -277,6 +279,16 @@
                 list="detail-categories-datalist-{{ item.id }}"
                 value="{{ summary.category_path | replace(' › ', ' > ') if summary.category_path != '—' else '' }}"
               >
+            </div>
+
+            {% set cur_pm_edit = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
+            <div class="field-group">
+              <label for="detail-edit-pm-{{ item.id }}">{{ t("preview_mode.label") }}</label>
+              <select id="detail-edit-pm-{{ item.id }}" name="preview_mode">
+                <option value="FOOTPRINT" {% if cur_pm_edit == "FOOTPRINT" %}selected{% endif %}>{{ t("preview_mode.FOOTPRINT") }}</option>
+                <option value="CROP" {% if cur_pm_edit == "CROP" %}selected{% endif %}>{{ t("preview_mode.CROP") }}</option>
+                <option value="UPLOAD" {% if cur_pm_edit == "UPLOAD" %}selected{% endif %}>{{ t("preview_mode.UPLOAD") }}</option>
+              </select>
             </div>
 
             <div class="field-row-2">

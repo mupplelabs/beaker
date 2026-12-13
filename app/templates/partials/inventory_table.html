@@ -33,12 +33,11 @@
     <p>{{ t("dashboard.empty_no_results_body") }}</p>
     <a href="/inventory?domain={{ selected_domain }}" class="btn">{{ t("dashboard.clear_filters") }}</a>
   </div>
-{% elif selected_domain != "electronics" %}
-  {% set phase_lbl = t("nav.phase2_badge") if selected_domain == "fasteners" else t("nav.phase3_badge") %}
+{% elif selected_domain not in ("electronics", "fasteners") %}
+  {% set phase_lbl = t("nav.phase3_badge") %}
   {% set dom_lbl = (
     t("nav.domain_filaments") if selected_domain == "filament"
-    else (t("nav.domain_fasteners") if selected_domain == "fasteners"
-    else t("nav.domain_literature"))
+    else t("nav.domain_literature")
   ) %}
   <div class="empty-state">
     <h2>{{ dom_lbl }} · {{ phase_lbl }}</h2>

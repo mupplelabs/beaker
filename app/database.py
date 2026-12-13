@@ -98,6 +98,24 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE items ADD COLUMN unassigned_quantity FLOAT NOT NULL DEFAULT 0.0")
             )
+        if "crop_image_path" not in existing_cols:
+            sync_conn.execute(
+                text("ALTER TABLE items ADD COLUMN crop_image_path VARCHAR(512)")
+            )
+        if "preview_mode" not in existing_cols:
+            sync_conn.execute(
+                text("ALTER TABLE items ADD COLUMN preview_mode VARCHAR(24) NOT NULL DEFAULT 'FOOTPRINT'")
+            )
+    if inspector.has_table("storage_locations"):
+        loc_cols = {col["name"] for col in inspector.get_columns("storage_locations")}
+        if "location_type" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN location_type VARCHAR(24) NOT NULL DEFAULT 'STANDARD'")
+            )
+        if "collection_annotations" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN collection_annotations JSON NOT NULL DEFAULT '[]'")
+            )
     if inspector.has_table("categories"):
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:

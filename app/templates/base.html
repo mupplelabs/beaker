@@ -527,7 +527,7 @@
                   {{ icon("wrench", size=15) }}
                   <span>{{ t("nav.domain_fasteners") }}</span>
                 </span>
-                <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
+                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
               </a>
               <a
                 href="/inventory?domain=literature"

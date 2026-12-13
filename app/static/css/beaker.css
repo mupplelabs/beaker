@@ -9152,3 +9152,261 @@ body.kiosk-mode .theme-file-chip-delete {
 .item-thumb-box.item-thumb-footprint img {
   object-fit: contain;
 }
+
+/* ==========================================================================
+   Phase 2 (#24 & #13): Fasteners Fill-Level Quick Buttons, Preview Mode
+   Switcher & Annotated Multi-Part Collection Tray Stage
+   ========================================================================== */
+.fill-level-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fill-level-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-block-size: 44px;
+  min-inline-size: 56px;
+  padding: 6px 10px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+}
+
+.fill-level-meter {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 14px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  position: relative;
+  overflow: hidden;
+}
+
+.fill-level-meter::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  background: currentColor;
+}
+
+.fill-level-meter[data-level="FULL"]::after { block-size: 100%; }
+.fill-level-meter[data-level="MEDIUM"]::after { block-size: 62%; }
+.fill-level-meter[data-level="LOW"]::after { block-size: 28%; }
+.fill-level-meter[data-level="EMPTY"]::after { block-size: 0%; }
+
+.fill-level-btn.fill-btn-full.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.fill-level-btn.fill-btn-medium.is-active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.fill-level-btn.fill-btn-low.is-active {
+  border-color: var(--amber);
+  color: var(--amber);
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.fill-level-btn.fill-btn-empty.is-active {
+  border-color: var(--rose);
+  color: var(--rose);
+  background: rgba(244, 63, 94, 0.16);
+}
+
+.preview-mode-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border);
+}
+
+.preview-mode-caption {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-inline-end: 4px;
+}
+
+.preview-mode-btn {
+  min-block-size: 44px;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.preview-mode-btn.is-active {
+  border-color: var(--accent);
+  color: var(--text-bright);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.collection-stage-card {
+  margin-bottom: 20px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface-elevated);
+}
+
+.collection-stage-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.collection-stage-title {
+  margin: 0;
+  font-size: 0.98rem;
+  color: var(--text-bright);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.collection-stage-subtitle {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.collection-photo-viewport {
+  position: relative;
+  inline-size: 100%;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0b0e14;
+  user-select: none;
+}
+
+.collection-photo-viewport.is-drawing {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.collection-photo-img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 480px;
+  object-fit: fill;
+}
+
+.collection-bbox-svg {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.collection-bbox-group {
+  cursor: pointer;
+}
+
+.collection-bbox-rect {
+  fill: rgba(16, 185, 129, 0.14);
+  stroke: var(--accent);
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+  transition: fill 0.14s ease, stroke 0.14s ease;
+}
+
+.collection-bbox-group:hover .collection-bbox-rect,
+.collection-bbox-group:focus .collection-bbox-rect,
+.collection-bbox-group.is-hovered .collection-bbox-rect {
+  fill: rgba(56, 189, 248, 0.26);
+  stroke: var(--cyan);
+  stroke-width: 3.5;
+}
+
+.collection-bbox-draft {
+  fill: rgba(56, 189, 248, 0.18);
+  stroke: var(--cyan);
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.collection-pill-anchor {
+  position: absolute;
+  pointer-events: none;
+}
+
+.collection-box-label {
+  pointer-events: auto;
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  max-inline-size: 180px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border-radius: 4px;
+  border: 1px solid var(--accent);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collection-box-delete {
+  pointer-events: auto;
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border-radius: 4px;
+  border: 1px solid var(--rose);
+  background: rgba(127, 29, 29, 0.92);
+  color: #ffffff;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.collection-link-bar {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.loc-stock-card-row.is-tray-highlighted {
+  outline: 2px solid var(--cyan);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.kiosk-mode .fill-level-btn,
+.kiosk-mode .preview-mode-btn,
+.kiosk-mode .collection-box-label,
+.kiosk-mode .collection-box-delete {
+  min-block-size: 48px !important;
+  min-inline-size: 48px;
+}

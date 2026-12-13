@@ -15,6 +15,7 @@ from app.schemas.admin import (
 )
 from app.schemas.inventory import (
     CategoryCreate,
+    CollectionAnnotationRequest,
     CsvMappingConfirmRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
@@ -41,6 +42,7 @@ __all__ = [
     "CategoryMergeRequest",
     "CategoryMoveRequest",
     "CategoryRenameRequest",
+    "CollectionAnnotationRequest",
     "CropAnalyzeRequest",
     "CsvMappingConfirmRequest",
     "CustomThemeSaveRequest",

@@ -21,12 +21,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import Category, Item, RestockStatus, StorageLocation, SystemSetting
+from app.models import (
+    Category,
+    Item,
+    ItemPreviewMode,
+    LocationType,
+    RestockStatus,
+    StorageLocation,
+    SystemSetting,
+)
 from app.schemas import (
     AppearanceSettingsUpdateRequest,
     CategoryMergeRequest,
     CategoryMoveRequest,
     CategoryRenameRequest,
+    CollectionAnnotationRequest,
     CsvMappingConfirmRequest,
     CustomThemeSaveRequest,
     DomainInventoryStatSchema,
@@ -393,6 +402,8 @@ async def list_locations_api(
             "breadcrumb": crumbs.get(loc.id or 0, loc.name),
             "description": loc.description,
             "image_path": loc.image_path,
+            "location_type": (loc.location_type or LocationType.STANDARD).value,
+            "collection_annotations": list(loc.collection_annotations or []),
         }
         for loc in locs
     ]
@@ -409,6 +420,7 @@ async def create_location_api(
         name=body.name,
         parent_id=body.parent_id,
         description=body.description,
+        location_type=body.location_type,
     )
     crumbs = await InventoryService.build_location_breadcrumbs(session)
     return {
@@ -416,6 +428,8 @@ async def create_location_api(
         "code": loc.code,
         "name": loc.name,
         "parent_id": loc.parent_id,
+        "location_type": (loc.location_type or LocationType.STANDARD).value,
+        "collection_annotations": list(loc.collection_annotations or []),
         "breadcrumb": crumbs.get(loc.id or 0, loc.name),
     }
 
@@ -434,6 +448,7 @@ async def update_location_api(
             name=body.name,
             parent_id=body.parent_id,
             description=body.description,
+            location_type=body.location_type,
         )
     except ValueError as exc:
         code = 404 if "not found" in str(exc).lower() else 400
@@ -445,7 +460,60 @@ async def update_location_api(
         "name": loc.name,
         "parent_id": loc.parent_id,
         "description": loc.description,
+        "location_type": (loc.location_type or LocationType.STANDARD).value,
+        "collection_annotations": list(loc.collection_annotations or []),
         "breadcrumb": crumbs.get(loc.id or 0, loc.name),
+    }
+
+
+@router.post("/locations/{location_id}/annotations", status_code=status.HTTP_201_CREATED)
+async def add_collection_annotation_api(
+    location_id: int,
+    body: CollectionAnnotationRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    try:
+        ann = await InventoryService.add_collection_annotation(
+            session,
+            location_id,
+            x=body.x,
+            y=body.y,
+            w=body.w,
+            h=body.h,
+            item_id=body.item_id,
+            label=body.label,
+        )
+    except ValueError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    loc = await session.get(StorageLocation, location_id)
+    return {
+        "ok": True,
+        "annotation": ann,
+        "collection_annotations": list(loc.collection_annotations or []) if loc else [ann],
+    }
+
+
+@router.delete("/locations/{location_id}/annotations/{annotation_id}")
+async def remove_collection_annotation_api(
+    location_id: int,
+    annotation_id: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    try:
+        remaining = await InventoryService.remove_collection_annotation(
+            session,
+            location_id,
+            annotation_id,
+        )
+    except ValueError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "collection_annotations": remaining,
     }
 
 
@@ -539,6 +607,16 @@ async def create_item_api(
         if body.staged_image_url
         else None
     )
+    crop_path = body.crop_image_path
+    if not crop_path and final_image_path and body.bbox and len(body.bbox) == 4:
+        ymin, xmin, ymax, xmax = [float(v) for v in body.bbox]
+        crop_path = ImageService.save_cropped_preview(
+            final_image_path,
+            x=xmin,
+            y=ymin,
+            w=max(0.02, xmax - xmin),
+            h=max(0.02, ymax - ymin),
+        )
     item = await InventoryService.create_item(
         session,
         name=body.name,
@@ -558,6 +636,8 @@ async def create_item_api(
         fill_level=body.fill_level,
         attributes=body.attributes,
         image_path=final_image_path,
+        crop_image_path=crop_path,
+        preview_mode=body.preview_mode,
     )
     summary = await InventoryService.get_item_summary(session, item.id or 0)
 
@@ -593,8 +673,12 @@ async def create_item_api(
         "id": item.id,
         "code": item.code,
         "name": item.name,
+        "plugin_type": item.plugin_type,
         "category_id": item.category_id,
         "image_path": item.image_path,
+        "crop_image_path": item.crop_image_path,
+        "preview_mode": (item.preview_mode or ItemPreviewMode.FOOTPRINT).value,
+        "effective_thumb_url": summary.effective_thumb_url if summary else item.image_path,
         "total_quantity": summary.total_quantity if summary else 0.0,
         "restock_status": item.restock_status.value,
         "attributes": item.attributes,
@@ -626,6 +710,7 @@ async def update_item_api(
             unit=body.unit,
             min_quantity=body.min_quantity,
             attributes=body.attributes,
+            preview_mode=body.preview_mode,
         )
     except ValueError as exc:
         code = 404 if "not found" in str(exc).lower() else 400
@@ -640,9 +725,40 @@ async def update_item_api(
         "category_path": summary.category_path if summary else "",
         "unit": item.unit,
         "min_quantity": item.min_quantity,
+        "preview_mode": (item.preview_mode or ItemPreviewMode.FOOTPRINT).value,
+        "crop_image_path": item.crop_image_path,
+        "effective_thumb_url": summary.effective_thumb_url if summary else item.image_path,
         "total_quantity": summary.total_quantity if summary else 0.0,
         "restock_status": item.restock_status.value,
         "attributes": item.attributes,
+    }
+
+
+@router.post("/items/{item_id}/preview-mode")
+async def set_item_preview_mode_api(
+    item_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("item:update", "location:manage")
+    ),
+) -> dict[str, object]:
+    raw_body = await request.json()
+    mode_str = str((raw_body or {}).get("preview_mode") or "FOOTPRINT").strip().upper()
+    try:
+        mode = ItemPreviewMode(mode_str)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid preview_mode '{mode_str}'.") from exc
+    try:
+        item = await InventoryService.set_item_preview_mode(session, item_id, mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    summary = await InventoryService.get_item_summary(session, item_id)
+    return {
+        "ok": True,
+        "id": item.id,
+        "preview_mode": item.preview_mode.value,
+        "effective_thumb_url": summary.effective_thumb_url if summary else item.image_path,
     }
 
 

@@ -1,0 +1,179 @@
+{# Interactive Multi-Part Collection Tray / Foam Board SVG Bounding-Box Stage (Issue #13) #}
+{% set raw_anns = location.collection_annotations if (location and location.collection_annotations) else [] %}
+<section
+  class="collection-stage-card"
+  aria-labelledby="collection-stage-heading-{{ location.id }}"
+  x-data='collectionTrayStage({{ location.id }}, {{ raw_anns | tojson }}, {{ "true" if can_manage_locations else "false" }})'
+>
+  <div class="collection-stage-header">
+    <div>
+      <h3 id="collection-stage-heading-{{ location.id }}" class="collection-stage-title">
+        {{ icon("square-dashed", size=16) }}
+        <span>{{ t("collections.stage_title") }}</span>
+        <span class="badge mono" x-text="annotations.length"></span>
+      </h3>
+      <p class="collection-stage-subtitle" x-text="drawMode ? '{{ t("collections.draw_instruction") }}' : '{{ t("collections.stage_hint") }}'"></p>
+    </div>
+
+    {% if can_manage_locations and location.image_path %}
+      <button
+        type="button"
+        class="btn wb-touch-btn"
+        :class="drawMode ? 'btn-primary' : ''"
+        @click="toggleDrawMode()"
+      >
+        {{ icon("edit", size=15) }}
+        <span x-text="drawMode ? '{{ t("collections.done_mode_btn") }}' : '{{ t("collections.draw_mode_btn") }}'"></span>
+      </button>
+    {% endif %}
+  </div>
+
+  {% if location.image_path %}
+    <div
+      class="collection-photo-viewport"
+      :class="{ 'is-drawing': drawMode }"
+      x-ref="viewport"
+      @pointerdown="onPointerDown($event)"
+      @pointermove="onPointerMove($event)"
+      @pointerup="onPointerUp($event)"
+    >
+      <img
+        src="{{ location.image_path }}"
+        alt="{{ location.name }}"
+        class="collection-photo-img"
+        draggable="false"
+      >
+
+      <svg
+        class="collection-bbox-svg"
+        viewBox="0 0 1000 1000"
+        preserveAspectRatio="none"
+        aria-label="{{ t('collections.stage_title') }}"
+      >
+        <template x-for="ann in annotations" :key="ann.id">
+          <g
+            class="collection-bbox-group"
+            :class="{ 'is-hovered': hoveredId === ann.id }"
+            role="button"
+            tabindex="0"
+            :aria-label="ann.label + ' (' + (ann.code || '') + ')'"
+            @mouseenter="setHovered(ann)"
+            @mouseleave="clearHovered()"
+            @focus="setHovered(ann)"
+            @blur="clearHovered()"
+            @click.stop="if (!drawMode) openItemDrawer(ann.item_id)"
+            @keydown.enter.prevent="openItemDrawer(ann.item_id)"
+            @keydown.space.prevent="openItemDrawer(ann.item_id)"
+          >
+            <rect
+              class="collection-bbox-rect"
+              :x="ann.x * 1000"
+              :y="ann.y * 1000"
+              :width="ann.w * 1000"
+              :height="ann.h * 1000"
+              rx="6"
+            ></rect>
+          </g>
+        </template>
+
+        <!-- Live Rubber-Band Draft Box While Annotating -->
+        <template x-if="draftBox">
+          <rect
+            class="collection-bbox-draft"
+            :x="draftBox.x * 1000"
+            :y="draftBox.y * 1000"
+            :width="draftBox.w * 1000"
+            :height="draftBox.h * 1000"
+            rx="6"
+          ></rect>
+        </template>
+      </svg>
+
+      <!-- HTML Pill Overlays for Sharp Readable Labels & >= 44px Kiosk Tap Targets -->
+      <template x-for="ann in annotations" :key="'pill-' + ann.id">
+        <div
+          class="collection-pill-anchor"
+          :style="`left: ${ann.x * 100}%; top: ${ann.y * 100}%; width: ${ann.w * 100}%; height: ${ann.h * 100}%;`"
+          @mouseenter="setHovered(ann)"
+          @mouseleave="clearHovered()"
+        >
+          <button
+            type="button"
+            class="collection-box-label mono"
+            @click.stop="if (!drawMode) openItemDrawer(ann.item_id)"
+            :title="ann.label"
+          >
+            <span x-text="ann.label"></span>
+          </button>
+
+          {% if can_manage_locations %}
+            <button
+              type="button"
+              x-show="drawMode"
+              x-cloak
+              class="collection-box-delete"
+              @click.stop="removeAnnotation(ann.id)"
+              aria-label="{{ t('collections.remove_box_label') }}"
+              title="{{ t('collections.remove_box_label') }}"
+            >&times;</button>
+          {% endif %}
+        </div>
+      </template>
+    </div>
+
+    {% if can_manage_locations %}
+      <!-- Link Drawn Bounding Box to Item Toolbar -->
+      <div class="collection-link-bar" x-show="drawMode" x-cloak>
+        <select class="form-input mono" x-model="selectedItemId" style="flex: 1; min-inline-size: 200px;">
+          <option value="">{{ t("collections.select_item_placeholder") }}</option>
+          {% for row in stock_rows %}
+            <option value="{{ row.item.id }}">{{ row.item.name }} ({{ row.item.code }})</option>
+          {% endfor %}
+          {% if linkable_items is defined %}
+            {% set stocked_ids = stock_rows | map(attribute="item.id") | list %}
+            {% for lit in linkable_items %}
+              {% if lit.id not in stocked_ids %}
+                <option value="{{ lit.id }}">{{ lit.name }} ({{ lit.code }})</option>
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+        </select>
+
+        <input
+          type="text"
+          class="form-input"
+          x-model="customLabel"
+          placeholder="Optional short label (e.g. NE555P)"
+          style="max-inline-size: 220px;"
+        >
+
+        <button
+          type="button"
+          class="btn btn-primary wb-touch-btn"
+          :disabled="!draftBox || !selectedItemId || saving"
+          @click="saveAnnotation()"
+        >
+          {{ icon("check", size=15) }}
+          <span>{{ t("collections.link_box_btn") }}</span>
+        </button>
+      </div>
+    {% endif %}
+
+    <template x-if="errorMsg">
+      <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 8px;">
+        <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+      </div>
+    </template>
+
+    <template x-if="annotations.length === 0 && !drawMode">
+      <p style="margin: 8px 0 0; font-size: 0.81rem; color: var(--text-secondary);">
+        {{ t("collections.no_boxes_yet") }}
+      </p>
+    </template>
+  {% else %}
+    <div class="wb-empty-state">
+      {{ icon("camera", size=16) }}
+      <span>{{ t("collections.upload_tray_photo_hint") }}</span>
+    </div>
+  {% endif %}
+</section>

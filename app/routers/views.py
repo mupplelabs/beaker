@@ -24,7 +24,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import Category, Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
+from app.models import (
+    Category,
+    FillLevel,
+    Item,
+    ItemPreviewMode,
+    ItemStock,
+    LocationType,
+    RestockStatus,
+    StorageLocation,
+    TransactionReason,
+)
 from app.schemas.llm import CropAnalyzeRequest, DetectedBox, LLMCaptureResult
 from app.services.llm_service import CaptureInferenceOutcome
 from app.services import (
@@ -293,6 +303,17 @@ async def _build_location_master_detail_data(
         recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
         excluded_parent_ids = {sid} | await InventoryService.get_descendant_location_ids(session, sid)
 
+    linkable_items: list[dict[str, Any]] = []
+    if selected_loc is not None and (selected_loc.location_type == LocationType.COLLECTION):
+        all_it_rows = (
+            await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))
+        ).all()
+        linkable_items = [
+            {"id": int(r[0]), "code": r[1] or f"ITM-{r[0]}", "name": r[2]}
+            for r in all_it_rows
+            if r[0] is not None
+        ]
+
     return {
         "locations": locations,
         "loc_crumbs": loc_crumbs,
@@ -305,6 +326,7 @@ async def _build_location_master_detail_data(
         "breadcrumb": breadcrumb,
         "child_locations": child_locs,
         "stock_rows": stock_rows,
+        "linkable_items": linkable_items,
         "qr_svg": qr_svg,
         "recent_transactions": recent_tx,
     }
@@ -613,18 +635,25 @@ async def create_location_form(
     name: str = Form(...),
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
+    location_type: str = Form(default="STANDARD"),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix="loc")
+    loc_type = (
+        LocationType.COLLECTION
+        if location_type.strip().upper() == "COLLECTION"
+        else LocationType.STANDARD
+    )
     loc = await InventoryService.create_location(
         session,
         name=name,
         parent_id=p_id,
         description=description,
         image_path=img_path,
+        location_type=loc_type,
     )
     return RedirectResponse(url=f"/locations/{loc.id}", status_code=303)
 
@@ -667,6 +696,7 @@ async def update_location_form(
     name: str = Form(...),
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
+    location_type: str = Form(default=""),
     clear_photo: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
@@ -677,6 +707,9 @@ async def update_location_form(
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix=f"loc{location_id}")
     should_clear = clear_photo.lower() in ("true", "1", "on", "yes")
+    loc_type: LocationType | None = None
+    if location_type.strip().upper() in ("STANDARD", "COLLECTION"):
+        loc_type = LocationType(location_type.strip().upper())
     try:
         await InventoryService.update_location(
             session,
@@ -686,6 +719,7 @@ async def update_location_form(
             description=description,
             image_path=img_path,
             clear_image=should_clear,
+            location_type=loc_type,
         )
     except ValueError as exc:
         if "not found" in str(exc).lower() and str(location_id) in str(exc):
@@ -2173,6 +2207,22 @@ async def create_item_form(
         "datasheet_url": attr_datasheet_url.strip(),
     }
 
+    crop_url: str | None = None
+    if img_path and bbox_json.strip():
+        try:
+            raw_b = json.loads(bbox_json)
+            if isinstance(raw_b, list) and len(raw_b) == 4:
+                ymin, xmin, ymax, xmax = [float(x) for x in raw_b]
+                crop_url = ImageService.save_cropped_preview(
+                    img_path,
+                    x=xmin,
+                    y=ymin,
+                    w=max(0.02, xmax - xmin),
+                    h=max(0.02, ymax - ymin),
+                )
+        except Exception:
+            crop_url = None
+
     item = await InventoryService.create_item(
         session,
         name=name,
@@ -2191,6 +2241,7 @@ async def create_item_form(
         initial_quantity=initial_quantity,
         attributes=attrs,
         image_path=img_path,
+        crop_image_path=crop_url,
     )
     await AiJobService.consume_for_user(session, current_user.id)
 
@@ -2320,6 +2371,21 @@ async def create_items_batch_form(
         }
         ocr_val = str(form.get(f"ocr_text__{idx}") or "").strip()
         bbox_raw_str = str(form.get(f"bbox_json__{idx}") or "").strip()
+        batch_crop_url: str | None = None
+        if shared_img_path and bbox_raw_str:
+            try:
+                raw_b = json.loads(bbox_raw_str)
+                if isinstance(raw_b, list) and len(raw_b) == 4:
+                    ymin, xmin, ymax, xmax = [float(x) for x in raw_b]
+                    batch_crop_url = ImageService.save_cropped_preview(
+                        shared_img_path,
+                        x=xmin,
+                        y=ymin,
+                        w=max(0.02, xmax - xmin),
+                        h=max(0.02, ymax - ymin),
+                    )
+            except Exception:
+                batch_crop_url = None
 
         item = await InventoryService.create_item(
             session,
@@ -2338,6 +2404,7 @@ async def create_items_batch_form(
             initial_quantity=init_qty,
             attributes=attrs,
             image_path=shared_img_path,
+            crop_image_path=batch_crop_url,
         )
         if item.id is not None:
             created_ids.append(item.id)
@@ -2474,12 +2541,14 @@ async def update_item_form(
     attr_manufacturer: str = Form(default=""),
     attr_voltage: str = Form(default=""),
     attr_datasheet_url: str = Form(default=""),
+    preview_mode: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("item:update", "location:manage")
     ),
 ) -> Response:
+    form_data = await request.form()
     cat_parts = [
         p.strip()
         for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
@@ -2490,7 +2559,7 @@ async def update_item_form(
         and current_user.has_permission("ai:approve_category")
     )
     img_path = await _save_upload(photo, prefix=f"item{item_id}")
-    attrs = {
+    attrs: dict[str, Any] = {
         "value": attr_value.strip(),
         "footprint": attr_footprint.strip(),
         "package": attr_package.strip(),
@@ -2499,6 +2568,16 @@ async def update_item_form(
         "voltage": attr_voltage.strip(),
         "datasheet_url": attr_datasheet_url.strip(),
     }
+    for k, v in form_data.items():
+        if k.startswith("attr_") and isinstance(v, str):
+            sub_key = k.removeprefix("attr_")
+            if sub_key not in attrs or v.strip():
+                attrs[sub_key] = v.strip()
+
+    parsed_pm: ItemPreviewMode | None = None
+    if preview_mode.strip().upper() in ("FOOTPRINT", "CROP", "UPLOAD"):
+        parsed_pm = ItemPreviewMode(preview_mode.strip().upper())
+
     try:
         await InventoryService.update_item(
             session,
@@ -2511,6 +2590,7 @@ async def update_item_form(
             min_quantity=min_quantity,
             attributes=attrs,
             image_path=img_path,
+            preview_mode=parsed_pm,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -2592,18 +2672,57 @@ async def item_detail_view(
     return templates.TemplateResponse(request, "item_detail.html", ctx)
 
 
+@router.post("/items/{item_id}/preview-mode", response_class=HTMLResponse)
+async def update_item_preview_mode_htmx(
+    item_id: int,
+    request: Request,
+    preview_mode: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:update", "location:manage")
+    ),
+) -> Response:
+    pm_clean = (preview_mode or "FOOTPRINT").strip().upper()
+    try:
+        mode = ItemPreviewMode(pm_clean)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid preview_mode '{pm_clean}'") from exc
+
+    try:
+        await InventoryService.set_item_preview_mode(session, item_id, mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if request.headers.get("HX-Request") == "true":
+        resp = await _render_item_drawer_response(
+            request,
+            session,
+            current_user,
+            item_id,
+            item_saved=True,
+        )
+        resp.headers["HX-Trigger"] = "beakerItemUpdated"
+        return resp
+    return RedirectResponse(url=f"/items/{item_id}?saved=1", status_code=303)
+
+
 @router.post("/stocks/adjust", response_class=HTMLResponse)
 async def adjust_stock_htmx(
     request: Request,
     item_id: int = Form(...),
     storage_location_id: str = Form(default=""),
     delta: float = Form(default=0.0),
+    fill_level: str = Form(default=""),
     view_mode: str = Form(default="location_row"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
 ) -> Response:
     loc_raw = storage_location_id.strip()
     loc_int = int(loc_raw) if loc_raw.isdigit() else None
+    parsed_fill: FillLevel | None = None
+    if fill_level.strip().upper() in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+        parsed_fill = FillLevel(fill_level.strip().upper())
+
     if loc_int is not None:
         await InventoryService.adjust_stock(
             session,
@@ -2611,6 +2730,7 @@ async def adjust_stock_htmx(
             storage_location_id=loc_int,
             user_id=current_user.id,
             delta=delta,
+            fill_level=parsed_fill,
             reason=TransactionReason.USAGE if delta < 0 else TransactionReason.INVENTORY,
         )
     else:

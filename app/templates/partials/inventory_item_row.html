@@ -90,6 +90,15 @@
 
   <td class="td-card-actions">
     <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+      {% if (s.item.plugin_type == "fasteners" or s.primary_fill_level) and s.stocks %}
+        {% set _fill_item_id = s.item.id %}
+        {% set _fill_loc_id = s.stocks[0][1].id %}
+        {% set _fill_val = s.primary_fill_level %}
+        {% set _fill_view_mode = "inventory_row" %}
+        {% set _fill_hx_target = "#inv-item-row-" ~ s.item.id %}
+        {% include "partials/fill_level_buttons.html" %}
+      {% endif %}
+
       {% if s.stocks or s.unassigned_quantity > 0 %}
         {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
         <form

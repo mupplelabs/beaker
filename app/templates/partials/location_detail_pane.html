@@ -38,8 +38,11 @@
         <div class="mono" style="font-size: 0.78rem; color: var(--cyan); margin-bottom: 3px;">
           {{ breadcrumb }} · {{ location.code }}
         </div>
-        <h2 id="loc-detail-heading" style="margin: 0; font-size: 1.35rem; color: var(--text-bright);">
-          {{ location.name }}
+        <h2 id="loc-detail-heading" style="margin: 0; font-size: 1.35rem; color: var(--text-bright); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span>{{ location.name }}</span>
+          {% if location.location_type and location.location_type.value == "COLLECTION" %}
+            <span class="badge badge-ok" style="font-size: 0.72rem;">{{ icon("square-dashed", size=13) }} <span>{{ t("collections.badge_collection") }}</span></span>
+          {% endif %}
         </h2>
         {% if location.description %}
           <p style="margin: 4px 0 0; font-size: 0.88rem; color: var(--text-secondary);">{{ location.description }}</p>
@@ -130,14 +133,25 @@
             </div>
           </div>
 
-          <div class="field-group">
-            <label for="edit-loc-desc-{{ location.id }}">{{ t("locations.desc_label") }}</label>
-            <input
-              type="text"
-              id="edit-loc-desc-{{ location.id }}"
-              name="description"
-              value="{{ location.description or '' }}"
-            >
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="edit-loc-desc-{{ location.id }}">{{ t("locations.desc_label") }}</label>
+              <input
+                type="text"
+                id="edit-loc-desc-{{ location.id }}"
+                name="description"
+                value="{{ location.description or '' }}"
+              >
+            </div>
+
+            {% set cur_lt = (location.location_type.value if (location.location_type and location.location_type.value is defined) else "STANDARD") %}
+            <div class="field-group">
+              <label for="edit-loc-type-{{ location.id }}">{{ t("collections.type_label") }}</label>
+              <select id="edit-loc-type-{{ location.id }}" name="location_type">
+                <option value="STANDARD" {% if cur_lt == "STANDARD" %}selected{% endif %}>{{ t("collections.type_standard") }}</option>
+                <option value="COLLECTION" {% if cur_lt == "COLLECTION" %}selected{% endif %}>{{ t("collections.type_collection") }}</option>
+              </select>
+            </div>
           </div>
 
           {% if location.image_path %}
@@ -250,6 +264,10 @@
           {% endfor %}
         </div>
       </div>
+    {% endif %}
+
+    {% if location.location_type and location.location_type.value == "COLLECTION" %}
+      {% include "partials/collection_bbox_stage.html" %}
     {% endif %}
 
     <!-- Side-by-Side Orientation Photo & 62x29mm Thermal Label Preview -->

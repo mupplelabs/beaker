@@ -177,6 +177,37 @@ class ImageService:
         )
 
     @classmethod
+    def save_cropped_preview(
+        cls,
+        image_url: str | None,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        padding: float = 0.08,
+    ) -> str | None:
+        """Crop a normalized [0..1] {x, y, w, h} region from an uploaded image and persist `/uploads/crop_*.jpg`."""
+        if not image_url:
+            return None
+        try:
+            cropped = cls.crop_staged_region(
+                image_url,
+                x=max(0.0, min(0.98, float(x))),
+                y=max(0.0, min(0.98, float(y))),
+                w=max(0.02, min(1.0, float(w))),
+                h=max(0.02, min(1.0, float(h))),
+                padding=padding,
+            )
+        except Exception:
+            return None
+        settings = get_settings()
+        settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"crop_{uuid.uuid4().hex[:14]}.jpg"
+        (settings.uploads_dir / filename).write_bytes(cropped.jpeg_bytes)
+        return f"/uploads/{filename}"
+
+    @classmethod
     def resolve_upload_url(cls, upload_url: str | None) -> Path | None:
         if not upload_url or not upload_url.startswith("/uploads/"):
             return None

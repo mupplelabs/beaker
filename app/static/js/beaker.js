@@ -7253,4 +7253,131 @@ document.addEventListener("alpine:init", () => {
       );
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (#13): Interactive Collection Tray Bounding-Box Stage
+  // -----------------------------------------------------------------------
+  Alpine.data("collectionTrayStage", (locationId, initialAnnotations = [], canManage = false) => ({
+    locationId,
+    annotations: Array.isArray(initialAnnotations) ? initialAnnotations : [],
+    canManage: Boolean(canManage),
+    drawMode: false,
+    dragging: false,
+    startPt: null,
+    draftBox: null,
+    hoveredId: null,
+    selectedItemId: "",
+    customLabel: "",
+    saving: false,
+    errorMsg: "",
+
+    toggleDrawMode() {
+      this.drawMode = !this.drawMode;
+      this.dragging = false;
+      this.draftBox = null;
+      this.errorMsg = "";
+    },
+
+    setHovered(ann) {
+      this.hoveredId = ann ? ann.id : null;
+      if (ann && ann.item_id) {
+        const row = document.getElementById(`loc-stock-row-${ann.item_id}`);
+        if (row) row.classList.add("is-tray-highlighted");
+      }
+    },
+
+    clearHovered() {
+      this.hoveredId = null;
+      document
+        .querySelectorAll(".loc-stock-card-row.is-tray-highlighted")
+        .forEach((el) => el.classList.remove("is-tray-highlighted"));
+    },
+
+    _normPoint(evt) {
+      const vp = this.$refs.viewport;
+      if (!vp) return { x: 0, y: 0 };
+      const rect = vp.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+      const y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
+      return { x, y };
+    },
+
+    onPointerDown(evt) {
+      if (!this.drawMode || !this.canManage) return;
+      if (evt.target && evt.target.closest("button")) return;
+      evt.preventDefault();
+      const pt = this._normPoint(evt);
+      this.dragging = true;
+      this.startPt = pt;
+      this.draftBox = { x: pt.x, y: pt.y, w: 0.01, h: 0.01 };
+    },
+
+    onPointerMove(evt) {
+      if (!this.dragging || !this.startPt) return;
+      const pt = this._normPoint(evt);
+      const x0 = Math.min(this.startPt.x, pt.x);
+      const y0 = Math.min(this.startPt.y, pt.y);
+      const w = Math.max(0.015, Math.abs(pt.x - this.startPt.x));
+      const h = Math.max(0.015, Math.abs(pt.y - this.startPt.y));
+      this.draftBox = { x: x0, y: y0, w, h };
+    },
+
+    onPointerUp() {
+      if (!this.dragging) return;
+      this.dragging = false;
+      if (this.draftBox && (this.draftBox.w < 0.02 || this.draftBox.h < 0.02)) {
+        this.draftBox = null;
+      }
+    },
+
+    async saveAnnotation() {
+      if (!this.draftBox || !this.selectedItemId) return;
+      this.saving = true;
+      this.errorMsg = "";
+      try {
+        const resp = await fetch(`/api/locations/${encodeURIComponent(this.locationId)}/annotations`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            x: this.draftBox.x,
+            y: this.draftBox.y,
+            w: this.draftBox.w,
+            h: this.draftBox.h,
+            item_id: Number(this.selectedItemId),
+            label: (this.customLabel || "").trim() || null,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          this.errorMsg = data.detail || "Could not save annotation.";
+          return;
+        }
+        this.annotations = Array.isArray(data.collection_annotations)
+          ? data.collection_annotations
+          : [...this.annotations, data.annotation];
+        this.draftBox = null;
+        this.customLabel = "";
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async removeAnnotation(annId) {
+      if (!annId || !this.canManage) return;
+      try {
+        const resp = await fetch(
+          `/api/locations/${encodeURIComponent(this.locationId)}/annotations/${encodeURIComponent(annId)}`,
+          { method: "DELETE" }
+        );
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          this.annotations = data.collection_annotations || [];
+        }
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      }
+    },
+  }));
 });

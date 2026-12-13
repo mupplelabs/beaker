@@ -1,7 +1,8 @@
 {% set attrs = item.attributes or {} %}
 {% set fp_img = fp_resolved.get("image_url", "") if (fp_resolved is defined and fp_resolved) else "" %}
 {% set fp_id_resolved = fp_resolved.get("id", "") if (fp_resolved is defined and fp_resolved) else "" %}
-{% set thumb_url = (item.image_path if (item.preview_mode and item.preview_mode.value == "UPLOAD" and item.image_path) else (fp_img or item.image_path or "")) %}
+{% set cur_pm = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
+{% set thumb_url = summary.effective_thumb_url or fp_img or item.image_path or "" %}
 {% set mpn_val = attrs.get("mpn", "") %}
 {% set mfr_val = attrs.get("manufacturer", "") %}
 {% set pkg_val = attrs.get("package", "") %}
@@ -68,6 +69,32 @@
         </div>
       </div>
     </div>
+
+    {% if can_update_items and (fp_img or item.crop_image_path or item.image_path) %}
+      <!-- Selectable Item Preview Mode Switcher (FOOTPRINT / CROP / UPLOAD — Issue #13) -->
+      <div class="preview-mode-switcher" role="group" aria-label="{{ t('preview_mode.label') }}">
+        <span class="preview-mode-caption">{{ t("preview_mode.label") }}:</span>
+        {% for pm_key in ["FOOTPRINT", "CROP", "UPLOAD"] %}
+          <form
+            method="POST"
+            action="/items/{{ item.id }}/preview-mode"
+            hx-post="/items/{{ item.id }}/preview-mode"
+            hx-target="#item-detail-drawer-body"
+            hx-swap="innerHTML"
+            style="display: contents;"
+          >
+            <input type="hidden" name="preview_mode" value="{{ pm_key }}">
+            <button
+              type="submit"
+              class="btn preview-mode-btn {{ 'is-active' if cur_pm == pm_key else '' }}"
+              aria-pressed="{{ 'true' if cur_pm == pm_key else 'false' }}"
+            >
+              <span>{{ t("preview_mode." ~ pm_key) }}</span>
+            </button>
+          </form>
+        {% endfor %}
+      </div>
+    {% endif %}
 
     <!-- =====================================================================
          Read & Direct Stock / Location Action Mode
@@ -143,6 +170,18 @@
           </div>
         {% endif %}
       </div>
+
+      {% if (item.plugin_type == "fasteners" or summary.primary_fill_level) and summary.stocks %}
+        <div style="margin-bottom: 12px;">
+          {% set _fill_item_id = item.id %}
+          {% set _fill_loc_id = summary.stocks[0][1].id %}
+          {% set _fill_val = summary.primary_fill_level %}
+          {% set _fill_view_mode = "item_drawer" %}
+          {% set _fill_hx_target = "#item-detail-drawer-body" %}
+          {% set _fill_hx_swap = "innerHTML" %}
+          {% include "partials/fill_level_buttons.html" %}
+        </div>
+      {% endif %}
 
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
       <div class="drawer-location-card">
@@ -252,10 +291,25 @@
 
       <!-- 4. Compact 2-Column Technical Spec Grid (Monospace + Truncation + Tooltip) -->
       <div class="drawer-spec-grid" aria-label="{{ t('item.specs_title') }}">
-        <div class="drawer-spec-cell">
-          <div class="drawer-spec-label">MPN</div>
-          <div class="drawer-spec-value" title="{{ mpn_val or '—' }}">{{ mpn_val or "—" }}</div>
-        </div>
+        {% if item.plugin_type == "fasteners" %}
+          {% for f_key, f_lbl in [
+            ("thread", t("plugins.fasteners.attributes.thread")),
+            ("length", t("plugins.fasteners.attributes.length")),
+            ("head_type", t("plugins.fasteners.attributes.head_type")),
+            ("drive", t("plugins.fasteners.attributes.drive")),
+            ("standard", t("plugins.fasteners.attributes.standard")),
+            ("material", t("plugins.fasteners.attributes.material"))
+          ] %}
+            <div class="drawer-spec-cell">
+              <div class="drawer-spec-label">{{ f_lbl }}</div>
+              <div class="drawer-spec-value" title="{{ attrs.get(f_key) or '—' }}">{{ attrs.get(f_key) or "—" }}</div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="drawer-spec-cell">
+            <div class="drawer-spec-label">MPN</div>
+            <div class="drawer-spec-value" title="{{ mpn_val or '—' }}">{{ mpn_val or "—" }}</div>
+          </div>
 
         <div class="drawer-spec-cell">
           <div class="drawer-spec-label">{{ t("capture.field_manufacturer") }}</div>
@@ -292,6 +346,7 @@
               >PDF / URL ↗</a>
             </div>
           </div>
+        {% endif %}
         {% endif %}
       </div>
 

@@ -44,6 +44,17 @@ class ExportStatus(str, Enum):
     FAILED = "failed"
 
 
+class LocationType(str, Enum):
+    STANDARD = "STANDARD"
+    COLLECTION = "COLLECTION"
+
+
+class ItemPreviewMode(str, Enum):
+    FOOTPRINT = "FOOTPRINT"
+    CROP = "CROP"
+    UPLOAD = "UPLOAD"
+
+
 class Role(SQLModel, table=True):
     __tablename__ = "roles"
 
@@ -82,6 +93,11 @@ class StorageLocation(SQLModel, table=True):
     code: str | None = Field(default=None, unique=True, index=True, max_length=64)
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     image_path: str | None = Field(default=None, max_length=512)
+    location_type: LocationType = Field(default=LocationType.STANDARD, index=True)
+    collection_annotations: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     hardware_config: dict[str, Any] | None = Field(
         default=None,
         sa_column=Column(JSON, nullable=True),
@@ -137,6 +153,8 @@ class Item(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     image_path: str | None = Field(default=None, max_length=512)
+    crop_image_path: str | None = Field(default=None, max_length=512)
+    preview_mode: ItemPreviewMode = Field(default=ItemPreviewMode.FOOTPRINT)
     attachments: list[str] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
