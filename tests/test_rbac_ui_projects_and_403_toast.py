@@ -935,3 +935,66 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     b_after_priv = await client.get("/projects")
     assert "Open Lab Oscilloscope Probe" not in b_after_priv.text
     assert (await client.get(f"/projects/{pub_id}")).status_code == 403
+
+
+async def test_project_detail_unified_header_two_tabs_and_standardized_primary_buttons(
+    rbac_env,
+) -> None:
+    client: AsyncClient = rbac_env["client"]
+    item_id: int = rbac_env["item_id"]
+    client.cookies.set("beaker_user", "alice")
+
+    created = await client.post(
+        "/projects",
+        data={"name": "Unified Workspace Test", "description": "Clean studio tabs", "visibility": "public"},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    pid = int(created.headers["location"].split("?")[0].rsplit("/", 1)[1])
+
+    # 1. Default view activates Bill of Materials tab, bundles readiness into header, removes loose section
+    detail = await client.get(f"/projects/{pid}")
+    assert detail.status_code == 200
+    html = detail.text
+    assert "x-data=\"{ activeTab: 'bom' }\"" in html
+    assert 'data-testid="project-header-readiness"' in html
+    assert 'id="bom-availability-heading"' not in html
+    assert 'id="project-tab-bom"' in html
+    assert 'id="project-tab-settings"' in html
+    assert 'data-testid="project-bom-card"' in html
+    assert 'class="project-settings-stack"' in html
+
+    # Standardized btn-primary across + Add Part, + Add people, and Save Project (no btn-accent inside project workspace)
+    shell_start = html.index('class="project-detail-shell"')
+    shell_end = html.index("</main>", shell_start)
+    shell_html = html[shell_start:shell_end]
+    assert "btn-accent" not in shell_html
+    for btn_id in ("bom-add-btn", "collab-add-btn", "save-project-settings-btn"):
+        idx = shell_html.index(f'id="{btn_id}"')
+        snippet = shell_html[max(0, idx - 80) : idx + 80]
+        assert "btn-primary" in snippet, f"Expected btn-primary on {btn_id}, got: {snippet}"
+
+    # 2. Adding a BOM item keeps activeTab on 'bom' and renders #bom-table inside the unified BOM card
+    await client.post(
+        f"/projects/{pid}/bom/add",
+        data={"item_ref": str(item_id), "required_quantity": "2", "notes": "U1"},
+        follow_redirects=False,
+    )
+    with_bom = await client.get(f"/projects/{pid}?saved=bom_added")
+    assert "x-data=\"{ activeTab: 'bom' }\"" in with_bom.text
+    assert 'id="bom-table"' in with_bom.text
+    assert 'id="project-checkout-btn"' in with_bom.text
+
+    # 3. PRG redirects from settings/visibility/collaborators or ?tab=settings auto-activate 'settings' tab
+    settings_view = await client.get(f"/projects/{pid}?saved=visibility_updated")
+    assert "x-data=\"{ activeTab: 'settings' }\"" in settings_view.text
+    explicit_tab = await client.get(f"/projects/{pid}?tab=settings")
+    assert "x-data=\"{ activeTab: 'settings' }\"" in explicit_tab.text
+
+    # 4. Responsive CSS rules cover Desktop (1440x900) grids and Mobile (375x812) single-column collapse
+    css_resp = await client.get("/static/css/beaker.css")
+    assert css_resp.status_code == 200
+    css = css_resp.text
+    assert ".project-settings-stack" in css and "max-inline-size: 48rem;" in css
+    assert "@media (max-width: 820px)" in css
+    assert "@media (max-width: 640px)" in css

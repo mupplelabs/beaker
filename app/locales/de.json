@@ -263,7 +263,12 @@
     "danger_visibility_confirm_to_private": "Projekt „{name}“ auf Private stellen? Nur noch du, direkte Collaborators und Admins haben Zugriff.",
     "danger_delete_title": "Delete project",
     "danger_delete_desc": "Permanently delete this project and its BOM. This cannot be undone.",
-    "danger_delete_btn": "Delete project"
+    "danger_delete_btn": "Delete project",
+    "tab_bom": "Bill of Materials",
+    "tab_access_settings": "Access & Settings",
+    "tab_access_readonly": "Access & Collaborators",
+    "header_bom_items_label": "BOM-Positionen",
+    "header_parts_count": "{count} Bauteil(e)"
   },
   "scanner": {
     "modal_title": "Lagerfach- oder Bauteil-QR scannen",

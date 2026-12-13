@@ -7,502 +7,615 @@
 {% set allow_manage_collabs = can_manage_project_collaborators if can_manage_project_collaborators is defined else false %}
 {% set proj_vis = (project.visibility or "private") | lower %}
 {% set eff_role = effective_project_role if effective_project_role is defined else ("owner" if allow_manage_collabs else ("editor" if allow_edit_proj else "viewer")) %}
-<div class="page-header">
-  <div>
-    <a href="/projects" style="font-size: 0.82rem; color: var(--cyan); text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
-      {{ icon("chevron-left", size=14) }} <span>{{ t("projects.back_to_list") }}</span>
-    </a>
-    <h1 style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-      <span>{{ project.name }}</span>
-      <span class="badge badge-info" style="font-size: 0.75rem;">{{ t("projects.status_" ~ project.status.value) }}</span>
+{% set qp_tab = request.query_params.get("tab", "") if request is defined else "" %}
+{% set settings_saved_flags = ("updated", "collaborator_added", "collaborator_role_updated", "collaborator_removed", "visibility_updated") %}
+{% set settings_error_flags = ("user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}
+{% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else "bom" %}
+
+<div class="project-detail-shell" x-data="{ activeTab: '{{ initial_tab }}' }">
+  <a href="/projects" class="project-breadcrumb">
+    {{ icon("chevron-left", size=14) }} <span>{{ t("projects.back_to_list") }}</span>
+  </a>
+
+  {# ---------- Unified Project Header (no loose intermediate sections) ---------- #}
+  <header class="project-detail-header">
+    <div class="project-detail-header-main">
+      <div class="project-detail-title-row">
+        <h1 class="project-detail-title">{{ project.name }}</h1>
+        <span class="badge badge-info" style="font-size: 0.74rem;">{{ t("projects.status_" ~ project.status.value) }}</span>
+        {% if proj_vis == "public" %}
+          <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.72rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
+        {% else %}
+          <span class="badge mono" data-project-visibility="private" style="font-size: 0.72rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
+        {% endif %}
+        <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.72rem;">
+          {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
+        </span>
+        {% if project_owner is defined and project_owner and project.owner_user_id != current_user.id %}
+          <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ project_owner.display_name or project_owner.username }}</span></span>
+        {% endif %}
+      </div>
+
+      {% if project.description %}
+        <p class="project-detail-desc">{{ project.description }}</p>
+      {% endif %}
+
       {% if proj_vis == "public" %}
-        <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.72rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
-      {% else %}
-        <span class="badge mono" data-project-visibility="private" style="font-size: 0.72rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
-      {% endif %}
-      <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.72rem;">
-        {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
-      </span>
-      {% if project_owner is defined and project_owner %}
-        <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ project_owner.display_name or project_owner.username }}</span></span>
-      {% endif %}
-    </h1>
-    {% if project.description %}
-      <p class="page-subtitle">{{ project.description }}</p>
-    {% endif %}
-    {% if proj_vis == "public" %}
-      <p data-testid="project-public-info" style="margin: 6px 0 0; font-size: 0.82rem; color: var(--cyan); display: inline-flex; align-items: center; gap: 6px;">
-        {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
-      </p>
-    {% endif %}
-  </div>
-</div>
-
-{% if eff_role == "viewer" %}
-  <div class="alert-banner" role="status" data-testid="project-viewer-readonly-notice" style="margin-bottom: 14px; border-color: var(--border-subtle);">
-    <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-secondary);">
-      {{ icon("lock", size=15) }} <span>{{ t("projects.view_only_banner") }}</span>
-    </span>
-  </div>
-{% endif %}
-
-{# ---------- Feedback banners (PRG flags) ---------- #}
-{% if proj_saved %}
-  <div class="alert-banner alert-banner-emerald" role="status">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.saved_" ~ proj_saved) }}</span></strong>
-  </div>
-{% endif %}
-{% if proj_error %}
-  <div class="alert-banner alert-banner-amber" role="alert">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }}
-      <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
-    </strong>
-  </div>
-{% endif %}
-{% if flagged_count is not none %}
-  <div class="alert-banner alert-banner-emerald" role="status" id="restock-flagged-banner">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("shopping-cart", size=16) }} <span>{{ t("projects.restock_flagged_msg", count=flagged_count) }}</span></strong>
-    <a href="/restock" class="btn" style="margin-inline-start: auto;">{{ t("projects.open_restock_btn") }}</a>
-  </div>
-{% endif %}
-{% if checked_out_qty is not none %}
-  <div class="alert-banner {{ 'alert-banner-amber' if short_count else 'alert-banner-emerald' }}" role="status" id="checkout-result-banner">
-    <div>
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check-circle", size=16) }} <span>{{ t("projects.checkout_done_msg", qty=checked_out_qty | qty) }}</span></strong>
-      {% if short_count %}
-        <div style="font-size: 0.86rem; margin-top: 4px;">{{ t("projects.checkout_short_msg", count=short_count) }}</div>
-      {% endif %}
-      {% if lit_count is not none %}
-        <div style="font-size: 0.86rem; margin-top: 4px;">{{ icon("lightbulb", size=13) }} {{ t("hardware.result_on", count=lit_count) }}{% if lit_failed_count %} · {{ t("projects.checkout_lit_failed", count=lit_failed_count) }}{% endif %}</div>
-      {% endif %}
-    </div>
-  </div>
-{% endif %}
-
-{# ---------- Availability summary + primary action ---------- #}
-<section class="panel" aria-labelledby="bom-availability-heading" style="margin-bottom: 16px;">
-  <div style="display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-    <div>
-      <h2 id="bom-availability-heading" style="margin: 0 0 6px; font-size: 1.05rem;">{{ t("projects.availability_title") }}</h2>
-      {% if not availability.lines %}
-        <span class="badge mono">{{ t("projects.status_empty_bom") }}</span>
-      {% elif availability.overall_status == "ok" %}
-        <span class="badge badge-ok" style="font-size: 0.9rem;" data-overall-status="ok">{{ icon("check-circle", size=15) }} <span>{{ t("projects.overall_ok") }}</span></span>
-      {% elif availability.overall_status == "partial" %}
-        <span class="badge badge-warn" style="font-size: 0.9rem;" data-overall-status="partial">{{ icon("alert-triangle", size=15) }} <span>{{ t("projects.overall_partial", count=shortage_lines | length) }}</span></span>
-      {% else %}
-        <span class="badge badge-danger" style="font-size: 0.9rem;" data-overall-status="missing">{{ icon("x", size=15) }} <span>{{ t("projects.overall_missing", count=shortage_lines | length) }}</span></span>
-      {% endif %}
-      {% if availability.lines %}
-        <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 6px;">
-          {{ t("projects.counts_line", ok=availability.ok_count, partial=availability.partial_count, missing=availability.missing_count) }}
-        </div>
-      {% endif %}
-    </div>
-
-    {% if availability.lines %}
-      <div style="display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap;">
-        {% if can_trigger_hardware and hw_capable_bin_count %}
-          <div style="display: inline-flex; flex-direction: column; gap: 4px;">
-            <button
-              type="button"
-              class="btn"
-              hx-post="/projects/{{ project.id }}/illuminate"
-              hx-target="#project-pbl-result"
-              hx-swap="innerHTML"
-              hx-disabled-elt="this"
-              style="min-block-size: var(--touch-min);"
-            >
-              {{ icon("lightbulb", size=15) }} <span>{{ t("projects.illuminate_all_btn", count=hw_capable_bin_count) }}</span>
-            </button>
-            <span id="project-pbl-result"></span>
-          </div>
-        {% endif %}
-
-        {% if allow_edit_proj and shortage_lines %}
-          <form action="/projects/{{ project.id }}/restock-shortages" method="POST">
-            <button type="submit" class="btn" id="restock-all-shortages-btn" style="min-block-size: var(--touch-min);">
-              {{ icon("shopping-cart", size=15) }} <span>{{ t("projects.restock_all_btn", count=shortage_lines | length) }}</span>
-            </button>
-          </form>
-        {% endif %}
-
-        {% if allow_edit_proj %}
-          <form
-            action="/projects/{{ project.id }}/checkout"
-            method="POST"
-            id="project-checkout-form"
-            onsubmit="return window.confirm({{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }});"
-            style="display: inline-flex; flex-direction: column; gap: 6px; align-items: flex-end;"
-          >
-            <button type="submit" class="btn btn-primary" id="project-checkout-btn" style="min-block-size: var(--touch-min);" {% if availability.ok_count + availability.partial_count == 0 %}disabled{% endif %}>
-              {{ icon("package", size=16) }} <span>{{ t("projects.checkout_btn") }}</span>
-            </button>
-            {% if can_trigger_hardware %}
-              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-secondary); min-block-size: 32px;">
-                <input type="checkbox" name="illuminate" value="1" {% if hw_capable_bin_count %}checked{% endif %}>
-                <span>{{ t("projects.checkout_illuminate_label") }}</span>
-              </label>
-            {% endif %}
-          </form>
-        {% endif %}
-      </div>
-    {% endif %}
-  </div>
-  {% if availability.lines and shortage_lines %}
-    <p style="margin: 10px 0 0; font-size: 0.8rem; color: var(--text-secondary);">{{ t("projects.checkout_partial_hint") }}</p>
-  {% endif %}
-</section>
-
-{# ---------- BOM table ---------- #}
-<section aria-labelledby="bom-table-heading" style="margin-bottom: 16px;">
-  <h2 id="bom-table-heading" style="font-size: 1.05rem; margin: 0 0 10px;">{{ t("projects.bom_title") }}</h2>
-  {% if availability.lines %}
-    <div class="data-table-wrap">
-      <table class="data-table" id="bom-table">
-        <thead>
-          <tr>
-            <th scope="col">{{ t("projects.col_item") }}</th>
-            <th scope="col" class="num-col">{{ t("projects.col_required") }}</th>
-            <th scope="col" class="num-col">{{ t("projects.col_available") }}</th>
-            <th scope="col">{{ t("projects.col_availability") }}</th>
-            <th scope="col">{{ t("projects.col_bins") }}</th>
-            {% if allow_edit_proj %}<th scope="col">{{ t("projects.col_actions") }}</th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for ln in availability.lines %}
-            <tr data-bom-id="{{ ln.bom.id }}" data-bom-status="{{ ln.status }}">
-              <td>
-                <a href="/items/{{ ln.item.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ ln.item.name }}</a>
-                <div style="font-size: 0.76rem; color: var(--text-secondary);">
-                  <span class="mono">{{ ln.item.code }}</span>
-                  {% if ln.bom.notes %} · <span class="mono" title="{{ ln.bom.notes }}">{{ ln.bom.notes }}</span>{% endif %}
-                </div>
-              </td>
-              <td class="num-col mono">{{ ln.required | qty }} <span style="color: var(--text-secondary);">{{ ln.item.unit }}</span></td>
-              <td class="num-col mono">{{ ln.available | qty }}</td>
-              <td>
-                {% if ln.status == "ok" %}
-                  <span class="badge badge-ok">{{ icon("check-circle", size=13) }} <span>{{ t("projects.avail_ok") }}</span></span>
-                {% elif ln.status == "partial" %}
-                  <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("projects.avail_short_by", qty=ln.shortage | qty) }}</span></span>
-                {% else %}
-                  <span class="badge badge-danger">{{ icon("x", size=13) }} <span>{{ t("projects.avail_missing") }}</span></span>
-                {% endif %}
-                {% if ln.item.restock_status.value != "OK" %}
-                  <span class="badge badge-info" style="margin-top: 4px;">{{ icon("shopping-cart", size=12) }} <span>{{ t("projects.on_restock_" ~ ln.item.restock_status.value | lower) }}</span></span>
-                {% endif %}
-              </td>
-              <td style="font-size: 0.78rem;">
-                {% for st, loc, crumb in ln.summary.stocks if st.quantity > 0 %}
-                  <div><a href="/locations/{{ loc.id }}" style="color: var(--cyan); text-decoration: none;">{{ crumb }}</a> <span class="mono" style="color: var(--text-secondary);">({{ st.quantity | qty }})</span></div>
-                {% else %}
-                  <span style="color: var(--text-secondary);">—</span>
-                {% endfor %}
-              </td>
-              {% if allow_edit_proj %}
-                <td>
-                  <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                    <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/update" method="POST" style="display: inline-flex; gap: 4px; align-items: center;">
-                      <label for="bom-qty-{{ ln.bom.id }}" class="visually-hidden">{{ t("projects.col_required") }}</label>
-                      <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-{{ ln.bom.id }}" name="required_quantity" value="{{ ln.required | qty }}" class="mono" style="inline-size: 76px;" required>
-                      <input type="hidden" name="notes" value="{{ ln.bom.notes or '' }}">
-                      <button type="submit" class="btn" style="min-block-size: 36px;">{{ t("projects.update_qty_btn") }}</button>
-                    </form>
-                    {% if ln.shortage > 0 and ln.item.restock_status.value == "OK" %}
-                      <form action="/projects/{{ project.id }}/restock-shortages" method="POST">
-                        <input type="hidden" name="bom_id" value="{{ ln.bom.id }}">
-                        <button type="submit" class="btn" style="min-block-size: 36px;" title="{{ t('projects.restock_line_btn') }}">
-                          {{ icon("shopping-cart", size=14) }} <span>{{ t("projects.restock_line_btn") }}</span>
-                        </button>
-                      </form>
-                    {% endif %}
-                    <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/delete" method="POST" style="margin-inline-start: 8px;">
-                      <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('projects.remove_line_btn') }}: {{ ln.item.name }}" title="{{ t('projects.remove_line_btn') }}">{{ icon("trash", size=15) }}</button>
-                    </form>
-                  </div>
-                </td>
-              {% endif %}
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <div class="empty-state">
-      <h3 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center; margin: 0 0 6px;">{{ icon("clipboard-list", size=18) }} <span>{{ t("projects.bom_empty_title") }}</span></h3>
-      <p style="margin: 0;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
-    </div>
-  {% endif %}
-
-  {% if allow_edit_proj %}
-    <form action="/projects/{{ project.id }}/bom/add" method="POST" class="panel" id="bom-add-form" style="margin-top: 12px; display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap;">
-      <div class="field-group" style="flex: 2 1 260px; margin: 0;">
-        <label for="bom-item-ref">{{ t("projects.field_item") }} *</label>
-        <input type="text" id="bom-item-ref" name="item_ref" list="bom-item-options" required autocomplete="off" placeholder="{{ t('projects.field_item_placeholder') }}">
-        <datalist id="bom-item-options">
-          {% for it in picker_items %}
-            <option value="{{ it.code }}">{{ it.name }}</option>
-          {% endfor %}
-        </datalist>
-      </div>
-      <div class="field-group" style="flex: 0 1 110px; margin: 0;">
-        <label for="bom-qty-new">{{ t("projects.col_required") }} *</label>
-        <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-new" name="required_quantity" value="1" class="mono" required>
-      </div>
-      <div class="field-group" style="flex: 1 1 180px; margin: 0;">
-        <label for="bom-notes-new">{{ t("projects.field_designators") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
-        <input type="text" id="bom-notes-new" name="notes" maxlength="255" placeholder="R1, R2, R5" class="mono">
-      </div>
-      <button type="submit" class="btn btn-accent" id="bom-add-btn" style="min-block-size: var(--touch-min);">
-        {{ icon("plus", size=16) }} <span>{{ t("projects.add_line_btn") }}</span>
-      </button>
-    </form>
-  {% endif %}
-</section>
-
-{# ---------- Access & Collaborators (compact GitHub-inspired card) ---------- #}
-<section
-  class="panel"
-  id="project-access-card"
-  data-testid="project-access-card"
-  aria-labelledby="project-collabs-heading"
-  style="max-inline-size: 720px; margin-bottom: 16px;"
->
-  <h2 id="project-collabs-heading" style="margin: 0 0 10px; font-size: 1rem; display: inline-flex; align-items: center; gap: 6px;">
-    {{ icon("user", size=15) }}
-    <span>{{ t("projects.collaborators_title") }}</span>
-  </h2>
-
-  {# 1. Dynamic visibility status banner row #}
-  <div
-    data-testid="project-access-visibility-status"
-    style="display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-editor); border: 1px solid var(--border-subtle); font-size: 0.83rem; color: var(--text-secondary); margin-bottom: 14px;"
-  >
-    <span style="color: {{ 'var(--cyan)' if proj_vis == 'public' else 'var(--text-bright)' }}; flex-shrink: 0; margin-top: 1px;">
-      {{ icon("globe" if proj_vis == "public" else "lock", size=15) }}
-    </span>
-    <span>{{ t("projects.access_status_public") if proj_vis == "public" else t("projects.access_status_private") }}</span>
-  </div>
-
-  {# 2. Add people section (Owner & Admin only, always rendered) #}
-  {% if allow_manage_collabs %}
-    <div id="project-collaborators-panel" data-testid="project-add-people-section" style="margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle);">
-      <h3 style="margin: 0 0 8px; font-size: 0.88rem; color: var(--text-bright);">{{ t("projects.collab_add_section_title") }}</h3>
-      <form
-        action="/projects/{{ project.id }}/collaborators"
-        method="POST"
-        id="project-collaborator-add-form"
-        style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;"
-      >
-        <label for="collab-user-select" style="font-size: 0.83rem; font-weight: 600; color: var(--text-secondary); white-space: nowrap;">
-          {{ t("projects.collab_user_label") }}
-        </label>
-        <select
-          id="collab-user-select"
-          name="user_id"
-          style="flex: 2 1 210px; min-block-size: var(--touch-min);"
-          {% if collaborator_candidates %}required{% else %}disabled{% endif %}
-        >
-          {% if collaborator_candidates %}
-            {% for u in collaborator_candidates %}
-              <option value="{{ u.id }}">{{ u.username }}{% if u.display_name and u.display_name != u.username %} ({{ u.display_name }}){% endif %}</option>
-            {% endfor %}
-          {% else %}
-            <option value="">{{ t("projects.collab_user_placeholder_empty") }}</option>
-          {% endif %}
-        </select>
-        <label for="collab-role-select" class="visually-hidden">{{ t("projects.collab_role_label") }}</label>
-        <select
-          id="collab-role-select"
-          name="access_level"
-          style="flex: 0 1 125px; min-block-size: var(--touch-min);"
-          {% if not collaborator_candidates %}disabled{% endif %}
-        >
-          <option value="editor" selected>{{ t("projects.collab_role_editor") }}</option>
-          <option value="viewer">{{ t("projects.collab_role_viewer") }}</option>
-        </select>
-        <button
-          type="submit"
-          class="btn btn-primary"
-          id="collab-add-btn"
-          style="min-block-size: var(--touch-min); white-space: nowrap;"
-          {% if not collaborator_candidates %}disabled{% endif %}
-        >
-          {{ icon("plus", size=15) }} <span>{{ t("projects.collab_add_btn") }}</span>
-        </button>
-      </form>
-      {% if not collaborator_candidates %}
-        <p data-testid="collab-no-candidates-hint" style="margin: 8px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
-          {{ t("projects.collaborators_no_candidates") }}
+        <p data-testid="project-public-info" style="margin: 6px 0 0; font-size: 0.8rem; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 6px;">
+          {{ icon("globe", size=13) }} <span>{{ t("projects.visibility_public_info") }}</span>
         </p>
       {% endif %}
     </div>
-  {% endif %}
 
-  {# 3. Manage access section (editable for Owner/Admin, read-only for Editor/Viewer) #}
-  <div data-testid="project-manage-access-section">
-    <h3 style="margin: 0 0 8px; font-size: 0.88rem; color: var(--text-bright);">{{ t("projects.collab_manage_section_title") }}</h3>
-    {% if project_collaborators %}
-      <div style="border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-editor);">
-        {% for cv in project_collaborators %}
-          {% set c_level = cv.collaborator.access_level %}
-          <div
-            data-collaborator-username="{{ cv.user.username }}"
-            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; flex-wrap: wrap;{% if not loop.first %} border-top: 1px solid var(--border-subtle);{% endif %}"
-          >
-            <div style="display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0;">
-              <span style="color: var(--text-secondary); flex-shrink: 0;">{{ icon("user", size=15) }}</span>
-              <span style="font-size: 0.86rem; color: var(--text-bright);">
-                <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
-              </span>
-            </div>
-
-            {% if allow_manage_collabs %}
-              <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <form
-                  action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/role"
-                  method="POST"
-                  style="margin: 0; display: inline-flex; align-items: center;"
-                >
-                  <label for="collab-role-{{ cv.user.id }}" class="visually-hidden">{{ t("projects.collab_role_label") }} ({{ cv.user.username }})</label>
-                  <select
-                    id="collab-role-{{ cv.user.id }}"
-                    name="access_level"
-                    onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"
-                    style="min-block-size: var(--touch-min); inline-size: auto;"
-                  >
-                    <option value="editor" {% if c_level == "editor" %}selected{% endif %}>{{ t("projects.collab_role_editor") }}</option>
-                    <option value="viewer" {% if c_level == "viewer" %}selected{% endif %}>{{ t("projects.collab_role_viewer") }}</option>
-                  </select>
-                </form>
-                <form action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/remove" method="POST" style="margin: 0;">
-                  <button
-                    type="submit"
-                    class="btn"
-                    style="min-block-size: var(--touch-min); font-size: 0.82rem; color: var(--danger);"
-                    aria-label="{{ t('projects.collab_remove_btn') }}: {{ cv.user.username }}"
-                  >{{ t("projects.collab_remove_btn") }}</button>
-                </form>
-              </div>
-            {% else %}
-              <span class="badge badge-info mono" style="font-size: 0.72rem;">
-                {{ t("projects.collab_role_" ~ c_level) }}
-              </span>
-            {% endif %}
-          </div>
-        {% endfor %}
+    {# Compact framed Stock Availability telemetry inside header #}
+    <div class="project-header-readiness" data-testid="project-header-readiness">
+      <div class="project-readiness-metric">
+        <span class="project-readiness-label">{{ t("projects.header_bom_items_label") }}</span>
+        <span class="project-readiness-value mono">{{ t("projects.header_parts_count", count=availability.lines | length) }}</span>
       </div>
-    {% else %}
-      <p data-testid="collab-empty-row" style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">
-        {{ t("projects.collaborators_empty") }}
-      </p>
-    {% endif %}
-  </div>
-</section>
-
-{# ---------- Project settings (routine metadata only) ---------- #}
-{% if allow_edit_proj %}
-  <details class="panel" id="project-settings-panel" data-testid="project-settings-panel" style="max-inline-size: 720px; margin-bottom: 16px;">
-    <summary style="cursor: pointer; font-weight: 700; min-block-size: var(--touch-min); display: inline-flex; align-items: center; gap: 6px;">
-      {{ icon("edit", size=15) }} <span>{{ t("projects.edit_title") }}</span>
-    </summary>
-    <form action="/projects/{{ project.id }}/update" method="POST" style="margin-top: 12px;">
-      <div class="field-row-2">
-        <div class="field-group">
-          <label for="edit-project-name">{{ t("projects.field_name") }} *</label>
-          <input type="text" id="edit-project-name" name="name" value="{{ project.name }}" required maxlength="160">
-        </div>
-        <div class="field-group">
-          <label for="edit-project-status">{{ t("projects.col_status") }}</label>
-          <select id="edit-project-status" name="status" style="min-block-size: var(--touch-min);">
-            {% for st in project_statuses %}
-              <option value="{{ st }}" {% if project.status.value == st %}selected{% endif %}>{{ t("projects.status_" ~ st) }}</option>
-            {% endfor %}
-          </select>
-        </div>
-      </div>
-      <div class="field-group">
-        <label for="edit-project-desc">{{ t("projects.field_description") }}</label>
-        <textarea id="edit-project-desc" name="description" rows="2">{{ project.description or "" }}</textarea>
-      </div>
-      <div style="display: flex; justify-content: flex-end;">
-        <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);">{{ icon("check", size=16) }} <span>{{ t("projects.save_btn") }}</span></button>
-      </div>
-    </form>
-  </details>
-{% endif %}
-
-{# ---------- Calm GitHub-style Danger Zone card (Owner & Admin only) ---------- #}
-{% if allow_manage_collabs %}
-  {% set next_vis = "public" if proj_vis == "private" else "private" %}
-  {% set vis_confirm_msg = t("projects.danger_visibility_confirm_to_public", name=project.name) if proj_vis == "private" else t("projects.danger_visibility_confirm_to_private", name=project.name) %}
-  <section
-    class="panel danger-zone-panel"
-    id="project-danger-zone"
-    data-testid="project-danger-zone"
-    aria-labelledby="project-danger-zone-heading"
-    style="max-inline-size: 720px;"
-  >
-    <h2 id="project-danger-zone-heading" style="margin: 0 0 6px; font-size: 1rem; color: var(--text-bright);">
-      {{ t("projects.danger_zone_heading") }}
-    </h2>
-    <div class="danger-zone-list">
-      <div class="danger-zone-row" data-testid="danger-zone-visibility-row">
-        <div style="min-inline-size: 220px; flex: 1 1 260px;">
-          <label for="project-public-visibility-switch" style="display: block; font-weight: 700; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px; cursor: pointer;">{{ t("projects.danger_visibility_title") }}</label>
-          <span style="font-size: 0.82rem; color: var(--text-secondary);">
-            {{ t("projects.danger_visibility_currently_public") if proj_vis == "public" else t("projects.danger_visibility_currently_private") }}
+      <div class="project-header-vdivider" aria-hidden="true"></div>
+      <div class="project-readiness-metric">
+        <span class="project-readiness-label">{{ t("projects.availability_title") }}</span>
+        {% if not availability.lines %}
+          <span class="project-readiness-value mono" style="color: var(--text-secondary); font-weight: 500;">{{ t("projects.status_empty_bom") }}</span>
+        {% elif availability.overall_status == "ok" %}
+          <span class="project-readiness-value" data-overall-status="ok" style="color: var(--emerald);">
+            {{ icon("check-circle", size=14) }} <span>{{ t("projects.avail_ok") }}</span>
           </span>
-        </div>
-        <form
-          action="/projects/{{ project.id }}/visibility"
-          method="POST"
-          id="project-visibility-form"
-          style="margin: 0; display: inline-flex; align-items: center; gap: 10px;"
-        >
-          <input type="hidden" name="visibility" id="project-visibility-input" value="{{ next_vis }}">
-          <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" aria-hidden="true">
-            {{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}
+        {% elif availability.overall_status == "partial" %}
+          <span class="project-readiness-value" data-overall-status="partial" style="color: var(--amber);">
+            {{ icon("alert-triangle", size=14) }} <span>{{ t("projects.overall_partial", count=shortage_lines | length) }}</span>
           </span>
-          <label class="settings-switch" for="project-public-visibility-switch" style="min-block-size: var(--touch-min);">
-            <input
-              type="checkbox"
-              role="switch"
-              id="project-public-visibility-switch"
-              aria-label="{{ t('projects.danger_visibility_title') }}"
-              {% if proj_vis == "public" %}checked{% endif %}
-              onchange="if (!window.confirm({{ vis_confirm_msg | tojson | forceescape }})) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
-            >
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </label>
-        </form>
-      </div>
-
-      <div class="danger-zone-row" data-testid="danger-zone-delete-row">
-        <div style="min-inline-size: 220px; flex: 1 1 260px;">
-          <strong style="display: block; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px;">{{ t("projects.danger_delete_title") }}</strong>
-          <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ t("projects.danger_delete_desc") }}</span>
-        </div>
-        <form
-          action="/projects/{{ project.id }}/delete"
-          method="POST"
-          id="project-delete-form"
-          style="margin: 0;"
-          onsubmit="return window.confirm({{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
-        >
-          <button
-            type="submit"
-            class="btn btn-danger"
-            id="project-delete-btn"
-            style="min-block-size: var(--touch-min); white-space: nowrap;"
-          >
-            {{ t("projects.danger_delete_btn") }}
-          </button>
-        </form>
+        {% else %}
+          <span class="project-readiness-value" data-overall-status="missing" style="color: var(--danger);">
+            {{ icon("x", size=14) }} <span>{{ t("projects.overall_missing", count=shortage_lines | length) }}</span>
+          </span>
+        {% endif %}
       </div>
     </div>
+  </header>
+
+  {% if eff_role == "viewer" %}
+    <div class="alert-banner" role="status" data-testid="project-viewer-readonly-notice" style="margin-bottom: 14px; border-color: var(--border-faint);">
+      <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; color: var(--text-secondary);">
+        {{ icon("lock", size=15) }} <span>{{ t("projects.view_only_banner") }}</span>
+      </span>
+    </div>
+  {% endif %}
+
+  {# ---------- Feedback banners (PRG flags) ---------- #}
+  {% if proj_saved %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.saved_" ~ proj_saved) }}</span></strong>
+    </div>
+  {% endif %}
+  {% if proj_error %}
+    <div class="alert-banner alert-banner-amber" role="alert">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }}
+        <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
+      </strong>
+    </div>
+  {% endif %}
+  {% if flagged_count is not none %}
+    <div class="alert-banner alert-banner-emerald" role="status" id="restock-flagged-banner">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("shopping-cart", size=16) }} <span>{{ t("projects.restock_flagged_msg", count=flagged_count) }}</span></strong>
+      <a href="/restock" class="btn" style="margin-inline-start: auto;">{{ t("projects.open_restock_btn") }}</a>
+    </div>
+  {% endif %}
+  {% if checked_out_qty is not none %}
+    <div class="alert-banner {{ 'alert-banner-amber' if short_count else 'alert-banner-emerald' }}" role="status" id="checkout-result-banner">
+      <div>
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check-circle", size=16) }} <span>{{ t("projects.checkout_done_msg", qty=checked_out_qty | qty) }}</span></strong>
+        {% if short_count %}
+          <div style="font-size: 0.86rem; margin-top: 4px;">{{ t("projects.checkout_short_msg", count=short_count) }}</div>
+        {% endif %}
+        {% if lit_count is not none %}
+          <div style="font-size: 0.86rem; margin-top: 4px;">{{ icon("lightbulb", size=13) }} {{ t("hardware.result_on", count=lit_count) }}{% if lit_failed_count %} · {{ t("projects.checkout_lit_failed", count=lit_failed_count) }}{% endif %}</div>
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+
+  {# ---------- Clean Two-Tab Navigation ---------- #}
+  <div class="project-tabs-bar" role="tablist" aria-label="{{ project.name }}">
+    <button
+      type="button"
+      role="tab"
+      id="project-tab-bom"
+      class="project-tab-btn"
+      :class="{ 'is-active': activeTab === 'bom' }"
+      :aria-selected="(activeTab === 'bom').toString()"
+      aria-controls="project-panel-bom"
+      @click="activeTab = 'bom'"
+    >
+      {{ icon("clipboard-list", size=15) }}
+      <span>{{ t("projects.tab_bom") }}</span>
+      <span class="project-tab-counter mono">{{ availability.lines | length }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="project-tab-settings"
+      class="project-tab-btn"
+      :class="{ 'is-active': activeTab === 'settings' }"
+      :aria-selected="(activeTab === 'settings').toString()"
+      aria-controls="project-panel-settings"
+      @click="activeTab = 'settings'"
+    >
+      {{ icon("settings", size=15) }}
+      <span>{{ t("projects.tab_access_settings") if allow_edit_proj else t("projects.tab_access_readonly") }}</span>
+    </button>
+  </div>
+
+  {# ========================================================================
+     TAB 1: Bill of Materials (Single full-width 1px hairline card)
+     ======================================================================== #}
+  <section
+    id="project-panel-bom"
+    role="tabpanel"
+    aria-labelledby="project-tab-bom"
+    x-show="activeTab === 'bom'"
+    {% if initial_tab != "bom" %}x-cloak{% endif %}
+  >
+    <div class="project-card" data-testid="project-bom-card">
+      <div class="project-card-header">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <h2 class="project-card-title" id="bom-table-heading">
+            <span>{{ t("projects.bom_title") }}</span>
+            <span class="project-tab-counter mono">{{ availability.lines | length }}</span>
+          </h2>
+          {% if availability.lines %}
+            <span style="font-size: 0.78rem; color: var(--text-secondary);">
+              {{ t("projects.counts_line", ok=availability.ok_count, partial=availability.partial_count, missing=availability.missing_count) }}
+            </span>
+          {% endif %}
+        </div>
+
+        {% if availability.lines %}
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            {% if can_trigger_hardware and hw_capable_bin_count %}
+              <div style="display: inline-flex; align-items: center; gap: 6px;">
+                <button
+                  type="button"
+                  class="btn"
+                  hx-post="/projects/{{ project.id }}/illuminate"
+                  hx-target="#project-pbl-result"
+                  hx-swap="innerHTML"
+                  hx-disabled-elt="this"
+                  style="min-block-size: var(--touch-min);"
+                >
+                  {{ icon("lightbulb", size=15) }} <span>{{ t("projects.illuminate_all_btn", count=hw_capable_bin_count) }}</span>
+                </button>
+                <span id="project-pbl-result"></span>
+              </div>
+            {% endif %}
+
+            {% if allow_edit_proj and shortage_lines %}
+              <form action="/projects/{{ project.id }}/restock-shortages" method="POST" style="margin: 0;">
+                <button type="submit" class="btn" id="restock-all-shortages-btn" style="min-block-size: var(--touch-min);">
+                  {{ icon("shopping-cart", size=15) }} <span>{{ t("projects.restock_all_btn", count=shortage_lines | length) }}</span>
+                </button>
+              </form>
+            {% endif %}
+
+            {% if allow_edit_proj %}
+              <form
+                action="/projects/{{ project.id }}/checkout"
+                method="POST"
+                id="project-checkout-form"
+                onsubmit="return window.confirm({{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }});"
+                style="margin: 0; display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap;"
+              >
+                {% if can_trigger_hardware and hw_capable_bin_count %}
+                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;">
+                    <input type="checkbox" name="illuminate" value="1" checked>
+                    <span>{{ t("projects.checkout_illuminate_label") }}</span>
+                  </label>
+                {% endif %}
+                <button
+                  type="submit"
+                  class="btn btn-primary"
+                  id="project-checkout-btn"
+                  style="min-block-size: var(--touch-min);"
+                  {% if availability.ok_count + availability.partial_count == 0 %}disabled{% endif %}
+                >
+                  {{ icon("package", size=15) }} <span>{{ t("projects.checkout_btn") }}</span>
+                </button>
+              </form>
+            {% endif %}
+          </div>
+        {% endif %}
+      </div>
+
+      {# Inline + Add Part Bar at top of the BOM card #}
+      {% if allow_edit_proj %}
+        <form action="/projects/{{ project.id }}/bom/add" method="POST" class="project-bom-add-bar" id="bom-add-form">
+          <div class="field-group">
+            <label for="bom-item-ref">{{ t("projects.field_item") }} *</label>
+            <input type="text" id="bom-item-ref" name="item_ref" list="bom-item-options" required autocomplete="off" placeholder="{{ t('projects.field_item_placeholder') }}">
+            <datalist id="bom-item-options">
+              {% for it in picker_items %}
+                <option value="{{ it.code }}">{{ it.name }}</option>
+              {% endfor %}
+            </datalist>
+          </div>
+          <div class="field-group">
+            <label for="bom-qty-new">{{ t("projects.col_required") }} *</label>
+            <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-new" name="required_quantity" value="1" class="mono" required>
+          </div>
+          <div class="field-group">
+            <label for="bom-notes-new">{{ t("projects.field_designators") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
+            <input type="text" id="bom-notes-new" name="notes" maxlength="255" placeholder="R1, R2, R5" class="mono">
+          </div>
+          <button type="submit" class="btn btn-primary" id="bom-add-btn" style="min-block-size: var(--touch-min); white-space: nowrap;">
+            {{ icon("plus", size=15) }} <span>{{ t("projects.add_line_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+
+      {# BOM Table or Compact Empty State flush inside the same card #}
+      {% if availability.lines %}
+        <div class="project-bom-table-scroll">
+          <table class="data-table" id="bom-table">
+            <thead>
+              <tr>
+                <th scope="col">{{ t("projects.col_item") }}</th>
+                <th scope="col" class="num-col">{{ t("projects.col_required") }}</th>
+                <th scope="col" class="num-col">{{ t("projects.col_available") }}</th>
+                <th scope="col">{{ t("projects.col_availability") }}</th>
+                <th scope="col">{{ t("projects.col_bins") }}</th>
+                {% if allow_edit_proj %}<th scope="col">{{ t("projects.col_actions") }}</th>{% endif %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for ln in availability.lines %}
+                <tr data-bom-id="{{ ln.bom.id }}" data-bom-status="{{ ln.status }}">
+                  <td>
+                    <a href="/items/{{ ln.item.id }}" style="font-weight: 600; color: var(--text-bright); text-decoration: none;">{{ ln.item.name }}</a>
+                    <div style="font-size: 0.76rem; color: var(--text-secondary);">
+                      <span class="mono">{{ ln.item.code }}</span>
+                      {% if ln.bom.notes %} · <span class="mono" title="{{ ln.bom.notes }}">{{ ln.bom.notes }}</span>{% endif %}
+                    </div>
+                  </td>
+                  <td class="num-col mono">{{ ln.required | qty }} <span style="color: var(--text-secondary);">{{ ln.item.unit }}</span></td>
+                  <td class="num-col mono">{{ ln.available | qty }}</td>
+                  <td>
+                    {% if ln.status == "ok" %}
+                      <span class="badge badge-ok">{{ icon("check-circle", size=13) }} <span>{{ t("projects.avail_ok") }}</span></span>
+                    {% elif ln.status == "partial" %}
+                      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("projects.avail_short_by", qty=ln.shortage | qty) }}</span></span>
+                    {% else %}
+                      <span class="badge badge-danger">{{ icon("x", size=13) }} <span>{{ t("projects.avail_missing") }}</span></span>
+                    {% endif %}
+                    {% if ln.item.restock_status.value != "OK" %}
+                      <span class="badge badge-info" style="margin-top: 4px;">{{ icon("shopping-cart", size=12) }} <span>{{ t("projects.on_restock_" ~ ln.item.restock_status.value | lower) }}</span></span>
+                    {% endif %}
+                  </td>
+                  <td style="font-size: 0.78rem;">
+                    {% for st, loc, crumb in ln.summary.stocks if st.quantity > 0 %}
+                      <div><a href="/locations/{{ loc.id }}" style="color: var(--cyan); text-decoration: none;">{{ crumb }}</a> <span class="mono" style="color: var(--text-secondary);">({{ st.quantity | qty }})</span></div>
+                    {% else %}
+                      <span style="color: var(--text-secondary);">—</span>
+                    {% endfor %}
+                  </td>
+                  {% if allow_edit_proj %}
+                    <td>
+                      <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/update" method="POST" style="margin: 0; display: inline-flex; gap: 4px; align-items: center;">
+                          <label for="bom-qty-{{ ln.bom.id }}" class="visually-hidden">{{ t("projects.col_required") }}</label>
+                          <input type="number" inputmode="decimal" step="any" min="0.01" id="bom-qty-{{ ln.bom.id }}" name="required_quantity" value="{{ ln.required | qty }}" class="mono" style="inline-size: 76px;" required>
+                          <input type="hidden" name="notes" value="{{ ln.bom.notes or '' }}">
+                          <button type="submit" class="btn" style="min-block-size: 36px;">{{ t("projects.update_qty_btn") }}</button>
+                        </form>
+                        {% if ln.shortage > 0 and ln.item.restock_status.value == "OK" %}
+                          <form action="/projects/{{ project.id }}/restock-shortages" method="POST" style="margin: 0;">
+                            <input type="hidden" name="bom_id" value="{{ ln.bom.id }}">
+                            <button type="submit" class="btn" style="min-block-size: 36px;" title="{{ t('projects.restock_line_btn') }}">
+                              {{ icon("shopping-cart", size=14) }} <span>{{ t("projects.restock_line_btn") }}</span>
+                            </button>
+                          </form>
+                        {% endif %}
+                        <form action="/projects/{{ project.id }}/bom/{{ ln.bom.id }}/delete" method="POST" style="margin: 0 0 0 4px;">
+                          <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('projects.remove_line_btn') }}: {{ ln.item.name }}" title="{{ t('projects.remove_line_btn') }}">{{ icon("trash", size=15) }}</button>
+                        </form>
+                      </div>
+                    </td>
+                  {% endif %}
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="project-bom-empty">
+          <div style="color: var(--text-secondary); margin-bottom: 6px;">{{ icon("clipboard-list", size=24) }}</div>
+          <h3 style="margin: 0 0 4px; font-size: 0.95rem; color: var(--text-bright);">{{ t("projects.bom_empty_title") }}</h3>
+          <p style="margin: 0; font-size: 0.82rem;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
+        </div>
+      {% endif %}
+    </div>
   </section>
-{% endif %}
+
+  {# ========================================================================
+     TAB 2: Access & Settings (Uniform max-w-3xl stack of 3 equal-width cards)
+     ======================================================================== #}
+  <section
+    id="project-panel-settings"
+    role="tabpanel"
+    aria-labelledby="project-tab-settings"
+    x-show="activeTab === 'settings'"
+    {% if initial_tab != "settings" %}x-cloak{% endif %}
+  >
+    <div class="project-settings-stack">
+      {# Card 1: Project settings #}
+      {% if allow_edit_proj %}
+        <section
+          class="project-card"
+          id="project-settings-panel"
+          data-testid="project-settings-panel"
+          aria-labelledby="project-settings-heading"
+        >
+          <div class="project-card-header">
+            <h2 class="project-card-title" id="project-settings-heading">
+              {{ icon("edit", size=15) }}
+              <span>{{ t("projects.edit_title") }}</span>
+            </h2>
+          </div>
+          <div class="project-card-body">
+            <form action="/projects/{{ project.id }}/update" method="POST">
+              <div class="project-form-grid-2">
+                <div class="field-group">
+                  <label for="edit-project-name">{{ t("projects.field_name") }} *</label>
+                  <input type="text" id="edit-project-name" name="name" value="{{ project.name }}" required maxlength="160">
+                </div>
+                <div class="field-group">
+                  <label for="edit-project-status">{{ t("projects.col_status") }}</label>
+                  <select id="edit-project-status" name="status" style="min-block-size: var(--touch-min);">
+                    {% for st in project_statuses %}
+                      <option value="{{ st }}" {% if project.status.value == st %}selected{% endif %}>{{ t("projects.status_" ~ st) }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+              <div class="field-group" style="margin-bottom: 14px;">
+                <label for="edit-project-desc">{{ t("projects.field_description") }}</label>
+                <textarea id="edit-project-desc" name="description" rows="2">{{ project.description or "" }}</textarea>
+              </div>
+              <div style="display: flex; justify-content: flex-end;">
+                <button type="submit" class="btn btn-primary" id="save-project-settings-btn" style="min-block-size: var(--touch-min);">
+                  {{ icon("check", size=15) }} <span>{{ t("projects.save_btn") }}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+      {% endif %}
+
+      {# Card 2: Access & Collaborators #}
+      <section
+        class="project-card"
+        id="project-access-card"
+        data-testid="project-access-card"
+        aria-labelledby="project-collabs-heading"
+      >
+        <div class="project-card-header">
+          <h2 class="project-card-title" id="project-collabs-heading">
+            {{ icon("user", size=15) }}
+            <span>{{ t("projects.collaborators_title") }}</span>
+          </h2>
+        </div>
+        <div class="project-card-body">
+          {# Dynamic visibility status banner #}
+          <div
+            data-testid="project-access-visibility-status"
+            style="display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-canvas); border: 1px solid var(--border-faint); font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 16px;"
+          >
+            <span style="color: {{ 'var(--cyan)' if proj_vis == 'public' else 'var(--amber)' }}; flex-shrink: 0; margin-top: 1px;">
+              {{ icon("globe" if proj_vis == "public" else "lock", size=15) }}
+            </span>
+            <span>{{ t("projects.access_status_public") if proj_vis == "public" else t("projects.access_status_private") }}</span>
+          </div>
+
+          {# Add people section (Owner & Admin only, always visible) #}
+          {% if allow_manage_collabs %}
+            <div id="project-collaborators-panel" data-testid="project-add-people-section" style="margin-bottom: 16px;">
+              <label for="collab-user-select" style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+                {{ t("projects.collab_add_section_title") }}
+              </label>
+              <form
+                action="/projects/{{ project.id }}/collaborators"
+                method="POST"
+                id="project-collaborator-add-form"
+                class="project-add-collab-grid"
+              >
+                <select
+                  id="collab-user-select"
+                  name="user_id"
+                  aria-label="{{ t('projects.collab_user_label') }}"
+                  style="min-block-size: var(--touch-min);"
+                  {% if collaborator_candidates %}required{% else %}disabled{% endif %}
+                >
+                  {% if collaborator_candidates %}
+                    {% for u in collaborator_candidates %}
+                      <option value="{{ u.id }}">{{ u.username }}{% if u.display_name and u.display_name != u.username %} ({{ u.display_name }}){% endif %}</option>
+                    {% endfor %}
+                  {% else %}
+                    <option value="">{{ t("projects.collab_user_placeholder_empty") }}</option>
+                  {% endif %}
+                </select>
+                <label for="collab-role-select" class="visually-hidden">{{ t("projects.collab_role_label") }}</label>
+                <select
+                  id="collab-role-select"
+                  name="access_level"
+                  style="min-block-size: var(--touch-min);"
+                  {% if not collaborator_candidates %}disabled{% endif %}
+                >
+                  <option value="editor" selected>{{ t("projects.collab_role_editor") }}</option>
+                  <option value="viewer">{{ t("projects.collab_role_viewer") }}</option>
+                </select>
+                <button
+                  type="submit"
+                  class="btn btn-primary"
+                  id="collab-add-btn"
+                  style="min-block-size: var(--touch-min); white-space: nowrap;"
+                  {% if not collaborator_candidates %}disabled{% endif %}
+                >
+                  {{ icon("plus", size=15) }} <span>{{ t("projects.collab_add_btn") }}</span>
+                </button>
+              </form>
+              {% if not collaborator_candidates %}
+                <p data-testid="collab-no-candidates-hint" style="margin: 8px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+                  {{ t("projects.collaborators_no_candidates") }}
+                </p>
+              {% endif %}
+            </div>
+          {% endif %}
+
+          {# Manage access section #}
+          <div data-testid="project-manage-access-section">
+            <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
+              {{ t("projects.collab_manage_section_title") }}
+            </div>
+            {% if project_collaborators %}
+              <div style="border: 1px solid var(--border-faint); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-primary);">
+                {% for cv in project_collaborators %}
+                  {% set c_level = cv.collaborator.access_level %}
+                  <div
+                    data-collaborator-username="{{ cv.user.username }}"
+                    style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; flex-wrap: wrap;{% if not loop.first %} border-top: 1px solid var(--border-faint);{% endif %}"
+                  >
+                    <div style="display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0;">
+                      <span style="color: var(--text-secondary); flex-shrink: 0;">{{ icon("user", size=15) }}</span>
+                      <span style="font-size: 0.85rem; color: var(--text-bright);">
+                        <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
+                      </span>
+                    </div>
+
+                    {% if allow_manage_collabs %}
+                      <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <form
+                          action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/role"
+                          method="POST"
+                          style="margin: 0; display: inline-flex; align-items: center;"
+                        >
+                          <label for="collab-role-{{ cv.user.id }}" class="visually-hidden">{{ t("projects.collab_role_label") }} ({{ cv.user.username }})</label>
+                          <select
+                            id="collab-role-{{ cv.user.id }}"
+                            name="access_level"
+                            onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"
+                            style="min-block-size: var(--touch-min); inline-size: auto;"
+                          >
+                            <option value="editor" {% if c_level == "editor" %}selected{% endif %}>{{ t("projects.collab_role_editor") }}</option>
+                            <option value="viewer" {% if c_level == "viewer" %}selected{% endif %}>{{ t("projects.collab_role_viewer") }}</option>
+                          </select>
+                        </form>
+                        <form action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/remove" method="POST" style="margin: 0;">
+                          <button
+                            type="submit"
+                            class="btn btn-danger-outline"
+                            style="min-block-size: var(--touch-min); font-size: 0.8rem;"
+                            aria-label="{{ t('projects.collab_remove_btn') }}: {{ cv.user.username }}"
+                          >{{ t("projects.collab_remove_btn") }}</button>
+                        </form>
+                      </div>
+                    {% else %}
+                      <span class="badge mono" style="font-size: 0.72rem;">
+                        {{ t("projects.collab_role_" ~ c_level) }}
+                      </span>
+                    {% endif %}
+                  </div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div
+                data-testid="collab-empty-row"
+                style="font-size: 0.81rem; color: var(--text-secondary); padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-canvas);"
+              >
+                {{ t("projects.collaborators_empty") }}
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      {# Card 3: Danger Zone (Calm surface + 1px solid var(--danger), Owner & Admin only) #}
+      {% if allow_manage_collabs %}
+        {% set next_vis = "public" if proj_vis == "private" else "private" %}
+        {% set vis_confirm_msg = t("projects.danger_visibility_confirm_to_public", name=project.name) if proj_vis == "private" else t("projects.danger_visibility_confirm_to_private", name=project.name) %}
+        <section
+          class="project-card project-danger-card"
+          id="project-danger-zone"
+          data-testid="project-danger-zone"
+          aria-labelledby="project-danger-zone-heading"
+        >
+          <div class="project-card-header">
+            <h2 class="project-card-title" id="project-danger-zone-heading">
+              <span>{{ t("projects.danger_zone_heading") }}</span>
+            </h2>
+          </div>
+
+          <div class="project-danger-row" data-testid="danger-zone-visibility-row">
+            <div style="min-inline-size: 200px; flex: 1 1 260px;">
+              <label for="project-public-visibility-switch" style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px; cursor: pointer;">
+                {{ t("projects.danger_visibility_title") }}
+              </label>
+              <span style="font-size: 0.8rem; color: var(--text-secondary);">
+                {{ t("projects.danger_visibility_currently_public") if proj_vis == "public" else t("projects.danger_visibility_currently_private") }}
+              </span>
+            </div>
+            <form
+              action="/projects/{{ project.id }}/visibility"
+              method="POST"
+              id="project-visibility-form"
+              style="margin: 0; display: inline-flex; align-items: center; gap: 10px;"
+            >
+              <input type="hidden" name="visibility" id="project-visibility-input" value="{{ next_vis }}">
+              <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" aria-hidden="true">
+                {{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}
+              </span>
+              <label class="settings-switch" for="project-public-visibility-switch" style="min-block-size: var(--touch-min);">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  id="project-public-visibility-switch"
+                  aria-label="{{ t('projects.danger_visibility_title') }}"
+                  {% if proj_vis == "public" %}checked{% endif %}
+                  onchange="if (!window.confirm({{ vis_confirm_msg | tojson | forceescape }})) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
+                >
+                <span class="settings-switch-track" aria-hidden="true"></span>
+              </label>
+            </form>
+          </div>
+
+          <div class="project-danger-row" data-testid="danger-zone-delete-row">
+            <div style="min-inline-size: 200px; flex: 1 1 260px;">
+              <strong style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px;">
+                {{ t("projects.danger_delete_title") }}
+              </strong>
+              <span style="font-size: 0.8rem; color: var(--text-secondary);">
+                {{ t("projects.danger_delete_desc") }}
+              </span>
+            </div>
+            <form
+              action="/projects/{{ project.id }}/delete"
+              method="POST"
+              id="project-delete-form"
+              style="margin: 0;"
+              onsubmit="return window.confirm({{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
+            >
+              <button
+                type="submit"
+                class="btn btn-danger"
+                id="project-delete-btn"
+                style="min-block-size: var(--touch-min); white-space: nowrap;"
+              >
+                {{ t("projects.danger_delete_btn") }}
+              </button>
+            </form>
+          </div>
+        </section>
+      {% endif %}
+    </div>
+  </section>
+</div>
 {% endblock %}

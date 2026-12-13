@@ -263,7 +263,12 @@
     "danger_visibility_confirm_to_private": "Make \"{name}\" private? Only you, direct collaborators, and workshop admins will be able to see it.",
     "danger_delete_title": "Delete project",
     "danger_delete_desc": "Permanently delete this project and its BOM. This cannot be undone.",
-    "danger_delete_btn": "Delete project"
+    "danger_delete_btn": "Delete project",
+    "tab_bom": "Bill of Materials",
+    "tab_access_settings": "Access & Settings",
+    "tab_access_readonly": "Access & Collaborators",
+    "header_bom_items_label": "BOM Line Items",
+    "header_parts_count": "{count} part(s)"
   },
   "scanner": {
     "modal_title": "Scan Bin or Component QR",
