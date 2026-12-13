@@ -1,0 +1,299 @@
+"""Projects & BOM management views (availability check, restock hand-off, checkout)."""
+
+from __future__ import annotations
+
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_session
+from app.models import Item, ProjectStatus
+from app.services import (
+    CurrentUserContext,
+    LocationHardwareService,
+    ProjectService,
+    get_current_user,
+    require_permission,
+)
+from app.routers.hardware import _render_trigger_result
+from app.routers.views import _base_context, _resolve_view_locale, templates
+
+router = APIRouter(tags=["projects"])
+
+
+def _parse_qty(raw: str) -> float | None:
+    text = (raw or "").strip().replace(",", ".")
+    try:
+        val = float(text)
+    except ValueError:
+        return None
+    return val if val > 0 else None
+
+
+def _parse_status(raw: str) -> ProjectStatus | None:
+    norm = (raw or "").strip().lower()
+    for st in ProjectStatus:
+        if st.value == norm:
+            return st
+    return None
+
+
+def _redirect(project_id: int | None = None, **params: object) -> RedirectResponse:
+    base = f"/projects/{project_id}" if project_id else "/projects"
+    clean = {k: v for k, v in params.items() if v not in (None, "")}
+    url = f"{base}?{urlencode(clean)}" if clean else base
+    return RedirectResponse(url=url, status_code=303)
+
+
+@router.get("/projects", response_class=HTMLResponse)
+async def projects_index(
+    request: Request,
+    error: str = Query(default=""),
+    deleted: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
+    projects = await ProjectService.list_projects(session)
+    overviews = []
+    for p in projects:
+        assert p.id is not None
+        avail = await ProjectService.compute_availability(session, p.id, locale=locale)
+        overviews.append(avail)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+        project_overviews=overviews,
+        project_statuses=[s.value for s in ProjectStatus],
+        proj_error=error,
+        proj_deleted=bool(deleted),
+    )
+    return templates.TemplateResponse(request, "projects.html", ctx)
+
+
+@router.post("/projects/create")
+async def create_project(
+    name: str = Form(default=""),
+    description: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        project = await ProjectService.create_project(
+            session, name=name, description=description, owner_user_id=current_user.id
+        )
+    except ValueError as exc:
+        return _redirect(None, error=str(exc))
+    return _redirect(project.id, saved="created")
+
+
+@router.get("/projects/{project_id}", response_class=HTMLResponse)
+async def project_detail(
+    project_id: int,
+    request: Request,
+    saved: str = Query(default=""),
+    error: str = Query(default=""),
+    flagged: int | None = Query(default=None),
+    checked_out: float | None = Query(default=None),
+    short: int | None = Query(default=None),
+    lit: int | None = Query(default=None),
+    lit_failed: int | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
+    try:
+        availability = await ProjectService.compute_availability(session, project_id, locale=locale)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    item_rows = (await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))).all()
+    picker_items = [
+        {"id": int(r[0]), "code": r[1] or f"#{r[0]}", "name": r[2]} for r in item_rows if r[0] is not None
+    ]
+    hw_cfg = await LocationHardwareService.get_effective_config(session)
+    lit_capable_ids: list[int] = []
+    for ln in availability.lines:
+        for st, loc, _ in ln.summary.stocks:
+            if loc.id is not None and st.quantity > 0 and loc.id not in lit_capable_ids:
+                if LocationHardwareService.resolve_target(loc, hw_cfg) is not None:
+                    lit_capable_ids.append(loc.id)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+        availability=availability,
+        project=availability.project,
+        picker_items=picker_items,
+        project_statuses=[s.value for s in ProjectStatus],
+        hw_capable_bin_count=len(lit_capable_ids),
+        proj_saved=saved,
+        proj_error=error,
+        flagged_count=flagged,
+        checked_out_qty=checked_out,
+        short_count=short,
+        lit_count=lit,
+        lit_failed_count=lit_failed,
+    )
+    return templates.TemplateResponse(request, "project_detail.html", ctx)
+
+
+@router.post("/projects/{project_id}/update")
+async def update_project(
+    project_id: int,
+    name: str = Form(default=""),
+    description: str = Form(default=""),
+    status: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        await ProjectService.update_project(
+            session, project_id, name=name, description=description, status=_parse_status(status)
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _redirect(project_id, error=str(exc))
+    return _redirect(project_id, saved="updated")
+
+
+@router.post("/projects/{project_id}/delete")
+async def delete_project(
+    project_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        await ProjectService.delete_project(session, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _redirect(None, deleted="1")
+
+
+@router.post("/projects/{project_id}/bom/add")
+async def add_bom_line(
+    project_id: int,
+    item_ref: str = Form(default=""),
+    required_quantity: str = Form(default="1"),
+    notes: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    if await ProjectService.get_project(session, project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    item = await ProjectService.resolve_item_reference(session, item_ref)
+    if item is None or item.id is None:
+        return _redirect(project_id, error="item_not_found")
+    qty = _parse_qty(required_quantity)
+    if qty is None:
+        return _redirect(project_id, error="invalid_quantity")
+    await ProjectService.add_bom_item(
+        session, project_id, item_id=item.id, required_quantity=qty, notes=notes
+    )
+    return _redirect(project_id, saved="bom_added")
+
+
+@router.post("/projects/{project_id}/bom/{bom_id}/update")
+async def update_bom_line(
+    project_id: int,
+    bom_id: int,
+    required_quantity: str = Form(default=""),
+    notes: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    qty = _parse_qty(required_quantity)
+    if qty is None:
+        return _redirect(project_id, error="invalid_quantity")
+    try:
+        await ProjectService.update_bom_item(
+            session, project_id, bom_id, required_quantity=qty, notes=notes
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _redirect(project_id, saved="bom_updated")
+
+
+@router.post("/projects/{project_id}/bom/{bom_id}/delete")
+async def delete_bom_line(
+    project_id: int,
+    bom_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        await ProjectService.remove_bom_item(session, project_id, bom_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _redirect(project_id, saved="bom_removed")
+
+
+@router.post("/projects/{project_id}/restock-shortages")
+async def restock_shortages(
+    project_id: int,
+    bom_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        count = await ProjectService.add_shortages_to_restock(
+            session,
+            project_id,
+            bom_id=int(bom_id) if bom_id.strip().isdigit() else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _redirect(project_id, flagged=count)
+
+
+@router.post("/projects/{project_id}/checkout")
+async def checkout_project(
+    project_id: int,
+    illuminate: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    try:
+        result = await ProjectService.checkout(session, project_id, user_id=current_user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    lit_ok: int | None = None
+    lit_failed: int | None = None
+    wants_light = illuminate.strip().lower() in ("1", "true", "on", "yes")
+    if wants_light and current_user.has_permission("hardware:trigger") and result.touched_location_ids:
+        hw_results = await LocationHardwareService.illuminate_locations(
+            session, result.touched_location_ids
+        )
+        lit_ok = sum(1 for r in hw_results if r.ok)
+        lit_failed = sum(1 for r in hw_results if not r.ok and r.message != "not_configured")
+    return _redirect(
+        project_id,
+        checked_out=f"{result.total_deducted:g}",
+        short=len(result.short_lines),
+        lit=lit_ok,
+        lit_failed=lit_failed or None,
+    )
+
+
+@router.post("/projects/{project_id}/illuminate")
+async def illuminate_project_bins(
+    project_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:trigger")),
+) -> Response:
+    try:
+        availability = await ProjectService.compute_availability(session, project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    results = await LocationHardwareService.illuminate_locations(session, availability.location_ids)
+    return await _render_trigger_result(request, session, current_user, results)
+
+
+__all__ = ["router"]

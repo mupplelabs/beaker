@@ -72,6 +72,13 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
         "appearance.error_banner_style",
+        "hardware.transport",
+        "hardware.default_host",
+        "hardware.mqtt_host",
+        "hardware.mqtt_port",
+        "hardware.mqtt_topic",
+        "hardware.default_color",
+        "hardware.auto_off_seconds",
     }
 )
 

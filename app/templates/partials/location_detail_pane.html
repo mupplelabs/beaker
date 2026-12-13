@@ -26,6 +26,11 @@
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("locations.saved_updated_msg") }}</span></strong>
       </div>
     {% endif %}
+    {% if loc_saved is defined and loc_saved == "hardware" %}
+      <div class="alert-banner alert-banner-emerald" role="status">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("hardware.mapping_saved_msg") }}</span></strong>
+      </div>
+    {% endif %}
     {% if loc_error is defined and loc_error %}
       <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ loc_error }}</span></strong>
@@ -49,17 +54,11 @@
         {% endif %}
       </div>
 
-      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-        <button
-          type="button"
-          class="btn"
-          disabled
-          title="{{ t('item.pick_by_light_phase2') }}"
-        >
-          {{ icon("lightbulb", size=16) }}
-          <span>{{ t("locations.pick_by_light_btn") }}</span>
-          <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
-        </button>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start;">
+        {% set _pbl_loc = location %}
+        {% set _pbl_scope = "loc-pbl" %}
+        {% set _pbl_compact = false %}
+        {% include "partials/pick_by_light_button.html" %}
 
         <a href="/labels/print?type=location&id={{ location.id }}" class="btn">
           {{ icon("printer", size=16) }}
@@ -92,6 +91,54 @@
         </a>
       </div>
     </div>
+
+    {% if can_configure_hardware %}
+      {% set _hwc = location.hardware_config or {} %}
+      <details class="pbl-mapping" style="margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-subtle);">
+        <summary style="cursor: pointer; font-weight: 700; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px; min-block-size: var(--touch-min);">
+          {{ icon("zap", size=15) }}
+          <span>{{ t("hardware.mapping_title") }}</span>
+          {% if _hwc.get("box") or _hwc.get("leds") %}
+            <span class="badge badge-ok mono" style="font-size: 0.7rem;">{{ t("hardware.mapped_badge") }}</span>
+          {% else %}
+            <span class="badge mono" style="font-size: 0.7rem;">{{ t("hardware.not_mapped_short") }}</span>
+          {% endif %}
+        </summary>
+        <p style="margin: 8px 0 12px; font-size: 0.82rem; color: var(--text-secondary);">{{ t("hardware.mapping_desc") }}</p>
+        <form action="/locations/{{ location.id }}/hardware" method="POST">
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="hw-host-{{ location.id }}">{{ t("hardware.field_host") }}</label>
+              <input type="text" id="hw-host-{{ location.id }}" name="host" class="mono" value="{{ _hwc.get('host', '') }}" placeholder="192.168.1.50" autocomplete="off">
+            </div>
+            <div class="field-group">
+              <label for="hw-box-{{ location.id }}">{{ t("hardware.field_box") }}</label>
+              <input type="number" inputmode="numeric" min="1" id="hw-box-{{ location.id }}" name="box" class="mono" value="{{ _hwc.get('box', '') }}" placeholder="14">
+            </div>
+          </div>
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="hw-leds-{{ location.id }}">{{ t("hardware.field_leds") }}</label>
+              <input type="text" id="hw-leds-{{ location.id }}" name="leds" class="mono" value="{{ (_hwc.get('leds') or []) | join(', ') }}" placeholder="6, 7" autocomplete="off">
+            </div>
+            <div class="field-group">
+              <label for="hw-color-{{ location.id }}">{{ t("hardware.field_color") }}</label>
+              {% set _led_field_id = "hw-color-" ~ location.id %}
+              {% set _led_field_name = "color" %}
+              {% set _led_field_value = _hwc.get("color", "#00e5ff") %}
+              {% set _led_field_label = t("hardware.field_color") %}
+              {% include "partials/led_color_field.html" %}
+            </div>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
+            <button type="submit" class="btn btn-accent">
+              {{ icon("check", size=16) }}
+              <span>{{ t("hardware.mapping_save_btn") }}</span>
+            </button>
+          </div>
+        </form>
+      </details>
+    {% endif %}
 
     {% if can_manage_locations %}
       <!-- Collapsible Inline Edit Form for StorageLocation -->

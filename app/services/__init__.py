@@ -35,7 +35,19 @@ from app.services.plugin_service import (
     PluginManifest,
     get_plugin_loader_service,
 )
-from app.services.project_service import ProjectService
+from app.services.hardware_service import (
+    EffectiveHardwareConfig,
+    HardwareError,
+    HardwareTarget,
+    HardwareTriggerResult,
+    LocationHardwareService,
+)
+from app.services.project_service import (
+    BomLineView,
+    CheckoutResult,
+    ProjectAvailability,
+    ProjectService,
+)
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
 from app.services.settings_service import SECRET_MASK, ImmutableSettingError, SettingsService
@@ -86,6 +98,14 @@ __all__ = [
     "PluginManifest",
     "ProcessedCaptureImage",
     "ProjectService",
+    "ProjectAvailability",
+    "BomLineView",
+    "CheckoutResult",
+    "EffectiveHardwareConfig",
+    "HardwareError",
+    "HardwareTarget",
+    "HardwareTriggerResult",
+    "LocationHardwareService",
     "ProviderModelsOutcome",
     "QrService",
     "RestockService",

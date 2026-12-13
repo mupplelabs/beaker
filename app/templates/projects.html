@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}{{ t("projects.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% macro avail_badge(status, ok, partial, missing, lines) -%}
+  {% if lines == 0 %}
+    <span class="badge mono">{{ t("projects.status_empty_bom") }}</span>
+  {% elif status == "ok" %}
+    <span class="badge badge-ok">{{ icon("check-circle", size=13) }} <span>{{ t("projects.avail_ok") }}</span></span>
+  {% elif status == "partial" %}
+    <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("projects.avail_partial_count", count=partial + missing) }}</span></span>
+  {% else %}
+    <span class="badge badge-danger">{{ icon("x", size=13) }} <span>{{ t("projects.avail_missing_count", count=missing + partial) }}</span></span>
+  {% endif %}
+{%- endmacro %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ t("projects.heading") }}</h1>
+    <p class="page-subtitle">{{ t("projects.subheading") }}</p>
+  </div>
+</div>
+
+{% if proj_error %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ proj_error }}</span></strong>
+  </div>
+{% endif %}
+{% if proj_deleted %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.deleted_msg") }}</span></strong>
+  </div>
+{% endif %}
+
+{% if project_overviews %}
+  <div class="data-table-wrap" style="margin-bottom: 20px;">
+    <table class="data-table" id="projects-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("projects.col_project") }}</th>
+          <th scope="col">{{ t("projects.col_status") }}</th>
+          <th scope="col" class="num-col">{{ t("projects.col_bom_lines") }}</th>
+          <th scope="col">{{ t("projects.col_availability") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ov in project_overviews %}
+          {% set p = ov.project %}
+          <tr>
+            <td>
+              <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
+              {% if p.description %}
+                <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
+              {% endif %}
+            </td>
+            <td><span class="badge badge-info">{{ t("projects.status_" ~ p.status.value) }}</span></td>
+            <td class="num-col mono">{{ ov.lines | length }}</td>
+            <td>{{ avail_badge(ov.overall_status, ov.ok_count, ov.partial_count, ov.missing_count, ov.lines | length) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <div class="empty-state" style="margin-bottom: 20px;">
+    <h2 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center;">{{ icon("clipboard-list", size=20) }} <span>{{ t("projects.empty_title") }}</span></h2>
+    <p>{{ t("projects.empty_body") }}</p>
+  </div>
+{% endif %}
+
+{% if can_use_projects %}
+  <section class="panel" style="max-inline-size: 720px;" aria-labelledby="new-project-heading">
+    <h2 id="new-project-heading" style="margin: 0 0 12px; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("plus", size=16) }} <span>{{ t("projects.create_title") }}</span>
+    </h2>
+    <form action="/projects/create" method="POST">
+      <div class="field-group">
+        <label for="new-project-name">{{ t("projects.field_name") }} *</label>
+        <input type="text" id="new-project-name" name="name" required maxlength="160" placeholder="{{ t('projects.field_name_example') }}">
+      </div>
+      <div class="field-group">
+        <label for="new-project-desc">{{ t("projects.field_description") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
+        <textarea id="new-project-desc" name="description" rows="2"></textarea>
+      </div>
+      <div style="display: flex; justify-content: flex-end;">
+        <button type="submit" class="btn btn-primary" id="create-project-btn">
+          {{ icon("plus", size=16) }} <span>{{ t("projects.create_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}

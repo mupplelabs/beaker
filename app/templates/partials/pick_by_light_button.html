@@ -1,0 +1,41 @@
+{# Pick-by-Light "Illuminate Bin" trigger.
+   Expects: `_pbl_loc` (StorageLocation), optional `_pbl_scope` (unique id prefix), optional `_pbl_compact` (bool). #}
+{% set _pbl_scope = _pbl_scope | default("pbl") %}
+{% set _hw = _pbl_loc.hardware_config if (_pbl_loc and _pbl_loc.hardware_config) else {} %}
+{% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
+{% if can_trigger_hardware %}
+  <span class="pbl-trigger" style="display: inline-flex; flex-direction: column; gap: 4px; align-items: flex-start; flex-shrink: 0;">
+    {% if _pbl_mapped %}
+      <button
+        type="button"
+        class="btn"
+        hx-post="/hardware/locations/{{ _pbl_loc.id }}/illuminate"
+        hx-target="#{{ _pbl_scope }}-result-{{ _pbl_loc.id }}"
+        hx-swap="innerHTML"
+        hx-indicator="#{{ _pbl_scope }}-spinner-{{ _pbl_loc.id }}"
+        hx-disabled-elt="this"
+        data-pbl-location-id="{{ _pbl_loc.id }}"
+        title="{{ t('hardware.illuminate_title', name=_pbl_loc.name) }}"
+        aria-label="{{ t('hardware.illuminate_title', name=_pbl_loc.name) }}"
+        style="{% if _pbl_compact %}padding: 8px 12px; font-size: 0.78rem; {% endif %}min-block-size: var(--touch-min);"
+      >
+        <span id="{{ _pbl_scope }}-spinner-{{ _pbl_loc.id }}" class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("lightbulb", size=15) }}
+        <span>{{ t("hardware.illuminate_btn") }}</span>
+      </button>
+    {% else %}
+      <button
+        type="button"
+        class="btn"
+        disabled
+        title="{{ t('hardware.not_mapped_hint') }} (Pick-by-Light)"
+        style="{% if _pbl_compact %}padding: 8px 12px; font-size: 0.78rem; {% endif %}min-block-size: var(--touch-min);"
+      >
+        {{ icon("lightbulb", size=15) }}
+        <span>{{ t("hardware.illuminate_btn") }}</span>
+      </button>
+      <span style="font-size: 0.72rem; color: var(--text-secondary);">{{ t("hardware.not_mapped_short") }}</span>
+    {% endif %}
+    <span id="{{ _pbl_scope }}-result-{{ _pbl_loc.id }}"></span>
+  </span>
+{% endif %}

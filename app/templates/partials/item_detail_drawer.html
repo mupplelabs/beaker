@@ -208,17 +208,10 @@
               </div>
             </div>
 
-            <button
-              type="button"
-              class="btn"
-              disabled
-              title="{{ t('item.pick_by_light_phase2') }}"
-              style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
-            >
-              {{ icon("lightbulb", size=15) }}
-              <span>{{ t("locations.pick_by_light_btn") }}</span>
-              <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
-            </button>
+            {% set _pbl_loc = p_loc %}
+            {% set _pbl_scope = "drawer-pbl" %}
+            {% set _pbl_compact = true %}
+            {% include "partials/pick_by_light_button.html" %}
           </div>
 
           {% if summary.stocks | length > 1 %}
@@ -274,17 +267,18 @@
               <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
             </span>
 
-            <button
-              type="button"
-              class="btn"
-              disabled
-              title="{{ t('item.pick_by_light_phase2') }}"
-              style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
-            >
-              {{ icon("lightbulb", size=15) }}
-              <span>{{ t("locations.pick_by_light_btn") }}</span>
-              <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
-            </button>
+            {% if can_trigger_hardware %}
+              <button
+                type="button"
+                class="btn"
+                disabled
+                title="{{ t('hardware.no_bin_hint') }} (Pick-by-Light)"
+                style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
+              >
+                {{ icon("lightbulb", size=15) }}
+                <span>{{ t("hardware.illuminate_btn") }}</span>
+              </button>
+            {% endif %}
           </div>
         {% endif %}
       </div>

@@ -626,6 +626,57 @@ window.beakerComputeBoxTransform = function beakerComputeBoxTransform(
   return { x: rx, y: ry, w: rw, h: rh };
 };
 
+/* ------------------------------------------------------------------------
+ * Pick-by-Light auto-off (Module D)
+ * Tracks bins lit via HX-Trigger `beakerBinLit` and sends `?b=0` (through
+ * POST /hardware/locations/<id>/off) when the originating detail view closes:
+ *   - "drawer": Item Detail Drawer closes
+ *   - "page":   location detail pane is swapped or the page is left
+ * ---------------------------------------------------------------------- */
+(function () {
+  "use strict";
+  if (typeof window === "undefined" || typeof document === "undefined" || !document.addEventListener) return;
+  const scopes = { drawer: new Set(), page: new Set() };
+
+  function release(scope) {
+    const targets = scope ? [scope] : Object.keys(scopes);
+    targets.forEach((key) => {
+      const bucket = scopes[key];
+      if (!bucket || !bucket.size) return;
+      const ids = Array.from(bucket);
+      bucket.clear();
+      ids.forEach((id) => {
+        try {
+          fetch(`/hardware/locations/${encodeURIComponent(id)}/off`, {
+            method: "POST",
+            keepalive: true,
+            credentials: "same-origin",
+          }).catch(() => {});
+        } catch (_err) {}
+      });
+    });
+  }
+
+  document.addEventListener("beakerBinLit", (ev) => {
+    const ids = (ev && ev.detail && ev.detail.locationIds) || [];
+    const origin = ev && ev.target && ev.target.closest ? ev.target : null;
+    const inDrawer = Boolean(origin && origin.closest("#item-detail-drawer-body"));
+    const bucket = inDrawer ? scopes.drawer : scopes.page;
+    ids.forEach((id) => bucket.add(String(id)));
+  });
+
+  document.addEventListener("htmx:beforeRequest", (ev) => {
+    const tgt = ev && ev.detail && ev.detail.target;
+    if (tgt && tgt.id === "location-detail-pane") release("page");
+  });
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => release());
+  }
+
+  window.BeakerPickByLight = { release, scopes };
+})();
+
 document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
@@ -676,6 +727,13 @@ document.addEventListener("alpine:init", () => {
       } catch (_err) {}
 
       this.applyKioskBodyClass();
+
+      // Pick-by-Light: turn off LEDs lit from the Item Detail Drawer whenever it closes (?b=0)
+      if (typeof this.$watch === "function") {
+        this.$watch("itemDrawerOpen", (isOpen) => {
+          if (!isOpen && window.BeakerPickByLight) window.BeakerPickByLight.release("drawer");
+        });
+      }
 
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;

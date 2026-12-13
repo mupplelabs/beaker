@@ -44,6 +44,7 @@ from app.services import (
     ImageService,
     InventoryService,
     LLMService,
+    LocationHardwareService,
     LocationHasStockError,
     PartLensSyncService,
     ProcessedCaptureImage,
@@ -157,9 +158,13 @@ async def _base_context(
         "system:admin",
         "location:manage",
         "ai:approve_category",
+        "hardware:configure",
     )
     can_manage_locations = current_user.has_permission("location:manage")
     can_update_items = current_user.has_any_permission("item:update", "location:manage")
+    can_trigger_hardware = current_user.has_permission("hardware:trigger")
+    can_configure_hardware = current_user.has_permission("hardware:configure")
+    can_use_projects = current_user.has_permission("project:use")
     kiosk_qp = request.query_params.get("kiosk", "").strip().lower()
     if kiosk_qp in ("1", "true", "yes", "on"):
         force_kiosk_mode = True
@@ -195,6 +200,9 @@ async def _base_context(
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
         "can_update_items": can_update_items,
+        "can_trigger_hardware": can_trigger_hardware,
+        "can_configure_hardware": can_configure_hardware,
+        "can_use_projects": can_use_projects,
         "active_nav": active_nav,
         "active_ai_job": active_ai_job,
         "ai_job_running": active_ai_job is not None,
@@ -587,21 +595,6 @@ async def inventory_master_view(
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-table-stage":
         return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
     return templates.TemplateResponse(request, "inventory.html", ctx)
-
-
-@router.get("/projects", response_class=HTMLResponse)
-async def projects_teaser_view(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
-) -> HTMLResponse:
-    ctx = await _base_context(
-        request,
-        session,
-        current_user,
-        active_nav="projects",
-    )
-    return templates.TemplateResponse(request, "projects_teaser.html", ctx)
 
 
 @router.get("/locations", response_class=HTMLResponse)
@@ -2920,6 +2913,7 @@ async def _admin_context(
     backup_created: str = "",
     saved_theme_name: str = "",
     deleted_theme_name: str = "",
+    hardware_results: list[Any] | None = None,
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -2935,6 +2929,8 @@ async def _admin_context(
         allowed_tabs.append("categories")
     if is_sys_admin:
         allowed_tabs.append("backup")
+    if current_user.has_permission("hardware:configure"):
+        allowed_tabs.append("hardware")
 
     tab_aliases = {
         "general": "kiosk",
@@ -2942,6 +2938,7 @@ async def _admin_context(
         "ai": "llm",
         "catalogs": "categories",
         "data": "backup",
+        "pick-by-light": "hardware",
     }
     norm_tab = tab_aliases.get((tab or "").strip().lower(), (tab or "").strip().lower())
     active_tab = norm_tab if norm_tab in allowed_tabs else allowed_tabs[0]
@@ -2962,12 +2959,19 @@ async def _admin_context(
     backups = BackupService.list_backups() if is_sys_admin else []
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    hardware_cfg = await LocationHardwareService.get_effective_config(session)
+    hardware_mapped_count = sum(
+        1 for loc in locations if LocationHardwareService.resolve_target(loc, hardware_cfg) is not None
+    )
 
     return await _base_context(
         request,
         session,
         current_user,
         active_nav="admin",
+        hardware_cfg=hardware_cfg,
+        hardware_mapped_count=hardware_mapped_count,
+        hardware_results=hardware_results,
         allowed_tabs=allowed_tabs,
         active_tab=active_tab,
         is_sys_admin=is_sys_admin,
@@ -3008,7 +3012,9 @@ async def admin_dialog_view(
     backup_created: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
-        require_any_permission("system:admin", "location:manage", "ai:approve_category")
+        require_any_permission(
+            "system:admin", "location:manage", "ai:approve_category", "hardware:configure"
+        )
     ),
 ) -> HTMLResponse:
     ctx = await _admin_context(

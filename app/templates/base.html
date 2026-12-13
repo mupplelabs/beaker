@@ -424,7 +424,6 @@
     <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
       {{ icon("clipboard-list", size=18) }}
       <span>{{ t("nav.projects") }}</span>
-      <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
     </a>
     <a href="/restock" class="btn {% if active_nav == 'restock' %}btn-primary{% endif %}">
       {{ icon("shopping-cart", size=18) }}
@@ -569,7 +568,7 @@
             </span>
           </a>
 
-          <!-- Projects & BOMs (Phase 2 Teaser) -->
+          <!-- Projects & BOMs -->
           <a
             href="/projects"
             class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
@@ -580,7 +579,6 @@
               {{ icon("clipboard-list", size=18) }}
               <span class="sidebar-text">{{ t("nav.projects") }}</span>
             </span>
-            <span class="phase-pill sidebar-badge">{{ t("nav.phase2_badge") }}</span>
           </a>
 
           <!-- Restock List (with Live Alert Counter) -->

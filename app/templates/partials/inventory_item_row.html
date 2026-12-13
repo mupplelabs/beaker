@@ -130,13 +130,28 @@
         </form>
       {% endif %}
 
-      <button
-        type="button"
-        class="btn btn-icon-compact hide-on-mobile"
-        disabled
-        title="{{ t('inventory.locate_phase2_hint') }}"
-        aria-label="{{ t('inventory.locate_phase2_hint') }}"
-      >{{ icon("lightbulb", size=16) }}</button>
+      {% set _row_loc = s.stocks[0][1] if s.stocks else none %}
+      {% set _row_hw = _row_loc.hardware_config if (_row_loc and _row_loc.hardware_config) else {} %}
+      {% if can_trigger_hardware and (_row_hw.get("box") or _row_hw.get("leds")) %}
+        <button
+          type="button"
+          class="btn btn-icon-compact hide-on-mobile"
+          hx-post="/hardware/locations/{{ _row_loc.id }}/illuminate"
+          hx-target="#inv-pbl-result-{{ s.item.id }}"
+          hx-swap="innerHTML"
+          title="{{ t('hardware.illuminate_title', name=_row_loc.name) }}"
+          aria-label="{{ t('hardware.illuminate_title', name=_row_loc.name) }}"
+        >{{ icon("lightbulb", size=16) }}</button>
+        <span id="inv-pbl-result-{{ s.item.id }}" class="hide-on-mobile"></span>
+      {% else %}
+        <button
+          type="button"
+          class="btn btn-icon-compact hide-on-mobile"
+          disabled
+          title="{{ t('inventory.locate_phase2_hint') }}"
+          aria-label="{{ t('inventory.locate_phase2_hint') }}"
+        >{{ icon("lightbulb", size=16) }}</button>
+      {% endif %}
 
       <a
         href="/items/{{ s.item.id }}"

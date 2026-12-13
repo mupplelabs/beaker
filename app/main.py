@@ -7,11 +7,12 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.database import dispose_engine, get_session_factory, init_db
-from app.routers import api_router, views_router
+from app.routers import api_router, hardware_router, projects_router, views_router
 from app.services import (
     AuthService,
     CategoryResolverService,
     InventoryService,
+    LocationHardwareService,
     get_i18n_service,
     get_plugin_loader_service,
     get_theme_loader_service,
@@ -41,6 +42,7 @@ async def lifespan(_app: FastAPI):
         await InventoryService.bootstrap_starter_taxonomy(session)
 
     yield
+    LocationHardwareService.cancel_all_auto_off()
     await dispose_engine()
 
 
@@ -76,6 +78,8 @@ def create_app() -> FastAPI:
     )
 
     application.include_router(api_router)
+    application.include_router(hardware_router)
+    application.include_router(projects_router)
     application.include_router(views_router)
     return application
 

@@ -1,0 +1,148 @@
+{% if saved == "hardware" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_hardware") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<form
+  class="settings-card"
+  action="/admin/settings/hardware"
+  method="POST"
+  hx-post="/admin/settings/hardware"
+  hx-target="#admin-pane-hardware"
+  hx-swap="innerHTML"
+  hx-indicator="#hardware-save-spinner"
+  x-data="{ transport: {{ hardware_cfg.transport | tojson }} }"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("lightbulb", size=17) }}
+        <span>{{ t("admin.hardware_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.hardware_subheading") }}</p>
+    </div>
+    <span class="badge {{ 'badge-ok' if hardware_mapped_count else 'mono' }}">
+      {{ icon("archive", size=13) }}
+      <span>{{ t("admin.hardware_mapped_count", count=hardware_mapped_count) }}</span>
+    </span>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="hw-transport" class="settings-row-title">{{ t("admin.hardware_transport_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.hardware_transport_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="hw-transport" name="transport" x-model="transport">
+        <option value="http" {% if hardware_cfg.transport == "http" %}selected{% endif %}>HTTP (ESP32 / ESP8266 · ?b=&lt;box&gt;)</option>
+        <option value="mqtt" {% if hardware_cfg.transport == "mqtt" %}selected{% endif %}>MQTT</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="hw-default-host" class="settings-row-title">{{ t("admin.hardware_default_host_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.hardware_default_host_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="text" id="hw-default-host" name="default_host" class="mono" value="{{ hardware_cfg.default_host }}" placeholder="192.168.1.50" autocomplete="off" style="min-inline-size: 200px;">
+    </div>
+  </div>
+
+  <div class="settings-row" x-show="transport === 'mqtt'" {% if hardware_cfg.transport != "mqtt" %}x-cloak{% endif %}>
+    <div class="settings-row-info">
+      <label for="hw-mqtt-host" class="settings-row-title">{{ t("admin.hardware_mqtt_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.hardware_mqtt_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <label for="hw-mqtt-host" class="visually-hidden">{{ t("admin.hardware_mqtt_label") }}</label>
+      <input type="text" id="hw-mqtt-host" name="mqtt_host" class="mono" value="{{ hardware_cfg.mqtt_host }}" placeholder="mqtt.local" autocomplete="off" style="max-inline-size: 170px;">
+      <label for="hw-mqtt-port" class="visually-hidden">Port</label>
+      <input type="number" inputmode="numeric" min="1" max="65535" id="hw-mqtt-port" name="mqtt_port" class="mono" value="{{ hardware_cfg.mqtt_port }}" style="max-inline-size: 96px;">
+      <label for="hw-mqtt-topic" class="visually-hidden">{{ t("admin.hardware_mqtt_topic_label") }}</label>
+      <input type="text" id="hw-mqtt-topic" name="mqtt_topic" class="mono" value="{{ hardware_cfg.mqtt_topic }}" autocomplete="off" style="max-inline-size: 210px;">
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="hw-default-color" class="settings-row-title">{{ t("admin.hardware_color_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.hardware_color_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      {% set _led_field_id = "hw-default-color" %}
+      {% set _led_field_name = "default_color" %}
+      {% set _led_field_value = hardware_cfg.default_color %}
+      {% set _led_field_label = t("admin.hardware_color_label") %}
+      {% include "partials/led_color_field.html" %}
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="hw-auto-off" class="settings-row-title">{{ t("admin.hardware_auto_off_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.hardware_auto_off_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="number" inputmode="numeric" min="0" max="3600" id="hw-auto-off" name="auto_off_seconds" class="mono" value="{{ hardware_cfg.auto_off_seconds }}" style="max-inline-size: 120px;">
+      <span style="font-size: 0.82rem; color: var(--text-secondary);">s</span>
+    </div>
+  </div>
+
+  <div class="settings-card-footer">
+    <button type="submit" id="save-hardware-settings-btn" class="btn btn-primary">
+      <span id="hardware-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.save_hardware_btn") }}</span>
+    </button>
+  </div>
+</form>
+
+<section class="settings-card" aria-labelledby="hw-test-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="hw-test-heading" class="settings-card-title">
+        {{ icon("zap", size=17) }}
+        <span>{{ t("admin.hardware_test_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.hardware_test_desc") }}</p>
+    </div>
+  </div>
+  <div class="settings-row">
+    <div class="settings-row-control" style="gap: 10px; flex-wrap: wrap; justify-content: flex-start;">
+      <form hx-post="/admin/hardware/test" hx-target="#hw-test-result" hx-swap="innerHTML" action="/admin/hardware/test" method="POST">
+        <input type="hidden" name="action" value="test">
+        <button type="submit" class="btn" style="min-block-size: var(--touch-min);" hx-disabled-elt="this">
+          {{ icon("lightbulb", size=15) }}
+          <span>{{ t("admin.hardware_test_btn") }}</span>
+        </button>
+      </form>
+      <form hx-post="/admin/hardware/test" hx-target="#hw-test-result" hx-swap="innerHTML" action="/admin/hardware/test" method="POST">
+        <input type="hidden" name="action" value="off_all">
+        <button type="submit" class="btn btn-primary" id="hw-all-off-btn" style="min-block-size: var(--touch-min);" hx-disabled-elt="this">
+          {{ icon("x", size=15) }}
+          <span>{{ t("admin.hardware_all_off_btn") }}</span>
+        </button>
+      </form>
+      <span id="hw-test-result">
+        {% if hardware_results %}
+          {% set hw_results = hardware_results %}
+          {% include "partials/hardware_trigger_result.html" %}
+        {% endif %}
+      </span>
+    </div>
+  </div>
+</section>

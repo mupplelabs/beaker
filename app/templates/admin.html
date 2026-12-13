@@ -127,6 +127,26 @@
           <span>{{ t("admin.tab_backup") }}</span>
         </button>
       {% endif %}
+
+      {% if "hardware" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-hardware"
+          aria-controls="admin-tabpanel-hardware"
+          data-tab-key="hardware"
+          class="admin-nav-item"
+          :class="activeTab === 'hardware' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'hardware' else 'false' }}"
+          :aria-selected="activeTab === 'hardware' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'hardware' else '-1' }}"
+          :tabindex="activeTab === 'hardware' ? '0' : '-1'"
+          @click.prevent="selectTab('hardware', false)"
+        >
+          {{ icon("lightbulb", size=16) }}
+          <span>{{ t("admin.tab_hardware") }}</span>
+        </button>
+      {% endif %}
     </aside>
 
     <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
@@ -222,6 +242,23 @@
             {% set backup_created = full_backup if active_tab == "backup" else "" %}
             {% set imported_count = full_imported if active_tab == "backup" else none %}
             {% include "partials/admin_tab_backup.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "hardware" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-hardware"
+          role="tabpanel"
+          aria-labelledby="admin-tab-hardware"
+          data-tab-key="hardware"
+          x-show="activeTab === 'hardware'"
+          {% if active_tab != "hardware" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-hardware">
+            {% set saved = full_saved if active_tab == "hardware" else "" %}
+            {% set error_msg = full_error if active_tab == "hardware" else "" %}
+            {% include "partials/admin_tab_hardware.html" %}
           </div>
         </div>
       {% endif %}
