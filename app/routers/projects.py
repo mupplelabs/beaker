@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, ProjectStatus, User
+from app.models import Item, Project, ProjectStatus, Role, User
 from app.routers.hardware import _render_trigger_result
 from app.routers.views import (
     _base_context,
@@ -212,7 +212,14 @@ async def project_detail(
         existing_ids = {project.owner_user_id, *(cv.user.id for cv in collaborators if cv.user.id)}
         all_active = (
             await session.execute(
-                select(User).where(User.is_active.is_(True)).order_by(User.display_name, User.username)
+                select(User)
+                .outerjoin(Role, User.role_id == Role.id)
+                .where(
+                    User.is_active.is_(True),
+                    User.username != "guest",
+                    (Role.name.is_(None)) | (Role.name != "guest"),
+                )
+                .order_by(User.username, User.display_name)
             )
         ).scalars().all()
         candidate_users = [
@@ -257,12 +264,14 @@ async def project_detail(
     return templates.TemplateResponse(request, "project_detail.html", ctx)
 
 
-@router.post("/projects/{project_id}/collaborators/add")
+@router.post("/projects/{project_id}/collaborators")
+@router.post("/projects/{project_id}/collaborators/add", include_in_schema=False)
 async def add_project_collaborator(
     project_id: int,
     user_id: str = Form(default=""),
     username: str = Form(default=""),
-    role: str = Form(default="editor"),
+    access_level: str = Form(default=""),
+    role: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
@@ -279,11 +288,34 @@ async def add_project_collaborator(
             target_uid = found.id
     if target_uid is None:
         return _redirect(project_id, error="user_not_found")
+    chosen_role = (access_level or role or "editor").strip().lower()
     try:
-        await ProjectService.add_collaborator(session, project_id, user_id=target_uid, role=role)
+        await ProjectService.add_collaborator(
+            session, project_id, user_id=target_uid, role=chosen_role
+        )
     except ValueError as exc:
         return _redirect(project_id, error=str(exc))
     return _redirect(project_id, saved="collaborator_added")
+
+
+@router.post("/projects/{project_id}/collaborators/{collab_user_id}/role")
+async def update_project_collaborator_role(
+    project_id: int,
+    collab_user_id: int,
+    access_level: str = Form(default=""),
+    role: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_owner_or_admin_project(session, project_id, current_user)
+    chosen_role = (access_level or role).strip().lower()
+    try:
+        await ProjectService.update_collaborator_role(
+            session, project_id, user_id=collab_user_id, access_level=chosen_role
+        )
+    except ValueError as exc:
+        return _redirect(project_id, error=str(exc))
+    return _redirect(project_id, saved="collaborator_role_updated")
 
 
 @router.post("/projects/{project_id}/collaborators/{collab_user_id}/remove")
@@ -307,7 +339,6 @@ async def update_project(
     project_id: int,
     name: str = Form(default=""),
     description: str = Form(default=""),
-    visibility: str = Form(default=""),
     status: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
@@ -319,7 +350,6 @@ async def update_project(
             project_id,
             name=name,
             description=description,
-            visibility=visibility.strip() or None,
             status=_parse_status(status),
         )
     except ValueError as exc:
@@ -327,6 +357,29 @@ async def update_project(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return _redirect(project_id, error=str(exc))
     return _redirect(project_id, saved="updated")
+
+
+@router.post("/projects/{project_id}/visibility")
+async def change_project_visibility(
+    project_id: int,
+    visibility: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    project = await _require_owner_or_admin_project(session, project_id, current_user)
+    raw = visibility.strip().lower()
+    if not raw:
+        current_vis = (project.visibility or "private").strip().lower()
+        target_vis = "public" if current_vis == "private" else "private"
+    else:
+        target_vis = raw
+    try:
+        await ProjectService.update_project(session, project_id, visibility=target_vis)
+    except ValueError as exc:
+        if "not found" in str(exc).lower():
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _redirect(project_id, error=str(exc))
+    return _redirect(project_id, saved="visibility_updated")
 
 
 @router.post("/projects/{project_id}/delete")

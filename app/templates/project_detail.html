@@ -55,7 +55,7 @@
 {% if proj_error %}
   <div class="alert-banner alert-banner-amber" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }}
-      <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
+      <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
     </strong>
   </div>
 {% endif %}
@@ -262,93 +262,153 @@
   {% endif %}
 </section>
 
-{# ---------- Collaborator management (Owner & Admin) ---------- #}
-{% if allow_manage_collabs %}
-  <section
-    class="panel"
-    id="project-collaborators-panel"
-    data-testid="project-collaborators-panel"
-    aria-labelledby="project-collabs-heading"
-    style="max-inline-size: 720px; margin-bottom: 16px;"
-  >
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px;">
-      <h2 id="project-collabs-heading" style="margin: 0; font-size: 1rem; display: inline-flex; align-items: center; gap: 6px;">
-        {{ icon("user", size=15) }}
-        <span>{{ t("projects.collaborators_title") }}</span>
-        <span class="badge mono">{{ (project_collaborators | default([])) | length }}</span>
-      </h2>
-    </div>
+{# ---------- Access & Collaborators (compact GitHub-inspired card) ---------- #}
+<section
+  class="panel"
+  id="project-access-card"
+  data-testid="project-access-card"
+  aria-labelledby="project-collabs-heading"
+  style="max-inline-size: 720px; margin-bottom: 16px;"
+>
+  <h2 id="project-collabs-heading" style="margin: 0 0 10px; font-size: 1rem; display: inline-flex; align-items: center; gap: 6px;">
+    {{ icon("user", size=15) }}
+    <span>{{ t("projects.collaborators_title") }}</span>
+  </h2>
 
+  {# 1. Dynamic visibility status banner row #}
+  <div
+    data-testid="project-access-visibility-status"
+    style="display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-editor); border: 1px solid var(--border-subtle); font-size: 0.83rem; color: var(--text-secondary); margin-bottom: 14px;"
+  >
+    <span style="color: {{ 'var(--cyan)' if proj_vis == 'public' else 'var(--text-bright)' }}; flex-shrink: 0; margin-top: 1px;">
+      {{ icon("globe" if proj_vis == "public" else "lock", size=15) }}
+    </span>
+    <span>{{ t("projects.access_status_public") if proj_vis == "public" else t("projects.access_status_private") }}</span>
+  </div>
+
+  {# 2. Add people section (Owner & Admin only, always rendered) #}
+  {% if allow_manage_collabs %}
+    <div id="project-collaborators-panel" data-testid="project-add-people-section" style="margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border-subtle);">
+      <h3 style="margin: 0 0 8px; font-size: 0.88rem; color: var(--text-bright);">{{ t("projects.collab_add_section_title") }}</h3>
+      <form
+        action="/projects/{{ project.id }}/collaborators"
+        method="POST"
+        id="project-collaborator-add-form"
+        style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;"
+      >
+        <label for="collab-user-select" style="font-size: 0.83rem; font-weight: 600; color: var(--text-secondary); white-space: nowrap;">
+          {{ t("projects.collab_user_label") }}
+        </label>
+        <select
+          id="collab-user-select"
+          name="user_id"
+          style="flex: 2 1 210px; min-block-size: var(--touch-min);"
+          {% if collaborator_candidates %}required{% else %}disabled{% endif %}
+        >
+          {% if collaborator_candidates %}
+            {% for u in collaborator_candidates %}
+              <option value="{{ u.id }}">{{ u.username }}{% if u.display_name and u.display_name != u.username %} ({{ u.display_name }}){% endif %}</option>
+            {% endfor %}
+          {% else %}
+            <option value="">{{ t("projects.collab_user_placeholder_empty") }}</option>
+          {% endif %}
+        </select>
+        <label for="collab-role-select" class="visually-hidden">{{ t("projects.collab_role_label") }}</label>
+        <select
+          id="collab-role-select"
+          name="access_level"
+          style="flex: 0 1 125px; min-block-size: var(--touch-min);"
+          {% if not collaborator_candidates %}disabled{% endif %}
+        >
+          <option value="editor" selected>{{ t("projects.collab_role_editor") }}</option>
+          <option value="viewer">{{ t("projects.collab_role_viewer") }}</option>
+        </select>
+        <button
+          type="submit"
+          class="btn btn-primary"
+          id="collab-add-btn"
+          style="min-block-size: var(--touch-min); white-space: nowrap;"
+          {% if not collaborator_candidates %}disabled{% endif %}
+        >
+          {{ icon("plus", size=15) }} <span>{{ t("projects.collab_add_btn") }}</span>
+        </button>
+      </form>
+      {% if not collaborator_candidates %}
+        <p data-testid="collab-no-candidates-hint" style="margin: 8px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+          {{ t("projects.collaborators_no_candidates") }}
+        </p>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {# 3. Manage access section (editable for Owner/Admin, read-only for Editor/Viewer) #}
+  <div data-testid="project-manage-access-section">
+    <h3 style="margin: 0 0 8px; font-size: 0.88rem; color: var(--text-bright);">{{ t("projects.collab_manage_section_title") }}</h3>
     {% if project_collaborators %}
-      <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
+      <div style="border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-editor);">
         {% for cv in project_collaborators %}
+          {% set c_level = cv.collaborator.access_level %}
           <div
             data-collaborator-username="{{ cv.user.username }}"
-            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-editor); border: 1px solid var(--border-subtle);"
+            style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; flex-wrap: wrap;{% if not loop.first %} border-top: 1px solid var(--border-subtle);{% endif %}"
           >
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <strong style="color: var(--text-bright); font-size: 0.88rem;">{{ cv.user.display_name }}</strong>
-              <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">@{{ cv.user.username }}</span>
-              <span class="badge badge-info mono" style="font-size: 0.72rem;">{{ t("projects.collab_role_" ~ cv.collaborator.role) if cv.collaborator.role in ("editor", "viewer") else cv.collaborator.role }}</span>
+            <div style="display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0;">
+              <span style="color: var(--text-secondary); flex-shrink: 0;">{{ icon("user", size=15) }}</span>
+              <span style="font-size: 0.86rem; color: var(--text-bright);">
+                <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
+              </span>
             </div>
-            <form action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/remove" method="POST">
-              <button
-                type="submit"
-                class="btn btn-icon-compact"
-                aria-label="{{ t('projects.collab_remove_btn') }}: {{ cv.user.username }}"
-                title="{{ t('projects.collab_remove_btn') }}"
-              >{{ icon("trash", size=15) }}</button>
-            </form>
+
+            {% if allow_manage_collabs %}
+              <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <form
+                  action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/role"
+                  method="POST"
+                  style="margin: 0; display: inline-flex; align-items: center;"
+                >
+                  <label for="collab-role-{{ cv.user.id }}" class="visually-hidden">{{ t("projects.collab_role_label") }} ({{ cv.user.username }})</label>
+                  <select
+                    id="collab-role-{{ cv.user.id }}"
+                    name="access_level"
+                    onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()"
+                    style="min-block-size: var(--touch-min); inline-size: auto;"
+                  >
+                    <option value="editor" {% if c_level == "editor" %}selected{% endif %}>{{ t("projects.collab_role_editor") }}</option>
+                    <option value="viewer" {% if c_level == "viewer" %}selected{% endif %}>{{ t("projects.collab_role_viewer") }}</option>
+                  </select>
+                </form>
+                <form action="/projects/{{ project.id }}/collaborators/{{ cv.user.id }}/remove" method="POST" style="margin: 0;">
+                  <button
+                    type="submit"
+                    class="btn"
+                    style="min-block-size: var(--touch-min); font-size: 0.82rem; color: var(--danger);"
+                    aria-label="{{ t('projects.collab_remove_btn') }}: {{ cv.user.username }}"
+                  >{{ t("projects.collab_remove_btn") }}</button>
+                </form>
+              </div>
+            {% else %}
+              <span class="badge badge-info mono" style="font-size: 0.72rem;">
+                {{ t("projects.collab_role_" ~ c_level) }}
+              </span>
+            {% endif %}
           </div>
         {% endfor %}
       </div>
     {% else %}
-      <p style="margin: 0 0 12px; font-size: 0.82rem; color: var(--text-secondary);">
-        {{ t("projects.collaborators_empty_public") if proj_vis == "public" else t("projects.collaborators_empty") }}
+      <p data-testid="collab-empty-row" style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">
+        {{ t("projects.collaborators_empty") }}
       </p>
     {% endif %}
+  </div>
+</section>
 
-    {% if collaborator_candidates %}
-      <form
-        action="/projects/{{ project.id }}/collaborators/add"
-        method="POST"
-        id="project-collaborator-add-form"
-        style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;"
-      >
-        <div class="field-group" style="flex: 2 1 220px; margin: 0;">
-          <label for="collab-user-select">{{ t("projects.collab_user_label") }}</label>
-          <select id="collab-user-select" name="user_id" required>
-            {% for u in collaborator_candidates %}
-              <option value="{{ u.id }}">{{ u.display_name }} (@{{ u.username }})</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field-group" style="flex: 1 1 130px; margin: 0;">
-          <label for="collab-role-select">{{ t("projects.collab_role_label") }}</label>
-          <select id="collab-role-select" name="role">
-            <option value="editor">{{ t("projects.collab_role_editor") }}</option>
-            <option value="viewer">{{ t("projects.collab_role_viewer") }}</option>
-          </select>
-        </div>
-        <button type="submit" class="btn btn-primary" id="collab-add-btn" style="min-block-size: var(--touch-min);">
-          {{ icon("plus", size=15) }} <span>{{ t("projects.collab_add_btn") }}</span>
-        </button>
-      </form>
-    {% else %}
-      <p style="margin: 0; font-size: 0.78rem; color: var(--text-secondary);">
-        {{ t("projects.collaborators_no_candidates") }}
-      </p>
-    {% endif %}
-  </section>
-{% endif %}
-
-{# ---------- Project settings + danger zone ---------- #}
+{# ---------- Project settings (routine metadata only) ---------- #}
 {% if allow_edit_proj %}
-  <details class="panel" id="project-settings-panel" data-testid="project-settings-panel" style="max-inline-size: 720px;">
+  <details class="panel" id="project-settings-panel" data-testid="project-settings-panel" style="max-inline-size: 720px; margin-bottom: 16px;">
     <summary style="cursor: pointer; font-weight: 700; min-block-size: var(--touch-min); display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("edit", size=15) }} <span>{{ t("projects.edit_title") }}</span>
     </summary>
-    <form action="/projects/{{ project.id }}/update" method="POST" style="margin-top: 12px;" x-data="{ visibility: '{{ proj_vis }}' }">
+    <form action="/projects/{{ project.id }}/update" method="POST" style="margin-top: 12px;">
       <div class="field-row-2">
         <div class="field-group">
           <label for="edit-project-name">{{ t("projects.field_name") }} *</label>
@@ -364,21 +424,6 @@
         </div>
       </div>
       <div class="field-group">
-        <label for="edit-project-visibility">{{ t("projects.field_visibility") }}</label>
-        <select id="edit-project-visibility" name="visibility" x-model="visibility" style="min-block-size: var(--touch-min);">
-          <option value="private" {% if proj_vis == "private" %}selected{% endif %}>{{ t("projects.visibility_private") }} — {{ t("projects.visibility_private_desc") }}</option>
-          <option value="public" {% if proj_vis == "public" %}selected{% endif %}>{{ t("projects.visibility_public") }} — {{ t("projects.visibility_public_desc") }}</option>
-        </select>
-        <p
-          x-show="visibility === 'public'"
-          {% if proj_vis != "public" %}x-cloak{% endif %}
-          id="edit-project-public-info"
-          style="margin: 6px 0 0; font-size: 0.8rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
-        >
-          {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
-        </p>
-      </div>
-      <div class="field-group">
         <label for="edit-project-desc">{{ t("projects.field_description") }}</label>
         <textarea id="edit-project-desc" name="description" rows="2">{{ project.description or "" }}</textarea>
       </div>
@@ -386,16 +431,73 @@
         <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);">{{ icon("check", size=16) }} <span>{{ t("projects.save_btn") }}</span></button>
       </div>
     </form>
+  </details>
+{% endif %}
 
-    {% if allow_manage_collabs %}
-      <div style="margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border-subtle);">
-        <h3 style="margin: 0 0 6px; font-size: 0.95rem; color: var(--text-bright);">{{ t("projects.danger_title") }}</h3>
-        <p style="margin: 0 0 10px; font-size: 0.82rem; color: var(--text-secondary);">{{ t("projects.delete_desc") }}</p>
-        <form action="/projects/{{ project.id }}/delete" method="POST" onsubmit="return window.confirm({{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});">
-          <button type="submit" class="btn btn-danger" style="min-block-size: var(--touch-min);">{{ icon("trash", size=15) }} <span>{{ t("projects.delete_btn") }}</span></button>
+{# ---------- Calm GitHub-style Danger Zone card (Owner & Admin only) ---------- #}
+{% if allow_manage_collabs %}
+  {% set next_vis = "public" if proj_vis == "private" else "private" %}
+  {% set vis_confirm_msg = t("projects.danger_visibility_confirm_to_public", name=project.name) if proj_vis == "private" else t("projects.danger_visibility_confirm_to_private", name=project.name) %}
+  <section
+    class="panel danger-zone-panel"
+    id="project-danger-zone"
+    data-testid="project-danger-zone"
+    aria-labelledby="project-danger-zone-heading"
+    style="max-inline-size: 720px;"
+  >
+    <h2 id="project-danger-zone-heading" style="margin: 0 0 6px; font-size: 1rem; color: var(--text-bright);">
+      {{ t("projects.danger_zone_heading") }}
+    </h2>
+    <div class="danger-zone-list">
+      <div class="danger-zone-row" data-testid="danger-zone-visibility-row">
+        <div style="min-inline-size: 220px; flex: 1 1 260px;">
+          <strong style="display: block; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px;">{{ t("projects.danger_visibility_title") }}</strong>
+          <span style="font-size: 0.82rem; color: var(--text-secondary);">
+            {{ t("projects.danger_visibility_currently_public") if proj_vis == "public" else t("projects.danger_visibility_currently_private") }}
+          </span>
+        </div>
+        <form
+          action="/projects/{{ project.id }}/visibility"
+          method="POST"
+          id="project-visibility-form"
+          style="margin: 0;"
+          onsubmit="return window.confirm({{ vis_confirm_msg | tojson | forceescape }});"
+        >
+          <input type="hidden" name="visibility" value="{{ next_vis }}">
+          <button
+            type="submit"
+            class="btn btn-danger-outline"
+            id="project-change-visibility-btn"
+            style="min-block-size: var(--touch-min); white-space: nowrap;"
+          >
+            {{ t("projects.danger_visibility_btn") }}
+          </button>
         </form>
       </div>
-    {% endif %}
-  </details>
+
+      <div class="danger-zone-row" data-testid="danger-zone-delete-row">
+        <div style="min-inline-size: 220px; flex: 1 1 260px;">
+          <strong style="display: block; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px;">{{ t("projects.danger_delete_title") }}</strong>
+          <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ t("projects.danger_delete_desc") }}</span>
+        </div>
+        <form
+          action="/projects/{{ project.id }}/delete"
+          method="POST"
+          id="project-delete-form"
+          style="margin: 0;"
+          onsubmit="return window.confirm({{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
+        >
+          <button
+            type="submit"
+            class="btn btn-danger"
+            id="project-delete-btn"
+            style="min-block-size: var(--touch-min); white-space: nowrap;"
+          >
+            {{ t("projects.danger_delete_btn") }}
+          </button>
+        </form>
+      </div>
+    </div>
+  </section>
 {% endif %}
 {% endblock %}

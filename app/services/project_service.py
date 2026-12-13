@@ -301,11 +301,17 @@ class ProjectService:
         if project is None:
             raise ValueError(f"Project {project_id} not found")
         user = await session.get(User, user_id)
-        if user is None or not user.is_active or (user.id or 0) <= 0:
+        if user is None or not user.is_active or (user.id or 0) <= 0 or user.username == "guest":
             raise ValueError("user_not_found")
+        if user.role_id:
+            u_role = await session.get(Role, user.role_id)
+            if u_role is not None and u_role.name == "guest":
+                raise ValueError("user_not_found")
         if user.id == project.owner_user_id:
             raise ValueError("owner_is_already_member")
-        norm_role = (role or "editor").strip().lower()[:32] or "editor"
+        norm_role = (role or "editor").strip().lower()
+        if norm_role not in ("editor", "viewer"):
+            raise ValueError("invalid_collaborator_role")
         existing = await cls.get_collaborator(session, project_id, user.id)
         if existing is not None:
             existing.role = norm_role
@@ -318,6 +324,28 @@ class ProjectService:
             role=norm_role,
         )
         session.add(collab)
+        await session.commit()
+        await session.refresh(collab)
+        return collab
+
+    @classmethod
+    async def update_collaborator_role(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        user_id: int,
+        access_level: str,
+    ) -> ProjectCollaborator:
+        if await session.get(Project, project_id) is None:
+            raise ValueError(f"Project {project_id} not found")
+        collab = await cls.get_collaborator(session, project_id, user_id)
+        if collab is None:
+            raise ValueError("collaborator_not_found")
+        norm_role = (access_level or "").strip().lower()
+        if norm_role not in ("editor", "viewer"):
+            raise ValueError("invalid_collaborator_role")
+        collab.role = norm_role
         await session.commit()
         await session.refresh(collab)
         return collab

@@ -516,10 +516,16 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     assert (await client.post(f"/projects/{bob_pid}/checkout")).status_code == 403
     assert (await client.post(f"/projects/{bob_pid}/delete")).status_code == 403
 
-    # Alice sees collaborator management panel on her own project
+    # Alice sees Access & Collaborators card (with Add people + empty Manage access) and Danger Zone on her own project
     a_detail = await client.get(f"/projects/{alice_pid}")
     assert a_detail.status_code == 200
+    assert 'id="project-access-card"' in a_detail.text
     assert 'id="project-collaborators-panel"' in a_detail.text
+    assert 'id="project-collaborator-add-form"' in a_detail.text
+    assert 'data-testid="collab-empty-row"' in a_detail.text
+    assert "No collaborators added yet." in a_detail.text
+    assert "Private project — Only you, direct collaborators, and workshop admins can see this project." in a_detail.text
+    assert 'id="project-danger-zone"' in a_detail.text
 
     # 3. Carol (maintainer): sees NO projects until invited
     client.cookies.set("beaker_user", "carol")
@@ -529,20 +535,43 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     assert "Bob Lab PSU" not in c_list_before.text
     assert (await client.get(f"/projects/{alice_pid}")).status_code == 403
 
-    # 4. Alice invites Bob as editor and Carol as viewer
+    # 4. Alice invites Bob as editor, Carol as viewer, and system admin -> leaving 0 candidates (form stays visible & disabled!)
     client.cookies.set("beaker_user", "alice")
     add_bob = await client.post(
-        f"/projects/{alice_pid}/collaborators/add",
-        data={"user_id": str(bob.id), "role": "editor"},
+        f"/projects/{alice_pid}/collaborators",
+        data={"user_id": str(bob.id), "access_level": "editor"},
         follow_redirects=False,
     )
     assert add_bob.status_code == 303
     add_carol = await client.post(
-        f"/projects/{alice_pid}/collaborators/add",
-        data={"user_id": str(carol.id), "role": "viewer"},
+        f"/projects/{alice_pid}/collaborators",
+        data={"user_id": str(carol.id), "access_level": "editor"},
         follow_redirects=False,
     )
     assert add_carol.status_code == 303
+    # Change Carol's role inline from editor -> viewer via POST /projects/{id}/collaborators/{user_id}/role
+    change_carol_role = await client.post(
+        f"/projects/{alice_pid}/collaborators/{carol.id}/role",
+        data={"access_level": "viewer"},
+        follow_redirects=False,
+    )
+    assert change_carol_role.status_code == 303
+
+    # Also test 0-candidates disabled Add people state by temporarily adding system user, verifying UI, then removing system user
+    system_user = users["system"]
+    await client.post(
+        f"/projects/{alice_pid}/collaborators",
+        data={"user_id": str(system_user.id), "access_level": "viewer"},
+        follow_redirects=False,
+    )
+    a_detail_no_cand = await client.get(f"/projects/{alice_pid}")
+    assert 'id="project-collaborator-add-form"' in a_detail_no_cand.text
+    assert 'data-testid="collab-no-candidates-hint"' in a_detail_no_cand.text
+    assert "No additional active workshop users available — create users in Admin & Settings first." in a_detail_no_cand.text
+    await client.post(
+        f"/projects/{alice_pid}/collaborators/{system_user.id}/remove",
+        follow_redirects=False,
+    )
 
     async with rbac_env["factory"]() as session:
         collab_rows = (
@@ -556,7 +585,7 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
         }
 
     # 5. Bob (editor collaborator) now sees both Bob Lab PSU and Alice Synth VCO, can edit BOM,
-    #    but CANNOT manage collaborators or delete Alice's project
+    #    sees read-only Manage access list, and CANNOT manage collaborators, change visibility, or delete Alice's project
     client.cookies.set("beaker_user", "bob")
     b_list = await client.get("/projects")
     assert b_list.status_code == 200
@@ -567,7 +596,13 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     assert b_shared_detail.status_code == 200
     assert "NE555P Timer IC" in b_shared_detail.text
     assert 'id="bom-add-form"' in b_shared_detail.text
+    assert 'id="project-access-card"' in b_shared_detail.text
+    assert 'data-collaborator-username="bob"' in b_shared_detail.text
     assert 'id="project-collaborators-panel"' not in b_shared_detail.text
+    assert 'id="project-collaborator-add-form"' not in b_shared_detail.text
+    assert f'/projects/{alice_pid}/collaborators/{carol.id}/role' not in b_shared_detail.text
+    assert f'/projects/{alice_pid}/collaborators/{carol.id}/remove' not in b_shared_detail.text
+    assert 'id="project-danger-zone"' not in b_shared_detail.text
 
     b_bom_add = await client.post(
         f"/projects/{alice_pid}/bom/add",
@@ -577,8 +612,20 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     assert b_bom_add.status_code == 303
     assert (
         await client.post(
-            f"/projects/{alice_pid}/collaborators/add",
-            data={"user_id": str(carol.id), "role": "editor"},
+            f"/projects/{alice_pid}/collaborators",
+            data={"user_id": str(carol.id), "access_level": "editor"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{alice_pid}/collaborators/{carol.id}/role",
+            data={"access_level": "editor"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{alice_pid}/visibility",
+            data={"visibility": "public"},
         )
     ).status_code == 403
     assert (await client.post(f"/projects/{alice_pid}/delete")).status_code == 403
@@ -668,10 +715,10 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     )
     assert add_line.status_code == 303
 
-    # Invite Carol as explicit editor collaborator on the public project
+    # Invite Carol as explicit editor collaborator on the public project via POST /projects/{id}/collaborators
     add_carol_editor = await client.post(
-        f"/projects/{pub_id}/collaborators/add",
-        data={"user_id": str(carol.id), "role": "editor"},
+        f"/projects/{pub_id}/collaborators",
+        data={"user_id": str(carol.id), "access_level": "editor"},
         follow_redirects=False,
     )
     assert add_carol_editor.status_code == 303
@@ -728,7 +775,7 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
         assert await ProjectService.get_effective_project_role(session, proj_priv, guest_pub_ctx) == "none"
         assert await ProjectService.get_effective_project_role(session, proj_pub, guest_pub_ctx) == "viewer"
 
-    # 3. Owner view: sees Private & Public badges + Owner badge + Public viewer info row
+    # 3. Owner view: sees Private & Public badges + Owner badge + Access & Collaborators status + Danger Zone (without visibility select in Project settings)
     a_index = await client.get("/projects")
     assert a_index.status_code == 200
     assert 'data-project-visibility="private"' in a_index.text
@@ -738,7 +785,13 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     a_pub_detail = await client.get(f"/projects/{pub_id}")
     assert a_pub_detail.status_code == 200
     assert 'data-testid="project-public-info"' in a_pub_detail.text
-    assert 'id="edit-project-visibility"' in a_pub_detail.text
+    assert "Public project — Visible to all active workshop members as Viewers; only you and Editor collaborators can edit or checkout parts." in a_pub_detail.text
+    assert 'id="edit-project-visibility"' not in a_pub_detail.text
+    assert 'id="project-danger-zone"' in a_pub_detail.text
+    assert "This project is currently public." in a_pub_detail.text
+    assert 'id="project-change-visibility-btn"' in a_pub_detail.text
+    assert f'action="/projects/{pub_id}/visibility"' in a_pub_detail.text
+    assert f'action="/projects/{pub_id}/collaborators/{carol.id}/role"' in a_pub_detail.text
 
     # 4. Normal member (Bob, not a collaborator):
     #    - private project hidden from GET /projects and returns 403 on GET /projects/{priv_id}
@@ -767,7 +820,12 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert 'id="project-checkout-btn"' not in bhtml
     assert 'id="restock-all-shortages-btn"' not in bhtml
     assert 'id="project-collaborators-panel"' not in bhtml
+    assert 'id="project-collaborator-add-form"' not in bhtml
     assert 'id="project-settings-panel"' not in bhtml
+    assert 'id="project-danger-zone"' not in bhtml
+    assert 'id="project-access-card"' in bhtml
+    assert f'/projects/{pub_id}/collaborators/{carol.id}/role' not in bhtml
+    assert f'/projects/{pub_id}/collaborators/{carol.id}/remove' not in bhtml
     assert f'/projects/{pub_id}/bom/{pub_bom_id}/update' not in bhtml
     assert f'/projects/{pub_id}/bom/{pub_bom_id}/delete' not in bhtml
 
@@ -792,14 +850,26 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert (
         await client.post(
             f"/projects/{pub_id}/update",
-            data={"name": "Unauthorized Rename", "visibility": "private"},
+            data={"name": "Unauthorized Rename"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/visibility",
+            data={"visibility": "private"},
         )
     ).status_code == 403
     assert (await client.post(f"/projects/{pub_id}/delete")).status_code == 403
     assert (
         await client.post(
-            f"/projects/{pub_id}/collaborators/add",
-            data={"user_id": str(bob.id), "role": "editor"},
+            f"/projects/{pub_id}/collaborators",
+            data={"user_id": str(bob.id), "access_level": "editor"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/collaborators/{carol.id}/role",
+            data={"access_level": "viewer"},
         )
     ).status_code == 403
     assert (
@@ -807,7 +877,7 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     ).status_code == 403
 
     # 5. Editor collaborator (Carol) on public project sees Editor badge and edit controls,
-    #    can edit BOM, still cannot manage collaborators or delete project
+    #    can edit BOM, sees read-only Manage access list, still cannot manage collaborators, change visibility, or delete project
     client.cookies.set("beaker_user", "carol")
     c_index = await client.get("/projects")
     assert c_index.status_code == 200
@@ -818,7 +888,10 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert c_pub_detail.status_code == 200
     assert 'id="bom-add-form"' in c_pub_detail.text
     assert 'id="project-checkout-form"' in c_pub_detail.text
+    assert 'id="project-settings-panel"' in c_pub_detail.text
+    assert 'id="edit-project-visibility"' not in c_pub_detail.text
     assert 'id="project-collaborators-panel"' not in c_pub_detail.text
+    assert 'id="project-danger-zone"' not in c_pub_detail.text
     assert (
         await client.post(
             f"/projects/{pub_id}/bom/{pub_bom_id}/update",
@@ -826,13 +899,19 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
             follow_redirects=False,
         )
     ).status_code == 303
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/visibility",
+            data={"visibility": "private"},
+        )
+    ).status_code == 403
 
     # 6. Guest cannot access even the public project by default
     client.cookies.clear()
     assert (await client.get("/projects")).status_code == 403
     assert (await client.get(f"/projects/{pub_id}")).status_code == 403
 
-    # 7. Admin sees both private and public projects as Owner and can toggle visibility via Project settings
+    # 7. Admin sees both private and public projects as Owner and can toggle visibility via POST /projects/{id}/visibility in Danger Zone
     client.cookies.set("beaker_user", "system")
     adm_index = await client.get("/projects")
     assert adm_index.status_code == 200
@@ -840,16 +919,15 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert "Open Lab Oscilloscope Probe" in adm_index.text
 
     toggle_to_priv = await client.post(
-        f"/projects/{pub_id}/update",
-        data={
-            "name": "Open Lab Oscilloscope Probe",
-            "description": "Now private again",
-            "status": "planning",
-            "visibility": "private",
-        },
+        f"/projects/{pub_id}/visibility",
+        data={"visibility": "private"},
         follow_redirects=False,
     )
     assert toggle_to_priv.status_code == 303
+
+    adm_priv_detail = await client.get(f"/projects/{pub_id}")
+    assert "This project is currently private." in adm_priv_detail.text
+    assert "Private project — Only you, direct collaborators, and workshop admins can see this project." in adm_priv_detail.text
 
     # Bob immediately loses Viewer access once switched back to private
     client.cookies.set("beaker_user", "bob")

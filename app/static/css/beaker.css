@@ -3657,6 +3657,49 @@ dialog::backdrop {
   color: var(--danger);
 }
 
+.btn-danger-outline {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.danger-zone-panel {
+  background: var(--bg-primary);
+  border: 1px solid var(--danger);
+}
+
+.danger-zone-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.danger-zone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 0;
+  flex-wrap: wrap;
+}
+
+.danger-zone-row:first-child {
+  padding-top: 8px;
+}
+
+.danger-zone-row:last-child {
+  padding-bottom: 0;
+}
+
+.danger-zone-row + .danger-zone-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
 /* Native <progress> bar styled per Modern Web Guidance */
 progress.beaker-progress {
   appearance: none;
