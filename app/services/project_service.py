@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_session_factory
 from app.models import (
     Item,
     ItemStock,
@@ -14,6 +15,7 @@ from app.models import (
     ProjectCollaborator,
     ProjectStatus,
     RestockStatus,
+    Role,
     TransactionReason,
     User,
     utcnow,
@@ -24,6 +26,20 @@ if TYPE_CHECKING:
     from app.services.auth_service import CurrentUserContext
 
 AvailabilityStatus = Literal["ok", "partial", "missing"]
+ProjectVisibility = Literal["private", "public"]
+EffectiveProjectRole = Literal["none", "viewer", "editor", "owner"]
+VALID_PROJECT_VISIBILITIES: tuple[ProjectVisibility, ...] = ("private", "public")
+
+
+def normalize_project_visibility(raw: str | None) -> ProjectVisibility:
+    if raw is None or not str(raw).strip():
+        return "private"
+    norm = str(raw).strip().lower()
+    if norm == "private":
+        return "private"
+    if norm == "public":
+        return "public"
+    raise ValueError("invalid_visibility")
 
 
 @dataclass
@@ -117,22 +133,26 @@ class ProjectService:
         session: AsyncSession,
         current_user: CurrentUserContext,
     ) -> list[Project]:
-        if not current_user.has_any_permission("project:read", "project:use"):
+        if not current_user.has_any_permission("project:read", "project:use", "project:read_public"):
             return []
         if current_user.has_permission("system:admin"):
             stmt = select(Project).order_by(Project.created_at.desc(), Project.id.desc())
             return list((await session.execute(stmt)).scalars().all())
-        collab_subq = select(ProjectCollaborator.project_id).where(
-            ProjectCollaborator.user_id == current_user.id
-        )
+        is_guest = current_user.role.name == "guest" or current_user.id <= 0
+        clauses = []
+        if not is_guest and current_user.id > 0:
+            collab_subq = select(ProjectCollaborator.project_id).where(
+                ProjectCollaborator.user_id == current_user.id
+            )
+            clauses.append(Project.owner_user_id == current_user.id)
+            clauses.append(Project.id.in_(collab_subq))
+        if (is_guest and current_user.has_permission("project:read_public")) or not is_guest:
+            clauses.append(Project.visibility == "public")
+        if not clauses:
+            return []
         stmt = (
             select(Project)
-            .where(
-                or_(
-                    Project.owner_user_id == current_user.id,
-                    Project.id.in_(collab_subq),
-                )
-            )
+            .where(or_(*clauses))
             .order_by(Project.created_at.desc(), Project.id.desc())
         )
         return list((await session.execute(stmt)).scalars().all())
@@ -149,6 +169,77 @@ class ProjectService:
         )
         return (await session.execute(stmt)).scalars().first()
 
+    @staticmethod
+    async def _coerce_user_context(
+        session: AsyncSession,
+        user_or_ctx: CurrentUserContext | User,
+    ) -> CurrentUserContext:
+        from app.services.auth_service import CurrentUserContext as _Ctx
+
+        if isinstance(user_or_ctx, _Ctx):
+            return user_or_ctx
+        role: Role | None = None
+        if user_or_ctx.role_id:
+            role = await session.get(Role, user_or_ctx.role_id)
+        if role is None:
+            role = (
+                await session.execute(select(Role).where(Role.name == "guest"))
+            ).scalars().first() or Role(id=0, name="guest", permissions=[])
+        return _Ctx(user=user_or_ctx, role=role)
+
+    @classmethod
+    async def get_effective_project_role(
+        cls,
+        session_or_project: AsyncSession | Project,
+        project_or_user: Project | CurrentUserContext | User,
+        current_user: CurrentUserContext | User | None = None,
+    ) -> EffectiveProjectRole:
+        """Resolve effective access level ('none' | 'viewer' | 'editor' | 'owner') for a user on a project.
+
+        Supports both ``get_effective_project_role(session, project, user)`` and
+        ``get_effective_project_role(project, user)``.
+        """
+        if isinstance(session_or_project, AsyncSession):
+            assert isinstance(project_or_user, Project)
+            assert current_user is not None
+            return await cls._resolve_effective_role(
+                session_or_project, project_or_user, current_user
+            )
+        assert isinstance(session_or_project, Project)
+        assert not isinstance(project_or_user, Project)
+        factory = get_session_factory()
+        async with factory() as temp_session:
+            return await cls._resolve_effective_role(
+                temp_session, session_or_project, project_or_user
+            )
+
+    @classmethod
+    async def _resolve_effective_role(
+        cls,
+        session: AsyncSession,
+        project: Project,
+        user_or_ctx: CurrentUserContext | User,
+    ) -> EffectiveProjectRole:
+        ctx = await cls._coerce_user_context(session, user_or_ctx)
+        if ctx.has_permission("system:admin"):
+            return "owner"
+        is_guest = ctx.role.name == "guest" or ctx.id <= 0
+        if not is_guest and ctx.id > 0 and project.owner_user_id == ctx.id:
+            return "owner"
+        if not is_guest and project.id is not None and ctx.id > 0:
+            collab = await cls.get_collaborator(session, project.id, ctx.id)
+            if collab is not None:
+                if not ctx.has_any_permission("project:read", "project:use", "project:read_public"):
+                    return "none"
+                return collab.access_level
+        vis = (project.visibility or "private").strip().lower()
+        if vis == "public":
+            if is_guest:
+                return "viewer" if ctx.has_permission("project:read_public") else "none"
+            if ctx.has_any_permission("project:read", "project:use", "project:read_public"):
+                return "viewer"
+        return "none"
+
     @classmethod
     async def can_view_project(
         cls,
@@ -156,15 +247,7 @@ class ProjectService:
         project: Project,
         current_user: CurrentUserContext,
     ) -> bool:
-        if not current_user.has_any_permission("project:read", "project:use"):
-            return False
-        if current_user.has_permission("system:admin"):
-            return True
-        if project.owner_user_id == current_user.id:
-            return True
-        if project.id is None or current_user.id <= 0:
-            return False
-        return (await cls.get_collaborator(session, project.id, current_user.id)) is not None
+        return (await cls.get_effective_project_role(session, project, current_user)) != "none"
 
     @classmethod
     async def can_edit_project(
@@ -175,14 +258,8 @@ class ProjectService:
     ) -> bool:
         if not current_user.has_permission("project:use"):
             return False
-        if current_user.has_permission("system:admin") or project.owner_user_id == current_user.id:
-            return True
-        if project.id is None or current_user.id <= 0:
-            return False
-        collab = await cls.get_collaborator(session, project.id, current_user.id)
-        if collab is None:
-            return False
-        return (collab.role or "editor").strip().lower() != "viewer"
+        role = await cls.get_effective_project_role(session, project, current_user)
+        return role in ("owner", "editor")
 
     @staticmethod
     def can_manage_collaborators(
@@ -191,7 +268,11 @@ class ProjectService:
     ) -> bool:
         if current_user.has_permission("system:admin"):
             return True
-        return current_user.has_permission("project:use") and project.owner_user_id == current_user.id
+        return (
+            current_user.has_permission("project:use")
+            and current_user.id > 0
+            and project.owner_user_id == current_user.id
+        )
 
     @staticmethod
     async def list_collaborators(
@@ -266,15 +347,18 @@ class ProjectService:
         name: str,
         owner_user_id: int,
         description: str | None = None,
+        visibility: str = "private",
         status: ProjectStatus = ProjectStatus.PLANNING,
     ) -> Project:
         clean = (name or "").strip()
         if not clean:
             raise ValueError("Project name must not be empty")
+        norm_vis = normalize_project_visibility(visibility)
         project = Project(
             name=clean[:160],
             description=(description or "").strip() or None,
             owner_user_id=owner_user_id,
+            visibility=norm_vis,
             status=status,
         )
         session.add(project)
@@ -289,6 +373,7 @@ class ProjectService:
         *,
         name: str | None = None,
         description: str | None = None,
+        visibility: str | None = None,
         status: ProjectStatus | None = None,
     ) -> Project:
         project = await session.get(Project, project_id)
@@ -301,6 +386,8 @@ class ProjectService:
             project.name = clean[:160]
         if description is not None:
             project.description = description.strip() or None
+        if visibility is not None:
+            project.visibility = normalize_project_visibility(visibility)
         if status is not None:
             project.status = status
         await session.commit()

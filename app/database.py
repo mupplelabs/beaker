@@ -130,6 +130,10 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 1")
             )
+        if "visibility" not in proj_cols:
+            sync_conn.execute(
+                text("ALTER TABLE projects ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'private'")
+            )
 
 
 async def init_db() -> None:

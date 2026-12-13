@@ -232,7 +232,20 @@
     "saved_collaborator_removed": "Mitwirkender entfernt.",
     "error_user_not_found": "Benutzer nicht gefunden.",
     "error_owner_is_already_member": "Der Projekt-Eigentümer hat bereits vollen Zugriff.",
-    "error_collaborator_not_found": "Mitwirkender nicht gefunden."
+    "error_collaborator_not_found": "Mitwirkender nicht gefunden.",
+    "error_invalid_visibility": "Ungültige Sichtbarkeitseinstellung.",
+    "field_visibility": "Visibility (Sichtbarkeit)",
+    "visibility_private": "Private",
+    "visibility_private_desc": "Nur für dich, Collaborators und Admins sichtbar",
+    "visibility_public": "Public",
+    "visibility_public_desc": "Für alle Workshop-Mitglieder als Viewer sichtbar; nur Collaborators können bearbeiten",
+    "visibility_public_info": "Alle aktiven Workshop-Nutzer können dieses Projekt als Viewer (Nur-Lesen) sehen.",
+    "role_owner": "Owner",
+    "role_editor": "Editor",
+    "role_viewer": "Viewer",
+    "view_only_banner": "Nur-Lese-Ansicht (Viewer) — nur Projekt-Owner und Editor-Collaborators können die Stückliste ändern oder Teile entnehmen.",
+    "bom_empty_body_readonly": "Diesem Projekt wurden noch keine Bauteile hinzugefügt.",
+    "collaborators_empty_public": "Öffentliches Projekt: Alle aktiven Workshop-Nutzer sehen es als Viewer. Füge Collaborators hinzu, um Editor-Zugriff zu vergeben."
   },
   "scanner": {
     "modal_title": "Lagerfach- oder Bauteil-QR scannen",

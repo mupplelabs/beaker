@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import Column, JSON, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
@@ -203,6 +203,7 @@ class Project(SQLModel, table=True):
     name: str = Field(index=True, max_length=160)
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     owner_user_id: int = Field(foreign_key="users.id", index=True)
+    visibility: str = Field(default="private", max_length=16, index=True)
     status: ProjectStatus = Field(default=ProjectStatus.PLANNING)
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -218,6 +219,10 @@ class ProjectCollaborator(SQLModel, table=True):
     user_id: int = Field(foreign_key="users.id", index=True)
     role: str = Field(default="editor", max_length=32)
     created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def access_level(self) -> Literal["editor", "viewer"]:
+        return "viewer" if (self.role or "").strip().lower() == "viewer" else "editor"
 
 
 class ProjectBomItem(SQLModel, table=True):

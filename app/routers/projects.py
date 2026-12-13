@@ -93,13 +93,13 @@ async def projects_index(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_any_permission("project:read", "project:use"):
+    if not current_user.has_any_permission("project:read", "project:use", "project:read_public"):
         return await _render_forbidden_view(
             request,
             session,
             current_user,
             required_permission="project:use",
-            detail="Missing required permission (one of: project:read, project:use)",
+            detail="Missing required permission (one of: project:read, project:use, project:read_public)",
             active_nav="projects",
         )
     locale = await _resolve_view_locale(request, session, current_user)
@@ -113,10 +113,14 @@ async def projects_index(
         owners_by_id = {u.id: u for u in owner_rows if u.id is not None}
 
     overviews = []
+    project_roles: dict[int, str] = {}
     for p in projects:
         assert p.id is not None
         avail = await ProjectService.compute_availability(session, p.id, locale=locale)
         overviews.append(avail)
+        project_roles[p.id] = await ProjectService.get_effective_project_role(
+            session, p, current_user
+        )
     ctx = await _base_context(
         request,
         session,
@@ -124,6 +128,7 @@ async def projects_index(
         active_nav="projects",
         project_overviews=overviews,
         project_owners=owners_by_id,
+        project_roles=project_roles,
         project_statuses=[s.value for s in ProjectStatus],
         proj_error=error,
         proj_deleted=bool(deleted),
@@ -132,15 +137,21 @@ async def projects_index(
 
 
 @router.post("/projects/create")
+@router.post("/projects", include_in_schema=False)
 async def create_project(
     name: str = Form(default=""),
     description: str = Form(default=""),
+    visibility: str = Form(default="private"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
     try:
         project = await ProjectService.create_project(
-            session, name=name, description=description, owner_user_id=current_user.id
+            session,
+            name=name,
+            description=description,
+            visibility=visibility,
+            owner_user_id=current_user.id,
         )
     except ValueError as exc:
         return _redirect(None, error=str(exc))
@@ -161,19 +172,20 @@ async def project_detail(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_any_permission("project:read", "project:use"):
+    if not current_user.has_any_permission("project:read", "project:use", "project:read_public"):
         return await _render_forbidden_view(
             request,
             session,
             current_user,
             required_permission="project:use",
-            detail="Missing required permission (one of: project:read, project:use)",
+            detail="Missing required permission (one of: project:read, project:use, project:read_public)",
             active_nav="projects",
         )
     project = await ProjectService.get_project(session, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
-    if not await ProjectService.can_view_project(session, project, current_user):
+    effective_role = await ProjectService.get_effective_project_role(session, project, current_user)
+    if effective_role == "none":
         return await _render_forbidden_view(
             request,
             session,
@@ -185,8 +197,13 @@ async def project_detail(
 
     locale = await _resolve_view_locale(request, session, current_user)
     availability = await ProjectService.compute_availability(session, project_id, locale=locale)
-    can_edit_this_project = await ProjectService.can_edit_project(session, project, current_user)
-    can_manage_collabs = ProjectService.can_manage_collaborators(project, current_user)
+    can_edit_this_project = (
+        effective_role in ("owner", "editor") and current_user.has_permission("project:use")
+    )
+    can_manage_collabs = (
+        effective_role == "owner"
+        and current_user.has_any_permission("project:use", "system:admin")
+    )
     collaborators = await ProjectService.list_collaborators(session, project_id)
     project_owner = await session.get(User, project.owner_user_id)
 
@@ -223,6 +240,7 @@ async def project_detail(
         project_owner=project_owner,
         project_collaborators=collaborators,
         collaborator_candidates=candidate_users,
+        effective_project_role=effective_role,
         can_edit_project=can_edit_this_project,
         can_manage_project_collaborators=can_manage_collabs,
         picker_items=picker_items,
@@ -289,6 +307,7 @@ async def update_project(
     project_id: int,
     name: str = Form(default=""),
     description: str = Form(default=""),
+    visibility: str = Form(default=""),
     status: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
@@ -296,7 +315,12 @@ async def update_project(
     await _require_editable_project(session, project_id, current_user)
     try:
         await ProjectService.update_project(
-            session, project_id, name=name, description=description, status=_parse_status(status)
+            session,
+            project_id,
+            name=name,
+            description=description,
+            visibility=visibility.strip() or None,
+            status=_parse_status(status),
         )
     except ValueError as exc:
         if "not found" in str(exc).lower():

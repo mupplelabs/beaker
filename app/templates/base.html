@@ -423,7 +423,7 @@
       {{ icon("archive", size=18) }}
       <span>{{ t("nav.locations") }}</span>
     </a>
-    {% if can('project:use') or can('project:read') %}
+    {% if can('project:use') or can('project:read') or can('project:read_public') %}
       <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
         {{ icon("clipboard-list", size=18) }}
         <span>{{ t("nav.projects") }}</span>
@@ -574,7 +574,7 @@
             </a>
           {% endif %}
 
-          {% if can('project:use') or can('project:read') %}
+          {% if can('project:use') or can('project:read') or can('project:read_public') %}
             <!-- Projects & BOMs -->
             <a
               href="/projects"

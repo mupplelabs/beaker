@@ -5,6 +5,8 @@
 {% set shortage_lines = availability.shortage_lines %}
 {% set allow_edit_proj = can_edit_project if can_edit_project is defined else can('project:use') %}
 {% set allow_manage_collabs = can_manage_project_collaborators if can_manage_project_collaborators is defined else false %}
+{% set proj_vis = (project.visibility or "private") | lower %}
+{% set eff_role = effective_project_role if effective_project_role is defined else ("owner" if allow_manage_collabs else ("editor" if allow_edit_proj else "viewer")) %}
 <div class="page-header">
   <div>
     <a href="/projects" style="font-size: 0.82rem; color: var(--cyan); text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
@@ -13,6 +15,14 @@
     <h1 style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
       <span>{{ project.name }}</span>
       <span class="badge badge-info" style="font-size: 0.75rem;">{{ t("projects.status_" ~ project.status.value) }}</span>
+      {% if proj_vis == "public" %}
+        <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.72rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
+      {% else %}
+        <span class="badge mono" data-project-visibility="private" style="font-size: 0.72rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
+      {% endif %}
+      <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.72rem;">
+        {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
+      </span>
       {% if project_owner is defined and project_owner %}
         <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ project_owner.display_name or project_owner.username }}</span></span>
       {% endif %}
@@ -20,8 +30,21 @@
     {% if project.description %}
       <p class="page-subtitle">{{ project.description }}</p>
     {% endif %}
+    {% if proj_vis == "public" %}
+      <p data-testid="project-public-info" style="margin: 6px 0 0; font-size: 0.82rem; color: var(--cyan); display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
+      </p>
+    {% endif %}
   </div>
 </div>
+
+{% if eff_role == "viewer" %}
+  <div class="alert-banner" role="status" data-testid="project-viewer-readonly-notice" style="margin-bottom: 14px; border-color: var(--border-subtle);">
+    <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--text-secondary);">
+      {{ icon("lock", size=15) }} <span>{{ t("projects.view_only_banner") }}</span>
+    </span>
+  </div>
+{% endif %}
 
 {# ---------- Feedback banners (PRG flags) ---------- #}
 {% if proj_saved %}
@@ -32,7 +55,7 @@
 {% if proj_error %}
   <div class="alert-banner alert-banner-amber" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }}
-      <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
+      <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
     </strong>
   </div>
 {% endif %}
@@ -209,7 +232,7 @@
   {% else %}
     <div class="empty-state">
       <h3 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center; margin: 0 0 6px;">{{ icon("clipboard-list", size=18) }} <span>{{ t("projects.bom_empty_title") }}</span></h3>
-      <p style="margin: 0;">{{ t("projects.bom_empty_body") }}</p>
+      <p style="margin: 0;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
     </div>
   {% endif %}
 
@@ -281,7 +304,7 @@
       </div>
     {% else %}
       <p style="margin: 0 0 12px; font-size: 0.82rem; color: var(--text-secondary);">
-        {{ t("projects.collaborators_empty") }}
+        {{ t("projects.collaborators_empty_public") if proj_vis == "public" else t("projects.collaborators_empty") }}
       </p>
     {% endif %}
 
@@ -321,11 +344,11 @@
 
 {# ---------- Project settings + danger zone ---------- #}
 {% if allow_edit_proj %}
-  <details class="panel" style="max-inline-size: 720px;">
+  <details class="panel" id="project-settings-panel" data-testid="project-settings-panel" style="max-inline-size: 720px;">
     <summary style="cursor: pointer; font-weight: 700; min-block-size: var(--touch-min); display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("edit", size=15) }} <span>{{ t("projects.edit_title") }}</span>
     </summary>
-    <form action="/projects/{{ project.id }}/update" method="POST" style="margin-top: 12px;">
+    <form action="/projects/{{ project.id }}/update" method="POST" style="margin-top: 12px;" x-data="{ visibility: '{{ proj_vis }}' }">
       <div class="field-row-2">
         <div class="field-group">
           <label for="edit-project-name">{{ t("projects.field_name") }} *</label>
@@ -333,7 +356,7 @@
         </div>
         <div class="field-group">
           <label for="edit-project-status">{{ t("projects.col_status") }}</label>
-          <select id="edit-project-status" name="status">
+          <select id="edit-project-status" name="status" style="min-block-size: var(--touch-min);">
             {% for st in project_statuses %}
               <option value="{{ st }}" {% if project.status.value == st %}selected{% endif %}>{{ t("projects.status_" ~ st) }}</option>
             {% endfor %}
@@ -341,11 +364,26 @@
         </div>
       </div>
       <div class="field-group">
+        <label for="edit-project-visibility">{{ t("projects.field_visibility") }}</label>
+        <select id="edit-project-visibility" name="visibility" x-model="visibility" style="min-block-size: var(--touch-min);">
+          <option value="private" {% if proj_vis == "private" %}selected{% endif %}>{{ t("projects.visibility_private") }} — {{ t("projects.visibility_private_desc") }}</option>
+          <option value="public" {% if proj_vis == "public" %}selected{% endif %}>{{ t("projects.visibility_public") }} — {{ t("projects.visibility_public_desc") }}</option>
+        </select>
+        <p
+          x-show="visibility === 'public'"
+          {% if proj_vis != "public" %}x-cloak{% endif %}
+          id="edit-project-public-info"
+          style="margin: 6px 0 0; font-size: 0.8rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
+        >
+          {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
+        </p>
+      </div>
+      <div class="field-group">
         <label for="edit-project-desc">{{ t("projects.field_description") }}</label>
         <textarea id="edit-project-desc" name="description" rows="2">{{ project.description or "" }}</textarea>
       </div>
       <div style="display: flex; justify-content: flex-end;">
-        <button type="submit" class="btn btn-primary">{{ icon("check", size=16) }} <span>{{ t("projects.save_btn") }}</span></button>
+        <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);">{{ icon("check", size=16) }} <span>{{ t("projects.save_btn") }}</span></button>
       </div>
     </form>
 

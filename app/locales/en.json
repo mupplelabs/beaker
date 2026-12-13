@@ -232,7 +232,20 @@
     "saved_collaborator_removed": "Collaborator removed.",
     "error_user_not_found": "User not found.",
     "error_owner_is_already_member": "The project owner already has full access.",
-    "error_collaborator_not_found": "Collaborator not found."
+    "error_collaborator_not_found": "Collaborator not found.",
+    "error_invalid_visibility": "Invalid visibility setting.",
+    "field_visibility": "Visibility",
+    "visibility_private": "Private",
+    "visibility_private_desc": "Only visible to you, collaborators, and admins",
+    "visibility_public": "Public",
+    "visibility_public_desc": "Visible to all workshop members as Viewer; only collaborators can edit",
+    "visibility_public_info": "All active workshop users can view this project as Viewer (read-only).",
+    "role_owner": "Owner",
+    "role_editor": "Editor",
+    "role_viewer": "Viewer",
+    "view_only_banner": "View-only access (Viewer) — only the project owner and editor collaborators can modify this project or check out parts.",
+    "bom_empty_body_readonly": "No parts have been added to this project yet.",
+    "collaborators_empty_public": "Public project: all active workshop users can view it as Viewer. Add collaborators to grant Editor access."
   },
   "scanner": {
     "modal_title": "Scan Bin or Component QR",

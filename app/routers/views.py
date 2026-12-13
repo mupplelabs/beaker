@@ -181,7 +181,7 @@ async def _base_context(
     can_trigger_hardware = current_user.has_permission("hardware:trigger")
     can_configure_hardware = current_user.has_permission("hardware:configure")
     can_use_projects = current_user.has_permission("project:use")
-    can_view_projects = current_user.has_any_permission("project:read", "project:use")
+    can_view_projects = current_user.has_any_permission("project:read", "project:use", "project:read_public")
     kiosk_qp = request.query_params.get("kiosk", "").strip().lower()
     if kiosk_qp in ("1", "true", "yes", "on"):
         force_kiosk_mode = True

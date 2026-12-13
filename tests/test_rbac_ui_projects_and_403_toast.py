@@ -625,3 +625,234 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     b_list_after_rem = await client.get("/projects")
     assert "Alice Synth VCO" not in b_list_after_rem.text
     assert (await client.get(f"/projects/{alice_pid}")).status_code == 403
+
+
+async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards(
+    rbac_env,
+) -> None:
+    client: AsyncClient = rbac_env["client"]
+    item_id: int = rbac_env["item_id"]
+    users = rbac_env["users"]
+    alice = users["alice"]
+    bob = users["bob"]
+    carol = users["carol"]
+    system_admin = users["system"]
+
+    # 1. Alice creates one private (default) and one public project via POST /projects
+    client.cookies.set("beaker_user", "alice")
+    create_priv = await client.post(
+        "/projects",
+        data={"name": "Alice Secret Prototype", "description": "Private R&D"},
+        follow_redirects=False,
+    )
+    assert create_priv.status_code == 303
+    priv_id = int(create_priv.headers["location"].split("?")[0].rsplit("/", 1)[1])
+
+    create_pub = await client.post(
+        "/projects/create",
+        data={
+            "name": "Open Lab Oscilloscope Probe",
+            "description": "Shared workshop reference design",
+            "visibility": "public",
+        },
+        follow_redirects=False,
+    )
+    assert create_pub.status_code == 303
+    pub_id = int(create_pub.headers["location"].split("?")[0].rsplit("/", 1)[1])
+
+    # Add a BOM line (quantity exceeding stock=15 so shortage button would appear for editors)
+    add_line = await client.post(
+        f"/projects/{pub_id}/bom/add",
+        data={"item_ref": str(item_id), "required_quantity": "20", "notes": "IC1"},
+        follow_redirects=False,
+    )
+    assert add_line.status_code == 303
+
+    # Invite Carol as explicit editor collaborator on the public project
+    add_carol_editor = await client.post(
+        f"/projects/{pub_id}/collaborators/add",
+        data={"user_id": str(carol.id), "role": "editor"},
+        follow_redirects=False,
+    )
+    assert add_carol_editor.status_code == 303
+
+    # 2. Verify ProjectService.get_effective_project_role across all user roles
+    async with rbac_env["factory"]() as session:
+        from app.models import Project, ProjectBomItem
+        from app.services.auth_service import CurrentUserContext
+
+        proj_priv = await session.get(Project, priv_id)
+        proj_pub = await session.get(Project, pub_id)
+        assert proj_priv is not None and proj_priv.visibility == "private"
+        assert proj_pub is not None and proj_pub.visibility == "public"
+
+        bom_row = (
+            await session.execute(select(ProjectBomItem).where(ProjectBomItem.project_id == pub_id))
+        ).scalar_one()
+        pub_bom_id = bom_row.id
+
+        roles_by_name = {
+            r.name: r for r in (await session.execute(select(Role))).scalars().all()
+        }
+        alice_ctx = CurrentUserContext(user=alice, role=roles_by_name["member"])
+        bob_ctx = CurrentUserContext(user=bob, role=roles_by_name["member"])
+        carol_ctx = CurrentUserContext(user=carol, role=roles_by_name["maintainer"])
+        admin_ctx = CurrentUserContext(user=system_admin, role=roles_by_name["admin"])
+        guest_ctx = await AuthService.resolve_current_user(session, request=None)
+
+        # Owner & Admin -> "owner"
+        assert await ProjectService.get_effective_project_role(session, proj_priv, alice_ctx) == "owner"
+        assert await ProjectService.get_effective_project_role(proj_pub, alice_ctx) == "owner"
+        assert await ProjectService.get_effective_project_role(session, proj_priv, admin_ctx) == "owner"
+        assert await ProjectService.get_effective_project_role(session, proj_pub, admin_ctx) == "owner"
+
+        # Explicit editor collaborator -> "editor" on public project
+        assert await ProjectService.get_effective_project_role(session, proj_priv, carol_ctx) == "none"
+        assert await ProjectService.get_effective_project_role(session, proj_pub, carol_ctx) == "editor"
+
+        # Normal member without collaborator entry -> "none" on private, "viewer" on public
+        assert await ProjectService.get_effective_project_role(session, proj_priv, bob_ctx) == "none"
+        assert await ProjectService.get_effective_project_role(proj_pub, bob_ctx) == "viewer"
+
+        # Guest -> "none" on both private and public by default
+        assert await ProjectService.get_effective_project_role(session, proj_priv, guest_ctx) == "none"
+        assert await ProjectService.get_effective_project_role(session, proj_pub, guest_ctx) == "none"
+
+        # Guest with explicit project:read_public -> "viewer" on public, still "none" on private
+        guest_public_role = Role(
+            id=roles_by_name["guest"].id,
+            name="guest",
+            permissions=["item:read", "hardware:trigger", "project:read_public"],
+        )
+        guest_pub_ctx = CurrentUserContext(user=guest_ctx.user, role=guest_public_role)
+        assert await ProjectService.get_effective_project_role(session, proj_priv, guest_pub_ctx) == "none"
+        assert await ProjectService.get_effective_project_role(session, proj_pub, guest_pub_ctx) == "viewer"
+
+    # 3. Owner view: sees Private & Public badges + Owner badge + Public viewer info row
+    a_index = await client.get("/projects")
+    assert a_index.status_code == 200
+    assert 'data-project-visibility="private"' in a_index.text
+    assert 'data-project-visibility="public"' in a_index.text
+    assert 'data-project-role="owner"' in a_index.text
+
+    a_pub_detail = await client.get(f"/projects/{pub_id}")
+    assert a_pub_detail.status_code == 200
+    assert 'data-testid="project-public-info"' in a_pub_detail.text
+    assert 'id="edit-project-visibility"' in a_pub_detail.text
+
+    # 4. Normal member (Bob, not a collaborator):
+    #    - private project hidden from GET /projects and returns 403 on GET /projects/{priv_id}
+    #    - public project visible in GET /projects with Public + Viewer badges
+    #    - public detail page is strict View-Only (hides Add Part, Checkout, Restock, Collaborators, Project settings)
+    #    - all mutating POST endpoints return 403 Forbidden
+    client.cookies.set("beaker_user", "bob")
+    b_index = await client.get("/projects")
+    assert b_index.status_code == 200
+    assert "Alice Secret Prototype" not in b_index.text
+    assert "Open Lab Oscilloscope Probe" in b_index.text
+    assert 'data-project-visibility="public"' in b_index.text
+    assert 'data-project-role="viewer"' in b_index.text
+
+    assert (await client.get(f"/projects/{priv_id}")).status_code == 403
+
+    b_pub_detail = await client.get(f"/projects/{pub_id}")
+    assert b_pub_detail.status_code == 200
+    bhtml = b_pub_detail.text
+    assert "Open Lab Oscilloscope Probe" in bhtml
+    assert "NE555P Timer IC" in bhtml
+    assert 'data-testid="project-viewer-readonly-notice"' in bhtml
+    assert 'id="bom-add-form"' not in bhtml
+    assert 'id="bom-add-btn"' not in bhtml
+    assert 'id="project-checkout-form"' not in bhtml
+    assert 'id="project-checkout-btn"' not in bhtml
+    assert 'id="restock-all-shortages-btn"' not in bhtml
+    assert 'id="project-collaborators-panel"' not in bhtml
+    assert 'id="project-settings-panel"' not in bhtml
+    assert f'/projects/{pub_id}/bom/{pub_bom_id}/update' not in bhtml
+    assert f'/projects/{pub_id}/bom/{pub_bom_id}/delete' not in bhtml
+
+    # Backend 403 enforcement on every mutating POST endpoint for Viewer member
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/bom/add",
+            data={"item_ref": str(item_id), "required_quantity": "1"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/bom/{pub_bom_id}/update",
+            data={"required_quantity": "5"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"/projects/{pub_id}/bom/{pub_bom_id}/delete")
+    ).status_code == 403
+    assert (await client.post(f"/projects/{pub_id}/checkout")).status_code == 403
+    assert (await client.post(f"/projects/{pub_id}/restock-shortages")).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/update",
+            data={"name": "Unauthorized Rename", "visibility": "private"},
+        )
+    ).status_code == 403
+    assert (await client.post(f"/projects/{pub_id}/delete")).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/collaborators/add",
+            data={"user_id": str(bob.id), "role": "editor"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"/projects/{pub_id}/collaborators/{carol.id}/remove")
+    ).status_code == 403
+
+    # 5. Editor collaborator (Carol) on public project sees Editor badge and edit controls,
+    #    can edit BOM, still cannot manage collaborators or delete project
+    client.cookies.set("beaker_user", "carol")
+    c_index = await client.get("/projects")
+    assert c_index.status_code == 200
+    assert "Open Lab Oscilloscope Probe" in c_index.text
+    assert 'data-project-role="editor"' in c_index.text
+
+    c_pub_detail = await client.get(f"/projects/{pub_id}")
+    assert c_pub_detail.status_code == 200
+    assert 'id="bom-add-form"' in c_pub_detail.text
+    assert 'id="project-checkout-form"' in c_pub_detail.text
+    assert 'id="project-collaborators-panel"' not in c_pub_detail.text
+    assert (
+        await client.post(
+            f"/projects/{pub_id}/bom/{pub_bom_id}/update",
+            data={"required_quantity": "10", "notes": "IC1"},
+            follow_redirects=False,
+        )
+    ).status_code == 303
+
+    # 6. Guest cannot access even the public project by default
+    client.cookies.clear()
+    assert (await client.get("/projects")).status_code == 403
+    assert (await client.get(f"/projects/{pub_id}")).status_code == 403
+
+    # 7. Admin sees both private and public projects as Owner and can toggle visibility via Project settings
+    client.cookies.set("beaker_user", "system")
+    adm_index = await client.get("/projects")
+    assert adm_index.status_code == 200
+    assert "Alice Secret Prototype" in adm_index.text
+    assert "Open Lab Oscilloscope Probe" in adm_index.text
+
+    toggle_to_priv = await client.post(
+        f"/projects/{pub_id}/update",
+        data={
+            "name": "Open Lab Oscilloscope Probe",
+            "description": "Now private again",
+            "status": "planning",
+            "visibility": "private",
+        },
+        follow_redirects=False,
+    )
+    assert toggle_to_priv.status_code == 303
+
+    # Bob immediately loses Viewer access once switched back to private
+    client.cookies.set("beaker_user", "bob")
+    b_after_priv = await client.get("/projects")
+    assert "Open Lab Oscilloscope Probe" not in b_after_priv.text
+    assert (await client.get(f"/projects/{pub_id}")).status_code == 403
