@@ -789,7 +789,8 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert 'id="edit-project-visibility"' not in a_pub_detail.text
     assert 'id="project-danger-zone"' in a_pub_detail.text
     assert "This project is currently public." in a_pub_detail.text
-    assert 'id="project-change-visibility-btn"' in a_pub_detail.text
+    assert 'id="project-public-visibility-switch"' in a_pub_detail.text
+    assert 'role="switch"' in a_pub_detail.text
     assert f'action="/projects/{pub_id}/visibility"' in a_pub_detail.text
     assert f'action="/projects/{pub_id}/collaborators/{carol.id}/role"' in a_pub_detail.text
 

@@ -451,7 +451,7 @@
     <div class="danger-zone-list">
       <div class="danger-zone-row" data-testid="danger-zone-visibility-row">
         <div style="min-inline-size: 220px; flex: 1 1 260px;">
-          <strong style="display: block; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px;">{{ t("projects.danger_visibility_title") }}</strong>
+          <label for="project-public-visibility-switch" style="display: block; font-weight: 700; font-size: 0.88rem; color: var(--text-bright); margin-bottom: 2px; cursor: pointer;">{{ t("projects.danger_visibility_title") }}</label>
           <span style="font-size: 0.82rem; color: var(--text-secondary);">
             {{ t("projects.danger_visibility_currently_public") if proj_vis == "public" else t("projects.danger_visibility_currently_private") }}
           </span>
@@ -460,18 +460,23 @@
           action="/projects/{{ project.id }}/visibility"
           method="POST"
           id="project-visibility-form"
-          style="margin: 0;"
-          onsubmit="return window.confirm({{ vis_confirm_msg | tojson | forceescape }});"
+          style="margin: 0; display: inline-flex; align-items: center; gap: 10px;"
         >
-          <input type="hidden" name="visibility" value="{{ next_vis }}">
-          <button
-            type="submit"
-            class="btn btn-danger-outline"
-            id="project-change-visibility-btn"
-            style="min-block-size: var(--touch-min); white-space: nowrap;"
-          >
-            {{ t("projects.danger_visibility_btn") }}
-          </button>
+          <input type="hidden" name="visibility" id="project-visibility-input" value="{{ next_vis }}">
+          <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" aria-hidden="true">
+            {{ t("projects.visibility_public") if proj_vis == "public" else t("projects.visibility_private") }}
+          </span>
+          <label class="settings-switch" for="project-public-visibility-switch" style="min-block-size: var(--touch-min);">
+            <input
+              type="checkbox"
+              role="switch"
+              id="project-public-visibility-switch"
+              aria-label="{{ t('projects.danger_visibility_title') }}"
+              {% if proj_vis == "public" %}checked{% endif %}
+              onchange="if (!window.confirm({{ vis_confirm_msg | tojson | forceescape }})) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
         </form>
       </div>
 
