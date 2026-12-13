@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -11,14 +11,25 @@ from app.models import (
     ItemStock,
     Project,
     ProjectBomItem,
+    ProjectCollaborator,
     ProjectStatus,
     RestockStatus,
     TransactionReason,
+    User,
     utcnow,
 )
 from app.services.inventory_service import InventoryService, ItemSummaryView
 
+if TYPE_CHECKING:
+    from app.services.auth_service import CurrentUserContext
+
 AvailabilityStatus = Literal["ok", "partial", "missing"]
+
+
+@dataclass
+class CollaboratorView:
+    collaborator: ProjectCollaborator
+    user: User
 
 
 @dataclass
@@ -102,6 +113,149 @@ class ProjectService:
         return list((await session.execute(stmt)).scalars().all())
 
     @staticmethod
+    async def list_visible_projects(
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> list[Project]:
+        if not current_user.has_any_permission("project:read", "project:use"):
+            return []
+        if current_user.has_permission("system:admin"):
+            stmt = select(Project).order_by(Project.created_at.desc(), Project.id.desc())
+            return list((await session.execute(stmt)).scalars().all())
+        collab_subq = select(ProjectCollaborator.project_id).where(
+            ProjectCollaborator.user_id == current_user.id
+        )
+        stmt = (
+            select(Project)
+            .where(
+                or_(
+                    Project.owner_user_id == current_user.id,
+                    Project.id.in_(collab_subq),
+                )
+            )
+            .order_by(Project.created_at.desc(), Project.id.desc())
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def get_collaborator(
+        session: AsyncSession,
+        project_id: int,
+        user_id: int,
+    ) -> ProjectCollaborator | None:
+        stmt = select(ProjectCollaborator).where(
+            ProjectCollaborator.project_id == project_id,
+            ProjectCollaborator.user_id == user_id,
+        )
+        return (await session.execute(stmt)).scalars().first()
+
+    @classmethod
+    async def can_view_project(
+        cls,
+        session: AsyncSession,
+        project: Project,
+        current_user: CurrentUserContext,
+    ) -> bool:
+        if not current_user.has_any_permission("project:read", "project:use"):
+            return False
+        if current_user.has_permission("system:admin"):
+            return True
+        if project.owner_user_id == current_user.id:
+            return True
+        if project.id is None or current_user.id <= 0:
+            return False
+        return (await cls.get_collaborator(session, project.id, current_user.id)) is not None
+
+    @classmethod
+    async def can_edit_project(
+        cls,
+        session: AsyncSession,
+        project: Project,
+        current_user: CurrentUserContext,
+    ) -> bool:
+        if not current_user.has_permission("project:use"):
+            return False
+        if current_user.has_permission("system:admin") or project.owner_user_id == current_user.id:
+            return True
+        if project.id is None or current_user.id <= 0:
+            return False
+        collab = await cls.get_collaborator(session, project.id, current_user.id)
+        if collab is None:
+            return False
+        return (collab.role or "editor").strip().lower() != "viewer"
+
+    @staticmethod
+    def can_manage_collaborators(
+        project: Project,
+        current_user: CurrentUserContext,
+    ) -> bool:
+        if current_user.has_permission("system:admin"):
+            return True
+        return current_user.has_permission("project:use") and project.owner_user_id == current_user.id
+
+    @staticmethod
+    async def list_collaborators(
+        session: AsyncSession,
+        project_id: int,
+    ) -> list[CollaboratorView]:
+        stmt = (
+            select(ProjectCollaborator, User)
+            .join(User, ProjectCollaborator.user_id == User.id)
+            .where(ProjectCollaborator.project_id == project_id)
+            .order_by(User.display_name, User.username)
+        )
+        rows = (await session.execute(stmt)).all()
+        return [CollaboratorView(collaborator=row[0], user=row[1]) for row in rows]
+
+    @classmethod
+    async def add_collaborator(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        user_id: int,
+        role: str = "editor",
+    ) -> ProjectCollaborator:
+        project = await session.get(Project, project_id)
+        if project is None:
+            raise ValueError(f"Project {project_id} not found")
+        user = await session.get(User, user_id)
+        if user is None or not user.is_active or (user.id or 0) <= 0:
+            raise ValueError("user_not_found")
+        if user.id == project.owner_user_id:
+            raise ValueError("owner_is_already_member")
+        norm_role = (role or "editor").strip().lower()[:32] or "editor"
+        existing = await cls.get_collaborator(session, project_id, user.id)
+        if existing is not None:
+            existing.role = norm_role
+            await session.commit()
+            await session.refresh(existing)
+            return existing
+        collab = ProjectCollaborator(
+            project_id=project_id,
+            user_id=user.id,
+            role=norm_role,
+        )
+        session.add(collab)
+        await session.commit()
+        await session.refresh(collab)
+        return collab
+
+    @classmethod
+    async def remove_collaborator(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        user_id: int,
+    ) -> None:
+        collab = await cls.get_collaborator(session, project_id, user_id)
+        if collab is None:
+            raise ValueError("collaborator_not_found")
+        await session.delete(collab)
+        await session.commit()
+
+    @staticmethod
     async def get_project(session: AsyncSession, project_id: int) -> Project | None:
         return await session.get(Project, project_id)
 
@@ -158,6 +312,13 @@ class ProjectService:
         project = await session.get(Project, project_id)
         if project is None:
             raise ValueError(f"Project {project_id} not found")
+        collabs = (
+            await session.execute(
+                select(ProjectCollaborator).where(ProjectCollaborator.project_id == project_id)
+            )
+        ).scalars().all()
+        for c in collabs:
+            await session.delete(c)
         boms = (
             await session.execute(select(ProjectBomItem).where(ProjectBomItem.project_id == project_id))
         ).scalars().all()

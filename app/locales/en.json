@@ -216,7 +216,23 @@
     "danger_title": "Delete project",
     "delete_desc": "Removes the project and its BOM. Stock and transactions are not changed.",
     "delete_confirm": "Delete project \"{name}\" and its BOM?",
-    "delete_btn": "Delete Project"
+    "delete_btn": "Delete Project",
+    "badge_owner": "Owner",
+    "badge_shared_by": "Shared by {owner}",
+    "collaborators_title": "Collaborators",
+    "collaborators_empty": "Only you (and workshop admins) can see this project.",
+    "collaborators_no_candidates": "No additional active workshop users available to add.",
+    "collab_user_label": "User",
+    "collab_role_label": "Access",
+    "collab_role_editor": "Editor",
+    "collab_role_viewer": "Viewer",
+    "collab_add_btn": "Add",
+    "collab_remove_btn": "Remove collaborator",
+    "saved_collaborator_added": "Collaborator updated.",
+    "saved_collaborator_removed": "Collaborator removed.",
+    "error_user_not_found": "User not found.",
+    "error_owner_is_already_member": "The project owner already has full access.",
+    "error_collaborator_not_found": "Collaborator not found."
   },
   "scanner": {
     "modal_title": "Scan Bin or Component QR",
@@ -861,5 +877,13 @@
     "field_color": "LED color",
     "mapping_save_btn": "Save LED Mapping",
     "mapping_saved_msg": "Pick-by-Light mapping saved."
+  },
+  "rbac": {
+    "toast_missing_permission": "Missing permission: {permission} (read-only access active)",
+    "toast_forbidden_detail": "Access denied (403): {detail}",
+    "toast_forbidden_generic": "Access denied (403): read-only access active",
+    "forbidden_heading": "Read-Only Access — Permission Required",
+    "forbidden_body": "Your current role does not have permission to view or modify this resource.",
+    "back_to_dashboard": "Back to Dashboard"
   }
 }

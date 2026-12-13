@@ -1,3 +1,4 @@
+{% if can('item:create') %}
 {% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
 {% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
 {% set eff_locs = locations if (locations is defined and locations) else [] %}
@@ -482,3 +483,4 @@
     </form>
   </div>
 </section>
+{% endif %}

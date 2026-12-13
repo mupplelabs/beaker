@@ -252,6 +252,226 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
   document.addEventListener("htmx:afterSettle", _runBannerEnhance);
 }
 
+/* =========================================================================
+   Global 403 Forbidden Toast & Loading-State Reset (HTMX + Native fetch)
+   ========================================================================= */
+window.extractBeakerPermissionFromDetail = function extractBeakerPermissionFromDetail(detail) {
+  const raw = String(detail || "").trim();
+  if (!raw) return "";
+  const oneOfMatch = raw.match(/Missing required permission\s*\(one of:\s*([^)]+)\)/i);
+  if (oneOfMatch && oneOfMatch[1]) {
+    return oneOfMatch[1].trim();
+  }
+  const singleMatch = raw.match(/Missing required permission:\s*(.+)$/i);
+  if (singleMatch && singleMatch[1]) {
+    return singleMatch[1].trim();
+  }
+  return "";
+};
+
+window.formatBeakerForbiddenMessage = function formatBeakerForbiddenMessage(detail) {
+  const perm = window.extractBeakerPermissionFromDetail(detail);
+  if (perm) {
+    const tr = window.beakerT("rbac.toast_missing_permission", { permission: perm });
+    if (tr && tr !== "rbac.toast_missing_permission") return tr;
+    return `Missing permission: ${perm} (read-only access active)`;
+  }
+  const cleanDetail = String(detail || "").trim();
+  if (cleanDetail && cleanDetail.toLowerCase() !== "forbidden") {
+    const tr = window.beakerT("rbac.toast_forbidden_detail", { detail: cleanDetail });
+    if (tr && tr !== "rbac.toast_forbidden_detail") return tr;
+    return `Access denied (403): ${cleanDetail}`;
+  }
+  const trGen = window.beakerT("rbac.toast_forbidden_generic");
+  if (trGen && trGen !== "rbac.toast_forbidden_generic") return trGen;
+  return "Access denied (403): read-only access active";
+};
+
+window.resetBeakerLoadingStates = function resetBeakerLoadingStates() {
+  if (typeof document !== "undefined") {
+    if (document.body && typeof document.body.dispatchEvent === "function") {
+      document.body.dispatchEvent(
+        new CustomEvent("beakerAiJobState", {
+          detail: { running: false, jobId: "" },
+          bubbles: true,
+        })
+      );
+    }
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll(".htmx-request").forEach((el) => {
+        if (el && el.classList) el.classList.remove("htmx-request");
+      });
+      document.querySelectorAll(".capture-dropzone.is-submitting").forEach((el) => {
+        if (el && el.classList) el.classList.remove("is-submitting");
+      });
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("beaker:forbidden"));
+  }
+};
+
+window.showBeakerErrorToast = function showBeakerErrorToast(message, options = {}) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const text = String(message || "").trim();
+  if (!text) return null;
+
+  const now = Date.now();
+  if (
+    window.__beakerLastToastMsg === text &&
+    typeof window.__beakerLastToastAt === "number" &&
+    now - window.__beakerLastToastAt < 450
+  ) {
+    return null;
+  }
+  window.__beakerLastToastMsg = text;
+  window.__beakerLastToastAt = now;
+
+  let region =
+    typeof document.getElementById === "function"
+      ? document.getElementById("beaker-toast-region")
+      : null;
+  if (!region && document.body) {
+    region = document.createElement("div");
+    region.id = "beaker-toast-region";
+    region.setAttribute("data-testid", "beaker-toast-region");
+    region.className = "beaker-toast-region no-print";
+    region.setAttribute("aria-live", "assertive");
+    region.setAttribute("aria-atomic", "false");
+    document.body.appendChild(region);
+  }
+  if (!region) return null;
+
+  const toast = document.createElement("div");
+  toast.className = "beaker-error-toast";
+  toast.setAttribute("role", "alert");
+  toast.setAttribute("data-testid", "beaker-error-toast");
+  toast.setAttribute("data-status", String(options.status || 403));
+  if (options.permission) {
+    toast.setAttribute("data-permission", String(options.permission));
+  }
+
+  const iconWrap = document.createElement("span");
+  iconWrap.className = "beaker-error-toast-icon";
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.innerHTML =
+    '<svg class="beaker-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+
+  const body = document.createElement("div");
+  body.className = "beaker-error-toast-body";
+  body.textContent = text;
+
+  const closeLabel =
+    (typeof window.beakerT === "function" && window.beakerT("common.close")) || "Close";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "btn btn-icon-compact beaker-error-toast-close";
+  closeBtn.setAttribute("aria-label", closeLabel);
+  closeBtn.setAttribute("title", closeLabel);
+  closeBtn.innerHTML =
+    '<svg class="beaker-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+
+  const removeToast = () => {
+    if (toast.parentNode) {
+      toast.parentNode.removeChild(toast);
+    }
+  };
+  closeBtn.addEventListener("click", removeToast);
+
+  toast.appendChild(iconWrap);
+  toast.appendChild(body);
+  toast.appendChild(closeBtn);
+  region.appendChild(toast);
+
+  const durationMs = typeof options.durationMs === "number" ? options.durationMs : 7000;
+  if (durationMs > 0) {
+    setTimeout(removeToast, durationMs);
+  }
+  return toast;
+};
+
+window.handleBeakerForbiddenResponse = function handleBeakerForbiddenResponse(rawDetail, options = {}) {
+  window.resetBeakerLoadingStates();
+  const permission = window.extractBeakerPermissionFromDetail(rawDetail);
+  const message = window.formatBeakerForbiddenMessage(rawDetail);
+  return window.showBeakerErrorToast(message, {
+    ...options,
+    status: 403,
+    detail: rawDetail || "",
+    permission,
+  });
+};
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("htmx:responseError", (ev) => {
+    const xhr = ev && ev.detail && ev.detail.xhr;
+    if (!xhr || Number(xhr.status) !== 403) return;
+    let detail = "";
+    const rawText = typeof xhr.responseText === "string" ? xhr.responseText.trim() : "";
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed.detail === "string") {
+          detail = parsed.detail;
+        }
+      } catch (_jsonErr) {
+        if (!rawText.startsWith("<")) {
+          detail = rawText;
+        }
+      }
+    }
+    if (!detail && typeof xhr.getResponseHeader === "function") {
+      detail = xhr.getResponseHeader("X-Error-Detail") || "";
+    }
+    window.handleBeakerForbiddenResponse(detail, { source: "htmx" });
+  });
+}
+
+if (
+  typeof window !== "undefined" &&
+  typeof window.fetch === "function" &&
+  !window.__beakerFetchWrapped
+) {
+  const _nativeFetch = window.fetch.bind(window);
+  window.__beakerFetchWrapped = true;
+  window.fetch = async function beakerFetchInterceptor(input, init) {
+    const resp = await _nativeFetch(input, init);
+    if (resp && Number(resp.status) === 403) {
+      window.resetBeakerLoadingStates();
+      let detail = "";
+      try {
+        if (typeof resp.clone === "function") {
+          const cloned = resp.clone();
+          const ct =
+            (cloned.headers && typeof cloned.headers.get === "function" && cloned.headers.get("content-type")) ||
+            "";
+          if (ct.toLowerCase().includes("application/json")) {
+            const data = await cloned.json();
+            if (data && typeof data.detail === "string") {
+              detail = data.detail;
+            }
+          } else {
+            const txt = (await cloned.text()).trim();
+            if (txt.startsWith("{")) {
+              const data = JSON.parse(txt);
+              if (data && typeof data.detail === "string") {
+                detail = data.detail;
+              }
+            }
+          }
+        }
+      } catch (_err) {}
+      if (!detail && resp.headers && typeof resp.headers.get === "function") {
+        detail = resp.headers.get("X-Error-Detail") || "";
+      }
+      window.handleBeakerForbiddenResponse(detail, { source: "fetch" });
+    }
+    return resp;
+  };
+}
+
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
   const segBtns = document.querySelectorAll("[data-theme-option]");
   segBtns.forEach((btn) => {
@@ -754,6 +974,12 @@ document.addEventListener("alpine:init", () => {
           this.aiJobRunning = Boolean(ev.detail.running);
           this.aiJobId = ev.detail.jobId || "";
         }
+      });
+
+      window.addEventListener("beaker:forbidden", () => {
+        this.aiJobRunning = false;
+        this.aiJobId = "";
+        this.itemDrawerLoading = false;
       });
     },
 
@@ -5036,6 +5262,12 @@ document.addEventListener("alpine:init", () => {
       if (!this.reanalyzeModels.length && this.reanalyzeModel) {
         this.reanalyzeModels = [this.reanalyzeModel];
       }
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("beaker:forbidden", () => {
+          this.isSubmitting = false;
+          this.reanalyzeModelsLoading = false;
+        });
+      }
       try {
         const rawCats = this.$el.dataset.existingCategories;
         if (rawCats) {
@@ -6111,6 +6343,7 @@ document.addEventListener("alpine:init", () => {
       }
       if (window && typeof window.addEventListener === "function") {
         window.addEventListener("pageshow", resetBusy);
+        window.addEventListener("beaker:forbidden", resetBusy);
       }
     },
 

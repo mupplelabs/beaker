@@ -1,4 +1,4 @@
-"""Projects & BOM management views (availability check, restock hand-off, checkout)."""
+"""Projects & BOM management views (availability check, restock hand-off, checkout, collaborators)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, ProjectStatus
+from app.models import Item, Project, ProjectStatus, User
+from app.routers.hardware import _render_trigger_result
+from app.routers.views import (
+    _base_context,
+    _render_forbidden_view,
+    _resolve_view_locale,
+    templates,
+)
 from app.services import (
     CurrentUserContext,
     LocationHardwareService,
@@ -18,8 +25,6 @@ from app.services import (
     get_current_user,
     require_permission,
 )
-from app.routers.hardware import _render_trigger_result
-from app.routers.views import _base_context, _resolve_view_locale, templates
 
 router = APIRouter(tags=["projects"])
 
@@ -48,6 +53,38 @@ def _redirect(project_id: int | None = None, **params: object) -> RedirectRespon
     return RedirectResponse(url=url, status_code=303)
 
 
+async def _require_editable_project(
+    session: AsyncSession,
+    project_id: int,
+    current_user: CurrentUserContext,
+) -> Project:
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    if not await ProjectService.can_edit_project(session, project, current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: project:collaborator",
+        )
+    return project
+
+
+async def _require_owner_or_admin_project(
+    session: AsyncSession,
+    project_id: int,
+    current_user: CurrentUserContext,
+) -> Project:
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    if not ProjectService.can_manage_collaborators(project, current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: project:owner",
+        )
+    return project
+
+
 @router.get("/projects", response_class=HTMLResponse)
 async def projects_index(
     request: Request,
@@ -56,8 +93,25 @@ async def projects_index(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    if not current_user.has_any_permission("project:read", "project:use"):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="project:use",
+            detail="Missing required permission (one of: project:read, project:use)",
+            active_nav="projects",
+        )
     locale = await _resolve_view_locale(request, session, current_user)
-    projects = await ProjectService.list_projects(session)
+    projects = await ProjectService.list_visible_projects(session, current_user)
+    owner_ids = {p.owner_user_id for p in projects}
+    owners_by_id: dict[int, User] = {}
+    if owner_ids:
+        owner_rows = (
+            await session.execute(select(User).where(User.id.in_(owner_ids)))
+        ).scalars().all()
+        owners_by_id = {u.id: u for u in owner_rows if u.id is not None}
+
     overviews = []
     for p in projects:
         assert p.id is not None
@@ -69,6 +123,7 @@ async def projects_index(
         current_user,
         active_nav="projects",
         project_overviews=overviews,
+        project_owners=owners_by_id,
         project_statuses=[s.value for s in ProjectStatus],
         proj_error=error,
         proj_deleted=bool(deleted),
@@ -106,11 +161,47 @@ async def project_detail(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    if not current_user.has_any_permission("project:read", "project:use"):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="project:use",
+            detail="Missing required permission (one of: project:read, project:use)",
+            active_nav="projects",
+        )
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    if not await ProjectService.can_view_project(session, project, current_user):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="project:collaborator",
+            detail="Missing required permission: project:collaborator",
+            active_nav="projects",
+        )
+
     locale = await _resolve_view_locale(request, session, current_user)
-    try:
-        availability = await ProjectService.compute_availability(session, project_id, locale=locale)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    availability = await ProjectService.compute_availability(session, project_id, locale=locale)
+    can_edit_this_project = await ProjectService.can_edit_project(session, project, current_user)
+    can_manage_collabs = ProjectService.can_manage_collaborators(project, current_user)
+    collaborators = await ProjectService.list_collaborators(session, project_id)
+    project_owner = await session.get(User, project.owner_user_id)
+
+    candidate_users: list[User] = []
+    if can_manage_collabs:
+        existing_ids = {project.owner_user_id, *(cv.user.id for cv in collaborators if cv.user.id)}
+        all_active = (
+            await session.execute(
+                select(User).where(User.is_active.is_(True)).order_by(User.display_name, User.username)
+            )
+        ).scalars().all()
+        candidate_users = [
+            u for u in all_active if u.id is not None and u.id > 0 and u.id not in existing_ids
+        ]
+
     item_rows = (await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))).all()
     picker_items = [
         {"id": int(r[0]), "code": r[1] or f"#{r[0]}", "name": r[2]} for r in item_rows if r[0] is not None
@@ -129,6 +220,11 @@ async def project_detail(
         active_nav="projects",
         availability=availability,
         project=availability.project,
+        project_owner=project_owner,
+        project_collaborators=collaborators,
+        collaborator_candidates=candidate_users,
+        can_edit_project=can_edit_this_project,
+        can_manage_project_collaborators=can_manage_collabs,
         picker_items=picker_items,
         project_statuses=[s.value for s in ProjectStatus],
         hw_capable_bin_count=len(lit_capable_ids),
@@ -143,6 +239,51 @@ async def project_detail(
     return templates.TemplateResponse(request, "project_detail.html", ctx)
 
 
+@router.post("/projects/{project_id}/collaborators/add")
+async def add_project_collaborator(
+    project_id: int,
+    user_id: str = Form(default=""),
+    username: str = Form(default=""),
+    role: str = Form(default="editor"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_owner_or_admin_project(session, project_id, current_user)
+    target_uid: int | None = None
+    if user_id.strip().isdigit():
+        target_uid = int(user_id.strip())
+    elif username.strip():
+        clean_uname = username.strip().lstrip("@")
+        found = (
+            await session.execute(select(User).where(User.username == clean_uname))
+        ).scalar_one_or_none()
+        if found is not None and found.id is not None:
+            target_uid = found.id
+    if target_uid is None:
+        return _redirect(project_id, error="user_not_found")
+    try:
+        await ProjectService.add_collaborator(session, project_id, user_id=target_uid, role=role)
+    except ValueError as exc:
+        return _redirect(project_id, error=str(exc))
+    return _redirect(project_id, saved="collaborator_added")
+
+
+@router.post("/projects/{project_id}/collaborators/{collab_user_id}/remove")
+@router.post("/projects/{project_id}/collaborators/{collab_user_id}/delete", include_in_schema=False)
+async def remove_project_collaborator(
+    project_id: int,
+    collab_user_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_owner_or_admin_project(session, project_id, current_user)
+    try:
+        await ProjectService.remove_collaborator(session, project_id, user_id=collab_user_id)
+    except ValueError as exc:
+        return _redirect(project_id, error=str(exc))
+    return _redirect(project_id, saved="collaborator_removed")
+
+
 @router.post("/projects/{project_id}/update")
 async def update_project(
     project_id: int,
@@ -150,8 +291,9 @@ async def update_project(
     description: str = Form(default=""),
     status: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
     try:
         await ProjectService.update_project(
             session, project_id, name=name, description=description, status=_parse_status(status)
@@ -167,8 +309,9 @@ async def update_project(
 async def delete_project(
     project_id: int,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_owner_or_admin_project(session, project_id, current_user)
     try:
         await ProjectService.delete_project(session, project_id)
     except ValueError as exc:
@@ -183,10 +326,9 @@ async def add_bom_line(
     required_quantity: str = Form(default="1"),
     notes: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
-    if await ProjectService.get_project(session, project_id) is None:
-        raise HTTPException(status_code=404, detail="Project not found")
+    await _require_editable_project(session, project_id, current_user)
     item = await ProjectService.resolve_item_reference(session, item_ref)
     if item is None or item.id is None:
         return _redirect(project_id, error="item_not_found")
@@ -206,8 +348,9 @@ async def update_bom_line(
     required_quantity: str = Form(default=""),
     notes: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
     qty = _parse_qty(required_quantity)
     if qty is None:
         return _redirect(project_id, error="invalid_quantity")
@@ -225,8 +368,9 @@ async def delete_bom_line(
     project_id: int,
     bom_id: int,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
     try:
         await ProjectService.remove_bom_item(session, project_id, bom_id)
     except ValueError as exc:
@@ -239,8 +383,9 @@ async def restock_shortages(
     project_id: int,
     bom_id: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
     try:
         count = await ProjectService.add_shortages_to_restock(
             session,
@@ -259,6 +404,7 @@ async def checkout_project(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
     try:
         result = await ProjectService.checkout(session, project_id, user_id=current_user.id)
     except ValueError as exc:
@@ -288,10 +434,15 @@ async def illuminate_project_bins(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:trigger")),
 ) -> Response:
-    try:
-        availability = await ProjectService.compute_availability(session, project_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    if not await ProjectService.can_view_project(session, project, current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: project:collaborator",
+        )
+    availability = await ProjectService.compute_availability(session, project_id)
     results = await LocationHardwareService.illuminate_locations(session, availability.location_ids)
     return await _render_trigger_result(request, session, current_user, results)
 

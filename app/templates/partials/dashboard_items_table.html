@@ -6,7 +6,7 @@
           <th scope="col">{{ t("dashboard.col_part") }}</th>
           <th scope="col">{{ t("dashboard.col_bin") }}</th>
           <th scope="col" class="num-col">{{ t("dashboard.col_stock") }}</th>
-          <th scope="col" style="text-align: right;">{{ t("dashboard.col_quick_book") }}</th>
+          <th scope="col" style="text-align: right;">{{ t("dashboard.col_quick_book") if can('stock:adjust') else t("inventory.col_actions") }}</th>
         </tr>
       </thead>
       <tbody>
@@ -26,9 +26,15 @@
   <div class="empty-state">
     <h3>{{ t("dashboard.empty_first_title") }}</h3>
     <p>{{ t("dashboard.empty_first_body") }}</p>
-    <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
-      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
-      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
-    </div>
+    {% if can('location:manage') or can('item:create') %}
+      <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+        {% if can('location:manage') %}
+          <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+        {% endif %}
+        {% if can('item:create') %}
+          <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+        {% endif %}
+      </div>
+    {% endif %}
   </div>
 {% endif %}

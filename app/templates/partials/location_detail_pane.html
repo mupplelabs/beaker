@@ -65,7 +65,7 @@
           <span>{{ t("locations.print_label_btn") }}</span>
         </a>
 
-        {% if can_manage_locations %}
+        {% if can('location:manage') %}
           <button
             type="button"
             class="btn"
@@ -86,9 +86,11 @@
           </button>
         {% endif %}
 
-        <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
-          + {{ t("locations.store_here_btn") }}
-        </a>
+        {% if can('item:create') %}
+          <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+            + {{ t("locations.store_here_btn") }}
+          </a>
+        {% endif %}
       </div>
     </div>
 
@@ -140,7 +142,7 @@
       </details>
     {% endif %}
 
-    {% if can_manage_locations %}
+    {% if can('location:manage') %}
       <!-- Collapsible Inline Edit Form for StorageLocation -->
       <div
         x-show="editingLoc"
@@ -339,7 +341,7 @@
           {% endif %}
         </div>
 
-        {% if can_manage_locations %}
+        {% if can('location:manage') %}
           <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
             <label for="loc-photo-upload-{{ location.id }}" class="visually-hidden">{{ t("locations.update_photo_label") }}</label>
             <input
@@ -397,7 +399,7 @@
               <tr>
                 <th scope="col">{{ t("restock.col_item") }}</th>
                 <th scope="col" class="num-col">{{ t("capture.field_initial_qty") }}</th>
-                <th scope="col" style="text-align: right;">+/−</th>
+                {% if can('stock:adjust') %}<th scope="col" style="text-align: right;">+/−</th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -411,9 +413,11 @@
         <div class="empty-state" style="padding: 28px 16px;">
           <h3>{{ t("locations.bin_empty_title") }}</h3>
           <p>{{ t("locations.bin_empty_body") }}</p>
-          <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
-            + {{ t("locations.store_here_btn") }}
-          </a>
+          {% if can('item:create') %}
+            <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+              + {{ t("locations.store_here_btn") }}
+            </a>
+          {% endif %}
         </div>
       {% endif %}
     </div>

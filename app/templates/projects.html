@@ -46,9 +46,17 @@
       <tbody>
         {% for ov in project_overviews %}
           {% set p = ov.project %}
+          {% set p_owner = project_owners.get(p.owner_user_id) if project_owners is defined else none %}
           <tr>
             <td>
-              <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
+                {% if p.owner_user_id == current_user.id %}
+                  <span class="badge mono" style="font-size: 0.7rem;">{{ t("projects.badge_owner") }}</span>
+                {% elif p_owner %}
+                  <span class="badge mono" style="font-size: 0.7rem;">{{ t("projects.badge_shared_by", owner=p_owner.display_name or p_owner.username) }}</span>
+                {% endif %}
+              </div>
               {% if p.description %}
                 <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
               {% endif %}
@@ -68,7 +76,7 @@
   </div>
 {% endif %}
 
-{% if can_use_projects %}
+{% if can('project:use') %}
   <section class="panel" style="max-inline-size: 720px;" aria-labelledby="new-project-heading">
     <h2 id="new-project-heading" style="margin: 0 0 12px; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("plus", size=16) }} <span>{{ t("projects.create_title") }}</span>

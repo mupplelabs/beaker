@@ -216,7 +216,23 @@
     "danger_title": "Projekt löschen",
     "delete_desc": "Entfernt das Projekt und seine Stückliste. Bestand und Buchungen bleiben unverändert.",
     "delete_confirm": "Projekt „{name}“ samt Stückliste löschen?",
-    "delete_btn": "Projekt löschen"
+    "delete_btn": "Projekt löschen",
+    "badge_owner": "Eigentümer",
+    "badge_shared_by": "Geteilt von {owner}",
+    "collaborators_title": "Mitwirkende",
+    "collaborators_empty": "Aktuell nur für dich (und Admins) sichtbar.",
+    "collaborators_no_candidates": "Keine weiteren aktiven Werkstatt-Nutzer zum Hinzufügen vorhanden.",
+    "collab_user_label": "Benutzer",
+    "collab_role_label": "Rolle",
+    "collab_role_editor": "Bearbeiter",
+    "collab_role_viewer": "Leser",
+    "collab_add_btn": "Hinzufügen",
+    "collab_remove_btn": "Mitwirkenden entfernen",
+    "saved_collaborator_added": "Mitwirkender gespeichert.",
+    "saved_collaborator_removed": "Mitwirkender entfernt.",
+    "error_user_not_found": "Benutzer nicht gefunden.",
+    "error_owner_is_already_member": "Der Projekt-Eigentümer hat bereits vollen Zugriff.",
+    "error_collaborator_not_found": "Mitwirkender nicht gefunden."
   },
   "scanner": {
     "modal_title": "Lagerfach- oder Bauteil-QR scannen",
@@ -861,5 +877,13 @@
     "field_color": "LED-Farbe",
     "mapping_save_btn": "LED-Zuordnung speichern",
     "mapping_saved_msg": "Pick-by-Light-Zuordnung gespeichert."
+  },
+  "rbac": {
+    "toast_missing_permission": "Fehlende Berechtigung: {permission} (Nur-Lese-Zugriff aktiv)",
+    "toast_forbidden_detail": "Zugriff verweigert (403): {detail}",
+    "toast_forbidden_generic": "Zugriff verweigert (403): Nur-Lese-Zugriff aktiv",
+    "forbidden_heading": "Nur-Lese-Zugriff — Keine Berechtigung",
+    "forbidden_body": "Deine aktuelle Rolle besitzt keine Berechtigung für diese Ansicht oder Aktion.",
+    "back_to_dashboard": "Zurück zur Übersicht"
   }
 }

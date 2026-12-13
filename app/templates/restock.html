@@ -22,7 +22,7 @@
           <th scope="col">{{ t("restock.col_item") }}</th>
           <th scope="col" class="num-col">{{ t("restock.col_stock") }}</th>
           <th scope="col">{{ t("restock.col_status") }}</th>
-          <th scope="col">{{ t("restock.col_receive") }}</th>
+          {% if can('restock:manage') %}<th scope="col">{{ t("restock.col_receive") }}</th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -47,60 +47,75 @@
             </td>
 
             <td class="td-restock-status">
-              <form action="/restock/{{ it.id }}/status" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                {% if it.restock_status.value == "ORDERED" %}
-                  <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
-                  <input type="hidden" name="restock_status" value="NEEDED">
-                {% else %}
-                  <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
-                  <input type="hidden" name="restock_status" value="ORDERED">
-                {% endif %}
-                <label for="note-{{ it.id }}" class="visually-hidden">{{ t("restock.col_status") }}</label>
-                <input
-                  type="text"
-                  id="note-{{ it.id }}"
-                  name="restock_note"
-                  value="{{ it.restock_note or '' }}"
-                  placeholder="{{ t('restock.note_placeholder') }}"
-                  style="max-width: 240px;"
-                >
-                <button type="submit" class="btn">
-                  {{ t("restock.mark_needed") if it.restock_status.value == "ORDERED" else t("restock.mark_ordered") }}
-                </button>
-              </form>
+              {% if can('restock:manage') %}
+                <form action="/restock/{{ it.id }}/status" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  {% if it.restock_status.value == "ORDERED" %}
+                    <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
+                    <input type="hidden" name="restock_status" value="NEEDED">
+                  {% else %}
+                    <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
+                    <input type="hidden" name="restock_status" value="ORDERED">
+                  {% endif %}
+                  <label for="note-{{ it.id }}" class="visually-hidden">{{ t("restock.col_status") }}</label>
+                  <input
+                    type="text"
+                    id="note-{{ it.id }}"
+                    name="restock_note"
+                    value="{{ it.restock_note or '' }}"
+                    placeholder="{{ t('restock.note_placeholder') }}"
+                    style="max-width: 240px;"
+                  >
+                  <button type="submit" class="btn">
+                    {{ t("restock.mark_needed") if it.restock_status.value == "ORDERED" else t("restock.mark_ordered") }}
+                  </button>
+                </form>
+              {% else %}
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  {% if it.restock_status.value == "ORDERED" %}
+                    <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
+                  {% else %}
+                    <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
+                  {% endif %}
+                  {% if it.restock_note %}
+                    <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ it.restock_note }}</span>
+                  {% endif %}
+                </div>
+              {% endif %}
             </td>
 
-            <td class="td-restock-receive">
-              <form action="/restock/{{ it.id }}/receive" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                <label for="recv-qty-{{ it.id }}" class="visually-hidden">{{ t("restock.receive_qty_label") }}</label>
-                <input
-                  type="number"
-                  inputmode="decimal"
-                  step="any"
-                  min="0.01"
-                  id="recv-qty-{{ it.id }}"
-                  name="quantity"
-                  value="{{ entry.shortage | qty }}"
-                  class="mono"
-                  style="width: 88px;"
-                  required
-                >
-                <label for="recv-loc-{{ it.id }}" class="visually-hidden">{{ t("capture.field_location") }}</label>
-                <select id="recv-loc-{{ it.id }}" name="storage_location_id" style="max-width: 190px;">
-                  {% for loc in locations %}
-                    <option
-                      value="{{ loc.id }}"
-                      {% if entry.primary_location and entry.primary_location.id == loc.id %}selected{% endif %}
-                    >
-                      {{ loc_crumbs.get(loc.id, loc.name) }}
-                    </option>
-                  {% endfor %}
-                </select>
-                <button type="submit" class="btn btn-accent">
-                  + {{ t("restock.receive_btn") }}
-                </button>
-              </form>
-            </td>
+            {% if can('restock:manage') %}
+              <td class="td-restock-receive">
+                <form action="/restock/{{ it.id }}/receive" method="POST" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <label for="recv-qty-{{ it.id }}" class="visually-hidden">{{ t("restock.receive_qty_label") }}</label>
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="any"
+                    min="0.01"
+                    id="recv-qty-{{ it.id }}"
+                    name="quantity"
+                    value="{{ entry.shortage | qty }}"
+                    class="mono"
+                    style="width: 88px;"
+                    required
+                  >
+                  <label for="recv-loc-{{ it.id }}" class="visually-hidden">{{ t("capture.field_location") }}</label>
+                  <select id="recv-loc-{{ it.id }}" name="storage_location_id" style="max-width: 190px;">
+                    {% for loc in locations %}
+                      <option
+                        value="{{ loc.id }}"
+                        {% if entry.primary_location and entry.primary_location.id == loc.id %}selected{% endif %}
+                      >
+                        {{ loc_crumbs.get(loc.id, loc.name) }}
+                      </option>
+                    {% endfor %}
+                  </select>
+                  <button type="submit" class="btn btn-accent">
+                    + {{ t("restock.receive_btn") }}
+                  </button>
+                </form>
+              </td>
+            {% endif %}
           </tr>
         {% endfor %}
       </tbody>

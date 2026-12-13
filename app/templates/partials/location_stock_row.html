@@ -20,74 +20,80 @@
   <td class="num-col td-card-stock">
     <span class="qty-readout">{{ row.stock.quantity | qty }}</span>
     <span style="font-size: 0.82rem; color: var(--text-secondary);">{{ row.item.unit }}</span>
+    {% if not can('stock:adjust') and row.stock.fill_level %}
+      {% set _ro_fill = row.stock.fill_level.value if row.stock.fill_level.value is defined else row.stock.fill_level %}
+      <div><span class="badge mono">{{ t("fill_level." ~ _ro_fill ~ "_short") }}</span></div>
+    {% endif %}
     {% if row.item.min_quantity > 0 and row.total_quantity <= row.item.min_quantity %}
       <div><span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span></div>
     {% endif %}
   </td>
 
-  <td class="td-card-actions">
-    <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
-      {% if row.item.plugin_type == "fasteners" or row.stock.fill_level %}
-        {% set _fill_item_id = row.item.id %}
-        {% set _fill_loc_id = row.location.id %}
-        {% set _fill_val = row.stock.fill_level %}
-        {% set _fill_view_mode = "location_row" %}
-        {% set _fill_hx_target = "#loc-stock-row-" ~ row.item.id %}
-        {% include "partials/fill_level_buttons.html" %}
-      {% endif %}
+  {% if can('stock:adjust') %}
+    <td class="td-card-actions">
+      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+        {% if row.item.plugin_type == "fasteners" or row.stock.fill_level %}
+          {% set _fill_item_id = row.item.id %}
+          {% set _fill_loc_id = row.location.id %}
+          {% set _fill_val = row.stock.fill_level %}
+          {% set _fill_view_mode = "location_row" %}
+          {% set _fill_hx_target = "#loc-stock-row-" ~ row.item.id %}
+          {% include "partials/fill_level_buttons.html" %}
+        {% endif %}
 
-      <form
-        method="POST"
-        action="/stocks/adjust"
-        hx-post="/stocks/adjust"
-        hx-target="#loc-stock-row-{{ row.item.id }}"
-        hx-swap="outerHTML"
-      >
-        <input type="hidden" name="item_id" value="{{ row.item.id }}">
-        <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
-        <input type="hidden" name="delta" value="-1">
-        <input type="hidden" name="view_mode" value="location_row">
-        <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ row.item.name }}">−1</button>
-      </form>
-
-      <form
-        method="POST"
-        action="/stocks/adjust"
-        hx-post="/stocks/adjust"
-        hx-target="#loc-stock-row-{{ row.item.id }}"
-        hx-swap="outerHTML"
-      >
-        <input type="hidden" name="item_id" value="{{ row.item.id }}">
-        <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
-        <input type="hidden" name="delta" value="1">
-        <input type="hidden" name="view_mode" value="location_row">
-        <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ row.item.name }}">+1</button>
-      </form>
-
-      <form
-        method="POST"
-        action="/stocks/adjust"
-        hx-post="/stocks/adjust"
-        hx-target="#loc-stock-row-{{ row.item.id }}"
-        hx-swap="outerHTML"
-        style="display: inline-flex; gap: 8px; align-items: center;"
-      >
-        <input type="hidden" name="item_id" value="{{ row.item.id }}">
-        <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
-        <input type="hidden" name="view_mode" value="location_row">
-        <label for="custom-delta-{{ row.item.id }}" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
-        <input
-          type="number"
-          inputmode="decimal"
-          step="any"
-          id="custom-delta-{{ row.item.id }}"
-          name="delta"
-          value="10"
-          class="mono"
-          style="width: 82px;"
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#loc-stock-row-{{ row.item.id }}"
+          hx-swap="outerHTML"
         >
-        <button type="submit" class="btn">{{ t("locations.apply_delta") }}</button>
-      </form>
-    </div>
-  </td>
+          <input type="hidden" name="item_id" value="{{ row.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
+          <input type="hidden" name="delta" value="-1">
+          <input type="hidden" name="view_mode" value="location_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ row.item.name }}">−1</button>
+        </form>
+
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#loc-stock-row-{{ row.item.id }}"
+          hx-swap="outerHTML"
+        >
+          <input type="hidden" name="item_id" value="{{ row.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
+          <input type="hidden" name="delta" value="1">
+          <input type="hidden" name="view_mode" value="location_row">
+          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ row.item.name }}">+1</button>
+        </form>
+
+        <form
+          method="POST"
+          action="/stocks/adjust"
+          hx-post="/stocks/adjust"
+          hx-target="#loc-stock-row-{{ row.item.id }}"
+          hx-swap="outerHTML"
+          style="display: inline-flex; gap: 8px; align-items: center;"
+        >
+          <input type="hidden" name="item_id" value="{{ row.item.id }}">
+          <input type="hidden" name="storage_location_id" value="{{ row.location.id }}">
+          <input type="hidden" name="view_mode" value="location_row">
+          <label for="custom-delta-{{ row.item.id }}" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
+          <input
+            type="number"
+            inputmode="decimal"
+            step="any"
+            id="custom-delta-{{ row.item.id }}"
+            name="delta"
+            value="10"
+            class="mono"
+            style="width: 82px;"
+          >
+          <button type="submit" class="btn">{{ t("locations.apply_delta") }}</button>
+        </form>
+      </div>
+    </td>
+  {% endif %}
 </tr>

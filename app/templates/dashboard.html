@@ -60,23 +60,36 @@
     <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_restock_sub") }}</span>
   </a>
 
-  <a href="/items/capture" class="kpi-card">
-    <div class="kpi-top-row">
-      <span class="kpi-label">{{ t("dashboard.stat_footprints") }}</span>
-      <span class="badge badge-ok">{{ icon("cpu", size=15) }}</span>
+  {% if can('item:create') %}
+    <a href="/items/capture" class="kpi-card">
+      <div class="kpi-top-row">
+        <span class="kpi-label">{{ t("dashboard.stat_footprints") }}</span>
+        <span class="badge badge-ok">{{ icon("cpu", size=15) }}</span>
+      </div>
+      <span class="kpi-value">{{ footprint_total }}</span>
+      <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_footprints_sub") }}</span>
+    </a>
+  {% else %}
+    <div class="kpi-card">
+      <div class="kpi-top-row">
+        <span class="kpi-label">{{ t("dashboard.stat_footprints") }}</span>
+        <span class="badge badge-ok">{{ icon("cpu", size=15) }}</span>
+      </div>
+      <span class="kpi-value">{{ footprint_total }}</span>
+      <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_footprints_sub") }}</span>
     </div>
-    <span class="kpi-value">{{ footprint_total }}</span>
-    <span class="kpi-sub hide-on-mobile">{{ t("dashboard.stat_footprints_sub") }}</span>
-  </a>
+  {% endif %}
 </section>
 
 <!-- =========================================================================
-     50/50 Split Workspace: Left = Quick Multimodal Capture & Scan,
+     50/50 Split Workspace: Left = Quick Multimodal Capture & Scan (when item:create),
      Right = Recent & Low Stock Items with Direct -1 / +1 HTMX Booking
      ========================================================================= -->
-<div class="split-50-50">
-  <!-- Left 50%: Unified 3-Tab Component Capture Card -->
-  {% include "partials/_capture_card.html" %}
+<div class="{{ 'split-50-50' if can('item:create') else '' }}">
+  {% if can('item:create') %}
+    <!-- Left 50%: Unified 3-Tab Component Capture Card -->
+    {% include "partials/_capture_card.html" %}
+  {% endif %}
 
   <!-- Right 50%: Recent & Low Stock Items -->
   <section class="panel" aria-labelledby="recent-low-heading">

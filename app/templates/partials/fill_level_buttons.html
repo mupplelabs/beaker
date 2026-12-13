@@ -1,6 +1,6 @@
 {# Touch-friendly 4-state Fill-Level Quick Buttons (FULL, MEDIUM, LOW, EMPTY) — Issue #24 #}
 {% set cur_fill = _fill_val.value if (_fill_val is defined and _fill_val and _fill_val.value is defined) else (_fill_val if (_fill_val is defined and _fill_val) else "") %}
-{% if _fill_loc_id %}
+{% if _fill_loc_id and can('stock:adjust') %}
   <div class="fill-level-bar" role="group" aria-label="{{ t('fill_level.label') }}">
     {% for lvl_key, lvl_cls in [
       ("FULL", "fill-btn-full"),
@@ -33,4 +33,8 @@
       </form>
     {% endfor %}
   </div>
+{% elif cur_fill %}
+  <span class="badge mono" title="{{ t('fill_level.label') }}: {{ t('fill_level.' ~ cur_fill) }}">
+    {{ t("fill_level." ~ cur_fill ~ "_short") }}
+  </span>
 {% endif %}

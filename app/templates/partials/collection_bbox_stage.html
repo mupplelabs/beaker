@@ -3,7 +3,7 @@
 <section
   class="collection-stage-card"
   aria-labelledby="collection-stage-heading-{{ location.id }}"
-  x-data="collectionTrayStage({{ location.id }}, {{ raw_anns | tojson | forceescape }}, {{ 'true' if can_manage_locations else 'false' }})"
+  x-data="collectionTrayStage({{ location.id }}, {{ raw_anns | tojson | forceescape }}, {{ 'true' if can('location:manage') else 'false' }})"
 >
   <div class="collection-stage-header">
     <div>
@@ -20,7 +20,7 @@
       >{{ t("collections.stage_hint") }}</p>
     </div>
 
-    {% if can_manage_locations and location.image_path %}
+    {% if can('location:manage') and location.image_path %}
       <button
         type="button"
         class="btn wb-touch-btn"
@@ -97,7 +97,7 @@
             <span x-text="ann.label"></span>
           </button>
 
-          {% if can_manage_locations %}
+          {% if can('location:manage') %}
             <button
               type="button"
               x-show="drawMode"
@@ -112,7 +112,7 @@
       </template>
     </div>
 
-    {% if can_manage_locations %}
+    {% if can('location:manage') %}
       <!-- Link Drawn Bounding Box to Item Toolbar -->
       <div class="collection-link-bar" x-show="drawMode" x-cloak>
         <select class="form-input mono" x-model="selectedItemId" style="flex: 1; min-inline-size: 200px;">

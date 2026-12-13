@@ -99,7 +99,7 @@
         {% include "partials/fill_level_buttons.html" %}
       {% endif %}
 
-      {% if s.stocks or s.unassigned_quantity > 0 %}
+      {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
         {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
         <form
           method="POST"

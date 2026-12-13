@@ -18,7 +18,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=70">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=71">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -92,7 +92,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
-  <script src="/static/js/beaker.js?v=58" defer></script>
+  <script src="/static/js/beaker.js?v=59" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
@@ -255,15 +255,17 @@
         {{ icon("search", size=18) }}
       </button>
 
-      <a
-        href="/items/capture"
-        id="topbar-capture-btn"
-        class="btn btn-primary btn-icon-compact topbar-icon-btn hide-on-mobile"
-        aria-label="{{ t('nav.capture_tooltip') }}"
-        title="{{ t('nav.capture_tooltip') }}"
-      >
-        {{ icon("camera", size=18) }}
-      </a>
+      {% if can('item:create') %}
+        <a
+          href="/items/capture"
+          id="topbar-capture-btn"
+          class="btn btn-primary btn-icon-compact topbar-icon-btn hide-on-mobile"
+          aria-label="{{ t('nav.capture_tooltip') }}"
+          title="{{ t('nav.capture_tooltip') }}"
+        >
+          {{ icon("camera", size=18) }}
+        </a>
+      {% endif %}
 
       <button
         type="button"
@@ -421,10 +423,12 @@
       {{ icon("archive", size=18) }}
       <span>{{ t("nav.locations") }}</span>
     </a>
-    <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
-      {{ icon("clipboard-list", size=18) }}
-      <span>{{ t("nav.projects") }}</span>
-    </a>
+    {% if can('project:use') or can('project:read') %}
+      <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
+        {{ icon("clipboard-list", size=18) }}
+        <span>{{ t("nav.projects") }}</span>
+      </a>
+    {% endif %}
     <a href="/restock" class="btn {% if active_nav == 'restock' %}btn-primary{% endif %}">
       {{ icon("shopping-cart", size=18) }}
       <span>{{ t("nav.restock") }}</span>
@@ -555,31 +559,35 @@
             <span class="badge mono sidebar-badge">{{ global_bin_count | default(0) }}</span>
           </a>
 
-          <!-- Capture & AI Review -->
-          <a
-            href="/items/capture"
-            class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
-            {% if active_nav == "capture" %}aria-current="page"{% endif %}
-            title="{{ t('nav.capture_full') }}"
-          >
-            <span class="sidebar-link-main">
-              {{ icon("sparkles", size=18) }}
-              <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
-            </span>
-          </a>
+          {% if can('item:create') %}
+            <!-- Capture & AI Review -->
+            <a
+              href="/items/capture"
+              class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
+              {% if active_nav == "capture" %}aria-current="page"{% endif %}
+              title="{{ t('nav.capture_full') }}"
+            >
+              <span class="sidebar-link-main">
+                {{ icon("sparkles", size=18) }}
+                <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
+              </span>
+            </a>
+          {% endif %}
 
-          <!-- Projects & BOMs -->
-          <a
-            href="/projects"
-            class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
-            {% if active_nav == "projects" %}aria-current="page"{% endif %}
-            title="{{ t('nav.projects') }}"
-          >
-            <span class="sidebar-link-main">
-              {{ icon("clipboard-list", size=18) }}
-              <span class="sidebar-text">{{ t("nav.projects") }}</span>
-            </span>
-          </a>
+          {% if can('project:use') or can('project:read') %}
+            <!-- Projects & BOMs -->
+            <a
+              href="/projects"
+              class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
+              {% if active_nav == "projects" %}aria-current="page"{% endif %}
+              title="{{ t('nav.projects') }}"
+            >
+              <span class="sidebar-link-main">
+                {{ icon("clipboard-list", size=18) }}
+                <span class="sidebar-text">{{ t("nav.projects") }}</span>
+              </span>
+            </a>
+          {% endif %}
 
           <!-- Restock List (with Live Alert Counter) -->
           <a
@@ -624,7 +632,7 @@
 
     <!-- Full-Width Main Workspace -->
     <main id="main-content" class="app-main">
-      {% if active_ai_job and active_nav != "capture" %}
+      {% if can('item:create') and active_ai_job and active_nav != "capture" %}
         <div class="ai-job-global-bar no-print" role="status" aria-live="polite">
           <div class="global-bar-title">
             <span class="spinner" aria-hidden="true"></span>
@@ -649,7 +657,7 @@
             </button>
           </form>
         </div>
-      {% elif pending_review_job and active_nav != "capture" %}
+      {% elif can('item:create') and pending_review_job and active_nav != "capture" %}
         <div id="review-resume-global-bar" class="review-resume-global-bar no-print" role="status" aria-live="polite">
           <div class="global-bar-title">
             <span class="badge badge-ok mono global-bar-icon" aria-hidden="true">{{ icon("rotate-ccw", size=14) }}</span>
@@ -847,5 +855,14 @@
       <span class="mobile-tab-label">{{ t("nav.restock_short") }}</span>
     </a>
   </nav>
+
+  <!-- Global 403 Forbidden / RBAC Error Toast Region -->
+  <div
+    id="beaker-toast-region"
+    data-testid="beaker-toast-region"
+    class="beaker-toast-region no-print"
+    aria-live="assertive"
+    aria-atomic="false"
+  ></div>
 </body>
 </html>

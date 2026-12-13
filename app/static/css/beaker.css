@@ -9645,3 +9645,67 @@ body.kiosk-mode .theme-file-chip-delete {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* =========================================================================
+   Global RBAC 403 Forbidden Error Toasts
+   ========================================================================= */
+.beaker-toast-region {
+  position: fixed;
+  inset-block-start: calc(var(--topbar-height, 56px) + 12px);
+  inset-inline-end: 16px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-inline-size: min(440px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.beaker-error-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated, var(--bg-panel));
+  color: var(--text-bright);
+  border: 1px solid var(--rose);
+  border-inline-start: 4px solid var(--rose);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+  animation: beakerToastSlideIn 140ms ease-out;
+}
+
+.beaker-error-toast-icon {
+  color: var(--rose);
+  flex-shrink: 0;
+  margin-block-start: 2px;
+  display: inline-flex;
+}
+
+.beaker-error-toast-body {
+  flex: 1;
+  min-inline-size: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.beaker-error-toast-close {
+  flex-shrink: 0;
+  margin-block: -4px;
+  margin-inline-end: -4px;
+}
+
+@keyframes beakerToastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

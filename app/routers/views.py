@@ -17,6 +17,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
+import jinja2
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
@@ -84,10 +85,23 @@ def _new_guru_code() -> str:
     return f"{h[:8]}.{h[8:16]}"
 
 
+@jinja2.pass_context
+def _jinja_can(ctx: Any, permission: str) -> bool:
+    cu = ctx.get("current_user")
+    if cu is None:
+        return False
+    if hasattr(cu, "has_permission"):
+        return bool(cu.has_permission(permission))
+    role = getattr(cu, "role", None)
+    perms = set((getattr(role, "permissions", None) or []) if role is not None else [])
+    return "system:admin" in perms or permission in perms
+
+
 templates.env.filters["qty"] = _format_qty
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
 templates.env.globals["new_guru_code"] = _new_guru_code
+templates.env.globals["can"] = _jinja_can
 
 
 async def _resolve_view_locale(
@@ -162,9 +176,12 @@ async def _base_context(
     )
     can_manage_locations = current_user.has_permission("location:manage")
     can_update_items = current_user.has_any_permission("item:update", "location:manage")
+    can_create_items = current_user.has_permission("item:create")
+    can_adjust_stock = current_user.has_permission("stock:adjust")
     can_trigger_hardware = current_user.has_permission("hardware:trigger")
     can_configure_hardware = current_user.has_permission("hardware:configure")
     can_use_projects = current_user.has_permission("project:use")
+    can_view_projects = current_user.has_any_permission("project:read", "project:use")
     kiosk_qp = request.query_params.get("kiosk", "").strip().lower()
     if kiosk_qp in ("1", "true", "yes", "on"):
         force_kiosk_mode = True
@@ -197,12 +214,16 @@ async def _base_context(
         "llm_initial_models": LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model),
         "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
+        "can": current_user.has_permission,
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
         "can_update_items": can_update_items,
+        "can_create_items": can_create_items,
+        "can_adjust_stock": can_adjust_stock,
         "can_trigger_hardware": can_trigger_hardware,
         "can_configure_hardware": can_configure_hardware,
         "can_use_projects": can_use_projects,
+        "can_view_projects": can_view_projects,
         "active_nav": active_nav,
         "active_ai_job": active_ai_job,
         "ai_job_running": active_ai_job is not None,
@@ -224,6 +245,40 @@ async def _base_context(
     }
     ctx.update(extra)
     return ctx
+
+
+async def _render_forbidden_view(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    required_permission: str | None = None,
+    detail: str | None = None,
+    active_nav: str = "dashboard",
+) -> HTMLResponse:
+    eff_detail = detail or (
+        f"Missing required permission: {required_permission}"
+        if required_permission
+        else "Forbidden"
+    )
+    accept = (request.headers.get("accept") or "").lower()
+    if request.headers.get("HX-Request") == "true" or "application/json" in accept:
+        raise HTTPException(status_code=403, detail=eff_detail)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav=active_nav,
+        required_permission=required_permission,
+        forbidden_detail=eff_detail,
+    )
+    return templates.TemplateResponse(
+        request,
+        "forbidden.html",
+        ctx,
+        status_code=403,
+        headers={"X-Error-Detail": eff_detail},
+    )
 
 
 async def _build_location_master_detail_data(
@@ -770,6 +825,14 @@ async def capture_item_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    if not current_user.has_permission("item:create"):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="item:create",
+            active_nav="capture",
+        )
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     fp_service = get_footprint_service()
@@ -1581,7 +1644,7 @@ async def poll_capture_job_htmx(
     job_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> HTMLResponse:
     job = await AiJobService.get_or_restore_job(session, job_id, current_user.id)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
@@ -1758,7 +1821,7 @@ async def save_capture_inspector_state_route(
     job_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, Any]:
     raw_body = await request.body()
     if not raw_body:
@@ -1994,7 +2057,7 @@ async def dismiss_capture_review_route(
     request: Request,
     return_to: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> Response:
     await AiJobService.consume_for_user(session, current_user.id)
     if request.headers.get("HX-Request") == "true":

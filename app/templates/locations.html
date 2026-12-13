@@ -2,18 +2,20 @@
 {% block title %}{% if location %}{{ location.name }} ({{ location.code }}) | {% endif %}{{ t("locations.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div x-data="{ showCreateForm: {{ 'true' if not tree_nodes else 'false' }}, activeLocId: {{ selected_location_id if selected_location_id else 'null' }} }">
+<div x-data="{ showCreateForm: {{ 'true' if (not tree_nodes and can('location:manage')) else 'false' }}, activeLocId: {{ selected_location_id if selected_location_id else 'null' }} }">
   <div class="page-header">
     <div>
       <h1>{{ t("locations.heading") }}</h1>
       <p class="page-subtitle">{{ t("locations.subheading") }}</p>
     </div>
 
-    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-      <button type="button" class="btn btn-primary" @click="showCreateForm = !showCreateForm">
-        + {{ t("locations.new_bin_btn") }}
-      </button>
-    </div>
+    {% if can('location:manage') %}
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn btn-primary" @click="showCreateForm = !showCreateForm">
+          + {{ t("locations.new_bin_btn") }}
+        </button>
+      </div>
+    {% endif %}
   </div>
 
   {% if loc_deleted is defined and loc_deleted %}
@@ -31,14 +33,15 @@
     </div>
   {% endif %}
 
-  <!-- Collapsible Create Storage Location Form -->
-  <section
-    class="panel"
-    aria-labelledby="create-loc-heading"
-    x-show="showCreateForm"
-    {% if tree_nodes %}x-cloak{% endif %}
-    style="margin-bottom: 20px;"
-  >
+  {% if can('location:manage') %}
+    <!-- Collapsible Create Storage Location Form -->
+    <section
+      class="panel"
+      aria-labelledby="create-loc-heading"
+      x-show="showCreateForm"
+      {% if tree_nodes %}x-cloak{% endif %}
+      style="margin-bottom: 20px;"
+    >
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;">
       <h2 id="create-loc-heading" style="margin: 0; font-size: 1.08rem; color: var(--text-bright);">
         + {{ t("locations.create_title") }}
@@ -105,6 +108,7 @@
       </div>
     </form>
   </section>
+  {% endif %}
 
   <!-- Master-Detail Split: Left (5 cols) Location Tree, Right (7 cols) Selected Bin Detail -->
   <div class="master-detail-locations">

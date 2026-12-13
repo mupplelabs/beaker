@@ -129,7 +129,7 @@
           </div>
         </div>
 
-        {% if summary.stocks or summary.unassigned_quantity > 0 %}
+        {% if can('stock:adjust') and (summary.stocks or summary.unassigned_quantity > 0) %}
           {% set primary_loc_id = summary.stocks[0][1].id if summary.stocks else "" %}
           <div class="drawer-stock-quick">
             <form
@@ -227,35 +227,39 @@
                     <span class="mono" style="font-size: 0.7rem; color: var(--text-secondary);">{{ loc.code }}</span>
                   </div>
 
-                  <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;">
-                    <form
-                      method="POST"
-                      action="/stocks/adjust"
-                      hx-post="/stocks/adjust"
-                      hx-target="#item-detail-drawer-body"
-                      hx-swap="innerHTML"
-                    >
-                      <input type="hidden" name="item_id" value="{{ item.id }}">
-                      <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
-                      <input type="hidden" name="delta" value="-1">
-                      <input type="hidden" name="view_mode" value="item_drawer">
-                      <button type="submit" class="btn btn-stepper btn-stepper-minus drawer-stepper-btn" aria-label="-1 {{ item.name }}">−1</button>
-                    </form>
-                    <span class="mono" style="min-inline-size: 32px; text-align: center; font-weight: 700;">{{ st.quantity | qty }}</span>
-                    <form
-                      method="POST"
-                      action="/stocks/adjust"
-                      hx-post="/stocks/adjust"
-                      hx-target="#item-detail-drawer-body"
-                      hx-swap="innerHTML"
-                    >
-                      <input type="hidden" name="item_id" value="{{ item.id }}">
-                      <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
-                      <input type="hidden" name="delta" value="1">
-                      <input type="hidden" name="view_mode" value="item_drawer">
-                      <button type="submit" class="btn btn-stepper btn-stepper-plus drawer-stepper-btn" aria-label="+1 {{ item.name }}">+1</button>
-                    </form>
-                  </div>
+                  {% if can('stock:adjust') %}
+                    <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                      <form
+                        method="POST"
+                        action="/stocks/adjust"
+                        hx-post="/stocks/adjust"
+                        hx-target="#item-detail-drawer-body"
+                        hx-swap="innerHTML"
+                      >
+                        <input type="hidden" name="item_id" value="{{ item.id }}">
+                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                        <input type="hidden" name="delta" value="-1">
+                        <input type="hidden" name="view_mode" value="item_drawer">
+                        <button type="submit" class="btn btn-stepper btn-stepper-minus drawer-stepper-btn" aria-label="-1 {{ item.name }}">−1</button>
+                      </form>
+                      <span class="mono" style="min-inline-size: 32px; text-align: center; font-weight: 700;">{{ st.quantity | qty }}</span>
+                      <form
+                        method="POST"
+                        action="/stocks/adjust"
+                        hx-post="/stocks/adjust"
+                        hx-target="#item-detail-drawer-body"
+                        hx-swap="innerHTML"
+                      >
+                        <input type="hidden" name="item_id" value="{{ item.id }}">
+                        <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                        <input type="hidden" name="delta" value="1">
+                        <input type="hidden" name="view_mode" value="item_drawer">
+                        <button type="submit" class="btn btn-stepper btn-stepper-plus drawer-stepper-btn" aria-label="+1 {{ item.name }}">+1</button>
+                      </form>
+                    </div>
+                  {% else %}
+                    <span class="mono" style="font-weight: 700; flex-shrink: 0;">{{ st.quantity | qty }} {{ item.unit }}</span>
+                  {% endif %}
                 </div>
               {% endfor %}
             </div>
@@ -263,8 +267,10 @@
         {% else %}
           <div class="drawer-location-row">
             <span style="font-size: 0.84rem; color: var(--text-secondary);">
-              {{ t("dashboard.unassigned_bin") }} —
-              <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
+              {{ t("dashboard.unassigned_bin") }}
+              {% if can('stock:adjust') %}
+                — <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
+              {% endif %}
             </span>
 
             {% if can_trigger_hardware %}

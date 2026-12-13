@@ -1,0 +1,627 @@
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.models import ProjectCollaborator, Role, TransactionReason, User
+from app.services import AuthService, InventoryService, ProjectService
+
+
+@pytest.fixture()
+async def rbac_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_rbac_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "local")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "de")
+    get_settings.cache_clear()
+
+    await configure_engine(db_url)
+    await init_db()
+    factory = get_session_factory()
+    async with factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+        roles = {
+            r.name: r
+            for r in (await session.execute(select(Role))).scalars().all()
+        }
+        alice = User(
+            username="alice",
+            display_name="Alice Member",
+            role_id=roles["member"].id,
+            password_hash=AuthService.hash_secret("pass"),
+            is_active=True,
+        )
+        bob = User(
+            username="bob",
+            display_name="Bob Member",
+            role_id=roles["member"].id,
+            password_hash=AuthService.hash_secret("pass"),
+            is_active=True,
+        )
+        carol = User(
+            username="carol",
+            display_name="Carol Maintainer",
+            role_id=roles["maintainer"].id,
+            password_hash=AuthService.hash_secret("pass"),
+            is_active=True,
+        )
+        session.add_all([alice, bob, carol])
+        await session.commit()
+        await session.refresh(alice)
+        await session.refresh(bob)
+        await session.refresh(carol)
+
+        bin_a = await InventoryService.create_location(
+            session,
+            name="Regal A1",
+            description="SMD Drawer",
+        )
+        item = await InventoryService.create_item(
+            session,
+            name="NE555P Timer IC",
+            plugin_type="electronics",
+            unit="pcs",
+            min_quantity=2,
+            attributes={"value": "NE555P", "package": "DIP-8"},
+            user_id=alice.id,
+        )
+        await InventoryService.adjust_stock(
+            session,
+            item_id=item.id,
+            storage_location_id=bin_a.id,
+            user_id=alice.id,
+            delta=15,
+            reason=TransactionReason.INVENTORY,
+        )
+
+        system_user = (
+            await session.execute(select(User).where(User.username == "system"))
+        ).scalar_one()
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield {
+            "client": client,
+            "factory": factory,
+            "bin_id": bin_a.id,
+            "item_id": item.id,
+            "users": {
+                "alice": alice,
+                "bob": bob,
+                "carol": carol,
+                "system": system_user,
+            },
+        }
+
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+async def test_guest_strict_view_only_ui_gating_and_capture_route_protection(rbac_env) -> None:
+    client: AsyncClient = rbac_env["client"]
+    bin_id: int = rbac_env["bin_id"]
+    item_id: int = rbac_env["item_id"]
+
+    # Unauthenticated request in AUTH_MODE=local resolves to guest (item:read, hardware:trigger only)
+    client.cookies.clear()
+
+    # 1. Dashboard: no + Capture buttons, no Projects nav, no manual item create form, no -1/+1 stock buttons
+    dash = await client.get("/")
+    assert dash.status_code == 200
+    dhtml = dash.text
+    assert 'id="topbar-capture-btn"' not in dhtml
+    assert 'href="/items/capture"' not in dhtml
+    assert 'href="/projects"' not in dhtml
+    assert 'id="capture-analyze-form"' not in dhtml
+    assert 'id="capture-manual-form"' not in dhtml
+    assert 'action="/items/create"' not in dhtml
+    assert 'action="/stocks/adjust"' not in dhtml
+    assert 'id="beaker-toast-region"' in dhtml
+    assert "NE555P Timer IC" in dhtml
+
+    # 2. Inventory table: items readable, no -1/+1 or /stocks/adjust forms, no + Capture CTA
+    inv = await client.get("/inventory?domain=electronics")
+    assert inv.status_code == 200
+    assert "NE555P Timer IC" in inv.text
+    assert 'action="/stocks/adjust"' not in inv.text
+    assert 'href="/items/capture"' not in inv.text
+
+    # 3. Locations index & location detail pane: tree & stock visible, no create/edit/delete/photo or + Capture or -1/+1
+    locs = await client.get(f"/locations?selected={bin_id}")
+    assert locs.status_code == 200
+    lhtml = locs.text
+    assert "Regal A1" in lhtml
+    assert 'action="/locations/create"' not in lhtml
+    assert f'action="/locations/{bin_id}/update"' not in lhtml
+    assert f'action="/locations/{bin_id}/delete"' not in lhtml
+    assert f'action="/locations/{bin_id}/photo"' not in lhtml
+    assert "/items/capture" not in lhtml
+    assert 'action="/stocks/adjust"' not in lhtml
+
+    # 4. Item detail page & quick-view drawer: stock quantities visible, no -1/+1, no custom delta, no assign-location form
+    detail = await client.get(f"/items/{item_id}")
+    assert detail.status_code == 200
+    ihtml = detail.text
+    assert "NE555P Timer IC" in ihtml
+    assert "15" in ihtml
+    assert 'action="/stocks/adjust"' not in ihtml
+    assert 'id="assign-another-loc-btn"' not in ihtml
+    assert f'action="/items/{item_id}/update"' not in ihtml
+
+    drawer = await client.get(f"/items/{item_id}/drawer")
+    assert drawer.status_code == 200
+    assert "NE555P Timer IC" in drawer.text
+    assert 'action="/stocks/adjust"' not in drawer.text
+    assert "btn-stepper" not in drawer.text
+
+    # 5. GET /items/capture is protected: returns 403 View-Only notice (no Capture Studio) for browser, 403 JSON for HTMX/JSON
+    cap_html = await client.get("/items/capture", headers={"Accept": "text/html"})
+    assert cap_html.status_code == 403
+    assert 'data-testid="rbac-forbidden-view"' in cap_html.text
+    assert "item:create" in cap_html.text
+    assert 'id="capture-analyze-form"' not in cap_html.text
+    assert 'id="capture-review-stage"' not in cap_html.text
+
+    cap_htmx = await client.get("/items/capture", headers={"HX-Request": "true"})
+    assert cap_htmx.status_code == 403
+    assert cap_htmx.json()["detail"] == "Missing required permission: item:create"
+
+
+async def test_forced_posts_return_403_and_frontend_triggers_localized_toast_and_resets_spinners(
+    rbac_env,
+) -> None:
+    client: AsyncClient = rbac_env["client"]
+    bin_id: int = rbac_env["bin_id"]
+    item_id: int = rbac_env["item_id"]
+    client.cookies.clear()
+
+    # 1. Server-side forced POSTs as guest return structured 403 JSON payloads
+    r_job = await client.post("/items/capture/jobs", data={"prompt_text": "10k 0805"})
+    assert r_job.status_code == 403
+    assert r_job.json() == {"detail": "Missing required permission: item:create"}
+
+    r_item = await client.post("/items/create", data={"name": "Unauthorized Part"})
+    assert r_item.status_code == 403
+    assert r_item.json() == {"detail": "Missing required permission: item:create"}
+
+    r_loc = await client.post("/locations/create", data={"name": "Unauthorized Bin"})
+    assert r_loc.status_code == 403
+    assert r_loc.json() == {"detail": "Missing required permission: location:manage"}
+
+    r_stock = await client.post(
+        "/stocks/adjust",
+        data={"item_id": str(item_id), "storage_location_id": str(bin_id), "delta": "-1"},
+    )
+    assert r_stock.status_code == 403
+    assert r_stock.json() == {"detail": "Missing required permission: stock:adjust"}
+
+    # 2. Verify beaker.js global htmx:responseError + window.fetch 403 interceptors & spinner resets in Node VM
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node binary required for JS toast verification"
+    repo_root = Path(__file__).resolve().parents[1]
+    de_dict = json.loads((repo_root / "app" / "locales" / "de.json").read_text(encoding="utf-8"))
+    en_dict = json.loads((repo_root / "app" / "locales" / "en.json").read_text(encoding="utf-8"))
+
+    js_test = f"""
+    const fs = require("fs");
+    const vm = require("vm");
+
+    const deDict = {json.dumps(de_dict)};
+    const enDict = {json.dumps(en_dict)};
+    const responses = {{
+      "/items/capture/jobs": {json.dumps(r_job.json())},
+      "/items/create": {json.dumps(r_item.json())},
+      "/locations/create": {json.dumps(r_loc.json())},
+      "/stocks/adjust": {json.dumps(r_stock.json())},
+    }};
+
+    function makeEl(tag) {{
+      const listeners = {{}};
+      const classes = new Set();
+      return {{
+        tagName: String(tag || "DIV").toUpperCase(),
+        id: "",
+        className: "",
+        textContent: "",
+        innerHTML: "",
+        attributes: {{}},
+        children: [],
+        parentNode: null,
+        classList: {{
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+          toggle: (c, f) => {{
+            if (f === undefined) {{
+              if (classes.has(c)) {{ classes.delete(c); return false; }}
+              classes.add(c); return true;
+            }}
+            if (f) classes.add(c); else classes.delete(c);
+            return Boolean(f);
+          }},
+        }},
+        setAttribute(k, v) {{ this.attributes[k] = String(v); }},
+        getAttribute(k) {{ return k in this.attributes ? this.attributes[k] : null; }},
+        hasAttribute(k) {{ return k in this.attributes; }},
+        removeAttribute(k) {{ delete this.attributes[k]; }},
+        appendChild(child) {{
+          child.parentNode = this;
+          this.children.push(child);
+          return child;
+        }},
+        removeChild(child) {{
+          this.children = this.children.filter((c) => c !== child);
+          child.parentNode = null;
+        }},
+        addEventListener(ev, fn) {{
+          (listeners[ev] = listeners[ev] || []).push(fn);
+        }},
+        dispatchEvent(ev) {{
+          (listeners[ev.type] || []).forEach((fn) => fn(ev));
+          return true;
+        }},
+        querySelector() {{ return null; }},
+        querySelectorAll() {{ return []; }},
+      }};
+    }}
+
+    const docListeners = {{}};
+    const winListeners = {{}};
+    const toastRegion = makeEl("div");
+    toastRegion.id = "beaker-toast-region";
+    const spinnerBtn = makeEl("button");
+    spinnerBtn.classList.add("htmx-request");
+    const dropzone = makeEl("label");
+    dropzone.classList.add("is-submitting");
+    const bodyEl = makeEl("body");
+
+    const registeredAlpine = {{}};
+    const rawFetchCalls = [];
+    async function baseFetch(url, init) {{
+      rawFetchCalls.push({{ url, init }});
+      const bodyStr = JSON.stringify(responses[url] || {{ detail: "Forbidden" }});
+      return {{
+        ok: false,
+        status: 403,
+        headers: {{
+          get: (h) => String(h).toLowerCase() === "content-type" ? "application/json" : null,
+        }},
+        clone() {{
+          return {{
+            headers: this.headers,
+            async json() {{ return JSON.parse(bodyStr); }},
+            async text() {{ return bodyStr; }},
+          }};
+        }},
+        async json() {{ return JSON.parse(bodyStr); }},
+      }};
+    }}
+
+    const sandbox = {{
+      console,
+      setTimeout: (fn) => 1,
+      clearTimeout: () => {{}},
+      CustomEvent: function CustomEvent(type, opts) {{
+        this.type = type;
+        this.detail = (opts && opts.detail) || null;
+      }},
+      window: null,
+      document: {{
+        readyState: "complete",
+        documentElement: makeEl("html"),
+        body: bodyEl,
+        createElement: makeEl,
+        getElementById: (id) => (id === "beaker-toast-region" ? toastRegion : null),
+        addEventListener(ev, fn) {{
+          (docListeners[ev] = docListeners[ev] || []).push(fn);
+        }},
+        dispatchEvent(ev) {{
+          (docListeners[ev.type] || []).forEach((fn) => fn(ev));
+        }},
+        querySelectorAll(sel) {{
+          if (sel === ".htmx-request") return spinnerBtn.classList.contains("htmx-request") ? [spinnerBtn] : [];
+          if (sel === ".capture-dropzone.is-submitting") return dropzone.classList.contains("is-submitting") ? [dropzone] : [];
+          return [];
+        }},
+      }},
+      Alpine: {{
+        data(name, factory) {{
+          registeredAlpine[name] = factory;
+        }},
+      }},
+    }};
+    sandbox.window = {{
+      BEAKER_I18N: deDict,
+      document: sandbox.document,
+      fetch: baseFetch,
+      Alpine: sandbox.Alpine,
+      innerWidth: 1440,
+      location: {{ search: "", pathname: "/" }},
+      localStorage: {{ getItem: () => null, setItem: () => {{}}, removeItem: () => {{}} }},
+      sessionStorage: {{ getItem: () => null, setItem: () => {{}} }},
+      addEventListener(ev, fn) {{
+        (winListeners[ev] = winListeners[ev] || []).push(fn);
+      }},
+      dispatchEvent(ev) {{
+        (winListeners[ev.type] || []).forEach((fn) => fn(ev));
+      }},
+    }};
+
+    vm.createContext(sandbox);
+    const code = fs.readFileSync("app/static/js/beaker.js", "utf8");
+    vm.runInContext(code, sandbox);
+    (docListeners["alpine:init"] || []).forEach((fn) => fn());
+
+    (async () => {{
+      // Mount appShell & multimodalCapture with active loading/spinner states
+      const shell = registeredAlpine.appShell(true, "job-999", false);
+      shell.itemDrawerLoading = true;
+      shell.init();
+
+      const cap = registeredAlpine.multimodalCapture();
+      cap.$el = makeEl("section");
+      cap.$el.dataset = {{ userId: "0", autoSubmitPhoto: "true", clearInspectorOnInit: "false" }};
+      cap.init();
+      cap.photoSubmitting = true;
+
+      // A) Native fetch POST /items/capture/jobs -> 403 triggers German toast + resets spinners & busy states
+      const respJob = await sandbox.window.fetch("/items/capture/jobs", {{ method: "POST" }});
+      if (respJob.status !== 403) throw new Error("Expected 403 from wrapped fetch");
+      if (cap.photoSubmitting !== false) throw new Error("photoSubmitting was not reset on 403");
+      if (shell.aiJobRunning !== false) throw new Error("aiJobRunning was not reset on 403");
+      if (shell.itemDrawerLoading !== false) throw new Error("itemDrawerLoading was not reset on 403");
+      if (spinnerBtn.classList.contains("htmx-request")) throw new Error(".htmx-request not cleared");
+      if (dropzone.classList.contains("is-submitting")) throw new Error(".is-submitting not cleared");
+      if (toastRegion.children.length !== 1) throw new Error("Expected 1 toast after fetch 403");
+      const firstMsg = toastRegion.children[0].children[1].textContent;
+      if (firstMsg !== "Fehlende Berechtigung: item:create (Nur-Lese-Zugriff aktiv)") {{
+        throw new Error("Unexpected DE toast: " + firstMsg);
+      }}
+
+      // B) HTMX htmx:responseError on /locations/create & /stocks/adjust (DE)
+      sandbox.window.__beakerLastToastAt = 0;
+      sandbox.document.dispatchEvent({{
+        type: "htmx:responseError",
+        detail: {{
+          xhr: {{
+            status: 403,
+            responseText: JSON.stringify(responses["/locations/create"]),
+          }},
+        }},
+      }});
+      const locMsg = toastRegion.children[1].children[1].textContent;
+      if (locMsg !== "Fehlende Berechtigung: location:manage (Nur-Lese-Zugriff aktiv)") {{
+        throw new Error("Unexpected location 403 toast: " + locMsg);
+      }}
+
+      sandbox.window.__beakerLastToastAt = 0;
+      sandbox.document.dispatchEvent({{
+        type: "htmx:responseError",
+        detail: {{
+          xhr: {{
+            status: 403,
+            responseText: JSON.stringify(responses["/stocks/adjust"]),
+          }},
+        }},
+      }});
+      const stockMsg = toastRegion.children[2].children[1].textContent;
+      if (stockMsg !== "Fehlende Berechtigung: stock:adjust (Nur-Lese-Zugriff aktiv)") {{
+        throw new Error("Unexpected stock 403 toast: " + stockMsg);
+      }}
+
+      // C) English i18n toast on /items/create
+      sandbox.window.BEAKER_I18N = enDict;
+      sandbox.window.__beakerLastToastAt = 0;
+      await sandbox.window.fetch("/items/create", {{ method: "POST" }});
+      const enMsg = toastRegion.children[3].children[1].textContent;
+      if (enMsg !== "Missing permission: item:create (read-only access active)") {{
+        throw new Error("Unexpected EN toast: " + enMsg);
+      }}
+
+      console.log("RBAC_TOAST_JS_OK");
+    }})().catch((err) => {{
+      console.error(err);
+      process.exit(1);
+    }});
+    """
+    proc = subprocess.run(
+        [node_bin, "-e", js_test],
+        cwd=str(repo_root),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"JS 403 toast check failed:\n{proc.stdout}\n{proc.stderr}"
+    assert "RBAC_TOAST_JS_OK" in proc.stdout
+
+
+async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_admin(
+    rbac_env,
+) -> None:
+    client: AsyncClient = rbac_env["client"]
+    item_id: int = rbac_env["item_id"]
+    users = rbac_env["users"]
+    alice = users["alice"]
+    bob = users["bob"]
+    carol = users["carol"]
+
+    async with rbac_env["factory"]() as session:
+        proj_alice = await ProjectService.create_project(
+            session,
+            name="Alice Synth VCO",
+            description="Private Eurorack module",
+            owner_user_id=alice.id,
+        )
+        await ProjectService.add_bom_item(
+            session, proj_alice.id, item_id=item_id, required_quantity=2, notes="U1, U2"
+        )
+        proj_bob = await ProjectService.create_project(
+            session,
+            name="Bob Lab PSU",
+            description="Bench power supply",
+            owner_user_id=bob.id,
+        )
+        alice_pid = proj_alice.id
+        bob_pid = proj_bob.id
+
+    # 1. Guest: sees no Projects link, GET /projects -> 403, GET /projects/{id} -> 403, illuminate -> 403
+    client.cookies.clear()
+    g_list = await client.get("/projects")
+    assert g_list.status_code == 403
+    assert "Alice Synth VCO" not in g_list.text
+    assert "Bob Lab PSU" not in g_list.text
+
+    g_detail = await client.get(f"/projects/{alice_pid}")
+    assert g_detail.status_code == 403
+    assert "Alice Synth VCO" not in g_detail.text
+    assert "NE555P" not in g_detail.text
+
+    g_illum = await client.post(f"/projects/{alice_pid}/illuminate")
+    assert g_illum.status_code == 403
+
+    # 2. Alice (member): sees ONLY her own project, gets 403 on Bob's project & BOM mutations
+    client.cookies.set("beaker_user", "alice")
+    a_list = await client.get("/projects")
+    assert a_list.status_code == 200
+    assert "Alice Synth VCO" in a_list.text
+    assert "Bob Lab PSU" not in a_list.text
+
+    assert (await client.get(f"/projects/{bob_pid}")).status_code == 403
+    assert (
+        await client.post(
+            f"/projects/{bob_pid}/bom/add",
+            data={"item_ref": str(item_id), "required_quantity": "1"},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"/projects/{bob_pid}/update", data={"name": "Hijack"})
+    ).status_code == 403
+    assert (await client.post(f"/projects/{bob_pid}/checkout")).status_code == 403
+    assert (await client.post(f"/projects/{bob_pid}/delete")).status_code == 403
+
+    # Alice sees collaborator management panel on her own project
+    a_detail = await client.get(f"/projects/{alice_pid}")
+    assert a_detail.status_code == 200
+    assert 'id="project-collaborators-panel"' in a_detail.text
+
+    # 3. Carol (maintainer): sees NO projects until invited
+    client.cookies.set("beaker_user", "carol")
+    c_list_before = await client.get("/projects")
+    assert c_list_before.status_code == 200
+    assert "Alice Synth VCO" not in c_list_before.text
+    assert "Bob Lab PSU" not in c_list_before.text
+    assert (await client.get(f"/projects/{alice_pid}")).status_code == 403
+
+    # 4. Alice invites Bob as editor and Carol as viewer
+    client.cookies.set("beaker_user", "alice")
+    add_bob = await client.post(
+        f"/projects/{alice_pid}/collaborators/add",
+        data={"user_id": str(bob.id), "role": "editor"},
+        follow_redirects=False,
+    )
+    assert add_bob.status_code == 303
+    add_carol = await client.post(
+        f"/projects/{alice_pid}/collaborators/add",
+        data={"user_id": str(carol.id), "role": "viewer"},
+        follow_redirects=False,
+    )
+    assert add_carol.status_code == 303
+
+    async with rbac_env["factory"]() as session:
+        collab_rows = (
+            await session.execute(
+                select(ProjectCollaborator).where(ProjectCollaborator.project_id == alice_pid)
+            )
+        ).scalars().all()
+        assert {(c.user_id, c.role) for c in collab_rows} == {
+            (bob.id, "editor"),
+            (carol.id, "viewer"),
+        }
+
+    # 5. Bob (editor collaborator) now sees both Bob Lab PSU and Alice Synth VCO, can edit BOM,
+    #    but CANNOT manage collaborators or delete Alice's project
+    client.cookies.set("beaker_user", "bob")
+    b_list = await client.get("/projects")
+    assert b_list.status_code == 200
+    assert "Bob Lab PSU" in b_list.text
+    assert "Alice Synth VCO" in b_list.text
+
+    b_shared_detail = await client.get(f"/projects/{alice_pid}")
+    assert b_shared_detail.status_code == 200
+    assert "NE555P Timer IC" in b_shared_detail.text
+    assert 'id="bom-add-form"' in b_shared_detail.text
+    assert 'id="project-collaborators-panel"' not in b_shared_detail.text
+
+    b_bom_add = await client.post(
+        f"/projects/{alice_pid}/bom/add",
+        data={"item_ref": str(item_id), "required_quantity": "1"},
+        follow_redirects=False,
+    )
+    assert b_bom_add.status_code == 303
+    assert (
+        await client.post(
+            f"/projects/{alice_pid}/collaborators/add",
+            data={"user_id": str(carol.id), "role": "editor"},
+        )
+    ).status_code == 403
+    assert (await client.post(f"/projects/{alice_pid}/delete")).status_code == 403
+
+    # 6. Carol (viewer collaborator) can view Alice Synth VCO in read-only mode, cannot mutate BOM
+    client.cookies.set("beaker_user", "carol")
+    c_list_after = await client.get("/projects")
+    assert c_list_after.status_code == 200
+    assert "Alice Synth VCO" in c_list_after.text
+    assert "Bob Lab PSU" not in c_list_after.text
+
+    c_detail = await client.get(f"/projects/{alice_pid}")
+    assert c_detail.status_code == 200
+    assert "NE555P Timer IC" in c_detail.text
+    assert 'id="bom-add-form"' not in c_detail.text
+    assert 'id="project-checkout-form"' not in c_detail.text
+    assert 'id="project-collaborators-panel"' not in c_detail.text
+    assert (
+        await client.post(
+            f"/projects/{alice_pid}/bom/add",
+            data={"item_ref": str(item_id), "required_quantity": "1"},
+        )
+    ).status_code == 403
+
+    # 7. Admin sees ALL projects and can manage collaborators on any project
+    client.cookies.set("beaker_user", "system")
+    adm_list = await client.get("/projects")
+    assert adm_list.status_code == 200
+    assert "Alice Synth VCO" in adm_list.text
+    assert "Bob Lab PSU" in adm_list.text
+    adm_bob_detail = await client.get(f"/projects/{bob_pid}")
+    assert adm_bob_detail.status_code == 200
+    assert 'id="project-collaborators-panel"' in adm_bob_detail.text
+
+    # 8. Alice removes Bob -> Bob immediately loses access
+    client.cookies.set("beaker_user", "alice")
+    rem_bob = await client.post(
+        f"/projects/{alice_pid}/collaborators/{bob.id}/remove",
+        follow_redirects=False,
+    )
+    assert rem_bob.status_code == 303
+
+    client.cookies.set("beaker_user", "bob")
+    b_list_after_rem = await client.get("/projects")
+    assert "Alice Synth VCO" not in b_list_after_rem.text
+    assert (await client.get(f"/projects/{alice_pid}")).status_code == 403

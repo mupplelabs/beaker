@@ -124,6 +124,12 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:
             CategoryResolverService.migrate_and_deduplicate_categories_sync(sync_conn)
+    if inspector.has_table("projects"):
+        proj_cols = {col["name"] for col in inspector.get_columns("projects")}
+        if "owner_user_id" not in proj_cols:
+            sync_conn.execute(
+                text("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 1")
+            )
 
 
 async def init_db() -> None:
