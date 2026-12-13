@@ -762,6 +762,8 @@ async def update_location_photo(
 async def capture_item_view(
     request: Request,
     location_id: int | None = Query(default=None),
+    domain: str = Query(default=""),
+    plugin_type: str = Query(default=""),
     prefill_value: str = Query(default=""),
     job_id: str = Query(default=""),
     error: str = Query(default=""),
@@ -788,8 +790,13 @@ async def capture_item_view(
         else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
     )
 
+    req_dom = (domain or plugin_type or "").strip().lower()
+    capture_domain = (
+        req_dom if req_dom in ("electronics", "fasteners", "filament", "literature") else "electronics"
+    )
     extra_review_ctx: dict[str, Any] = {
         "explicit_location_id": explicit_location_id,
+        "capture_domain": capture_domain,
     }
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
@@ -799,12 +806,17 @@ async def capture_item_view(
     if job is not None:
         if location_id is None and job.storage_location_id is not None:
             location_id = job.storage_location_id
+        if not req_dom and getattr(job, "plugin_type", None):
+            extra_review_ctx["capture_domain"] = job.plugin_type
         extra_review_ctx["capture_job"] = job
         extra_review_ctx["prompt_text"] = job.prompt_text
         extra_review_ctx["staged_image_url"] = job.staged_image_url
         extra_review_ctx["image_meta"] = job.image_meta
         if job.status == "running":
-            placeholder = _build_analyzing_placeholder_draft(t_fn)
+            placeholder = _build_analyzing_placeholder_draft(
+                t_fn,
+                plugin_type=getattr(job, "plugin_type", "electronics"),
+            )
             extra_review_ctx["ai_job_running"] = True
             extra_review_ctx["active_ai_job"] = job
             extra_review_ctx["draft"] = placeholder
@@ -1062,8 +1074,66 @@ def _build_prescan_resistor_outcome(
     )
 
 
-def _build_analyzing_placeholder_draft(t_fn: Any) -> LLMCaptureResult:
+def _normalize_capture_domain(raw_domain: str | None) -> str:
+    clean = (raw_domain or "electronics").strip().lower()
+    if clean in ("electronics", "fasteners", "filament", "literature"):
+        return clean
+    return "electronics"
+
+
+def _resolve_saved_item_plugin(
+    explicit_plugin: str | None,
+    category_slug: str | None,
+    category_parts: list[str],
+    fastener_attrs: dict[str, str],
+) -> str:
+    clean_p = (explicit_plugin or "").strip().lower()
+    slug_low = (category_slug or "").strip().lower()
+    root_low = category_parts[0].lower() if category_parts else ""
+    if clean_p == "fasteners" or slug_low.startswith("fasteners"):
+        return "fasteners"
+    if any(tok in root_low for tok in ("fastener", "eisenwaren", "schraub", "verbindungselement")):
+        return "fasteners"
+    if clean_p in ("filament", "literature"):
+        return clean_p
+    if any(bool(v) for v in fastener_attrs.values()):
+        return "fasteners"
+    return "electronics"
+
+
+def _parse_fill_level_opt(raw_val: str | None, *, default_for_fasteners: bool = False) -> FillLevel | None:
+    clean = (raw_val or "").strip().upper()
+    if clean in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+        return FillLevel(clean)
+    if default_for_fasteners:
+        return FillLevel.FULL
+    return None
+
+
+def _build_analyzing_placeholder_draft(
+    t_fn: Any,
+    plugin_type: str = "electronics",
+) -> LLMCaptureResult:
+    eff_plugin = _normalize_capture_domain(plugin_type)
+    if eff_plugin == "fasteners":
+        return LLMCaptureResult(
+            plugin_type="fasteners",
+            ocr_text=None,
+            suggested_name=t_fn("capture.analyzing_status"),
+            description="",
+            category_slug="fasteners.screws_bolts",
+            category_path=[t_fn("plugins.fasteners.display_name")],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            fill_level="FULL",
+            attributes={},
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
     return LLMCaptureResult(
+        plugin_type=eff_plugin,
         ocr_text=None,
         suggested_name=t_fn("capture.analyzing_status"),
         description="",
@@ -1083,25 +1153,48 @@ def _build_analyzing_placeholder_draft(t_fn: Any) -> LLMCaptureResult:
     )
 
 
-def _build_empty_offline_inspector_outcome(t_fn: Any) -> CaptureInferenceOutcome:
-    starter = LLMCaptureResult(
-        ocr_text=None,
-        suggested_name=t_fn("capture.manual_part_default_name", num=1),
-        description="",
-        category_path=["Electronics"],
-        is_new_category=False,
-        suggested_unit="pcs",
-        detected_quantity=1,
-        attributes={
-            "component_class": "other",
-            "value": "",
-            "package": "",
-            "footprint": "",
-        },
-        bbox=None,
-        boxes=[],
-        confidence=0.0,
-    )
+def _build_empty_offline_inspector_outcome(
+    t_fn: Any,
+    plugin_type: str = "electronics",
+) -> CaptureInferenceOutcome:
+    eff_plugin = _normalize_capture_domain(plugin_type)
+    if eff_plugin == "fasteners":
+        starter = LLMCaptureResult(
+            plugin_type="fasteners",
+            ocr_text=None,
+            suggested_name=t_fn("capture.manual_part_default_name", num=1),
+            description="",
+            category_slug="fasteners.screws_bolts",
+            category_path=[t_fn("plugins.fasteners.display_name")],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            fill_level="FULL",
+            attributes={},
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
+    else:
+        starter = LLMCaptureResult(
+            plugin_type=eff_plugin,
+            ocr_text=None,
+            suggested_name=t_fn("capture.manual_part_default_name", num=1),
+            description="",
+            category_path=["Electronics"],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            attributes={
+                "component_class": "other",
+                "value": "",
+                "package": "",
+                "footprint": "",
+            },
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
     return CaptureInferenceOutcome(
         result=starter,
         provider_used="client-offline-prescan",
@@ -1212,6 +1305,7 @@ async def toggle_capture_auto_llm_setting_route(
 async def start_capture_job_route(
     request: Request,
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
@@ -1235,9 +1329,11 @@ async def start_capture_job_route(
     loc_err_qs = f"&location_id={loc_int}" if loc_int is not None else ""
     is_htmx = request.headers.get("HX-Request") == "true"
 
+    eff_plugin = _normalize_capture_domain(plugin_type)
     # If a job is already running for this user, only attach to it when no instant client pre-scan hits exist
     has_client_prescan_hits = (
-        bool(prescan_resistors_json.strip())
+        eff_plugin == "electronics"
+        and bool(prescan_resistors_json.strip())
         and _build_prescan_resistor_outcome(prescan_resistors_json) is not None
     )
     existing_running = AiJobService.get_running_job_for_user(current_user.id)
@@ -1366,14 +1462,18 @@ async def start_capture_job_route(
         if need_offline_inspector
         else None
     )
-    prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
+    prescan_outcome = (
+        _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
+        if eff_plugin == "electronics"
+        else None
+    )
     direct_inspector_outcome: CaptureInferenceOutcome | None = None
     if prescan_outcome is not None:
         # As soon as >= 1 component is detected by the offline resistor scan, ALWAYS open the Inspector so the user decides!
         direct_inspector_outcome = prescan_outcome
     elif staged_image_url and not eff_auto_llm_empty:
         # 0 offline hits + automatic LLM disabled -> load photo directly into Inspector without calling the LLM!
-        direct_inspector_outcome = _build_empty_offline_inspector_outcome(t_fn)
+        direct_inspector_outcome = _build_empty_offline_inspector_outcome(t_fn, plugin_type=eff_plugin)
 
     if direct_inspector_outcome is not None:
         fp_srv = get_footprint_service()
@@ -1391,6 +1491,7 @@ async def start_capture_job_route(
             session,
             user_id=current_user.id,
             prompt_text=prompt_text,
+            plugin_type=eff_plugin,
             storage_location_id=loc_int,
             target_language=target_lang,  # type: ignore[arg-type]
             staged_image_url=staged_image_url,
@@ -1407,6 +1508,7 @@ async def start_capture_job_route(
                 session,
                 current_user,
                 active_nav="capture",
+                capture_domain=fast_job.plugin_type,
                 capture_job=fast_job,
                 prompt_text=prompt_text,
                 outcome=direct_inspector_outcome,
@@ -1433,6 +1535,7 @@ async def start_capture_job_route(
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=prompt_text,
+        plugin_type=eff_plugin,
         storage_location_id=loc_int,
         target_language=target_lang,  # type: ignore[arg-type]
         staged_image_url=staged_image_url,
@@ -1444,12 +1547,13 @@ async def start_capture_job_route(
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         cat_paths = cat_paths_prescan or await InventoryService.build_category_paths(session, locale=locale)
-        placeholder = _build_analyzing_placeholder_draft(t_fn)
+        placeholder = _build_analyzing_placeholder_draft(t_fn, plugin_type=eff_plugin)
         ctx = await _base_context(
             request,
             session,
             current_user,
             active_nav="capture",
+            capture_domain=eff_plugin,
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
@@ -1548,6 +1652,7 @@ async def poll_capture_job_htmx(
         session,
         current_user,
         active_nav="capture",
+        capture_domain=(outcome.result.plugin_type if outcome and outcome.result else (job.plugin_type if job else "electronics")),
         capture_job=job,
         saved_inspector_state=job.inspector_state if job else None,
         prompt_text=job.prompt_text if job else "",
@@ -1710,6 +1815,7 @@ async def reanalyze_capture_with_ai_route(
     job_id: str = Form(default=""),
     staged_image_url: str = Form(default=""),
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     provider_override: str = Form(default=""),
     model_override: str = Form(default=""),
@@ -1833,10 +1939,14 @@ async def reanalyze_capture_with_ai_route(
         else None
     )
     clean_model_override = model_override.strip() or None
+    eff_plugin = _normalize_capture_domain(
+        plugin_type.strip() or (prev_job.plugin_type if prev_job else "electronics")
+    )
 
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=eff_prompt,
+        plugin_type=eff_plugin,
         storage_location_id=loc_int,
         target_language=target_lang,  # type: ignore[arg-type]
         staged_image_url=eff_staged_url or None,
@@ -1850,12 +1960,13 @@ async def reanalyze_capture_with_ai_route(
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         cat_paths = await InventoryService.build_category_paths(session, locale=locale)
-        placeholder = _build_analyzing_placeholder_draft(t_fn)
+        placeholder = _build_analyzing_placeholder_draft(t_fn, plugin_type=eff_plugin)
         ctx = await _base_context(
             request,
             session,
             current_user,
             active_nav="capture",
+            capture_domain=eff_plugin,
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
@@ -1917,6 +2028,7 @@ async def dismiss_capture_review_route(
 async def analyze_capture_htmx(
     request: Request,
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
@@ -1978,20 +2090,27 @@ async def analyze_capture_htmx(
     fp_resolved = None
     fp_map: dict[int, dict[str, Any] | None] = {}
 
+    eff_plugin = _normalize_capture_domain(plugin_type)
     if not capture_error or prompt_text.strip():
         eff_auto_llm_sync = await _resolve_auto_llm_on_empty(session, auto_llm_on_empty)
-        prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
+        prescan_outcome = (
+            _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
+            if eff_plugin == "electronics"
+            else None
+        )
         if prescan_outcome is not None:
             outcome = prescan_outcome
         elif staged_image_url and not eff_auto_llm_sync:
-            outcome = _build_empty_offline_inspector_outcome(t_fn)
+            outcome = _build_empty_offline_inspector_outcome(t_fn, plugin_type=eff_plugin)
         else:
+            plugin_kw = {"plugin_type": eff_plugin} if eff_plugin != "electronics" else {}
             llm_outcome = await LLMService.capture_multimodal(
                 session=session,
                 prompt_text=prompt_text,
                 image_bytes=processed_img.jpeg_bytes if processed_img else None,
                 mime_type="image/jpeg",
                 target_language=target_lang,  # type: ignore[arg-type]
+                **plugin_kw,
             )
             outcome = llm_outcome
         draft = outcome.result
@@ -2009,6 +2128,7 @@ async def analyze_capture_htmx(
             session,
             user_id=current_user.id,
             prompt_text=prompt_text,
+            plugin_type=draft.plugin_type or eff_plugin,
             storage_location_id=loc_int,
             target_language=target_lang,  # type: ignore[arg-type]
             staged_image_url=staged_image_url,
@@ -2025,6 +2145,7 @@ async def analyze_capture_htmx(
         session,
         current_user,
         active_nav="capture",
+        capture_domain=(draft.plugin_type if draft and draft.plugin_type else eff_plugin),
         capture_job=sync_job,
         prompt_text=prompt_text,
         outcome=outcome,
@@ -2079,6 +2200,8 @@ async def capture_analyze_crop_endpoint(
         raise HTTPException(status_code=400, detail=f"Failed to crop region: {exc}") from exc
 
     hint = payload.prompt_hint.strip()
+    eff_crop_plugin = _normalize_capture_domain(payload.plugin_type)
+    crop_plugin_kw = {"plugin_type": eff_crop_plugin} if eff_crop_plugin != "electronics" else {}
     outcome = await LLMService.capture_multimodal(
         session=session,
         prompt_text=hint,
@@ -2087,15 +2210,20 @@ async def capture_analyze_crop_endpoint(
         target_language=target_lang,  # type: ignore[arg-type]
         record_usage=True,
         is_crop=True,
+        **crop_plugin_kw,
     )
     draft = outcome.result
+    resolved_plugin = draft.plugin_type or eff_crop_plugin
     fp_srv = get_footprint_service()
-    fp_resolved = fp_srv.resolve_one(
-        draft.attributes.get("footprint") or draft.attributes.get("package")
+    fp_resolved = (
+        fp_srv.resolve_one(draft.attributes.get("footprint") or draft.attributes.get("package"))
+        if resolved_plugin == "electronics"
+        else None
     )
     resolved_fp_id = (
-        (fp_resolved.get("id") if fp_resolved else "")
-        or str(draft.attributes.get("footprint") or "")
+        ((fp_resolved.get("id") if fp_resolved else "") or str(draft.attributes.get("footprint") or ""))
+        if resolved_plugin == "electronics"
+        else ""
     )
     attrs = dict(draft.attributes or {})
     if resolved_fp_id and not attrs.get("footprint"):
@@ -2115,6 +2243,8 @@ async def capture_analyze_crop_endpoint(
         "suggested_unit": draft.suggested_unit,
         "attributes": attrs,
         "confidence": draft.confidence,
+        "plugin_type": resolved_plugin,
+        "fill_level": draft.fill_level or attrs.get("fill_level") or ("FULL" if resolved_plugin == "fasteners" else None),
         "footprint_resolved": {
             "id": resolved_fp_id,
             "image_url": fp_resolved.get("image_url", "") if fp_resolved else "",
@@ -2136,6 +2266,7 @@ async def capture_analyze_crop_endpoint(
 async def create_item_form(
     background_tasks: BackgroundTasks,
     name: str = Form(...),
+    plugin_type: str = Form(default="electronics"),
     description: str = Form(default=""),
     category_id: str = Form(default=""),
     category_slug: str = Form(default=""),
@@ -2147,6 +2278,7 @@ async def create_item_form(
     min_quantity: float = Form(default=0.0),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
+    fill_level: str = Form(default=""),
     attr_component_class: str = Form(default=""),
     attr_value: str = Form(default=""),
     attr_footprint: str = Form(default=""),
@@ -2155,6 +2287,12 @@ async def create_item_form(
     attr_manufacturer: str = Form(default=""),
     attr_voltage: str = Form(default=""),
     attr_datasheet_url: str = Form(default=""),
+    attr_thread: str = Form(default=""),
+    attr_length: str = Form(default=""),
+    attr_standard: str = Form(default=""),
+    attr_material: str = Form(default=""),
+    attr_head_type: str = Form(default=""),
+    attr_drive: str = Form(default=""),
     staged_image_url: str = Form(default=""),
     ocr_text: str = Form(default=""),
     bbox_json: str = Form(default=""),
@@ -2189,16 +2327,37 @@ async def create_item_form(
     except Exception:
         img_path = ImageService.finalize_item_image(staged_url=staged_image_url.strip() or None)
 
-    attrs = {
-        "component_class": attr_component_class.strip(),
-        "value": attr_value.strip(),
-        "footprint": attr_footprint.strip(),
-        "package": attr_package.strip(),
-        "mpn": attr_mpn.strip(),
-        "manufacturer": attr_manufacturer.strip(),
-        "voltage": attr_voltage.strip(),
-        "datasheet_url": attr_datasheet_url.strip(),
+    fastener_attrs = {
+        "thread": attr_thread.strip(),
+        "length": attr_length.strip(),
+        "standard": attr_standard.strip(),
+        "material": attr_material.strip(),
+        "head_type": attr_head_type.strip(),
+        "drive": attr_drive.strip(),
     }
+    eff_plugin = _resolve_saved_item_plugin(
+        plugin_type,
+        category_slug,
+        cat_parts,
+        fastener_attrs,
+    )
+    if eff_plugin == "fasteners":
+        attrs = {k: v for k, v in fastener_attrs.items() if v}
+    else:
+        attrs = {
+            "component_class": attr_component_class.strip(),
+            "value": attr_value.strip(),
+            "footprint": attr_footprint.strip(),
+            "package": attr_package.strip(),
+            "mpn": attr_mpn.strip(),
+            "manufacturer": attr_manufacturer.strip(),
+            "voltage": attr_voltage.strip(),
+            "datasheet_url": attr_datasheet_url.strip(),
+        }
+    parsed_fill = _parse_fill_level_opt(
+        fill_level,
+        default_for_fasteners=(eff_plugin == "fasteners"),
+    )
 
     crop_url: str | None = None
     if img_path and bbox_json.strip():
@@ -2216,11 +2375,16 @@ async def create_item_form(
         except Exception:
             crop_url = None
 
+    eff_preview_mode = (
+        (ItemPreviewMode.CROP if crop_url else (ItemPreviewMode.UPLOAD if img_path else ItemPreviewMode.FOOTPRINT))
+        if eff_plugin != "electronics"
+        else ItemPreviewMode.FOOTPRINT
+    )
     item = await InventoryService.create_item(
         session,
         name=name,
         user_id=current_user.id,
-        plugin_type="electronics",
+        plugin_type=eff_plugin,
         description=description,
         category_id=cat_int,
         category_slug=category_slug.strip() or None,
@@ -2232,9 +2396,11 @@ async def create_item_form(
         min_quantity=min_quantity,
         storage_location_id=loc_int,
         initial_quantity=initial_quantity,
+        fill_level=parsed_fill,
         attributes=attrs,
         image_path=img_path,
         crop_image_path=crop_url,
+        preview_mode=eff_preview_mode,
     )
     await AiJobService.consume_for_user(session, current_user.id)
 
@@ -2314,77 +2480,179 @@ async def create_items_batch_form(
 
     settings = get_settings()
     created_ids: list[int] = []
+    default_plugin = _normalize_capture_domain(str(form.get("plugin_type") or "electronics"))
+    save_as_collection = str(form.get("save_as_collection") or "").strip().lower() in (
+        "true",
+        "1",
+        "on",
+        "yes",
+    )
+    collection_name_raw = str(form.get("collection_name") or "").strip()
+    collection_parent_raw = str(form.get("collection_parent_location_id") or "").strip()
+    collection_parent_id = int(collection_parent_raw) if collection_parent_raw.isdigit() else None
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
+    collection_loc: StorageLocation | None = None
+    collection_anns: list[dict[str, Any]] = []
+    compartment_seq = 0
+
+    if save_as_collection:
+        eff_collection_name = collection_name_raw or t_fn("capture.collection_default_name")
+        collection_loc = await InventoryService.create_location(
+            session,
+            name=eff_collection_name,
+            parent_id=collection_parent_id,
+            image_path=shared_img_path,
+            location_type=LocationType.COLLECTION,
+        )
+
+    def _fget(base: str, index: int, default: str = "") -> str:
+        val = form.get(f"{base}__{index}")
+        if val is None and index == 0 and item_count <= 1:
+            val = form.get(base)
+        return str(val if val is not None else default)
 
     for idx in range(item_count):
-        inc = str(form.get(f"include__{idx}") or "").lower()
+        inc = _fget("include", idx, "true" if (idx == 0 and item_count == 1 and form.get("include__0") is None) else "").lower()
         if inc not in ("true", "1", "on", "yes"):
             continue
-        name = str(form.get(f"name__{idx}") or "").strip()
+        name = _fget("name", idx).strip()
         if not name:
             continue
 
-        description = str(form.get(f"description__{idx}") or "").strip()
-        cat_slug = str(form.get(f"category_slug__{idx}") or "").strip() or None
-        sugg_cat_en = str(form.get(f"suggested_category_en__{idx}") or "").strip() or None
-        sugg_cat_de = str(form.get(f"suggested_category_de__{idx}") or "").strip() or None
-        cat_str = str(form.get(f"category_path_str__{idx}") or "")
+        description = _fget("description", idx).strip()
+        cat_slug = _fget("category_slug", idx).strip() or None
+        sugg_cat_en = _fget("suggested_category_en", idx).strip() or None
+        sugg_cat_de = _fget("suggested_category_de", idx).strip() or None
+        cat_str = _fget("category_path_str", idx)
         cat_parts = [
             p.strip()
             for p in cat_str.replace("›", ">").replace("/", ">").split(">")
             if p.strip()
         ]
-        approve_raw = str(form.get(f"approve_new_category__{idx}") or "true")
+        approve_raw = _fget("approve_new_category", idx, "true")
         can_approve = (
             approve_raw.lower() in ("true", "1", "on", "yes")
             and current_user.has_permission("ai:approve_category")
         )
 
-        loc_str = str(form.get(f"storage_location_id__{idx}") or "").strip()
+        loc_str = _fget("storage_location_id", idx).strip()
         loc_int = int(loc_str) if loc_str.isdigit() else None
 
         try:
-            init_qty = max(0.0, float(str(form.get(f"initial_quantity__{idx}") or "1")))
+            init_qty = max(0.0, float(_fget("initial_quantity", idx, "1") or "1"))
         except ValueError:
             init_qty = 1.0
         try:
-            min_qty = max(0.0, float(str(form.get(f"min_quantity__{idx}") or "0")))
+            min_qty = max(0.0, float(_fget("min_quantity", idx, "0") or "0"))
         except ValueError:
             min_qty = 0.0
 
-        unit = str(form.get(f"unit__{idx}") or "pcs").strip() or "pcs"
-        attrs = {
-            "component_class": str(form.get(f"attr_component_class__{idx}") or "").strip(),
-            "value": str(form.get(f"attr_value__{idx}") or "").strip(),
-            "footprint": str(form.get(f"attr_footprint__{idx}") or "").strip(),
-            "package": str(form.get(f"attr_package__{idx}") or "").strip(),
-            "mpn": str(form.get(f"attr_mpn__{idx}") or "").strip(),
-            "manufacturer": str(form.get(f"attr_manufacturer__{idx}") or "").strip(),
-            "voltage": str(form.get(f"attr_voltage__{idx}") or "").strip(),
-            "datasheet_url": str(form.get(f"attr_datasheet_url__{idx}") or "").strip(),
+        unit = _fget("unit", idx, "pcs").strip() or "pcs"
+        fastener_attrs = {
+            "thread": _fget("attr_thread", idx).strip(),
+            "length": _fget("attr_length", idx).strip(),
+            "standard": _fget("attr_standard", idx).strip(),
+            "material": _fget("attr_material", idx).strip(),
+            "head_type": _fget("attr_head_type", idx).strip(),
+            "drive": _fget("attr_drive", idx).strip(),
         }
-        ocr_val = str(form.get(f"ocr_text__{idx}") or "").strip()
-        bbox_raw_str = str(form.get(f"bbox_json__{idx}") or "").strip()
+        item_plugin = _resolve_saved_item_plugin(
+            _fget("plugin_type", idx, default_plugin),
+            cat_slug,
+            cat_parts,
+            fastener_attrs,
+        )
+        if item_plugin == "fasteners":
+            attrs = {k: v for k, v in fastener_attrs.items() if v}
+        else:
+            attrs = {
+                "component_class": _fget("attr_component_class", idx).strip(),
+                "value": _fget("attr_value", idx).strip(),
+                "footprint": _fget("attr_footprint", idx).strip(),
+                "package": _fget("attr_package", idx).strip(),
+                "mpn": _fget("attr_mpn", idx).strip(),
+                "manufacturer": _fget("attr_manufacturer", idx).strip(),
+                "voltage": _fget("attr_voltage", idx).strip(),
+                "datasheet_url": _fget("attr_datasheet_url", idx).strip(),
+            }
+        parsed_fill = _parse_fill_level_opt(
+            _fget("fill_level", idx),
+            default_for_fasteners=(item_plugin == "fasteners"),
+        )
+        ocr_val = _fget("ocr_text", idx).strip()
+        bbox_raw_str = _fget("bbox_json", idx).strip()
         batch_crop_url: str | None = None
-        if shared_img_path and bbox_raw_str:
+        parsed_coords: tuple[float, float, float, float] | None = None
+        if bbox_raw_str:
             try:
                 raw_b = json.loads(bbox_raw_str)
                 if isinstance(raw_b, list) and len(raw_b) == 4:
-                    ymin, xmin, ymax, xmax = [float(x) for x in raw_b]
-                    batch_crop_url = ImageService.save_cropped_preview(
-                        shared_img_path,
-                        x=xmin,
-                        y=ymin,
-                        w=max(0.02, xmax - xmin),
-                        h=max(0.02, ymax - ymin),
-                    )
+                    ymin, xmin, ymax, xmax = [max(0.0, min(1.0, float(x))) for x in raw_b]
+                    parsed_coords = (ymin, xmin, ymax, xmax)
+                    if shared_img_path:
+                        batch_crop_url = ImageService.save_cropped_preview(
+                            shared_img_path,
+                            x=xmin,
+                            y=ymin,
+                            w=max(0.02, xmax - xmin),
+                            h=max(0.02, ymax - ymin),
+                        )
             except Exception:
                 batch_crop_url = None
 
+        eff_target_loc_id = loc_int
+        child_bin_id: int | None = None
+        if collection_loc is not None and collection_loc.id is not None:
+            compartment_seq += 1
+            if parsed_coords is not None:
+                c_ymin, c_xmin, c_ymax, c_xmax = parsed_coords
+                bx = round(max(0.0, min(0.99, c_xmin)), 4)
+                by = round(max(0.0, min(0.99, c_ymin)), 4)
+                bw = round(max(0.01, min(1.0 - bx, c_xmax - c_xmin)), 4)
+                bh = round(max(0.01, min(1.0 - by, c_ymax - c_ymin)), 4)
+            else:
+                bx, by, bw, bh = 0.05, 0.05, 0.25, 0.25
+                c_ymin, c_xmin, c_ymax, c_xmax = by, bx, round(by + bh, 4), round(bx + bw, 4)
+
+            bin_prefix = t_fn("capture.collection_compartment_prefix", num=compartment_seq)
+            child_bin_name = f"{bin_prefix} — {name}"[:120]
+            child_bin = await InventoryService.create_location(
+                session,
+                name=child_bin_name,
+                parent_id=collection_loc.id,
+                description="bin",
+                image_path=batch_crop_url or shared_img_path,
+                location_type=LocationType.STANDARD,
+                visual_bbox={
+                    "x": bx,
+                    "y": by,
+                    "w": bw,
+                    "h": bh,
+                    "ymin": round(c_ymin, 4),
+                    "xmin": round(c_xmin, 4),
+                    "ymax": round(c_ymax, 4),
+                    "xmax": round(c_xmax, 4),
+                },
+            )
+            child_bin_id = child_bin.id
+            eff_target_loc_id = child_bin.id
+
+        eff_preview_mode = (
+            (
+                ItemPreviewMode.CROP
+                if batch_crop_url
+                else (ItemPreviewMode.UPLOAD if shared_img_path else ItemPreviewMode.FOOTPRINT)
+            )
+            if item_plugin != "electronics"
+            else ItemPreviewMode.FOOTPRINT
+        )
         item = await InventoryService.create_item(
             session,
             name=name,
             user_id=current_user.id,
-            plugin_type="electronics",
+            plugin_type=item_plugin,
             description=description,
             category_slug=cat_slug,
             category_path=cat_parts or None,
@@ -2393,14 +2661,39 @@ async def create_items_batch_form(
             allow_create_category=can_approve,
             unit=unit,
             min_quantity=min_qty,
-            storage_location_id=loc_int,
+            storage_location_id=eff_target_loc_id,
             initial_quantity=init_qty,
+            fill_level=parsed_fill,
             attributes=attrs,
             image_path=shared_img_path,
             crop_image_path=batch_crop_url,
+            preview_mode=eff_preview_mode,
         )
         if item.id is not None:
             created_ids.append(item.id)
+            if collection_loc is not None and collection_loc.id is not None:
+                if parsed_coords is not None:
+                    a_ymin, a_xmin, a_ymax, a_xmax = parsed_coords
+                    ax = round(max(0.0, min(0.99, a_xmin)), 4)
+                    ay = round(max(0.0, min(0.99, a_ymin)), 4)
+                    aw = round(max(0.01, min(1.0 - ax, a_xmax - a_xmin)), 4)
+                    ah = round(max(0.01, min(1.0 - ay, a_ymax - a_ymin)), 4)
+                else:
+                    ax, ay, aw, ah = 0.05, 0.05, 0.25, 0.25
+                collection_anns.append(
+                    {
+                        "id": uuid.uuid4().hex[:12],
+                        "x": ax,
+                        "y": ay,
+                        "w": aw,
+                        "h": ah,
+                        "item_id": item.id,
+                        "bin_location_id": child_bin_id,
+                        "fill_level": parsed_fill.value if parsed_fill else None,
+                        "label": item.name,
+                        "code": item.code or f"ITM-{item.id}",
+                    }
+                )
 
         if (
             settings.partlens_enabled
@@ -2439,7 +2732,15 @@ async def create_items_batch_form(
                 payload=payload,
             )
 
+    if collection_loc is not None and collection_loc.id is not None:
+        refreshed_col = await session.get(StorageLocation, collection_loc.id)
+        if refreshed_col is not None:
+            refreshed_col.collection_annotations = collection_anns
+            await session.commit()
+
     await AiJobService.consume_for_user(session, current_user.id)
+    if collection_loc is not None and collection_loc.id is not None:
+        return RedirectResponse(url=f"/locations/{collection_loc.id}", status_code=303)
     if len(created_ids) == 1:
         return RedirectResponse(url=f"/items/{created_ids[0]}", status_code=303)
     if len(created_ids) > 1:

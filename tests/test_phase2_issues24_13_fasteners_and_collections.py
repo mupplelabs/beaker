@@ -311,3 +311,303 @@ async def test_annotated_collection_tray_bboxes_and_selectable_item_preview_mode
     del_ann = await client.delete(f"/api/locations/{tray_id}/annotations/{ann_id}")
     assert del_ann.status_code == 200
     assert del_ann.json()["collection_annotations"] == []
+
+
+@pytest.mark.asyncio
+async def test_fasteners_prompt_crop_analysis_and_inspector_mask(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.llm_service import LLMService
+
+    # 1. Verify plugins/fasteners/prompt.txt forbids piece counting & whole-box collapsing
+    prompt_tpl = get_plugin_loader_service().load_prompt_template("fasteners")
+    assert prompt_tpl is not None
+    assert "NEVER count individual screws" in prompt_tpl
+    assert "SEPARATE bounding box" in prompt_tpl
+    assert "fill_level" in prompt_tpl
+
+    # 2. Mock Vision-LLM returning two compartments of an assortment box (and trying quantity=42)
+    async def _fake_dispatch_multi(*_args, **_kwargs):
+        return {
+            "components": [
+                {
+                    "ocr_text": "DIN 912 M4x10",
+                    "suggested_name": "Zylinderschraube DIN 912 M4x10 A2",
+                    "description": "Innensechskant-Zylinderschraube",
+                    "category_slug": "fasteners.screws_bolts.machine",
+                    "category_path": ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen", "Maschinenschrauben"],
+                    "fill_level": "FULL",
+                    "thread": "M4",
+                    "length": "10 mm",
+                    "standard": "DIN 912",
+                    "material": "Edelstahl A2",
+                    "head_type": "Zylinderkopf",
+                    "drive": "Innensechskant",
+                    "quantity": 42,
+                    "ymin": 0.10,
+                    "xmin": 0.05,
+                    "ymax": 0.45,
+                    "xmax": 0.45,
+                    "confidence": 0.95,
+                },
+                {
+                    "ocr_text": "DIN 934 M4",
+                    "suggested_name": "Sechskantmutter DIN 934 M4 A2",
+                    "description": "Sechskantmutter",
+                    "category_slug": "fasteners.nuts",
+                    "category_path": ["Eisenwaren & Verbindungselemente", "Muttern"],
+                    "fill_level": "LOW",
+                    "thread": "M4",
+                    "length": "",
+                    "standard": "DIN 934",
+                    "material": "Edelstahl A2",
+                    "head_type": "Mutter",
+                    "drive": "Außensechskant",
+                    "quantity": 18,
+                    "ymin": 0.50,
+                    "xmin": 0.05,
+                    "ymax": 0.88,
+                    "xmax": 0.45,
+                    "confidence": 0.93,
+                },
+            ]
+        }
+
+    monkeypatch.setattr(LLMService, "_dispatch_provider", _fake_dispatch_multi)
+
+    tray_jpeg = _make_rgb_jpeg(320, 240)
+    analyze_resp = await client.post(
+        "/items/capture/analyze",
+        data={
+            "plugin_type": "fasteners",
+            "prompt_text": "",
+        },
+        files={"upload_image": ("m4_tray.jpg", tray_jpeg, "image/jpeg")},
+        headers={"HX-Request": "true"},
+    )
+    assert analyze_resp.status_code == 200
+    html = analyze_resp.text
+    # Domain switcher, Fasteners mask, fill-level buttons, Normteil fields, and Collection Tray card rendered
+    assert 'data-testid="capture-inspector-domain-switcher"' in html
+    assert 'data-testid="inspector-fasteners-mask-0"' in html
+    assert 'data-testid="inspector-fill-btn-0-FULL"' in html
+    assert 'data-testid="inspector-fill-btn-0-MEDIUM"' in html
+    assert 'data-testid="inspector-fill-btn-0-LOW"' in html
+    assert 'data-testid="inspector-fill-btn-0-EMPTY"' in html
+    assert 'id="inspector-thread-0"' in html
+    assert 'id="inspector-length-0"' in html
+    assert 'id="inspector-standard-0"' in html
+    assert 'id="inspector-material-0"' in html
+    assert 'id="inspector-head-0"' in html
+    assert 'id="inspector-drive-0"' in html
+    assert 'data-testid="inspector-collection-save-card"' in html
+    # Electronics MPN & Footprint hidden via x-show="!isFastenersItem(0)" and x-cloak
+    assert 'data-testid="inspector-electronics-mpn-row-0"' in html
+    assert 'x-show="!isFastenersItem(0)"' in html
+
+    # Extract staged_image_url to test POST /items/capture/analyze-crop in fasteners mode
+    import re as _re
+
+    m_staged = _re.search(r'name="staged_image_url"\s+value="([^"]+)"', html)
+    assert m_staged is not None
+    staged_url = m_staged.group(1)
+
+    async def _fake_dispatch_crop(*_args, **_kwargs):
+        return {
+            "ocr_text": "DIN 125 M4",
+            "suggested_name": "Unterlegscheibe DIN 125 M4 Edelstahl A2",
+            "description": "Flache Scheibe Form A",
+            "category_slug": "fasteners.washers",
+            "category_path": ["Eisenwaren & Verbindungselemente", "Unterlegscheiben"],
+            "fill_level": "MEDIUM",
+            "attributes": {
+                "thread": "M4",
+                "length": "",
+                "standard": "DIN 125",
+                "material": "Edelstahl A2",
+                "head_type": "Unterlegscheibe",
+                "drive": "Ohne",
+            },
+            "confidence": 0.94,
+        }
+
+    monkeypatch.setattr(LLMService, "_dispatch_provider", _fake_dispatch_crop)
+    crop_resp = await client.post(
+        "/items/capture/analyze-crop",
+        json={
+            "staged_image_url": staged_url,
+            "x": 0.1,
+            "y": 0.1,
+            "w": 0.35,
+            "h": 0.35,
+            "plugin_type": "fasteners",
+        },
+    )
+    assert crop_resp.status_code == 200
+    crop_json = crop_resp.json()
+    assert crop_json["ok"] is True
+    assert crop_json["plugin_type"] == "fasteners"
+    assert crop_json["fill_level"] == "MEDIUM"
+    assert crop_json["attributes"]["thread"] == "M4"
+    assert crop_json["attributes"]["standard"] == "DIN 125"
+    assert crop_json["attributes"]["head_type"] == "Unterlegscheibe"
+    assert crop_json["footprint_resolved"]["id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_save_single_fastener_and_collection_tray_with_subcompartments(
+    client: AsyncClient,
+) -> None:
+    import json as _json
+
+    # 1. Create parent shelf location
+    parent_resp = await client.post(
+        "/api/locations",
+        json={"name": "Werkstatt Regal B", "location_type": "STANDARD"},
+    )
+    assert parent_resp.status_code == 201
+    parent_loc_id = parent_resp.json()["id"]
+
+    # 2. Save a single Fastener box/pack via POST /items/create (no electronics MPN/Footprint)
+    single_create = await client.post(
+        "/items/create",
+        data={
+            "name": "Senkkopfschraube DIN 7991 M5x20 A2",
+            "plugin_type": "fasteners",
+            "category_slug": "fasteners.screws_bolts.machine",
+            "category_path_str": "Fasteners & Hardware > Screws & Bolts > Machine Screws",
+            "storage_location_id": str(parent_loc_id),
+            "initial_quantity": "1",
+            "fill_level": "MEDIUM",
+            "attr_thread": "M5",
+            "attr_length": "20 mm",
+            "attr_standard": "DIN 7991",
+            "attr_material": "Edelstahl A2",
+            "attr_head_type": "Senkkopf",
+            "attr_drive": "Innensechskant",
+            "attr_mpn": "SHOULD_BE_IGNORED",
+            "attr_footprint": "SHOULD_BE_IGNORED",
+        },
+    )
+    assert single_create.status_code == 303
+    single_item_id = int(single_create.headers["location"].rstrip("/").split("/")[-1])
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        s_summary = await InventoryService.get_item_summary(session, single_item_id)
+        assert s_summary is not None
+        assert s_summary.item.plugin_type == "fasteners"
+        assert s_summary.primary_fill_level == FillLevel.MEDIUM
+        assert s_summary.item.attributes["thread"] == "M5"
+        assert s_summary.item.attributes["length"] == "20 mm"
+        assert s_summary.item.attributes["standard"] == "DIN 7991"
+        assert "mpn" not in s_summary.item.attributes
+        assert "footprint" not in s_summary.item.attributes
+
+    # 3. Stage a real tray image and save 3 compartments as LocationType.COLLECTION
+    processed = ImageService.normalize_and_compress(_make_rgb_jpeg(360, 240))
+    staged_tray_url = ImageService.save_staged_capture(processed)
+
+    batch_resp = await client.post(
+        "/items/create-batch",
+        data={
+            "staged_image_url": staged_tray_url,
+            "plugin_type": "fasteners",
+            "item_count": "3",
+            "save_as_collection": "true",
+            "collection_name": "M4 Sortimentskasten",
+            "collection_parent_location_id": str(parent_loc_id),
+            # Compartment 1: FULL
+            "include__0": "true",
+            "plugin_type__0": "fasteners",
+            "name__0": "Zylinderschraube DIN 912 M4x10 A2",
+            "category_slug__0": "fasteners.screws_bolts.machine",
+            "category_path_str__0": "Fasteners & Hardware > Screws & Bolts > Machine Screws",
+            "fill_level__0": "FULL",
+            "initial_quantity__0": "1",
+            "attr_thread__0": "M4",
+            "attr_length__0": "10 mm",
+            "attr_standard__0": "DIN 912",
+            "attr_material__0": "Edelstahl A2",
+            "attr_head_type__0": "Zylinderkopf",
+            "attr_drive__0": "Innensechskant",
+            "bbox_json__0": _json.dumps([0.08, 0.05, 0.46, 0.34]),
+            # Compartment 2: MEDIUM
+            "include__1": "true",
+            "plugin_type__1": "fasteners",
+            "name__1": "Zylinderschraube DIN 912 M4x16 A2",
+            "category_slug__1": "fasteners.screws_bolts.machine",
+            "category_path_str__1": "Fasteners & Hardware > Screws & Bolts > Machine Screws",
+            "fill_level__1": "MEDIUM",
+            "initial_quantity__1": "1",
+            "attr_thread__1": "M4",
+            "attr_length__1": "16 mm",
+            "attr_standard__1": "DIN 912",
+            "attr_material__1": "Edelstahl A2",
+            "attr_head_type__1": "Zylinderkopf",
+            "attr_drive__1": "Innensechskant",
+            "bbox_json__1": _json.dumps([0.08, 0.36, 0.46, 0.66]),
+            # Compartment 3: LOW (triggers RestockStatus.NEEDED)
+            "include__2": "true",
+            "plugin_type__2": "fasteners",
+            "name__2": "Sechskantmutter DIN 934 M4 A2",
+            "category_slug__2": "fasteners.nuts",
+            "category_path_str__2": "Fasteners & Hardware > Nuts",
+            "fill_level__2": "LOW",
+            "initial_quantity__2": "1",
+            "attr_thread__2": "M4",
+            "attr_standard__2": "DIN 934",
+            "attr_material__2": "Edelstahl A2",
+            "attr_head_type__2": "Mutter",
+            "attr_drive__2": "Außensechskant",
+            "bbox_json__2": _json.dumps([0.52, 0.05, 0.90, 0.34]),
+        },
+    )
+    assert batch_resp.status_code == 303
+    redirect_loc = batch_resp.headers["location"]
+    assert redirect_loc.startswith("/locations/")
+    collection_id = int(redirect_loc.rstrip("/").split("/")[-1])
+
+    async with session_factory() as session:
+        col_loc = await session.get(StorageLocation, collection_id)
+        assert col_loc is not None
+        assert col_loc.name == "M4 Sortimentskasten"
+        assert col_loc.location_type == LocationType.COLLECTION
+        assert col_loc.parent_id == parent_loc_id
+        assert col_loc.image_path is not None and col_loc.image_path.startswith("/uploads/")
+        assert len(col_loc.collection_annotations) == 3
+
+        child_bins = list(
+            (
+                await session.execute(
+                    select(StorageLocation)
+                    .where(StorageLocation.parent_id == collection_id)
+                    .order_by(StorageLocation.id)
+                )
+            ).scalars().all()
+        )
+        assert len(child_bins) == 3
+        assert child_bins[0].visual_bbox is not None
+        assert child_bins[0].visual_bbox["x"] == pytest.approx(0.05, abs=1e-3)
+        assert child_bins[0].visual_bbox["y"] == pytest.approx(0.08, abs=1e-3)
+
+        col_stocks = await InventoryService.get_location_stocks(session, collection_id)
+        assert len(col_stocks) == 3
+        fills_by_name = {row.item.name: row.stock.fill_level for row in col_stocks}
+        assert fills_by_name["Zylinderschraube DIN 912 M4x10 A2"] == FillLevel.FULL
+        assert fills_by_name["Zylinderschraube DIN 912 M4x16 A2"] == FillLevel.MEDIUM
+        assert fills_by_name["Sechskantmutter DIN 934 M4 A2"] == FillLevel.LOW
+
+        low_nut = next(row.item for row in col_stocks if "DIN 934" in row.item.name)
+        assert low_nut.restock_status == RestockStatus.NEEDED
+        assert low_nut.preview_mode == ItemPreviewMode.CROP
+
+    # 4. Verify GET /locations/{collection_id} renders interactive tray map + all 3 compartment items
+    tray_view = await client.get(f"/locations/{collection_id}")
+    assert tray_view.status_code == 200
+    assert "M4 Sortimentskasten" in tray_view.text
+    assert "collectionTrayStage" in tray_view.text
+    assert "Zylinderschraube DIN 912 M4x10 A2" in tray_view.text
+    assert "Sechskantmutter DIN 934 M4 A2" in tray_view.text
+

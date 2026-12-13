@@ -3,7 +3,7 @@
 <section
   class="collection-stage-card"
   aria-labelledby="collection-stage-heading-{{ location.id }}"
-  x-data='collectionTrayStage({{ location.id }}, {{ raw_anns | tojson }}, {{ "true" if can_manage_locations else "false" }})'
+  x-data="collectionTrayStage({{ location.id }}, {{ raw_anns | tojson | forceescape }}, {{ 'true' if can_manage_locations else 'false' }})"
 >
   <div class="collection-stage-header">
     <div>
@@ -12,18 +12,27 @@
         <span>{{ t("collections.stage_title") }}</span>
         <span class="badge mono" x-text="annotations.length"></span>
       </h3>
-      <p class="collection-stage-subtitle" x-text="drawMode ? '{{ t("collections.draw_instruction") }}' : '{{ t("collections.stage_hint") }}'"></p>
+      <p
+        class="collection-stage-subtitle"
+        data-hint-idle="{{ t('collections.stage_hint') }}"
+        data-hint-draw="{{ t('collections.draw_instruction') }}"
+        x-text="drawMode ? $el.dataset.hintDraw : $el.dataset.hintIdle"
+      >{{ t("collections.stage_hint") }}</p>
     </div>
 
     {% if can_manage_locations and location.image_path %}
       <button
         type="button"
         class="btn wb-touch-btn"
-        :class="drawMode ? 'btn-primary' : ''"
+        :class="{ 'btn-primary': drawMode }"
         @click="toggleDrawMode()"
       >
         {{ icon("edit", size=15) }}
-        <span x-text="drawMode ? '{{ t("collections.done_mode_btn") }}' : '{{ t("collections.draw_mode_btn") }}'"></span>
+        <span
+          data-lbl-idle="{{ t('collections.draw_mode_btn') }}"
+          data-lbl-draw="{{ t('collections.done_mode_btn') }}"
+          x-text="drawMode ? $el.dataset.lblDraw : $el.dataset.lblIdle"
+        >{{ t("collections.draw_mode_btn") }}</span>
       </button>
     {% endif %}
   </div>
@@ -50,52 +59,34 @@
         preserveAspectRatio="none"
         aria-label="{{ t('collections.stage_title') }}"
       >
-        <template x-for="ann in annotations" :key="ann.id">
-          <g
-            class="collection-bbox-group"
-            :class="{ 'is-hovered': hoveredId === ann.id }"
-            role="button"
-            tabindex="0"
-            :aria-label="ann.label + ' (' + (ann.code || '') + ')'"
-            @mouseenter="setHovered(ann)"
-            @mouseleave="clearHovered()"
-            @focus="setHovered(ann)"
-            @blur="clearHovered()"
-            @click.stop="if (!drawMode) openItemDrawer(ann.item_id)"
-            @keydown.enter.prevent="openItemDrawer(ann.item_id)"
-            @keydown.space.prevent="openItemDrawer(ann.item_id)"
-          >
-            <rect
-              class="collection-bbox-rect"
-              :x="ann.x * 1000"
-              :y="ann.y * 1000"
-              :width="ann.w * 1000"
-              :height="ann.h * 1000"
-              rx="6"
-            ></rect>
-          </g>
-        </template>
-
         <!-- Live Rubber-Band Draft Box While Annotating -->
-        <template x-if="draftBox">
-          <rect
-            class="collection-bbox-draft"
-            :x="draftBox.x * 1000"
-            :y="draftBox.y * 1000"
-            :width="draftBox.w * 1000"
-            :height="draftBox.h * 1000"
-            rx="6"
-          ></rect>
-        </template>
+        <rect
+          class="collection-bbox-draft"
+          x-show="Boolean(draftBox)"
+          :x="draftBox ? draftBox.x * 1000 : 0"
+          :y="draftBox ? draftBox.y * 1000 : 0"
+          :width="draftBox ? draftBox.w * 1000 : 0"
+          :height="draftBox ? draftBox.h * 1000 : 0"
+          rx="6"
+        ></rect>
       </svg>
 
-      <!-- HTML Pill Overlays for Sharp Readable Labels & >= 44px Kiosk Tap Targets -->
+      <!-- HTML Box & Pill Overlays (HTML <template x-for> avoids SVG namespace parsing limits) -->
       <template x-for="ann in annotations" :key="'pill-' + ann.id">
         <div
           class="collection-pill-anchor"
+          :class="{ 'is-hovered': hoveredId === ann.id }"
+          role="button"
+          tabindex="0"
+          :aria-label="ann.label + ' (' + (ann.code || '') + ')'"
           :style="`left: ${ann.x * 100}%; top: ${ann.y * 100}%; width: ${ann.w * 100}%; height: ${ann.h * 100}%;`"
           @mouseenter="setHovered(ann)"
           @mouseleave="clearHovered()"
+          @focus="setHovered(ann)"
+          @blur="clearHovered()"
+          @click.stop="if (!drawMode) openItemDrawer(ann.item_id)"
+          @keydown.enter.prevent="openItemDrawer(ann.item_id)"
+          @keydown.space.prevent="openItemDrawer(ann.item_id)"
         >
           <button
             type="button"

@@ -2034,6 +2034,155 @@ document.addEventListener("alpine:init", () => {
     categoryDropdownIdx: null,
     categoryFilterActive: false,
     categoryActiveOptionIdx: -1,
+    activeDomain: "electronics",
+    saveAsCollection: false,
+    collectionName: "",
+    collectionParentLocationId: "",
+    fastenersQtyOpenMap: {},
+
+    inferPluginTypeFromCategory(catPath, catSlug) {
+      const slug = String(catSlug || "").trim().toLowerCase();
+      if (slug.startsWith("fasteners")) return "fasteners";
+      if (slug.startsWith("electronics")) return "electronics";
+      if (slug.startsWith("filament")) return "filament";
+      if (slug.startsWith("literature")) return "literature";
+      const rawPath = String(catPath || "").trim();
+      if (!rawPath) return "";
+      const root = rawPath.replace(/›/g, ">").split(">")[0].trim().toLowerCase();
+      if (
+        root.includes("fastener") ||
+        root.includes("eisenwaren") ||
+        root.includes("schraub") ||
+        root.includes("verbindungselement") ||
+        root.includes("normteil")
+      ) {
+        return "fasteners";
+      }
+      if (root.includes("electronic") || root.includes("elektronik")) return "electronics";
+      if (root.includes("filament")) return "filament";
+      if (root.includes("literatur") || root.includes("book")) return "literature";
+      return "";
+    },
+
+    effectivePluginType(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it) return this.activeDomain || "electronics";
+      const fromCat = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+      if (fromCat === "fasteners") return "fasteners";
+      const explicit = String(it.pluginType || "").trim().toLowerCase();
+      if (explicit === "fasteners" || explicit === "filament" || explicit === "literature" || explicit === "electronics") {
+        return explicit;
+      }
+      if (fromCat) return fromCat;
+      return this.activeDomain || "electronics";
+    },
+
+    isFastenersItem(idx = this.currentIndex) {
+      return this.effectivePluginType(idx) === "fasteners";
+    },
+
+    hasAnyFastenersItem() {
+      if (this.activeDomain === "fasteners") return true;
+      return this.items.some((_, i) => this.isIncluded(i) && this.isFastenersItem(i));
+    },
+
+    canOfferCollectionSave() {
+      return this.hasAnyFastenersItem() && (this.totalItems > 1 || Boolean(this.stagedImageUrl) || this.saveAsCollection);
+    },
+
+    suggestCollectionName() {
+      const threads = [];
+      this.items.forEach((it, idx) => {
+        if (!this.isIncluded(idx) || !this.isFastenersItem(idx)) return;
+        const t = String(it.thread || "").trim().toUpperCase();
+        if (t && !threads.includes(t)) threads.push(t);
+      });
+      const baseLabel = window.beakerT("capture.collection_default_name") || "Sortimentskasten";
+      if (threads.length === 1) {
+        return `${threads[0]} ${baseLabel}`;
+      }
+      return "";
+    },
+
+    onToggleSaveAsCollection() {
+      if (this.saveAsCollection) {
+        if (!String(this.collectionName || "").trim()) {
+          const sugg = this.suggestCollectionName();
+          if (sugg) this.collectionName = sugg;
+        }
+        if (!String(this.collectionParentLocationId || "").trim() && this.preselectedLocationId) {
+          this.collectionParentLocationId = String(this.preselectedLocationId);
+        }
+      }
+      this.scheduleSaveState(true);
+    },
+
+    defaultCategoryRootForDomain(dom) {
+      if (dom === "fasteners") {
+        const match = (this.existingCategories || []).find((c) => this.inferPluginTypeFromCategory(c, "") === "fasteners");
+        if (match) return match.split(">")[0].trim();
+        const tr = window.beakerT("plugins.fasteners.display_name");
+        return tr && tr !== "plugins.fasteners.display_name" ? tr : "Fasteners & Hardware";
+      }
+      if (dom === "filament") return "Filaments";
+      if (dom === "literature") return "Literature";
+      const matchEl = (this.existingCategories || []).find((c) => this.inferPluginTypeFromCategory(c, "") === "electronics");
+      return matchEl ? matchEl.split(">")[0].trim() : "Electronics";
+    },
+
+    setInspectorDomain(dom) {
+      const nextDom = ["electronics", "fasteners", "filament", "literature"].includes(dom)
+        ? dom
+        : "electronics";
+      const prevDom = this.activeDomain || "electronics";
+      this.activeDomain = nextDom;
+      this.items.forEach((it, idx) => {
+        const curType = this.effectivePluginType(idx);
+        if (idx === this.currentIndex || curType === prevDom) {
+          it.pluginType = nextDom;
+          const catDom = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+          if (!catDom || catDom !== nextDom) {
+            it.categoryPath = this.defaultCategoryRootForDomain(nextDom);
+            it.categorySlug = nextDom === "fasteners" ? "fasteners.screws_bolts" : "";
+            it.isNewCategory = false;
+          }
+          if (nextDom === "fasteners") {
+            if (!it.fillLevel) it.fillLevel = "FULL";
+            if (it.minQuantity === 2) it.minQuantity = 0;
+          }
+        }
+      });
+      if (nextDom !== "fasteners") {
+        this.saveAsCollection = false;
+      }
+      this.scheduleSaveState(true);
+    },
+
+    itemFillLevel(idx) {
+      const it = this.items[idx];
+      const raw = String((it && it.fillLevel) || "").trim().toUpperCase();
+      return ["FULL", "MEDIUM", "LOW", "EMPTY"].includes(raw) ? raw : "FULL";
+    },
+
+    setItemFillLevel(idx, level) {
+      const it = this.items[idx];
+      if (!it) return;
+      const clean = String(level || "FULL").trim().toUpperCase();
+      if (!["FULL", "MEDIUM", "LOW", "EMPTY"].includes(clean)) return;
+      it.fillLevel = clean;
+      this.scheduleSaveState(false);
+    },
+
+    isFastenersQtyOpen(idx) {
+      return Boolean(this.fastenersQtyOpenMap && this.fastenersQtyOpenMap[idx]);
+    },
+
+    toggleFastenersQtyOpen(idx) {
+      this.fastenersQtyOpenMap = {
+        ...(this.fastenersQtyOpenMap || {}),
+        [idx]: !this.isFastenersQtyOpen(idx),
+      };
+    },
 
     buildInitialResistorAnalyzer(it) {
       const S = window.BeakerResistorScanner;
@@ -2152,6 +2301,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     isResistorItem(idx = this.currentIndex) {
+      if (this.effectivePluginType(idx) !== "electronics") return false;
       const it = this.items[idx];
       if (!it || it.mergedIntoUid) return false;
       const cat = String(it.categoryPath || "").trim();
@@ -2337,6 +2487,17 @@ document.addEventListener("alpine:init", () => {
     onCategoryPathEdited(idx) {
       const it = this.items[idx];
       if (!it) return;
+      const inferredDomain = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+      if (inferredDomain) {
+        it.pluginType = inferredDomain;
+        if (inferredDomain === "fasteners") {
+          if (!it.fillLevel) it.fillLevel = "FULL";
+          if (it.minQuantity === 2) it.minQuantity = 0;
+        }
+        if (idx === this.currentIndex) {
+          this.activeDomain = inferredDomain;
+        }
+      }
       if (Array.isArray(this.existingCategories) && this.existingCategories.length > 0) {
         const trimmed = String(it.categoryPath || "").trim();
         it.isNewCategory = Boolean(trimmed) && !this.isExistingCategoryPath(trimmed);
@@ -2924,6 +3085,10 @@ document.addEventListener("alpine:init", () => {
         jobId: this.jobId,
         userId: this.userId,
         updatedAt: Date.now(),
+        activeDomain: this.activeDomain || "electronics",
+        saveAsCollection: Boolean(this.saveAsCollection),
+        collectionName: this.collectionName || "",
+        collectionParentLocationId: String(this.collectionParentLocationId ?? ""),
         currentIndex: this.currentIndex,
         stageViewMode: this.stageViewMode,
         drawBoxMode: Boolean(this.drawBoxMode),
@@ -2955,6 +3120,17 @@ document.addEventListener("alpine:init", () => {
           cropError: it.cropError || "",
           cropTelemetry: it.cropTelemetry || "",
           accordionOpen: Boolean(it.accordionOpen),
+          pluginType: it.pluginType || this.activeDomain || "electronics",
+          fillLevel: it.fillLevel || "FULL",
+          thread: it.thread || "",
+          length: it.length || "",
+          standard: it.standard || "",
+          material: it.material || "",
+          headType: it.headType || "",
+          drive: it.drive || "",
+          categorySlug: it.categorySlug || "",
+          suggestedCategoryEn: it.suggestedCategoryEn || "",
+          suggestedCategoryDe: it.suggestedCategoryDe || "",
           name: it.name || "",
           mpn: it.mpn || "",
           quantity:
@@ -3302,6 +3478,21 @@ document.addEventListener("alpine:init", () => {
             cropError: it.cropError || "",
             cropTelemetry: it.cropTelemetry || "",
             accordionOpen: Boolean(it.accordionOpen),
+            pluginType:
+              it.pluginType ||
+              this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug) ||
+              snap.activeDomain ||
+              "electronics",
+            fillLevel: it.fillLevel || "FULL",
+            thread: it.thread ?? "",
+            length: it.length ?? "",
+            standard: it.standard ?? "",
+            material: it.material ?? "",
+            headType: it.headType ?? "",
+            drive: it.drive ?? "",
+            categorySlug: it.categorySlug ?? "",
+            suggestedCategoryEn: it.suggestedCategoryEn ?? "",
+            suggestedCategoryDe: it.suggestedCategoryDe ?? "",
             name: it.name ?? "",
             mpn: it.mpn ?? "",
             quantity: Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 1,
@@ -3348,6 +3539,20 @@ document.addEventListener("alpine:init", () => {
       const maxIdx = Math.max(0, this.items.length - 1);
       this.currentIndex = Math.max(0, Math.min(maxIdx, Number(snap.currentIndex) || 0));
       this.activeGroup = this.currentIndex + 1;
+      if (typeof snap.activeDomain === "string" && snap.activeDomain) {
+        this.activeDomain = snap.activeDomain;
+      } else if (this.items[this.currentIndex]) {
+        this.activeDomain = this.effectivePluginType(this.currentIndex);
+      }
+      if (typeof snap.saveAsCollection === "boolean") {
+        this.saveAsCollection = snap.saveAsCollection;
+      }
+      if (typeof snap.collectionName === "string") {
+        this.collectionName = snap.collectionName;
+      }
+      if (snap.collectionParentLocationId !== undefined) {
+        this.collectionParentLocationId = String(snap.collectionParentLocationId ?? "");
+      }
       this.stageViewMode = snap.stageViewMode === "loupe" ? "loupe" : "overview";
       this.drawBoxMode = Boolean(snap.drawBoxMode) && this.stageViewMode === "overview";
       this.macroRotation = (((Number(snap.macroRotation) || 0) % 360) + 360) % 360;
@@ -3393,7 +3598,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     fieldName(base, idx) {
-      return this.totalItems > 1 ? `${base}__${idx}` : base;
+      return (this.totalItems > 1 || this.saveAsCollection) ? `${base}__${idx}` : base;
     },
 
     itemField(idx, key) {
@@ -3588,9 +3793,13 @@ document.addEventListener("alpine:init", () => {
       const it = this.items[idx];
       const clean = String(tokenValue || "").trim();
       if (!it || !clean) return;
-      it.mpn = clean;
-      if (this.ocrApplyTarget !== "mpn") {
+      if (this.isFastenersItem(idx)) {
         it.name = clean;
+      } else {
+        it.mpn = clean;
+        if (this.ocrApplyTarget !== "mpn") {
+          it.name = clean;
+        }
       }
       if (typeof this.scheduleSaveState === "function") {
         this.scheduleSaveState(false);
@@ -3601,6 +3810,9 @@ document.addEventListener("alpine:init", () => {
       const it = this.items[idx];
       const clean = String(tokenValue || "").trim();
       if (!it || !clean) return false;
+      if (this.isFastenersItem(idx)) {
+        return String(it.name || "").trim() === clean;
+      }
       if (this.ocrApplyTarget === "mpn") {
         return String(it.mpn || "").trim() === clean;
       }
@@ -3657,6 +3869,7 @@ document.addEventListener("alpine:init", () => {
       this.fullImageSelected = false;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
+      this.activeDomain = this.effectivePluginType(clamped);
       if (changed) {
         this.closeCategoryDropdown();
         this.macroRotation = 0;
@@ -3968,6 +4181,9 @@ document.addEventListener("alpine:init", () => {
 
     saveSelectedLabel() {
       const count = this.selectedBatchCount;
+      if (this.saveAsCollection) {
+        return window.beakerT("capture.save_collection_btn", { count });
+      }
       if (count === 1) {
         return window.beakerT("capture.save_one_part_btn");
       }
@@ -4459,6 +4675,7 @@ document.addEventListener("alpine:init", () => {
         color_bands_locked: false,
       };
 
+      const curDom = this.activeDomain || (refItem ? this.effectivePluginType(this.currentIndex) : "electronics");
       const newItem = {
         uid,
         included: true,
@@ -4467,11 +4684,24 @@ document.addEventListener("alpine:init", () => {
         analyzingCrop: false,
         cropError: "",
         cropTelemetry: "",
+        pluginType: curDom,
+        fillLevel: "FULL",
+        thread: refItem ? refItem.thread || "" : "",
+        length: "",
+        standard: refItem ? refItem.standard || "" : "",
+        material: refItem ? refItem.material || "" : "",
+        headType: refItem ? refItem.headType || "" : "",
+        drive: refItem ? refItem.drive || "" : "",
+        categorySlug: curDom === "fasteners" ? "fasteners.screws_bolts" : "",
+        suggestedCategoryEn: "",
+        suggestedCategoryDe: "",
         name: window.beakerT("capture.manual_part_default_name", { num: nextNum }),
         mpn: "",
         quantity: 1,
         quantityManualOverride: false,
-        categoryPath: refItem ? refItem.categoryPath || "Electronics" : "Electronics",
+        categoryPath: refItem
+          ? refItem.categoryPath || this.defaultCategoryRootForDomain(curDom)
+          : this.defaultCategoryRootForDomain(curDom),
         isNewCategory: false,
         approveNewCategory: true,
         storageLocationId:
@@ -4484,7 +4714,7 @@ document.addEventListener("alpine:init", () => {
         package: "",
         manufacturer: "",
         voltage: "",
-        minQuantity: 2,
+        minQuantity: curDom === "fasteners" ? 0 : 2,
         unit: refItem ? refItem.unit || "pcs" : "pcs",
         datasheetUrl: "",
         componentClass: refItem && this.isResistorItem(this.currentIndex) ? "resistor" : "",
@@ -4544,6 +4774,17 @@ document.addEventListener("alpine:init", () => {
         analyzingCrop: false,
         cropError: "",
         cropTelemetry: "",
+        pluginType: src.pluginType || this.effectivePluginType(idx),
+        fillLevel: src.fillLevel || "FULL",
+        thread: src.thread || "",
+        length: src.length || "",
+        standard: src.standard || "",
+        material: src.material || "",
+        headType: src.headType || "",
+        drive: src.drive || "",
+        categorySlug: src.categorySlug || "",
+        suggestedCategoryEn: src.suggestedCategoryEn || "",
+        suggestedCategoryDe: src.suggestedCategoryDe || "",
         name: src.name || window.beakerT("capture.manual_part_default_name", { num: idx + 2 }),
         mpn: src.mpn || "",
         quantity: 1,
@@ -4673,6 +4914,7 @@ document.addEventListener("alpine:init", () => {
             padding: 0.14,
             rotation_deg: this.macroRotation || 0,
             prompt_hint: "",
+            plugin_type: this.effectivePluginType(targetIdx),
           }),
         });
         if (!resp.ok) {
@@ -4709,6 +4951,21 @@ document.addEventListener("alpine:init", () => {
           it.detected_ocr = data.ocr_text;
           if (b) b.ocr = data.ocr_text;
         }
+        if (typeof data.plugin_type === "string" && data.plugin_type) {
+          it.pluginType = data.plugin_type;
+          if (targetIdx === this.currentIndex) {
+            this.activeDomain = data.plugin_type;
+          }
+        }
+        if (typeof data.fill_level === "string" && data.fill_level) {
+          it.fillLevel = data.fill_level.toUpperCase();
+        }
+        if (typeof attrs.thread === "string") it.thread = attrs.thread;
+        if (typeof attrs.length === "string") it.length = attrs.length;
+        if (typeof attrs.standard === "string") it.standard = attrs.standard;
+        if (typeof attrs.material === "string") it.material = attrs.material;
+        if (typeof attrs.head_type === "string") it.headType = attrs.head_type;
+        if (typeof attrs.drive === "string") it.drive = attrs.drive;
         if (typeof attrs.mpn === "string") it.mpn = attrs.mpn;
         if (typeof attrs.package === "string") it.package = attrs.package;
         if (typeof attrs.value === "string") it.value = attrs.value;
@@ -4757,7 +5014,12 @@ document.addEventListener("alpine:init", () => {
       if (!Number.isNaN(rawConf) && rawConf >= 0) {
         this.defaultConfidence = rawConf;
       }
+      const initDom = (this.$el.dataset.captureDomain || "electronics").trim().toLowerCase();
+      this.activeDomain = ["electronics", "fasteners", "filament", "literature"].includes(initDom)
+        ? initDom
+        : "electronics";
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
+      this.collectionParentLocationId = this.preselectedLocationId;
       this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
       this.aiNoteOpen = Boolean(this.aiPromptHint);
       this.reanalyzeProvider = (this.$el.dataset.llmProvider || "openai_compatible").trim() || "openai_compatible";
@@ -4831,6 +5093,11 @@ document.addEventListener("alpine:init", () => {
               const baseQty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
               const defaultQty =
                 normBoxes.length > 1 ? Math.max(normBoxes.length, baseQty) : baseQty;
+              const itemPlugin =
+                it.pluginType ||
+                this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug) ||
+                this.activeDomain ||
+                "electronics";
               return {
                 uid: it.uid || `item-${idx}`,
                 included: it.included !== false,
@@ -4840,6 +5107,17 @@ document.addEventListener("alpine:init", () => {
                 cropError: "",
                 cropTelemetry: "",
                 accordionOpen: false,
+                pluginType: itemPlugin,
+                fillLevel: it.fillLevel || "FULL",
+                thread: it.thread || "",
+                length: it.length || "",
+                standard: it.standard || "",
+                material: it.material || "",
+                headType: it.headType || "",
+                drive: it.drive || "",
+                categorySlug: it.categorySlug || "",
+                suggestedCategoryEn: it.suggestedCategoryEn || "",
+                suggestedCategoryDe: it.suggestedCategoryDe || "",
                 name: it.name || "",
                 mpn: it.mpn || "",
                 quantity: defaultQty,
@@ -4859,7 +5137,12 @@ document.addEventListener("alpine:init", () => {
                 package: it.package || "",
                 manufacturer: it.manufacturer || "",
                 voltage: it.voltage || "",
-                minQuantity: typeof it.minQuantity === "number" ? it.minQuantity : 2,
+                minQuantity:
+                  typeof it.minQuantity === "number"
+                    ? it.minQuantity
+                    : itemPlugin === "fasteners"
+                      ? 0
+                      : 2,
                 unit: it.unit || "pcs",
                 datasheetUrl: it.datasheetUrl || "",
                 componentClass: it.componentClass || "",
@@ -4882,6 +5165,12 @@ document.addEventListener("alpine:init", () => {
               this.footprintValue = map[0].id || this.footprintValue;
               this.previewImageUrl = map[0].imageUrl || this.previewImageUrl;
               this.previewLibrary = map[0].library || this.previewLibrary;
+              this.activeDomain = this.effectivePluginType(0);
+              if (this.activeDomain === "fasteners" && parsed.length > 1 && this.stagedImageUrl) {
+                this.saveAsCollection = true;
+                const suggCol = this.suggestCollectionName();
+                if (suggCol) this.collectionName = suggCol;
+              }
             }
           }
         }
@@ -5756,6 +6045,7 @@ document.addEventListener("alpine:init", () => {
   // Multimodal Component Capture Controller (Camera, Upload & Live Webcam)
   // -----------------------------------------------------------------------
   Alpine.data("multimodalCapture", () => ({
+    captureDomain: "electronics",
     inputMode: "photo",
     autoSubmitPhoto: false,
     autoLlmOnEmpty: true,
@@ -5789,6 +6079,10 @@ document.addEventListener("alpine:init", () => {
       const uid = ds.userId || "1";
       if (ds.clearInspectorOnInit !== "false") {
         window.beakerClearCaptureInspectorState(uid);
+      }
+      const initDom = String(ds.captureDomain || "electronics").trim().toLowerCase();
+      if (["electronics", "fasteners", "filament", "literature"].includes(initDom)) {
+        this.captureDomain = initDom;
       }
       this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
       if (ds.autoLlmEmpty === "false") {
@@ -5824,6 +6118,16 @@ document.addEventListener("alpine:init", () => {
       const ds = (this.$el && this.$el.dataset) || {};
       const uid = ds.userId || "1";
       window.beakerClearCaptureInspectorState(uid);
+    },
+
+    setCaptureDomain(dom) {
+      if (!["electronics", "fasteners", "filament", "literature"].includes(dom)) return;
+      this.captureDomain = dom;
+      if (dom !== "electronics") {
+        this.preScanResistors = [];
+        this.preScanJson = "";
+        this.preScanOnlyFlag = "";
+      }
     },
 
     setInputMode(mode) {
@@ -5961,6 +6265,9 @@ document.addEventListener("alpine:init", () => {
         this.preScanResistors = [];
         this.preScanJson = "";
         this.preScanOnlyFlag = "";
+      }
+      if (this.captureDomain !== "electronics") {
+        return [];
       }
 
       const scanner = await this.ensureResistorScanner();

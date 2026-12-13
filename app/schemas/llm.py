@@ -62,6 +62,8 @@ class LLMCaptureResult(BaseModel):
     bbox: list[float] | None = Field(default=None)
     boxes: list[DetectedBox] = Field(default_factory=list)
     confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    plugin_type: str = Field(default="electronics")
+    fill_level: str | None = Field(default=None)
 
     @field_validator("category_path", mode="before")
     @classmethod
@@ -155,4 +157,5 @@ class CropAnalyzeRequest(BaseModel):
     padding: float = Field(default=0.14, ge=0.0, le=0.5)
     rotation_deg: int = Field(default=0)
     prompt_hint: str = Field(default="", max_length=500)
+    plugin_type: str = Field(default="electronics", max_length=40)
 

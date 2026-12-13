@@ -98,6 +98,10 @@ class StorageLocation(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
     )
+    visual_bbox: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     hardware_config: dict[str, Any] | None = Field(
         default=None,
         sa_column=Column(JSON, nullable=True),

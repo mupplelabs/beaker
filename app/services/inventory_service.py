@@ -186,9 +186,15 @@ class ItemSummaryView:
 
     @property
     def primary_fill_level(self) -> FillLevel | None:
-        if not self.stocks:
-            return None
-        return self.stocks[0][0].fill_level
+        if self.stocks:
+            for st, _, _ in self.stocks:
+                if st.fill_level is not None:
+                    return st.fill_level
+            return self.stocks[0][0].fill_level
+        raw_attr_fill = str((self.item.attributes or {}).get("fill_level") or "").strip().upper()
+        if raw_attr_fill in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+            return FillLevel(raw_attr_fill)
+        return None
 
     @property
     def footprint_image_url(self) -> str | None:
@@ -280,6 +286,7 @@ class InventoryService:
         description: str | None = None,
         image_path: str | None = None,
         location_type: LocationType = LocationType.STANDARD,
+        visual_bbox: dict[str, Any] | None = None,
     ) -> StorageLocation:
         clean_name = name.strip()
         loc = StorageLocation(
@@ -288,6 +295,7 @@ class InventoryService:
             description=description.strip() if description else None,
             image_path=image_path,
             location_type=location_type or LocationType.STANDARD,
+            visual_bbox=visual_bbox,
         )
         session.add(loc)
         await session.flush()
@@ -1120,6 +1128,8 @@ class InventoryService:
                 clean_attrs = ElectronicsAttributes.model_validate(attributes).to_clean_dict()
             else:
                 clean_attrs = {k: v for k, v in attributes.items() if v not in (None, "")}
+        if fill_level is not None and storage_location_id is None:
+            clean_attrs["fill_level"] = fill_level.value
 
         qty = max(0.0, float(initial_quantity or 0.0))
         item = Item(
@@ -1386,7 +1396,10 @@ class InventoryService:
         stocks = list((await session.execute(stmt)).scalars().all())
         unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
         total_qty = sum(s.quantity for s in stocks) + unassigned_qty
-        has_low_fill = any(s.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for s in stocks)
+        attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
+        has_low_fill = any(s.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for s in stocks) or (
+            not stocks and attr_fill in ("LOW", "EMPTY")
+        )
         below_min = item.min_quantity > 0 and total_qty <= item.min_quantity
         zero_with_stock_row = bool(stocks) and total_qty <= 0 and item.min_quantity >= 0
 
@@ -1423,7 +1436,10 @@ class InventoryService:
         ]
         unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
         total_qty = sum(st.quantity for st, _, _ in stocks) + unassigned_qty
-        has_low_fill = any(st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in stocks)
+        attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
+        has_low_fill = any(st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in stocks) or (
+            not stocks and attr_fill in ("LOW", "EMPTY")
+        )
         is_low = (
             item.restock_status in (RestockStatus.NEEDED, RestockStatus.ORDERED)
             or (item.min_quantity > 0 and total_qty <= item.min_quantity)
@@ -1603,9 +1619,10 @@ class InventoryService:
 
             unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
             total_qty = sum(st.quantity for st, _, _ in item_stocks) + unassigned_qty
+            attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
             has_low_fill = any(
                 st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in item_stocks
-            )
+            ) or (not item_stocks and attr_fill in ("LOW", "EMPTY"))
             is_low = (
                 item.restock_status in (RestockStatus.NEEDED, RestockStatus.ORDERED)
                 or (item.min_quantity > 0 and total_qty <= item.min_quantity)
@@ -1633,12 +1650,20 @@ class InventoryService:
     ) -> list[StockRowView]:
         loc_crumbs = await cls.build_location_breadcrumbs(session)
         cat_paths = await cls.build_category_paths(session, locale=locale)
+        target_loc = await session.get(StorageLocation, location_id)
+        target_loc_ids = [location_id]
+        if target_loc is not None and target_loc.location_type == LocationType.COLLECTION:
+            child_ids_stmt = select(StorageLocation.id).where(StorageLocation.parent_id == location_id)
+            child_ids = [int(cid) for cid in (await session.execute(child_ids_stmt)).scalars().all() if cid is not None]
+            if child_ids:
+                target_loc_ids.extend(child_ids)
+
         stmt = (
             select(ItemStock, Item, StorageLocation)
             .join(Item, ItemStock.item_id == Item.id)
             .join(StorageLocation, ItemStock.storage_location_id == StorageLocation.id)
-            .where(ItemStock.storage_location_id == location_id)
-            .order_by(Item.name)
+            .where(ItemStock.storage_location_id.in_(target_loc_ids))
+            .order_by(StorageLocation.id, Item.name)
         )
         rows = (await session.execute(stmt)).all()
 
