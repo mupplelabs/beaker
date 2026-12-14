@@ -14,111 +14,237 @@
 {%- endmacro %}
 
 {% block content %}
-<div class="page-header">
-  <div>
-    <h1>{{ t("projects.heading") }}</h1>
-    <p class="page-subtitle">{{ t("projects.subheading") }}</p>
-  </div>
-</div>
+{% set allow_create_project = can_create_project if can_create_project is defined else ((can('project:use') or can('project:create')) and current_user.role.name != 'guest') %}
+{% set initial_modal_open = (open_new_project_modal if open_new_project_modal is defined else false) and allow_create_project %}
 
-{% if proj_error %}
-  <div class="alert-banner alert-banner-amber" role="alert">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{% if proj_error == "invalid_visibility" %}{{ t("projects.error_invalid_visibility") }}{% else %}{{ proj_error }}{% endif %}</span></strong>
-  </div>
-{% endif %}
-{% if proj_deleted %}
-  <div class="alert-banner alert-banner-emerald" role="status">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.deleted_msg") }}</span></strong>
-  </div>
-{% endif %}
-
-{% if project_overviews %}
-  <div class="data-table-wrap" style="margin-bottom: 20px;">
-    <table class="data-table" id="projects-table">
-      <thead>
-        <tr>
-          <th scope="col">{{ t("projects.col_project") }}</th>
-          <th scope="col">{{ t("projects.col_status") }}</th>
-          <th scope="col" class="num-col">{{ t("projects.col_bom_lines") }}</th>
-          <th scope="col">{{ t("projects.col_availability") }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for ov in project_overviews %}
-          {% set p = ov.project %}
-          {% set p_owner = project_owners.get(p.owner_user_id) if project_owners is defined else none %}
-          {% set p_vis = (p.visibility or "private") | lower %}
-          {% set eff_role = project_roles.get(p.id, "viewer") if project_roles is defined else ("owner" if p.owner_user_id == current_user.id else "viewer") %}
-          <tr data-project-id="{{ p.id }}">
-            <td>
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
-                {% if p_vis == "public" %}
-                  <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.7rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
-                {% else %}
-                  <span class="badge mono" data-project-visibility="private" style="font-size: 0.7rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
-                {% endif %}
-                <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.7rem;">
-                  {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
-                </span>
-                {% if p.owner_user_id != current_user.id and p_owner %}
-                  <span style="font-size: 0.75rem; color: var(--text-secondary);">{{ t("projects.badge_shared_by", owner=p_owner.display_name or p_owner.username) }}</span>
-                {% endif %}
-              </div>
-              {% if p.description %}
-                <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
-              {% endif %}
-            </td>
-            <td><span class="badge badge-info">{{ t("projects.status_" ~ p.status.value) }}</span></td>
-            <td class="num-col mono">{{ ov.lines | length }}</td>
-            <td>{{ avail_badge(ov.overall_status, ov.ok_count, ov.partial_count, ov.missing_count, ov.lines | length) }}</td>
-          </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-{% else %}
-  <div class="empty-state" style="margin-bottom: 20px;">
-    <h2 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center;">{{ icon("clipboard-list", size=20) }} <span>{{ t("projects.empty_title") }}</span></h2>
-    <p>{{ t("projects.empty_body") }}</p>
-  </div>
-{% endif %}
-
-{% if can('project:use') %}
-  <section class="panel" style="max-inline-size: 720px;" aria-labelledby="new-project-heading">
-    <h2 id="new-project-heading" style="margin: 0 0 12px; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 6px;">
-      {{ icon("plus", size=16) }} <span>{{ t("projects.create_title") }}</span>
-    </h2>
-    <form action="/projects/create" method="POST" x-data="{ visibility: 'private' }">
-      <div class="field-group">
-        <label for="new-project-name">{{ t("projects.field_name") }} *</label>
-        <input type="text" id="new-project-name" name="name" required maxlength="160" placeholder="{{ t('projects.field_name_example') }}">
-      </div>
-      <div class="field-group">
-        <label for="new-project-visibility">{{ t("projects.field_visibility") }}</label>
-        <select id="new-project-visibility" name="visibility" x-model="visibility" style="min-block-size: var(--touch-min);">
-          <option value="private" selected>{{ t("projects.visibility_private") }} — {{ t("projects.visibility_private_desc") }}</option>
-          <option value="public">{{ t("projects.visibility_public") }} — {{ t("projects.visibility_public_desc") }}</option>
-        </select>
-        <p
-          x-show="visibility === 'public'"
-          x-cloak
-          id="new-project-public-info"
-          style="margin: 6px 0 0; font-size: 0.8rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
+<div
+  class="projects-overview-shell"
+  x-data="{
+    newProjectOpen: {{ 'true' if initial_modal_open else 'false' }},
+    visibility: 'private',
+    isSubmitting: false,
+    focusNameInput() {
+      this.$nextTick(() => {
+        if (this.$refs.projectNameInput) {
+          this.$refs.projectNameInput.focus();
+        }
+      });
+    },
+    openNewProjectModal() {
+      this.newProjectOpen = true;
+      this.focusNameInput();
+    },
+    closeNewProjectModal() {
+      this.newProjectOpen = false;
+      if (window.history && window.history.replaceState && window.location.search.includes('new=')) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('new');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    }
+  }"
+  x-init="if (newProjectOpen) { focusNameInput(); }"
+  @keydown.escape.window="if (newProjectOpen) { closeNewProjectModal(); }"
+>
+  <div class="page-header projects-page-header">
+    <div>
+      <h1>{{ t("projects.heading") }}</h1>
+      <p class="page-subtitle">{{ t("projects.subheading") }}</p>
+    </div>
+    {% if allow_create_project %}
+      <div class="projects-header-actions">
+        <button
+          type="button"
+          class="btn btn-primary"
+          id="open-new-project-modal-btn"
+          data-testid="open-new-project-modal-btn"
+          style="min-block-size: var(--touch-min); white-space: nowrap;"
+          @click="openNewProjectModal()"
         >
-          {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
-        </p>
-      </div>
-      <div class="field-group">
-        <label for="new-project-desc">{{ t("projects.field_description") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
-        <textarea id="new-project-desc" name="description" rows="2"></textarea>
-      </div>
-      <div style="display: flex; justify-content: flex-end;">
-        <button type="submit" class="btn btn-primary" id="create-project-btn" style="min-block-size: var(--touch-min);">
-          {{ icon("plus", size=16) }} <span>{{ t("projects.create_btn") }}</span>
+          {{ icon("plus", size=16) }} <span>{{ t("projects.new_project_btn") }}</span>
         </button>
       </div>
-    </form>
-  </section>
-{% endif %}
+    {% endif %}
+  </div>
+
+  {% if proj_error %}
+    <div class="alert-banner alert-banner-amber" role="alert">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{% if proj_error == "invalid_visibility" %}{{ t("projects.error_invalid_visibility") }}{% else %}{{ proj_error }}{% endif %}</span></strong>
+    </div>
+  {% endif %}
+  {% if proj_deleted %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.deleted_msg") }}</span></strong>
+    </div>
+  {% endif %}
+
+  {% if project_overviews %}
+    <div class="data-table-wrap" style="margin-bottom: 20px;">
+      <table class="data-table" id="projects-table">
+        <thead>
+          <tr>
+            <th scope="col">{{ t("projects.col_project") }}</th>
+            <th scope="col">{{ t("projects.col_status") }}</th>
+            <th scope="col" class="num-col">{{ t("projects.col_bom_lines") }}</th>
+            <th scope="col">{{ t("projects.col_availability") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ov in project_overviews %}
+            {% set p = ov.project %}
+            {% set p_owner = project_owners.get(p.owner_user_id) if project_owners is defined else none %}
+            {% set p_vis = (p.visibility or "private") | lower %}
+            {% set eff_role = project_roles.get(p.id, "viewer") if project_roles is defined else ("owner" if p.owner_user_id == current_user.id else "viewer") %}
+            <tr data-project-id="{{ p.id }}">
+              <td>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
+                  {% if p_vis == "public" %}
+                    <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.7rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
+                  {% else %}
+                    <span class="badge mono" data-project-visibility="private" style="font-size: 0.7rem;">{{ icon("lock", size=12) }} <span>{{ t("projects.visibility_private") }}</span></span>
+                  {% endif %}
+                  <span class="badge {{ 'badge-ok' if eff_role == 'owner' else ('badge-info' if eff_role == 'editor' else 'mono') }} mono" data-project-role="{{ eff_role }}" style="font-size: 0.7rem;">
+                    {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
+                  </span>
+                  {% if p.owner_user_id != current_user.id and p_owner %}
+                    <span style="font-size: 0.75rem; color: var(--text-secondary);">{{ t("projects.badge_shared_by", owner=p_owner.display_name or p_owner.username) }}</span>
+                  {% endif %}
+                </div>
+                {% if p.description %}
+                  <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
+                {% endif %}
+              </td>
+              <td><span class="badge badge-info">{{ t("projects.status_" ~ p.status.value) }}</span></td>
+              <td class="num-col mono">{{ ov.lines | length }}</td>
+              <td>{{ avail_badge(ov.overall_status, ov.ok_count, ov.partial_count, ov.missing_count, ov.lines | length) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state" style="margin-bottom: 20px;">
+      <h2 style="display: inline-flex; align-items: center; gap: 8px; justify-content: center;">{{ icon("clipboard-list", size=20) }} <span>{{ t("projects.empty_title") }}</span></h2>
+      <p>{{ t("projects.empty_body") }}</p>
+      {% if allow_create_project %}
+        <div style="margin-top: 12px;">
+          <button
+            type="button"
+            class="btn"
+            id="empty-state-new-project-btn"
+            style="min-block-size: var(--touch-min);"
+            @click="openNewProjectModal()"
+          >
+            {{ icon("plus", size=16) }} <span>{{ t("projects.new_project_btn") }}</span>
+          </button>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+
+  {% if allow_create_project %}
+    <div
+      class="project-modal-backdrop"
+      id="new-project-modal"
+      data-testid="new-project-modal"
+      x-show="newProjectOpen"
+      x-cloak
+      x-transition.opacity.duration.150ms
+      @click.self="closeNewProjectModal()"
+    >
+      <div
+        class="project-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-project-heading"
+      >
+        <div class="project-modal-header">
+          <h2 id="new-project-heading" class="project-modal-title">
+            {{ icon("plus", size=16) }} <span>{{ t("projects.create_title") }}</span>
+          </h2>
+          <button
+            type="button"
+            class="btn btn-icon-compact project-modal-close"
+            id="close-new-project-modal-btn"
+            aria-label="{{ t('common.close') }}"
+            @click="closeNewProjectModal()"
+          >
+            {{ icon("x", size=18) }}
+          </button>
+        </div>
+
+        <div class="project-modal-body">
+          {% if proj_error %}
+            <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 14px;">
+              <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{% if proj_error == "invalid_visibility" %}{{ t("projects.error_invalid_visibility") }}{% else %}{{ proj_error }}{% endif %}</span></strong>
+            </div>
+          {% endif %}
+
+          <form action="/projects/create" method="POST" id="new-project-form" @submit="isSubmitting = true">
+            <div class="field-group">
+              <label for="new-project-name">{{ t("projects.field_name") }} *</label>
+              <input
+                type="text"
+                id="new-project-name"
+                x-ref="projectNameInput"
+                name="name"
+                required
+                maxlength="160"
+                placeholder="{{ t('projects.field_name_example') }}"
+              >
+            </div>
+
+            <div class="field-group">
+              <label for="new-project-visibility">{{ t("projects.field_visibility") }}</label>
+              <select
+                id="new-project-visibility"
+                name="visibility"
+                x-model="visibility"
+                style="min-block-size: var(--touch-min);"
+              >
+                <option value="private" selected>{{ t("projects.visibility_private") }} — {{ t("projects.visibility_private_desc") }}</option>
+                <option value="public">{{ t("projects.visibility_public") }} — {{ t("projects.visibility_public_desc") }}</option>
+              </select>
+              <p
+                x-show="visibility === 'public'"
+                x-cloak
+                id="new-project-public-info"
+                style="margin: 6px 0 0; font-size: 0.8rem; color: var(--cyan); display: flex; align-items: center; gap: 6px;"
+              >
+                {{ icon("globe", size=14) }} <span>{{ t("projects.visibility_public_info") }}</span>
+              </p>
+            </div>
+
+            <div class="field-group">
+              <label for="new-project-desc">{{ t("projects.field_description") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
+              <textarea id="new-project-desc" name="description" rows="3"></textarea>
+            </div>
+
+            <div class="project-modal-footer">
+              <button
+                type="button"
+                class="btn"
+                id="cancel-new-project-btn"
+                style="min-block-size: var(--touch-min);"
+                @click="closeNewProjectModal()"
+              >
+                {{ t("common.cancel") }}
+              </button>
+              <button
+                type="submit"
+                class="btn btn-primary"
+                id="create-project-btn"
+                style="min-block-size: var(--touch-min);"
+                :disabled="isSubmitting"
+              >
+                {{ icon("plus", size=16) }} <span>{{ t("projects.create_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  {% endif %}
+</div>
 {% endblock %}

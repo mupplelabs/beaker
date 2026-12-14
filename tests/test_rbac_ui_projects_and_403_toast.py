@@ -998,3 +998,120 @@ async def test_project_detail_unified_header_two_tabs_and_standardized_primary_b
     assert ".project-settings-stack" in css and "max-inline-size: 48rem;" in css
     assert "@media (max-width: 820px)" in css
     assert "@media (max-width: 640px)" in css
+
+
+async def test_projects_overview_header_cta_and_new_project_modal_states(
+    rbac_env,
+) -> None:
+    client: AsyncClient = rbac_env["client"]
+    client.cookies.set("beaker_user", "alice")
+
+    # 1. Empty projects list without active filter -> header + New Project btn, no permanent panel, modal auto-opens
+    empty_resp = await client.get("/projects")
+    assert empty_resp.status_code == 200
+    empty_html = empty_resp.text
+    empty_main = empty_html[empty_html.index('class="projects-overview-shell"') : empty_html.index("</main>")]
+    assert 'class="page-header projects-page-header"' in empty_main
+    assert 'id="open-new-project-modal-btn"' in empty_main
+    assert 'id="new-project-modal"' in empty_main
+    assert "newProjectOpen: true" in empty_main
+    assert '<section class="panel"' not in empty_main
+    assert 'x-ref="projectNameInput"' in empty_main
+    assert 'id="new-project-visibility"' in empty_main
+    assert 'id="new-project-desc"' in empty_main
+    assert 'id="cancel-new-project-btn"' in empty_main
+    assert 'id="create-project-btn"' in empty_main
+    assert '@keydown.escape.window="if (newProjectOpen) { closeNewProjectModal(); }"' in empty_main
+    assert '@click.self="closeNewProjectModal()"' in empty_main
+
+    # Empty projects list WITH active filter -> modal does NOT auto-open
+    filtered_empty = await client.get("/projects?q=oscilloscope")
+    assert filtered_empty.status_code == 200
+    assert "newProjectOpen: false" in filtered_empty.text
+
+    # 2. Create project via POST /projects -> populated GET /projects keeps modal closed by default, ?new=1 opens it
+    created = await client.post(
+        "/projects",
+        data={
+            "name": "Modal Bench Multimeter",
+            "description": "Created from modal dialog",
+            "visibility": "public",
+        },
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+
+    pop_resp = await client.get("/projects")
+    assert pop_resp.status_code == 200
+    pop_html = pop_resp.text
+    pop_main = pop_html[pop_html.index('class="projects-overview-shell"') : pop_html.index("</main>")]
+    assert "Modal Bench Multimeter" in pop_main
+    assert 'id="projects-table"' in pop_main
+    assert "newProjectOpen: false" in pop_main
+    assert '<section class="panel"' not in pop_main
+
+    explicit_new = await client.get("/projects?new=1")
+    assert explicit_new.status_code == 200
+    assert "newProjectOpen: true" in explicit_new.text
+
+    err_resp = await client.get("/projects?error=invalid_visibility")
+    assert err_resp.status_code == 200
+    assert "newProjectOpen: true" in err_resp.text
+
+    # 3. Read-only viewer role without project:use / project:create hides + New Project CTA & modal;
+    #    custom role with project:create sees CTA & can POST /projects/create
+    async with rbac_env["factory"]() as session:
+        viewer_role = Role(
+            name="project_viewer_only",
+            description="Read-only project viewer",
+            permissions=["item:read", "project:read_public"],
+        )
+        creator_role = Role(
+            name="project_creator_custom",
+            description="Custom project:create role",
+            permissions=["item:read", "project:read", "project:create"],
+        )
+        session.add_all([viewer_role, creator_role])
+        await session.flush()
+        dave = User(
+            username="dave_ro",
+            display_name="Dave Viewer",
+            role_id=viewer_role.id,
+            password_hash=AuthService.hash_secret("pass"),
+            is_active=True,
+        )
+        erin = User(
+            username="erin_creator",
+            display_name="Erin Creator",
+            role_id=creator_role.id,
+            password_hash=AuthService.hash_secret("pass"),
+            is_active=True,
+        )
+        session.add_all([dave, erin])
+        await session.commit()
+
+    client.cookies.set("beaker_user", "dave_ro")
+    ro_resp = await client.get("/projects?new=1")
+    assert ro_resp.status_code == 200
+    assert "Modal Bench Multimeter" in ro_resp.text
+    assert 'id="open-new-project-modal-btn"' not in ro_resp.text
+    assert 'id="new-project-modal"' not in ro_resp.text
+    assert (await client.post("/projects", data={"name": "Nope"})).status_code == 403
+
+    client.cookies.set("beaker_user", "erin_creator")
+    creator_resp = await client.get("/projects")
+    assert creator_resp.status_code == 200
+    assert 'id="open-new-project-modal-btn"' in creator_resp.text
+    assert 'id="new-project-modal"' in creator_resp.text
+    c_post = await client.post(
+        "/projects/create",
+        data={"name": "Erin Logic Analyzer", "visibility": "private"},
+        follow_redirects=False,
+    )
+    assert c_post.status_code == 303
+
+    # 4. Verify modal design tokens in beaker.css
+    css_text = (await client.get("/static/css/beaker.css")).text
+    assert ".project-modal-dialog" in css_text
+    assert "max-inline-size: 32rem;" in css_text
+    assert "backdrop-filter: blur(6px);" in css_text

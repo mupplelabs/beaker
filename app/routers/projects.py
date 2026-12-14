@@ -90,6 +90,7 @@ async def projects_index(
     request: Request,
     error: str = Query(default=""),
     deleted: str = Query(default=""),
+    new: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -121,6 +122,23 @@ async def projects_index(
         project_roles[p.id] = await ProjectService.get_effective_project_role(
             session, p, current_user
         )
+    can_create_project = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("project:use", "project:create")
+    )
+    has_active_filter = any(
+        bool((request.query_params.get(key) or "").strip())
+        for key in ("q", "status", "visibility", "filter")
+    )
+    wants_new_modal = new.strip().lower() in ("1", "true", "yes", "on")
+    open_new_project_modal = bool(
+        can_create_project
+        and (
+            wants_new_modal
+            or bool(error)
+            or (len(overviews) == 0 and not has_active_filter)
+        )
+    )
     ctx = await _base_context(
         request,
         session,
@@ -132,6 +150,8 @@ async def projects_index(
         project_statuses=[s.value for s in ProjectStatus],
         proj_error=error,
         proj_deleted=bool(deleted),
+        can_create_project=can_create_project,
+        open_new_project_modal=open_new_project_modal,
     )
     return templates.TemplateResponse(request, "projects.html", ctx)
 
@@ -143,8 +163,15 @@ async def create_project(
     description: str = Form(default=""),
     visibility: str = Form(default="private"),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> RedirectResponse:
+    if current_user.role.name == "guest" or not current_user.has_any_permission(
+        "project:use", "project:create"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: project:use",
+        )
     try:
         project = await ProjectService.create_project(
             session,

@@ -4013,6 +4013,105 @@ dialog::backdrop {
   }
 }
 
+/* ==========================================================================
+   Projects Overview Header CTA & New Project Modal Dialog
+   ========================================================================== */
+.projects-page-header {
+  align-items: center;
+}
+
+.projects-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.project-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(3, 7, 18, 0.74);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  overflow-y: auto;
+}
+
+.project-modal-dialog {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-faint);
+  border-radius: 12px;
+  inline-size: 100%;
+  max-inline-size: 32rem;
+  max-block-size: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-popover);
+}
+
+.project-modal-header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-faint);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.project-modal-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-bright);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-modal-close {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.project-modal-body {
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.project-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 4px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .projects-page-header {
+    align-items: flex-start;
+  }
+
+  .project-modal-backdrop {
+    padding: 12px;
+  }
+
+  .project-modal-header,
+  .project-modal-body {
+    padding-inline: 16px;
+  }
+}
+
 /* Native <progress> bar styled per Modern Web Guidance */
 progress.beaker-progress {
   appearance: none;
