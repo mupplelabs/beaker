@@ -9,7 +9,7 @@
 {% set eff_role = effective_project_role if effective_project_role is defined else ("owner" if allow_manage_collabs else ("editor" if allow_edit_proj else "viewer")) %}
 {% set qp_tab = request.query_params.get("tab", "") if request is defined else "" %}
 {% set settings_saved_flags = ("updated", "collaborator_added", "collaborator_role_updated", "collaborator_removed", "visibility_updated") %}
-{% set settings_error_flags = ("user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}
+{% set settings_error_flags = ("empty_name", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}
 {% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else "bom" %}
 
 <div class="project-detail-shell" x-data="{ activeTab: '{{ initial_tab }}' }">
@@ -32,7 +32,7 @@
           {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
         </span>
         {% if project_owner is defined and project_owner and project.owner_user_id != current_user.id %}
-          <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ project_owner.display_name or project_owner.username }}</span></span>
+          <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ t("projects.badge_shared_by", owner=project_owner.display_name or project_owner.username) }}</span></span>
         {% endif %}
       </div>
 
@@ -86,13 +86,13 @@
   {# ---------- Feedback banners (PRG flags) ---------- #}
   {% if proj_saved %}
     <div class="alert-banner alert-banner-emerald" role="status">
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.saved_" ~ proj_saved) }}</span></strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ proj_saved_msg if (proj_saved_msg is defined and proj_saved_msg) else t("projects.saved_" ~ proj_saved) }}</span></strong>
     </div>
   {% endif %}
   {% if proj_error %}
     <div class="alert-banner alert-banner-amber" role="alert">
       <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }}
-        <span>{% if proj_error in ("item_not_found", "invalid_quantity", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}{{ t("projects.error_" ~ proj_error) }}{% else %}{{ proj_error }}{% endif %}</span>
+        <span>{{ proj_error_msg if (proj_error_msg is defined and proj_error_msg) else t("projects.error_" ~ proj_error) }}</span>
       </strong>
     </div>
   {% endif %}
@@ -203,7 +203,7 @@
                 action="/projects/{{ project.id }}/checkout"
                 method="POST"
                 id="project-checkout-form"
-                onsubmit="return window.confirm({{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }});"
+                onsubmit="return window.confirm(window.beakerT ? window.beakerT('projects.checkout_confirm', { name: {{ project.name | tojson | forceescape }} }) : {{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }});"
                 style="margin: 0; display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap;"
               >
                 {% if can_trigger_hardware and hw_capable_bin_count %}
@@ -245,7 +245,7 @@
           </div>
           <div class="field-group">
             <label for="bom-notes-new">{{ t("projects.field_designators") }} <span style="color: var(--text-secondary); font-weight: 400;">({{ t("projects.optional") }})</span></label>
-            <input type="text" id="bom-notes-new" name="notes" maxlength="255" placeholder="R1, R2, R5" class="mono">
+            <input type="text" id="bom-notes-new" name="notes" maxlength="255" placeholder="{{ t('projects.field_designators_placeholder') }}" class="mono">
           </div>
           <button type="submit" class="btn btn-primary" id="bom-add-btn" style="min-block-size: var(--touch-min); white-space: nowrap;">
             {{ icon("plus", size=15) }} <span>{{ t("projects.add_line_btn") }}</span>
@@ -541,7 +541,8 @@
       {# Card 3: Danger Zone (Calm surface + 1px solid var(--danger), Owner & Admin only) #}
       {% if allow_manage_collabs %}
         {% set next_vis = "public" if proj_vis == "private" else "private" %}
-        {% set vis_confirm_msg = t("projects.danger_visibility_confirm_to_public", name=project.name) if proj_vis == "private" else t("projects.danger_visibility_confirm_to_private", name=project.name) %}
+        {% set vis_confirm_key = "projects.danger_visibility_confirm_to_public" if proj_vis == "private" else "projects.danger_visibility_confirm_to_private" %}
+        {% set vis_confirm_msg = t(vis_confirm_key, name=project.name) %}
         <section
           class="project-card project-danger-card"
           id="project-danger-zone"
@@ -580,7 +581,7 @@
                   id="project-public-visibility-switch"
                   aria-label="{{ t('projects.danger_visibility_title') }}"
                   {% if proj_vis == "public" %}checked{% endif %}
-                  onchange="if (!window.confirm({{ vis_confirm_msg | tojson | forceescape }})) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
+                  onchange="const msg = window.beakerT ? window.beakerT('{{ vis_confirm_key }}', { name: {{ project.name | tojson | forceescape }} }) : {{ vis_confirm_msg | tojson | forceescape }}; if (!window.confirm(msg)) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
                 >
                 <span class="settings-switch-track" aria-hidden="true"></span>
               </label>
@@ -601,7 +602,7 @@
               method="POST"
               id="project-delete-form"
               style="margin: 0;"
-              onsubmit="return window.confirm({{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
+              onsubmit="return window.confirm(window.beakerT ? window.beakerT('projects.delete_confirm', { name: {{ project.name | tojson | forceescape }} }) : {{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
             >
               <button
                 type="submit"

@@ -23,10 +23,65 @@ from app.services import (
     LocationHardwareService,
     ProjectService,
     get_current_user,
+    get_i18n_service,
     require_permission,
 )
 
 router = APIRouter(tags=["projects"])
+
+_KNOWN_PROJECT_SAVED_CODES: frozenset[str] = frozenset(
+    {
+        "created",
+        "updated",
+        "bom_added",
+        "bom_updated",
+        "bom_removed",
+        "collaborator_added",
+        "collaborator_role_updated",
+        "collaborator_removed",
+        "visibility_updated",
+    }
+)
+
+_KNOWN_PROJECT_ERROR_CODES: frozenset[str] = frozenset(
+    {
+        "empty_name",
+        "item_not_found",
+        "invalid_quantity",
+        "user_not_found",
+        "owner_is_already_member",
+        "collaborator_not_found",
+        "invalid_collaborator_role",
+        "invalid_visibility",
+    }
+)
+
+
+def _normalize_project_error_code(raw: str) -> str:
+    clean = (raw or "").strip()
+    if not clean:
+        return ""
+    if clean == "Project name must not be empty":
+        return "empty_name"
+    return clean
+
+
+def _resolve_project_saved_message(saved: str, locale: str) -> str:
+    code = (saved or "").strip()
+    if not code:
+        return ""
+    if code in _KNOWN_PROJECT_SAVED_CODES:
+        return get_i18n_service().translate(f"projects.saved_{code}", locale=locale)
+    return code
+
+
+def _resolve_project_error_message(error: str, locale: str) -> str:
+    code = _normalize_project_error_code(error)
+    if not code:
+        return ""
+    if code in _KNOWN_PROJECT_ERROR_CODES:
+        return get_i18n_service().translate(f"projects.error_{code}", locale=locale)
+    return code
 
 
 def _parse_qty(raw: str) -> float | None:
@@ -139,6 +194,8 @@ async def projects_index(
             or (len(overviews) == 0 and not has_active_filter)
         )
     )
+    norm_error = _normalize_project_error_code(error)
+    i18n = get_i18n_service()
     ctx = await _base_context(
         request,
         session,
@@ -148,8 +205,10 @@ async def projects_index(
         project_owners=owners_by_id,
         project_roles=project_roles,
         project_statuses=[s.value for s in ProjectStatus],
-        proj_error=error,
+        proj_error=norm_error,
+        proj_error_msg=_resolve_project_error_message(norm_error, locale),
         proj_deleted=bool(deleted),
+        proj_deleted_msg=i18n.translate("projects.deleted_msg", locale=locale) if deleted else "",
         can_create_project=can_create_project,
         open_new_project_modal=open_new_project_modal,
     )
@@ -181,7 +240,7 @@ async def create_project(
             owner_user_id=current_user.id,
         )
     except ValueError as exc:
-        return _redirect(None, error=str(exc))
+        return _redirect(None, error=_normalize_project_error_code(str(exc)))
     return _redirect(project.id, saved="created")
 
 
@@ -264,6 +323,7 @@ async def project_detail(
             if loc.id is not None and st.quantity > 0 and loc.id not in lit_capable_ids:
                 if LocationHardwareService.resolve_target(loc, hw_cfg) is not None:
                     lit_capable_ids.append(loc.id)
+    norm_error = _normalize_project_error_code(error)
     ctx = await _base_context(
         request,
         session,
@@ -281,7 +341,9 @@ async def project_detail(
         project_statuses=[s.value for s in ProjectStatus],
         hw_capable_bin_count=len(lit_capable_ids),
         proj_saved=saved,
-        proj_error=error,
+        proj_saved_msg=_resolve_project_saved_message(saved, locale),
+        proj_error=norm_error,
+        proj_error_msg=_resolve_project_error_message(norm_error, locale),
         flagged_count=flagged,
         checked_out_qty=checked_out,
         short_count=short,
@@ -382,7 +444,7 @@ async def update_project(
     except ValueError as exc:
         if "not found" in str(exc).lower():
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return _redirect(project_id, error=str(exc))
+        return _redirect(project_id, error=_normalize_project_error_code(str(exc)))
     return _redirect(project_id, saved="updated")
 
 

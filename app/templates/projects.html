@@ -69,12 +69,12 @@
 
   {% if proj_error %}
     <div class="alert-banner alert-banner-amber" role="alert">
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{% if proj_error == "invalid_visibility" %}{{ t("projects.error_invalid_visibility") }}{% else %}{{ proj_error }}{% endif %}</span></strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ proj_error_msg if (proj_error_msg is defined and proj_error_msg) else t("projects.error_" ~ proj_error) }}</span></strong>
     </div>
   {% endif %}
   {% if proj_deleted %}
     <div class="alert-banner alert-banner-emerald" role="status">
-      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("projects.deleted_msg") }}</span></strong>
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ proj_deleted_msg if (proj_deleted_msg is defined and proj_deleted_msg) else t("projects.deleted_msg") }}</span></strong>
     </div>
   {% endif %}
 
@@ -177,7 +177,7 @@
         <div class="project-modal-body">
           {% if proj_error %}
             <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 14px;">
-              <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{% if proj_error == "invalid_visibility" %}{{ t("projects.error_invalid_visibility") }}{% else %}{{ proj_error }}{% endif %}</span></strong>
+              <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ proj_error_msg if (proj_error_msg is defined and proj_error_msg) else t("projects.error_" ~ proj_error) }}</span></strong>
             </div>
           {% endif %}
 

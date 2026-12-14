@@ -523,8 +523,8 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     assert 'id="project-collaborators-panel"' in a_detail.text
     assert 'id="project-collaborator-add-form"' in a_detail.text
     assert 'data-testid="collab-empty-row"' in a_detail.text
-    assert "No collaborators added yet." in a_detail.text
-    assert "Private project — Only you, direct collaborators, and workshop admins can see this project." in a_detail.text
+    assert "Noch keine Mitwirkenden hinzugefügt." in a_detail.text
+    assert "Privates Projekt — Nur du, direkte Mitwirkende und Werkstatt-Admins können dieses Projekt sehen." in a_detail.text
     assert 'id="project-danger-zone"' in a_detail.text
 
     # 3. Carol (maintainer): sees NO projects until invited
@@ -567,7 +567,7 @@ async def test_project_and_bom_visibility_restricted_to_owner_collaborators_and_
     a_detail_no_cand = await client.get(f"/projects/{alice_pid}")
     assert 'id="project-collaborator-add-form"' in a_detail_no_cand.text
     assert 'data-testid="collab-no-candidates-hint"' in a_detail_no_cand.text
-    assert "No additional active workshop users available — create users in Admin & Settings first." in a_detail_no_cand.text
+    assert "Keine weiteren aktiven Werkstatt-Nutzer verfügbar — lege zuerst Nutzer unter Admin & Einstellungen an." in a_detail_no_cand.text
     await client.post(
         f"/projects/{alice_pid}/collaborators/{system_user.id}/remove",
         follow_redirects=False,
@@ -785,10 +785,10 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     a_pub_detail = await client.get(f"/projects/{pub_id}")
     assert a_pub_detail.status_code == 200
     assert 'data-testid="project-public-info"' in a_pub_detail.text
-    assert "Public project — Visible to all active workshop members as Viewers; only you and Editor collaborators can edit or checkout parts." in a_pub_detail.text
+    assert "Öffentliches Projekt — Für alle aktiven Werkstatt-Mitglieder als Betrachter sichtbar; nur du und Bearbeiter können das Projekt bearbeiten oder Bauteile ausbuchen." in a_pub_detail.text
     assert 'id="edit-project-visibility"' not in a_pub_detail.text
     assert 'id="project-danger-zone"' in a_pub_detail.text
-    assert "This project is currently public." in a_pub_detail.text
+    assert "Dieses Projekt ist derzeit öffentlich." in a_pub_detail.text
     assert 'id="project-public-visibility-switch"' in a_pub_detail.text
     assert 'role="switch"' in a_pub_detail.text
     assert f'action="/projects/{pub_id}/visibility"' in a_pub_detail.text
@@ -927,8 +927,8 @@ async def test_project_private_vs_public_visibility_roles_ui_and_mutation_guards
     assert toggle_to_priv.status_code == 303
 
     adm_priv_detail = await client.get(f"/projects/{pub_id}")
-    assert "This project is currently private." in adm_priv_detail.text
-    assert "Private project — Only you, direct collaborators, and workshop admins can see this project." in adm_priv_detail.text
+    assert "Dieses Projekt ist derzeit privat." in adm_priv_detail.text
+    assert "Privates Projekt — Nur du, direkte Mitwirkende und Werkstatt-Admins können dieses Projekt sehen." in adm_priv_detail.text
 
     # Bob immediately loses Viewer access once switched back to private
     client.cookies.set("beaker_user", "bob")
@@ -1115,3 +1115,233 @@ async def test_projects_overview_header_cta_and_new_project_modal_states(
     assert ".project-modal-dialog" in css_text
     assert "max-inline-size: 32rem;" in css_text
     assert "backdrop-filter: blur(6px);" in css_text
+
+
+async def test_projects_full_bilingual_i18n_parity_en_and_de(rbac_env) -> None:
+    import re
+
+    from app.services.i18n_service import get_i18n_service
+
+    get_i18n_service().reload()
+    repo_root = Path(__file__).resolve().parents[1]
+    en_data = json.loads((repo_root / "app" / "locales" / "en.json").read_text(encoding="utf-8"))
+    de_data = json.loads((repo_root / "app" / "locales" / "de.json").read_text(encoding="utf-8"))
+
+    en_proj: dict[str, str] = en_data["projects"]
+    de_proj: dict[str, str] = de_data["projects"]
+
+    # 1. Exact key set parity and placeholder parity between en.json and de.json
+    assert set(en_proj.keys()) == set(de_proj.keys())
+    placeholder_re = re.compile(r"\{[a-zA-Z0-9_]+\}")
+    for key, en_val in en_proj.items():
+        de_val = de_proj[key]
+        assert isinstance(en_val, str) and en_val.strip(), f"Empty en.json projects.{key}"
+        assert isinstance(de_val, str) and de_val.strip(), f"Empty de.json projects.{key}"
+        assert set(placeholder_re.findall(en_val)) == set(
+            placeholder_re.findall(de_val)
+        ), f"Placeholder mismatch in projects.{key}: {en_val!r} vs {de_val!r}"
+
+    client: AsyncClient = rbac_env["client"]
+    item_id: int = rbac_env["item_id"]
+    client.cookies.set("beaker_user", "alice")
+
+    # Create a public project (with BOM line) and an empty private project to exercise all badges & states
+    p1_resp = await client.post(
+        "/projects/create",
+        data={
+            "name": "Bilingual Logic Probe",
+            "description": "40MHz CMOS probe",
+            "visibility": "public",
+        },
+        follow_redirects=False,
+    )
+    assert p1_resp.status_code == 303
+    p1_id = int(p1_resp.headers["location"].split("?")[0].rsplit("/", 1)[1])
+
+    await client.post(
+        f"/projects/{p1_id}/bom/add",
+        data={"item_ref": str(item_id), "required_quantity": "2", "notes": "U1"},
+        follow_redirects=False,
+    )
+
+    p2_resp = await client.post(
+        "/projects/create",
+        data={"name": "Empty Draft Board", "visibility": "private"},
+        follow_redirects=False,
+    )
+    assert p2_resp.status_code == 303
+    p2_id = int(p2_resp.headers["location"].split("?")[0].rsplit("/", 1)[1])
+
+    # 2. English view (`beaker_locale=en`) renders English strings and localized flash banners
+    client.cookies.set("beaker_locale", "en")
+    en_index = (await client.get("/projects?deleted=1")).text
+    for expected_en in (
+        "Projects &amp; BOMs",
+        "New Project",
+        "Project name",
+        "Visibility",
+        "Private",
+        "Public",
+        "Description",
+        "BOM lines",
+        "Availability",
+        "No parts yet",
+        "Project deleted.",
+    ):
+        assert expected_en in en_index, f"Missing EN index string: {expected_en}"
+
+    en_detail = (await client.get(f"/projects/{p1_id}?saved=visibility_updated")).text
+    for expected_en_detail in (
+        "All projects",
+        "Planning",
+        "Public",
+        "Owner",
+        "Stock availability",
+        "Bill of Materials",
+        "Part (code or name)",
+        "Required",
+        "Designators / notes",
+        "Add Part",
+        "Checkout BOM",
+        "Access &amp; Settings",
+        "Access &amp; Collaborators",
+        "Add people",
+        "Manage access",
+        "No collaborators added yet.",
+        "Project settings",
+        "Save Project",
+        "Danger Zone",
+        "Change project visibility",
+        "This project is currently public.",
+        "Delete project",
+        "Permanently delete this project and its BOM. This cannot be undone.",
+        "Project visibility updated.",
+    ):
+        assert expected_en_detail in en_detail, f"Missing EN detail string: {expected_en_detail}"
+
+    # 3. German view (`beaker_locale=de`) renders full German UI & flash banners with zero leftover EN labels
+    client.cookies.set("beaker_locale", "de")
+    de_index_resp = await client.get("/projects?deleted=1")
+    assert de_index_resp.status_code == 200
+    de_index_full = de_index_resp.text
+    de_index_main = de_index_full[
+        de_index_full.index('class="projects-overview-shell"') : de_index_full.index("</main>")
+    ]
+    for expected_de in (
+        "Projekte &amp; Stücklisten",
+        "Neues Projekt",
+        "Projektname",
+        "Sichtbarkeit",
+        "Privat",
+        "Öffentlich",
+        "Beschreibung",
+        "Positionen",
+        "Verfügbarkeit",
+        "Noch keine Teile",
+        "Projekt gelöscht.",
+        "Planung",
+        "Eigentümer",
+    ):
+        assert expected_de in de_index_main, f"Missing DE index string: {expected_de}"
+
+    for forbidden_en_in_de_index in (
+        "Projects &amp; BOMs",
+        "New Project",
+        "Create Project",
+        "Project name",
+        "BOM lines",
+        "No parts yet",
+        "Visibility (Sichtbarkeit)",
+        ">Private<",
+        ">Public<",
+        ">Owner<",
+        ">Editor<",
+        ">Viewer<",
+    ):
+        assert (
+            forbidden_en_in_de_index not in de_index_main
+        ), f"Untranslated EN string leaked in DE /projects: {forbidden_en_in_de_index}"
+
+    # Empty project name POST redirects to /projects?error=empty_name -> German error message
+    empty_name_post = await client.post("/projects/create", data={"name": "   "}, follow_redirects=False)
+    assert empty_name_post.status_code == 303
+    assert "error=empty_name" in empty_name_post.headers["location"]
+    de_err_page = (await client.get(empty_name_post.headers["location"])).text
+    assert "Der Projektname darf nicht leer sein." in de_err_page
+    assert "Project name must not be empty" not in de_err_page
+
+    de_detail_full = (await client.get(f"/projects/{p1_id}?saved=visibility_updated")).text
+    de_detail_main = de_detail_full[
+        de_detail_full.index('class="project-detail-shell"') : de_detail_full.index("</main>")
+    ]
+    for expected_de_detail in (
+        "Alle Projekte",
+        "Planung",
+        "Öffentlich",
+        "Eigentümer",
+        "Stücklisten-Positionen",
+        "Bestandsverfügbarkeit",
+        "Stückliste",
+        "Bauteil (Code oder Name)",
+        "Benötigt",
+        "Referenzen / Notizen",
+        "Bauteil hinzufügen",
+        "Stückliste ausbuchen",
+        "Zugriff &amp; Einstellungen",
+        "Zugriff &amp; Mitwirkende",
+        "Personen hinzufügen",
+        "Zugriff verwalten",
+        "Noch keine Mitwirkenden hinzugefügt.",
+        "Projekteinstellungen",
+        "Projekt speichern",
+        "Gefahrenbereich",
+        "Projektsichtbarkeit ändern",
+        "Dieses Projekt ist derzeit öffentlich.",
+        "Projekt löschen",
+        "Dieses Projekt und seine Stückliste dauerhaft löschen. Dies kann nicht rückgängig gemacht werden.",
+        "Projektsichtbarkeit aktualisiert.",
+    ):
+        assert (
+            expected_de_detail in de_detail_main
+        ), f"Missing DE detail string: {expected_de_detail}"
+
+    for forbidden_en_in_de_detail in (
+        "All projects",
+        "Stock availability",
+        "Bill of Materials",
+        "Bill of materials",
+        "This BOM is empty",
+        "Part (code or name)",
+        "Designators / notes",
+        "Add Part",
+        "Checkout BOM",
+        "Check Out Project",
+        "Access &amp; Settings",
+        "Access &amp; Collaborators",
+        "Add people",
+        "Manage access",
+        "No collaborators added yet.",
+        "Project settings",
+        "Save Project",
+        "Danger Zone",
+        "Change project visibility",
+        "This project is currently public.",
+        "This project is currently private.",
+        "Delete project",
+        "Permanently delete this project and its BOM.",
+        "Project visibility updated.",
+        ">Owner<",
+        ">Editor<",
+        ">Viewer<",
+        ">Public<",
+        ">Private<",
+    ):
+        assert (
+            forbidden_en_in_de_detail not in de_detail_main
+        ), f"Untranslated EN string leaked in DE /projects/{{id}}: {forbidden_en_in_de_detail}"
+
+    # Empty BOM state in German on p2_id + window.BEAKER_I18N dictionary check
+    de_empty_bom = (await client.get(f"/projects/{p2_id}")).text
+    assert "Diese Stückliste ist leer" in de_empty_bom
+    assert "Noch keine Teile" in de_empty_bom
+    assert '"checkout_btn": "Stückliste ausbuchen"' in de_empty_bom or '"checkout_btn":"Stückliste ausbuchen"' in de_empty_bom
