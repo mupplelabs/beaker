@@ -95,10 +95,14 @@
             {% set p_owner = project_owners.get(p.owner_user_id) if project_owners is defined else none %}
             {% set p_vis = (p.visibility or "private") | lower %}
             {% set eff_role = project_roles.get(p.id, "viewer") if project_roles is defined else ("owner" if p.owner_user_id == current_user.id else "viewer") %}
-            <tr data-project-id="{{ p.id }}">
+            <tr
+              data-project-id="{{ p.id }}"
+              class="project-table-row"
+              @click="if (!window.getSelection()?.toString()) window.location.href = '/projects/{{ p.id }}'"
+            >
               <td>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <a href="/projects/{{ p.id }}" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">{{ p.name }}</a>
+                  <a href="/projects/{{ p.id }}" class="project-row-title-link" @click.stop>{{ p.name }}</a>
                   {% if p_vis == "public" %}
                     <span class="badge badge-info mono" data-project-visibility="public" style="font-size: 0.7rem;">{{ icon("globe", size=12) }} <span>{{ t("projects.visibility_public") }}</span></span>
                   {% else %}

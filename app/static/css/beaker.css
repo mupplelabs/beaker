@@ -4027,6 +4027,33 @@ dialog::backdrop {
   flex-shrink: 0;
 }
 
+.project-table-row {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.project-table-row td {
+  block-size: var(--touch-min);
+  transition: background-color 0.15s ease;
+}
+
+.project-table-row:hover,
+.project-table-row:hover td {
+  background-color: var(--bg-secondary);
+}
+
+.project-row-title-link {
+  font-weight: 700;
+  color: var(--text-bright);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.project-table-row:hover .project-row-title-link,
+.project-row-title-link:focus-visible {
+  color: var(--accent-primary);
+}
+
 .project-modal-backdrop {
   position: fixed;
   inset: 0;

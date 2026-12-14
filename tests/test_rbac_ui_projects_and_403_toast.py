@@ -1040,6 +1040,7 @@ async def test_projects_overview_header_cta_and_new_project_modal_states(
         follow_redirects=False,
     )
     assert created.status_code == 303
+    created_pid = int(created.headers["location"].split("?")[0].rsplit("/", 1)[1])
 
     pop_resp = await client.get("/projects")
     assert pop_resp.status_code == 200
@@ -1049,6 +1050,12 @@ async def test_projects_overview_header_cta_and_new_project_modal_states(
     assert 'id="projects-table"' in pop_main
     assert "newProjectOpen: false" in pop_main
     assert '<section class="panel"' not in pop_main
+    assert 'class="project-table-row"' in pop_main
+    assert (
+        f"@click=\"if (!window.getSelection()?.toString()) window.location.href = '/projects/{created_pid}'\""
+        in pop_main
+    )
+    assert f'<a href="/projects/{created_pid}" class="project-row-title-link" @click.stop>' in pop_main
 
     explicit_new = await client.get("/projects?new=1")
     assert explicit_new.status_code == 200
@@ -1110,11 +1117,15 @@ async def test_projects_overview_header_cta_and_new_project_modal_states(
     )
     assert c_post.status_code == 303
 
-    # 4. Verify modal design tokens in beaker.css
+    # 4. Verify modal and clickable-row design tokens in beaker.css
     css_text = (await client.get("/static/css/beaker.css")).text
     assert ".project-modal-dialog" in css_text
     assert "max-inline-size: 32rem;" in css_text
     assert "backdrop-filter: blur(6px);" in css_text
+    assert ".project-table-row" in css_text
+    assert "background-color: var(--bg-secondary);" in css_text
+    assert ".project-table-row:hover .project-row-title-link" in css_text
+    assert "color: var(--accent-primary);" in css_text
 
 
 async def test_projects_full_bilingual_i18n_parity_en_and_de(rbac_env) -> None:
