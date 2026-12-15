@@ -19,13 +19,6 @@
       <span>{{ t("admin.saved_role_saved") }}</span>
     </strong>
   </div>
-{% elif saved == "plugin_toggled" %}
-  <div class="alert-banner alert-banner-emerald" role="status">
-    <strong style="display: inline-flex; align-items: center; gap: 6px;">
-      {{ icon("check", size=16) }}
-      <span>{{ t("admin.saved_plugin_toggled") }}</span>
-    </strong>
-  </div>
 {% endif %}
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
@@ -375,64 +368,5 @@
         <span>{{ t("admin.role_create_btn") }}</span>
       </button>
     </form>
-  </section>
-{% endif %}
-
-{% if is_sys_admin %}
-  <!-- Section 3: Domain Plugin Manager (SystemSetting dynamic enable/disable) -->
-  <section class="settings-card" id="admin-plugin-manager-card" aria-labelledby="admin-plugins-heading">
-    <div class="settings-card-header">
-      <div>
-        <h2 id="admin-plugins-heading" class="settings-card-title">
-          {{ icon("plug", size=17) }}
-          <span>{{ t("admin.plugins_heading") }}</span>
-        </h2>
-        <p class="settings-card-subtitle">{{ t("admin.plugins_subheading") }}</p>
-      </div>
-    </div>
-
-    {% for plug in admin_plugins %}
-      <div class="settings-row" data-plugin-row="{{ plug.name }}" data-plugin-enabled="{{ 'true' if plug.enabled else 'false' }}">
-        <div class="settings-row-info">
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            {{ icon(plug.icon, size=17) }}
-            <span class="settings-row-title">{{ plug.display_name }}</span>
-            <span class="badge mono">{{ plug.name }}</span>
-            {% if plug.enabled %}
-              <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
-            {% else %}
-              <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
-            {% endif %}
-          </div>
-          {% if plug.description %}
-            <p class="settings-row-desc">{{ plug.description }}</p>
-          {% endif %}
-          <p class="settings-row-desc mono" style="margin-block-start: 2px;">
-            {{ t("admin.plugin_stats_line", version=plug.version, attrs=plug.attributes_count, tools=plug.tools_count, items=plug.items_count) }}
-          </p>
-        </div>
-
-        <div class="settings-row-control">
-          <form
-            action="/admin/plugins/{{ plug.name }}/toggle"
-            method="POST"
-            hx-post="/admin/plugins/{{ plug.name }}/toggle"
-            hx-target="#admin-pane-users"
-            hx-swap="innerHTML"
-          >
-            <input type="hidden" name="enabled" value="{{ 'false' if plug.enabled else 'true' }}">
-            <button
-              type="submit"
-              class="btn {{ '' if plug.enabled else 'btn-primary' }}"
-              data-testid="toggle-plugin-{{ plug.name }}"
-              style="min-block-size: var(--touch-min);"
-              hx-disabled-elt="this"
-            >
-              <span>{{ t("admin.plugin_disable_btn") if plug.enabled else t("admin.plugin_enable_btn") }}</span>
-            </button>
-          </form>
-        </div>
-      </div>
-    {% endfor %}
   </section>
 {% endif %}

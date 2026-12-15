@@ -141,6 +141,7 @@ async def test_first_run_bootstrap_from_env_credentials(
             admin_page = await client.get("/admin")
             assert admin_page.status_code == 200
             assert 'id="admin-tab-users"' in admin_page.text
+            assert 'id="admin-tab-plugins"' in admin_page.text
             assert 'id="admin-tab-partlens"' in admin_page.text
     finally:
         await dispose_engine()
@@ -413,6 +414,7 @@ async def test_admin_users_roles_allowed_plugin_types_and_plugin_manager(
             )
             assert htmx_create_user.status_code == 200
             assert "@screw_sam" in htmx_create_user.text
+            assert 'id="admin-plugin-manager-card"' not in htmx_create_user.text
 
             # Duplicate PIN on another active user is rejected cleanly
             dup_pin = await client.post(
@@ -506,6 +508,19 @@ async def test_admin_users_roles_allowed_plugin_types_and_plugin_manager(
             plugins_before = (await client.get("/api/admin/plugins")).json()
             assert {p["name"] for p in plugins_before} >= {"electronics", "fasteners"}
 
+            plugins_tab_page = await client.get("/admin?tab=plugins")
+            assert plugins_tab_page.status_code == 200
+            assert 'id="admin-tab-plugins"' in plugins_tab_page.text
+            assert 'id="admin-pane-plugins"' in plugins_tab_page.text
+
+            # Reload plugins via HTMX form inside dedicated Plugins tab
+            reload_plugins_resp = await client.post(
+                "/admin/plugins/reload",
+                headers={"HX-Request": "true"},
+            )
+            assert reload_plugins_resp.status_code == 200
+            assert 'id="admin-plugin-manager-card"' in reload_plugins_resp.text
+
             # Disable 'fasteners' plugin via HTMX form
             disable_fast = await client.post(
                 "/admin/plugins/fasteners/toggle",
@@ -513,6 +528,7 @@ async def test_admin_users_roles_allowed_plugin_types_and_plugin_manager(
                 headers={"HX-Request": "true"},
             )
             assert disable_fast.status_code == 200
+            assert 'hx-target="#admin-pane-plugins"' in disable_fast.text
             assert 'data-plugin-row="fasteners" data-plugin-enabled="false"' in disable_fast.text
 
             # Creating new fasteners items or running fasteners workbench tools is now blocked even for admin

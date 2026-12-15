@@ -3396,6 +3396,8 @@ async def _admin_context(
         allowed_tabs.append("partlens")
     if can_manage_users or can_manage_roles or is_sys_admin:
         allowed_tabs.append("users")
+    if is_sys_admin:
+        allowed_tabs.append("plugins")
 
     tab_aliases = {
         "general": "kiosk",
@@ -3408,7 +3410,9 @@ async def _admin_context(
         "dataset": "partlens",
         "rbac": "users",
         "roles": "users",
-        "plugins": "users",
+        "module": "plugins",
+        "modules": "plugins",
+        "domain-plugins": "plugins",
     }
     norm_tab = tab_aliases.get((tab or "").strip().lower(), (tab or "").strip().lower())
     active_tab = norm_tab if norm_tab in allowed_tabs else allowed_tabs[0]
@@ -4674,6 +4678,9 @@ async def update_admin_role_form(
     return RedirectResponse(url="/admin?tab=users&saved=role_saved", status_code=303)
 
 
+# --- /admin Tab: Domain Plugins ---
+
+
 @router.post("/admin/plugins/{domain}/toggle")
 async def toggle_admin_plugin_form(
     domain: str,
@@ -4694,14 +4701,37 @@ async def toggle_admin_plugin_form(
         )
     except ValueError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
-            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
 
     if request.headers.get("HX-Request") == "true":
-        ctx = await _admin_context(request, session, current_user, tab="users", saved="plugin_toggled")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-    return RedirectResponse(url="/admin?tab=users&saved=plugin_toggled", status_code=303)
+        ctx = await _admin_context(request, session, current_user, tab="plugins", saved="plugin_toggled")
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_toggled", status_code=303)
+
+
+@router.post("/admin/plugins/reload")
+async def reload_admin_plugins_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    get_plugin_loader_service().reload_plugins()
+    get_tool_loader_service().reload_tools()
+    get_footprint_service().reload()
+    get_i18n_service().reload()
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="plugins",
+            saved="plugins_reloaded",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugins_reloaded", status_code=303)
 
 
 # --- /admin Tab: PartLens Sync & Export Queue ---

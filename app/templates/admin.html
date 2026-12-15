@@ -187,6 +187,26 @@
           <span>{{ t("admin.tab_users") }}</span>
         </button>
       {% endif %}
+
+      {% if "plugins" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-plugins"
+          aria-controls="admin-tabpanel-plugins"
+          data-tab-key="plugins"
+          class="admin-nav-item"
+          :class="activeTab === 'plugins' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'plugins' else 'false' }}"
+          :aria-selected="activeTab === 'plugins' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'plugins' else '-1' }}"
+          :tabindex="activeTab === 'plugins' ? '0' : '-1'"
+          @click.prevent="selectTab('plugins', false)"
+        >
+          {{ icon("plug", size=16) }}
+          <span>{{ t("admin.tab_plugins") }}</span>
+        </button>
+      {% endif %}
     </aside>
 
     <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
@@ -333,6 +353,23 @@
             {% set saved = full_saved if active_tab == "users" else "" %}
             {% set error_msg = full_error if active_tab == "users" else "" %}
             {% include "partials/admin_tab_users.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "plugins" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-plugins"
+          role="tabpanel"
+          aria-labelledby="admin-tab-plugins"
+          data-tab-key="plugins"
+          x-show="activeTab === 'plugins'"
+          {% if active_tab != "plugins" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-plugins">
+            {% set saved = full_saved if active_tab == "plugins" else "" %}
+            {% set error_msg = full_error if active_tab == "plugins" else "" %}
+            {% include "partials/admin_tab_plugins.html" %}
           </div>
         </div>
       {% endif %}

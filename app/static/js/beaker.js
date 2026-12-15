@@ -7068,7 +7068,9 @@ document.addEventListener("alpine:init", () => {
     dataset: "partlens",
     rbac: "users",
     roles: "users",
-    plugins: "users",
+    module: "plugins",
+    modules: "plugins",
+    "domain-plugins": "plugins",
   };
 
   Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
