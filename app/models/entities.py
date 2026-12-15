@@ -56,6 +56,7 @@ class ItemPreviewMode(str, Enum):
 
 
 class WikiPageType(str, Enum):
+    GENERAL = "general"
     CIRCUIT_NOTE = "circuit_note"
     REPAIR_LOG = "repair_log"
     GUIDE = "guide"
@@ -292,12 +293,31 @@ class AiUsageLog(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow, index=True)
 
 
+class WikiCategory(SQLModel, table=True):
+    __tablename__ = "wiki_categories"
+
+    slug: str = Field(primary_key=True, max_length=64)
+    name_de: str = Field(max_length=120)
+    name_en: str = Field(max_length=120)
+    is_system: bool = Field(default=False)
+    sort_order: int = Field(default=100, index=True)
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+
+    def display_name(self, locale: str = "en") -> str:
+        norm = (locale or "en").strip().lower()
+        de = (self.name_de or "").strip()
+        en = (self.name_en or "").strip()
+        if norm.startswith("de"):
+            return de or en or self.slug
+        return en or de or self.slug
+
+
 class WikiPage(SQLModel, table=True):
     __tablename__ = "wiki_pages"
 
     slug: str = Field(primary_key=True, max_length=160)
     title: str = Field(index=True, max_length=240)
-    page_type: str = Field(default=WikiPageType.CIRCUIT_NOTE.value, index=True, max_length=32)
+    page_type: str = Field(default=WikiPageType.GENERAL.value, index=True, max_length=64)
     tags: list[str] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),

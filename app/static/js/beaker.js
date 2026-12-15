@@ -8615,9 +8615,93 @@ document.addEventListener("alpine:init", () => {
     inserterQuery: "",
     inserterResults: [],
     inserterLoading: false,
+    categoryModalOpen: false,
+    newCatNameDe: "",
+    newCatNameEn: "",
+    newCatSaving: false,
+    newCatError: "",
     previewTimer: null,
     previewAbort: null,
     previewSeq: 0,
+
+    openCategoryModal() {
+      this.categoryModalOpen = !this.categoryModalOpen;
+      this.newCatError = "";
+      if (this.categoryModalOpen) {
+        this.$nextTick(() => {
+          if (this.$refs && this.$refs.newCatDeInput) {
+            this.$refs.newCatDeInput.focus();
+          }
+        });
+      }
+    },
+
+    async submitNewCategory() {
+      if (this.newCatSaving) return;
+      const de = (this.newCatNameDe || "").trim();
+      const en = (this.newCatNameEn || "").trim();
+      const selectEl =
+        (this.$refs && this.$refs.categorySelect) ||
+        document.getElementById("wiki-type-select");
+      const emptyMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
+        "Please enter at least one category name (DE or EN).";
+      const failMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
+        "Could not create wiki category.";
+
+      if (!de && !en) {
+        this.newCatError = emptyMsg;
+        return;
+      }
+
+      this.newCatSaving = true;
+      this.newCatError = "";
+      try {
+        const resp = await fetch("/wiki/categories", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ name_de: de, name_en: en }),
+        });
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_parseErr) {}
+
+        if (!resp.ok || !data || !data.category) {
+          this.newCatError = (data && data.detail) || failMsg;
+          return;
+        }
+
+        const cat = data.category;
+        if (selectEl) {
+          let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
+          if (!opt) {
+            opt = document.createElement("option");
+            opt.value = cat.slug;
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+            selectEl.appendChild(opt);
+          } else {
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+          }
+          selectEl.value = cat.slug;
+          selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        this.newCatNameDe = "";
+        this.newCatNameEn = "";
+        this.categoryModalOpen = false;
+        if (selectEl && typeof selectEl.focus === "function") {
+          selectEl.focus();
+        }
+      } catch (_err) {
+        this.newCatError = failMsg;
+      } finally {
+        this.newCatSaving = false;
+      }
+    },
 
     init() {
       this.$nextTick(() => {
@@ -8809,12 +8893,83 @@ document.addEventListener("alpine:init", () => {
   Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "") => ({
     readerMode: "read",
     actionsMenuOpen: false,
+    categoryModalOpen: false,
+    newCatNameDe: "",
+    newCatNameEn: "",
+    newCatSaving: false,
+    newCatError: "",
     inlinePreviewTimer: null,
     inlinePreviewAbort: null,
     inlinePreviewSeq: 0,
     linkedItemIds: String(linkedItemIds || ""),
     linkedProjectIds: String(linkedProjectIds || ""),
     linkedLocationIds: String(linkedLocationIds || ""),
+
+    openCategoryModal() {
+      this.categoryModalOpen = !this.categoryModalOpen;
+      this.newCatError = "";
+      if (this.categoryModalOpen) {
+        this.$nextTick(() => {
+          if (this.$refs && this.$refs.inlineNewCatDeInput) {
+            this.$refs.inlineNewCatDeInput.focus();
+          }
+        });
+      }
+    },
+
+    async submitNewCategory() {
+      if (this.newCatSaving) return;
+      const de = (this.newCatNameDe || "").trim();
+      const en = (this.newCatNameEn || "").trim();
+      const selectEl = this.$refs && this.$refs.inlineCategorySelect;
+      const emptyMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
+        "Please enter at least one category name (DE or EN).";
+      const failMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
+        "Could not create wiki category.";
+      if (!de && !en) {
+        this.newCatError = emptyMsg;
+        return;
+      }
+      this.newCatSaving = true;
+      this.newCatError = "";
+      try {
+        const resp = await fetch("/wiki/categories", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ name_de: de, name_en: en }),
+        });
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_e) {}
+        if (!resp.ok || !data || !data.category) {
+          this.newCatError = (data && data.detail) || failMsg;
+          return;
+        }
+        const cat = data.category;
+        if (selectEl) {
+          let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
+          if (!opt) {
+            opt = document.createElement("option");
+            opt.value = cat.slug;
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+            selectEl.appendChild(opt);
+          } else {
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+          }
+          selectEl.value = cat.slug;
+        }
+        this.newCatNameDe = "";
+        this.newCatNameEn = "";
+        this.categoryModalOpen = false;
+      } catch (_err) {
+        this.newCatError = failMsg;
+      } finally {
+        this.newCatSaving = false;
+      }
+    },
 
     init() {
       this.$nextTick(() => {

@@ -17,7 +17,7 @@
             <span class="badge badge-info mono">{{ t("wiki.source_guide_badge") }}</span>
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ active_doc.slug }}.md</span>
           {% else %}
-            <span class="badge badge-info mono">{{ t("wiki.type_" ~ active_doc.page_type) }}</span>
+            <span class="badge badge-info mono" title="{{ t('wiki.field_category') }}">{{ wiki_cat_label(active_doc.page_type) }}</span>
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">data/wiki/{{ active_doc.slug }}.md</span>
           {% endif %}
           {% if active_doc.updated_at %}
@@ -203,7 +203,7 @@
               {% for bl in backlinks %}
                 <a href="/wiki/{{ bl.slug }}" class="wiki-backlink-pill" data-backlink-slug="{{ bl.slug }}">
                   <strong>{{ bl.title }}</strong>
-                  <span class="mono">{{ t("wiki.type_" ~ bl.page_type) }}</span>
+                  <span class="mono">{{ wiki_cat_label(bl.page_type) }}</span>
                 </a>
               {% endfor %}
             </div>
@@ -241,13 +241,56 @@
             aria-label="{{ t('wiki.field_title') }}"
             required
           >
-          <select name="page_type" aria-label="{{ t('wiki.field_type') }}">
-            {% for pt in wiki_page_types %}
-              <option value="{{ pt }}" {% if active_doc.page_type == pt %}selected{% endif %}>
-                {{ t("wiki.type_" ~ pt) }}
-              </option>
-            {% endfor %}
-          </select>
+          <div class="wiki-fm-category" style="display: flex; align-items: stretch; gap: 6px;" @keydown.escape.stop="categoryModalOpen = false">
+            <select
+              name="page_type"
+              x-ref="inlineCategorySelect"
+              aria-label="{{ t('wiki.field_category') }}"
+              data-err-empty="{{ t('wiki.category_error_empty') }}"
+              data-err-failed="{{ t('wiki.category_error_failed') }}"
+            >
+              {% for cat in wiki_categories %}
+                <option value="{{ cat.slug }}" {% if active_doc.page_type == cat.slug %}selected{% endif %}>
+                  {{ cat.display_name(locale) }}
+                </option>
+              {% endfor %}
+            </select>
+            {% if can_manage_wiki_categories %}
+              <button
+                type="button"
+                class="btn wiki-add-category-btn"
+                @click="openCategoryModal()"
+                title="{{ t('wiki.add_category_btn') }}"
+                aria-label="{{ t('wiki.add_category_btn') }}"
+              >
+                {{ icon("plus", size=15) }}
+              </button>
+              <div
+                class="wiki-category-popover"
+                role="dialog"
+                aria-label="{{ t('wiki.new_category_heading') }}"
+                x-show="categoryModalOpen"
+                x-cloak
+                @click.outside="categoryModalOpen = false"
+              >
+                <div class="wiki-category-popover-fields">
+                  <div>
+                    <label for="wiki-inline-cat-de" style="display:block;font-size:0.75rem;font-weight:700;color:var(--text-secondary);margin-bottom:4px;">{{ t("wiki.category_name_de_label") }}</label>
+                    <input type="text" id="wiki-inline-cat-de" x-ref="inlineNewCatDeInput" x-model="newCatNameDe" @keydown.enter.prevent="submitNewCategory()" placeholder="{{ t('wiki.category_name_de_placeholder') }}">
+                  </div>
+                  <div>
+                    <label for="wiki-inline-cat-en" style="display:block;font-size:0.75rem;font-weight:700;color:var(--text-secondary);margin-bottom:4px;">{{ t("wiki.category_name_en_label") }}</label>
+                    <input type="text" id="wiki-inline-cat-en" x-model="newCatNameEn" @keydown.enter.prevent="submitNewCategory()" placeholder="{{ t('wiki.category_name_en_placeholder') }}">
+                  </div>
+                </div>
+                <div x-show="newCatError" x-cloak role="alert" class="wiki-cat-inline-error" x-text="newCatError"></div>
+                <div class="wiki-category-popover-actions">
+                  <button type="button" class="btn" @click="categoryModalOpen = false">{{ t("common.cancel") }}</button>
+                  <button type="button" class="btn btn-primary" :disabled="newCatSaving" @click="submitNewCategory()">{{ t("wiki.category_create_submit") }}</button>
+                </div>
+              </div>
+            {% endif %}
+          </div>
           <input
             type="text"
             name="tags"

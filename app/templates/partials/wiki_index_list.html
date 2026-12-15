@@ -15,7 +15,7 @@
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ (hit.title_html if hit.title_html else hit.title) | safe if hit.title_html else hit.title }}</span>
             <span class="badge mono wiki-type-pill {{ 'badge-info' if hit.source_type == 'user_guide' else '' }}">
-              {{ t("wiki.source_guide_badge") if hit.source_type == "user_guide" else t("wiki.type_" ~ hit.page_type) }}
+              {{ t("wiki.source_guide_badge") if hit.source_type == "user_guide" else wiki_cat_label(hit.page_type) }}
             </span>
           </div>
 
@@ -78,7 +78,7 @@
         >
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ pg.title }}</span>
-            <span class="badge mono wiki-type-pill">{{ t("wiki.type_" ~ pg.page_type) }}</span>
+            <span class="badge mono wiki-type-pill">{{ wiki_cat_label(pg.page_type) }}</span>
           </div>
           <div class="wiki-nav-item-meta mono">
             {% if pg.updated_at %}

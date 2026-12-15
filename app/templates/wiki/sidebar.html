@@ -97,17 +97,19 @@
     </div>
   </div>
 
-  <!-- 2. Horizontal Type Filter Pills -->
-  <div class="wiki-filter-pills" role="group" aria-label="{{ t('wiki.filter_type_label') }}">
+  <!-- 2. Horizontal Dynamic Category Filter Pills -->
+  <div class="wiki-filter-pills" role="group" aria-label="{{ t('wiki.filter_category_label') }}" data-testid="wiki-category-filter-pills">
     <a
-      href="/wiki{% if wiki_q %}?q={{ wiki_q | urlencode }}{% endif %}"
+      href="/wiki{% if wiki_q %}?q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}{{ '&' if wiki_q else '?' }}tag={{ selected_tag | urlencode }}{% endif %}"
       class="wiki-filter-pill {% if not selected_type %}is-active{% endif %}"
+      data-category-pill="all"
     >{{ t("wiki.type_all") }}</a>
-    {% for pt in wiki_page_types %}
+    {% for cat in wiki_categories %}
       <a
-        href="/wiki?type={{ pt }}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}&tag={{ selected_tag | urlencode }}{% endif %}"
-        class="wiki-filter-pill {% if selected_type == pt %}is-active{% endif %}"
-      >{{ t("wiki.type_" ~ pt) }}</a>
+        href="/wiki?type={{ cat.slug | urlencode }}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}&tag={{ selected_tag | urlencode }}{% endif %}"
+        class="wiki-filter-pill {% if selected_type == cat.slug %}is-active{% endif %}"
+        data-category-pill="{{ cat.slug }}"
+      >{{ cat.display_name(locale) }}</a>
     {% endfor %}
   </div>
 

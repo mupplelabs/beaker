@@ -97,6 +97,7 @@ from app.services.dashboard_widget_service import (
     get_dashboard_widget_loader_service,
 )
 from app.services.wiki_service import (
+    SYSTEM_WIKI_CATEGORIES,
     VALID_WIKI_PAGE_TYPES,
     ParsedWikiDocument,
     ParsedWikiLinkRef,
@@ -104,6 +105,7 @@ from app.services.wiki_service import (
     WikiIndexService,
     WikiSearchHit,
     normalize_page_type,
+    slugify_wiki_category,
     slugify_wiki_id,
 )
 

@@ -172,6 +172,22 @@ async def _base_context(
 
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
     total_wiki_q = (await session.execute(select(func.count(WikiPage.slug)))).scalar_one()
+    wiki_categories_list = await WikiIndexService.list_categories(session)
+    wiki_category_labels: dict[str, str] = {
+        c.slug: c.display_name(locale) for c in wiki_categories_list
+    }
+
+    def _wiki_cat_label(raw_slug: str | None) -> str:
+        key = (raw_slug or "").strip().lower()
+        if key in wiki_category_labels:
+            return wiki_category_labels[key]
+        return wiki_category_labels.get("general") or t_fn("wiki.type_general")
+
+    can_manage_wiki_categories = current_user.role.name != "guest" and current_user.has_any_permission(
+        "wiki:manage_categories",
+        "wiki:write",
+        "system:admin",
+    )
     fp_srv = get_footprint_service()
     active_ai_job = AiJobService.get_running_job_for_user(current_user.id)
     pending_review_job = None
@@ -259,6 +275,10 @@ async def _base_context(
         "can_configure_hardware": can_configure_hardware,
         "can_use_projects": can_use_projects,
         "can_view_projects": can_view_projects,
+        "can_manage_wiki_categories": can_manage_wiki_categories,
+        "wiki_categories": wiki_categories_list,
+        "wiki_category_labels": wiki_category_labels,
+        "wiki_cat_label": _wiki_cat_label,
         "active_nav": active_nav,
         "active_ai_job": active_ai_job,
         "ai_job_running": active_ai_job is not None,
@@ -3509,7 +3529,7 @@ def _build_admin_permission_groups(
 
     inv_perms = _collect(inv_order, ("item:", "stock:", "restock:"))
     loc_hw_perms = _collect(loc_hw_order, ("location:", "hardware:"))
-    proj_ai_perms = _collect(proj_ai_order, ("project:", "ai:", "dataset:"))
+    proj_ai_perms = _collect(proj_ai_order, ("project:", "ai:", "dataset:", "wiki:"))
     sys_perms = _collect(sys_order, ("user:", "role:", "system:"))
     for p in all_permissions:
         if p not in assigned:
@@ -3645,6 +3665,7 @@ async def _admin_context(
     readonly_env = SettingsService.get_readonly_env_info()
     category_stats = await InventoryService.list_categories_with_stats(session, locale=locale)
     missing_translation_count = sum(1 for v in category_stats if v.missing_translation)
+    wiki_category_stats = await WikiIndexService.list_categories_with_counts(session)
     backups = BackupService.list_backups() if is_sys_admin else []
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -3743,6 +3764,7 @@ async def _admin_context(
         readonly_env=readonly_env,
         category_stats=category_stats,
         missing_translation_count=missing_translation_count,
+        wiki_category_stats=wiki_category_stats,
         backups=backups,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -4223,6 +4245,138 @@ async def rename_category_admin_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
+
+
+@router.post("/admin/wiki-categories/create")
+async def create_wiki_category_admin_form(
+    request: Request,
+    name_de: str = Form(default=""),
+    name_en: str = Form(default=""),
+    slug: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.create_category(
+            session,
+            name_de=name_de,
+            name_en=name_en,
+            slug=slug.strip() or None,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_created",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_created", status_code=303)
+
+
+@router.post("/admin/wiki-categories/{slug}/rename")
+async def rename_wiki_category_admin_form(
+    request: Request,
+    slug: str,
+    name_de: str = Form(default=""),
+    name_en: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.rename_category(
+            session,
+            slug=slug,
+            name_de=name_de,
+            name_en=name_en,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_renamed",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_renamed", status_code=303)
+
+
+@router.post("/admin/wiki-categories/{slug}/delete")
+async def delete_wiki_category_admin_form(
+    request: Request,
+    slug: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.delete_category(session, slug=slug)
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_deleted",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_deleted", status_code=303)
 
 
 @router.post("/admin/categories/auto-translate")

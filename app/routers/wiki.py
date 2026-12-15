@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, StorageLocation, WikiPage, WikiPageType
+from app.models import Item, Project, StorageLocation, WikiCategory, WikiPage, WikiPageType
 from app.routers.views import (
     _base_context,
     _render_forbidden_view,
@@ -30,6 +30,7 @@ from app.services.wiki_service import (
     VALID_WIKI_PAGE_TYPES,
     WikiIndexService,
     normalize_page_type,
+    slugify_wiki_category,
     slugify_wiki_id,
 )
 
@@ -40,7 +41,8 @@ class WikiPageUpsertPayload(BaseModel):
     slug: str | None = None
     original_slug: str | None = None
     title: str
-    page_type: str = WikiPageType.CIRCUIT_NOTE.value
+    page_type: str = WikiPageType.GENERAL.value
+    category: str | None = None
     tags: list[str] = Field(default_factory=list)
     linked_item_ids: list[int] = Field(default_factory=list)
     linked_project_ids: list[int] = Field(default_factory=list)
@@ -49,10 +51,44 @@ class WikiPageUpsertPayload(BaseModel):
     body: str = ""
 
 
+class WikiCategoryCreatePayload(BaseModel):
+    name_de: str = ""
+    name_en: str = ""
+    name: str = ""
+    slug: str | None = None
+
+
 def _can_write_wiki(user: CurrentUserContext) -> bool:
     if user.role.name == "guest":
         return False
-    return user.has_any_permission("item:create", "item:update", "system:admin")
+    return user.has_any_permission(
+        "wiki:write",
+        "wiki:manage_categories",
+        "item:create",
+        "item:update",
+        "system:admin",
+    )
+
+
+def _can_manage_wiki_categories(user: CurrentUserContext) -> bool:
+    if user.role.name == "guest":
+        return False
+    return user.has_any_permission(
+        "wiki:manage_categories",
+        "wiki:write",
+        "system:admin",
+    )
+
+
+def _serialize_wiki_category_json(cat: WikiCategory, locale: str = "en") -> dict[str, Any]:
+    return {
+        "slug": cat.slug,
+        "name_de": cat.name_de,
+        "name_en": cat.name_en,
+        "display_name": cat.display_name(locale),
+        "is_system": bool(cat.is_system),
+        "sort_order": int(cat.sort_order),
+    }
 
 
 def _serialize_wiki_page_json(page: WikiPage, body: str | None = None) -> dict[str, Any]:
@@ -60,6 +96,7 @@ def _serialize_wiki_page_json(page: WikiPage, body: str | None = None) -> dict[s
         "slug": page.slug,
         "title": page.title,
         "page_type": page.page_type,
+        "category": page.page_type,
         "tags": list(page.tags or []),
         "linked_item_ids": list(page.linked_item_ids or []),
         "linked_project_ids": list(page.linked_project_ids or []),
@@ -104,9 +141,12 @@ async def _build_wiki_sidebar_state(
     locale: str = "en",
 ) -> dict[str, Any]:
     clean_q = q.strip()
+    wiki_categories = await WikiIndexService.list_categories(session)
+    valid_slugs = {c.slug for c in wiki_categories}
     norm_type = page_type.strip().lower()
-    if norm_type not in VALID_WIKI_PAGE_TYPES:
-        norm_type = ""
+    if norm_type and norm_type not in valid_slugs:
+        alt_norm = slugify_wiki_category(norm_type, fallback="")
+        norm_type = alt_norm if alt_norm in valid_slugs else ""
     norm_source = source.strip().lower()
     if norm_source not in ("wiki", "user_guide"):
         norm_source = ""
@@ -158,7 +198,8 @@ async def _build_wiki_sidebar_state(
         "wiki_pages": pages,
         "wiki_search_hits": search_hits,
         "wiki_all_tags": all_tags,
-        "wiki_page_types": VALID_WIKI_PAGE_TYPES,
+        "wiki_categories": wiki_categories,
+        "wiki_page_types": tuple(c.slug for c in wiki_categories),
         "wiki_guide_slug": guide_slug,
         "wiki_guide_sections": guide_sections,
         "wiki_guide_fallback": guide_fallback,
@@ -188,6 +229,7 @@ async def wiki_index_view(
     request: Request,
     q: str = Query(default=""),
     type: str = Query(default=""),
+    category: str = Query(default=""),
     tag: str = Query(default=""),
     source: str = Query(default=""),
     saved: int = Query(default=0),
@@ -210,10 +252,11 @@ async def wiki_index_view(
 
     await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
+    eff_type = (category or type).strip()
     sidebar_state = await _build_wiki_sidebar_state(
         session,
         q=q,
-        page_type=type,
+        page_type=eff_type,
         tag=tag,
         source=source,
         locale=locale,
@@ -289,7 +332,8 @@ async def wiki_new_editor_view(
     request: Request,
     slug: str = Query(default=""),
     title: str = Query(default=""),
-    type: str = Query(default="circuit_note"),
+    type: str = Query(default="general"),
+    category: str = Query(default=""),
     item_id: int | None = Query(default=None),
     project_id: int | None = Query(default=None),
     location_id: int | None = Query(default=None),
@@ -357,6 +401,9 @@ async def wiki_new_editor_view(
         t=t_fn,
     )
 
+    wiki_categories = await WikiIndexService.list_categories(session)
+    valid_slugs = {c.slug for c in wiki_categories}
+    requested_cat = (category or type).strip() or WikiPageType.GENERAL.value
     ctx = await _base_context(
         request,
         session,
@@ -366,7 +413,7 @@ async def wiki_new_editor_view(
         original_slug="",
         form_slug=slugify_wiki_id(slug, fallback="") if slug.strip() else "",
         form_title=init_title,
-        form_type=normalize_page_type(type),
+        form_type=normalize_page_type(requested_cat, valid_categories=valid_slugs),
         form_tags="",
         form_sources="",
         form_item_ids=",".join(str(x) for x in linked_items),
@@ -375,10 +422,63 @@ async def wiki_new_editor_view(
         form_body=init_body,
         rendered_html=rendered_html,
         entity_cards=entity_cards,
-        wiki_page_types=VALID_WIKI_PAGE_TYPES,
+        wiki_categories=wiki_categories,
+        wiki_page_types=tuple(c.slug for c in wiki_categories),
+        can_manage_wiki_categories=_can_manage_wiki_categories(current_user),
         wiki_error=error.strip(),
     )
     return templates.TemplateResponse(request, "wiki_editor.html", ctx)
+
+
+@router.post("/wiki/categories")
+async def wiki_create_category_endpoint(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    if not _can_manage_wiki_categories(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission to manage wiki categories",
+        )
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            raw_data = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Invalid JSON payload") from exc
+        payload = WikiCategoryCreatePayload.model_validate(raw_data or {})
+        name_de = payload.name_de or payload.name
+        name_en = payload.name_en or payload.name
+        raw_slug = payload.slug
+    else:
+        form = await request.form()
+        fallback_name = str(form.get("name") or "").strip()
+        name_de = str(form.get("name_de") or "").strip() or fallback_name
+        name_en = str(form.get("name_en") or "").strip() or fallback_name
+        raw_slug = str(form.get("slug") or "").strip() or None
+
+    try:
+        cat, created = await WikiIndexService.create_category(
+            session,
+            name_de=name_de,
+            name_en=name_en,
+            slug=raw_slug,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    return JSONResponse(
+        {
+            "ok": True,
+            "created": created,
+            "category": _serialize_wiki_category_json(cat, locale=locale),
+        },
+        status_code=201 if created else 200,
+    )
 
 
 @router.get("/wiki/guide/{guide_slug}", response_class=HTMLResponse)
@@ -487,7 +587,8 @@ async def wiki_save_form(
     title: str = Form(default=""),
     slug: str = Form(default=""),
     original_slug: str = Form(default=""),
-    page_type: str = Form(default="circuit_note"),
+    page_type: str = Form(default=""),
+    category: str = Form(default=""),
     tags: str = Form(default=""),
     sources: str = Form(default=""),
     linked_item_ids: str = Form(default=""),
@@ -504,13 +605,14 @@ async def wiki_save_form(
         target = f"/wiki/{quote(original_slug.strip())}/edit" if original_slug.strip() else "/wiki/new"
         return RedirectResponse(url=f"{target}?error=empty_title", status_code=303)
 
+    eff_category = (category or page_type).strip() or WikiPageType.GENERAL.value
     page = await WikiIndexService.save_page(
         session,
         title=title,
         body=body,
         slug=slug.strip() or None,
         original_slug=original_slug.strip() or None,
-        page_type=page_type,
+        page_type=eff_category,
         tags=tags,
         sources=sources,
         linked_item_ids=linked_item_ids,
@@ -636,6 +738,8 @@ async def wiki_edit_view(
         t=t_fn,
     )
 
+    wiki_categories = await WikiIndexService.list_categories(session)
+    valid_slugs = {c.slug for c in wiki_categories}
     ctx = await _base_context(
         request,
         session,
@@ -645,7 +749,7 @@ async def wiki_edit_view(
         original_slug=doc.slug,
         form_slug=doc.slug,
         form_title=doc.title,
-        form_type=doc.page_type,
+        form_type=normalize_page_type(doc.page_type, valid_categories=valid_slugs),
         form_tags=", ".join(doc.tags),
         form_sources=", ".join(doc.sources),
         form_item_ids=",".join(str(x) for x in doc.linked_item_ids),
@@ -654,7 +758,9 @@ async def wiki_edit_view(
         form_body=doc.body,
         rendered_html=rendered_html,
         entity_cards=entity_cards,
-        wiki_page_types=VALID_WIKI_PAGE_TYPES,
+        wiki_categories=wiki_categories,
+        wiki_page_types=tuple(c.slug for c in wiki_categories),
+        can_manage_wiki_categories=_can_manage_wiki_categories(current_user),
         wiki_error=error.strip(),
     )
     return templates.TemplateResponse(request, "wiki_editor.html", ctx)
@@ -720,6 +826,7 @@ async def wiki_page_detail_view(
     request: Request,
     q: str = Query(default=""),
     type: str = Query(default=""),
+    category: str = Query(default=""),
     tag: str = Query(default=""),
     saved: int = Query(default=0),
     imported: int = Query(default=0),
@@ -762,7 +869,7 @@ async def wiki_page_detail_view(
     sidebar_state = await _build_wiki_sidebar_state(
         session,
         q=q,
-        page_type=type,
+        page_type=(category or type).strip(),
         tag=tag,
         locale=locale,
     )
@@ -969,13 +1076,14 @@ async def api_upsert_wiki_page(
     if not _can_write_wiki(current_user):
         raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
     try:
+        eff_cat = (payload.category or payload.page_type or WikiPageType.GENERAL.value).strip()
         page = await WikiIndexService.save_page(
             session,
             title=payload.title,
             body=payload.body,
             slug=payload.slug,
             original_slug=payload.original_slug,
-            page_type=payload.page_type,
+            page_type=eff_cat,
             tags=payload.tags,
             linked_item_ids=payload.linked_item_ids,
             linked_project_ids=payload.linked_project_ids,

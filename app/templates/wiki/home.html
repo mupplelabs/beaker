@@ -15,7 +15,7 @@
         {% for pg in recent_wiki_pages %}
           <a href="/wiki/{{ pg.slug }}" class="wiki-recent-card" data-recent-slug="{{ pg.slug }}">
             <div class="wiki-recent-card-meta">
-              <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.type_" ~ pg.page_type) }}</span>
+              <span class="badge badge-info mono wiki-type-pill">{{ wiki_cat_label(pg.page_type) }}</span>
               {% if pg.updated_at %}
                 <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
                   {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}

@@ -88,15 +88,120 @@
           >
         </div>
 
-        <div class="wiki-fm-field">
-          <label for="wiki-type-select">{{ t("wiki.field_type") }}</label>
-          <select id="wiki-type-select" name="page_type">
-            {% for pt in wiki_page_types %}
-              <option value="{{ pt }}" {% if form_type == pt %}selected{% endif %}>
-                {{ t("wiki.type_" ~ pt) }}
-              </option>
-            {% endfor %}
-          </select>
+        <div class="wiki-fm-field wiki-fm-category" @keydown.escape.stop="categoryModalOpen = false">
+          <label for="wiki-type-select">{{ t("wiki.field_category") }}</label>
+          <div class="wiki-category-select-row">
+            <select
+              id="wiki-type-select"
+              name="page_type"
+              x-ref="categorySelect"
+              data-testid="wiki-category-select"
+              data-err-empty="{{ t('wiki.category_error_empty') }}"
+              data-err-failed="{{ t('wiki.category_error_failed') }}"
+            >
+              {% for cat in wiki_categories %}
+                <option value="{{ cat.slug }}" {% if form_type == cat.slug %}selected{% endif %}>
+                  {{ cat.display_name(locale) }}
+                </option>
+              {% endfor %}
+            </select>
+            {% if can_manage_wiki_categories %}
+              <button
+                type="button"
+                id="wiki-add-category-btn"
+                data-testid="wiki-add-category-btn"
+                class="btn wiki-add-category-btn"
+                @click="openCategoryModal()"
+                title="{{ t('wiki.add_category_btn') }}"
+                aria-label="{{ t('wiki.add_category_btn') }}"
+                :aria-expanded="categoryModalOpen.toString()"
+              >
+                {{ icon("plus", size=16) }}
+              </button>
+            {% endif %}
+          </div>
+
+          {% if can_manage_wiki_categories %}
+            <div
+              class="wiki-category-popover"
+              role="dialog"
+              aria-labelledby="wiki-new-cat-heading"
+              data-testid="wiki-category-modal"
+              x-show="categoryModalOpen"
+              x-cloak
+              @click.outside="categoryModalOpen = false"
+            >
+              <div class="wiki-category-popover-header">
+                <strong id="wiki-new-cat-heading" style="font-size: 0.88rem; color: var(--text-bright);">
+                  {{ t("wiki.new_category_heading") }}
+                </strong>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="min-inline-size: 34px; min-block-size: 34px;"
+                  @click="categoryModalOpen = false"
+                  aria-label="{{ t('common.cancel') }}"
+                >
+                  {{ icon("x", size=14) }}
+                </button>
+              </div>
+
+              <div class="wiki-category-popover-fields">
+                <div>
+                  <label for="wiki-new-cat-de">{{ t("wiki.category_name_de_label") }}</label>
+                  <input
+                    type="text"
+                    id="wiki-new-cat-de"
+                    x-ref="newCatDeInput"
+                    x-model="newCatNameDe"
+                    @keydown.enter.prevent="submitNewCategory()"
+                    placeholder="{{ t('wiki.category_name_de_placeholder') }}"
+                    maxlength="120"
+                  >
+                </div>
+                <div>
+                  <label for="wiki-new-cat-en">{{ t("wiki.category_name_en_label") }}</label>
+                  <input
+                    type="text"
+                    id="wiki-new-cat-en"
+                    x-model="newCatNameEn"
+                    @keydown.enter.prevent="submitNewCategory()"
+                    placeholder="{{ t('wiki.category_name_en_placeholder') }}"
+                    maxlength="120"
+                  >
+                </div>
+              </div>
+
+              <p class="wiki-category-popover-hint">{{ t("wiki.new_category_hint") }}</p>
+
+              <div
+                x-show="newCatError"
+                x-cloak
+                role="alert"
+                class="wiki-cat-inline-error"
+                data-testid="wiki-category-modal-error"
+                x-text="newCatError"
+              ></div>
+
+              <div class="wiki-category-popover-actions">
+                <button type="button" class="btn" @click="categoryModalOpen = false">
+                  {{ t("common.cancel") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  data-testid="wiki-create-category-submit"
+                  :disabled="newCatSaving"
+                  @click="submitNewCategory()"
+                >
+                  {{ icon("plus", size=14) }}
+                  <span x-text="newCatSaving ? '{{ t('wiki.category_creating') }}' : '{{ t('wiki.category_create_submit') }}'">
+                    {{ t("wiki.category_create_submit") }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          {% endif %}
         </div>
 
         <div class="wiki-fm-field">

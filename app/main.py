@@ -70,6 +70,7 @@ async def lifespan(_app: FastAPI):
         await AuthService.bootstrap_startup(session)
         await CategoryResolverService.seed_all_plugins(session)
         await InventoryService.bootstrap_starter_taxonomy(session)
+        await WikiIndexService.seed_system_categories(session)
         await WikiIndexService.sync_all(session)
 
     WikiIndexService.start_background_watcher()

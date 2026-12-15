@@ -22,6 +22,7 @@ from app.models import (
     Item,
     Project,
     StorageLocation,
+    WikiCategory,
     WikiLink,
     WikiPage,
     WikiPageType,
@@ -34,6 +35,14 @@ from app.services.inventory_service import InventoryService, ItemSummaryView
 logger = logging.getLogger(__name__)
 
 VALID_WIKI_PAGE_TYPES: tuple[str, ...] = tuple(pt.value for pt in WikiPageType)
+
+SYSTEM_WIKI_CATEGORIES: tuple[tuple[str, str, str, int], ...] = (
+    (WikiPageType.GENERAL.value, "Allgemein", "General", 10),
+    (WikiPageType.CIRCUIT_NOTE.value, "Schaltungsnotiz", "Circuit Note", 20),
+    (WikiPageType.REPAIR_LOG.value, "Reparaturprotokoll", "Repair Log", 30),
+    (WikiPageType.GUIDE.value, "Anleitung", "Guide", 40),
+    (WikiPageType.REFERENCE.value, "Referenz", "Reference", 50),
+)
 
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?(.*)\Z", re.DOTALL)
 _WIKILINK_RE = re.compile(r"\[\[([^\[\]\r\n]+?)\]\]")
@@ -65,20 +74,63 @@ def slugify_wiki_id(raw: str, fallback: str = "note") -> str:
     return val[:140]
 
 
-def normalize_page_type(raw: str | None) -> str:
-    cand = (raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+def slugify_wiki_category(raw: str, fallback: str = "") -> str:
+    """Normalize a wiki category name or slug into a clean snake_case/slug key."""
+    base = slugify_wiki_id(raw, fallback="")
+    norm = re.sub(r"[-_]+", "_", base).strip("_")[:64]
+    return norm or fallback
+
+
+def normalize_page_type(
+    raw: str | None,
+    valid_categories: set[str] | frozenset[str] | None = None,
+) -> str:
+    raw_clean = (raw or "").strip()
+    if not raw_clean:
+        return WikiPageType.GENERAL.value
+
+    cand = raw_clean.lower().replace("-", "_").replace(" ", "_")
+    slug_cand = slugify_wiki_category(raw_clean, fallback="")
+    hyphen_cand = slugify_wiki_id(raw_clean, fallback="")
+
     aliases = {
+        "general": WikiPageType.GENERAL.value,
+        "allgemein": WikiPageType.GENERAL.value,
+        "default": WikiPageType.GENERAL.value,
         "note": WikiPageType.CIRCUIT_NOTE.value,
         "circuit": WikiPageType.CIRCUIT_NOTE.value,
+        "circuit_note": WikiPageType.CIRCUIT_NOTE.value,
+        "schaltungsnotiz": WikiPageType.CIRCUIT_NOTE.value,
         "repair": WikiPageType.REPAIR_LOG.value,
         "log": WikiPageType.REPAIR_LOG.value,
+        "repair_log": WikiPageType.REPAIR_LOG.value,
+        "reparaturprotokoll": WikiPageType.REPAIR_LOG.value,
         "doc": WikiPageType.GUIDE.value,
         "manual": WikiPageType.GUIDE.value,
+        "guide": WikiPageType.GUIDE.value,
+        "anleitung": WikiPageType.GUIDE.value,
         "ref": WikiPageType.REFERENCE.value,
+        "reference": WikiPageType.REFERENCE.value,
+        "referenz": WikiPageType.REFERENCE.value,
     }
-    if cand in VALID_WIKI_PAGE_TYPES:
-        return cand
-    return aliases.get(cand, WikiPageType.CIRCUIT_NOTE.value)
+
+    known = (
+        set(valid_categories)
+        if valid_categories is not None
+        else WikiIndexService.get_known_category_slugs()
+    )
+    for probe in (raw_clean.lower(), cand, slug_cand, hyphen_cand):
+        if probe and probe in known:
+            return probe
+    if cand in aliases:
+        mapped = aliases[cand]
+        if not known or mapped in known:
+            return mapped
+    if slug_cand in aliases:
+        mapped = aliases[slug_cand]
+        if not known or mapped in known:
+            return mapped
+    return WikiPageType.GENERAL.value
 
 
 def _normalize_str_list(raw: Any) -> list[str]:
@@ -266,6 +318,7 @@ class WikiIndexService:
 
     _wiki_file_signatures: dict[str, tuple[int, int]] = {}
     _guide_file_signatures: dict[str, tuple[int, int]] = {}
+    _known_category_slugs: set[str] = {s[0] for s in SYSTEM_WIKI_CATEGORIES}
     _watcher_task: asyncio.Task[None] | None = None
     _watcher_stop_event: asyncio.Event | None = None
     _watcher_wake_event: asyncio.Event | None = None
@@ -274,6 +327,192 @@ class WikiIndexService:
     def clear_stat_cache(cls) -> None:
         cls._wiki_file_signatures.clear()
         cls._guide_file_signatures.clear()
+        cls._known_category_slugs = {s[0] for s in SYSTEM_WIKI_CATEGORIES}
+
+    @classmethod
+    def get_known_category_slugs(cls) -> set[str]:
+        return set(cls._known_category_slugs)
+
+    @classmethod
+    async def seed_system_categories(
+        cls,
+        session: AsyncSession,
+        *,
+        commit: bool = True,
+    ) -> list[WikiCategory]:
+        """Idempotently ensure the 5 built-in system WikiCategory rows exist."""
+        rows = list((await session.execute(select(WikiCategory))).scalars().all())
+        by_slug = {r.slug: r for r in rows}
+        added = False
+        for slug, name_de, name_en, sort_order in SYSTEM_WIKI_CATEGORIES:
+            if slug not in by_slug:
+                cat = WikiCategory(
+                    slug=slug,
+                    name_de=name_de,
+                    name_en=name_en,
+                    is_system=True,
+                    sort_order=sort_order,
+                    created_by_user_id=None,
+                )
+                session.add(cat)
+                by_slug[slug] = cat
+                added = True
+        if added:
+            await session.flush()
+            if commit:
+                await session.commit()
+        ordered = sorted(by_slug.values(), key=lambda c: (c.sort_order, c.slug))
+        cls._known_category_slugs = {c.slug for c in ordered}
+        return ordered
+
+    @classmethod
+    async def list_categories(cls, session: AsyncSession) -> list[WikiCategory]:
+        """Return all WikiCategory rows ordered by `sort_order, slug` (auto-seeding system defaults if empty)."""
+        return await cls.seed_system_categories(session, commit=False)
+
+    @classmethod
+    async def list_categories_with_counts(
+        cls,
+        session: AsyncSession,
+    ) -> list[tuple[WikiCategory, int]]:
+        """Return `(WikiCategory, note_count)` pairs for `/admin?tab=catalogs`."""
+        cats = await cls.list_categories(session)
+        pages = (await session.execute(select(WikiPage))).scalars().all()
+        valid_slugs = {c.slug for c in cats}
+        counts: dict[str, int] = {c.slug: 0 for c in cats}
+        for p in pages:
+            eff = p.page_type if p.page_type in valid_slugs else WikiPageType.GENERAL.value
+            counts[eff] = counts.get(eff, 0) + 1
+        return [(c, counts.get(c.slug, 0)) for c in cats]
+
+    @classmethod
+    async def create_category(
+        cls,
+        session: AsyncSession,
+        *,
+        name_de: str = "",
+        name_en: str = "",
+        slug: str | None = None,
+        created_by_user_id: int | None = None,
+    ) -> tuple[WikiCategory, bool]:
+        """Create a custom WikiCategory (or return `(existing, False)` if slug already exists)."""
+        clean_de = (name_de or "").strip()
+        clean_en = (name_en or "").strip()
+        if not clean_de and not clean_en:
+            raise ValueError("Category name must not be empty.")
+        eff_de = (clean_de or clean_en)[:120]
+        eff_en = (clean_en or clean_de)[:120]
+
+        cat_slug = slugify_wiki_category(slug or eff_en or eff_de, fallback="")
+        if not cat_slug:
+            raise ValueError("Invalid wiki category slug.")
+
+        existing_cats = await cls.seed_system_categories(session, commit=False)
+        by_slug = {c.slug: c for c in existing_cats}
+        if cat_slug in by_slug:
+            return by_slug[cat_slug], False
+        hyphen_alt = cat_slug.replace("_", "-")
+        if hyphen_alt in by_slug:
+            return by_slug[hyphen_alt], False
+
+        next_sort = max([90, *(c.sort_order for c in existing_cats)]) + 10
+        cat = WikiCategory(
+            slug=cat_slug,
+            name_de=eff_de,
+            name_en=eff_en,
+            is_system=False,
+            sort_order=next_sort,
+            created_by_user_id=created_by_user_id,
+        )
+        session.add(cat)
+        await session.flush()
+        cls._known_category_slugs.add(cat.slug)
+        await session.commit()
+        await session.refresh(cat)
+        # Re-index disk files so any existing .md referencing this slug maps dynamically
+        await cls.sync_all(session, force=True)
+        return cat, True
+
+    @classmethod
+    async def rename_category(
+        cls,
+        session: AsyncSession,
+        *,
+        slug: str,
+        name_de: str = "",
+        name_en: str = "",
+    ) -> WikiCategory:
+        """Update bilingual display names (`name_de`, `name_en`) for a WikiCategory."""
+        await cls.seed_system_categories(session, commit=False)
+        target_slug = (slug or "").strip().lower()
+        cat = await session.get(WikiCategory, target_slug)
+        if cat is None:
+            cat = await session.get(WikiCategory, slugify_wiki_category(target_slug))
+        if cat is None:
+            raise ValueError("Wiki category not found.")
+
+        clean_de = (name_de or "").strip()
+        clean_en = (name_en or "").strip()
+        if not clean_de and not clean_en:
+            raise ValueError("Category name must not be empty.")
+        cat.name_de = (clean_de or clean_en)[:120]
+        cat.name_en = (clean_en or clean_de)[:120]
+        await session.commit()
+        await session.refresh(cat)
+        return cat
+
+    @classmethod
+    async def delete_category(
+        cls,
+        session: AsyncSession,
+        *,
+        slug: str,
+    ) -> int:
+        """Delete a user-defined WikiCategory and fall back affected notes (DB + `.md` disk files) to `general`."""
+        await cls.seed_system_categories(session, commit=False)
+        target_slug = (slug or "").strip().lower()
+        cat = await session.get(WikiCategory, target_slug)
+        if cat is None:
+            cat = await session.get(WikiCategory, slugify_wiki_category(target_slug))
+        if cat is None:
+            raise ValueError("Wiki category not found.")
+        if cat.is_system:
+            raise ValueError("System wiki categories cannot be deleted.")
+
+        removed_slug = cat.slug
+        cls._known_category_slugs.discard(removed_slug)
+
+        affected_pages = list(
+            (
+                await session.execute(
+                    select(WikiPage).where(WikiPage.page_type == removed_slug)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        fallback_count = 0
+        for pg in affected_pages:
+            pg.page_type = WikiPageType.GENERAL.value
+            fallback_count += 1
+            doc = cls.read_page_document(pg.slug)
+            if doc is not None:
+                doc.page_type = WikiPageType.GENERAL.value
+                serialized = cls.serialize_markdown_document(doc)
+                md_path = cls.resolve_page_path(pg.slug)
+                tmp_path = md_path.with_suffix(".md.tmp")
+                tmp_path.write_text(serialized, encoding="utf-8")
+                tmp_path.replace(md_path)
+                st = md_path.stat()
+                pg.file_mtime_ns = int(st.st_mtime_ns)
+                cls._wiki_file_signatures[str(md_path.resolve())] = (
+                    int(st.st_mtime_ns),
+                    int(st.st_size),
+                )
+
+        await session.delete(cat)
+        await session.commit()
+        return fallback_count
 
     @classmethod
     async def get_sync_interval_seconds(cls, session: AsyncSession) -> int:
@@ -391,6 +630,7 @@ class WikiIndexService:
         *,
         fallback_slug: str = "note",
         fallback_mtime: datetime | None = None,
+        valid_categories: set[str] | frozenset[str] | None = None,
     ) -> ParsedWikiDocument:
         text_norm = (raw_text or "").replace("\r\n", "\n")
         meta: dict[str, Any] = {}
@@ -418,7 +658,15 @@ class WikiIndexService:
             else:
                 raw_title = slug.replace("-", " ").replace("_", " ").title()
 
-        page_type = normalize_page_type(str(meta.get("type") or meta.get("page_type") or ""))
+        raw_cat = meta.get("category")
+        if raw_cat in (None, ""):
+            raw_cat = meta.get("type")
+        if raw_cat in (None, ""):
+            raw_cat = meta.get("page_type")
+        page_type = normalize_page_type(
+            str(raw_cat or ""),
+            valid_categories=valid_categories,
+        )
         tags = _normalize_str_list(meta.get("tags"))
         sources = _normalize_str_list(meta.get("sources"))
 
@@ -489,12 +737,18 @@ class WikiIndexService:
         )
 
     @staticmethod
-    def serialize_markdown_document(doc: ParsedWikiDocument) -> str:
+    def serialize_markdown_document(
+        doc: ParsedWikiDocument,
+        *,
+        valid_categories: set[str] | frozenset[str] | None = None,
+    ) -> str:
         """Serialize a `ParsedWikiDocument` with canonical OKF YAML frontmatter + Markdown body."""
+        norm_cat = normalize_page_type(doc.page_type, valid_categories=valid_categories)
         frontmatter: dict[str, Any] = {
             "id": doc.slug,
             "title": doc.title,
-            "type": normalize_page_type(doc.page_type),
+            "category": norm_cat,
+            "type": norm_cat,
             "tags": list(doc.tags),
             "entities": {
                 "items": list(doc.linked_item_ids),
@@ -701,7 +955,9 @@ class WikiIndexService:
         `WikiLink`, and SQLite FTS5 `document_index`.
         """
         if force:
-            cls.clear_stat_cache()
+            cls._wiki_file_signatures.clear()
+            cls._guide_file_signatures.clear()
+        valid_cats = {c.slug for c in await cls.seed_system_categories(session, commit=False)}
         await cls._ensure_fts_table(session)
         wiki_dir = cls.get_wiki_dir()
         existing_pages = {
@@ -743,6 +999,7 @@ class WikiIndexService:
                     raw_text,
                     fallback_slug=md_file.stem,
                     fallback_mtime=mtime_dt,
+                    valid_categories=valid_cats,
                 )
                 file_slug = stem_slug or slugify_wiki_id(md_file.stem, fallback=parsed.slug)
                 parsed.slug = file_slug
@@ -833,7 +1090,7 @@ class WikiIndexService:
         body: str,
         slug: str | None = None,
         original_slug: str | None = None,
-        page_type: str = WikiPageType.CIRCUIT_NOTE.value,
+        page_type: str = WikiPageType.GENERAL.value,
         tags: list[str] | str | None = None,
         linked_item_ids: list[int] | str | None = None,
         linked_project_ids: list[int] | str | None = None,
@@ -844,6 +1101,7 @@ class WikiIndexService:
         if not clean_title:
             raise ValueError("Title must not be empty.")
 
+        valid_cats = {c.slug for c in await cls.list_categories(session)}
         resolved_slug = slugify_wiki_id(slug or clean_title, fallback="note")
         md_path = cls.resolve_page_path(resolved_slug)
 
@@ -851,7 +1109,7 @@ class WikiIndexService:
         draft_doc = ParsedWikiDocument(
             slug=resolved_slug,
             title=clean_title[:240],
-            page_type=normalize_page_type(page_type),
+            page_type=normalize_page_type(page_type, valid_categories=valid_cats),
             tags=_normalize_str_list(tags),
             linked_item_ids=_normalize_int_list(linked_item_ids),
             linked_project_ids=_normalize_int_list(linked_project_ids),
@@ -860,10 +1118,14 @@ class WikiIndexService:
             updated_at=utcnow(),
             body=(body or "").replace("\r\n", "\n").strip("\n"),
         )
-        serialized = cls.serialize_markdown_document(draft_doc)
-        final_doc = cls.parse_markdown_document(serialized, fallback_slug=resolved_slug)
+        serialized = cls.serialize_markdown_document(draft_doc, valid_categories=valid_cats)
+        final_doc = cls.parse_markdown_document(
+            serialized,
+            fallback_slug=resolved_slug,
+            valid_categories=valid_cats,
+        )
         final_doc.slug = resolved_slug
-        serialized = cls.serialize_markdown_document(final_doc)
+        serialized = cls.serialize_markdown_document(final_doc, valid_categories=valid_cats)
 
         # Handle slug rename cleanly on disk & in SQLite
         orig_clean = slugify_wiki_id(original_slug, fallback="") if original_slug else ""
@@ -935,7 +1197,12 @@ class WikiIndexService:
             raise ValueError("Unsupported file extension. Please upload a .md or .markdown file.")
 
         stem = Path(clean_name).stem or "imported-note"
-        parsed = cls.parse_markdown_document(content_text, fallback_slug=stem)
+        valid_cats = {c.slug for c in await cls.list_categories(session)}
+        parsed = cls.parse_markdown_document(
+            content_text,
+            fallback_slug=stem,
+            valid_categories=valid_cats,
+        )
         target_slug = parsed.slug
 
         if not overwrite:
@@ -973,7 +1240,7 @@ class WikiIndexService:
         *,
         title: str,
         body: str,
-        page_type: str = WikiPageType.CIRCUIT_NOTE.value,
+        page_type: str = WikiPageType.GENERAL.value,
         tags: list[str] | None = None,
         linked_item_ids: list[int] | None = None,
         linked_project_ids: list[int] | None = None,
@@ -1172,8 +1439,9 @@ class WikiIndexService:
         page_type: str | None = None,
         tag: str | None = None,
     ) -> list[WikiPage]:
+        valid_cats = {c.slug for c in await cls.list_categories(session)}
         stmt = select(WikiPage).order_by(WikiPage.updated_at.desc(), WikiPage.title.asc())
-        if page_type and page_type in VALID_WIKI_PAGE_TYPES:
+        if page_type and page_type in valid_cats:
             stmt = stmt.where(WikiPage.page_type == page_type)
         pages = list((await session.execute(stmt)).scalars().all())
         if tag and tag.strip():
@@ -1246,12 +1514,13 @@ class WikiIndexService:
             ).scalars().all()
             pages_by_slug = {p.slug: p for p in page_rows}
 
+        valid_cats = {c.slug for c in await cls.list_categories(session)}
         tag_needle = tag.strip().lower() if (tag and tag.strip()) else ""
         hits: list[WikiSearchHit] = []
         for doc_id, s_type, slug, title, raw_snip, raw_tags, score, raw_body in rows:
             page_obj = pages_by_slug.get(slug) if s_type == "wiki" else None
             eff_type = page_obj.page_type if page_obj is not None else "guide"
-            if page_type and page_type in VALID_WIKI_PAGE_TYPES:
+            if page_type and page_type in valid_cats:
                 if s_type != "wiki" or eff_type != page_type:
                     continue
             eff_tags = (
