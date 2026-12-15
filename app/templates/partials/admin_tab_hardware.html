@@ -23,7 +23,7 @@
   hx-target="#admin-pane-hardware"
   hx-swap="innerHTML"
   hx-indicator="#hardware-save-spinner"
-  x-data="{ transport: {{ hardware_cfg.transport | tojson }} }"
+  x-data="{ transport: {{ hardware_cfg.transport | tojson | forceescape }} }"
 >
   <div class="settings-card-header">
     <div>

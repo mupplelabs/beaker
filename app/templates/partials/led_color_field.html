@@ -6,7 +6,7 @@
 ] %}
 <div
   class="led-color-field"
-  x-data="{ color: {{ (_led_field_value or '#00e5ff') | tojson }} }"
+  x-data="{ color: {{ (_led_field_value or '#00e5ff') | tojson | forceescape }} }"
   style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;"
   role="group"
   aria-label="{{ _led_field_label }}"

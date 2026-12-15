@@ -61,5 +61,6 @@ htmlcov/
 .LSOverride
 Thumbs.db
 
-# Local AI agent skills (proprietary / local-only)
+# Local AI agent skills & sample assets (proprietary / local-only)
 .agents/
+schrauben/

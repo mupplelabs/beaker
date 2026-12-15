@@ -5,7 +5,7 @@
 <div
   class="auth-stage"
   data-testid="local-login-view"
-  x-data="kioskPinPadInline({{ auth_tab | tojson }}, {{ (pin_error or '') | tojson }}, {{ next_url | tojson }})"
+  x-data="kioskPinPadInline({{ auth_tab | tojson | forceescape }}, {{ (pin_error or '') | tojson | forceescape }}, {{ next_url | tojson | forceescape }})"
 >
   <section class="settings-card auth-card" aria-labelledby="login-heading">
     <div class="settings-card-header">
