@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}{{ t("auth.setup_title") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="auth-stage" data-testid="first-run-setup-wizard">
+  <section class="settings-card auth-card" aria-labelledby="setup-wizard-heading">
+    <div class="settings-card-header">
+      <div>
+        <div style="margin-block-end: 6px;">
+          <span class="badge badge-info mono">
+            {{ icon("shield", size=13) }}
+            <span>{{ t("auth.setup_step_badge") }} · AUTH_MODE=local</span>
+          </span>
+        </div>
+        <h1 id="setup-wizard-heading" class="settings-card-title" style="font-size: 1.25rem;">
+          {{ icon("key", size=19) }}
+          <span>{{ t("auth.setup_title") }}</span>
+        </h1>
+        <p class="settings-card-subtitle">{{ t("auth.setup_subtitle") }}</p>
+      </div>
+    </div>
+
+    {% if setup_error %}
+      <div class="alert-banner alert-banner-amber" role="alert" style="margin: 14px 18px 0;" data-testid="setup-error-banner">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">
+          {{ icon("alert-triangle", size=16) }}
+          <span>{{ setup_error }}</span>
+        </strong>
+      </div>
+    {% endif %}
+
+    <form
+      action="/setup"
+      method="POST"
+      class="auth-form-stack"
+      x-data="{ showPw: false, submitting: false }"
+      @submit="submitting = true"
+    >
+      <div class="field-group">
+        <label for="setup-username">{{ t("auth.setup_username_label") }}</label>
+        <input
+          type="text"
+          id="setup-username"
+          name="username"
+          class="mono"
+          value="{{ form_username }}"
+          required
+          minlength="2"
+          maxlength="64"
+          autocomplete="username"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="setup-display-name">{{ t("auth.setup_display_name_label") }}</label>
+        <input
+          type="text"
+          id="setup-display-name"
+          name="display_name"
+          value="{{ form_display_name }}"
+          maxlength="120"
+          autocomplete="name"
+          placeholder="Workshop Admin"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="setup-email">{{ t("auth.setup_email_label") }}</label>
+        <input
+          type="email"
+          id="setup-email"
+          name="email"
+          value="{{ form_email }}"
+          maxlength="255"
+          autocomplete="email"
+          placeholder="admin@makerspace.example"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="setup-password">{{ t("auth.setup_password_label") }}</label>
+        <div class="auth-password-row">
+          <input
+            :type="showPw ? 'text' : 'password'"
+            type="password"
+            id="setup-password"
+            name="password"
+            required
+            minlength="6"
+            maxlength="256"
+            autocomplete="new-password"
+          >
+          <button
+            type="button"
+            class="btn auth-pw-toggle-btn"
+            @click="showPw = !showPw"
+            :aria-label="showPw ? '{{ t('auth.hide_password') }}' : '{{ t('auth.show_password') }}'"
+            :aria-pressed="showPw.toString()"
+          >
+            <span x-show="!showPw">{{ icon("eye", size=16) }}</span>
+            <span x-show="showPw" x-cloak>{{ icon("eye-off", size=16) }}</span>
+          </button>
+        </div>
+        <span class="field-hint">{{ t("auth.setup_password_hint") }}</span>
+      </div>
+
+      <div class="field-group">
+        <label for="setup-kiosk-pin">{{ t("auth.setup_pin_label") }}</label>
+        <input
+          type="password"
+          id="setup-kiosk-pin"
+          name="kiosk_pin"
+          class="mono"
+          inputmode="numeric"
+          pattern="[0-9]{4,6}"
+          maxlength="6"
+          autocomplete="off"
+          placeholder="1234"
+        >
+        <span class="field-hint">{{ t("auth.setup_pin_hint") }}</span>
+      </div>
+
+      <div class="auth-submit-row">
+        <button
+          type="submit"
+          id="setup-submit-btn"
+          class="btn btn-primary auth-primary-cta"
+          :disabled="submitting"
+        >
+          <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+          {{ icon("check", size=17) }}
+          <span>{{ t("auth.setup_submit_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

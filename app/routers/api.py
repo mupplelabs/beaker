@@ -31,7 +31,14 @@ from app.models import (
     SystemSetting,
 )
 from app.schemas import (
+    AdminRoleCreateRequest,
+    AdminRoleUpdateRequest,
+    AdminUserCreateRequest,
+    AdminUserUpdateRequest,
     AppearanceSettingsUpdateRequest,
+    AuthKioskPinRequest,
+    AuthLoginRequest,
+    AuthSetupRequest,
     CategoryMergeRequest,
     CategoryMoveRequest,
     CategoryRenameRequest,
@@ -48,6 +55,10 @@ from app.schemas import (
     LLMSettingsUpdateRequest,
     LocationCreate,
     LocationUpdate,
+    PartLensConnectionTestRequest,
+    PartLensRetryRequest,
+    PartLensSettingsUpdateRequest,
+    PluginToggleRequest,
     RestockReceiveRequest,
     RestockUpdateRequest,
     StockAdjustRequest,
@@ -56,21 +67,28 @@ from app.schemas import (
     WorkshopStatisticsResponse,
 )
 from app.services import (
+    ALL_PERMISSIONS,
     AiJobService,
+    AuthError,
+    AuthService,
     BackupService,
     CurrentUserContext,
     ImageService,
     ImmutableSettingError,
+    InvalidCredentialsError,
     InventoryService,
     LLMService,
     LocationHasStockError,
+    PINRateLimitError,
     PartLensSyncService,
     QrService,
     RestockService,
+    SetupAlreadyCompletedError,
     SettingsService,
     ToolExecutionError,
     ToolNotFoundError,
     ToolPermissionError,
+    enforce_plugin_write_access,
     get_current_user,
     get_footprint_service,
     get_i18n_service,
@@ -98,16 +116,29 @@ async def health_check(
         if row:
             journal_mode = str(row[0])
     fp_service = get_footprint_service()
+    eff_partlens = await SettingsService.get_effective_partlens_config(session)
     return {
         "status": "ok",
         "app": settings.app_name,
         "version": settings.app_version,
         "auth_mode": settings.auth_mode,
-        "partlens_enabled": settings.partlens_enabled,
+        "partlens_enabled": eff_partlens.enabled,
         "journal_mode": journal_mode,
         "user": current_user.username,
         "footprints_indexed": fp_service.total_count,
     }
+
+
+async def _enforce_existing_item_write_access(
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    item_id: int,
+) -> Item:
+    item = await session.get(Item, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"Item #{item_id} not found.")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+    return item
 
 
 @router.post("/locale/{locale}")
@@ -235,10 +266,12 @@ async def capture_multimodal_api(
     image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     target_language: str = Form(default="en"),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("item:create")),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, object]:
+    await enforce_plugin_write_access(session, current_user, plugin_type)
     raw_bytes: bytes | None = None
     if image is not None and image.filename:
         data = await image.read()
@@ -310,10 +343,13 @@ async def start_ai_capture_job_api(
     image: UploadFile | None = File(default=None),
     webcam_image_base64: str = Form(default=""),
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     storage_location_id: int | None = Form(default=None),
     target_language: str = Form(default="en"),
+    session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, object]:
+    await enforce_plugin_write_access(session, current_user, plugin_type)
     raw_bytes: bytes | None = None
     if image is not None and image.filename:
         data = await image.read()
@@ -601,6 +637,7 @@ async def create_item_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, object]:
+    eff_plugin = await enforce_plugin_write_access(session, current_user, body.plugin_type)
     can_approve_cat = current_user.has_permission("ai:approve_category") and body.approve_new_category
     final_image_path = (
         ImageService.finalize_item_image(staged_url=body.staged_image_url)
@@ -621,7 +658,7 @@ async def create_item_api(
         session,
         name=body.name,
         user_id=current_user.id,
-        plugin_type=body.plugin_type,
+        plugin_type=eff_plugin,
         description=body.description,
         category_id=body.category_id,
         category_slug=body.category_slug,
@@ -641,9 +678,9 @@ async def create_item_api(
     )
     summary = await InventoryService.get_item_summary(session, item.id or 0)
 
-    settings = get_settings()
+    eff_partlens = await SettingsService.get_effective_partlens_config(session)
     if (
-        settings.partlens_enabled
+        eff_partlens.enabled
         and current_user.has_permission("dataset:contribute")
         and body.contribute_to_partlens
         and item.image_path
@@ -694,6 +731,7 @@ async def update_item_api(
         require_any_permission("item:update", "location:manage")
     ),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     can_approve_cat = current_user.has_permission("ai:approve_category") and body.approve_new_category
     try:
         item = await InventoryService.update_item(
@@ -739,10 +777,11 @@ async def set_item_preview_mode_api(
     item_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("item:update", "location:manage")
     ),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     raw_body = await request.json()
     mode_str = str((raw_body or {}).get("preview_mode") or "FOOTPRINT").strip().upper()
     try:
@@ -766,10 +805,11 @@ async def set_item_preview_mode_api(
 async def delete_item_api(
     item_id: int,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("item:update", "location:manage")
     ),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     try:
         return await InventoryService.delete_item(session, item_id)
     except ValueError as exc:
@@ -783,6 +823,7 @@ async def adjust_item_stock_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     try:
         stock = await InventoryService.adjust_stock(
             session,
@@ -834,8 +875,9 @@ async def update_restock_status_api(
     item_id: int,
     body: RestockUpdateRequest,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+    current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     try:
         item = await RestockService.update_status(
             session,
@@ -859,6 +901,7 @@ async def receive_restock_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
 ) -> dict[str, object]:
+    await _enforce_existing_item_write_access(session, current_user, item_id)
     try:
         item = await RestockService.receive_stock(
             session,
@@ -1167,10 +1210,13 @@ async def rename_category_api(
     category_id: int,
     body: CategoryRenameRequest,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> dict[str, object]:
+    existing_cat = await session.get(Category, category_id)
+    if existing_cat is not None:
+        await enforce_plugin_write_access(session, current_user, existing_cat.plugin_type)
     try:
         cat = await InventoryService.rename_category(
             session,
@@ -1209,10 +1255,13 @@ async def auto_translate_categories_api(
 async def merge_categories_api(
     body: CategoryMergeRequest,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> dict[str, int]:
+    src_cat = await session.get(Category, body.source_category_id)
+    if src_cat is not None:
+        await enforce_plugin_write_access(session, current_user, src_cat.plugin_type)
     try:
         return await InventoryService.merge_categories(
             session,
@@ -1227,10 +1276,13 @@ async def merge_categories_api(
 async def move_category_api(
     body: CategoryMoveRequest,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(
+    current_user: CurrentUserContext = Depends(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> dict[str, object]:
+    target_cat = await session.get(Category, body.category_id)
+    if target_cat is not None:
+        await enforce_plugin_write_access(session, current_user, target_cat.plugin_type)
     try:
         cat = await InventoryService.move_category(
             session,
@@ -1419,8 +1471,15 @@ async def list_workbench_tools_api(
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
     t_fn = i18n.make_translator(locale)
-    plugins = get_plugin_loader_service().list_plugins()
-    tools = get_tool_loader_service().list_tools(user=current_user)
+    plugin_states = await SettingsService.get_plugin_states(session)
+    disabled_domains = {k for k, v in plugin_states.items() if not v}
+    plugins = [
+        p for p in get_plugin_loader_service().list_plugins() if plugin_states.get(p.name, True)
+    ]
+    tools = get_tool_loader_service().list_tools(
+        user=current_user,
+        disabled_domains=disabled_domains,
+    )
     return {
         "plugins": [
             {
@@ -1606,6 +1665,11 @@ async def get_workshop_statistics_api(
 
     telemetry = await LLMService.get_usage_telemetry(session)
     fp_srv = get_footprint_service()
+    plugin_states = await SettingsService.get_plugin_states(session)
+    disabled_domains = {k for k, v in plugin_states.items() if not v}
+    active_plugins_cnt = sum(
+        1 for p in get_plugin_loader_service().list_plugins() if plugin_states.get(p.name, True)
+    )
 
     return WorkshopStatisticsResponse(
         app=settings.app_name,
@@ -1620,8 +1684,13 @@ async def get_workshop_statistics_api(
         footprints_indexed=fp_srv.total_count,
         footprints_with_graphics=fp_srv.image_count,
         custom_footprints_count=fp_srv.custom_count,
-        plugins_loaded=len(get_plugin_loader_service().list_plugins()),
-        tools_loaded=len(get_tool_loader_service().list_tools(user=current_user)),
+        plugins_loaded=active_plugins_cnt,
+        tools_loaded=len(
+            get_tool_loader_service().list_tools(
+                user=current_user,
+                disabled_domains=disabled_domains,
+            )
+        ),
         ai_requests_total=int(telemetry.get("total_requests", 0)),
         ai_tokens_total=int(telemetry.get("total_tokens", 0)),
         by_domain=[DomainInventoryStatSchema(**v) for v in by_dom_map.values()],
@@ -1649,3 +1718,501 @@ async def list_system_settings_schema_api(
         )
         for r in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Auth, Kiosk PIN Pad, RBAC Admin, Plugin Manager & PartLens Queue API
+# ---------------------------------------------------------------------------
+
+
+def _serialize_user_role(user: Any, role: Any) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "display_name": user.display_name,
+        "email": user.email,
+        "locale": user.locale,
+        "role_id": user.role_id,
+        "role_name": role.name,
+        "is_active": bool(user.is_active),
+        "has_password": bool(user.password_hash),
+        "has_kiosk_pin": bool(user.kiosk_pin_hash),
+        "created_at": user.created_at.isoformat() if getattr(user, "created_at", None) else None,
+    }
+
+
+def _serialize_role(role: Any, user_count: int = 0) -> dict[str, Any]:
+    return {
+        "id": role.id,
+        "name": role.name,
+        "description": role.description,
+        "permissions": list(role.permissions or []),
+        "allowed_plugin_types": list(role.allowed_plugin_types) if role.allowed_plugin_types else None,
+        "users_count": user_count,
+    }
+
+
+@router.get("/auth/me")
+async def get_auth_me_api(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> dict[str, Any]:
+    settings = get_settings()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    return {
+        "auth_mode": settings.auth_mode,
+        "is_authenticated": current_user.is_authenticated,
+        "auth_method": current_user.auth_method,
+        "kiosk_session": current_user.kiosk_session,
+        "auto_logout_seconds": kiosk_cfg.kiosk_auto_logout_seconds,
+        "user": {
+            "id": current_user.id,
+            "username": current_user.username,
+            "display_name": current_user.display_name,
+            "role": current_user.role.name,
+            "permissions": list(current_user.role.permissions or []),
+            "allowed_plugin_types": (
+                list(current_user.role.allowed_plugin_types)
+                if current_user.role.allowed_plugin_types
+                else None
+            ),
+        },
+    }
+
+
+@router.post("/auth/setup", status_code=status.HTTP_201_CREATED)
+async def complete_initial_setup_api(
+    body: AuthSetupRequest,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    try:
+        ctx = await AuthService.complete_initial_setup(
+            session,
+            username=body.username,
+            display_name=body.display_name or body.username,
+            password=body.password,
+            kiosk_pin=body.kiosk_pin,
+            email=body.email,
+            locale=body.locale,
+        )
+    except SetupAlreadyCompletedError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except AuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    AuthService.set_session_cookie(response, username=ctx.username, auth_method="password")
+    return {
+        "ok": True,
+        "user": _serialize_user_role(ctx.user, ctx.role),
+    }
+
+
+@router.post("/auth/login")
+async def login_password_api(
+    body: AuthLoginRequest,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    if get_settings().auth_mode == "disabled":
+        ctx = await AuthService.resolve_current_user(session)
+        return {"ok": True, "username": ctx.username, "role": ctx.role.name}
+    try:
+        ctx = await AuthService.authenticate_password(
+            session,
+            username=body.username,
+            password=body.password,
+            kiosk_session=body.kiosk_session,
+        )
+    except InvalidCredentialsError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    AuthService.set_session_cookie(
+        response,
+        username=ctx.username,
+        auth_method="password",
+        kiosk_session=body.kiosk_session,
+    )
+    return {
+        "ok": True,
+        "username": ctx.username,
+        "display_name": ctx.display_name,
+        "role": ctx.role.name,
+        "auth_method": "password",
+    }
+
+
+@router.post("/auth/pin")
+async def login_kiosk_pin_api(
+    body: AuthKioskPinRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> Any:
+    client_key = AuthService.resolve_client_key(request)
+    try:
+        ctx = await AuthService.authenticate_kiosk_pin(
+            session,
+            pin=body.pin,
+            client_key=client_key,
+            username=body.username,
+        )
+    except PINRateLimitError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+            content={
+                "detail": str(exc),
+                "retry_after_seconds": exc.retry_after_seconds,
+            },
+        )
+    except InvalidCredentialsError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={
+                "detail": str(exc),
+                "attempts_remaining": exc.attempts_remaining,
+            },
+        )
+
+    AuthService.set_session_cookie(
+        response,
+        username=ctx.username,
+        auth_method="pin",
+        kiosk_session=True,
+    )
+    return {
+        "ok": True,
+        "username": ctx.username,
+        "display_name": ctx.display_name,
+        "role": ctx.role.name,
+        "auth_method": "pin",
+        "auto_logout_seconds": ctx.idle_timeout_seconds,
+    }
+
+
+@router.post("/auth/logout")
+async def logout_api(response: Response) -> dict[str, Any]:
+    AuthService.clear_session_cookies(response)
+    return {"ok": True, "role": "guest"}
+
+
+@router.get("/admin/users")
+async def list_admin_users_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> list[dict[str, Any]]:
+    pairs = await AuthService.list_users_with_roles(session)
+    return [_serialize_user_role(u, r) for u, r in pairs]
+
+
+@router.post("/admin/users", status_code=status.HTTP_201_CREATED)
+async def create_admin_user_api(
+    body: AdminUserCreateRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    try:
+        user = await AuthService.create_user(
+            session,
+            username=body.username,
+            display_name=body.display_name or body.username,
+            role_id=body.role_id,
+            password=body.password,
+            kiosk_pin=body.kiosk_pin,
+            email=body.email,
+            locale=body.locale,
+            is_active=body.is_active,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    from app.models import Role
+
+    role = await session.get(Role, user.role_id)
+    assert role is not None
+    return _serialize_user_role(user, role)
+
+
+@router.put("/admin/users/{user_id}")
+async def update_admin_user_api(
+    user_id: int,
+    body: AdminUserUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    try:
+        user = await AuthService.update_user(
+            session,
+            user_id,
+            actor_user_id=current_user.id,
+            display_name=body.display_name,
+            email=body.email,
+            locale=body.locale,
+            role_id=body.role_id,
+            is_active=body.is_active,
+            new_password=body.password,
+            new_kiosk_pin=body.kiosk_pin,
+            clear_kiosk_pin=body.clear_kiosk_pin,
+        )
+    except AuthError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    from app.models import Role
+
+    role = await session.get(Role, user.role_id)
+    assert role is not None
+    return _serialize_user_role(user, role)
+
+
+@router.post("/admin/users/{user_id}/toggle-active")
+async def toggle_admin_user_active_api(
+    user_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    from app.models import Role, User
+
+    target = await session.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"User #{user_id} not found.")
+    try:
+        updated = await AuthService.update_user(
+            session,
+            user_id,
+            actor_user_id=current_user.id,
+            is_active=not target.is_active,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    role = await session.get(Role, updated.role_id)
+    assert role is not None
+    return _serialize_user_role(updated, role)
+
+
+@router.get("/admin/roles")
+async def list_admin_roles_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("role:manage", "user:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    pairs = await AuthService.list_roles_with_counts(session)
+    return {
+        "available_permissions": list(ALL_PERMISSIONS),
+        "available_plugins": [p.name for p in get_plugin_loader_service().list_plugins()],
+        "roles": [_serialize_role(r, cnt) for r, cnt in pairs],
+    }
+
+
+@router.post("/admin/roles", status_code=status.HTTP_201_CREATED)
+async def create_admin_role_api(
+    body: AdminRoleCreateRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("role:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    try:
+        role = await AuthService.create_role(
+            session,
+            name=body.name,
+            description=body.description,
+            permissions=body.permissions,
+            allowed_plugin_types=body.allowed_plugin_types,
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _serialize_role(role, 0)
+
+
+@router.put("/admin/roles/{role_id}")
+async def update_admin_role_api(
+    role_id: int,
+    body: AdminRoleUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("role:manage", "system:admin")
+    ),
+) -> dict[str, Any]:
+    fields_set = getattr(body, "model_fields_set", set())
+    try:
+        role = await AuthService.update_role(
+            session,
+            role_id,
+            description=body.description,
+            permissions=body.permissions,
+            allowed_plugin_types=body.allowed_plugin_types,
+            update_allowed_plugins="allowed_plugin_types" in fields_set,
+        )
+    except AuthError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    return _serialize_role(role, 0)
+
+
+@router.get("/admin/plugins")
+async def list_admin_plugins_api(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> list[dict[str, Any]]:
+    locale = await _resolve_api_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
+    states = await SettingsService.get_plugin_states(session)
+    item_counts_raw = (
+        await session.execute(
+            select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
+                func.lower(Item.plugin_type)
+            )
+        )
+    ).all()
+    counts_map = {str(k or "").lower(): int(v or 0) for k, v in item_counts_raw}
+
+    out: list[dict[str, Any]] = []
+    for p in get_plugin_loader_service().list_plugins():
+        disp = (
+            t_fn(p.display_name_key)
+            if p.display_name_key and t_fn(p.display_name_key) != p.display_name_key
+            else p.display_name
+        )
+        desc = (
+            t_fn(p.description_key)
+            if p.description_key and t_fn(p.description_key) != p.description_key
+            else p.description
+        )
+        out.append(
+            {
+                "name": p.name,
+                "version": p.version,
+                "display_name": disp,
+                "description": desc,
+                "icon": p.icon,
+                "default_unit": p.default_unit,
+                "attributes_count": len(p.attributes),
+                "tools_count": len(p.tools),
+                "items_count": counts_map.get(p.name, 0),
+                "enabled": states.get(p.name, True),
+            }
+        )
+    return out
+
+
+@router.post("/admin/plugins/{domain}/toggle")
+async def toggle_admin_plugin_api(
+    domain: str,
+    body: PluginToggleRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    try:
+        states = await SettingsService.set_plugin_enabled(
+            session,
+            domain=domain,
+            enabled=body.enabled,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "domain": domain.strip().lower(),
+        "enabled": states.get(domain.strip().lower(), body.enabled),
+        "states": states,
+    }
+
+
+@router.get("/admin/partlens")
+async def get_admin_partlens_status_api(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("dataset:contribute", "system:admin")
+    ),
+) -> dict[str, Any]:
+    cfg = await SettingsService.get_effective_partlens_config(session)
+    queue = await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
+    return {
+        "config": {
+            "enabled": cfg.enabled,
+            "api_url": cfg.api_url,
+            "api_key": cfg.masked_api_key,
+            "has_api_key": cfg.has_secret_key,
+        },
+        "queue": queue,
+    }
+
+
+@router.post("/admin/settings/partlens")
+async def update_partlens_settings_api(
+    body: PartLensSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    cfg = await SettingsService.save_partlens_settings(
+        session,
+        enabled=body.enabled,
+        api_url=body.api_url,
+        api_key=body.api_key,
+        clear_api_key=body.clear_api_key,
+        user_id=current_user.id,
+    )
+    return {
+        "ok": True,
+        "enabled": cfg.enabled,
+        "api_url": cfg.api_url,
+        "api_key": cfg.masked_api_key,
+        "has_api_key": cfg.has_secret_key,
+    }
+
+
+@router.post("/admin/partlens/test")
+async def test_partlens_connection_api(
+    body: PartLensConnectionTestRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(
+        require_any_permission("dataset:contribute", "system:admin")
+    ),
+) -> dict[str, Any]:
+    outcome = await PartLensSyncService.test_connection(
+        session,
+        api_url=body.api_url,
+        api_key=body.api_key,
+    )
+    return {
+        "ok": outcome.ok,
+        "endpoint": outcome.endpoint,
+        "status_code": outcome.status_code,
+        "latency_ms": outcome.latency_ms,
+        "message": outcome.message,
+    }
+
+
+@router.post("/admin/partlens/retry")
+async def retry_partlens_exports_api(
+    body: PartLensRetryRequest | None = None,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("dataset:contribute", "system:admin")
+    ),
+) -> dict[str, Any]:
+    stats = await PartLensSyncService.retry_exports(
+        session,
+        current_user=current_user,
+        entry_id=body.entry_id if body else None,
+    )
+    queue = await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
+    return {
+        "ok": True,
+        **stats,
+        "queue": queue,
+    }

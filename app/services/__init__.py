@@ -1,8 +1,16 @@
 from app.services.ai_job_service import AiCaptureJob, AiJobService
 from app.services.auth_service import (
+    ALL_PERMISSIONS,
+    AuthError,
     AuthService,
     CurrentUserContext,
+    InvalidCredentialsError,
+    PINRateLimitError,
+    SESSION_COOKIE_NAME,
+    SetupAlreadyCompletedError,
+    enforce_plugin_write_access,
     get_current_user,
+    normalize_plugin_domain,
     require_any_permission,
     require_permission,
 )
@@ -28,7 +36,7 @@ from app.services.inventory_service import (
     ParsedSearchQuery,
 )
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
-from app.services.partlens_sync_service import PartLensSyncService
+from app.services.partlens_sync_service import PartLensConnectionTestOutcome, PartLensSyncService
 from app.services.plugin_service import (
     PluginAttributeDef,
     PluginLoaderService,
@@ -50,7 +58,12 @@ from app.services.project_service import (
 )
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
-from app.services.settings_service import SECRET_MASK, ImmutableSettingError, SettingsService
+from app.services.settings_service import (
+    SECRET_MASK,
+    EffectivePartLensConfig,
+    ImmutableSettingError,
+    SettingsService,
+)
 from app.services.theme_service import (
     ParsedThemeHeader,
     ThemeBranding,
@@ -71,8 +84,10 @@ from app.services.tool_loader_service import (
 )
 
 __all__ = [
+    "ALL_PERMISSIONS",
     "AiCaptureJob",
     "AiJobService",
+    "AuthError",
     "AuthService",
     "BackupService",
     "CategoryResolution",
@@ -80,6 +95,12 @@ __all__ = [
     "CategoryStatView",
     "E_SERIES_MANTISSAS",
     "ESeriesStockService",
+    "EffectivePartLensConfig",
+    "InvalidCredentialsError",
+    "PINRateLimitError",
+    "PartLensConnectionTestOutcome",
+    "SESSION_COOKIE_NAME",
+    "SetupAlreadyCompletedError",
     "SeedCategoryDef",
     "CurrentUserContext",
     "FootprintService",
@@ -123,12 +144,14 @@ __all__ = [
     "ToolNotFoundError",
     "ToolPermissionError",
     "build_svg_sprite",
+    "enforce_plugin_write_access",
     "get_current_user",
     "get_footprint_service",
     "get_i18n_service",
     "get_plugin_loader_service",
     "get_theme_loader_service",
     "get_tool_loader_service",
+    "normalize_plugin_domain",
     "parse_theme_header",
     "render_icon",
     "require_any_permission",

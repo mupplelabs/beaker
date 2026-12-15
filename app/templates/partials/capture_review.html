@@ -1916,7 +1916,7 @@
                             <input type="file" id="inspector-photo-override" name="photo" accept="image/*" capture="environment">
                           </div>
 
-                          {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") %}
+                          {% if (partlens_enabled if partlens_enabled is defined else settings.partlens_enabled) and current_user.has_permission("dataset:contribute") %}
                             <div style="grid-column: 1 / -1; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); display: flex; align-items: center; gap: 10px;">
                               <input
                                 type="checkbox"

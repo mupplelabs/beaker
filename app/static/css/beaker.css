@@ -10191,3 +10191,180 @@ body.kiosk-mode .theme-file-chip-delete {
     transform: translateY(0);
   }
 }
+
+/* ==========================================================================
+   Phase 2: First-Run Setup Wizard, Web Login, Touch Kiosk PIN Pad & RBAC UI
+   ========================================================================== */
+
+.auth-stage {
+  max-inline-size: 520px;
+  margin: 28px auto 48px;
+  padding-inline: 12px;
+}
+
+.auth-card {
+  margin-block-end: 0;
+}
+
+.auth-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 14px 18px 0;
+}
+
+.auth-mode-tab-btn {
+  min-block-size: 48px;
+  justify-content: center;
+}
+
+.auth-password-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.auth-password-row > input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.auth-pw-toggle-btn {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding-inline: 10px;
+  flex-shrink: 0;
+}
+
+.auth-submit-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-block-start: 4px;
+}
+
+.auth-primary-cta {
+  width: 100%;
+  min-block-size: 48px;
+  justify-content: center;
+  font-weight: 600;
+}
+
+.pin-display-input {
+  text-align: center;
+  font-size: 1.45rem;
+  letter-spacing: 0.35em;
+  min-block-size: 52px;
+}
+
+.kiosk-pin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.kiosk-pin-key {
+  min-block-size: 58px;
+  min-inline-size: 58px;
+  justify-content: center;
+  font-size: 1.2rem;
+  font-weight: 700;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.admin-inline-create-box {
+  padding: 14px 18px;
+  border-block-end: 1px solid var(--border);
+  background: var(--bg-editor);
+}
+
+.admin-user-create-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.admin-user-inline-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.admin-role-editor-row {
+  align-items: stretch;
+}
+
+.admin-perm-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-perm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  min-block-size: 32px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  font-size: 0.77rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.kiosk-mode .admin-perm-chip {
+  min-block-size: 48px;
+  padding-inline: 14px;
+}
+
+.partlens-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  padding: 14px 18px;
+  border-block-end: 1px solid var(--border);
+}
+
+.partlens-kpi-tile {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.partlens-kpi-tile.is-failed {
+  border-color: var(--amber);
+}
+
+.partlens-kpi-tile.is-pending {
+  border-color: var(--accent-primary, var(--cyan));
+}
+
+.partlens-kpi-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.partlens-kpi-value {
+  font-size: 1.38rem;
+  color: var(--text-bright);
+  text-align: right;
+}

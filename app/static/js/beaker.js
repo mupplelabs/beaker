@@ -7063,6 +7063,12 @@ document.addEventListener("alpine:init", () => {
     ai: "llm",
     catalogs: "categories",
     data: "backup",
+    "pick-by-light": "hardware",
+    "export-queue": "partlens",
+    dataset: "partlens",
+    rbac: "users",
+    roles: "users",
+    plugins: "users",
   };
 
   Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
@@ -7978,4 +7984,190 @@ document.addEventListener("alpine:init", () => {
       }
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2: Touch-Optimized Kiosk PIN Pad (Modal & Inline) + Idle Auto-Logout
+  // -----------------------------------------------------------------------
+  function createKioskPinController(extraProps = {}) {
+    return {
+      pin: "",
+      errorText: "",
+      submitting: false,
+      cooldown: 0,
+      _cooldownTimer: null,
+      ...extraProps,
+
+      appendDigit(digit) {
+        if (this.submitting || this.cooldown > 0) return;
+        const clean = String(digit || "").replace(/\D+/g, "");
+        if (!clean || this.pin.length >= 6) return;
+        this.pin = (this.pin + clean).slice(0, 6);
+        this.errorText = "";
+      },
+
+      backspace() {
+        if (this.submitting || this.cooldown > 0 || !this.pin.length) return;
+        this.pin = this.pin.slice(0, -1);
+      },
+
+      clearPin() {
+        if (this.submitting) return;
+        this.pin = "";
+        if (this.cooldown <= 0) this.errorText = "";
+      },
+
+      startCooldown(seconds) {
+        if (this._cooldownTimer && typeof clearInterval === "function") {
+          clearInterval(this._cooldownTimer);
+        }
+        this.cooldown = Math.max(1, Number(seconds) || 60);
+        const updateRateMsg = () => {
+          const tpl =
+            (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.pin_rate_limited) ||
+            "Too many failed attempts. Locked for {seconds}s.";
+          this.errorText = tpl.replace("{seconds}", String(this.cooldown));
+        };
+        updateRateMsg();
+        if (typeof setInterval === "function") {
+          this._cooldownTimer = setInterval(() => {
+            this.cooldown = Math.max(0, this.cooldown - 1);
+            if (this.cooldown <= 0) {
+              if (typeof clearInterval === "function") clearInterval(this._cooldownTimer);
+              this._cooldownTimer = null;
+              this.errorText = "";
+            } else {
+              updateRateMsg();
+            }
+          }, 1000);
+        }
+      },
+
+      async submitPin() {
+        const cleanPin = String(this.pin || "").replace(/\D+/g, "");
+        if (this.submitting || this.cooldown > 0 || cleanPin.length < 4 || cleanPin.length > 6) {
+          return;
+        }
+        this.submitting = true;
+        this.errorText = "";
+        try {
+          const resp = await fetch("/api/auth/pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ pin: cleanPin }),
+          });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_jsonErr) {}
+
+          if (resp.status === 429) {
+            this.pin = "";
+            this.startCooldown(data.retry_after_seconds || 60);
+            return;
+          }
+          if (!resp.ok || !data.ok) {
+            this.pin = "";
+            if (typeof data.attempts_remaining === "number") {
+              const tpl =
+                (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.pin_attempts_left) ||
+                "Invalid PIN ({count} attempt(s) left).";
+              this.errorText = tpl.replace("{count}", String(data.attempts_remaining));
+            } else {
+              this.errorText = data.detail || "Invalid kiosk PIN.";
+            }
+            return;
+          }
+
+          const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
+          window.location.assign(dest);
+        } catch (err) {
+          this.errorText = String((err && err.message) || err || "PIN verification failed.");
+        } finally {
+          this.submitting = false;
+        }
+      },
+    };
+  }
+
+  Alpine.data("kioskPinModal", () =>
+    createKioskPinController({
+      nextUrl: "",
+      init() {
+        window.addEventListener("open-pin-modal", () => this.openModal());
+      },
+      openModal() {
+        this.resetPinState();
+        if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.showModal === "function") {
+          this.$refs.pinDialog.showModal();
+          setTimeout(() => {
+            if (this.$refs.pinInput && typeof this.$refs.pinInput.focus === "function") {
+              this.$refs.pinInput.focus();
+            }
+          }, 40);
+        }
+      },
+      closeModal() {
+        if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.close === "function") {
+          this.$refs.pinDialog.close();
+        }
+      },
+      resetPinState() {
+        this.pin = "";
+        if (this.cooldown <= 0) this.errorText = "";
+        this.submitting = false;
+      },
+    })
+  );
+
+  Alpine.data("kioskPinPadInline", (initialMode = "password", initialPinError = "", nextUrl = "/") =>
+    createKioskPinController({
+      mode: initialMode === "pin" ? "pin" : "password",
+      errorText: initialPinError || "",
+      nextUrl: nextUrl || "/",
+    })
+  );
+
+  // Automatic Kiosk Idle Revert to 'guest' after KIOSK_AUTO_LOGOUT_SECONDS
+  (function initKioskIdleWatcher() {
+    if (!document || !document.body || !document.body.getAttribute) return;
+    const isActive = document.body.getAttribute("data-kiosk-idle-active") === "true";
+    if (!isActive) return;
+    const rawSec = Number(document.body.getAttribute("data-kiosk-auto-logout-seconds") || 60);
+    const timeoutSec = Math.max(10, Number.isFinite(rawSec) ? rawSec : 60);
+    let remaining = timeoutSec;
+    let loggingOut = false;
+
+    const renderBadge = () => {
+      const badge = document.getElementById("topbar-idle-countdown");
+      if (badge) badge.textContent = `${remaining}s`;
+    };
+    const resetIdle = () => {
+      if (!loggingOut) {
+        remaining = timeoutSec;
+        renderBadge();
+      }
+    };
+    ["pointerdown", "keydown", "touchstart"].forEach((ev) => {
+      window.addEventListener(ev, resetIdle, { passive: true });
+    });
+    document.addEventListener("htmx:beforeRequest", resetIdle);
+
+    if (typeof setInterval === "function") {
+      setInterval(() => {
+        if (loggingOut) return;
+        remaining -= 1;
+        renderBadge();
+        if (remaining <= 0) {
+          loggingOut = true;
+          fetch("/api/auth/logout", { method: "POST" })
+            .catch(() => null)
+            .finally(() => {
+              if (window.location && typeof window.location.reload === "function") {
+                window.location.reload();
+              }
+            });
+        }
+      }, 1000);
+    }
+  })();
 });

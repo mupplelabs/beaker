@@ -1,15 +1,30 @@
 from __future__ import annotations
 
-import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
+import json
+import time
 from typing import Any
 
 import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session_factory
-from app.models import ExportStatus, PartLensExportQueue
+from app.models import ExportStatus, Item, PartLensExportQueue
+from app.services.auth_service import CurrentUserContext
 from app.services.image_service import ImageService
+from app.services.settings_service import SECRET_MASK, SettingsService
+
+
+@dataclass
+class PartLensConnectionTestOutcome:
+    ok: bool
+    endpoint: str
+    status_code: int | None
+    latency_ms: int
+    message: str
 
 
 class PartLensSyncService:
@@ -63,18 +78,21 @@ class PartLensSyncService:
         image_url: str | None,
         payload: dict[str, Any],
     ) -> ExportStatus | None:
-        settings = get_settings()
-        if not settings.partlens_enabled:
+        session_factory = get_session_factory()
+        async with session_factory() as cfg_session:
+            eff_cfg = await SettingsService.get_effective_partlens_config(cfg_session)
+
+        if not eff_cfg.enabled:
             return None
 
         img_path = ImageService.resolve_upload_url(image_url)
         if img_path is None:
             return None
 
-        endpoint = f"{settings.partlens_api_url.rstrip('/')}/api/v1/dataset/ingest-annotated"
+        endpoint = f"{eff_cfg.api_url.rstrip('/')}/api/v1/dataset/ingest-annotated"
         headers: dict[str, str] = {}
-        if settings.partlens_api_key and settings.partlens_api_key.strip():
-            headers["Authorization"] = f"Bearer {settings.partlens_api_key.strip()}"
+        if eff_cfg.api_key and eff_cfg.api_key.strip():
+            headers["Authorization"] = f"Bearer {eff_cfg.api_key.strip()}"
 
         status_result = ExportStatus.PENDING
         retry_count = 0
@@ -96,7 +114,6 @@ class PartLensSyncService:
             status_result = ExportStatus.PENDING
             retry_count = 1
 
-        session_factory = get_session_factory()
         async with session_factory() as session:
             queue_entry = PartLensExportQueue(
                 item_id=item_id,
@@ -109,6 +126,218 @@ class PartLensSyncService:
             await session.commit()
 
         return status_result
+
+    @classmethod
+    async def test_connection(
+        cls,
+        session: AsyncSession,
+        *,
+        api_url: str | None = None,
+        api_key: str | None = None,
+    ) -> PartLensConnectionTestOutcome:
+        eff = await SettingsService.get_effective_partlens_config(session)
+        target_base = ((api_url or "").strip() or eff.api_url or "http://partlens:8000").rstrip("/")
+        if api_key is None or api_key.strip() == "":
+            resolved_key = eff.api_key if eff.has_secret_key else ""
+        elif api_key.strip() == SECRET_MASK:
+            resolved_key = eff.api_key
+        else:
+            resolved_key = api_key.strip()
+
+        headers: dict[str, str] = {}
+        if resolved_key:
+            headers["Authorization"] = f"Bearer {resolved_key}"
+
+        endpoint = f"{target_base}/api/v1/health"
+        started = time.perf_counter()
+        try:
+            resp = await cls._get_health(endpoint, headers=headers)
+            if resp.status_code == 404:
+                fallback_ep = f"{target_base}/health"
+                resp = await cls._get_health(fallback_ep, headers=headers)
+                endpoint = fallback_ep
+            latency_ms = max(1, int(round((time.perf_counter() - started) * 1000)))
+            if 200 <= resp.status_code < 300:
+                return PartLensConnectionTestOutcome(
+                    ok=True,
+                    endpoint=endpoint,
+                    status_code=resp.status_code,
+                    latency_ms=latency_ms,
+                    message=f"PartLens reachable ({resp.status_code} OK · {latency_ms} ms)",
+                )
+            return PartLensConnectionTestOutcome(
+                ok=False,
+                endpoint=endpoint,
+                status_code=resp.status_code,
+                latency_ms=latency_ms,
+                message=f"PartLens returned HTTP {resp.status_code}",
+            )
+        except Exception as exc:
+            latency_ms = max(1, int(round((time.perf_counter() - started) * 1000)))
+            return PartLensConnectionTestOutcome(
+                ok=False,
+                endpoint=endpoint,
+                status_code=None,
+                latency_ms=latency_ms,
+                message=f"Connection failed: {exc}",
+            )
+
+    @staticmethod
+    def _entry_belongs_to_user(
+        entry: PartLensExportQueue,
+        item: Item | None,
+        current_user: CurrentUserContext,
+    ) -> bool:
+        if current_user.has_permission("system:admin"):
+            return True
+        payload = entry.payload_json or {}
+        verified_by = str(payload.get("verified_by_user") or "").strip().lower()
+        if verified_by and verified_by == current_user.username.lower():
+            return True
+        if item is not None and item.created_by_user_id and item.created_by_user_id == current_user.id:
+            return True
+        return False
+
+    @classmethod
+    async def get_queue_snapshot(
+        cls,
+        session: AsyncSession,
+        *,
+        current_user: CurrentUserContext,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        stmt = (
+            select(PartLensExportQueue, Item)
+            .outerjoin(Item, PartLensExportQueue.item_id == Item.id)
+            .order_by(PartLensExportQueue.created_at.desc(), PartLensExportQueue.id.desc())
+        )
+        rows = (await session.execute(stmt)).all()
+
+        counts = {"pending": 0, "sent": 0, "failed": 0, "total": 0}
+        entries: list[dict[str, Any]] = []
+        for q_row, item in rows:
+            if not cls._entry_belongs_to_user(q_row, item, current_user):
+                continue
+            status_val = (
+                q_row.status.value
+                if isinstance(q_row.status, ExportStatus)
+                else str(q_row.status or "pending").lower()
+            )
+            if status_val in counts:
+                counts[status_val] += 1
+            counts["total"] += 1
+
+            if len(entries) < limit:
+                payload = q_row.payload_json or {}
+                label = payload.get("label") if isinstance(payload.get("label"), dict) else {}
+                cat_path = label.get("category_path") or []
+                entries.append(
+                    {
+                        "id": q_row.id,
+                        "item_id": q_row.item_id,
+                        "item_name": item.name if item is not None else str(label.get("class_name") or f"Item #{q_row.item_id}"),
+                        "plugin_type": str(payload.get("plugin_type") or (item.plugin_type if item else "electronics")),
+                        "verified_by_user": str(payload.get("verified_by_user") or "system"),
+                        "category_path": " › ".join(str(c) for c in cat_path) if isinstance(cat_path, list) else "",
+                        "status": status_val,
+                        "retry_count": int(q_row.retry_count or 0),
+                        "image_path": q_row.image_path,
+                        "created_at": q_row.created_at.strftime("%Y-%m-%d %H:%M:%S") if q_row.created_at else "",
+                    }
+                )
+
+        return {
+            "scope": "all" if current_user.has_permission("system:admin") else "own",
+            "counts": counts,
+            "retryable_count": counts["pending"] + counts["failed"],
+            "entries": entries,
+        }
+
+    @classmethod
+    async def retry_exports(
+        cls,
+        session: AsyncSession,
+        *,
+        current_user: CurrentUserContext,
+        entry_id: int | None = None,
+    ) -> dict[str, int]:
+        eff_cfg = await SettingsService.get_effective_partlens_config(session)
+        endpoint = f"{eff_cfg.api_url.rstrip('/')}/api/v1/dataset/ingest-annotated"
+        headers: dict[str, str] = {}
+        if eff_cfg.api_key and eff_cfg.api_key.strip():
+            headers["Authorization"] = f"Bearer {eff_cfg.api_key.strip()}"
+
+        stmt = (
+            select(PartLensExportQueue, Item)
+            .outerjoin(Item, PartLensExportQueue.item_id == Item.id)
+            .order_by(PartLensExportQueue.id.asc())
+        )
+        if entry_id is not None:
+            stmt = stmt.where(PartLensExportQueue.id == entry_id)
+        else:
+            stmt = stmt.where(
+                PartLensExportQueue.status.in_([ExportStatus.FAILED, ExportStatus.PENDING])
+            )
+
+        rows = (await session.execute(stmt)).all()
+        attempted = 0
+        sent = 0
+        failed = 0
+
+        for q_row, item in rows:
+            if not cls._entry_belongs_to_user(q_row, item, current_user):
+                continue
+            if entry_id is None and q_row.status == ExportStatus.SENT:
+                continue
+
+            attempted += 1
+            img_path = ImageService.resolve_upload_url(q_row.image_path)
+            if img_path is None or not img_path.exists():
+                q_row.status = ExportStatus.FAILED
+                q_row.retry_count = int(q_row.retry_count or 0) + 1
+                failed += 1
+                continue
+
+            try:
+                img_bytes = img_path.read_bytes()
+                annotations_bytes = json.dumps(
+                    q_row.payload_json or {},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                files = {
+                    "image": (img_path.name, img_bytes, "image/jpeg"),
+                    "annotations.json": ("annotations.json", annotations_bytes, "application/json"),
+                }
+                resp = await cls._post_ingest(endpoint, headers=headers, files=files)
+                if 200 <= resp.status_code < 300:
+                    q_row.status = ExportStatus.SENT
+                    sent += 1
+                else:
+                    q_row.status = ExportStatus.FAILED
+                    q_row.retry_count = int(q_row.retry_count or 0) + 1
+                    failed += 1
+            except Exception:
+                q_row.status = ExportStatus.FAILED
+                q_row.retry_count = int(q_row.retry_count or 0) + 1
+                failed += 1
+
+        if attempted > 0:
+            await session.commit()
+
+        return {
+            "attempted": attempted,
+            "sent": sent,
+            "failed": failed,
+        }
+
+    @staticmethod
+    async def _get_health(
+        endpoint: str,
+        *,
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0)) as client:
+            return await client.get(endpoint, headers=headers)
 
     @staticmethod
     async def _post_ingest(

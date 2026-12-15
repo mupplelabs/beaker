@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}{{ t("auth.login_title") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div
+  class="auth-stage"
+  data-testid="local-login-view"
+  x-data="kioskPinPadInline({{ auth_tab | tojson }}, {{ (pin_error or '') | tojson }}, {{ next_url | tojson }})"
+>
+  <section class="settings-card auth-card" aria-labelledby="login-heading">
+    <div class="settings-card-header">
+      <div>
+        <h1 id="login-heading" class="settings-card-title" style="font-size: 1.22rem;">
+          {{ icon("lock", size=18) }}
+          <span>{{ t("auth.login_title") }}</span>
+        </h1>
+        <p class="settings-card-subtitle">{{ t("auth.login_subtitle") }}</p>
+      </div>
+    </div>
+
+    <!-- Segmented Switch: Password Login vs Touch Kiosk PIN Pad (>=48px targets) -->
+    <div class="auth-mode-tabs" role="tablist" aria-label="{{ t('auth.login_title') }}">
+      <button
+        type="button"
+        role="tab"
+        id="login-tab-password"
+        class="btn auth-mode-tab-btn"
+        :class="mode === 'password' ? 'btn-primary' : ''"
+        :aria-selected="(mode === 'password').toString()"
+        @click="mode = 'password'"
+      >
+        {{ icon("key", size=16) }}
+        <span>{{ t("auth.tab_password") }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="login-tab-pin"
+        class="btn auth-mode-tab-btn"
+        :class="mode === 'pin' ? 'btn-primary' : ''"
+        :aria-selected="(mode === 'pin').toString()"
+        @click="mode = 'pin'"
+      >
+        {{ icon("calculator", size=16) }}
+        <span>{{ t("auth.tab_pin") }}</span>
+      </button>
+    </div>
+
+    <!-- Panel 1: Standard Password Sign-In -->
+    <div x-show="mode === 'password'" role="tabpanel" aria-labelledby="login-tab-password">
+      {% if login_error %}
+        <div class="alert-banner alert-banner-amber" role="alert" style="margin: 12px 18px 0;" data-testid="login-error-banner">
+          <strong style="display: inline-flex; align-items: center; gap: 6px;">
+            {{ icon("alert-triangle", size=16) }}
+            <span>{{ login_error }}</span>
+          </strong>
+        </div>
+      {% endif %}
+
+      <form
+        action="/auth/login"
+        method="POST"
+        class="auth-form-stack"
+        x-data="{ showPw: false, submitting: false }"
+        @submit="submitting = true"
+      >
+        <input type="hidden" name="next" value="{{ next_url }}">
+
+        <div class="field-group">
+          <label for="login-username">{{ t("auth.username_label") }}</label>
+          <input
+            type="text"
+            id="login-username"
+            name="username"
+            class="mono"
+            value="{{ form_username }}"
+            required
+            autocomplete="username"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="login-password">{{ t("auth.password_label") }}</label>
+          <div class="auth-password-row">
+            <input
+              :type="showPw ? 'text' : 'password'"
+              type="password"
+              id="login-password"
+              name="password"
+              required
+              autocomplete="current-password"
+            >
+            <button
+              type="button"
+              class="btn auth-pw-toggle-btn"
+              @click="showPw = !showPw"
+              :aria-label="showPw ? '{{ t('auth.hide_password') }}' : '{{ t('auth.show_password') }}'"
+              :aria-pressed="showPw.toString()"
+            >
+              <span x-show="!showPw">{{ icon("eye", size=16) }}</span>
+              <span x-show="showPw" x-cloak>{{ icon("eye-off", size=16) }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="auth-submit-row">
+          <button
+            type="submit"
+            id="login-submit-btn"
+            class="btn btn-primary auth-primary-cta"
+            :disabled="submitting"
+          >
+            <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+            {{ icon("log-in", size=17) }}
+            <span>{{ t("auth.login_submit_btn") }}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Panel 2: Touch-Optimized 4–6 Digit Kiosk PIN Pad (>=56x56px buttons) -->
+    <div x-show="mode === 'pin'" x-cloak role="tabpanel" aria-labelledby="login-tab-pin" class="auth-form-stack">
+      <p class="field-hint" style="margin: 0;">
+        {{ t("auth.pin_modal_subtitle", seconds=kiosk_cfg.kiosk_auto_logout_seconds) }}
+      </p>
+
+      <div
+        class="alert-banner alert-banner-amber"
+        role="alert"
+        x-show="errorText"
+        x-cloak
+        data-testid="pin-error-banner"
+      >
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">
+          {{ icon("alert-triangle", size=16) }}
+          <span x-text="errorText"></span>
+        </strong>
+      </div>
+
+      <form action="/auth/pin" method="POST" @submit.prevent="submitPin()">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <div class="field-group" style="margin-block-end: 12px;">
+          <label for="inline-kiosk-pin-input">{{ t("auth.pin_input_label") }}</label>
+          <input
+            type="password"
+            id="inline-kiosk-pin-input"
+            name="pin"
+            class="mono pin-display-input"
+            x-model="pin"
+            inputmode="numeric"
+            pattern="[0-9]{4,6}"
+            maxlength="6"
+            autocomplete="one-time-code"
+            placeholder="••••"
+            :disabled="submitting || cooldown > 0"
+          >
+        </div>
+
+        <div class="kiosk-pin-grid" role="group" aria-label="{{ t('auth.pin_input_label') }}">
+          {% for d in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] %}
+            <button
+              type="button"
+              class="btn kiosk-pin-key mono"
+              @click="appendDigit('{{ d }}')"
+              :disabled="submitting || cooldown > 0 || pin.length >= 6"
+            >{{ d }}</button>
+          {% endfor %}
+          <button
+            type="button"
+            class="btn kiosk-pin-key"
+            @click="clearPin()"
+            :disabled="submitting || cooldown > 0 || !pin.length"
+          >{{ t("auth.pin_clear_btn") }}</button>
+          <button
+            type="button"
+            class="btn kiosk-pin-key mono"
+            @click="appendDigit('0')"
+            :disabled="submitting || cooldown > 0 || pin.length >= 6"
+          >0</button>
+          <button
+            type="button"
+            class="btn kiosk-pin-key"
+            @click="backspace()"
+            :disabled="submitting || cooldown > 0 || !pin.length"
+            aria-label="{{ t('auth.pin_backspace_btn') }}"
+          >⌫</button>
+        </div>
+
+        <div class="auth-submit-row" style="margin-block-start: 14px;">
+          <button
+            type="submit"
+            id="inline-pin-submit-btn"
+            class="btn btn-primary auth-primary-cta"
+            :disabled="submitting || cooldown > 0 || pin.length < 4"
+          >
+            <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+            {{ icon("check", size=17) }}
+            <span x-text="submitting ? '{{ t('auth.pin_submitting') }}' : '{{ t('auth.pin_submit_btn') }}'">{{ t("auth.pin_submit_btn") }}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

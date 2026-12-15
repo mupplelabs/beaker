@@ -1,0 +1,743 @@
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from PIL import Image
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.models import ExportStatus, PartLensExportQueue, Role, User
+from app.services import SECRET_MASK, SESSION_COOKIE_NAME, AuthService, InventoryService
+
+
+def _make_jpeg_bytes() -> bytes:
+    img = Image.new("RGB", (120, 90), (30, 120, 200))
+    buf = BytesIO()
+    img.save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _clear_pin_limits():
+    AuthService.reset_rate_limits()
+    yield
+    AuthService.reset_rate_limits()
+
+
+async def _make_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    auth_mode: str = "local",
+    admin_user: str = "",
+    admin_password: str = "",
+    auto_logout_seconds: int = 60,
+):
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_phase2_auth.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", auth_mode)
+    monkeypatch.setenv("SECRET_KEY", "phase2-test-hmac-secret-key")
+    monkeypatch.setenv("ADMIN_INITIAL_USER", admin_user)
+    monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", admin_password)
+    monkeypatch.setenv("KIOSK_AUTO_LOGOUT_SECONDS", str(auto_logout_seconds))
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "en")
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "0.2")
+    get_settings.cache_clear()
+
+    await configure_engine(db_url)
+    await init_db()
+    factory = get_session_factory()
+    async with factory() as session:
+        await AuthService.bootstrap_startup(session)
+        await InventoryService.bootstrap_starter_taxonomy(session)
+
+    app = create_app()
+    return app, factory, data_dir
+
+
+async def test_auth_disabled_mode_stays_zero_friction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _factory, _data_dir = await _make_env(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            dash = await client.get("/")
+            assert dash.status_code == 200
+            assert "Home-Lab Mode" in dash.text
+
+            # /setup and /login redirect cleanly to / when AUTH_MODE=disabled
+            assert (await client.get("/setup", follow_redirects=False)).status_code == 303
+            assert (await client.get("/login", follow_redirects=False)).status_code == 303
+
+            me = (await client.get("/api/auth/me")).json()
+            assert me["auth_mode"] == "disabled"
+            assert me["is_authenticated"] is True
+            assert me["user"]["username"] == "system"
+            assert me["user"]["role"] == "admin"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_first_run_bootstrap_from_env_credentials(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="board_admin",
+        admin_password="BoardSecretPassword99",
+    )
+    try:
+        async with factory() as session:
+            admin = (
+                await session.execute(select(User).where(User.username == "board_admin"))
+            ).scalar_one()
+            assert admin.password_hash is not None
+            assert admin.password_hash.startswith("$argon2id$")
+            assert AuthService.verify_secret(admin.password_hash, "BoardSecretPassword99")
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # Setup wizard is locked because initial admin already exists
+            assert (await client.get("/setup", follow_redirects=False)).status_code == 303
+            assert (
+                await client.post(
+                    "/setup",
+                    data={"username": "hacker", "password": "hackerpassword"},
+                )
+            ).status_code == 403
+
+            # Unauthenticated visitor resolves to guest
+            me_guest = (await client.get("/api/auth/me")).json()
+            assert me_guest["user"]["role"] == "guest"
+            assert me_guest["is_authenticated"] is False
+
+            # Web login succeeds with bootstrapped credentials
+            login_resp = await client.post(
+                "/auth/login",
+                data={"username": "board_admin", "password": "BoardSecretPassword99", "next": "/admin"},
+                follow_redirects=False,
+            )
+            assert login_resp.status_code == 303
+            assert login_resp.headers["location"] == "/admin"
+            assert SESSION_COOKIE_NAME in client.cookies
+
+            admin_page = await client.get("/admin")
+            assert admin_page.status_code == 200
+            assert 'id="admin-tab-users"' in admin_page.text
+            assert 'id="admin-tab-partlens"' in admin_page.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_first_run_browser_setup_wizard_one_time_flow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="",
+        admin_password="",
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # 1. All HTML pages redirect to /setup while no admin exists; API returns 503; /api/health stays 200
+            root_redir = await client.get("/", follow_redirects=False)
+            assert root_redir.status_code == 303
+            assert root_redir.headers["location"] == "/setup"
+
+            api_blocked = await client.get("/api/items")
+            assert api_blocked.status_code == 503
+            assert api_blocked.json()["setup_required"] is True
+
+            health = await client.get("/api/health")
+            assert health.status_code == 200
+
+            wizard_html = await client.get("/setup")
+            assert wizard_html.status_code == 200
+            assert 'data-testid="first-run-setup-wizard"' in wizard_html.text
+
+            # 2. Validation error keeps typed username & display_name intact
+            bad_pin = await client.post(
+                "/setup",
+                data={
+                    "username": "maker_founder",
+                    "display_name": "Founder Admin",
+                    "email": "founder@lab.local",
+                    "password": "StrongPassword123",
+                    "kiosk_pin": "12ab",
+                },
+            )
+            assert bad_pin.status_code == 400
+            assert "maker_founder" in bad_pin.text
+            assert "Founder Admin" in bad_pin.text
+
+            # 3. Valid wizard submission creates Argon2id password + PIN, signs in, and locks /setup permanently
+            ok_setup = await client.post(
+                "/setup",
+                data={
+                    "username": "maker_founder",
+                    "display_name": "Founder Admin",
+                    "email": "founder@lab.local",
+                    "password": "StrongPassword123",
+                    "kiosk_pin": "4826",
+                },
+                follow_redirects=False,
+            )
+            assert ok_setup.status_code == 303
+            assert ok_setup.headers["location"] == "/"
+            assert SESSION_COOKIE_NAME in client.cookies
+
+            async with factory() as session:
+                created = (
+                    await session.execute(select(User).where(User.username == "maker_founder"))
+                ).scalar_one()
+                assert created.password_hash and created.password_hash.startswith("$argon2id$")
+                assert created.kiosk_pin_hash and created.kiosk_pin_hash.startswith("$argon2id$")
+                assert "4826" not in created.kiosk_pin_hash
+
+            me_after = (await client.get("/api/auth/me")).json()
+            assert me_after["user"]["username"] == "maker_founder"
+            assert me_after["user"]["role"] == "admin"
+
+            # Re-posting to /setup or /api/auth/setup is strictly forbidden (403)
+            assert (
+                await client.post(
+                    "/setup",
+                    data={"username": "second_admin", "password": "AnotherPassword123"},
+                )
+            ).status_code == 403
+            assert (
+                await client.post(
+                    "/api/auth/setup",
+                    json={"username": "second_admin", "password": "AnotherPassword123"},
+                )
+            ).status_code == 403
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_kiosk_pin_pad_user_switching_rate_limiting_and_auto_logout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="lab_admin",
+        admin_password="AdminPassword123",
+        auto_logout_seconds=60,
+    )
+    clock = {"now": 1_700_000_000.0}
+    monkeypatch.setattr(AuthService, "_now", staticmethod(lambda: clock["now"]))
+
+    try:
+        async with factory() as session:
+            roles = {
+                r.name: r for r in (await session.execute(select(Role))).scalars().all()
+            }
+            alice = await AuthService.create_user(
+                session,
+                username="alice_pin",
+                display_name="Alice Bench",
+                role_id=roles["member"].id,
+                password="AlicePassword123",
+                kiosk_pin="1357",
+            )
+            bob = await AuthService.create_user(
+                session,
+                username="bob_pin",
+                display_name="Bob Maintainer",
+                role_id=roles["maintainer"].id,
+                password="BobPassword123",
+                kiosk_pin="246809",
+            )
+            assert alice.id and bob.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # 1. Forged cookies cannot escalate privileges on real hosts
+            client.cookies.set("beaker_user", "lab_admin")
+            client.cookies.set(SESSION_COOKIE_NAME, "eyJ1IjoibGFiX2FkbWluIn0.invalidhmac")
+            forged_me = (await client.get("/api/auth/me")).json()
+            assert forged_me["user"]["role"] == "guest"
+            client.cookies.clear()
+
+            # 2. Rate limiting: 5 failed PIN attempts on terminal-1 -> 401, 6th attempt -> 429
+            term1_headers = {"X-Terminal-ID": "workbench-terminal-1"}
+            for expected_rem in (4, 3, 2, 1, 0):
+                wrong = await client.post(
+                    "/api/auth/pin",
+                    json={"pin": "9999"},
+                    headers=term1_headers,
+                )
+                assert wrong.status_code == 401
+                assert wrong.json()["attempts_remaining"] == expected_rem
+
+            # 6th attempt within 60s returns 429 Too Many Requests (even if correct PIN is submitted!)
+            blocked = await client.post(
+                "/api/auth/pin",
+                json={"pin": "1357"},
+                headers=term1_headers,
+            )
+            assert blocked.status_code == 429
+            assert int(blocked.headers["Retry-After"]) > 0
+            assert blocked.json()["retry_after_seconds"] > 0
+
+            # Separate terminal (workbench-terminal-2) is NOT rate-limited
+            term2_ok = await client.post(
+                "/api/auth/pin",
+                json={"pin": "1357"},
+                headers={"X-Terminal-ID": "workbench-terminal-2"},
+            )
+            assert term2_ok.status_code == 200
+            assert term2_ok.json()["username"] == "alice_pin"
+
+            # Fast user switching directly from Alice (4-digit PIN) -> Bob (6-digit PIN) without logout step!
+            switch_bob = await client.post(
+                "/api/auth/pin",
+                json={"pin": "246809"},
+                headers={"X-Terminal-ID": "workbench-terminal-2"},
+            )
+            assert switch_bob.status_code == 200
+            assert switch_bob.json()["username"] == "bob_pin"
+            assert switch_bob.json()["role"] == "maintainer"
+
+            # 3. Sliding inactivity window: active at +40s -> extends window; idle for >60s -> reverts to guest!
+            clock["now"] += 40.0
+            me_active = (await client.get("/api/auth/me")).json()
+            assert me_active["user"]["username"] == "bob_pin"
+            assert me_active["kiosk_session"] is True
+
+            # Advance another 35s (<60s since the +40s activity) -> still signed in as bob_pin!
+            clock["now"] += 35.0
+            me_still_active = (await client.get("/api/auth/me")).json()
+            assert me_still_active["user"]["username"] == "bob_pin"
+
+            # Advance 61s with ZERO requests -> automatic fallback to 'guest'!
+            clock["now"] += 61.0
+            me_expired = (await client.get("/api/auth/me")).json()
+            assert me_expired["user"]["username"] == "guest"
+            assert me_expired["user"]["role"] == "guest"
+            assert me_expired["is_authenticated"] is False
+
+            # Also terminal-1's 60s PIN rate-limit window has now expired -> Alice can unlock terminal-1!
+            unblocked = await client.post(
+                "/api/auth/pin",
+                json={"pin": "1357"},
+                headers=term1_headers,
+            )
+            assert unblocked.status_code == 200
+            assert unblocked.json()["username"] == "alice_pin"
+
+            # Explicit logout reverts immediately to guest
+            await client.post("/auth/logout", follow_redirects=False)
+            assert (await client.get("/api/auth/me")).json()["user"]["role"] == "guest"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_admin_users_roles_allowed_plugin_types_and_plugin_manager(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="root_admin",
+        admin_password="RootAdminPassword1",
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            await client.post(
+                "/api/auth/login",
+                json={"username": "root_admin", "password": "RootAdminPassword1"},
+            )
+
+            # 1. Create custom role restricted strictly to 'fasteners' write operations
+            role_resp = await client.post(
+                "/api/admin/roles",
+                json={
+                    "name": "fasteners_only",
+                    "description": "Mechanical fasteners specialist",
+                    "permissions": ["item:read", "item:create", "item:update", "stock:adjust"],
+                    "allowed_plugin_types": ["fasteners"],
+                },
+            )
+            assert role_resp.status_code == 201
+            fastener_role_id = role_resp.json()["id"]
+
+            # Built-in admin role cannot strip its own system:admin permission
+            roles_list = (await client.get("/api/admin/roles")).json()["roles"]
+            admin_role_id = next(r["id"] for r in roles_list if r["name"] == "admin")
+            upd_admin_role = await client.put(
+                f"/api/admin/roles/{admin_role_id}",
+                json={"permissions": ["item:read"]},
+            )
+            assert upd_admin_role.status_code == 200
+            assert "system:admin" in upd_admin_role.json()["permissions"]
+
+            # 2. Create user via HTMX /admin/users/create with role=fasteners_only + PIN
+            htmx_create_user = await client.post(
+                "/admin/users/create",
+                data={
+                    "username": "screw_sam",
+                    "display_name": "Sam Fasteners",
+                    "role_id": str(fastener_role_id),
+                    "password": "SamPassword123",
+                    "kiosk_pin": "7788",
+                },
+                headers={"HX-Request": "true"},
+            )
+            assert htmx_create_user.status_code == 200
+            assert "@screw_sam" in htmx_create_user.text
+
+            # Duplicate PIN on another active user is rejected cleanly
+            dup_pin = await client.post(
+                "/api/admin/users",
+                json={
+                    "username": "other_maker",
+                    "display_name": "Other Maker",
+                    "role_id": fastener_role_id,
+                    "password": "OtherPassword123",
+                    "kiosk_pin": "7788",
+                },
+            )
+            assert dup_pin.status_code == 400
+            assert "PIN" in dup_pin.json()["detail"]
+
+            users_data = (await client.get("/api/admin/users")).json()
+            sam_id = next(u["id"] for u in users_data if u["username"] == "screw_sam")
+            admin_uid = next(u["id"] for u in users_data if u["username"] == "root_admin")
+
+            # Self-deactivation of current admin is blocked
+            self_deact = await client.post(f"/api/admin/users/{admin_uid}/toggle-active")
+            assert self_deact.status_code == 400
+
+            # Seed one electronics item as admin so we can verify Sam cannot mutate it
+            loc_id = (await client.post("/api/locations", json={"name": "Drawer E1"})).json()["id"]
+            elec_item_id = (
+                await client.post(
+                    "/api/items",
+                    json={
+                        "name": "STM32G031",
+                        "plugin_type": "electronics",
+                        "storage_location_id": loc_id,
+                        "initial_quantity": 5,
+                    },
+                )
+            ).json()["id"]
+
+            # 3. Switch to Sam via Kiosk PIN 7788 and verify allowed_plugin_types enforcement!
+            pin_sam = await client.post("/api/auth/pin", json={"pin": "7788"})
+            assert pin_sam.status_code == 200
+            assert pin_sam.json()["username"] == "screw_sam"
+
+            # Sam CAN create and adjust stock on 'fasteners' items
+            fast_create = await client.post(
+                "/api/items",
+                json={
+                    "name": "ISO 4762 M3x12",
+                    "plugin_type": "fasteners",
+                    "storage_location_id": loc_id,
+                    "initial_quantity": 50,
+                },
+            )
+            assert fast_create.status_code == 201
+            fast_item_id = fast_create.json()["id"]
+
+            fast_stock = await client.post(
+                f"/api/items/{fast_item_id}/stock",
+                json={"storage_location_id": loc_id, "delta": -5},
+            )
+            assert fast_stock.status_code == 200
+
+            # Sam CANNOT create, capture, update, or adjust stock on 'electronics' items -> 403!
+            assert (
+                await client.post(
+                    "/api/items",
+                    json={"name": "Blocked Resistor", "plugin_type": "electronics"},
+                )
+            ).status_code == 403
+            assert (
+                await client.get("/items/capture?domain=electronics")
+            ).status_code == 403
+            assert (
+                await client.put(f"/api/items/{elec_item_id}", json={"name": "Tampered MCU"})
+            ).status_code == 403
+            assert (
+                await client.post(
+                    f"/api/items/{elec_item_id}/stock",
+                    json={"storage_location_id": loc_id, "delta": -1},
+                )
+            ).status_code == 403
+
+            # Default GET /items/capture auto-selects Sam's permitted 'fasteners' domain!
+            cap_sam = await client.get("/items/capture")
+            assert cap_sam.status_code == 200
+
+            # 4. Log back in as root_admin: test Plugin Manager disable/enable & user deactivation
+            await client.post(
+                "/api/auth/login",
+                json={"username": "root_admin", "password": "RootAdminPassword1"},
+            )
+            plugins_before = (await client.get("/api/admin/plugins")).json()
+            assert {p["name"] for p in plugins_before} >= {"electronics", "fasteners"}
+
+            # Disable 'fasteners' plugin via HTMX form
+            disable_fast = await client.post(
+                "/admin/plugins/fasteners/toggle",
+                data={"enabled": "false"},
+                headers={"HX-Request": "true"},
+            )
+            assert disable_fast.status_code == 200
+            assert 'data-plugin-row="fasteners" data-plugin-enabled="false"' in disable_fast.text
+
+            # Creating new fasteners items or running fasteners workbench tools is now blocked even for admin
+            assert (
+                await client.post(
+                    "/api/items",
+                    json={"name": "M4 Nut Disabled", "plugin_type": "fasteners"},
+                )
+            ).status_code == 403
+            tools_active = (await client.get("/api/tools")).json()
+            assert "fasteners" not in {p["name"] for p in tools_active["plugins"]}
+            assert all(t["domain"] != "fasteners" for t in tools_active["tools"])
+
+            # Re-enable 'fasteners' plugin via JSON API
+            enable_fast = await client.post(
+                "/api/admin/plugins/fasteners/toggle",
+                json={"enabled": True},
+            )
+            assert enable_fast.status_code == 200
+            assert enable_fast.json()["enabled"] is True
+            assert (
+                await client.post(
+                    "/api/items",
+                    json={"name": "M4 Nut Re-Enabled", "plugin_type": "fasteners"},
+                )
+            ).status_code == 201
+
+            # Deactivate Sam -> Sam's PIN and password login are immediately rejected
+            deact_sam = await client.post(f"/api/admin/users/{sam_id}/toggle-active")
+            assert deact_sam.status_code == 200
+            assert deact_sam.json()["is_active"] is False
+
+            await client.post("/api/auth/logout")
+            assert (await client.post("/api/auth/pin", json={"pin": "7788"})).status_code == 401
+            assert (
+                await client.post(
+                    "/api/auth/login",
+                    json={"username": "screw_sam", "password": "SamPassword123"},
+                )
+            ).status_code == 401
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_partlens_admin_settings_connection_test_rbac_scoping_and_retry_worker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="pl_admin",
+        admin_password="AdminPassword123",
+    )
+    try:
+        async with factory() as session:
+            roles = {
+                r.name: r for r in (await session.execute(select(Role))).scalars().all()
+            }
+            await AuthService.create_user(
+                session,
+                username="maint_maya",
+                display_name="Maya Maintainer",
+                role_id=roles["maintainer"].id,
+                password="MayaPassword123",
+            )
+            await AuthService.create_user(
+                session,
+                username="maint_otto",
+                display_name="Otto Maintainer",
+                role_id=roles["maintainer"].id,
+                password="OttoPassword123",
+            )
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # 1. Admin enables PARTLENS_ENABLED at runtime via SystemSetting with masked API key
+            await client.post(
+                "/api/auth/login",
+                json={"username": "pl_admin", "password": "AdminPassword123"},
+            )
+            save_pl = await client.post(
+                "/admin/settings/partlens",
+                data={
+                    "partlens_enabled": "true",
+                    "partlens_api_url": "http://partlens.local:8090",
+                    "partlens_api_key": "pl-live-secret-999",
+                },
+                headers={"HX-Request": "true"},
+            )
+            assert save_pl.status_code == 200
+            assert "pl-live-secret-999" not in save_pl.text
+            assert SECRET_MASK in save_pl.text
+
+            # Re-saving with SECRET_MASK preserves the real bearer token for Connection Test!
+            await client.post(
+                "/api/admin/settings/partlens",
+                json={
+                    "enabled": True,
+                    "api_url": "http://partlens.local:8090",
+                    "api_key": SECRET_MASK,
+                },
+            )
+
+            seen_auth: dict[str, str] = {}
+
+            async def _fake_health_ok(endpoint: str, *, headers: dict[str, str]) -> httpx.Response:
+                seen_auth["endpoint"] = endpoint
+                seen_auth["auth"] = headers.get("Authorization", "")
+                return httpx.Response(200, json={"status": "ok"})
+
+            with patch.object(PartLensSyncService_cls(), "_get_health", side_effect=_fake_health_ok):
+                test_res = await client.post(
+                    "/api/admin/partlens/test",
+                    json={"api_url": "http://partlens.local:8090", "api_key": SECRET_MASK},
+                )
+                assert test_res.status_code == 200
+                assert test_res.json()["ok"] is True
+                assert seen_auth["auth"] == "Bearer pl-live-secret-999"
+
+                htmx_test = await client.post(
+                    "/admin/partlens/test",
+                    data={"partlens_api_url": "http://partlens.local:8090", "partlens_api_key": SECRET_MASK},
+                )
+                assert htmx_test.status_code == 200
+                assert 'data-testid="partlens-test-ok"' in htmx_test.text
+
+            # 2. Both Maya and Otto capture items with contribute_to_partlens=True while PartLens is offline -> queued as PENDING
+            jpeg_bytes = _make_jpeg_bytes()
+
+            async def _create_queued_sample(username: str, password: str, part_name: str) -> int:
+                await client.post("/api/auth/login", json={"username": username, "password": password})
+                cap = await client.post(
+                    "/api/ai/capture-multimodal",
+                    data={"prompt_text": part_name},
+                    files={"image": ("sample.jpg", jpeg_bytes, "image/jpeg")},
+                )
+                assert cap.status_code == 200
+                staged_url = cap.json()["staged_image_url"]
+                with patch(
+                    "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                    side_effect=httpx.ConnectError("PartLens offline"),
+                ):
+                    created = await client.post(
+                        "/api/items",
+                        json={
+                            "name": part_name,
+                            "plugin_type": "electronics",
+                            "staged_image_url": staged_url,
+                            "contribute_to_partlens": True,
+                        },
+                    )
+                assert created.status_code == 201
+                return int(created.json()["id"])
+
+            maya_item_id = await _create_queued_sample("maint_maya", "MayaPassword123", "Maya_LM358")
+            otto_item_id = await _create_queued_sample("maint_otto", "OttoPassword123", "Otto_TL072")
+
+            # 3. Logged in as Otto (maintainer): sees ONLY Otto_TL072 (own contribution), NOT Maya_LM358!
+            otto_admin = await client.get("/admin?tab=partlens")
+            assert otto_admin.status_code == 200
+            assert "Otto_TL072" in otto_admin.text
+            assert "Maya_LM358" not in otto_admin.text
+
+            otto_status = (await client.get("/api/admin/partlens")).json()
+            assert otto_status["queue"]["scope"] == "own"
+            assert otto_status["queue"]["counts"] == {"pending": 1, "sent": 0, "failed": 0, "total": 1}
+
+            # Otto runs Retry while PartLens returns HTTP 503 -> ONLY Otto's entry transitions to FAILED (retry_count=2)
+            with patch(
+                "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                return_value=httpx.Response(503, text="Unavailable"),
+            ):
+                retry_fail = await client.post("/api/admin/partlens/retry")
+                assert retry_fail.status_code == 200
+                assert retry_fail.json()["attempted"] == 1
+                assert retry_fail.json()["failed"] == 1
+                assert retry_fail.json()["queue"]["counts"]["failed"] == 1
+
+            async with factory() as session:
+                maya_q = (
+                    await session.execute(
+                        select(PartLensExportQueue).where(PartLensExportQueue.item_id == maya_item_id)
+                    )
+                ).scalar_one()
+                otto_q = (
+                    await session.execute(
+                        select(PartLensExportQueue).where(PartLensExportQueue.item_id == otto_item_id)
+                    )
+                ).scalar_one()
+                assert maya_q.status == ExportStatus.PENDING
+                assert otto_q.status == ExportStatus.FAILED
+                assert otto_q.retry_count == 2
+
+            # 4. Admin sees ALL entries (Maya PENDING + Otto FAILED) and retries all to SENT when PartLens returns 200!
+            await client.post(
+                "/api/auth/login",
+                json={"username": "pl_admin", "password": "AdminPassword123"},
+            )
+            adm_status = (await client.get("/api/admin/partlens")).json()
+            assert adm_status["queue"]["scope"] == "all"
+            assert adm_status["queue"]["counts"] == {"pending": 1, "sent": 0, "failed": 1, "total": 2}
+
+            with patch(
+                "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                return_value=httpx.Response(200, json={"status": "ingested"}),
+            ):
+                htmx_retry_ok = await client.post(
+                    "/admin/partlens/retry",
+                    headers={"HX-Request": "true"},
+                )
+                assert htmx_retry_ok.status_code == 200
+                assert 'data-testid="partlens-retry-banner"' in htmx_retry_ok.text
+                assert "Maya_LM358" in htmx_retry_ok.text
+                assert "Otto_TL072" in htmx_retry_ok.text
+
+            adm_after = (await client.get("/api/admin/partlens")).json()
+            assert adm_after["queue"]["counts"] == {"pending": 0, "sent": 2, "failed": 0, "total": 2}
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+def PartLensSyncService_cls():
+    from app.services.partlens_sync_service import PartLensSyncService
+
+    return PartLensSyncService

@@ -1,0 +1,438 @@
+{% if saved == "user_created" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_user_created") }}</span>
+    </strong>
+  </div>
+{% elif saved == "user_updated" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_user_updated") }}</span>
+    </strong>
+  </div>
+{% elif saved == "role_saved" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_role_saved") }}</span>
+    </strong>
+  </div>
+{% elif saved == "plugin_toggled" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_plugin_toggled") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+{% if can_manage_users %}
+  {% set active_user_cnt = admin_users | selectattr("0.is_active") | list | length %}
+  {% set pin_user_cnt = admin_users | selectattr("0.kiosk_pin_hash") | list | length %}
+
+  <!-- Section 1: Users & Argon2id Kiosk PIN Management -->
+  <section class="settings-card" id="admin-users-card" aria-labelledby="admin-users-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-users-heading" class="settings-card-title">
+          {{ icon("users", size=17) }}
+          <span>{{ t("admin.users_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.users_subheading") }}</p>
+      </div>
+      <span class="badge badge-ok mono">
+        {{ t("admin.users_active_badge", active=active_user_cnt, pins=pin_user_cnt) }}
+      </span>
+    </div>
+
+    <!-- Create User Form -->
+    <form
+      action="/admin/users/create"
+      method="POST"
+      hx-post="/admin/users/create"
+      hx-target="#admin-pane-users"
+      hx-swap="innerHTML"
+      hx-indicator="#create-user-spinner"
+      class="admin-inline-create-box"
+      x-data="{ showPw: false }"
+    >
+      <div style="font-size: 0.86rem; font-weight: 700; color: var(--text-bright); margin-block-end: 10px;">
+        {{ t("admin.user_create_heading") }}
+      </div>
+      <div class="admin-user-create-grid">
+        <div class="field-group">
+          <label for="new-user-username">{{ t("admin.user_username_label") }}</label>
+          <input type="text" id="new-user-username" name="username" class="mono" required minlength="2" maxlength="64" autocomplete="off" placeholder="maker_alex">
+        </div>
+        <div class="field-group">
+          <label for="new-user-display">{{ t("admin.user_display_name_label") }}</label>
+          <input type="text" id="new-user-display" name="display_name" maxlength="120" autocomplete="off" placeholder="Alex">
+        </div>
+        <div class="field-group">
+          <label for="new-user-role">{{ t("admin.user_role_label") }}</label>
+          <select id="new-user-role" name="role_id">
+            {% for r_obj, _cnt in admin_roles %}
+              <option value="{{ r_obj.id }}" {% if r_obj.name == "member" %}selected{% endif %}>{{ r_obj.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="new-user-password">{{ t("admin.user_password_label") }}</label>
+          <div class="auth-password-row">
+            <input :type="showPw ? 'text' : 'password'" type="password" id="new-user-password" name="password" minlength="6" autocomplete="new-password" placeholder="••••••">
+            <button type="button" class="btn auth-pw-toggle-btn" @click="showPw = !showPw" :aria-label="showPw ? '{{ t('auth.hide_password') }}' : '{{ t('auth.show_password') }}'">
+              <span x-show="!showPw">{{ icon("eye", size=15) }}</span>
+              <span x-show="showPw" x-cloak>{{ icon("eye-off", size=15) }}</span>
+            </button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label for="new-user-pin">{{ t("admin.user_pin_label") }}</label>
+          <input type="password" id="new-user-pin" name="kiosk_pin" class="mono" inputmode="numeric" pattern="[0-9]{4,6}" maxlength="6" autocomplete="off" placeholder="1234">
+        </div>
+        <div class="field-group" style="justify-content: flex-end;">
+          <button type="submit" id="admin-create-user-btn" class="btn btn-primary" style="min-block-size: 40px;">
+            <span id="create-user-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+            {{ icon("plus", size=15) }}
+            <span>{{ t("admin.user_create_btn") }}</span>
+          </button>
+        </div>
+      </div>
+    </form>
+
+    <!-- Existing Users Table -->
+    <div style="overflow-x: auto;">
+      <table class="data-table" data-testid="admin-users-table">
+        <thead>
+          <tr>
+            <th>{{ t("admin.user_col_account") }}</th>
+            <th>{{ t("admin.user_col_role") }} &amp; {{ t("admin.user_col_credentials") }}</th>
+            <th style="text-align: right;">{{ t("admin.user_col_status") }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u_obj, u_role in admin_users %}
+            <tr data-user-username="{{ u_obj.username }}" data-user-active="{{ 'true' if u_obj.is_active else 'false' }}">
+              <td style="vertical-align: top;">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <strong style="color: var(--text-bright);">{{ u_obj.display_name }}</strong>
+                  <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">@{{ u_obj.username }}</span>
+                  {% if u_obj.id == current_user.id %}
+                    <span class="badge badge-info">{{ t("admin.user_self_badge") }}</span>
+                  {% endif %}
+                </div>
+                <div style="display: flex; gap: 6px; margin-block-start: 6px; flex-wrap: wrap;">
+                  {% if u_obj.is_active %}
+                    <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.user_active_badge") }}</span></span>
+                  {% else %}
+                    <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.user_inactive_badge") }}</span></span>
+                  {% endif %}
+                  {% if u_obj.kiosk_pin_hash %}
+                    <span class="badge badge-info mono">{{ icon("key", size=12) }} <span>{{ t("admin.user_pin_set_badge") }}</span></span>
+                  {% else %}
+                    <span class="badge mono">{{ t("admin.user_no_pin_badge") }}</span>
+                  {% endif %}
+                </div>
+              </td>
+
+              <td>
+                <form
+                  action="/admin/users/{{ u_obj.id }}/update"
+                  method="POST"
+                  hx-post="/admin/users/{{ u_obj.id }}/update"
+                  hx-target="#admin-pane-users"
+                  hx-swap="innerHTML"
+                  class="admin-user-inline-form"
+                >
+                  <label for="user-role-{{ u_obj.id }}" class="visually-hidden">{{ t("admin.user_role_label") }}</label>
+                  <select id="user-role-{{ u_obj.id }}" name="role_id" style="max-inline-size: 140px;">
+                    {% for r_opt, _cnt in admin_roles %}
+                      <option value="{{ r_opt.id }}" {% if r_opt.id == u_obj.role_id %}selected{% endif %}>{{ r_opt.name }}</option>
+                    {% endfor %}
+                  </select>
+
+                  <label for="user-pw-{{ u_obj.id }}" class="visually-hidden">{{ t("admin.user_password_label") }}</label>
+                  <input
+                    type="password"
+                    id="user-pw-{{ u_obj.id }}"
+                    name="password"
+                    minlength="6"
+                    autocomplete="new-password"
+                    placeholder="{{ t('admin.user_new_password_placeholder') }}"
+                    style="max-inline-size: 210px;"
+                  >
+
+                  <label for="user-pin-{{ u_obj.id }}" class="visually-hidden">{{ t("admin.user_pin_label") }}</label>
+                  <input
+                    type="password"
+                    id="user-pin-{{ u_obj.id }}"
+                    name="kiosk_pin"
+                    class="mono"
+                    inputmode="numeric"
+                    pattern="[0-9]{4,6}"
+                    maxlength="6"
+                    autocomplete="off"
+                    placeholder="{{ t('admin.user_new_pin_placeholder') }}"
+                    style="max-inline-size: 145px;"
+                  >
+
+                  {% if u_obj.kiosk_pin_hash %}
+                    <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: var(--text-secondary); cursor: pointer;">
+                      <input type="checkbox" name="clear_kiosk_pin" value="true">
+                      <span>{{ t("admin.user_clear_pin_label") }}</span>
+                    </label>
+                  {% endif %}
+
+                  <button type="submit" class="btn btn-primary" style="padding: 6px 12px;" hx-disabled-elt="this">
+                    {{ icon("check", size=14) }}
+                    <span>{{ t("admin.user_save_btn") }}</span>
+                  </button>
+                </form>
+              </td>
+
+              <td style="text-align: right; vertical-align: top;">
+                <form
+                  action="/admin/users/{{ u_obj.id }}/toggle-active"
+                  method="POST"
+                  hx-post="/admin/users/{{ u_obj.id }}/toggle-active"
+                  hx-target="#admin-pane-users"
+                  hx-swap="innerHTML"
+                  style="display: inline;"
+                >
+                  <button
+                    type="submit"
+                    class="btn {{ 'btn-danger' if u_obj.is_active else '' }}"
+                    style="padding: 6px 12px;"
+                    {% if u_obj.id == current_user.id and u_obj.is_active %}disabled title="{{ t('admin.user_self_badge') }}"{% endif %}
+                    hx-disabled-elt="this"
+                  >
+                    <span>{{ t("admin.user_deactivate_btn") if u_obj.is_active else t("admin.user_activate_btn") }}</span>
+                  </button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+
+{% if can_manage_roles %}
+  <!-- Section 2: RBAC Roles, Granular Permissions & allowed_plugin_types -->
+  <section class="settings-card" id="admin-roles-card" aria-labelledby="admin-roles-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-roles-heading" class="settings-card-title">
+          {{ icon("shield", size=17) }}
+          <span>{{ t("admin.roles_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.roles_subheading") }}</p>
+      </div>
+    </div>
+
+    {% for role_obj, role_user_cnt in admin_roles %}
+      <form
+        action="/admin/roles/{{ role_obj.id }}/update"
+        method="POST"
+        hx-post="/admin/roles/{{ role_obj.id }}/update"
+        hx-target="#admin-pane-users"
+        hx-swap="innerHTML"
+        class="settings-row admin-role-editor-row"
+        data-role-name="{{ role_obj.name }}"
+      >
+        <div style="width: 100%;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-block-end: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <strong class="mono" style="font-size: 0.96rem; color: var(--text-bright);">{{ role_obj.name }}</strong>
+              <span class="badge mono">{{ t("admin.role_users_count", count=role_user_cnt) }}</span>
+              {% if not role_obj.allowed_plugin_types %}
+                <span class="badge badge-ok">{{ t("admin.role_all_domains_badge") }}</span>
+              {% else %}
+                {% for dom in role_obj.allowed_plugin_types %}
+                  <span class="badge badge-info mono">domain:{{ dom }}</span>
+                {% endfor %}
+              {% endif %}
+            </div>
+            <button type="submit" class="btn btn-primary" style="padding: 6px 12px;" hx-disabled-elt="this">
+              {{ icon("check", size=14) }}
+              <span>{{ t("admin.role_save_btn") }}</span>
+            </button>
+          </div>
+
+          <div class="field-group" style="margin-block-end: 10px;">
+            <label for="role-desc-{{ role_obj.id }}">{{ t("admin.role_desc_label") }}</label>
+            <input type="text" id="role-desc-{{ role_obj.id }}" name="description" value="{{ role_obj.description }}" maxlength="255">
+          </div>
+
+          <div style="margin-block-end: 10px;">
+            <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
+              {{ t("admin.role_permissions_label") }}
+            </div>
+            <div class="admin-perm-chip-grid">
+              {% for perm in all_permissions %}
+                {% set is_locked_admin_perm = (role_obj.name == "admin" and perm in ["item:read", "user:manage", "role:manage", "system:admin"]) %}
+                <label class="admin-perm-chip mono">
+                  <input
+                    type="checkbox"
+                    name="permissions"
+                    value="{{ perm }}"
+                    {% if perm in (role_obj.permissions or []) or is_locked_admin_perm %}checked{% endif %}
+                    {% if is_locked_admin_perm %}disabled{% endif %}
+                  >
+                  {% if is_locked_admin_perm %}
+                    <input type="hidden" name="permissions" value="{{ perm }}">
+                  {% endif %}
+                  <span>{{ perm }}</span>
+                </label>
+              {% endfor %}
+            </div>
+            {% if role_obj.name == "admin" %}
+              <p class="field-hint" style="margin-block-start: 6px;">{{ t("admin.role_admin_lock_hint") }}</p>
+            {% endif %}
+          </div>
+
+          {% if role_obj.name != "admin" %}
+            <div>
+              <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
+                {{ t("admin.role_allowed_plugins_label") }}
+              </div>
+              <div class="admin-perm-chip-grid">
+                {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                  <label class="admin-perm-chip mono">
+                    <input
+                      type="checkbox"
+                      name="allowed_plugin_types"
+                      value="{{ dom }}"
+                      {% if role_obj.allowed_plugin_types and dom in role_obj.allowed_plugin_types %}checked{% endif %}
+                    >
+                    <span>{{ dom }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+          {% endif %}
+        </div>
+      </form>
+    {% endfor %}
+
+    <!-- Create Custom Role -->
+    <form
+      action="/admin/roles/create"
+      method="POST"
+      hx-post="/admin/roles/create"
+      hx-target="#admin-pane-users"
+      hx-swap="innerHTML"
+      class="admin-inline-create-box"
+    >
+      <div style="font-size: 0.86rem; font-weight: 700; color: var(--text-bright); margin-block-end: 10px;">
+        {{ t("admin.role_create_heading") }}
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-block-end: 10px;">
+        <div class="field-group">
+          <label for="new-role-name">{{ t("admin.role_name_label") }}</label>
+          <input type="text" id="new-role-name" name="name" class="mono" required minlength="2" maxlength="64" placeholder="fasteners_lead">
+        </div>
+        <div class="field-group">
+          <label for="new-role-desc">{{ t("admin.role_desc_label") }}</label>
+          <input type="text" id="new-role-desc" name="description" maxlength="255" placeholder="Hardware & Fasteners Lead">
+        </div>
+      </div>
+      <div style="margin-block-end: 8px;">
+        <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">{{ t("admin.role_permissions_label") }}</span>
+        <div class="admin-perm-chip-grid" style="margin-block-start: 5px;">
+          {% for perm in all_permissions %}
+            <label class="admin-perm-chip mono">
+              <input type="checkbox" name="permissions" value="{{ perm }}" {% if perm == "item:read" %}checked{% endif %}>
+              <span>{{ perm }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+      <div style="margin-block-end: 10px;">
+        <span style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">{{ t("admin.role_allowed_plugins_label") }}</span>
+        <div class="admin-perm-chip-grid" style="margin-block-start: 5px;">
+          {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+            <label class="admin-perm-chip mono">
+              <input type="checkbox" name="allowed_plugin_types" value="{{ dom }}">
+              <span>{{ dom }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+      <button type="submit" id="admin-create-role-btn" class="btn btn-primary">
+        {{ icon("plus", size=15) }}
+        <span>{{ t("admin.role_create_btn") }}</span>
+      </button>
+    </form>
+  </section>
+{% endif %}
+
+{% if is_sys_admin %}
+  <!-- Section 3: Domain Plugin Manager (SystemSetting dynamic enable/disable) -->
+  <section class="settings-card" id="admin-plugin-manager-card" aria-labelledby="admin-plugins-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-plugins-heading" class="settings-card-title">
+          {{ icon("plug", size=17) }}
+          <span>{{ t("admin.plugins_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.plugins_subheading") }}</p>
+      </div>
+    </div>
+
+    {% for plug in admin_plugins %}
+      <div class="settings-row" data-plugin-row="{{ plug.name }}" data-plugin-enabled="{{ 'true' if plug.enabled else 'false' }}">
+        <div class="settings-row-info">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            {{ icon(plug.icon, size=17) }}
+            <span class="settings-row-title">{{ plug.display_name }}</span>
+            <span class="badge mono">{{ plug.name }}</span>
+            {% if plug.enabled %}
+              <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
+            {% else %}
+              <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
+            {% endif %}
+          </div>
+          {% if plug.description %}
+            <p class="settings-row-desc">{{ plug.description }}</p>
+          {% endif %}
+          <p class="settings-row-desc mono" style="margin-block-start: 2px;">
+            {{ t("admin.plugin_stats_line", version=plug.version, attrs=plug.attributes_count, tools=plug.tools_count, items=plug.items_count) }}
+          </p>
+        </div>
+
+        <div class="settings-row-control">
+          <form
+            action="/admin/plugins/{{ plug.name }}/toggle"
+            method="POST"
+            hx-post="/admin/plugins/{{ plug.name }}/toggle"
+            hx-target="#admin-pane-users"
+            hx-swap="innerHTML"
+          >
+            <input type="hidden" name="enabled" value="{{ 'false' if plug.enabled else 'true' }}">
+            <button
+              type="submit"
+              class="btn {{ '' if plug.enabled else 'btn-primary' }}"
+              data-testid="toggle-plugin-{{ plug.name }}"
+              style="min-block-size: var(--touch-min);"
+              hx-disabled-elt="this"
+            >
+              <span>{{ t("admin.plugin_disable_btn") if plug.enabled else t("admin.plugin_enable_btn") }}</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    {% endfor %}
+  </section>
+{% endif %}

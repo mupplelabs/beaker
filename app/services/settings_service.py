@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import SystemSetting, utcnow
 from app.services.footprint_service import get_footprint_service
+from app.services.plugin_service import get_plugin_loader_service
 from app.services.theme_service import get_theme_loader_service
 
 SECRET_MASK = "••••••••"
@@ -79,6 +80,11 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "hardware.mqtt_topic",
         "hardware.default_color",
         "hardware.auto_off_seconds",
+        "partlens.enabled",
+        "partlens.api_url",
+        "partlens.api_key",
+        "plugins.states",
+        "plugins.disabled",
     }
 )
 
@@ -120,6 +126,15 @@ class EffectiveKioskConfig:
     error_banner_style: Literal["standard", "guru"] = "guru"
 
 
+@dataclass
+class EffectivePartLensConfig:
+    enabled: bool
+    api_url: str
+    api_key: str
+    has_secret_key: bool
+    masked_api_key: str
+
+
 def _sanitize_database_url(url: str | None) -> str:
     if not url:
         return ""
@@ -156,6 +171,8 @@ class SettingsService:
                 f"Setting '{clean}' is controlled exclusively by .env and cannot be modified at runtime."
             )
         if clean not in ALLOWED_RUNTIME_KEYS:
+            if re.fullmatch(r"plugin\.[a-z0-9_-]+\.enabled", clean):
+                return clean
             raise ValueError(f"Unsupported runtime setting key: '{clean}'.")
         return clean
 
@@ -460,9 +477,149 @@ class SettingsService:
         )
 
     @classmethod
+    async def get_effective_partlens_config(cls, session: AsyncSession) -> EffectivePartLensConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+
+        if "partlens.enabled" in rows:
+            en_raw = rows["partlens.enabled"].value_json
+            enabled = (
+                en_raw
+                if isinstance(en_raw, bool)
+                else str(en_raw).strip().lower() in ("true", "1", "yes", "on")
+            )
+        else:
+            enabled = bool(env.partlens_enabled)
+
+        if "partlens.api_url" in rows and str(rows["partlens.api_url"].value_json or "").strip():
+            api_url = str(rows["partlens.api_url"].value_json).strip()
+        else:
+            api_url = (env.partlens_api_url or "http://partlens:8000").strip()
+
+        if "partlens.api_key" in rows and rows["partlens.api_key"].value_json is not None:
+            api_key = str(rows["partlens.api_key"].value_json)
+        else:
+            api_key = env.partlens_api_key or ""
+
+        has_secret = bool(api_key and api_key.strip())
+        return EffectivePartLensConfig(
+            enabled=bool(enabled),
+            api_url=api_url or "http://partlens:8000",
+            api_key=api_key,
+            has_secret_key=has_secret,
+            masked_api_key=SECRET_MASK if has_secret else "",
+        )
+
+    @classmethod
+    async def save_partlens_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool,
+        api_url: str,
+        api_key: str | None = None,
+        clear_api_key: bool = False,
+        user_id: int | None = None,
+    ) -> EffectivePartLensConfig:
+        existing = await cls.get_effective_partlens_config(session)
+        clean_url = (api_url or "").strip() or existing.api_url or "http://partlens:8000"
+        updates: dict[str, Any] = {
+            "partlens.enabled": bool(enabled),
+            "partlens.api_url": clean_url,
+        }
+        if clear_api_key:
+            updates["partlens.api_key"] = ""
+        elif api_key is not None and api_key.strip() != "":
+            submitted = api_key.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_secret_key:
+                    updates["partlens.api_key"] = existing.api_key
+            else:
+                updates["partlens.api_key"] = submitted
+        elif existing.has_secret_key:
+            updates["partlens.api_key"] = existing.api_key
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_partlens_config(session)
+
+    @classmethod
+    async def get_plugin_states(cls, session: AsyncSession) -> dict[str, bool]:
+        rows = await cls.get_all_db_rows(session)
+        discovered = [p.name for p in get_plugin_loader_service().list_plugins()]
+        states: dict[str, bool] = {name: True for name in discovered}
+
+        if "plugins.disabled" in rows and isinstance(rows["plugins.disabled"].value_json, list):
+            for dom in rows["plugins.disabled"].value_json:
+                norm = str(dom or "").strip().lower()
+                if norm:
+                    states[norm] = False
+
+        if "plugins.states" in rows and isinstance(rows["plugins.states"].value_json, dict):
+            for dom, flag in rows["plugins.states"].value_json.items():
+                norm = str(dom or "").strip().lower()
+                if norm:
+                    states[norm] = (
+                        flag
+                        if isinstance(flag, bool)
+                        else str(flag).strip().lower() not in ("false", "0", "no", "off")
+                    )
+
+        for key, row in rows.items():
+            if key.startswith("plugin.") and key.endswith(".enabled"):
+                dom = key.removeprefix("plugin.").removesuffix(".enabled").strip().lower()
+                if dom:
+                    raw_val = row.value_json
+                    states[dom] = (
+                        raw_val
+                        if isinstance(raw_val, bool)
+                        else str(raw_val).strip().lower() not in ("false", "0", "no", "off")
+                    )
+
+        return states
+
+    @classmethod
+    async def is_plugin_enabled(cls, session: AsyncSession, domain: str) -> bool:
+        norm = (domain or "").strip().lower()
+        if not norm:
+            return True
+        states = await cls.get_plugin_states(session)
+        return states.get(norm, True)
+
+    @classmethod
+    async def set_plugin_enabled(
+        cls,
+        session: AsyncSession,
+        *,
+        domain: str,
+        enabled: bool,
+        user_id: int | None = None,
+    ) -> dict[str, bool]:
+        norm = (domain or "").strip().lower()
+        if not norm:
+            raise ValueError("Plugin domain must not be empty.")
+        loader = get_plugin_loader_service()
+        if loader.get_plugin(norm) is None:
+            raise ValueError(f"Unknown domain plugin '{norm}'.")
+        states = await cls.get_plugin_states(session)
+        states[norm] = bool(enabled)
+        disabled_list = sorted(k for k, v in states.items() if not v)
+        await cls.update_many(
+            session,
+            {
+                "plugins.states": states,
+                "plugins.disabled": disabled_list,
+                f"plugin.{norm}.enabled": bool(enabled),
+            },
+            user_id=user_id,
+        )
+        return await cls.get_plugin_states(session)
+
+    @classmethod
     async def get_public_admin_snapshot(cls, session: AsyncSession) -> dict[str, Any]:
         llm = await cls.get_effective_llm_config(session)
         kiosk = await cls.get_effective_kiosk_config(session)
+        partlens = await cls.get_effective_partlens_config(session)
+        plugin_states = await cls.get_plugin_states(session)
         profiles = await cls.get_all_llm_profiles_public(session)
         theme_loader = get_theme_loader_service()
         return {
@@ -480,6 +637,11 @@ class SettingsService:
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
                 "appearance.error_banner_style": kiosk.error_banner_style,
                 "appearance.guru_meditation_enabled": kiosk.error_banner_style == "guru",
+                "partlens.enabled": partlens.enabled,
+                "partlens.api_url": partlens.api_url,
+                "partlens.api_key": partlens.masked_api_key,
+                "partlens.has_api_key": partlens.has_secret_key,
+                "plugins.states": plugin_states,
             },
             "themes": {
                 "builtin": [t.to_dict() for t in theme_loader.builtin_themes()],

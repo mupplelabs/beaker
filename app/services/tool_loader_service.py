@@ -21,6 +21,7 @@ from app.services.auth_service import CurrentUserContext
 from app.services.eseries_stock_service import ESeriesStockService
 from app.services.icon_service import render_icon, resolve_icon_name
 from app.services.inventory_service import InventoryService
+from app.services.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -352,11 +353,18 @@ class ToolLoaderService:
             return None
         return execute_fn
 
-    def list_tools(self, user: CurrentUserContext | None = None) -> list[ToolBundle]:
+    def list_tools(
+        self,
+        user: CurrentUserContext | None = None,
+        *,
+        disabled_domains: set[str] | None = None,
+    ) -> list[ToolBundle]:
         ordered = sorted(
             self._tools.values(),
             key=lambda b: (0 if b.domain == "electronics" else 1, b.domain, b.order, b.id),
         )
+        if disabled_domains:
+            ordered = [b for b in ordered if b.domain not in disabled_domains]
         if user is None:
             return ordered
         return [b for b in ordered if b.user_can_access(user)]
@@ -408,8 +416,9 @@ class ToolLoaderService:
         t: Callable[..., str],
         locale: str,
         extra_ctx: dict[str, Any] | None = None,
+        disabled_domains: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        tools = self.list_tools(user=user)
+        tools = self.list_tools(user=user, disabled_domains=disabled_domains)
         rendered: list[dict[str, Any]] = []
         for bundle in tools:
             domain_label_key = f"plugins.{bundle.domain}.display_name"
@@ -457,6 +466,7 @@ class ToolLoaderService:
         plugin_type: str | None = None,
         user: CurrentUserContext | None = None,
         t: Callable[..., str] | None = None,
+        disabled_domains: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         if not category_trail:
             return []
@@ -495,7 +505,7 @@ class ToolLoaderService:
 
         translator = t or (lambda k, **_kw: k)
         matched: list[dict[str, Any]] = []
-        for bundle in self.list_tools(user=user):
+        for bundle in self.list_tools(user=user, disabled_domains=disabled_domains):
             if (
                 plugin_type
                 and bundle.domain not in (plugin_type.strip().lower(), "general")
@@ -531,6 +541,12 @@ class ToolLoaderService:
         bundle = self.get_tool(domain, tool_id)
         if bundle is None:
             raise ToolNotFoundError(f"Tool '{domain}/{tool_id}' not found.")
+        if bundle.domain != "general" and not await SettingsService.is_plugin_enabled(
+            session, bundle.domain
+        ):
+            raise ToolPermissionError(
+                f"Domain plugin '{bundle.domain}' is currently disabled."
+            )
         if not bundle.user_can_access(user):
             raise ToolPermissionError(
                 f"Insufficient permissions to run tool '{bundle.id}'."

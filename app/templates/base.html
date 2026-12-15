@@ -18,7 +18,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=71">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=72">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -92,12 +92,15 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
-  <script src="/static/js/beaker.js?v=59" defer></script>
+  <script src="/static/js/beaker.js?v=60" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
 <body
   class="{{ 'kiosk-mode' if force_kiosk_mode else '' }}"
+  data-auth-mode="{{ settings.auth_mode }}"
+  data-kiosk-idle-active="{{ 'true' if (settings.auth_mode != 'disabled' and current_user.username != 'guest' and current_user.kiosk_session) else 'false' }}"
+  data-kiosk-auto-logout-seconds="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
   x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}', {{ 'true' if force_kiosk_mode else 'false' }})"
   @keydown.window="onGlobalKeydown($event)"
 >
@@ -289,6 +292,27 @@
         {{ icon("calculator", size=18) }}
       </button>
 
+      {% if settings.auth_mode != "disabled" %}
+        <button
+          type="button"
+          id="topbar-pin-switch-btn"
+          class="btn btn-icon-compact topbar-icon-btn"
+          @click="$dispatch('open-pin-modal')"
+          aria-label="{{ t('auth.topbar_pin_btn') }}"
+          title="{{ t('auth.topbar_pin_btn') }}"
+        >
+          {{ icon("key", size=18) }}
+        </button>
+        {% if current_user.username != "guest" and current_user.kiosk_session %}
+          <span
+            id="topbar-idle-countdown"
+            class="badge badge-info mono hide-on-mobile"
+            title="{{ t('auth.idle_lock_title') }}"
+            data-testid="kiosk-idle-countdown"
+          >{{ kiosk_cfg.kiosk_auto_logout_seconds }}s</span>
+        {% endif %}
+      {% endif %}
+
       <!-- User / Account Avatar Icon -> Quick-Dropdown (Theme Switcher, Custom Theme, EN/DE) -->
       <div class="user-menu-anchor" @click.outside="userMenuOpen = false">
         <button
@@ -402,6 +426,39 @@
               >DE</a>
             </div>
           </div>
+
+          {% if settings.auth_mode != "disabled" %}
+            <div class="user-dropdown-section" style="display: flex; flex-direction: column; gap: 6px;">
+              <button
+                type="button"
+                id="dropdown-pin-switch-btn"
+                class="btn"
+                style="width: 100%; justify-content: flex-start;"
+                @click="userMenuOpen = false; $dispatch('open-pin-modal')"
+              >
+                {{ icon("key", size=15) }}
+                <span>{{ t("auth.dropdown_pin_btn") }}</span>
+              </button>
+              {% if current_user.username == "guest" %}
+                <a
+                  href="/login?next={{ request.url.path | urlencode }}"
+                  id="dropdown-login-link"
+                  class="btn btn-primary"
+                  style="width: 100%; justify-content: flex-start;"
+                >
+                  {{ icon("log-in", size=15) }}
+                  <span>{{ t("auth.dropdown_login_link") }}</span>
+                </a>
+              {% else %}
+                <form id="dropdown-logout-form" action="/auth/logout?next={{ request.url.path | urlencode }}" method="POST" style="margin: 0;">
+                  <button type="submit" id="dropdown-logout-btn" class="btn btn-danger" style="width: 100%; justify-content: flex-start;">
+                    {{ icon("log-out", size=15) }}
+                    <span>{{ t("auth.dropdown_logout_btn") }}</span>
+                  </button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -436,6 +493,24 @@
         <span class="nav-count-pill">{{ restock_count }}</span>
       {% endif %}
     </a>
+    {% if settings.auth_mode != "disabled" %}
+      <button
+        type="button"
+        class="btn"
+        @click="$dispatch('open-pin-modal')"
+      >
+        {{ icon("key", size=18) }}
+        <span>{{ t("auth.topbar_pin_btn") }}</span>
+      </button>
+      {% if current_user.username != "guest" %}
+        <form action="/auth/logout" method="POST" style="display: inline; margin: 0;">
+          <button type="submit" class="btn btn-danger">
+            {{ icon("log-out", size=18) }}
+            <span>{{ t("auth.topbar_logout_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+    {% endif %}
     <button
       type="button"
       class="btn"
@@ -502,16 +577,18 @@
             </div>
 
             <div class="sidebar-submenu" x-show="inventoryMenuOpen">
-              <a
-                href="/inventory?domain=electronics"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("cpu", size=15) }}
-                  <span>{{ t("nav.domain_electronics") }}</span>
-                </span>
-                <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
-              </a>
+              {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+                <a
+                  href="/inventory?domain=electronics"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
+                >
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("cpu", size=15) }}
+                    <span>{{ t("nav.domain_electronics") }}</span>
+                  </span>
+                  <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
+                </a>
+              {% endif %}
               <a
                 href="/inventory?domain=filament"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
@@ -522,16 +599,18 @@
                 </span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
               </a>
-              <a
-                href="/inventory?domain=fasteners"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("wrench", size=15) }}
-                  <span>{{ t("nav.domain_fasteners") }}</span>
-                </span>
-                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
-              </a>
+              {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+                <a
+                  href="/inventory?domain=fasteners"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
+                >
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("wrench", size=15) }}
+                    <span>{{ t("nav.domain_fasteners") }}</span>
+                  </span>
+                  <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
+                </a>
+              {% endif %}
               <a
                 href="/inventory?domain=literature"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
@@ -749,6 +828,112 @@
       </div>
     </dialog>
   </div>
+
+  {% if settings.auth_mode != "disabled" %}
+    <!-- =====================================================================
+         Global Touch Kiosk PIN Pad Modal (<dialog>, 'open-pin-modal' event)
+         ===================================================================== -->
+    <div x-data="kioskPinModal()" class="no-print">
+      <dialog
+        x-ref="pinDialog"
+        id="kiosk-pin-dialog"
+        class="kiosk-dialog"
+        aria-labelledby="kiosk-pin-modal-title"
+        @close="resetPinState()"
+      >
+        <div class="dialog-header">
+          <div>
+            <h2 id="kiosk-pin-modal-title" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+              {{ t("auth.pin_modal_title") }}
+            </h2>
+            <p style="margin: 2px 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+              {{ t("auth.pin_modal_subtitle", seconds=kiosk_cfg.kiosk_auto_logout_seconds) }}
+            </p>
+          </div>
+          <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
+        </div>
+
+        <div class="dialog-body">
+          <div
+            class="alert-banner alert-banner-amber"
+            role="alert"
+            x-show="errorText"
+            x-cloak
+            style="margin-block-end: 12px;"
+            data-testid="modal-pin-error"
+          >
+            <strong style="display: inline-flex; align-items: center; gap: 6px;">
+              {{ icon("alert-triangle", size=16) }}
+              <span x-text="errorText"></span>
+            </strong>
+          </div>
+
+          <form @submit.prevent="submitPin()">
+            <div class="field-group" style="margin-block-end: 12px;">
+              <label for="modal-kiosk-pin-input">{{ t("auth.pin_input_label") }}</label>
+              <input
+                type="password"
+                id="modal-kiosk-pin-input"
+                x-ref="pinInput"
+                class="mono pin-display-input"
+                x-model="pin"
+                inputmode="numeric"
+                pattern="[0-9]{4,6}"
+                maxlength="6"
+                autocomplete="one-time-code"
+                placeholder="••••"
+                :disabled="submitting || cooldown > 0"
+              >
+            </div>
+
+            <div class="kiosk-pin-grid" role="group" aria-label="{{ t('auth.pin_input_label') }}">
+              {% for d in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] %}
+                <button
+                  type="button"
+                  class="btn kiosk-pin-key mono"
+                  @click="appendDigit('{{ d }}')"
+                  :disabled="submitting || cooldown > 0 || pin.length >= 6"
+                >{{ d }}</button>
+              {% endfor %}
+              <button
+                type="button"
+                class="btn kiosk-pin-key"
+                @click="clearPin()"
+                :disabled="submitting || cooldown > 0 || !pin.length"
+              >{{ t("auth.pin_clear_btn") }}</button>
+              <button
+                type="button"
+                class="btn kiosk-pin-key mono"
+                @click="appendDigit('0')"
+                :disabled="submitting || cooldown > 0 || pin.length >= 6"
+              >0</button>
+              <button
+                type="button"
+                class="btn kiosk-pin-key"
+                @click="backspace()"
+                :disabled="submitting || cooldown > 0 || !pin.length"
+                aria-label="{{ t('auth.pin_backspace_btn') }}"
+              >⌫</button>
+            </div>
+
+            <div style="display: flex; gap: 10px; margin-block-start: 14px;">
+              <button
+                type="submit"
+                id="modal-pin-submit-btn"
+                class="btn btn-primary auth-primary-cta"
+                style="flex: 1;"
+                :disabled="submitting || cooldown > 0 || pin.length < 4"
+              >
+                <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+                {{ icon("check", size=17) }}
+                <span x-text="submitting ? '{{ t('auth.pin_submitting') }}' : '{{ t('auth.pin_submit_btn') }}'">{{ t("auth.pin_submit_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </div>
+  {% endif %}
 
   <!-- =======================================================================
        Right Slide-Over Drawers: Workbench Tools & Item Detail

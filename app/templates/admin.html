@@ -147,6 +147,46 @@
           <span>{{ t("admin.tab_hardware") }}</span>
         </button>
       {% endif %}
+
+      {% if "partlens" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-partlens"
+          aria-controls="admin-tabpanel-partlens"
+          data-tab-key="partlens"
+          class="admin-nav-item"
+          :class="activeTab === 'partlens' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'partlens' else 'false' }}"
+          :aria-selected="activeTab === 'partlens' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'partlens' else '-1' }}"
+          :tabindex="activeTab === 'partlens' ? '0' : '-1'"
+          @click.prevent="selectTab('partlens', false)"
+        >
+          {{ icon("database", size=16) }}
+          <span>{{ t("admin.tab_partlens") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "users" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-users"
+          aria-controls="admin-tabpanel-users"
+          data-tab-key="users"
+          class="admin-nav-item"
+          :class="activeTab === 'users' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'users' else 'false' }}"
+          :aria-selected="activeTab === 'users' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'users' else '-1' }}"
+          :tabindex="activeTab === 'users' ? '0' : '-1'"
+          @click.prevent="selectTab('users', false)"
+        >
+          {{ icon("users", size=16) }}
+          <span>{{ t("admin.tab_users") }}</span>
+        </button>
+      {% endif %}
     </aside>
 
     <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
@@ -259,6 +299,40 @@
             {% set saved = full_saved if active_tab == "hardware" else "" %}
             {% set error_msg = full_error if active_tab == "hardware" else "" %}
             {% include "partials/admin_tab_hardware.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "partlens" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-partlens"
+          role="tabpanel"
+          aria-labelledby="admin-tab-partlens"
+          data-tab-key="partlens"
+          x-show="activeTab === 'partlens'"
+          {% if active_tab != "partlens" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-partlens">
+            {% set saved = full_saved if active_tab == "partlens" else "" %}
+            {% set error_msg = full_error if active_tab == "partlens" else "" %}
+            {% include "partials/admin_tab_partlens.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "users" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-users"
+          role="tabpanel"
+          aria-labelledby="admin-tab-users"
+          data-tab-key="users"
+          x-show="activeTab === 'users'"
+          {% if active_tab != "users" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-users">
+            {% set saved = full_saved if active_tab == "users" else "" %}
+            {% set error_msg = full_error if active_tab == "users" else "" %}
+            {% include "partials/admin_tab_users.html" %}
           </div>
         </div>
       {% endif %}
