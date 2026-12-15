@@ -814,6 +814,8 @@
     "auto_logout_desc": "Sperrt Kiosk-PIN-Sitzungen automatisch nach Inaktivität.",
     "force_kiosk_label": "Force Touch-Kiosk Mode on Desktop",
     "force_kiosk_hint": "Erzwingt das Touch-Kiosk-Layout auf großen Bildschirmen (> 1024 px; per ?kiosk=1 oder ?kiosk=0 übersteuerbar).",
+    "allow_guest_label": "Gast-Zugriff erlauben (Kiosk-Lesemodus)",
+    "allow_guest_hint": "Erlaubt Lesezugriff und Fach-Ortung ohne Anmeldung. Wenn deaktiviert, leiten geschützte Seiten automatisch auf /login um.",
     "save_kiosk_btn": "Speichern",
     "env_readonly_heading": "Systeminformationen",
     "env_readonly_desc": "Schreibgeschützter Laufzeitstatus, .env-Systemparameter und Offline-Footprint-Bestand.",
@@ -1012,8 +1014,11 @@
     "topbar_logout_btn": "Sperren / Gast",
     "dropdown_login_link": "Passwort-Anmeldung",
     "dropdown_pin_btn": "Nutzer wechseln (PIN-Pad)",
-    "dropdown_logout_btn": "Abmelden (Zurück zu Gast)",
-    "idle_lock_title": "Automatischer Rückfall auf Gast bei Inaktivität"
+    "dropdown_logout_btn": "Abmelden",
+    "idle_lock_title": "Automatische Sitzungssperre bei Inaktivität",
+    "unauthenticated_label": "Nicht angemeldet",
+    "forbidden_redirect_toast": "Zugriff auf {path} verweigert: Fehlende Berechtigung. Bitte mit einem berechtigten Konto anmelden.",
+    "forbidden_redirect_toast_generic": "Zugriff verweigert: Fehlende Berechtigung. Bitte mit einem berechtigten Konto anmelden."
   },
   "common": {
     "close": "Schließen",

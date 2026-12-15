@@ -10419,3 +10419,79 @@ body.kiosk-mode .theme-file-chip-delete {
   color: var(--text-bright);
   text-align: right;
 }
+
+/* =========================================================================
+   Topbar Kiosk PIN Switch Visibility & User Account Session Countdown Pill
+   ========================================================================= */
+.app-topbar .topbar-kiosk-pin-btn {
+  display: none;
+}
+
+body.kiosk-mode .app-topbar .topbar-kiosk-pin-btn {
+  display: inline-flex;
+}
+
+@media (max-width: 1023.98px) {
+  .app-topbar .topbar-kiosk-pin-btn {
+    display: inline-flex;
+  }
+}
+
+.app-topbar .topbar-user-kiosk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: auto;
+  padding-inline: 10px;
+}
+
+body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
+  padding-inline: 13px;
+}
+
+.topbar-user-kiosk-name {
+  max-inline-size: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+@media (max-width: 520px) {
+  .topbar-user-kiosk-name {
+    max-inline-size: 82px;
+  }
+}
+
+.topbar-user-kiosk-sep {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1;
+}
+
+.topbar-user-idle-timer {
+  font-size: 0.77rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.app-topbar .topbar-user-kiosk-pill.is-idle-warning:not(.btn-primary) {
+  border-color: color-mix(in srgb, var(--amber) 55%, var(--border));
+  background: var(--amber-muted);
+}
+
+.app-topbar .topbar-user-kiosk-pill.is-idle-warning:not(.btn-primary):hover:not(:disabled) {
+  border-color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 22%, transparent);
+}
+
+.topbar-user-idle-timer.is-warning {
+  color: var(--amber-text);
+}
+
+[data-theme="light"] .topbar-user-idle-timer.is-warning {
+  color: var(--amber);
+}

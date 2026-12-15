@@ -45,6 +45,7 @@ from app.services import (
     AuthService,
     BackupService,
     CurrentUserContext,
+    FLASH_COOKIE_NAME,
     ImageService,
     InvalidCredentialsError,
     InventoryService,
@@ -210,9 +211,23 @@ async def _base_context(
         global_error_style=kiosk_cfg.error_banner_style,
     )
 
+    auth_flash_message = ""
+    raw_flash = request.cookies.get(FLASH_COOKIE_NAME)
+    if raw_flash:
+        request.state.beaker_clear_flash_cookie = True
+        flash_data = AuthService.decode_flash_cookie(raw_flash)
+        if flash_data and flash_data.get("type") == "forbidden":
+            blocked_path = str(flash_data.get("path") or "").strip()
+            auth_flash_message = (
+                t_fn("auth.forbidden_redirect_toast", path=blocked_path)
+                if blocked_path
+                else t_fn("auth.forbidden_redirect_toast_generic")
+            )
+
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
+        "auth_flash_message": auth_flash_message,
         "locale": locale,
         "t": t_fn,
         "t_en": i18n.make_translator("en"),
@@ -314,6 +329,13 @@ def _safe_next_url(raw_next: str | None, fallback: str = "/") -> str:
     if parsed.scheme or parsed.netloc:
         return fallback
     return cand
+
+
+def _safe_auth_next_url(raw_next: str | None, fallback: str = "/") -> str:
+    safe_next = _safe_next_url(raw_next, fallback=fallback)
+    if urlsplit(safe_next).path in ("/login", "/setup"):
+        return fallback
+    return safe_next
 
 
 async def _enforce_view_item_write(
@@ -3702,6 +3724,8 @@ async def save_kiosk_settings_form(
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
+    auth_allow_guest_present: str = Form(default=""),
+    auth_allow_guest: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -3712,6 +3736,20 @@ async def save_kiosk_settings_form(
         "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
         "kiosk.force_touch_mode": force_touch_bool,
     }
+    if auth_allow_guest_present.strip().lower() in ("true", "1", "yes", "on"):
+        updates["auth.allow_guest"] = (auth_allow_guest or "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+    elif auth_allow_guest is not None and auth_allow_guest.strip():
+        updates["auth.allow_guest"] = auth_allow_guest.strip().lower() not in (
+            "false",
+            "0",
+            "no",
+            "off",
+        )
     if kiosk_default_theme is not None and kiosk_default_theme.strip():
         updates["kiosk.default_theme"] = get_theme_loader_service().normalize_theme_choice(
             kiosk_default_theme,
@@ -4325,7 +4363,7 @@ async def login_view(
     if await AuthService.needs_initial_setup(session):
         return RedirectResponse(url="/setup", status_code=303)
 
-    safe_next = _safe_next_url(next_url, fallback="/")
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
     auth_tab = "pin" if mode.strip().lower() == "pin" else "password"
     ctx = await _base_context(
         request,
@@ -4352,7 +4390,7 @@ async def login_password_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
-    safe_next = _safe_next_url(next_url, fallback="/")
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
     if get_settings().auth_mode == "disabled":
         return RedirectResponse(url=safe_next, status_code=303)
 
@@ -4402,7 +4440,7 @@ async def login_kiosk_pin_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
-    safe_next = _safe_next_url(next_url, fallback="/")
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
     wants_json = (
         request.headers.get("HX-Request") == "true"
         or "application/json" in (request.headers.get("accept") or "").lower()
@@ -4506,13 +4544,16 @@ async def login_kiosk_pin_form(
 
 
 @router.post("/auth/logout")
+@router.get("/auth/logout", include_in_schema=False)
 @router.post("/logout", include_in_schema=False)
 @router.get("/logout", include_in_schema=False)
 async def logout_form(
-    next_url: str = Query(default="/", alias="next"),
+    session: AsyncSession = Depends(get_session),
 ) -> Response:
-    safe_next = _safe_next_url(next_url, fallback="/")
-    redirect = RedirectResponse(url=safe_next, status_code=303)
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    allow_guest = get_settings().auth_mode == "disabled" or kiosk_cfg.auth_allow_guest
+    target_url = "/" if allow_guest else "/login"
+    redirect = RedirectResponse(url=target_url, status_code=303)
     AuthService.clear_session_cookies(redirect)
     return redirect
 

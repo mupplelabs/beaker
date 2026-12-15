@@ -96,10 +96,11 @@
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
+{% set kiosk_countdown_active = (settings.auth_mode != 'disabled' and current_user.username != 'guest' and current_user.kiosk_session) %}
 <body
   class="{{ 'kiosk-mode' if force_kiosk_mode else '' }}"
   data-auth-mode="{{ settings.auth_mode }}"
-  data-kiosk-idle-active="{{ 'true' if (settings.auth_mode != 'disabled' and current_user.username != 'guest' and current_user.kiosk_session) else 'false' }}"
+  data-kiosk-idle-active="{{ 'true' if kiosk_countdown_active else 'false' }}"
   data-kiosk-auto-logout-seconds="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
   x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}', {{ 'true' if force_kiosk_mode else 'false' }})"
   @keydown.window="onGlobalKeydown($event)"
@@ -296,21 +297,14 @@
         <button
           type="button"
           id="topbar-pin-switch-btn"
-          class="btn btn-icon-compact topbar-icon-btn"
+          class="btn btn-icon-compact topbar-icon-btn topbar-kiosk-pin-btn"
+          data-kiosk-active="{{ 'true' if force_kiosk_mode else 'false' }}"
           @click="$dispatch('open-pin-modal')"
           aria-label="{{ t('auth.topbar_pin_btn') }}"
           title="{{ t('auth.topbar_pin_btn') }}"
         >
           {{ icon("key", size=18) }}
         </button>
-        {% if current_user.username != "guest" and current_user.kiosk_session %}
-          <span
-            id="topbar-idle-countdown"
-            class="badge badge-info mono hide-on-mobile"
-            title="{{ t('auth.idle_lock_title') }}"
-            data-testid="kiosk-idle-countdown"
-          >{{ kiosk_cfg.kiosk_auto_logout_seconds }}s</span>
-        {% endif %}
       {% endif %}
 
       <!-- User / Account Avatar Icon -> Quick-Dropdown (Theme Switcher, Custom Theme, EN/DE) -->
@@ -318,16 +312,25 @@
         <button
           type="button"
           id="topbar-user-menu-btn"
-          class="btn btn-icon-compact topbar-icon-btn"
+          class="btn btn-icon-compact topbar-icon-btn{% if kiosk_countdown_active %} topbar-user-kiosk-pill{% endif %}{% if kiosk_countdown_active and kiosk_cfg.kiosk_auto_logout_seconds < 15 %} is-idle-warning{% endif %}"
           :class="userMenuOpen ? 'is-active' : ''"
           :aria-expanded="userMenuOpen.toString()"
           aria-haspopup="true"
           aria-controls="topbar-user-dropdown"
           @click="userMenuOpen = !userMenuOpen"
           aria-label="{{ t('nav.account_menu') }}"
-          title="{{ t('nav.account_menu') }}"
+          title="{{ t('auth.idle_lock_title') if kiosk_countdown_active else t('nav.account_menu') }}"
         >
           {{ icon("user", size=18) }}
+          {% if kiosk_countdown_active %}
+            <span class="topbar-user-kiosk-name">{{ current_user.display_name or current_user.username }}</span>
+            <span class="topbar-user-kiosk-sep" aria-hidden="true">·</span>
+            <span
+              id="topbar-idle-countdown"
+              class="topbar-user-idle-timer mono{% if kiosk_cfg.kiosk_auto_logout_seconds < 15 %} is-warning{% endif %}"
+              data-testid="kiosk-idle-countdown"
+            >{{ kiosk_cfg.kiosk_auto_logout_seconds }}s</span>
+          {% endif %}
         </button>
 
         <div
@@ -340,11 +343,11 @@
           <div class="user-dropdown-header">
             <span class="user-dropdown-identity">
               {{ icon("user", size=15) }}
-              <strong class="mono">{{ current_user.username }}</strong>
+              <strong class="mono">{% if settings.auth_mode != "disabled" and not kiosk_cfg.auth_allow_guest and not current_user.is_authenticated %}{{ t("auth.unauthenticated_label") }}{% else %}{{ current_user.username }}{% endif %}</strong>
             </span>
             {% if settings.auth_mode == "disabled" %}
               <span class="brand-badge">{{ t("app.auth_disabled_badge") }}</span>
-            {% else %}
+            {% elif kiosk_cfg.auth_allow_guest or current_user.is_authenticated %}
               <span class="badge badge-info mono">{{ current_user.role.name }}</span>
             {% endif %}
           </div>
@@ -429,19 +432,9 @@
 
           {% if settings.auth_mode != "disabled" %}
             <div class="user-dropdown-section" style="display: flex; flex-direction: column; gap: 6px;">
-              <button
-                type="button"
-                id="dropdown-pin-switch-btn"
-                class="btn"
-                style="width: 100%; justify-content: flex-start;"
-                @click="userMenuOpen = false; $dispatch('open-pin-modal')"
-              >
-                {{ icon("key", size=15) }}
-                <span>{{ t("auth.dropdown_pin_btn") }}</span>
-              </button>
               {% if current_user.username == "guest" %}
                 <a
-                  href="/login?next={{ request.url.path | urlencode }}"
+                  href="/login{% if request.url.path not in ('/login', '/setup') %}?next={{ request.url.path | urlencode }}{% endif %}"
                   id="dropdown-login-link"
                   class="btn btn-primary"
                   style="width: 100%; justify-content: flex-start;"
@@ -450,7 +443,7 @@
                   <span>{{ t("auth.dropdown_login_link") }}</span>
                 </a>
               {% else %}
-                <form id="dropdown-logout-form" action="/auth/logout?next={{ request.url.path | urlencode }}" method="POST" style="margin: 0;">
+                <form id="dropdown-logout-form" action="/auth/logout" method="POST" style="margin: 0;">
                   <button type="submit" id="dropdown-logout-btn" class="btn btn-danger" style="width: 100%; justify-content: flex-start;">
                     {{ icon("log-out", size=15) }}
                     <span>{{ t("auth.dropdown_logout_btn") }}</span>
@@ -506,7 +499,7 @@
         <form action="/auth/logout" method="POST" style="display: inline; margin: 0;">
           <button type="submit" class="btn btn-danger">
             {{ icon("log-out", size=18) }}
-            <span>{{ t("auth.topbar_logout_btn") }}</span>
+            <span>{{ t("auth.topbar_logout_btn") if kiosk_cfg.auth_allow_guest else t("auth.dropdown_logout_btn") }}</span>
           </button>
         </form>
       {% endif %}
@@ -1048,6 +1041,29 @@
     class="beaker-toast-region no-print"
     aria-live="assertive"
     aria-atomic="false"
-  ></div>
+  >{% if auth_flash_message %}
+    <div
+      class="beaker-error-toast"
+      role="alert"
+      data-testid="beaker-error-toast"
+      data-flash-toast="true"
+      data-status="403"
+      x-data="{ open: true }"
+      x-init="setTimeout(() => { open = false }, 7000)"
+      x-show="open"
+    >
+      <span class="beaker-error-toast-icon" aria-hidden="true">{{ icon("alert-triangle", size=18) }}</span>
+      <div class="beaker-error-toast-body">{{ auth_flash_message }}</div>
+      <button
+        type="button"
+        class="btn btn-icon-compact beaker-error-toast-close"
+        @click="open = false"
+        aria-label="{{ t('common.close') }}"
+        title="{{ t('common.close') }}"
+      >
+        {{ icon("x", size=15) }}
+      </button>
+    </div>
+  {% endif %}</div>
 </body>
 </html>

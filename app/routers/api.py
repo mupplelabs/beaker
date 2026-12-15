@@ -1133,15 +1133,18 @@ async def update_kiosk_settings_api(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown theme '{body.kiosk_default_theme}'. Reload custom themes first.",
         )
+    updates: dict[str, Any] = {
+        "label.default_format": body.label_default_format,
+        "kiosk.default_theme": raw_choice,
+        "kiosk.default_locale": body.kiosk_default_locale,
+        "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
+        "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
+    }
+    if body.auth_allow_guest is not None:
+        updates["auth.allow_guest"] = body.auth_allow_guest
     await SettingsService.update_many(
         session,
-        {
-            "label.default_format": body.label_default_format,
-            "kiosk.default_theme": raw_choice,
-            "kiosk.default_locale": body.kiosk_default_locale,
-            "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
-            "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
-        },
+        updates,
         user_id=current_user.id,
     )
     return await SettingsService.get_public_admin_snapshot(session)
@@ -1759,8 +1762,20 @@ async def get_auth_me_api(
 ) -> dict[str, Any]:
     settings = get_settings()
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    guest_allowed = settings.auth_mode == "disabled" or kiosk_cfg.auth_allow_guest
+    if not current_user.is_authenticated and not guest_allowed:
+        return {
+            "auth_mode": settings.auth_mode,
+            "guest_allowed": False,
+            "is_authenticated": False,
+            "auth_method": None,
+            "kiosk_session": False,
+            "auto_logout_seconds": kiosk_cfg.kiosk_auto_logout_seconds,
+            "user": None,
+        }
     return {
         "auth_mode": settings.auth_mode,
+        "guest_allowed": guest_allowed,
         "is_authenticated": current_user.is_authenticated,
         "auth_method": current_user.auth_method,
         "kiosk_session": current_user.kiosk_session,
@@ -1892,9 +1907,19 @@ async def login_kiosk_pin_api(
 
 
 @router.post("/auth/logout")
-async def logout_api(response: Response) -> dict[str, Any]:
+async def logout_api(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
     AuthService.clear_session_cookies(response)
-    return {"ok": True, "role": "guest"}
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    allow_guest = get_settings().auth_mode == "disabled" or kiosk_cfg.auth_allow_guest
+    return {
+        "ok": True,
+        "role": "guest" if allow_guest else None,
+        "guest_allowed": allow_guest,
+        "redirect": "/" if allow_guest else "/login",
+    }
 
 
 @router.get("/admin/users")

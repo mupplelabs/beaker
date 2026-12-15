@@ -2,15 +2,19 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
 from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import api_router, hardware_router, projects_router, views_router
 from app.services import (
+    FLASH_COOKIE_NAME,
     SESSION_COOKIE_NAME,
+    AuthRedirectException,
     AuthService,
     CategoryResolverService,
     InventoryService,
@@ -76,6 +80,44 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    @application.exception_handler(AuthRedirectException)
+    async def auth_redirect_exception_handler(_request: Request, exc: AuthRedirectException) -> Response:
+        if exc.hx_redirect:
+            return Response(status_code=exc.status_code, headers={"HX-Redirect": exc.url})
+        resp = RedirectResponse(url=exc.url, status_code=exc.status_code)
+        if exc.flash_payload:
+            AuthService.set_flash_cookie(resp, exc.flash_payload)
+        return resp
+
+    @application.exception_handler(StarletteHTTPException)
+    async def html_friendly_http_exception_handler(
+        request: Request,
+        exc: StarletteHTTPException,
+    ) -> Response:
+        if exc.status_code == 403:
+            path = request.url.path or "/"
+            accept = (request.headers.get("accept") or "").lower()
+            is_html_nav = (
+                request.method in ("GET", "HEAD")
+                and path != "/"
+                and not path.startswith("/api/")
+                and request.headers.get("HX-Request") != "true"
+                and "text/html" in accept
+                and "application/json" not in accept
+            )
+            if is_html_nav:
+                resp = RedirectResponse(url="/", status_code=303)
+                AuthService.set_flash_cookie(
+                    resp,
+                    {
+                        "type": "forbidden",
+                        "detail": str(exc.detail or "Forbidden"),
+                        "path": path,
+                    },
+                )
+                return resp
+        return await fastapi_http_exception_handler(request, exc)
+
     @application.middleware("http")
     async def auth_setup_and_sliding_session_middleware(request: Request, call_next):
         curr_settings = get_settings()
@@ -125,6 +167,16 @@ def create_app() -> FastAPI:
                 )
             elif getattr(request.state, "beaker_clear_session_cookie", False):
                 response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+
+        if getattr(request.state, "beaker_clear_flash_cookie", False):
+            has_explicit_flash_cookie = any(
+                k.lower() == "set-cookie" and FLASH_COOKIE_NAME in v
+                for k, v in response.headers.raw
+                if isinstance(k, bytes) and isinstance(v, bytes)
+                for k, v in [(k.decode("latin1"), v.decode("latin1"))]
+            )
+            if not has_explicit_flash_cookie:
+                response.delete_cookie(key=FLASH_COOKIE_NAME, path="/")
 
         return response
 

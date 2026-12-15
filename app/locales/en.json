@@ -814,6 +814,8 @@
     "auto_logout_desc": "Automatically locks shared kiosk PIN sessions after idle timeout.",
     "force_kiosk_label": "Force Touch-Kiosk Mode on Desktop",
     "force_kiosk_hint": "Locks large-screen workbench terminals (> 1024 px) into full-width touch layout (overridable via ?kiosk=1 or ?kiosk=0).",
+    "allow_guest_label": "Allow guest access (Kiosk read-only)",
+    "allow_guest_hint": "Permits unauthenticated read-only browsing and shelf location triggers. When disabled, protected pages redirect to /login.",
     "save_kiosk_btn": "Save General & Kiosk",
     "env_readonly_heading": "System Information",
     "env_readonly_desc": "Read-only runtime status, .env bootstrap boundaries, and offline footprint catalog health.",
@@ -1012,8 +1014,11 @@
     "topbar_logout_btn": "Lock / Guest",
     "dropdown_login_link": "Password Sign In",
     "dropdown_pin_btn": "Switch User (PIN Pad)",
-    "dropdown_logout_btn": "Sign Out (Revert to Guest)",
-    "idle_lock_title": "Auto-reverts to Guest after inactivity"
+    "dropdown_logout_btn": "Sign Out",
+    "idle_lock_title": "Auto-locks session after inactivity",
+    "unauthenticated_label": "Not signed in",
+    "forbidden_redirect_toast": "Access denied for {path}: missing required permissions. Please sign in with an authorized account.",
+    "forbidden_redirect_toast_generic": "Access denied: missing required permissions. Please sign in with an authorized account."
   },
   "common": {
     "close": "Close",

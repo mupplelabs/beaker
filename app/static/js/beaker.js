@@ -1019,6 +1019,14 @@ document.addEventListener("alpine:init", () => {
 
     applyKioskBodyClass() {
       document.body.classList.toggle("kiosk-mode", Boolean(this.kioskMode));
+      const pinBtn =
+        typeof document.getElementById === "function"
+          ? document.getElementById("topbar-pin-switch-btn")
+          : null;
+      if (pinBtn) {
+        const isCompact = typeof window !== "undefined" && Number(window.innerWidth) < 1024;
+        pinBtn.setAttribute("data-kiosk-active", this.kioskMode || isCompact ? "true" : "false");
+      }
     },
 
     toggleSidebar() {
@@ -8273,7 +8281,15 @@ document.addEventListener("alpine:init", () => {
 
     const renderBadge = () => {
       const badge = document.getElementById("topbar-idle-countdown");
-      if (badge) badge.textContent = `${remaining}s`;
+      const userBtn = document.getElementById("topbar-user-menu-btn");
+      const warn = remaining < 15;
+      if (badge) {
+        badge.textContent = `${remaining}s`;
+        if (badge.classList) badge.classList.toggle("is-warning", warn);
+      }
+      if (userBtn && userBtn.classList) {
+        userBtn.classList.toggle("is-idle-warning", warn);
+      }
     };
     const resetIdle = () => {
       if (!loggingOut) {
@@ -8281,6 +8297,7 @@ document.addEventListener("alpine:init", () => {
         renderBadge();
       }
     };
+    renderBadge();
     ["pointerdown", "keydown", "touchstart"].forEach((ev) => {
       window.addEventListener(ev, resetIdle, { passive: true });
     });
@@ -8293,11 +8310,22 @@ document.addEventListener("alpine:init", () => {
         renderBadge();
         if (remaining <= 0) {
           loggingOut = true;
+          let redirectTarget = "/";
           fetch("/api/auth/logout", { method: "POST" })
+            .then((r) => (r && typeof r.json === "function" ? r.json() : null))
+            .then((data) => {
+              if (data && typeof data.redirect === "string" && data.redirect) {
+                redirectTarget = data.redirect;
+              }
+            })
             .catch(() => null)
             .finally(() => {
-              if (window.location && typeof window.location.reload === "function") {
-                window.location.reload();
+              if (window.location) {
+                if (typeof window.location.assign === "function") {
+                  window.location.assign(redirectTarget);
+                } else {
+                  window.location.href = redirectTarget;
+                }
               }
             });
         }

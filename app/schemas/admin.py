@@ -33,6 +33,7 @@ class KioskSettingsUpdateRequest(BaseModel):
     kiosk_default_locale: Literal["en", "de"] = "en"
     kiosk_auto_logout_seconds: int = Field(default=60, ge=10, le=86400)
     kiosk_force_touch_mode: bool = False
+    auth_allow_guest: bool | None = None
 
 
 class AppearanceSettingsUpdateRequest(BaseModel):

@@ -72,6 +72,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.default_locale",
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
+        "auth.allow_guest",
         "appearance.error_banner_style",
         "hardware.transport",
         "hardware.default_host",
@@ -123,6 +124,7 @@ class EffectiveKioskConfig:
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
+    auth_allow_guest: bool = True
     error_banner_style: Literal["standard", "guru"] = "guru"
 
 
@@ -456,6 +458,17 @@ class SettingsService:
             else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
         )
 
+        allow_guest_raw = (
+            rows["auth.allow_guest"].value_json
+            if "auth.allow_guest" in rows
+            else True
+        )
+        auth_allow_guest = (
+            allow_guest_raw
+            if isinstance(allow_guest_raw, bool)
+            else str(allow_guest_raw).strip().lower() not in ("false", "0", "no", "off")
+        )
+
         err_style_raw = str(
             rows["appearance.error_banner_style"].value_json
             if "appearance.error_banner_style" in rows
@@ -473,6 +486,7 @@ class SettingsService:
             kiosk_default_locale=locale,
             kiosk_auto_logout_seconds=max(10, logout_sec),
             kiosk_force_touch_mode=bool(force_touch),
+            auth_allow_guest=bool(auth_allow_guest),
             error_banner_style=error_banner_style,
         )
 
@@ -635,6 +649,7 @@ class SettingsService:
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
+                "auth.allow_guest": kiosk.auth_allow_guest,
                 "appearance.error_banner_style": kiosk.error_banner_style,
                 "appearance.guru_meditation_enabled": kiosk.error_banner_style == "guru",
                 "partlens.enabled": partlens.enabled,

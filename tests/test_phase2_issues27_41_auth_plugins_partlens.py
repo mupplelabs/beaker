@@ -241,6 +241,117 @@ async def test_first_run_browser_setup_wizard_one_time_flow(
         get_settings.cache_clear()
 
 
+async def test_switching_from_disabled_to_local_mode_triggers_setup_wizard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Start in Home-Lab mode (AUTH_MODE=disabled), which creates the placeholder 'system' admin
+    app_disabled, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="disabled",
+    )
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app_disabled),
+            base_url="http://localhost",
+        ) as client:
+            me = (await client.get("/api/auth/me")).json()
+            assert me["user"]["username"] == "system"
+
+        # 2. Restart in AUTH_MODE=local without ADMIN_INITIAL_USER / ADMIN_INITIAL_PASSWORD
+        monkeypatch.setenv("AUTH_MODE", "local")
+        monkeypatch.setenv("ADMIN_INITIAL_USER", "")
+        monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", "")
+        get_settings.cache_clear()
+
+        async with factory() as session:
+            await AuthService.bootstrap_startup(session)
+
+        app_local = create_app()
+        async with AsyncClient(
+            transport=ASGITransport(app=app_local),
+            base_url="http://localhost",
+        ) as client:
+            # Must redirect to /setup rather than letting placeholder 'system' block the wizard
+            root_redir = await client.get("/", follow_redirects=False)
+            assert root_redir.status_code == 303
+            assert root_redir.headers["location"] == "/setup"
+
+            login_redir = await client.get("/login", follow_redirects=False)
+            assert login_redir.status_code == 303
+            assert login_redir.headers["location"] == "/setup"
+
+            # Completing /setup creates the real 'admin' account and signs in
+            ok_setup = await client.post(
+                "/setup",
+                data={
+                    "username": "admin",
+                    "display_name": "Workshop Admin",
+                    "password": "StrongAdminPassword123",
+                },
+                follow_redirects=False,
+            )
+            assert ok_setup.status_code == 303
+            assert ok_setup.headers["location"] == "/"
+
+            me_local = (await client.get("/api/auth/me")).json()
+            assert me_local["user"]["username"] == "admin"
+            assert me_local["user"]["role"] == "admin"
+
+            # Logout and verify /login renders valid HTML x-data (no unescaped double quotes truncating Alpine state)
+            await client.post("/auth/logout", follow_redirects=False)
+            login_page = await client.get("/login?next=/")
+            assert login_page.status_code == 200
+
+            from html.parser import HTMLParser
+
+            captured_xdata: list[str] = []
+
+            class _LoginXDataParser(HTMLParser):
+                def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+                    attr_map = dict(attrs)
+                    if attr_map.get("data-testid") == "local-login-view":
+                        captured_xdata.append(attr_map.get("x-data") or "")
+
+            parser = _LoginXDataParser()
+            parser.feed(login_page.text)
+            assert captured_xdata == ['kioskPinPadInline("password", "", "/")']
+
+            # Navigating to /login?next=/login normalizes next to '/' instead of looping back to /login
+            loop_login = await client.post(
+                "/auth/login",
+                data={
+                    "username": "admin",
+                    "password": "StrongAdminPassword123",
+                    "next": "/login",
+                },
+                follow_redirects=False,
+            )
+            assert loop_login.status_code == 303
+            assert loop_login.headers["location"] == "/"
+
+            # Placeholder 'system' account remains deactivated and cannot log in with default password
+            bad_sys_login = await client.post(
+                "/api/auth/login",
+                json={"username": "system", "password": "changeme"},
+            )
+            assert bad_sys_login.status_code == 401
+
+        # 3. Switching back to AUTH_MODE=disabled cleanly re-activates 'system'
+        monkeypatch.setenv("AUTH_MODE", "disabled")
+        get_settings.cache_clear()
+        async with factory() as session:
+            await AuthService.bootstrap_startup(session)
+            sys_user = (
+                await session.execute(select(User).where(User.username == "system"))
+            ).scalar_one()
+            assert sys_user.is_active is True
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
 async def test_kiosk_pin_pad_user_switching_rate_limiting_and_auto_logout(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -957,6 +1068,239 @@ async def test_admin_users_and_roles_subtabs_modals_and_rbac(
                     follow_redirects=False,
                 )
             ).status_code == 403
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_logout_from_admin_with_guest_mode_enabled_vs_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="logout_admin",
+        admin_password="LogoutAdminPassword1",
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # 1. Default auth.allow_guest == true: logging out from /admin redirects to / (never back to /admin)
+            await client.post(
+                "/auth/login",
+                data={"username": "logout_admin", "password": "LogoutAdminPassword1", "next": "/admin"},
+            )
+            admin_html = (await client.get("/admin", headers={"Accept": "text/html"})).text
+            assert 'id="dropdown-pin-switch-btn"' not in admin_html
+            assert 'id="dropdown-logout-btn"' in admin_html
+            assert 'action="/auth/logout"' in admin_html
+            assert 'id="kiosk-allow-guest"' in admin_html
+
+            logout_guest_allowed = await client.post(
+                "/auth/logout?next=/admin",
+                headers={"Referer": "http://localhost/admin", "Accept": "text/html"},
+                follow_redirects=False,
+            )
+            assert logout_guest_allowed.status_code == 303
+            assert logout_guest_allowed.headers["location"] == "/"
+
+            dash_as_guest = await client.get("/", headers={"Accept": "text/html"})
+            assert dash_as_guest.status_code == 200
+            assert 'id="dropdown-pin-switch-btn"' not in dash_as_guest.text
+            assert 'id="dropdown-login-link"' in dash_as_guest.text
+
+            # 2. Disable auth.allow_guest via /admin General & Kiosk settings form
+            await client.post(
+                "/auth/login",
+                data={"username": "logout_admin", "password": "LogoutAdminPassword1", "next": "/admin"},
+            )
+            save_no_guest = await client.post(
+                "/admin/settings/kiosk",
+                data={
+                    "label_default_format": "62x29mm",
+                    "kiosk_default_locale": "de",
+                    "kiosk_auto_logout_seconds": "60",
+                    "auth_allow_guest_present": "1",
+                    # checkbox 'auth_allow_guest' omitted -> false
+                },
+                headers={"HX-Request": "true"},
+            )
+            assert save_no_guest.status_code == 200
+            assert "Gast-Zugriff erlauben (Kiosk-Lesemodus)" in save_no_guest.text
+
+            snapshot = (await client.get("/api/admin/settings")).json()
+            assert snapshot["runtime"]["auth.allow_guest"] is False
+
+            # Logout from /admin now redirects directly to /login (both POST /logout and GET /logout)
+            logout_no_guest = await client.post(
+                "/logout",
+                headers={"Referer": "http://localhost/admin", "Accept": "text/html"},
+                follow_redirects=False,
+            )
+            assert logout_no_guest.status_code == 303
+            assert logout_no_guest.headers["location"] == "/login"
+
+            get_logout_no_guest = await client.get("/logout", follow_redirects=False)
+            assert get_logout_no_guest.status_code == 303
+            assert get_logout_no_guest.headers["location"] == "/login"
+
+            # Unauthenticated access to protected HTML pages redirects to /login?next=<path> (no guest fallback)
+            root_redir = await client.get("/", headers={"Accept": "text/html"}, follow_redirects=False)
+            assert root_redir.status_code == 303
+            assert root_redir.headers["location"] == "/login?next=/"
+
+            admin_redir = await client.get("/admin", headers={"Accept": "text/html"}, follow_redirects=False)
+            assert admin_redir.status_code == 303
+            assert admin_redir.headers["location"] == "/login?next=/admin"
+
+            me_unauth = (await client.get("/api/auth/me")).json()
+            assert me_unauth["guest_allowed"] is False
+            assert me_unauth["is_authenticated"] is False
+            assert me_unauth["user"] is None
+
+            api_unauth = await client.get("/api/items")
+            assert api_unauth.status_code == 401
+
+            login_ok = await client.get("/login?next=/admin", headers={"Accept": "text/html"})
+            assert login_ok.status_code == 200
+            assert 'data-testid="local-login-view"' in login_ok.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_kiosk_key_icon_visibility_and_account_button_countdown_placement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. AUTH_MODE=disabled: key icon is never rendered
+    app_disabled, _f_dis, _d_dis = await _make_env(tmp_path / "dis", monkeypatch, auth_mode="disabled")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app_disabled), base_url="http://localhost") as client:
+            dis_html = (await client.get("/?kiosk=1")).text
+            assert 'id="topbar-pin-switch-btn"' not in dis_html
+            assert 'id="dropdown-pin-switch-btn"' not in dis_html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+    # 2. AUTH_MODE=local: Desktop hides key icon; ?kiosk=1, force_touch_mode, and <1024px CSS show it
+    app, factory, _data_dir = await _make_env(
+        tmp_path / "loc",
+        monkeypatch,
+        auth_mode="local",
+        admin_user="kiosk_admin",
+        admin_password="KioskAdminPassword1",
+        auto_logout_seconds=45,
+    )
+    try:
+        async with factory() as session:
+            roles = {r.name: r for r in (await session.execute(select(Role))).scalars().all()}
+            await AuthService.create_user(
+                session,
+                username="pin_lena",
+                display_name="Lena Lab",
+                role_id=roles["member"].id,
+                password="LenaPassword123",
+                kiosk_pin="5678",
+            )
+
+        css = (get_settings().repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+        assert ".app-topbar .topbar-kiosk-pin-btn {\n  display: none;\n}" in css
+        assert "body.kiosk-mode .app-topbar .topbar-kiosk-pin-btn {\n  display: inline-flex;\n}" in css
+        assert "@media (max-width: 1023.98px)" in css
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            desktop_html = (await client.get("/")).text
+            assert 'class="kiosk-mode"' not in desktop_html
+            assert 'id="topbar-pin-switch-btn"' in desktop_html
+            assert 'class="btn btn-icon-compact topbar-icon-btn topbar-kiosk-pin-btn"' in desktop_html
+            assert 'data-kiosk-active="false"' in desktop_html
+            assert 'id="dropdown-pin-switch-btn"' not in desktop_html
+
+            kiosk_qp_html = (await client.get("/?kiosk=1")).text
+            assert 'class="kiosk-mode"' in kiosk_qp_html
+            assert 'data-kiosk-active="true"' in kiosk_qp_html
+
+            # Enable SystemSetting kiosk.force_touch_mode -> active on Desktop without ?kiosk=1
+            await client.post(
+                "/api/auth/login",
+                json={"username": "kiosk_admin", "password": "KioskAdminPassword1"},
+            )
+            await client.post(
+                "/api/admin/settings/kiosk",
+                json={
+                    "label_default_format": "62x29mm",
+                    "kiosk_default_theme": "system",
+                    "kiosk_default_locale": "en",
+                    "kiosk_auto_logout_seconds": 12,
+                    "kiosk_force_touch_mode": True,
+                    "auth_allow_guest": True,
+                },
+            )
+            forced_html = (await client.get("/")).text
+            assert 'class="kiosk-mode"' in forced_html
+            assert 'data-kiosk-active="true"' in forced_html
+
+            # Switch to PIN session (Lena Lab) -> countdown is inside #topbar-user-menu-btn, with <15s warning accent
+            await client.post("/api/auth/pin", json={"pin": "5678"})
+            pin_html = (await client.get("/")).text
+            btn_start = pin_html.index('id="topbar-user-menu-btn"')
+            dropdown_start = pin_html.index('id="topbar-user-dropdown"')
+            user_btn_segment = pin_html[btn_start:dropdown_start]
+
+            assert "topbar-user-kiosk-pill" in user_btn_segment
+            assert "is-idle-warning" in user_btn_segment
+            assert "Lena Lab" in user_btn_segment
+            assert 'id="topbar-idle-countdown"' in user_btn_segment
+            assert "12s" in user_btn_segment
+            # Ensure no standalone countdown pill exists outside #topbar-user-menu-btn
+            assert pin_html.count('id="topbar-idle-countdown"') == 1
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_html_redirect_with_flash_toast_instead_of_raw_json_403_on_admin(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, _factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="guard_admin",
+        admin_password="GuardAdminPassword1",
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            # 1. Guest HTML browser request to /admin redirects 303 -> / with signed flash cookie
+            admin_try = await client.get(
+                "/admin",
+                headers={"Accept": "text/html,application/xhtml+xml"},
+                follow_redirects=False,
+            )
+            assert admin_try.status_code == 303
+            assert admin_try.headers["location"] == "/"
+            assert "Missing required permission" not in admin_try.text
+
+            # 2. Following redirect renders Dashboard with toast notification inside #beaker-toast-region
+            dash_after = await client.get("/", headers={"Accept": "text/html"})
+            assert dash_after.status_code == 200
+            assert 'data-testid="beaker-error-toast"' in dash_after.text
+            assert 'data-flash-toast="true"' in dash_after.text
+            assert "/admin" in dash_after.text
+
+            # 3. Flash cookie is one-time: subsequent reload of / no longer repeats the error toast
+            dash_reload = await client.get("/", headers={"Accept": "text/html"})
+            assert dash_reload.status_code == 200
+            assert 'data-flash-toast="true"' not in dash_reload.text
+
+            # 4. Programmatic JSON / HTMX requests to /admin continue to receive structured 403 JSON
+            json_try = await client.get("/admin", headers={"Accept": "application/json"})
+            assert json_try.status_code == 403
+            assert "Missing required permission" in json_try.json()["detail"]
     finally:
         await dispose_engine()
         get_settings.cache_clear()

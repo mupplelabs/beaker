@@ -8,6 +8,7 @@ import json
 import re
 import time
 from typing import Any, Literal
+from urllib.parse import quote
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -24,7 +25,32 @@ _password_hasher = PasswordHasher()
 
 SESSION_COOKIE_NAME = "beaker_session"
 LEGACY_USER_COOKIE_NAME = "beaker_user"
+FLASH_COOKIE_NAME = "beaker_flash"
 DESKTOP_SESSION_TTL_SECONDS = 12 * 3600
+
+_GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
+    {
+        "/login",
+        "/auth/login",
+        "/auth/pin",
+        "/logout",
+        "/auth/logout",
+        "/setup",
+        "/auth/setup",
+        "/api/health",
+        "/api/auth/me",
+        "/api/auth/login",
+        "/api/auth/pin",
+        "/api/auth/logout",
+        "/api/auth/setup",
+    }
+)
+_GUEST_GUARD_EXEMPT_PREFIXES: tuple[str, ...] = (
+    "/static/",
+    "/custom-themes/",
+    "/lang/",
+    "/api/locale/",
+)
 
 PIN_PATTERN = re.compile(r"^\d{4,6}$")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
@@ -137,6 +163,24 @@ class SetupAlreadyCompletedError(AuthError):
     """Raised when the one-time first-run setup wizard is invoked after an admin exists."""
 
 
+class AuthRedirectException(Exception):
+    """Raised by auth dependencies when an unauthenticated or unauthorized HTML request must redirect."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        status_code: int = status.HTTP_303_SEE_OTHER,
+        hx_redirect: bool = False,
+        flash_payload: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(url)
+        self.url = url
+        self.status_code = status_code
+        self.hx_redirect = hx_redirect
+        self.flash_payload = flash_payload
+
+
 def normalize_plugin_domain(plugin_type: str | None) -> str:
     norm = (plugin_type or "electronics").strip().lower()
     if norm == "filaments":
@@ -153,6 +197,7 @@ class CurrentUserContext:
     auth_method: Literal["disabled", "password", "pin", "guest", "test_cookie"] = "guest"
     kiosk_session: bool = False
     idle_timeout_seconds: int | None = None
+    guest_allowed: bool = True
 
     @property
     def id(self) -> int:
@@ -359,6 +404,40 @@ class AuthService:
         response.delete_cookie(key=LEGACY_USER_COOKIE_NAME, path="/")
 
     @classmethod
+    def encode_flash_cookie(cls, payload: dict[str, Any]) -> str:
+        raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        sig = cls._sign_bytes(b64)
+        return f"{b64}.{sig}"
+
+    @classmethod
+    def decode_flash_cookie(cls, token: str | None) -> dict[str, Any] | None:
+        if not token or "." not in token:
+            return None
+        b64, sig = token.rsplit(".", 1)
+        if not b64 or not sig:
+            return None
+        if not hmac.compare_digest(sig, cls._sign_bytes(b64)):
+            return None
+        try:
+            padded = b64 + "=" * (-len(b64) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    @classmethod
+    def set_flash_cookie(cls, response: Response, payload: dict[str, Any]) -> None:
+        response.set_cookie(
+            key=FLASH_COOKIE_NAME,
+            value=cls.encode_flash_cookie(payload),
+            max_age=30,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+
+    @classmethod
     async def ensure_default_roles(
         cls,
         session: AsyncSession,
@@ -420,6 +499,8 @@ class AuthService:
                 is_active=True,
             )
             session.add(system_user)
+        elif not system_user.is_active:
+            system_user.is_active = True
 
         await session.commit()
         await session.refresh(system_user)
@@ -481,24 +562,27 @@ class AuthService:
 
         init_user = (settings.admin_initial_user or "").strip()
         init_pw = settings.admin_initial_password or ""
+
+        # Deactivate the Home-Lab placeholder 'system' account when auth is enabled
+        # so switching from AUTH_MODE=disabled to AUTH_MODE=local neither blocks /setup
+        # nor leaves a default 'system' admin login active.
+        if init_user.lower() != "system":
+            system_user = (
+                await session.execute(select(User).where(User.username == "system"))
+            ).scalar_one_or_none()
+            if system_user is not None and system_user.is_active:
+                system_user.is_active = False
+                await session.flush()
+
         active_admins = await cls.count_active_admins(session)
 
-        if init_user and init_pw:
+        if init_user and init_pw and active_admins == 0:
             existing = (
                 await session.execute(
                     select(User).where(func.lower(User.username) == init_user.lower())
                 )
             ).scalar_one_or_none()
-            if existing is None and (
-                active_admins == 0
-                or (
-                    active_admins == 1
-                    and (
-                        await session.execute(select(User).where(User.username == "system"))
-                    ).scalar_one_or_none()
-                    is not None
-                )
-            ):
+            if existing is None:
                 created = User(
                     username=init_user,
                     display_name=init_user if init_user != init_user.lower() else init_user.title(),
@@ -926,7 +1010,7 @@ class AuthService:
                 .where(User.username == "system")
             )
             row = (await session.execute(stmt)).first()
-            if row is not None:
+            if row is not None and row[0].is_active:
                 return CurrentUserContext(user=row[0], role=row[1], auth_method="disabled")
             return await cls.bootstrap_defaults(session)
 
@@ -968,6 +1052,7 @@ class AuthService:
                             if verified["kiosk_session"]
                             else None
                         ),
+                        guest_allowed=kiosk_cfg.auth_allow_guest,
                     )
             if request is not None:
                 request.state.beaker_clear_session_cookie = True
@@ -992,6 +1077,7 @@ class AuthService:
                         user=row[0],
                         role=row[1],
                         auth_method="test_cookie",
+                        guest_allowed=kiosk_cfg.auth_allow_guest,
                     )
 
         guest_stmt = select(Role).where(Role.name == "guest")
@@ -1007,7 +1093,12 @@ class AuthService:
             role_id=guest_role.id or 0,
             is_active=True,
         )
-        return CurrentUserContext(user=guest_user, role=guest_role, auth_method="guest")
+        return CurrentUserContext(
+            user=guest_user,
+            role=guest_role,
+            auth_method="guest",
+            guest_allowed=kiosk_cfg.auth_allow_guest,
+        )
 
 
 async def enforce_plugin_write_access(
@@ -1038,7 +1129,26 @@ async def get_current_user(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> CurrentUserContext:
-    return await AuthService.resolve_current_user(session=session, request=request)
+    ctx = await AuthService.resolve_current_user(session=session, request=request)
+    if not ctx.is_authenticated and not ctx.guest_allowed:
+        path = request.url.path or "/"
+        if path not in _GUEST_GUARD_EXEMPT_EXACT and not path.startswith(_GUEST_GUARD_EXEMPT_PREFIXES):
+            next_target = f"{path}?{request.url.query}" if request.url.query else path
+            login_url = f"/login?next={quote(next_target, safe='/')}"
+            accept = (request.headers.get("accept") or "").lower()
+            if path.startswith("/api/") or "application/json" in accept:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Authentication required",
+                )
+            if request.headers.get("HX-Request") == "true":
+                raise AuthRedirectException(
+                    login_url,
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    hx_redirect=True,
+                )
+            raise AuthRedirectException(login_url, status_code=status.HTTP_303_SEE_OTHER)
+    return ctx
 
 
 def require_permission(permission: str):
