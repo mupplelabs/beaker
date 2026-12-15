@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_session
 from app.models import (
+    AiUsageLog,
     Category,
     FillLevel,
     Item,
@@ -35,6 +36,8 @@ from app.models import (
     RestockStatus,
     StorageLocation,
     TransactionReason,
+    WikiPage,
+    WikiTargetType,
 )
 from app.schemas.llm import CropAnalyzeRequest, DetectedBox, LLMCaptureResult
 from app.services.llm_service import CaptureInferenceOutcome
@@ -61,6 +64,7 @@ from app.services import (
     SettingsService,
     enforce_plugin_write_access,
     get_current_user,
+    get_dashboard_widget_loader_service,
     get_footprint_service,
     get_i18n_service,
     get_plugin_loader_service,
@@ -70,6 +74,7 @@ from app.services import (
     render_icon,
     require_any_permission,
     require_permission,
+    WikiIndexService,
 )
 from app.services.backup_service import IMPORTABLE_FIELDS
 from app.services.i18n_service import LOCALE_COOKIE_NAME
@@ -166,6 +171,7 @@ async def _base_context(
         domain_counts[norm_k] = domain_counts.get(norm_k, 0) + int(d_cnt or 0)
 
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
+    total_wiki_q = (await session.execute(select(func.count(WikiPage.slug)))).scalar_one()
     fp_srv = get_footprint_service()
     active_ai_job = AiJobService.get_running_job_for_user(current_user.id)
     pending_review_job = None
@@ -263,6 +269,7 @@ async def _base_context(
         "electronics_item_count": domain_counts["electronics"],
         "domain_counts": domain_counts,
         "global_bin_count": int(total_bins_q or 0),
+        "wiki_page_count": int(total_wiki_q or 0),
         "footprint_total": fp_srv.total_count,
         "footprint_images": fp_srv.image_count,
         "partlens_enabled": partlens_cfg.enabled,
@@ -545,6 +552,9 @@ async def omni_search_htmx(
         matched_locations = matched_locations[:6]
         locale = await _resolve_view_locale(request, session, current_user)
         matched_items = (await InventoryService.search_items(session, query=clean_q, locale=locale))[:8]
+        matched_wiki = (await WikiIndexService.search_knowledge(session, clean_q, limit=5))
+    else:
+        matched_wiki = []
 
     ctx = await _base_context(
         request,
@@ -554,6 +564,7 @@ async def omni_search_htmx(
         target_domain=target_domain,
         matched_locations=matched_locations,
         matched_items=matched_items,
+        matched_wiki=matched_wiki,
         loc_crumbs=loc_crumbs,
     )
     return templates.TemplateResponse(request, "partials/omni_search_results.html", ctx)
@@ -566,6 +577,9 @@ async def kiosk_dashboard(
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     batch_created: int | None = Query(default=None),
+    customize: str = Query(default=""),
+    layout_saved: int = Query(default=0),
+    layout_reset: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
@@ -581,6 +595,7 @@ async def kiosk_dashboard(
             return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
 
     locale = await _resolve_view_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
     items = await InventoryService.search_items(
         session,
         query=q,
@@ -605,6 +620,47 @@ async def kiosk_dashboard(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    restock_entries = await RestockService.list_restock_items(session, locale=locale)
+    ai_total_tokens_raw = (
+        await session.execute(select(func.coalesce(func.sum(AiUsageLog.total_tokens), 0)))
+    ).scalar_one()
+
+    plugin_states = await SettingsService.get_plugin_states(session)
+    disabled_domains = {k for k, v in plugin_states.items() if not v}
+    widget_loader = get_dashboard_widget_loader_service()
+    eff_layout, active_widgets, catalog_widgets = await widget_loader.resolve_dashboard_widgets(
+        session,
+        user=current_user,
+        locale=locale,
+        t=t_fn,
+        disabled_domains=disabled_domains,
+    )
+    pinned_ids = set(eff_layout.get("pinned_tool_ids") or [])
+    all_drawer_tools = get_tool_loader_service().build_drawer_tools_context(
+        user=current_user,
+        t=t_fn,
+        locale=locale,
+        disabled_domains=disabled_domains,
+    )
+    pinned_workbench_tools = [dt for dt in all_drawer_tools if dt["id"] in pinned_ids]
+    can_customize_dash = current_user.role.name != "guest" and current_user.has_permission("item:read")
+    customize_open = can_customize_dash and customize.strip().lower() in ("1", "true", "yes", "on")
+
+    catalog_json = json.dumps(
+        [
+            {
+                "id": cw.id,
+                "kind": cw.kind,
+                "domain": cw.domain,
+                "name": cw.name,
+                "description": cw.description,
+                "visible": cw.visible,
+                "span": cw.span,
+            }
+            for cw in catalog_widgets
+        ],
+        ensure_ascii=False,
+    )
 
     ctx = await _base_context(
         request,
@@ -622,6 +678,18 @@ async def kiosk_dashboard(
         batch_created=batch_created,
         total_items_count=len(items),
         total_locations_count=len(locations),
+        dashboard_layout=eff_layout,
+        active_dashboard_widgets=active_widgets,
+        active_widget_ids={w.id for w in active_widgets},
+        dashboard_catalog_widgets=catalog_widgets,
+        dashboard_catalog_json=catalog_json,
+        dashboard_restock_entries=restock_entries,
+        ai_total_tokens=int(ai_total_tokens_raw or 0),
+        pinned_workbench_tools=pinned_workbench_tools,
+        can_customize_dashboard=can_customize_dash,
+        customize_open=customize_open,
+        layout_saved=bool(layout_saved),
+        layout_reset=bool(layout_reset),
     )
 
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-results":
@@ -2957,6 +3025,16 @@ async def _render_item_drawer_response(
         t=get_i18n_service().make_translator(locale),
     )
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    await WikiIndexService.sync_all(session)
+    linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
+        session,
+        WikiTargetType.ITEM.value,
+        item_id,
+    )
+    can_write_wiki = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+    )
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
     is_on_item_detail_page = current_path == f"/items/{item_id}"
@@ -2974,6 +3052,8 @@ async def _render_item_drawer_response(
         item_saved=item_saved,
         is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
+        linked_wiki_pages=linked_wiki_pages,
+        can_write_wiki=can_write_wiki,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
 
@@ -3115,6 +3195,16 @@ async def item_detail_view(
     )
     qr_svg = QrService.generate_svg(summary.item.code or f"BKR:ITEM:{item_id}", box_size=6, border=2)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=10, item_id=item_id)
+    await WikiIndexService.sync_all(session)
+    linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
+        session,
+        WikiTargetType.ITEM.value,
+        item_id,
+    )
+    can_write_wiki = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+    )
     can_edit = current_user.has_any_permission("item:update", "location:manage")
     is_edit = (
         bool(edit and str(edit).strip().lower() not in ("0", "false", "no", "off"))
@@ -3138,6 +3228,8 @@ async def item_detail_view(
         recent_transactions=recent_tx,
         edit_mode=is_edit,
         item_saved=bool(saved),
+        linked_wiki_pages=linked_wiki_pages,
+        can_write_wiki=can_write_wiki,
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
 
@@ -4936,6 +5028,7 @@ async def reload_admin_plugins_form(
 ) -> Response:
     get_plugin_loader_service().reload_plugins()
     get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
     get_footprint_service().reload()
     get_i18n_service().reload()
 

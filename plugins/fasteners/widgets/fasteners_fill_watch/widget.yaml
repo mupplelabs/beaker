@@ -1,0 +1,11 @@
+id: fasteners_fill_watch
+name: "Fastener Bin Fill Watch"
+name_key: "widgets.fasteners_fill_watch.name"
+description: "Overview of FULL / MEDIUM / LOW / EMPTY fastener bins"
+description_key: "widgets.fasteners_fill_watch.description"
+domain: fasteners
+icon: wrench
+default_visible: false
+default_span: 1
+permissions:
+  - item:read

@@ -1,0 +1,340 @@
+{% extends "base.html" %}
+{% block title %}{{ t("wiki.editor_new_title") if is_new_page else t("wiki.editor_edit_title", title=form_title) }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div
+  class="wiki-editor-root"
+  x-data="{
+    viewMode: 'split',
+    inserterOpen: false,
+    inserterKind: 'item',
+    inserterQuery: '',
+    inserterResults: [],
+    inserterLoading: false,
+    previewTimer: null,
+    async fetchEntities() {
+      this.inserterLoading = true;
+      try {
+        const resp = await fetch('/api/wiki/entities?kind=' + encodeURIComponent(this.inserterKind) + '&q=' + encodeURIComponent(this.inserterQuery));
+        if (resp.ok) {
+          const data = await resp.json();
+          this.inserterResults = data.results || [];
+        }
+      } catch (_e) {
+        this.inserterResults = [];
+      } finally {
+        this.inserterLoading = false;
+      }
+    },
+    openInserter(kind) {
+      this.inserterKind = kind;
+      this.inserterOpen = true;
+      this.inserterQuery = '';
+      this.fetchEntities();
+      this.$nextTick(() => {
+        if (this.$refs.entitySearchInput) this.$refs.entitySearchInput.focus();
+      });
+    },
+    wrapSelection(before, after, placeholder) {
+      const ta = this.$refs.mdTextarea;
+      if (!ta) return;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      const selected = ta.value.substring(start, end) || placeholder || '';
+      const replacement = before + selected + after;
+      ta.setRangeText(replacement, start, end, 'select');
+      ta.focus();
+      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+      this.schedulePreview();
+    },
+    insertBlock(snippet) {
+      const ta = this.$refs.mdTextarea;
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      const prefix = (pos > 0 && ta.value[pos - 1] !== '\n') ? '\n' : '';
+      const text = prefix + snippet;
+      ta.setRangeText(text, pos, ta.selectionEnd || pos, 'end');
+      ta.focus();
+      this.schedulePreview();
+    },
+    insertToken(token) {
+      const ta = this.$refs.mdTextarea;
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      ta.setRangeText(token, pos, ta.selectionEnd || pos, 'end');
+      this.inserterOpen = false;
+      ta.focus();
+      this.schedulePreview();
+    },
+    schedulePreview() {
+      if (this.previewTimer) clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => this.refreshPreview(), 220);
+    },
+    async refreshPreview() {
+      if (!this.$refs.mdTextarea || !this.$refs.previewTarget) return;
+      const fd = new FormData();
+      fd.append('body', this.$refs.mdTextarea.value);
+      fd.append('linked_item_ids', this.$refs.linkedItemsInput ? this.$refs.linkedItemsInput.value : '');
+      fd.append('linked_project_ids', this.$refs.linkedProjectsInput ? this.$refs.linkedProjectsInput.value : '');
+      fd.append('linked_location_ids', this.$refs.linkedLocationsInput ? this.$refs.linkedLocationsInput.value : '');
+      try {
+        const resp = await fetch('/wiki/preview', { method: 'POST', body: fd });
+        if (resp.ok) {
+          this.$refs.previewTarget.innerHTML = await resp.text();
+          if (window.htmx) window.htmx.process(this.$refs.previewTarget);
+        }
+      } catch (_err) {}
+    }
+  }"
+>
+  <form action="/wiki/save" method="POST" id="wiki-editor-form">
+    <input type="hidden" name="original_slug" value="{{ original_slug }}">
+    <input type="hidden" x-ref="linkedItemsInput" name="linked_item_ids" value="{{ form_item_ids }}">
+    <input type="hidden" x-ref="linkedProjectsInput" name="linked_project_ids" value="{{ form_project_ids }}">
+    <input type="hidden" x-ref="linkedLocationsInput" name="linked_location_ids" value="{{ form_location_ids }}">
+
+    <!-- Top Editor Action Bar -->
+    <div class="page-header wiki-editor-header">
+      <div>
+        <a href="{{ '/wiki/' ~ original_slug if original_slug else '/wiki' }}" class="project-breadcrumb">
+          {{ icon("chevron-left", size=14) }}
+          <span>{{ t("wiki.back_to_wiki") }}</span>
+        </a>
+        <h1>{{ t("wiki.editor_new_title") if is_new_page else t("wiki.editor_edit_title", title=form_title) }}</h1>
+      </div>
+
+      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <!-- View Mode Switcher: Split / Editor Only / Live Preview -->
+        <div class="wiki-mode-switcher" role="group" aria-label="{{ t('wiki.editor_mode_label') }}">
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'split' ? 'is-active' : ''"
+            @click="viewMode = 'split'; refreshPreview()"
+            data-testid="wiki-mode-split"
+          >
+            {{ icon("columns", size=14) }}
+            <span>{{ t("wiki.mode_split") }}</span>
+          </button>
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'editor' ? 'is-active' : ''"
+            @click="viewMode = 'editor'"
+            data-testid="wiki-mode-editor"
+          >
+            {{ icon("edit", size=14) }}
+            <span>{{ t("wiki.mode_editor") }}</span>
+          </button>
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'preview' ? 'is-active' : ''"
+            @click="viewMode = 'preview'; refreshPreview()"
+            data-testid="wiki-mode-preview"
+          >
+            {{ icon("eye", size=14) }}
+            <span>{{ t("wiki.mode_preview") }}</span>
+          </button>
+        </div>
+
+        <a href="{{ '/wiki/' ~ original_slug if original_slug else '/wiki' }}" class="btn">
+          {{ t("common.cancel") }}
+        </a>
+        <button type="submit" id="wiki-save-btn" class="btn btn-primary">
+          {{ icon("check", size=16) }}
+          <span>{{ t("wiki.save_btn") }}</span>
+        </button>
+      </div>
+    </div>
+
+    {% if wiki_error %}
+      <div class="alert-banner alert-banner-amber" role="alert">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ t("wiki.error_" ~ wiki_error) }}</span></strong>
+      </div>
+    {% endif %}
+
+    <!-- OKF YAML Frontmatter Metadata Card -->
+    <section class="panel wiki-frontmatter-card" aria-label="{{ t('wiki.frontmatter_heading') }}">
+      <div class="wiki-frontmatter-grid">
+        <div class="wiki-fm-field wiki-fm-title">
+          <label for="wiki-title-input">{{ t("wiki.field_title") }} *</label>
+          <input
+            type="text"
+            id="wiki-title-input"
+            name="title"
+            value="{{ form_title }}"
+            placeholder="{{ t('wiki.field_title_placeholder') }}"
+            required
+          >
+        </div>
+
+        <div class="wiki-fm-field">
+          <label for="wiki-type-select">{{ t("wiki.field_type") }}</label>
+          <select id="wiki-type-select" name="page_type">
+            {% for pt in wiki_page_types %}
+              <option value="{{ pt }}" {% if form_type == pt %}selected{% endif %}>
+                {{ t("wiki.type_" ~ pt) }}
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="wiki-fm-field">
+          <label for="wiki-slug-input">{{ t("wiki.field_slug") }} (<span class="mono">id</span>)</label>
+          <input
+            type="text"
+            id="wiki-slug-input"
+            name="slug"
+            class="mono"
+            value="{{ form_slug }}"
+            placeholder="{{ t('wiki.field_slug_placeholder') }}"
+          >
+        </div>
+
+        <div class="wiki-fm-field">
+          <label for="wiki-tags-input">{{ t("wiki.field_tags") }}</label>
+          <input
+            type="text"
+            id="wiki-tags-input"
+            name="tags"
+            value="{{ form_tags }}"
+            placeholder="{{ t('wiki.field_tags_placeholder') }}"
+          >
+        </div>
+
+        <div class="wiki-fm-field">
+          <label for="wiki-sources-input">{{ t("wiki.field_sources") }}</label>
+          <input
+            type="text"
+            id="wiki-sources-input"
+            name="sources"
+            value="{{ form_sources }}"
+            placeholder="{{ t('wiki.field_sources_placeholder') }}"
+          >
+        </div>
+      </div>
+    </section>
+
+    <!-- Semi-WYSIWYG Formatting Toolbar + Entity Quick-Inserter -->
+    <div class="wiki-toolbar-wrap">
+      <div class="wiki-toolbar" role="toolbar" aria-label="{{ t('wiki.toolbar_label') }}">
+        <button type="button" class="btn wiki-tool-btn mono" @click="insertBlock('## ')" title="Heading 2">H2</button>
+        <button type="button" class="btn wiki-tool-btn mono" @click="insertBlock('### ')" title="Heading 3">H3</button>
+        <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('**', '**', 'bold')" title="{{ t('wiki.tool_bold') }}"><strong>B</strong></button>
+        <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('*', '*', 'italic')" title="{{ t('wiki.tool_italic') }}"><em>I</em></button>
+        <button type="button" class="btn wiki-tool-btn mono" @click="wrapSelection('`', '`', 'code')" title="{{ t('wiki.tool_inline_code') }}">`code`</button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('```\n\n```\n')" title="{{ t('wiki.tool_code_block') }}">
+          {{ icon("code", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('- ')" title="{{ t('wiki.tool_list') }}">
+          {{ icon("list", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('- [ ] ')" title="{{ t('wiki.tool_checklist') }}">
+          {{ icon("check-square", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('| Pin | Signal | Notes |\n| --- | --- | --- |\n| 1 | VCC | +5V |\n')" title="{{ t('wiki.tool_table') }}">
+          {{ icon("table", size=14) }}
+        </button>
+
+        <span class="wiki-toolbar-sep" aria-hidden="true"></span>
+
+        <!-- Entity & Wikilink Quick-Inserters -->
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('wiki')" data-testid="insert-wikilink-btn">
+          {{ icon("book-open", size=14) }}
+          <span>[[slug]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('item')" data-testid="insert-item-link-btn">
+          {{ icon("package", size=14) }}
+          <span>[[item]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('project')" data-testid="insert-project-link-btn">
+          {{ icon("clipboard-list", size=14) }}
+          <span>[[project]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('location')" data-testid="insert-loc-link-btn">
+          {{ icon("archive", size=14) }}
+          <span>[[loc]]</span>
+        </button>
+      </div>
+
+      <!-- Autocomplete Popover for [[slug]], [[item:<id>]], [[project:<id>]], [[loc:<id>]] -->
+      <div
+        class="wiki-inserter-popover"
+        x-show="inserterOpen"
+        x-cloak
+        @click.outside="inserterOpen = false"
+        data-testid="wiki-entity-inserter"
+      >
+        <div class="wiki-inserter-header">
+          <div class="wiki-inserter-tabs">
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'wiki' ? 'is-active' : ''" @click="inserterKind = 'wiki'; fetchEntities()">{{ t("wiki.insert_tab_wiki") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'item' ? 'is-active' : ''" @click="inserterKind = 'item'; fetchEntities()">{{ t("wiki.insert_tab_item") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'project' ? 'is-active' : ''" @click="inserterKind = 'project'; fetchEntities()">{{ t("wiki.insert_tab_project") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'location' ? 'is-active' : ''" @click="inserterKind = 'location'; fetchEntities()">{{ t("wiki.insert_tab_location") }}</button>
+          </div>
+          <button type="button" class="btn btn-icon-compact" @click="inserterOpen = false" aria-label="{{ t('common.cancel') }}">
+            {{ icon("x", size=14) }}
+          </button>
+        </div>
+
+        <input
+          x-ref="entitySearchInput"
+          type="search"
+          x-model="inserterQuery"
+          @input.debounce.160ms="fetchEntities()"
+          placeholder="{{ t('wiki.inserter_search_placeholder') }}"
+          style="margin-bottom: 8px;"
+        >
+
+        <div class="wiki-inserter-results">
+          <template x-for="entry in inserterResults" :key="entry.token">
+            <button
+              type="button"
+              class="wiki-inserter-hit"
+              @click="insertToken(entry.token)"
+            >
+              <strong x-text="entry.label"></strong>
+              <span class="mono" x-text="entry.token"></span>
+            </button>
+          </template>
+          <div x-show="!inserterLoading && inserterResults.length === 0" style="padding: 10px; font-size: 0.82rem; color: var(--text-secondary);">
+            {{ t("wiki.inserter_empty") }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Spacious Split / Editor-Only / Live-Preview Workspace -->
+    <div
+      class="wiki-split-stage"
+      :class="{
+        'is-split': viewMode === 'split',
+        'is-editor-only': viewMode === 'editor',
+        'is-preview-only': viewMode === 'preview'
+      }"
+    >
+      <div class="panel wiki-editor-pane" x-show="viewMode !== 'preview'">
+        <label for="wiki-markdown-textarea" class="visually-hidden">{{ t("wiki.markdown_body_label") }}</label>
+        <textarea
+          x-ref="mdTextarea"
+          id="wiki-markdown-textarea"
+          name="body"
+          class="wiki-markdown-textarea mono"
+          placeholder="{{ t('wiki.markdown_placeholder') }}"
+          @input="schedulePreview()"
+        >{{ form_body }}</textarea>
+      </div>
+
+      <div class="panel wiki-preview-pane" x-show="viewMode !== 'editor'">
+        <div class="wiki-preview-pane-header">
+          <span class="mono">{{ t("wiki.live_preview_label") }}</span>
+        </div>
+        <div x-ref="previewTarget" id="wiki-live-preview-body">
+          {% include "partials/wiki_rendered_content.html" %}
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

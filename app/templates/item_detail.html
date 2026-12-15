@@ -685,6 +685,11 @@
             <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
           {% endif %}
         </div>
+
+        <div class="panel">
+          {% set new_wiki_query = "item_id=" ~ item.id %}
+          {% include "partials/contextual_wiki_notes.html" %}
+        </div>
       </div>
     </section>
   </div>

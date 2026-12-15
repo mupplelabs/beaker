@@ -134,6 +134,38 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE projects ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'private'")
             )
+    if inspector.has_table("users"):
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "dashboard_layout" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN dashboard_layout JSON")
+            )
+    if inspector.has_table("wiki_pages"):
+        wiki_cols = {col["name"] for col in inspector.get_columns("wiki_pages")}
+        if "sources" not in wiki_cols:
+            sync_conn.execute(
+                text("ALTER TABLE wiki_pages ADD COLUMN sources JSON NOT NULL DEFAULT '[]'")
+            )
+        if "file_mtime_ns" not in wiki_cols:
+            sync_conn.execute(
+                text("ALTER TABLE wiki_pages ADD COLUMN file_mtime_ns INTEGER NOT NULL DEFAULT 0")
+            )
+    if sync_conn.dialect.name == "sqlite":
+        sync_conn.execute(
+            text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS document_index USING fts5(
+                    doc_id UNINDEXED,
+                    source_type UNINDEXED,
+                    slug UNINDEXED,
+                    title,
+                    body,
+                    tags,
+                    tokenize='unicode61'
+                )
+                """
+            )
+        )
 
 
 async def init_db() -> None:

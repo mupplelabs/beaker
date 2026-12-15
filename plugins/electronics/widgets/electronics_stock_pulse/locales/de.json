@@ -1,0 +1,11 @@
+{
+  "widgets": {
+    "electronics_stock_pulse": {
+      "name": "Elektronik-Bestandsübersicht",
+      "description": "Bauformen-Vielfalt und knappe Elektronik-Bauteile",
+      "parts_label": "Bauteile",
+      "packages_label": "Bauformen",
+      "low_label": "Knapp"
+    }
+  }
+}

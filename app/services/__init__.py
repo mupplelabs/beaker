@@ -84,6 +84,28 @@ from app.services.tool_loader_service import (
     ToolPermissionError,
     get_tool_loader_service,
 )
+from app.services.dashboard_widget_service import (
+    CORE_WIDGET_SPECS,
+    DASHBOARD_DEFAULT_LAYOUT_KEY,
+    DashboardWidgetBundle,
+    DashboardWidgetLoaderService,
+    ResolvedDashboardWidget,
+    WidgetError,
+    WidgetNotFoundError,
+    WidgetPermissionError,
+    WidgetProviderContext,
+    get_dashboard_widget_loader_service,
+)
+from app.services.wiki_service import (
+    VALID_WIKI_PAGE_TYPES,
+    ParsedWikiDocument,
+    ParsedWikiLinkRef,
+    RenderedEntityCards,
+    WikiIndexService,
+    WikiSearchHit,
+    normalize_page_type,
+    slugify_wiki_id,
+)
 
 __all__ = [
     "ALL_PERMISSIONS",

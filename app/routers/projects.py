@@ -26,6 +26,8 @@ from app.services import (
     get_i18n_service,
     require_permission,
 )
+from app.services.wiki_service import WikiIndexService
+from app.models import WikiTargetType
 
 router = APIRouter(tags=["projects"])
 
@@ -324,6 +326,16 @@ async def project_detail(
                 if LocationHardwareService.resolve_target(loc, hw_cfg) is not None:
                     lit_capable_ids.append(loc.id)
     norm_error = _normalize_project_error_code(error)
+    await WikiIndexService.sync_all(session)
+    linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
+        session,
+        WikiTargetType.PROJECT.value,
+        project_id,
+    )
+    can_write_wiki = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+    )
     ctx = await _base_context(
         request,
         session,
@@ -340,6 +352,8 @@ async def project_detail(
         picker_items=picker_items,
         project_statuses=[s.value for s in ProjectStatus],
         hw_capable_bin_count=len(lit_capable_ids),
+        linked_wiki_pages=linked_wiki_pages,
+        can_write_wiki=can_write_wiki,
         proj_saved=saved,
         proj_saved_msg=_resolve_project_saved_message(saved, locale),
         proj_error=norm_error,

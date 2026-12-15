@@ -50,12 +50,20 @@ async def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 async def test_issue8_dashboard_buttons_deduplicated_and_analyze_starts_job(
     client: AsyncClient,
 ) -> None:
+    preset_resp = await client.post(
+        "/dashboard/layout/preset",
+        data={"preset": "intake_kiosk"},
+        follow_redirects=False,
+    )
+    assert preset_resp.status_code == 303
+
     dash = await client.get("/")
     assert dash.status_code == 200
     html = dash.text
 
-    # Topbar has single Scan QR trigger button; duplicate Scan QR & header Capture buttons removed from dashboard body
-    assert html.count("$dispatch('open-qr-modal')") == 1
+    # Topbar has single Scan QR trigger button (+ quick_actions widget Scan QR button in modular grid)
+    header_html = html[: html.index("</header>")]
+    assert header_html.count("$dispatch('open-qr-modal')") == 1
     assert 'id="capture-analyze-form"' in html
     assert 'id="dashboard-quick-capture-form"' not in html
     assert 'action="/items/capture/jobs"' in html

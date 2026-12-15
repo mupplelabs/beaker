@@ -1,0 +1,40 @@
+<section class="panel dash-widget-card" data-plugin-widget="fasteners_fill_watch">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("wrench", size=17) }}
+        <span>{{ widget_name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
+    </div>
+    <a href="/inventory?domain=fasteners" class="btn btn-icon-compact" title="{{ t('nav.domain_fasteners') }}">
+      {{ icon("arrow-up-right", size=17) }}
+    </a>
+  </div>
+
+  <div class="dash-mini-metrics">
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">FULL / MED</span>
+      <strong class="mono">{{ fill_counts.FULL + fill_counts.MEDIUM }}</strong>
+    </div>
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">LOW</span>
+      <strong class="mono" style="{{ 'color: var(--amber);' if fill_counts.LOW > 0 else '' }}">{{ fill_counts.LOW }}</strong>
+    </div>
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">EMPTY</span>
+      <strong class="mono" style="{{ 'color: var(--danger);' if fill_counts.EMPTY > 0 else '' }}">{{ fill_counts.EMPTY }}</strong>
+    </div>
+  </div>
+
+  {% if fastener_alerts %}
+    <div class="dash-compact-list" style="margin-top: 10px;">
+      {% for s in fastener_alerts %}
+        <a href="/items/{{ s.item.id }}" class="dash-compact-row">
+          <span style="font-weight: 600; color: var(--text-bright);">{{ s.item.name }}</span>
+          <span class="badge badge-warn mono">{{ s.primary_fill_level.value if s.primary_fill_level else "LOW" }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>

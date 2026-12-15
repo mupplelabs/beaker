@@ -1,0 +1,8 @@
+{
+  "widgets": {
+    "fasteners_fill_watch": {
+      "name": "Fastener Bin Fill Watch",
+      "description": "Track FULL, MEDIUM, LOW, and EMPTY hardware bins"
+    }
+  }
+}

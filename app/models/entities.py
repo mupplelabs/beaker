@@ -55,6 +55,20 @@ class ItemPreviewMode(str, Enum):
     UPLOAD = "UPLOAD"
 
 
+class WikiPageType(str, Enum):
+    CIRCUIT_NOTE = "circuit_note"
+    REPAIR_LOG = "repair_log"
+    GUIDE = "guide"
+    REFERENCE = "reference"
+
+
+class WikiTargetType(str, Enum):
+    WIKI = "wiki"
+    ITEM = "item"
+    PROJECT = "project"
+    LOCATION = "location"
+
+
 class Role(SQLModel, table=True):
     __tablename__ = "roles"
 
@@ -81,6 +95,10 @@ class User(SQLModel, table=True):
     rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
     role_id: int = Field(foreign_key="roles.id", index=True)
     is_active: bool = Field(default=True)
+    dashboard_layout: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -272,3 +290,42 @@ class AiUsageLog(SQLModel, table=True):
     total_tokens: int = Field(default=0)
     duration_ms: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class WikiPage(SQLModel, table=True):
+    __tablename__ = "wiki_pages"
+
+    slug: str = Field(primary_key=True, max_length=160)
+    title: str = Field(index=True, max_length=240)
+    page_type: str = Field(default=WikiPageType.CIRCUIT_NOTE.value, index=True, max_length=32)
+    tags: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_item_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_project_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_location_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    sources: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    file_mtime_ns: int = Field(default=0)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class WikiLink(SQLModel, table=True):
+    __tablename__ = "wiki_links"
+
+    id: int | None = Field(default=None, primary_key=True)
+    source_slug: str = Field(foreign_key="wiki_pages.slug", index=True, max_length=160)
+    target_type: str = Field(index=True, max_length=24)
+    target_id: str = Field(index=True, max_length=160)

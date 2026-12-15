@@ -19,6 +19,10 @@ from app.models.entities import (
     SystemSetting,
     TransactionReason,
     User,
+    WikiLink,
+    WikiPage,
+    WikiPageType,
+    WikiTargetType,
     utcnow,
 )
 
@@ -43,5 +47,9 @@ __all__ = [
     "SystemSetting",
     "TransactionReason",
     "User",
+    "WikiLink",
+    "WikiPage",
+    "WikiPageType",
+    "WikiTargetType",
     "utcnow",
 ]

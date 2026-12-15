@@ -1,0 +1,8 @@
+{
+  "widgets": {
+    "fasteners_fill_watch": {
+      "name": "Schrauben-Füllstandsmonitor",
+      "description": "Überblick über FULL / MEDIUM / LOW / EMPTY Kleinteilefächer"
+    }
+  }
+}

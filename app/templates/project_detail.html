@@ -10,7 +10,7 @@
 {% set qp_tab = request.query_params.get("tab", "") if request is defined else "" %}
 {% set settings_saved_flags = ("updated", "collaborator_added", "collaborator_role_updated", "collaborator_removed", "visibility_updated") %}
 {% set settings_error_flags = ("empty_name", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}
-{% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else "bom" %}
+{% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else ("wiki" if qp_tab == "wiki" else "bom") %}
 
 <div class="project-detail-shell" x-data="{ activeTab: '{{ initial_tab }}' }">
   <a href="/projects" class="project-breadcrumb">
@@ -131,6 +131,20 @@
       {{ icon("clipboard-list", size=15) }}
       <span>{{ t("projects.tab_bom") }}</span>
       <span class="project-tab-counter mono">{{ availability.lines | length }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="project-tab-wiki"
+      class="project-tab-btn"
+      :class="{ 'is-active': activeTab === 'wiki' }"
+      :aria-selected="(activeTab === 'wiki').toString()"
+      aria-controls="project-panel-wiki"
+      @click="activeTab = 'wiki'"
+    >
+      {{ icon("book-open", size=15) }}
+      <span>{{ t("wiki.contextual_heading") }}</span>
+      <span class="project-tab-counter mono">{{ (linked_wiki_pages | default([])) | length }}</span>
     </button>
     <button
       type="button"
@@ -616,6 +630,22 @@
           </div>
         </section>
       {% endif %}
+    </div>
+  </section>
+
+  {# ========================================================================
+     TAB 3: Contextual Wiki & Notes
+     ======================================================================== #}
+  <section
+    id="project-panel-wiki"
+    role="tabpanel"
+    aria-labelledby="project-tab-wiki"
+    x-show="activeTab === 'wiki'"
+    {% if initial_tab != "wiki" %}x-cloak{% endif %}
+  >
+    <div class="project-card" data-testid="project-wiki-card" style="padding: 16px;">
+      {% set new_wiki_query = "project_id=" ~ project.id %}
+      {% include "partials/contextual_wiki_notes.html" %}
     </div>
   </section>
 </div>

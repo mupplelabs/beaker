@@ -486,6 +486,10 @@
         <span class="nav-count-pill">{{ restock_count }}</span>
       {% endif %}
     </a>
+    <a href="/wiki" class="btn {% if active_nav == 'wiki' %}btn-primary{% endif %}">
+      {{ icon("book-open", size=18) }}
+      <span>{{ t("nav.wiki") }}</span>
+    </a>
     {% if settings.auth_mode != "disabled" %}
       <button
         type="button"
@@ -674,6 +678,23 @@
             </span>
             {% if restock_count > 0 %}
               <span class="nav-count-pill sidebar-badge">{{ restock_count }}</span>
+            {% endif %}
+          </a>
+
+          <!-- LMWiki & Workshop Notes -->
+          <a
+            href="/wiki"
+            id="sidebar-nav-wiki"
+            class="sidebar-link {% if active_nav == 'wiki' %}is-active{% endif %}"
+            {% if active_nav == "wiki" %}aria-current="page"{% endif %}
+            title="{{ t('nav.wiki') }}"
+          >
+            <span class="sidebar-link-main">
+              {{ icon("book-open", size=18) }}
+              <span class="sidebar-text">{{ t("nav.wiki") }}</span>
+            </span>
+            {% if (wiki_page_count | default(0)) > 0 %}
+              <span class="badge mono sidebar-badge">{{ wiki_page_count }}</span>
             {% endif %}
           </a>
         </div>

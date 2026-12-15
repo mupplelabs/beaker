@@ -82,6 +82,18 @@ class Settings(BaseSettings):
         return self.data_dir / "custom_tools"
 
     @property
+    def custom_widgets_dir(self) -> Path:
+        return self.data_dir / "custom_widgets"
+
+    @property
+    def wiki_dir(self) -> Path:
+        return self.data_dir / "wiki"
+
+    @property
+    def docs_dir(self) -> Path:
+        return self.repo_root / "docs"
+
+    @property
     def branding_dir(self) -> Path:
         return self.repo_root / "app" / "static" / "branding"
 

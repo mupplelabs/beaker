@@ -1,0 +1,11 @@
+id: electronics_stock_pulse
+name: "Electronics Stock Pulse"
+name_key: "widgets.electronics_stock_pulse.name"
+description: "Package distribution and low-stock electronics parts summary"
+description_key: "widgets.electronics_stock_pulse.description"
+domain: electronics
+icon: cpu
+default_visible: false
+default_span: 1
+permissions:
+  - item:read

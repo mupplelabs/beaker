@@ -24,6 +24,7 @@ class I18nService:
         self.reload()
 
     def reload(self) -> None:
+        from app.services.dashboard_widget_service import get_dashboard_widget_loader_service
         from app.services.plugin_service import get_plugin_loader_service
         from app.services.tool_loader_service import get_tool_loader_service
 
@@ -37,6 +38,8 @@ class I18nService:
                 for frag in get_plugin_loader_service().collect_locale_fragments(code):
                     merged = self._deep_merge(merged, frag)
                 for frag in get_tool_loader_service().collect_locale_fragments(code):
+                    merged = self._deep_merge(merged, frag)
+                for frag in get_dashboard_widget_loader_service().collect_locale_fragments(code):
                     merged = self._deep_merge(merged, frag)
             except Exception:
                 pass

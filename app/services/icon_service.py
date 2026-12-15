@@ -354,6 +354,37 @@ ICON_PATHS: dict[str, str] = {
     "chevron-right": '<path d="m9 18 6-6-6-6"/>',
     "chevron-left": '<path d="m15 18-6-6 6-6"/>',
     "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    "arrow-up": '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
+    "arrow-down": '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    "link": (
+        '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>'
+        '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
+    ),
+    "columns": (
+        '<rect width="18" height="18" x="3" y="3" rx="2"/>'
+        '<path d="M12 3v18"/>'
+    ),
+    "code": '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    "list": (
+        '<line x1="8" x2="21" y1="6" y2="6"/>'
+        '<line x1="8" x2="21" y1="12" y2="12"/>'
+        '<line x1="8" x2="21" y1="18" y2="18"/>'
+        '<line x1="3" x2="3.01" y1="6" y2="6"/>'
+        '<line x1="3" x2="3.01" y1="12" y2="12"/>'
+        '<line x1="3" x2="3.01" y1="18" y2="18"/>'
+    ),
+    "check-square": (
+        '<polyline points="9 11 12 14 22 4"/>'
+        '<path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>'
+    ),
+    "table": (
+        '<rect width="18" height="18" x="3" y="3" rx="2"/>'
+        '<path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>'
+    ),
+    "pin": (
+        '<line x1="12" x2="12" y1="17" y2="22"/>'
+        '<path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>'
+    ),
     "git-branch": (
         '<line x1="6" x2="6" y1="3" y2="15"/>'
         '<circle cx="18" cy="6" r="3"/>'
@@ -413,6 +444,7 @@ ICON_ALIASES: dict[str, str] = {
     "loupe": "zoom-in",
     "footprint": "ruler",
     "note": "file-text",
+    "wiki": "book-open",
     "split": "git-branch",
     "system": "monitor",
     "light": "sun",

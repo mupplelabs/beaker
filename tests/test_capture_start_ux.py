@@ -733,7 +733,13 @@ async def test_dashboard_and_capture_share_partial_and_transition_seamlessly_to_
     assert bin_resp.status_code == 201
     bin_id = bin_resp.json()["id"]
 
-    # 1. Dashboard (/) renders the exact streamlined 3-tab capture card without legacy 3-button / dual-text UI
+    # 1. Dashboard (/) in Intake / Kiosk preset renders the exact streamlined 3-tab capture card
+    preset_resp = await client.post(
+        "/dashboard/layout/preset",
+        data={"preset": "intake_kiosk"},
+        follow_redirects=False,
+    )
+    assert preset_resp.status_code == 303
     dash_resp = await client.get(f"/?location_id={bin_id}")
     assert dash_resp.status_code == 200
     dhtml = dash_resp.text

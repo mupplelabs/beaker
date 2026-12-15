@@ -13,6 +13,7 @@
 
 <div
   class="drawer-detail-root"
+  x-data="{ drawerTab: 'details' }"
 >
   <div class="drawer-detail-scroll">
     {% if item_saved is defined and item_saved %}
@@ -97,9 +98,45 @@
     {% endif %}
 
     <!-- =====================================================================
+         Contextual Drawer Tabs: Details & Stock vs. Wiki & Notes
+         ===================================================================== -->
+    <div class="drawer-tabs-bar" role="tablist" aria-label="{{ item.name }}">
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
+        :class="drawerTab === 'details' ? 'is-active' : ''"
+        :aria-selected="(drawerTab === 'details').toString()"
+        @click="drawerTab = 'details'"
+        data-testid="drawer-tab-details"
+      >
+        {{ icon("package", size=14) }}
+        <span>{{ t("wiki.drawer_tab_details") }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
+        :class="drawerTab === 'wiki' ? 'is-active' : ''"
+        :aria-selected="(drawerTab === 'wiki').toString()"
+        @click="drawerTab = 'wiki'"
+        data-testid="drawer-tab-wiki"
+      >
+        {{ icon("book-open", size=14) }}
+        <span>{{ t("wiki.contextual_heading") }}</span>
+        <span class="badge mono" style="padding: 1px 5px; font-size: 0.68rem;">{{ (linked_wiki_pages | default([])) | length }}</span>
+      </button>
+    </div>
+
+    <div x-show="drawerTab === 'wiki'" x-cloak>
+      {% set new_wiki_query = "item_id=" ~ item.id %}
+      {% include "partials/contextual_wiki_notes.html" %}
+    </div>
+
+    <!-- =====================================================================
          Read & Direct Stock / Location Action Mode
          ===================================================================== -->
-    <div>
+    <div x-show="drawerTab === 'details'">
       {% if item.description %}
         <p style="margin: 0 0 12px; font-size: 0.84rem; color: var(--text-secondary);">
           {{ item.description }}

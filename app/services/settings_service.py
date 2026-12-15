@@ -86,6 +86,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "partlens.api_key",
         "plugins.states",
         "plugins.disabled",
+        "dashboard.default_layout",
     }
 )
 
