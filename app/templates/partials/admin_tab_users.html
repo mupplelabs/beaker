@@ -58,7 +58,7 @@
         </div>
       </div>
 
-      <!-- Compact Read-Only Users List with On-Demand Row Edit Drawer -->
+      <!-- Compact Single-Line Hairline User Cards with Strict Column Alignment -->
       <div class="admin-user-list" data-testid="admin-users-table">
         {% for u_obj, u_role in admin_users %}
           {% set is_initial_editing = (edit_user_id == u_obj.id) %}
@@ -71,35 +71,53 @@
           >
             <div class="admin-user-row-summary">
               <div class="admin-user-identity">
-                <div class="admin-user-name-line">
-                  <strong class="admin-user-display-name">{{ u_obj.display_name }}</strong>
-                  <span class="admin-user-handle mono">@{{ u_obj.username }}</span>
-                  {% if u_obj.id == current_user.id %}
-                    <span class="badge badge-info">{{ t("admin.user_self_badge") }}</span>
+                <span class="admin-user-display-name">{{ u_obj.display_name }}</span>
+                <span class="admin-user-handle mono">@{{ u_obj.username }}</span>
+                {% if u_obj.id == current_user.id %}
+                  <span class="admin-self-pill">{{ t("admin.user_self_badge") }}</span>
+                {% endif %}
+              </div>
+
+              <div class="admin-user-meta-cols">
+                <div class="admin-user-col-status">
+                  {% if u_obj.is_active %}
+                    <span class="admin-status-inline is-active">
+                      <span class="admin-status-dot" aria-hidden="true"></span>
+                      <span>{{ t("admin.user_active_badge") }}</span>
+                    </span>
+                  {% else %}
+                    <span class="admin-status-inline is-inactive">
+                      <span class="admin-status-dot" aria-hidden="true"></span>
+                      <span>{{ t("admin.user_inactive_badge") }}</span>
+                    </span>
                   {% endif %}
                 </div>
-                <div class="admin-user-status-pills">
-                  {% if u_obj.is_active %}
-                    <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.user_active_badge") }}</span></span>
-                  {% else %}
-                    <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.user_inactive_badge") }}</span></span>
-                  {% endif %}
+
+                <div class="admin-user-col-pin">
                   {% if u_obj.kiosk_pin_hash %}
-                    <span class="badge badge-info mono">{{ icon("key", size=12) }} <span>{{ t("admin.user_pin_set_badge") }}</span></span>
+                    <span class="admin-pin-inline is-enrolled">
+                      {{ icon("key", size=13) }}
+                      <span>{{ t("admin.user_pin_set_badge") }}</span>
+                    </span>
                   {% else %}
-                    <span class="badge admin-badge-muted mono">{{ t("admin.user_no_pin_badge") }}</span>
+                    <span class="admin-pin-inline is-empty">
+                      {{ icon("key", size=13) }}
+                      <span>{{ t("admin.user_no_pin_badge") }}</span>
+                    </span>
                   {% endif %}
+                </div>
+
+                <div class="admin-user-col-role">
+                  <span class="admin-role-outline-pill mono" data-testid="user-role-pill-{{ u_obj.username }}">
+                    {{ u_role.name }}
+                  </span>
                 </div>
               </div>
 
               <div class="admin-user-row-actions">
-                <span class="admin-role-outline-pill mono" data-testid="user-role-pill-{{ u_obj.username }}">
-                  {{ u_role.name }}
-                </span>
-
                 <button
                   type="button"
-                  class="btn admin-user-action-btn"
+                  class="btn admin-user-action-btn admin-user-edit-btn"
                   :class="editingUserId === {{ u_obj.id }} ? 'is-active' : ''"
                   data-testid="edit-user-btn-{{ u_obj.username }}"
                   aria-expanded="{{ 'true' if is_initial_editing else 'false' }}"
@@ -117,11 +135,11 @@
                   hx-post="/admin/users/{{ u_obj.id }}/toggle-active"
                   hx-target="#admin-pane-users"
                   hx-swap="innerHTML"
-                  style="display: inline; margin: 0;"
+                  class="admin-user-toggle-form"
                 >
                   <button
                     type="submit"
-                    class="btn admin-user-action-btn {{ 'admin-user-deactivate-btn' if u_obj.is_active else 'btn-primary' }}"
+                    class="btn admin-user-action-btn admin-user-toggle-btn {{ 'admin-user-deactivate-btn' if u_obj.is_active else 'admin-user-activate-btn' }}"
                     data-testid="toggle-user-active-btn-{{ u_obj.username }}"
                     {% if u_obj.id == current_user.id and u_obj.is_active %}disabled title="{{ t('admin.user_self_badge') }}"{% endif %}
                     hx-disabled-elt="this"

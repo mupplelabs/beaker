@@ -914,8 +914,13 @@ async def test_admin_users_and_roles_subtabs_modals_and_rbac(
             assert "Neue Rolle" in users_tab_de.text
             assert "Rolle anlegen" in users_tab_de.text
 
-            # Compact read-only user rows + collapsed role accordions + grouped permissions
+            # Compact single-line hairline user cards + collapsed role accordions + grouped permissions
             assert "admin-user-inline-form" not in users_tab_de.text
+            assert "admin-user-meta-cols" in users_tab_de.text
+            assert "admin-status-inline" in users_tab_de.text
+            assert "admin-pin-inline" in users_tab_de.text
+            assert "admin-self-pill" in users_tab_de.text
+            assert "admin-user-toggle-btn" in users_tab_de.text
             assert 'data-testid="user-role-pill-split_admin"' in users_tab_de.text
             assert 'data-testid="edit-user-btn-split_admin"' in users_tab_de.text
             assert 'data-testid="admin-user-edit-panel-split_admin"' in users_tab_de.text
