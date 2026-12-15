@@ -46,3 +46,12 @@ Das Dashboard (`GET /`) bündelt die wichtigsten täglichen Werkstatt-Workflows:
 - Speichere Schaltungsideen, Kalibrieranleitungen und Reparaturprotokolle als portable `.md`-Dateien mit OKF-YAML-Frontmatter unter `./data/wiki/*.md`.
 - Vernetze Seiten über `[[slug]]` sowie Live-Entitäten über `[[item:1]]`, `[[project:1]]` und `[[loc:1]]`.
 - Importiere `.md`-Dateien per Drag-&-Drop und exportiere jede Notiz mit einem Klick.
+
+```yaml
+---
+title: NE555 Taktgeber Kalibrierung
+type: circuit_note
+tags: [timer, analog]
+---
+Aufbau mit [[item:1|NE555P]] aus [[loc:1]] für [[project:1]].
+```

@@ -1123,7 +1123,7 @@
     "no_search_results": "No notes or help sections matched \"{q}\".",
     "no_filter_results": "No wiki notes match the selected filter.",
     "clear_filters_btn": "Clear filters",
-    "empty_index_hint": "No Markdown notes yet. Create your first note or drop a .md file anywhere on this sidebar.",
+    "empty_index_hint": "No custom notes yet. Create a note at the top right or drop a .md file here.",
     "new_note_btn": "New Note",
     "sync_disk_btn": "Sync Disk",
     "sync_disk_hint": "Synchronize ./data/wiki/*.md files with SQLite & FTS5",
@@ -1218,6 +1218,7 @@
     "mode_read": "Read",
     "copy_code_btn": "Copy",
     "copied_code_btn": "Copied",
-    "linked_parts_count": "{count} part(s)"
+    "linked_parts_count": "{count} part(s)",
+    "toc_heading": "Contents"
   }
 }

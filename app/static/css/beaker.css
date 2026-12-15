@@ -11534,6 +11534,19 @@ body.kiosk-mode .wiki-filter-pill {
   font-size: 0.83rem;
 }
 
+.wiki-empty-calm-hint {
+  padding: 12px;
+  text-align: start;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.wiki-empty-calm-hint p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
 .wiki-guides-box {
   margin-top: 14px;
   padding-top: 12px;
@@ -11565,13 +11578,52 @@ body.kiosk-mode .wiki-filter-pill {
 
 /* Knowledge Hub Home View (Right Panel when no note is open) */
 .wiki-home-stage {
-  max-width: 840px;
+  max-width: 780px;
+  max-inline-size: 780px;
   width: 100%;
   margin-inline: auto;
-  padding-block: 6px;
+  padding-block: 4px;
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 22px;
+}
+
+.wiki-home-recent-compact {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wiki-home-guide-header {
+  margin-bottom: 14px;
+}
+
+.wiki-guide-toc {
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-input);
+}
+
+.wiki-guide-toc-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.wiki-guide-toc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .wiki-guides-box.is-home-guide-active .wiki-guide-sidebar-sections {
+    display: none;
+  }
 }
 
 .wiki-home-section-header {
@@ -11611,8 +11663,8 @@ body.kiosk-mode .wiki-filter-pill {
 .wiki-recent-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm, 8px);
   background: var(--bg-input);
@@ -11970,6 +12022,7 @@ body.kiosk-mode .wiki-more-item {
   color: var(--text-bright);
   margin-top: 1.4em;
   margin-bottom: 0.5em;
+  scroll-margin-top: 84px;
 }
 
 .wiki-prose h1:first-child,

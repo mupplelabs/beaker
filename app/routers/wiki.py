@@ -165,6 +165,24 @@ async def _build_wiki_sidebar_state(
     }
 
 
+def _strip_duplicate_leading_h1(body: str, title: str) -> str:
+    """Strip a leading `# Heading` line when it duplicates the frontmatter document title."""
+    lines = (body or "").replace("\r\n", "\n").split("\n")
+    idx = 0
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if idx < len(lines):
+        first = lines[idx].strip()
+        if first.startswith("# ") and not first.startswith("## "):
+            h1_text = first[2:].strip()
+            if h1_text.casefold() == (title or "").strip().casefold():
+                rest = lines[idx + 1 :]
+                while rest and not rest[0].strip():
+                    rest.pop(0)
+                return "\n".join(rest)
+    return body
+
+
 @router.get("/wiki", response_class=HTMLResponse)
 async def wiki_index_view(
     request: Request,
@@ -201,16 +219,43 @@ async def wiki_index_view(
         locale=locale,
     )
 
-    # Knowledge Hub Home View when opening /wiki without a note slug:
-    # Show "Zuletzt bearbeitet" (top 4 notes with linked parts), all-notes overview, and User Guide quick access.
+    if (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-Target") == "wiki-index-results"
+    ):
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="wiki",
+            can_write_wiki=_can_write_wiki(current_user),
+            active_page=None,
+            active_doc=None,
+            is_static_guide=False,
+            **sidebar_state,
+        )
+        return templates.TemplateResponse(request, "partials/wiki_index_list.html", ctx)
+
+    # Knowledge Hub Start View when opening /wiki without a note slug:
+    # Show compact "Zuletzt bearbeitet" (when custom notes exist) and render the BEAKER User Guide directly.
     all_pages_unfiltered = await WikiIndexService.list_pages(session)
     recent_pages = all_pages_unfiltered[:4]
-    overview_pages = (
-        sidebar_state["wiki_pages"]
-        if (sidebar_state["selected_type"] or sidebar_state["selected_tag"])
-        else all_pages_unfiltered
-    )
-    linked_items_by_id = await _resolve_linked_items_map(session, all_pages_unfiltered)
+    linked_items_by_id = await _resolve_linked_items_map(session, recent_pages)
+
+    t_fn = get_i18n_service().make_translator(locale)
+    guide_doc = WikiIndexService.read_static_guide(sidebar_state["wiki_guide_slug"])
+    if guide_doc is None and sidebar_state["wiki_guide_slug"] != "user_guide_en":
+        guide_doc = WikiIndexService.read_static_guide("user_guide_en")
+
+    home_guide_html = None
+    if guide_doc is not None:
+        clean_guide_body = _strip_duplicate_leading_h1(guide_doc.body, guide_doc.title)
+        home_guide_html, _ = await WikiIndexService.render_markdown_with_entities(
+            session,
+            clean_guide_body,
+            locale=locale,
+            t=t_fn,
+        )
 
     ctx = await _base_context(
         request,
@@ -225,9 +270,10 @@ async def wiki_index_view(
         entity_cards=None,
         backlinks=[],
         recent_wiki_pages=recent_pages,
-        overview_wiki_pages=overview_pages,
         all_wiki_pages_count=len(all_pages_unfiltered),
         wiki_linked_items_by_id=linked_items_by_id,
+        home_guide_doc=guide_doc,
+        home_guide_html=home_guide_html,
         wiki_saved=bool(saved),
         wiki_imported=imported,
         wiki_deleted=bool(deleted),
@@ -235,11 +281,6 @@ async def wiki_index_view(
         wiki_error=error.strip(),
         **sidebar_state,
     )
-    if (
-        request.headers.get("HX-Request") == "true"
-        and request.headers.get("HX-Target") == "wiki-index-results"
-    ):
-        return templates.TemplateResponse(request, "partials/wiki_index_list.html", ctx)
     return templates.TemplateResponse(request, "wiki.html", ctx)
 
 
@@ -365,9 +406,10 @@ async def wiki_static_guide_view(
     await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
+    clean_guide_body = _strip_duplicate_leading_h1(doc.body, doc.title)
     rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
         session,
-        doc.body,
+        clean_guide_body,
         locale=locale,
         t=t_fn,
     )

@@ -46,3 +46,12 @@ The root dashboard (`GET /`) provides an overview of daily workshop operations:
 - Store circuit notes, calibration guides, and repair logs as portable `.md` files with OKF YAML frontmatter under `./data/wiki/*.md`.
 - Link wiki pages with `[[slug]]` and reference live workshop entities via `[[item:1]]`, `[[project:1]]`, and `[[loc:1]]`.
 - Import existing `.md` files via drag-and-drop and export any note with 1 click.
+
+```yaml
+---
+title: NE555 Master Clock Calibration
+type: circuit_note
+tags: [timer, analog]
+---
+Built with [[item:1|NE555P]] from [[loc:1]] for [[project:1]].
+```

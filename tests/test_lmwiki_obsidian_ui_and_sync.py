@@ -228,6 +228,30 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
         await session.refresh(proj)
         loc_id, item_id, proj_id = int(loc.id), int(item.id), int(proj.id)
 
+    # 0. Startansicht WITHOUT custom notes (0 files in ./data/wiki/*.md):
+    #    - Strictly ONE "+ Neue Notiz" button on the entire /wiki view (top-right header only)
+    #    - Calm two-line sidebar hint without redundant button
+    #    - BEAKER User Guide rendered directly on the right (TOC chapter jumps + prose + code block), no empty welcome box
+    empty_home_resp = await wiki_client.get("/wiki")
+    assert empty_home_resp.status_code == 200
+    ehtml = empty_home_resp.text
+    assert 'id="wiki-new-note-btn"' in ehtml
+    assert ehtml.count('href="/wiki/new"') == 1
+    assert 'data-testid="wiki-empty-first-use"' in ehtml
+    assert (
+        "Noch keine eigenen Notizen. Lege oben rechts eine Notiz an oder ziehe eine .md-Datei hierher."
+        in ehtml
+    )
+    assert 'data-testid="wiki-home-empty"' not in ehtml
+    assert 'class="wiki-welcome-empty"' not in ehtml
+    assert "<h2>LMWiki Werkstatt-Wissensbasis</h2>" not in ehtml
+    assert 'data-testid="wiki-home-recent"' not in ehtml
+    assert 'data-testid="wiki-home-user-guide"' in ehtml
+    assert 'data-testid="wiki-guide-toc"' in ehtml
+    assert 'href="#1-workflow-dashboard-anpassung"' in ehtml
+    assert 'id="1-workflow-dashboard-anpassung"' in ehtml
+    assert 'data-testid="wiki-copy-code-btn"' in ehtml
+
     # Create two cross-linked notes with Callouts, Syntax Code Block, Interactive Checklist & Entities
     resp1 = await wiki_client.post(
         "/wiki/save",
@@ -276,9 +300,10 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
     assert home_resp.status_code == 200
     hhtml = home_resp.text
 
-    # Slim header: calm one-liner subtitle, "+ Neue Notiz", NO big "Dateien synchronisieren" text button
+    # Slim header: calm one-liner subtitle, SINGLE "+ Neue Notiz" button, NO big "Dateien synchronisieren" text button
     assert "Werkstatt-Notizen, Schaltungsideen und Anleitungen verknüpft mit Bauteilen &amp; Lagerorten." in hhtml
     assert 'id="wiki-new-note-btn"' in hhtml
+    assert hhtml.count('href="/wiki/new"') == 1
     assert "<span>Dateien synchronisieren</span>" not in hhtml
 
     # Sidebar: compact sync (↻) & import (↑) icon buttons with exact titles, sidebar drag-drop, horizontal type pills
@@ -290,13 +315,16 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
     for pill_label in ("Alle", "Schaltungsnotiz", "Reparaturprotokoll", "Anleitung", "Referenz"):
         assert pill_label in hhtml
 
-    # Home View right panel: "Zuletzt bearbeitet" cards with linked parts + All Notes + User Guide quick access
+    # Home View right panel (with notes): compact "Zuletzt bearbeitet" cards + directly readable User Guide below
     assert 'data-testid="wiki-home-recent"' in hhtml
     assert "Zuletzt bearbeitet" in hhtml
     assert 'data-recent-slug="lm358-messverstaerker-schaltung"' in hhtml
     assert "LM358 Dual Op-Amp" in hhtml
-    assert 'data-testid="wiki-home-all-notes"' in hhtml
+    assert 'data-testid="wiki-home-all-notes"' not in hhtml
     assert 'data-testid="wiki-home-user-guide"' in hhtml
+    assert 'data-testid="wiki-guide-toc"' in hhtml
+    assert 'id="1-workflow-dashboard-anpassung"' in hhtml
+    assert hhtml.index('data-testid="wiki-home-recent"') < hhtml.index('data-testid="wiki-home-user-guide"')
     assert "BEAKER Benutzerhandbuch" in hhtml
 
     # 2. Contextual Search Snippets with <mark> highlighting (Obsidian-style)

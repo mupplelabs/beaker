@@ -1123,7 +1123,7 @@
     "no_search_results": "Keine Notizen oder Hilfeabschnitte für „{q}“ gefunden.",
     "no_filter_results": "Keine Wiki-Notizen für diesen Filter gefunden.",
     "clear_filters_btn": "Filter zurücksetzen",
-    "empty_index_hint": "Noch keine Markdown-Notizen vorhanden. Erstelle eine Notiz oder ziehe eine .md-Datei in diese Seitenleiste.",
+    "empty_index_hint": "Noch keine eigenen Notizen. Lege oben rechts eine Notiz an oder ziehe eine .md-Datei hierher.",
     "new_note_btn": "Neue Notiz",
     "sync_disk_btn": "Dateien synchronisieren",
     "sync_disk_hint": "./data/wiki/*.md mit SQLite & FTS5 synchronisieren",
@@ -1218,6 +1218,7 @@
     "mode_read": "Lesen",
     "copy_code_btn": "Kopieren",
     "copied_code_btn": "Kopiert",
-    "linked_parts_count": "{count} Bauteil(e)"
+    "linked_parts_count": "{count} Bauteil(e)",
+    "toc_heading": "Inhaltsverzeichnis"
   }
 }

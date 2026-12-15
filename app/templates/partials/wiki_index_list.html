@@ -120,24 +120,19 @@
       </div>
     {% endif %}
   {% else %}
-    <div class="wiki-empty-list" data-testid="wiki-empty-first-use">
-      <p style="margin: 0 0 8px; color: var(--text-secondary);">{{ t("wiki.empty_index_hint") }}</p>
-      {% if can_write_wiki %}
-        <a href="/wiki/new" class="btn btn-primary" style="font-size: 0.82rem;">
-          {{ icon("plus", size=14) }}
-          <span>{{ t("wiki.new_note_btn") }}</span>
-        </a>
-      {% endif %}
+    <div class="wiki-empty-list wiki-empty-calm-hint" data-testid="wiki-empty-first-use">
+      <p>{{ t("wiki.empty_index_hint") }}</p>
     </div>
   {% endif %}
 
   <!-- Static App User Guide & Structured Sections -->
   {% set guide_slug = wiki_guide_slug if wiki_guide_slug is defined else ("user_guide_de" if locale == "de" else "user_guide_en") %}
-  <div class="wiki-guides-box">
+  {% set guide_is_inline_active = (is_static_guide and active_doc and active_doc.slug == guide_slug) or (not active_doc and home_guide_doc is defined and home_guide_doc and home_guide_doc.slug == guide_slug) %}
+  <div class="wiki-guides-box {% if not active_doc %}is-home-guide-active{% endif %}">
     <div class="wiki-guides-label">{{ t("wiki.app_guides_heading") }}</div>
     <a
-      href="/wiki/guide/{{ guide_slug }}"
-      class="wiki-nav-item {% if is_static_guide and active_doc and active_doc.slug == guide_slug %}is-active{% endif %}"
+      href="{{ '/wiki' if (not active_doc and not recent_wiki_pages) else ('/wiki/guide/' ~ guide_slug) }}"
+      class="wiki-nav-item {% if (is_static_guide and active_doc and active_doc.slug == guide_slug) or (not active_doc and not recent_wiki_pages) %}is-active{% endif %}"
     >
       <div class="wiki-nav-item-top">
         <span class="wiki-nav-item-title">{{ t("wiki.open_user_guide") }}</span>
@@ -149,7 +144,10 @@
     {% if wiki_guide_sections %}
       <div class="wiki-guide-sidebar-sections">
         {% for sec in wiki_guide_sections %}
-          <a href="/wiki/guide/{{ sec.guide_slug }}#{{ sec.anchor }}" class="wiki-guide-section-link">
+          <a
+            href="{{ ('#' ~ sec.anchor) if guide_is_inline_active else ('/wiki/guide/' ~ sec.guide_slug ~ '#' ~ sec.anchor) }}"
+            class="wiki-guide-section-link"
+          >
             <span>{{ sec.title }}</span>
           </a>
         {% endfor %}
