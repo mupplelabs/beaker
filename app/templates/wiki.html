@@ -4,6 +4,7 @@
 {% block content %}
 <div
   class="wiki-workspace-root"
+  data-wiki-overview-reset="{{ 'true' if wiki_overview_reset else 'false' }}"
   x-data="{
     canWriteWiki: {{ 'true' if can_write_wiki else 'false' }},
     importDragging: false,

@@ -2,15 +2,19 @@
 <div
   class="wiki-reader-shell"
   :class="readerMode === 'split' ? 'is-split-mode' : ''"
-  x-data="wikiReader('{{ (active_doc.linked_item_ids or []) | join(',') }}', '{{ (active_doc.linked_project_ids or []) | join(',') }}', '{{ (active_doc.linked_location_ids or []) | join(',') }}')"
+  x-data="wikiReader('{{ (active_doc.linked_item_ids or []) | join(',') }}', '{{ (active_doc.linked_project_ids or []) | join(',') }}', '{{ (active_doc.linked_location_ids or []) | join(',') }}', '{{ active_doc.slug }}')"
 >
   <div class="wiki-reader-column" :class="readerMode === 'split' ? 'is-wide' : ''" data-testid="wiki-reader-column">
     <header class="wiki-reader-header">
       <div style="min-inline-size: 0; flex: 1;">
         <div class="wiki-reader-badges">
-          <a href="/wiki" class="wiki-home-crumb">
-            {{ icon("chevron-left", size=13) }}
-            <span>{{ t("wiki.notes_section_label") }}</span>
+          <a
+            href="/wiki?overview=1"
+            class="wiki-home-crumb"
+            data-testid="wiki-back-to-overview"
+            data-wiki-overview-link="true"
+          >
+            <span>{{ t("wiki.back_to_overview") }}</span>
           </a>
           <span style="color: var(--border-strong);">/</span>
           {% if is_static_guide %}
@@ -225,6 +229,10 @@
         method="POST"
         class="wiki-inline-edit-form"
         data-testid="wiki-inline-edit-form"
+        x-ref="inlineEditForm"
+        @input="onInlineFormInput()"
+        @change="onInlineFormInput()"
+        @submit="onInlineFormSubmit()"
       >
         <input type="hidden" name="original_slug" value="{{ active_doc.slug }}">
         <input type="hidden" name="slug" value="{{ active_doc.slug }}">
@@ -317,7 +325,11 @@
             <div class="wiki-preview-pane-header">
               <span class="mono">{{ t("wiki.live_preview_label") }}</span>
             </div>
-            <div x-ref="inlinePreviewTarget" id="wiki-inline-preview-body">
+            <div
+              x-ref="inlinePreviewTarget"
+              id="wiki-inline-preview-body"
+              @click="onInlinePreviewClick($event)"
+            >
               {% include "partials/wiki_rendered_content.html" %}
             </div>
           </div>
@@ -328,7 +340,7 @@
             {{ t("wiki.full_editor_menu") }}
           </a>
           <div style="display: inline-flex; gap: 8px;">
-            <button type="button" class="btn" @click="readerMode = 'read'">{{ t("common.cancel") }}</button>
+            <button type="button" class="btn" @click="cancelInlineEdit()">{{ t("common.cancel") }}</button>
             <button type="submit" class="btn btn-primary">
               {{ icon("check", size=15) }}
               <span>{{ t("wiki.save_btn") }}</span>
@@ -336,6 +348,7 @@
           </div>
         </div>
       </form>
+      {% include "partials/wiki_missing_link_dialog.html" %}
     {% endif %}
   </div>
 </div>

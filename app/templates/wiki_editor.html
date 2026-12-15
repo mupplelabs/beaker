@@ -4,10 +4,22 @@
 {% block content %}
 <div
   class="wiki-editor-root"
+  data-draft-slug="{{ original_slug or form_slug or 'new' }}"
+  data-original-slug="{{ original_slug }}"
+  data-return-to="{{ return_to | default('') }}"
   x-data="wikiEditor()"
 >
-  <form action="/wiki/save" method="POST" id="wiki-editor-form">
+  <form
+    action="{{ '/wiki/new' if is_new_page else '/wiki/save' }}"
+    method="POST"
+    id="wiki-editor-form"
+    @submit="onEditorSubmit($event)"
+    @input="onEditorFormInput($event)"
+    @input.debounce.300ms="persistDraft()"
+    @change="onEditorFormInput($event); persistDraft()"
+  >
     <input type="hidden" name="original_slug" value="{{ original_slug }}">
+    <input type="hidden" name="return_to" value="{{ return_to | default('') }}">
     <input type="hidden" x-ref="linkedItemsInput" name="linked_item_ids" value="{{ form_item_ids }}">
     <input type="hidden" x-ref="linkedProjectsInput" name="linked_project_ids" value="{{ form_project_ids }}">
     <input type="hidden" x-ref="linkedLocationsInput" name="linked_location_ids" value="{{ form_location_ids }}">
@@ -15,9 +27,13 @@
     <!-- Top Editor Action Bar -->
     <div class="page-header wiki-editor-header">
       <div>
-        <a href="{{ '/wiki/' ~ original_slug if original_slug else '/wiki' }}" class="project-breadcrumb">
-          {{ icon("chevron-left", size=14) }}
-          <span>{{ t("wiki.back_to_wiki") }}</span>
+        <a
+          href="/wiki?overview=1"
+          class="project-breadcrumb"
+          data-testid="wiki-back-to-overview"
+          data-wiki-overview-link="true"
+        >
+          <span>{{ t("wiki.back_to_overview") }}</span>
         </a>
         <h1>{{ t("wiki.editor_new_title") if is_new_page else t("wiki.editor_edit_title", title=form_title) }}</h1>
       </div>
@@ -57,7 +73,13 @@
           </button>
         </div>
 
-        <a href="{{ '/wiki/' ~ original_slug if original_slug else '/wiki' }}" class="btn">
+        <a
+          href="{{ '/wiki/' ~ original_slug if original_slug else ('/wiki/' ~ return_to if return_to else '/wiki?overview=1') }}"
+          class="btn"
+          id="wiki-cancel-btn"
+          data-testid="wiki-cancel-btn"
+          @click="onCancelEdit($event)"
+        >
           {{ t("common.cancel") }}
         </a>
         <button type="submit" id="wiki-save-btn" class="btn btn-primary">
@@ -72,6 +94,27 @@
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ t("wiki.error_" ~ wiki_error) }}</span></strong>
       </div>
     {% endif %}
+
+    <!-- Restored LocalStorage Auto-Draft Banner -->
+    <div
+      class="wiki-draft-restored-bar"
+      role="status"
+      data-testid="wiki-draft-restored-banner"
+      x-show="draftRestored"
+      x-cloak
+    >
+      <span class="wiki-draft-restored-text">
+        {{ icon("edit", size=15) }}
+        <span>{{ t("wiki.draft_restored_msg") }}</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          class="wiki-draft-discard-link"
+          data-testid="wiki-discard-draft-btn"
+          @click="discardDraft()"
+        >{{ t("wiki.draft_discard_btn") }}</button>
+      </span>
+    </div>
 
     <!-- OKF YAML Frontmatter Metadata Card -->
     <section class="panel wiki-frontmatter-card" aria-label="{{ t('wiki.frontmatter_heading') }}">
@@ -355,11 +398,17 @@
         <div class="wiki-preview-pane-header">
           <span class="mono">{{ t("wiki.live_preview_label") }}</span>
         </div>
-        <div x-ref="previewTarget" id="wiki-live-preview-body">
+        <div
+          x-ref="previewTarget"
+          id="wiki-live-preview-body"
+          @click="onPreviewClick($event)"
+        >
           {% include "partials/wiki_rendered_content.html" %}
         </div>
       </div>
     </div>
   </form>
+
+  {% include "partials/wiki_missing_link_dialog.html" %}
 </div>
 {% endblock %}

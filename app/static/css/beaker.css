@@ -12877,3 +12877,66 @@ body.kiosk-mode .wiki-tool-btn {
   border: 1px dashed var(--border-subtle);
   border-radius: var(--radius-sm, 8px);
 }
+
+.wiki-draft-restored-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--accent-primary, #3b82f6);
+  border-radius: var(--radius-sm, 8px);
+  background: color-mix(in srgb, var(--accent-primary, #3b82f6) 11%, var(--bg-panel, transparent));
+  font-size: 0.85rem;
+  color: var(--text-bright);
+}
+
+.wiki-draft-restored-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.wiki-draft-discard-link {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-primary, #3b82f6);
+  text-decoration: underline;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.wiki-draft-discard-link:hover {
+  color: var(--text-bright);
+}
+
+.wiki-missing-link-modal {
+  max-inline-size: 29rem;
+}
+
+.wiki-missing-link-modal-body {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wiki-missing-link-modal-actions {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border-faint);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wiki-missing-link-modal-actions .btn {
+  justify-content: center;
+  inline-size: 100%;
+}

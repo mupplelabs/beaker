@@ -669,8 +669,7 @@ window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
         customTheme: state.customTheme,
         errorStyle: state.errorStyle,
       },
-    })
-  );
+    }));
   return state;
 };
 
@@ -8293,16 +8292,14 @@ document.addEventListener("alpine:init", () => {
         if (this.cooldown <= 0) this.errorText = "";
         this.submitting = false;
       },
-    })
-  );
+    }));
 
   Alpine.data("kioskPinPadInline", (initialMode = "password", initialPinError = "", nextUrl = "/") =>
     createKioskPinController({
       mode: initialMode === "pin" ? "pin" : "password",
       errorText: initialPinError || "",
       nextUrl: nextUrl || "/",
-    })
-  );
+    }));
 
   // =========================================================================
   // LMWiki Markdown Autocomplete & Live Preview Controllers
@@ -8592,18 +8589,246 @@ document.addEventListener("alpine:init", () => {
     return false;
   };
 
+  function getBeakerStorage() {
+    try {
+      if (window && window.localStorage) return window.localStorage;
+      if (typeof localStorage !== "undefined" && localStorage) return localStorage;
+    } catch (_e) {}
+    return null;
+  }
+
+  function getBeakerFetch() {
+    if (window && typeof window.fetch === "function") return window.fetch.bind(window);
+    if (typeof fetch === "function") return fetch;
+    return null;
+  }
+
+  function encodeBeakerFormPairs(pairs) {
+    return pairs
+      .map(([k, v]) => encodeURIComponent(String(k)) + "=" + encodeURIComponent(String(v == null ? "" : v)))
+      .join("&");
+  }
+
+  function stripBeakerFlashQueryParams(rawSearch, omitSet) {
+    const clean = String(rawSearch || "").replace(/^\?/, "");
+    if (!clean) return "";
+    const kept = [];
+    for (const part of clean.split("&")) {
+      if (!part) continue;
+      const eqIdx = part.indexOf("=");
+      const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+      let decodedKey = rawKey;
+      try {
+        decodedKey = decodeURIComponent(rawKey.replace(/\+/g, " "));
+      } catch (_e) {}
+      if (omitSet.has(decodedKey)) continue;
+      kept.push(part);
+    }
+    return kept.join("&");
+  }
+
+  function getBeakerQueryFlag(rawSearch, keyName) {
+    const clean = String(rawSearch || "").replace(/^\?/, "");
+    if (!clean) return "";
+    for (const part of clean.split("&")) {
+      if (!part) continue;
+      const eqIdx = part.indexOf("=");
+      const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+      const rawVal = eqIdx >= 0 ? part.slice(eqIdx + 1) : "";
+      let k = rawKey;
+      let v = rawVal;
+      try {
+        k = decodeURIComponent(rawKey.replace(/\+/g, " "));
+        v = decodeURIComponent(rawVal.replace(/\+/g, " "));
+      } catch (_e) {}
+      if (k === keyName) return v;
+    }
+    return "";
+  }
+
+  const RESERVED_WIKI_SUBPATHS = new Set([
+    "/wiki/save",
+    "/wiki/preview",
+    "/wiki/import",
+    "/wiki/sync",
+    "/wiki/categories",
+  ]);
+  const TRANSIENT_WIKI_QUERY_KEYS = new Set([
+    "saved",
+    "imported",
+    "deleted",
+    "synced",
+    "overview",
+    "error",
+  ]);
+
+  window.getBeakerWikiLastRouteKey = function () {
+    const body = document && document.body;
+    const authMode =
+      body && typeof body.getAttribute === "function"
+        ? String(body.getAttribute("data-auth-mode") || "").trim().toLowerCase()
+        : "";
+    const username =
+      body && typeof body.getAttribute === "function"
+        ? String(body.getAttribute("data-current-user") || "").trim()
+        : "";
+    if (authMode === "local" && username) {
+      return "beaker:wiki:last_route:" + username;
+    }
+    return "beaker:wiki:last_route";
+  };
+
+  window.isValidBeakerWikiSubroute = function (route) {
+    if (!route || typeof route !== "string") return false;
+    const trimmed = route.trim();
+    if (!trimmed.startsWith("/wiki/") || trimmed.startsWith("//")) return false;
+    if (trimmed.includes("..") || trimmed.includes("\\") || trimmed.includes("://")) return false;
+    if (/[\r\n\t]/.test(trimmed)) return false;
+    const pathOnly = trimmed.split("?")[0].split("#")[0];
+    if (RESERVED_WIKI_SUBPATHS.has(pathOnly.toLowerCase())) return false;
+    if (pathOnly === "/wiki/new") return true;
+    if (/^\/wiki\/guide\/[a-z0-9][a-z0-9_-]*$/i.test(pathOnly)) return true;
+    if (/^\/wiki\/[a-z0-9][a-z0-9_-]*(?:\/edit)?$/i.test(pathOnly)) return true;
+    return false;
+  };
+
+  window.normalizeBeakerWikiSubroute = function (pathname, search) {
+    const cleanPath = String(pathname || "").trim();
+    if (!window.isValidBeakerWikiSubroute(cleanPath)) return "";
+    const filteredQs = stripBeakerFlashQueryParams(search, TRANSIENT_WIKI_QUERY_KEYS);
+    return filteredQs ? cleanPath + "?" + filteredQs : cleanPath;
+  };
+
+  window.saveBeakerWikiLastRoute = function (route) {
+    if (!window.isValidBeakerWikiSubroute(route)) return false;
+    const store = getBeakerStorage();
+    if (!store) return false;
+    try {
+      store.setItem(window.getBeakerWikiLastRouteKey(), route.trim());
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  window.resetBeakerWikiLastRoute = function () {
+    const store = getBeakerStorage();
+    if (!store) return false;
+    try {
+      store.setItem(window.getBeakerWikiLastRouteKey(), "/wiki");
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  window.getBeakerWikiLastRoute = function () {
+    const store = getBeakerStorage();
+    if (!store) return "";
+    try {
+      const val = store.getItem(window.getBeakerWikiLastRouteKey());
+      return val ? String(val).trim() : "";
+    } catch (_e) {
+      return "";
+    }
+  };
+
+  window.syncBeakerWikiCurrentLocation = function () {
+    const loc = window && window.location;
+    if (!loc) return;
+    const pathname = String(loc.pathname || "");
+    const search = String(loc.search || "");
+    if (pathname === "/wiki") {
+      const resetEl =
+        document &&
+        typeof document.querySelector === "function" &&
+        document.querySelector('[data-wiki-overview-reset="true"]');
+      if (
+        resetEl ||
+        getBeakerQueryFlag(search, "overview") === "1" ||
+        getBeakerQueryFlag(search, "deleted") === "1"
+      ) {
+        window.resetBeakerWikiLastRoute();
+      }
+      return;
+    }
+    const normalized = window.normalizeBeakerWikiSubroute(pathname, search);
+    if (normalized) {
+      window.saveBeakerWikiLastRoute(normalized);
+    }
+  };
+
+  window.handleBeakerWikiOverviewLinkClick = function (_ev) {
+    window.resetBeakerWikiLastRoute();
+  };
+
+  window.handleBeakerWikiMainNavClick = function (ev) {
+    if (!ev || ev.defaultPrevented) return false;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return false;
+    if (typeof ev.button === "number" && ev.button !== 0) return false;
+    const saved = window.getBeakerWikiLastRoute();
+    if (!window.isValidBeakerWikiSubroute(saved)) return false;
+    const loc = (window && window.location) || {};
+    const curPath = String(loc.pathname || "");
+    const curSearch = String(loc.search || "");
+    const currentNorm = window.normalizeBeakerWikiSubroute(curPath, curSearch) || (curPath + curSearch);
+    if (currentNorm === saved || curPath === saved) {
+      return false;
+    }
+    ev.preventDefault();
+    if (window.location) {
+      if (typeof window.location.assign === "function") {
+        window.location.assign(saved);
+      } else {
+        window.location.href = saved;
+      }
+    }
+    return true;
+  };
+
+  window.buildBeakerMissingWikiNewUrl = function (slug, label, returnToSlug) {
+    const pairs = [["slug", String(slug || "").trim()]];
+    const cleanLabel = String(label || "").trim();
+    const cleanReturn = String(returnToSlug || "").trim();
+    if (cleanLabel) pairs.push(["title", cleanLabel]);
+    if (cleanReturn && /^[a-z0-9](?:[a-z0-9_-]{0,138}[a-z0-9])?$/i.test(cleanReturn)) {
+      pairs.push(["return_to", cleanReturn.toLowerCase()]);
+    }
+    return "/wiki/new?" + encodeBeakerFormPairs(pairs);
+  };
+
+  if (document && typeof document.addEventListener === "function") {
+    document.addEventListener("click", (ev) => {
+      if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+      const overviewLink = ev.target.closest("[data-wiki-overview-link]");
+      if (overviewLink) {
+        window.handleBeakerWikiOverviewLinkClick(ev);
+        return;
+      }
+      const mainNavLink = ev.target.closest("[data-wiki-main-nav], #sidebar-nav-wiki, #kiosk-nav-wiki");
+      if (mainNavLink) {
+        window.handleBeakerWikiMainNavClick(ev);
+      }
+    });
+  }
+
+  window.syncBeakerWikiCurrentLocation();
+
   async function postBeakerWikiPreview(paramsObj, signal) {
-    const bodyParams = new URLSearchParams();
-    bodyParams.set("body", paramsObj.body || "");
-    bodyParams.set("linked_item_ids", paramsObj.linkedItemIds || "");
-    bodyParams.set("linked_project_ids", paramsObj.linkedProjectIds || "");
-    bodyParams.set("linked_location_ids", paramsObj.linkedLocationIds || "");
-    return fetch("/wiki/preview", {
+    const fetchFn = getBeakerFetch();
+    if (!fetchFn) return null;
+    const bodyEncoded = encodeBeakerFormPairs([
+      ["body", paramsObj.body || ""],
+      ["linked_item_ids", paramsObj.linkedItemIds || ""],
+      ["linked_project_ids", paramsObj.linkedProjectIds || ""],
+      ["linked_location_ids", paramsObj.linkedLocationIds || ""],
+    ]);
+    return fetchFn("/wiki/preview", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
       },
-      body: bodyParams.toString(),
+      body: bodyEncoded,
       signal: signal || undefined,
     });
   }
@@ -8623,6 +8848,240 @@ document.addEventListener("alpine:init", () => {
     previewTimer: null,
     previewAbort: null,
     previewSeq: 0,
+    isDirty: false,
+    draftRestored: false,
+    allowUnload: false,
+    initialState: null,
+    draftKey: "",
+    originalSlug: "",
+    returnTo: "",
+    missingLinkDialogOpen: false,
+    pendingMissingSlug: "",
+    pendingMissingLabel: "",
+    missingLinkSaving: false,
+    missingLinkSaveError: "",
+    _beforeUnloadHandler: null,
+
+    getRootEl() {
+      return (
+        this.$root ||
+        (document && typeof document.querySelector === "function"
+          ? document.querySelector(".wiki-editor-root")
+          : null)
+      );
+    },
+
+    getFormEl() {
+      const root = this.getRootEl();
+      if (root && typeof root.querySelector === "function") {
+        const found = root.querySelector("#wiki-editor-form");
+        if (found) return found;
+      }
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-editor-form")
+        : null;
+    },
+
+    getTitleInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-title-input")
+        : null;
+    },
+
+    getCategorySelect() {
+      return (
+        (this.$refs && this.$refs.categorySelect) ||
+        (document && typeof document.getElementById === "function"
+          ? document.getElementById("wiki-type-select")
+          : null)
+      );
+    },
+
+    getSlugInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-slug-input")
+        : null;
+    },
+
+    getTagsInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-tags-input")
+        : null;
+    },
+
+    getSourcesInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-sources-input")
+        : null;
+    },
+
+    readCurrentFields() {
+      const titleEl = this.getTitleInput();
+      const catEl = this.getCategorySelect();
+      const slugEl = this.getSlugInput();
+      const tagsEl = this.getTagsInput();
+      const sourcesEl = this.getSourcesInput();
+      const bodyEl = this.getTextarea();
+      return {
+        title: titleEl ? String(titleEl.value || "") : "",
+        category: catEl ? String(catEl.value || "") : "",
+        slug: slugEl ? String(slugEl.value || "") : "",
+        tags: tagsEl ? String(tagsEl.value || "") : "",
+        sources: sourcesEl ? String(sourcesEl.value || "") : "",
+        content: bodyEl ? String(bodyEl.value || "") : "",
+      };
+    },
+
+    applyFields(state) {
+      if (!state || typeof state !== "object") return;
+      const titleEl = this.getTitleInput();
+      const catEl = this.getCategorySelect();
+      const slugEl = this.getSlugInput();
+      const tagsEl = this.getTagsInput();
+      const sourcesEl = this.getSourcesInput();
+      const bodyEl = this.getTextarea();
+
+      if (titleEl && typeof state.title === "string") titleEl.value = state.title;
+      if (catEl && typeof state.category === "string" && state.category) {
+        if (!catEl.options || Array.from(catEl.options).some((o) => o.value === state.category)) {
+          catEl.value = state.category;
+        }
+      }
+      if (slugEl && typeof state.slug === "string") slugEl.value = state.slug;
+      if (tagsEl && typeof state.tags === "string") tagsEl.value = state.tags;
+      if (sourcesEl && typeof state.sources === "string") sourcesEl.value = state.sources;
+      if (bodyEl && typeof state.content === "string") bodyEl.value = state.content;
+    },
+
+    fieldsDifferFromInitial(candidate) {
+      const base = this.initialState;
+      if (!base || !candidate) return false;
+      return (
+        candidate.title !== base.title ||
+        candidate.category !== base.category ||
+        candidate.slug !== base.slug ||
+        candidate.tags !== base.tags ||
+        candidate.sources !== base.sources ||
+        candidate.content !== base.content
+      );
+    },
+
+    updateDirtyState() {
+      if (!this.initialState) {
+        this.initialState = this.readCurrentFields();
+      }
+      const cur = this.readCurrentFields();
+      this.isDirty = this.fieldsDifferFromInitial(cur);
+      return this.isDirty;
+    },
+
+    onEditorFormInput(_ev) {
+      this.updateDirtyState();
+    },
+
+    persistDraft() {
+      const dirty = this.updateDirtyState();
+      if (!this.draftKey) return false;
+      const store = getBeakerStorage();
+      if (!store) return false;
+      if (!dirty) {
+        if (!this.draftRestored) {
+          try {
+            store.removeItem(this.draftKey);
+          } catch (_e) {}
+        }
+        return false;
+      }
+      const cur = this.readCurrentFields();
+      const payload = {
+        title: cur.title,
+        category: cur.category,
+        slug: cur.slug,
+        tags: cur.tags,
+        sources: cur.sources,
+        content: cur.content,
+        savedAt: new Date().toISOString(),
+      };
+      try {
+        store.setItem(this.draftKey, JSON.stringify(payload));
+        return true;
+      } catch (_e) {
+        return false;
+      }
+    },
+
+    clearDraft() {
+      if (!this.draftKey) return;
+      const store = getBeakerStorage();
+      if (!store) return;
+      try {
+        store.removeItem(this.draftKey);
+      } catch (_e) {}
+    },
+
+    restoreDraftIfPresent() {
+      if (!this.draftKey) return false;
+      const store = getBeakerStorage();
+      if (!store) return false;
+      let raw = null;
+      try {
+        raw = store.getItem(this.draftKey);
+      } catch (_e) {
+        return false;
+      }
+      if (!raw) return false;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_e) {
+        return false;
+      }
+      if (!parsed || typeof parsed !== "object") return false;
+      const base = this.initialState || this.readCurrentFields();
+      const merged = {
+        title: typeof parsed.title === "string" ? parsed.title : base.title,
+        category: typeof parsed.category === "string" && parsed.category ? parsed.category : base.category,
+        slug: typeof parsed.slug === "string" ? parsed.slug : base.slug,
+        tags: typeof parsed.tags === "string" ? parsed.tags : base.tags,
+        sources: typeof parsed.sources === "string" ? parsed.sources : base.sources,
+        content: typeof parsed.content === "string" ? parsed.content : base.content,
+      };
+      if (!this.fieldsDifferFromInitial(merged)) {
+        this.clearDraft();
+        return false;
+      }
+      this.applyFields(merged);
+      this.draftRestored = true;
+      this.isDirty = true;
+      return true;
+    },
+
+    discardDraft() {
+      this.clearDraft();
+      if (this.initialState) {
+        this.applyFields(this.initialState);
+      }
+      this.draftRestored = false;
+      this.isDirty = false;
+      this.refreshPreview();
+    },
+
+    onCancelEdit(_ev) {
+      this.allowUnload = true;
+      this.clearDraft();
+      this.draftRestored = false;
+      this.isDirty = false;
+    },
+
+    onEditorSubmit(_ev) {
+      this.allowUnload = true;
+      const cur = this.readCurrentFields();
+      if (cur.title.trim().length > 0) {
+        this.clearDraft();
+        this.draftRestored = false;
+        this.isDirty = false;
+      }
+    },
 
     openCategoryModal() {
       this.categoryModalOpen = !this.categoryModalOpen;
@@ -8640,9 +9099,7 @@ document.addEventListener("alpine:init", () => {
       if (this.newCatSaving) return;
       const de = (this.newCatNameDe || "").trim();
       const en = (this.newCatNameEn || "").trim();
-      const selectEl =
-        (this.$refs && this.$refs.categorySelect) ||
-        document.getElementById("wiki-type-select");
+      const selectEl = this.getCategorySelect();
       const emptyMsg =
         (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
         "Please enter at least one category name (DE or EN).";
@@ -8655,10 +9112,13 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
+
       this.newCatSaving = true;
       this.newCatError = "";
       try {
-        const resp = await fetch("/wiki/categories", {
+        const resp = await fetchFn("/wiki/categories", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -8688,8 +9148,12 @@ document.addEventListener("alpine:init", () => {
             opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
           }
           selectEl.value = cat.slug;
-          selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+          if (typeof Event === "function" && typeof selectEl.dispatchEvent === "function") {
+            selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+          }
         }
+        this.updateDirtyState();
+        this.persistDraft();
         this.newCatNameDe = "";
         this.newCatNameEn = "";
         this.categoryModalOpen = false;
@@ -8704,15 +9168,67 @@ document.addEventListener("alpine:init", () => {
     },
 
     init() {
-      this.$nextTick(() => {
+      const root = this.getRootEl();
+      const origAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-original-slug") || "").trim()
+          : "";
+      const draftAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-draft-slug") || "").trim()
+          : "";
+      const returnAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-return-to") || "").trim()
+          : "";
+
+      const origInput =
+        document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="original_slug"]')
+          : null;
+      const returnInput =
+        document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="return_to"]')
+          : null;
+
+      this.originalSlug = origAttr || (origInput ? String(origInput.value || "").trim() : "");
+      this.returnTo = returnAttr || (returnInput ? String(returnInput.value || "").trim() : "");
+      const resolvedDraftSlug = draftAttr || this.originalSlug || "new";
+      this.draftKey = "beaker:wiki:draft:" + resolvedDraftSlug;
+
+      this.initialState = this.readCurrentFields();
+      const restored = this.restoreDraftIfPresent();
+
+      this._beforeUnloadHandler = (ev) => {
+        if (this.isDirty && !this.allowUnload) {
+          this.persistDraft();
+          if (ev && typeof ev.preventDefault === "function") {
+            ev.preventDefault();
+          }
+          if (ev) {
+            ev.returnValue = "";
+          }
+          return "";
+        }
+      };
+      if (window && typeof window.addEventListener === "function") {
+        window.addEventListener("beforeunload", this._beforeUnloadHandler);
+      }
+
+      const runPostInit = () => {
         const ta = this.getTextarea();
         if (ta) {
           window.attachBeakerMarkdownInputGuards(ta);
-          if (ta.value && ta.value.trim().length > 0) {
+          if (restored || (ta.value && ta.value.trim().length > 0)) {
             this.refreshPreview();
           }
         }
-      });
+      };
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(runPostInit);
+      } else {
+        runPostInit();
+      }
     },
 
     getTextarea() {
@@ -8730,16 +9246,24 @@ document.addEventListener("alpine:init", () => {
           clearTimeout(this.previewTimer);
           this.previewTimer = null;
         }
-        this.$nextTick(() => {
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            this.refreshPreview();
+          });
+        } else {
           this.refreshPreview();
-        });
+        }
       }
     },
 
     onTextareaKeydown(ev) {
       const ta = this.getTextarea();
       if (!ta) return;
-      window.handleBeakerMarkdownKeydown(ev, ta, () => this.schedulePreview(120));
+      window.handleBeakerMarkdownKeydown(ev, ta, () => {
+        this.updateDirtyState();
+        this.persistDraft();
+        this.schedulePreview(120);
+      });
     },
 
     onTextareaInput(ev) {
@@ -8747,13 +9271,189 @@ document.addEventListener("alpine:init", () => {
       if (ta) {
         window.handleBeakerMarkdownInput(ev, ta);
       }
+      this.updateDirtyState();
       this.schedulePreview(150);
     },
 
+    formatMissingSaveLabel() {
+      const dlg = this.$refs && this.$refs.missingLinkDialog;
+      const tpl =
+        (dlg && dlg.dataset && dlg.dataset.saveCreateTpl) ||
+        (typeof window.beakerT === "function"
+          ? window.beakerT("wiki.missing_link_save_and_create")
+          : "") ||
+        'Speichern & „{label}“ anlegen';
+      const lbl = this.pendingMissingLabel || this.pendingMissingSlug || "";
+      if (tpl === "wiki.missing_link_save_and_create") {
+        return `Speichern & „${lbl}“ anlegen`;
+      }
+      return tpl.replace("{label}", lbl);
+    },
+
+    onPreviewClick(ev) {
+      if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+      const link = ev.target.closest("a[data-missing-slug]");
+      if (!link) return;
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      if (typeof ev.button === "number" && ev.button !== 0) return;
+
+      const missingSlug = String(link.getAttribute("data-missing-slug") || "").trim();
+      if (!missingSlug) return;
+      const fallbackText = String(link.textContent || "").replace(/\s*\+\s*$/, "").trim();
+      const missingLabel = String(
+        link.getAttribute("data-missing-label") || fallbackText || missingSlug
+      ).trim();
+
+      ev.preventDefault();
+      this.updateDirtyState();
+
+      if (!this.isDirty) {
+        const retSlug = this.originalSlug || this.returnTo || "";
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(missingSlug, missingLabel, retSlug);
+        this.allowUnload = true;
+        if (window && window.location) {
+          if (typeof window.location.assign === "function") {
+            window.location.assign(targetUrl);
+          } else {
+            window.location.href = targetUrl;
+          }
+        }
+        return;
+      }
+
+      this.pendingMissingSlug = missingSlug;
+      this.pendingMissingLabel = missingLabel;
+      this.missingLinkSaveError = "";
+      this.missingLinkDialogOpen = true;
+    },
+
+    async saveAndCreateMissingLink() {
+      if (this.missingLinkSaving || !this.pendingMissingSlug) return;
+      const dlg = this.$refs && this.$refs.missingLinkDialog;
+      const emptyTitleMsg =
+        (dlg && dlg.dataset && dlg.dataset.errEmptyTitle) ||
+        "Bitte gib einen Titel für die Notiz ein.";
+      const saveFailedMsg =
+        (dlg && dlg.dataset && dlg.dataset.errSaveFailed) ||
+        "Notiz konnte nicht gespeichert werden.";
+
+      const cur = this.readCurrentFields();
+      if (!cur.title.trim()) {
+        this.missingLinkSaveError = emptyTitleMsg;
+        return;
+      }
+
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
+
+      const linkedItemsEl =
+        (this.$refs && this.$refs.linkedItemsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_item_ids"]')
+          : null);
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
+      const linkedLocationsEl =
+        (this.$refs && this.$refs.linkedLocationsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_location_ids"]')
+          : null);
+
+      const formEl = this.getFormEl();
+      const actionUrl =
+        (formEl && typeof formEl.getAttribute === "function" && formEl.getAttribute("action")) ||
+        (this.originalSlug ? "/wiki/save" : "/wiki/new");
+
+      const encodedBody = encodeBeakerFormPairs([
+        ["original_slug", this.originalSlug || ""],
+        ["title", cur.title],
+        ["page_type", cur.category || "general"],
+        ["slug", cur.slug],
+        ["tags", cur.tags],
+        ["sources", cur.sources],
+        ["linked_item_ids", linkedItemsEl ? linkedItemsEl.value || "" : ""],
+        ["linked_project_ids", linkedProjectsEl ? linkedProjectsEl.value || "" : ""],
+        ["linked_location_ids", linkedLocationsEl ? linkedLocationsEl.value || "" : ""],
+        ["body", cur.content],
+      ]);
+
+      this.missingLinkSaving = true;
+      this.missingLinkSaveError = "";
+      try {
+        const resp = await fetchFn(actionUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            Accept: "application/json",
+          },
+          body: encodedBody,
+        });
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_e) {}
+
+        if (!resp || !resp.ok || !data || !data.ok || !data.slug) {
+          this.missingLinkSaveError =
+            data && data.error === "empty_title" ? emptyTitleMsg : saveFailedMsg;
+          return;
+        }
+
+        const savedSlug = String(data.slug).trim();
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(
+          this.pendingMissingSlug,
+          this.pendingMissingLabel,
+          savedSlug
+        );
+        this.clearDraft();
+        this.draftRestored = false;
+        this.isDirty = false;
+        this.allowUnload = true;
+        this.missingLinkDialogOpen = false;
+
+        if (window && window.location) {
+          if (typeof window.location.assign === "function") {
+            window.location.assign(targetUrl);
+          } else {
+            window.location.href = targetUrl;
+          }
+        }
+      } catch (_err) {
+        this.missingLinkSaveError = saveFailedMsg;
+      } finally {
+        this.missingLinkSaving = false;
+      }
+    },
+
+    openMissingLinkInNewTab() {
+      if (!this.pendingMissingSlug) return;
+      const targetUrl = window.buildBeakerMissingWikiNewUrl(
+        this.pendingMissingSlug,
+        this.pendingMissingLabel,
+        ""
+      );
+      if (window && typeof window.open === "function") {
+        window.open(targetUrl, "_blank", "noopener");
+      }
+      this.missingLinkDialogOpen = false;
+      this.missingLinkSaveError = "";
+    },
+
+    closeMissingLinkDialog() {
+      if (this.missingLinkSaving) return;
+      this.missingLinkDialogOpen = false;
+      this.missingLinkSaveError = "";
+    },
+
     async fetchEntities() {
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
       this.inserterLoading = true;
       try {
-        const resp = await fetch(
+        const resp = await fetchFn(
           "/api/wiki/entities?kind=" +
             encodeURIComponent(this.inserterKind) +
             "&q=" +
@@ -8775,11 +9475,13 @@ document.addEventListener("alpine:init", () => {
       this.inserterOpen = true;
       this.inserterQuery = "";
       this.fetchEntities();
-      this.$nextTick(() => {
-        if (this.$refs && this.$refs.entitySearchInput) {
-          this.$refs.entitySearchInput.focus();
-        }
-      });
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(() => {
+          if (this.$refs && this.$refs.entitySearchInput) {
+            this.$refs.entitySearchInput.focus();
+          }
+        });
+      }
     },
 
     wrapSelection(before, after, placeholder) {
@@ -8790,8 +9492,10 @@ document.addEventListener("alpine:init", () => {
       const selected = ta.value.substring(start, end) || placeholder || "";
       const replacement = before + selected + after;
       ta.setRangeText(replacement, start, end, "select");
-      ta.focus();
+      if (typeof ta.focus === "function") ta.focus();
       ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+      this.updateDirtyState();
+      this.persistDraft();
       this.refreshPreview();
     },
 
@@ -8803,7 +9507,9 @@ document.addEventListener("alpine:init", () => {
       const prefix = pos > 0 && ta.value[pos - 1] !== "\n" ? "\n" : "";
       const text = prefix + snippet;
       ta.setRangeText(text, pos, end, "end");
-      ta.focus();
+      if (typeof ta.focus === "function") ta.focus();
+      this.updateDirtyState();
+      this.persistDraft();
       this.refreshPreview();
     },
 
@@ -8818,9 +9524,11 @@ document.addEventListener("alpine:init", () => {
       const openFence = prefix + "```\n";
       const closeFence = "\n```" + suffix;
       ta.setRangeText(openFence + selected + closeFence, start, end, "end");
-      ta.focus();
+      if (typeof ta.focus === "function") ta.focus();
       const innerStart = start + openFence.length;
       ta.setSelectionRange(innerStart, innerStart + selected.length);
+      this.updateDirtyState();
+      this.persistDraft();
       this.refreshPreview();
     },
 
@@ -8831,7 +9539,9 @@ document.addEventListener("alpine:init", () => {
       const end = ta.selectionEnd || pos;
       ta.setRangeText(token, pos, end, "end");
       this.inserterOpen = false;
-      ta.focus();
+      if (typeof ta.focus === "function") ta.focus();
+      this.updateDirtyState();
+      this.persistDraft();
       this.refreshPreview();
     },
 
@@ -8863,13 +9573,19 @@ document.addEventListener("alpine:init", () => {
 
       const linkedItemsEl =
         (this.$refs && this.$refs.linkedItemsInput) ||
-        document.querySelector('#wiki-editor-form input[name="linked_item_ids"]');
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_item_ids"]')
+          : null);
       const linkedProjectsEl =
         (this.$refs && this.$refs.linkedProjectsInput) ||
-        document.querySelector('#wiki-editor-form input[name="linked_project_ids"]');
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
       const linkedLocationsEl =
         (this.$refs && this.$refs.linkedLocationsInput) ||
-        document.querySelector('#wiki-editor-form input[name="linked_location_ids"]');
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_location_ids"]')
+          : null);
 
       try {
         const resp = await postBeakerWikiPreview(
@@ -8890,175 +9606,428 @@ document.addEventListener("alpine:init", () => {
     },
   }));
 
-  Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "") => ({
-    readerMode: "read",
-    actionsMenuOpen: false,
-    categoryModalOpen: false,
-    newCatNameDe: "",
-    newCatNameEn: "",
-    newCatSaving: false,
-    newCatError: "",
-    inlinePreviewTimer: null,
-    inlinePreviewAbort: null,
-    inlinePreviewSeq: 0,
-    linkedItemIds: String(linkedItemIds || ""),
-    linkedProjectIds: String(linkedProjectIds || ""),
-    linkedLocationIds: String(linkedLocationIds || ""),
+  Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "", pageSlug = "") => ({
+      readerMode: "read",
+      actionsMenuOpen: false,
+      categoryModalOpen: false,
+      newCatNameDe: "",
+      newCatNameEn: "",
+      newCatSaving: false,
+      newCatError: "",
+      inlinePreviewTimer: null,
+      inlinePreviewAbort: null,
+      inlinePreviewSeq: 0,
+      linkedItemIds: String(linkedItemIds || ""),
+      linkedProjectIds: String(linkedProjectIds || ""),
+      linkedLocationIds: String(linkedLocationIds || ""),
+      pageSlug: String(pageSlug || ""),
+      isDirty: false,
+      allowUnload: false,
+      inlineInitialState: null,
+      missingLinkDialogOpen: false,
+      pendingMissingSlug: "",
+      pendingMissingLabel: "",
+      missingLinkSaving: false,
+      missingLinkSaveError: "",
 
-    openCategoryModal() {
-      this.categoryModalOpen = !this.categoryModalOpen;
-      this.newCatError = "";
-      if (this.categoryModalOpen) {
-        this.$nextTick(() => {
-          if (this.$refs && this.$refs.inlineNewCatDeInput) {
-            this.$refs.inlineNewCatDeInput.focus();
+      getInlineForm() {
+        return (
+          (this.$refs && this.$refs.inlineEditForm) ||
+          (document && document.querySelector
+            ? document.querySelector('[data-testid="wiki-inline-edit-form"]')
+            : null)
+        );
+      },
+
+      readInlineFields() {
+        const form = this.getInlineForm();
+        const ta = this.getInlineTextarea();
+        const titleEl = form && form.querySelector ? form.querySelector('input[name="title"]') : null;
+        const catEl =
+          (this.$refs && this.$refs.inlineCategorySelect) ||
+          (form && form.querySelector ? form.querySelector('select[name="page_type"]') : null);
+        const tagsEl = form && form.querySelector ? form.querySelector('input[name="tags"]') : null;
+        const sourcesEl =
+          form && form.querySelector ? form.querySelector('input[name="sources"]') : null;
+        return {
+          title: titleEl ? String(titleEl.value || "") : "",
+          category: catEl ? String(catEl.value || "") : "",
+          tags: tagsEl ? String(tagsEl.value || "") : "",
+          sources: sourcesEl ? String(sourcesEl.value || "") : "",
+          content: ta ? String(ta.value || "") : "",
+        };
+      },
+
+      updateInlineDirtyState() {
+        if (!this.inlineInitialState) {
+          this.inlineInitialState = this.readInlineFields();
+        }
+        const cur = this.readInlineFields();
+        const base = this.inlineInitialState;
+        this.isDirty =
+          cur.title !== base.title ||
+          cur.category !== base.category ||
+          cur.tags !== base.tags ||
+          cur.sources !== base.sources ||
+          cur.content !== base.content;
+        return this.isDirty;
+      },
+
+      onInlineFormInput() {
+        this.updateInlineDirtyState();
+      },
+
+      onInlineFormSubmit() {
+        this.allowUnload = true;
+        this.isDirty = false;
+      },
+
+      cancelInlineEdit() {
+        const base = this.inlineInitialState;
+        const form = this.getInlineForm();
+        const ta = this.getInlineTextarea();
+        if (base && form && form.querySelector) {
+          const titleEl = form.querySelector('input[name="title"]');
+          const catEl =
+            (this.$refs && this.$refs.inlineCategorySelect) ||
+            form.querySelector('select[name="page_type"]');
+          const tagsEl = form.querySelector('input[name="tags"]');
+          if (titleEl) titleEl.value = base.title;
+          if (catEl) catEl.value = base.category;
+          if (tagsEl) tagsEl.value = base.tags;
+          if (ta) ta.value = base.content;
+        }
+        this.isDirty = false;
+        this.readerMode = "read";
+      },
+
+      formatMissingSaveLabel() {
+        const dlg = this.$refs && this.$refs.missingLinkDialog;
+        const tpl =
+          (dlg && dlg.dataset && dlg.dataset.saveCreateTpl) ||
+          'Speichern & „{label}“ anlegen';
+        return tpl.replace("{label}", this.pendingMissingLabel || this.pendingMissingSlug || "");
+      },
+
+      onInlinePreviewClick(ev) {
+        if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+        const link = ev.target.closest("a[data-missing-slug]");
+        if (!link) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        if (typeof ev.button === "number" && ev.button !== 0) return;
+
+        const missingSlug = String(link.getAttribute("data-missing-slug") || "").trim();
+        if (!missingSlug) return;
+        const fallbackText = String(link.textContent || "").replace(/\s*\+\s*$/, "").trim();
+        const missingLabel = String(
+          link.getAttribute("data-missing-label") || fallbackText || missingSlug
+        ).trim();
+
+        ev.preventDefault();
+        this.updateInlineDirtyState();
+
+        if (!this.isDirty) {
+          const targetUrl = window.buildBeakerMissingWikiNewUrl(
+            missingSlug,
+            missingLabel,
+            this.pageSlug
+          );
+          this.allowUnload = true;
+          if (window && window.location) {
+            if (typeof window.location.assign === "function") {
+              window.location.assign(targetUrl);
+            } else {
+              window.location.href = targetUrl;
+            }
           }
-        });
-      }
-    },
-
-    async submitNewCategory() {
-      if (this.newCatSaving) return;
-      const de = (this.newCatNameDe || "").trim();
-      const en = (this.newCatNameEn || "").trim();
-      const selectEl = this.$refs && this.$refs.inlineCategorySelect;
-      const emptyMsg =
-        (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
-        "Please enter at least one category name (DE or EN).";
-      const failMsg =
-        (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
-        "Could not create wiki category.";
-      if (!de && !en) {
-        this.newCatError = emptyMsg;
-        return;
-      }
-      this.newCatSaving = true;
-      this.newCatError = "";
-      try {
-        const resp = await fetch("/wiki/categories", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ name_de: de, name_en: en }),
-        });
-        let data = null;
-        try {
-          data = await resp.json();
-        } catch (_e) {}
-        if (!resp.ok || !data || !data.category) {
-          this.newCatError = (data && data.detail) || failMsg;
           return;
         }
-        const cat = data.category;
-        if (selectEl) {
-          let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
-          if (!opt) {
-            opt = document.createElement("option");
-            opt.value = cat.slug;
-            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
-            selectEl.appendChild(opt);
-          } else {
-            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
-          }
-          selectEl.value = cat.slug;
-        }
-        this.newCatNameDe = "";
-        this.newCatNameEn = "";
-        this.categoryModalOpen = false;
-      } catch (_err) {
-        this.newCatError = failMsg;
-      } finally {
-        this.newCatSaving = false;
-      }
-    },
 
-    init() {
-      this.$nextTick(() => {
+        this.pendingMissingSlug = missingSlug;
+        this.pendingMissingLabel = missingLabel;
+        this.missingLinkSaveError = "";
+        this.missingLinkDialogOpen = true;
+      },
+
+      async saveAndCreateMissingLink() {
+        if (this.missingLinkSaving || !this.pendingMissingSlug) return;
+        const dlg = this.$refs && this.$refs.missingLinkDialog;
+        const emptyTitleMsg =
+          (dlg && dlg.dataset && dlg.dataset.errEmptyTitle) ||
+          "Bitte gib einen Titel für die Notiz ein.";
+        const saveFailedMsg =
+          (dlg && dlg.dataset && dlg.dataset.errSaveFailed) ||
+          "Notiz konnte nicht gespeichert werden.";
+
+        const cur = this.readInlineFields();
+        if (!cur.title.trim()) {
+          this.missingLinkSaveError = emptyTitleMsg;
+          return;
+        }
+        const fetchFn = getBeakerFetch();
+        if (!fetchFn) return;
+
+        const encodedBody = encodeBeakerFormPairs([
+          ["original_slug", this.pageSlug],
+          ["slug", this.pageSlug],
+          ["title", cur.title],
+          ["page_type", cur.category || "general"],
+          ["tags", cur.tags],
+          ["sources", cur.sources],
+          ["linked_item_ids", this.linkedItemIds],
+          ["linked_project_ids", this.linkedProjectIds],
+          ["linked_location_ids", this.linkedLocationIds],
+          ["body", cur.content],
+        ]);
+
+        this.missingLinkSaving = true;
+        this.missingLinkSaveError = "";
+        try {
+          const resp = await fetchFn("/wiki/save", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+              Accept: "application/json",
+            },
+            body: encodedBody,
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_e) {}
+          if (!resp || !resp.ok || !data || !data.ok || !data.slug) {
+            this.missingLinkSaveError = saveFailedMsg;
+            return;
+          }
+          this.isDirty = false;
+          this.allowUnload = true;
+          this.missingLinkDialogOpen = false;
+          const targetUrl = window.buildBeakerMissingWikiNewUrl(
+            this.pendingMissingSlug,
+            this.pendingMissingLabel,
+            String(data.slug).trim()
+          );
+          if (window && window.location) {
+            if (typeof window.location.assign === "function") {
+              window.location.assign(targetUrl);
+            } else {
+              window.location.href = targetUrl;
+            }
+          }
+        } catch (_err) {
+          this.missingLinkSaveError = saveFailedMsg;
+        } finally {
+          this.missingLinkSaving = false;
+        }
+      },
+
+      openMissingLinkInNewTab() {
+        if (!this.pendingMissingSlug) return;
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(
+          this.pendingMissingSlug,
+          this.pendingMissingLabel,
+          ""
+        );
+        if (window && typeof window.open === "function") {
+          window.open(targetUrl, "_blank", "noopener");
+        }
+        this.missingLinkDialogOpen = false;
+        this.missingLinkSaveError = "";
+      },
+
+      closeMissingLinkDialog() {
+        if (this.missingLinkSaving) return;
+        this.missingLinkDialogOpen = false;
+        this.missingLinkSaveError = "";
+      },
+
+      openCategoryModal() {
+        this.categoryModalOpen = !this.categoryModalOpen;
+        this.newCatError = "";
+        if (this.categoryModalOpen && typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            if (this.$refs && this.$refs.inlineNewCatDeInput) {
+              this.$refs.inlineNewCatDeInput.focus();
+            }
+          });
+        }
+      },
+
+      async submitNewCategory() {
+        if (this.newCatSaving) return;
+        const de = (this.newCatNameDe || "").trim();
+        const en = (this.newCatNameEn || "").trim();
+        const selectEl = this.$refs && this.$refs.inlineCategorySelect;
+        const emptyMsg =
+          (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
+          "Please enter at least one category name (DE or EN).";
+        const failMsg =
+          (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
+          "Could not create wiki category.";
+        if (!de && !en) {
+          this.newCatError = emptyMsg;
+          return;
+        }
+        const fetchFn = getBeakerFetch();
+        if (!fetchFn) return;
+        this.newCatSaving = true;
+        this.newCatError = "";
+        try {
+          const resp = await fetchFn("/wiki/categories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ name_de: de, name_en: en }),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_e) {}
+          if (!resp.ok || !data || !data.category) {
+            this.newCatError = (data && data.detail) || failMsg;
+            return;
+          }
+          const cat = data.category;
+          if (selectEl) {
+            let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
+            if (!opt) {
+              opt = document.createElement("option");
+              opt.value = cat.slug;
+              opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+              selectEl.appendChild(opt);
+            } else {
+              opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+            }
+            selectEl.value = cat.slug;
+          }
+          this.updateInlineDirtyState();
+          this.newCatNameDe = "";
+          this.newCatNameEn = "";
+          this.categoryModalOpen = false;
+        } catch (_err) {
+          this.newCatError = failMsg;
+        } finally {
+          this.newCatSaving = false;
+        }
+      },
+
+      init() {
+        this.inlineInitialState = this.readInlineFields();
+        if (window && typeof window.addEventListener === "function") {
+          window.addEventListener("beforeunload", (ev) => {
+            if (this.readerMode !== "read" && this.isDirty && !this.allowUnload) {
+              if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+              if (ev) ev.returnValue = "";
+              return "";
+            }
+          });
+        }
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            const ta = this.getInlineTextarea();
+            if (ta) {
+              window.attachBeakerMarkdownInputGuards(ta);
+            }
+          });
+        }
+      },
+
+      getInlineTextarea() {
+        return (
+          (this.$refs && this.$refs.inlineMdTextarea) ||
+          (document && document.getElementById
+            ? document.getElementById("wiki-inline-md-textarea")
+            : null)
+        );
+      },
+
+      getInlinePreviewTarget() {
+        return (
+          (this.$refs && this.$refs.inlinePreviewTarget) ||
+          (document && document.getElementById
+            ? document.getElementById("wiki-inline-preview-body")
+            : null)
+        );
+      },
+
+      setReaderMode(mode) {
+        this.readerMode = mode;
+        if (mode === "split") {
+          if (this.inlinePreviewTimer) {
+            clearTimeout(this.inlinePreviewTimer);
+            this.inlinePreviewTimer = null;
+          }
+          if (typeof this.$nextTick === "function") {
+            this.$nextTick(() => {
+              this.refreshInlinePreview();
+            });
+          } else {
+            this.refreshInlinePreview();
+          }
+        }
+      },
+
+      onInlineKeydown(ev) {
+        const ta = this.getInlineTextarea();
+        if (!ta) return;
+        window.handleBeakerMarkdownKeydown(ev, ta, () => {
+          this.updateInlineDirtyState();
+          this.scheduleInlinePreview(120);
+        });
+      },
+
+      onInlineInput(ev) {
         const ta = this.getInlineTextarea();
         if (ta) {
-          window.attachBeakerMarkdownInputGuards(ta);
+          window.handleBeakerMarkdownInput(ev, ta);
         }
-      });
-    },
+        this.updateInlineDirtyState();
+        this.scheduleInlinePreview(150);
+      },
 
-    getInlineTextarea() {
-      return (this.$refs && this.$refs.inlineMdTextarea) || document.getElementById("wiki-inline-md-textarea");
-    },
+      scheduleInlinePreview(delayMs = 150) {
+        if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
+        this.inlinePreviewTimer = setTimeout(() => {
+          this.inlinePreviewTimer = null;
+          this.refreshInlinePreview();
+        }, delayMs);
+      },
 
-    getInlinePreviewTarget() {
-      return (this.$refs && this.$refs.inlinePreviewTarget) || document.getElementById("wiki-inline-preview-body");
-    },
+      async refreshInlinePreview() {
+        const ta = this.getInlineTextarea();
+        const target = this.getInlinePreviewTarget();
+        if (!ta || !target) return;
 
-    setReaderMode(mode) {
-      this.readerMode = mode;
-      if (mode === "split") {
         if (this.inlinePreviewTimer) {
           clearTimeout(this.inlinePreviewTimer);
           this.inlinePreviewTimer = null;
         }
-        this.$nextTick(() => {
-          this.refreshInlinePreview();
-        });
-      }
-    },
+        if (this.inlinePreviewAbort) {
+          try {
+            this.inlinePreviewAbort.abort();
+          } catch (_e) {}
+        }
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        this.inlinePreviewAbort = controller;
+        const seq = ++this.inlinePreviewSeq;
 
-    onInlineKeydown(ev) {
-      const ta = this.getInlineTextarea();
-      if (!ta) return;
-      window.handleBeakerMarkdownKeydown(ev, ta, () => this.scheduleInlinePreview(120));
-    },
-
-    onInlineInput(ev) {
-      const ta = this.getInlineTextarea();
-      if (ta) {
-        window.handleBeakerMarkdownInput(ev, ta);
-      }
-      this.scheduleInlinePreview(150);
-    },
-
-    scheduleInlinePreview(delayMs = 150) {
-      if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
-      this.inlinePreviewTimer = setTimeout(() => {
-        this.inlinePreviewTimer = null;
-        this.refreshInlinePreview();
-      }, delayMs);
-    },
-
-    async refreshInlinePreview() {
-      const ta = this.getInlineTextarea();
-      const target = this.getInlinePreviewTarget();
-      if (!ta || !target) return;
-
-      if (this.inlinePreviewTimer) {
-        clearTimeout(this.inlinePreviewTimer);
-        this.inlinePreviewTimer = null;
-      }
-      if (this.inlinePreviewAbort) {
         try {
-          this.inlinePreviewAbort.abort();
-        } catch (_e) {}
-      }
-      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      this.inlinePreviewAbort = controller;
-      const seq = ++this.inlinePreviewSeq;
-
-      try {
-        const resp = await postBeakerWikiPreview(
-          {
-            body: ta.value,
-            linkedItemIds: this.linkedItemIds,
-            linkedProjectIds: this.linkedProjectIds,
-            linkedLocationIds: this.linkedLocationIds,
-          },
-          controller ? controller.signal : undefined
-        );
-        if (!resp || !resp.ok || seq !== this.inlinePreviewSeq) return;
-        const html = await resp.text();
-        if (seq !== this.inlinePreviewSeq) return;
-        target.innerHTML = html;
-        if (window.htmx) window.htmx.process(target);
-      } catch (_err) {}
-    },
-  }));
+          const resp = await postBeakerWikiPreview(
+            {
+              body: ta.value,
+              linkedItemIds: this.linkedItemIds,
+              linkedProjectIds: this.linkedProjectIds,
+              linkedLocationIds: this.linkedLocationIds,
+            },
+            controller ? controller.signal : undefined
+          );
+          if (!resp || !resp.ok || seq !== this.inlinePreviewSeq) return;
+          const html = await resp.text();
+          if (seq !== this.inlinePreviewSeq) return;
+          target.innerHTML = html;
+          if (window.htmx) window.htmx.process(target);
+        } catch (_err) {}
+      },
+    }));
 
   // Automatic Kiosk Idle Revert to 'guest' after KIOSK_AUTO_LOGOUT_SECONDS
   (function initKioskIdleWatcher() {

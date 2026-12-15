@@ -1248,6 +1248,14 @@
     "copy_code_btn": "Copy",
     "copied_code_btn": "Copied",
     "linked_parts_count": "{count} part(s)",
-    "toc_heading": "Contents"
+    "toc_heading": "Contents",
+    "back_to_overview": "← Back to Overview",
+    "draft_restored_msg": "Unsaved draft restored",
+    "draft_discard_btn": "Discard changes",
+    "missing_link_dialog_title": "Non-existent Wikilink",
+    "missing_link_dialog_body": "You have unsaved changes in the current editor. How would you like to create the linked note?",
+    "missing_link_save_and_create": "Save & create \"{label}\"",
+    "missing_link_open_new_tab": "Create in new tab",
+    "missing_link_save_failed": "Could not save note."
   }
 }

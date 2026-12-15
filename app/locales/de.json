@@ -1248,6 +1248,14 @@
     "copy_code_btn": "Kopieren",
     "copied_code_btn": "Kopiert",
     "linked_parts_count": "{count} Bauteil(e)",
-    "toc_heading": "Inhaltsverzeichnis"
+    "toc_heading": "Inhaltsverzeichnis",
+    "back_to_overview": "← Zurück zur Übersicht",
+    "draft_restored_msg": "Ungespeicherter Entwurf wiederhergestellt",
+    "draft_discard_btn": "Änderungen verwerfen",
+    "missing_link_dialog_title": "Nicht existierender Wikilink",
+    "missing_link_dialog_body": "Ungespeicherte Änderungen im aktuellen Editor. Wie soll die verlinkte Notiz angelegt werden?",
+    "missing_link_save_and_create": "Speichern & „{label}“ anlegen",
+    "missing_link_open_new_tab": "In neuem Tab anlegen",
+    "missing_link_save_failed": "Notiz konnte nicht gespeichert werden."
   }
 }

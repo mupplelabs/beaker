@@ -32,6 +32,7 @@ from app.services.wiki_service import (
     normalize_page_type,
     slugify_wiki_category,
     slugify_wiki_id,
+    validate_internal_wiki_slug,
 )
 
 router = APIRouter(tags=["wiki"])
@@ -236,6 +237,7 @@ async def wiki_index_view(
     imported: int = Query(default=0),
     deleted: int = Query(default=0),
     synced: int = Query(default=0),
+    overview: int = Query(default=0),
     error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
@@ -321,6 +323,7 @@ async def wiki_index_view(
         wiki_imported=imported,
         wiki_deleted=bool(deleted),
         wiki_synced=bool(synced),
+        wiki_overview_reset=bool(overview or deleted),
         wiki_error=error.strip(),
         **sidebar_state,
     )
@@ -337,6 +340,7 @@ async def wiki_new_editor_view(
     item_id: int | None = Query(default=None),
     project_id: int | None = Query(default=None),
     location_id: int | None = Query(default=None),
+    return_to: str = Query(default=""),
     error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
@@ -404,6 +408,7 @@ async def wiki_new_editor_view(
     wiki_categories = await WikiIndexService.list_categories(session)
     valid_slugs = {c.slug for c in wiki_categories}
     requested_cat = (category or type).strip() or WikiPageType.GENERAL.value
+    safe_return_to = validate_internal_wiki_slug(return_to)
     ctx = await _base_context(
         request,
         session,
@@ -411,6 +416,7 @@ async def wiki_new_editor_view(
         active_nav="wiki",
         is_new_page=True,
         original_slug="",
+        return_to=safe_return_to,
         form_slug=slugify_wiki_id(slug, fallback="") if slug.strip() else "",
         form_title=init_title,
         form_type=normalize_page_type(requested_cat, valid_categories=valid_slugs),
@@ -582,28 +588,39 @@ async def wiki_live_preview_htmx(
     )
 
 
-@router.post("/wiki/save")
-async def wiki_save_form(
-    title: str = Form(default=""),
-    slug: str = Form(default=""),
-    original_slug: str = Form(default=""),
-    page_type: str = Form(default=""),
-    category: str = Form(default=""),
-    tags: str = Form(default=""),
-    sources: str = Form(default=""),
-    linked_item_ids: str = Form(default=""),
-    linked_project_ids: str = Form(default=""),
-    linked_location_ids: str = Form(default=""),
-    body: str = Form(default=""),
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
-) -> RedirectResponse:
+async def _handle_wiki_form_save(
+    request: Request,
+    *,
+    title: str,
+    slug: str,
+    original_slug: str,
+    page_type: str,
+    category: str,
+    tags: str,
+    sources: str,
+    linked_item_ids: str,
+    linked_project_ids: str,
+    linked_location_ids: str,
+    body: str,
+    return_to: str,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+) -> Response:
     if not _can_write_wiki(current_user):
         raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
 
+    raw_return_to = return_to.strip() or request.query_params.get("return_to", "").strip()
+    safe_return_to = validate_internal_wiki_slug(raw_return_to)
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+
     if not title.strip():
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "empty_title"}, status_code=422)
         target = f"/wiki/{quote(original_slug.strip())}/edit" if original_slug.strip() else "/wiki/new"
-        return RedirectResponse(url=f"{target}?error=empty_title", status_code=303)
+        err_qs = "error=empty_title"
+        if safe_return_to:
+            err_qs += f"&return_to={quote(safe_return_to)}"
+        return RedirectResponse(url=f"{target}?{err_qs}", status_code=303)
 
     eff_category = (category or page_type).strip() or WikiPageType.GENERAL.value
     page = await WikiIndexService.save_page(
@@ -619,7 +636,92 @@ async def wiki_save_form(
         linked_project_ids=linked_project_ids,
         linked_location_ids=linked_location_ids,
     )
-    return RedirectResponse(url=f"/wiki/{quote(page.slug)}?saved=1", status_code=303)
+    dest_slug = safe_return_to if safe_return_to else page.slug
+    redirect_url = f"/wiki/{quote(dest_slug)}?saved=1"
+    if wants_json:
+        return JSONResponse(
+            {
+                "ok": True,
+                "slug": page.slug,
+                "return_to": safe_return_to,
+                "redirect_url": redirect_url,
+            }
+        )
+    return RedirectResponse(url=redirect_url, status_code=303)
+
+
+@router.post("/wiki/new")
+async def wiki_create_new_form(
+    request: Request,
+    title: str = Form(default=""),
+    slug: str = Form(default=""),
+    original_slug: str = Form(default=""),
+    page_type: str = Form(default=""),
+    category: str = Form(default=""),
+    tags: str = Form(default=""),
+    sources: str = Form(default=""),
+    linked_item_ids: str = Form(default=""),
+    linked_project_ids: str = Form(default=""),
+    linked_location_ids: str = Form(default=""),
+    body: str = Form(default=""),
+    return_to: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    return await _handle_wiki_form_save(
+        request,
+        title=title,
+        slug=slug,
+        original_slug=original_slug,
+        page_type=page_type,
+        category=category,
+        tags=tags,
+        sources=sources,
+        linked_item_ids=linked_item_ids,
+        linked_project_ids=linked_project_ids,
+        linked_location_ids=linked_location_ids,
+        body=body,
+        return_to=return_to,
+        session=session,
+        current_user=current_user,
+    )
+
+
+@router.post("/wiki/save")
+async def wiki_save_form(
+    request: Request,
+    title: str = Form(default=""),
+    slug: str = Form(default=""),
+    original_slug: str = Form(default=""),
+    page_type: str = Form(default=""),
+    category: str = Form(default=""),
+    tags: str = Form(default=""),
+    sources: str = Form(default=""),
+    linked_item_ids: str = Form(default=""),
+    linked_project_ids: str = Form(default=""),
+    linked_location_ids: str = Form(default=""),
+    body: str = Form(default=""),
+    return_to: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    return await _handle_wiki_form_save(
+        request,
+        title=title,
+        slug=slug,
+        original_slug=original_slug,
+        page_type=page_type,
+        category=category,
+        tags=tags,
+        sources=sources,
+        linked_item_ids=linked_item_ids,
+        linked_project_ids=linked_project_ids,
+        linked_location_ids=linked_location_ids,
+        body=body,
+        return_to=return_to,
+        session=session,
+        current_user=current_user,
+    )
 
 
 @router.post("/wiki/import")
@@ -747,6 +849,7 @@ async def wiki_edit_view(
         active_nav="wiki",
         is_new_page=False,
         original_slug=doc.slug,
+        return_to="",
         form_slug=doc.slug,
         form_title=doc.title,
         form_type=normalize_page_type(doc.page_type, valid_categories=valid_slugs),

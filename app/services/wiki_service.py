@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import unicodedata
 from typing import Any, Callable
+from urllib.parse import quote
 
 from markupsafe import Markup
 from sqlalchemy import delete, select, text
@@ -51,6 +52,26 @@ _INLINE_CODE_RE = re.compile(r"`([^`\r\n]+?)`")
 _HEADING_H1_RE = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 _SLUG_INVALID_RE = re.compile(r"[^a-z0-9_-]+")
 _SLUG_DASH_RUN_RE = re.compile(r"-{2,}")
+_VALID_INTERNAL_WIKI_SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,138}[A-Za-z0-9])?$")
+_RESERVED_WIKI_ROUTE_SLUGS: frozenset[str] = frozenset(
+    {"new", "save", "preview", "import", "sync", "categories", "guide"}
+)
+
+
+def validate_internal_wiki_slug(raw: str | None) -> str:
+    """
+    Validate an internal wiki slug parameter such as `return_to` (Open-Redirect protection).
+    Rejects external URLs, protocol schemes, slashes, dots, traversal tokens, and reserved routes.
+    """
+    if not raw or not isinstance(raw, str):
+        return ""
+    candidate = raw.strip()
+    if not candidate or not _VALID_INTERNAL_WIKI_SLUG_RE.fullmatch(candidate):
+        return ""
+    normalized = candidate.lower()
+    if normalized in _RESERVED_WIKI_ROUTE_SLUGS:
+        return ""
+    return normalized
 
 
 def slugify_wiki_id(raw: str, fallback: str = "note") -> str:
@@ -1901,10 +1922,16 @@ class WikiIndexService:
 
             lbl_raw = parsed.label or parsed.target_id.replace("-", " ").title()
             lbl = escape(lbl_raw)
+            new_qs = f"slug={quote(parsed.target_id, safe='')}&title={quote(lbl_raw, safe='')}"
+            safe_origin_slug = validate_internal_wiki_slug(page_slug)
+            if safe_origin_slug:
+                new_qs += f"&return_to={quote(safe_origin_slug, safe='')}"
             return (
-                f'<a href="/wiki/new?slug={escape(parsed.target_id)}" '
+                f'<a href="/wiki/new?{escape(new_qs)}" '
                 f'class="wiki-link-pill wiki-link-missing" '
-                f'data-wiki-slug="{escape(parsed.target_id)}">{lbl} +</a>'
+                f'data-wiki-slug="{escape(parsed.target_id)}" '
+                f'data-missing-slug="{escape(parsed.target_id)}" '
+                f'data-missing-label="{lbl}">{lbl} +</a>'
             )
 
         copy_label = t("wiki.copy_code_btn") if t is not None else "Copy"
