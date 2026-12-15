@@ -494,6 +494,7 @@ class AuthService:
             system_user = User(
                 username="system",
                 display_name="Workshop Admin",
+                locale=None,
                 role_id=admin_role.id,
                 password_hash=cls.hash_secret(init_pw),
                 is_active=True,
@@ -586,6 +587,7 @@ class AuthService:
                 created = User(
                     username=init_user,
                     display_name=init_user if init_user != init_user.lower() else init_user.title(),
+                    locale=None,
                     role_id=admin_role.id,
                     password_hash=cls.hash_secret(init_pw),
                     is_active=True,
@@ -912,6 +914,31 @@ class AuthService:
         await session.commit()
         await session.refresh(user)
         return user
+
+    @classmethod
+    async def persist_user_locale(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        locale: str,
+    ) -> None:
+        """Persist explicit language selection on authenticated database users."""
+        norm = (locale or "").strip().lower()
+        if norm not in ("en", "de"):
+            return
+        user_id = current_user.user.id or 0
+        if user_id <= 0 or current_user.username == "guest":
+            return
+        if current_user.auth_method == "disabled" and current_user.user.locale is None:
+            return
+        db_user = await session.get(User, user_id)
+        if db_user is None:
+            return
+        if db_user.locale != norm:
+            db_user.locale = norm
+            await session.commit()
+            await session.refresh(db_user)
+        current_user.user.locale = norm
 
     @classmethod
     async def create_role(

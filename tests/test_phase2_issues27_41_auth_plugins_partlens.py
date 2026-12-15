@@ -218,6 +218,7 @@ async def test_first_run_browser_setup_wizard_one_time_flow(
                 assert created.password_hash and created.password_hash.startswith("$argon2id$")
                 assert created.kiosk_pin_hash and created.kiosk_pin_hash.startswith("$argon2id$")
                 assert "4826" not in created.kiosk_pin_hash
+                assert created.locale is None
 
             me_after = (await client.get("/api/auth/me")).json()
             assert me_after["user"]["username"] == "maker_founder"
@@ -1301,6 +1302,140 @@ async def test_html_redirect_with_flash_toast_instead_of_raw_json_403_on_admin(
             json_try = await client.get("/admin", headers={"Accept": "application/json"})
             assert json_try.status_code == 403
             assert "Missing required permission" in json_try.json()["detail"]
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+async def test_authenticated_admin_locale_switch_persists_user_locale_and_default_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, factory, _data_dir = await _make_env(
+        tmp_path,
+        monkeypatch,
+        auth_mode="local",
+        admin_user="admin",
+        admin_password="AdminPassword123",
+    )
+    try:
+        # 1. Seeded initial admin starts with locale = None and follows global default locale
+        async with factory() as session:
+            admin_row = (
+                await session.execute(select(User).where(User.username == "admin"))
+            ).scalar_one()
+            assert admin_row.locale is None
+            member_role = (
+                await session.execute(select(Role).where(Role.name == "member"))
+            ).scalar_one()
+            member_role_id = member_role.id
+            assert member_role_id is not None
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            login_resp = await client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "AdminPassword123"},
+            )
+            assert login_resp.status_code == 200
+
+            # Newly created users via POST /api/admin/users and POST /admin/users/create default to locale = None
+            created_api = await client.post(
+                "/api/admin/users",
+                json={
+                    "username": "new_member_api",
+                    "display_name": "New Member API",
+                    "role_id": member_role_id,
+                    "password": "MemberPassword123",
+                },
+            )
+            assert created_api.status_code == 201
+            assert created_api.json()["locale"] is None
+
+            created_form = await client.post(
+                "/admin/users/create",
+                data={
+                    "username": "new_member_form",
+                    "display_name": "New Member Form",
+                    "role_id": str(member_role_id),
+                    "password": "MemberPassword123",
+                },
+                follow_redirects=False,
+            )
+            assert created_form.status_code == 303
+
+            async with factory() as session:
+                form_user = (
+                    await session.execute(select(User).where(User.username == "new_member_form"))
+                ).scalar_one()
+                assert form_user.locale is None
+
+            # 2. Without User.locale or beaker_locale cookie, global SystemSetting / DEFAULT_LOCALE fallback applies
+            dash_default_en = await client.get("/")
+            assert dash_default_en.status_code == 200
+            assert 'lang="en"' in dash_default_en.text
+
+            save_kiosk_de = await client.post(
+                "/api/admin/settings/kiosk",
+                json={
+                    "label_default_format": "62x29mm",
+                    "kiosk_default_theme": "system",
+                    "kiosk_default_locale": "de",
+                    "kiosk_auto_logout_seconds": 60,
+                    "kiosk_force_touch_mode": False,
+                    "auth_allow_guest": True,
+                },
+            )
+            assert save_kiosk_de.status_code == 200
+
+            dash_fallback_de = await client.get("/")
+            assert dash_fallback_de.status_code == 200
+            assert 'lang="de"' in dash_fallback_de.text
+            assert "Werkstatt-Inventar" in dash_fallback_de.text
+
+            # 3. Reproduce bug scenario: logged-in admin has User.locale = "en" in DB
+            async with factory() as session:
+                admin_row = (
+                    await session.execute(select(User).where(User.username == "admin"))
+                ).scalar_one()
+                admin_row.locale = "en"
+                await session.commit()
+
+            dash_forced_en = await client.get("/")
+            assert dash_forced_en.status_code == 200
+            assert 'lang="en"' in dash_forced_en.text
+
+            # Switch language via dropdown endpoint GET /lang/de -> updates cookie AND admin.locale in DB
+            switch_de = await client.get("/lang/de?next=/", follow_redirects=False)
+            assert switch_de.status_code == 303
+            assert switch_de.headers["location"] == "/"
+            assert client.cookies.get("beaker_locale") == "de"
+
+            async with factory() as session:
+                admin_after_de = (
+                    await session.execute(select(User).where(User.username == "admin"))
+                ).scalar_one()
+                assert admin_after_de.locale == "de"
+
+            next_html_de = await client.get("/")
+            assert next_html_de.status_code == 200
+            assert 'lang="de"' in next_html_de.text
+            assert "Werkstatt-Inventar" in next_html_de.text
+
+            # Also verify POST /api/locale/en persists User.locale == "en" and switches HTML back to English
+            api_switch_en = await client.post("/api/locale/en")
+            assert api_switch_en.status_code == 200
+            assert api_switch_en.json()["locale"] == "en"
+            assert client.cookies.get("beaker_locale") == "en"
+
+            async with factory() as session:
+                admin_after_en = (
+                    await session.execute(select(User).where(User.username == "admin"))
+                ).scalar_one()
+                assert admin_after_en.locale == "en"
+
+            next_html_en = await client.get("/")
+            assert next_html_en.status_code == 200
+            assert 'lang="en"' in next_html_en.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()

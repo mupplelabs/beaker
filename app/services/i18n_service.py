@@ -75,7 +75,7 @@ class I18nService:
             if override_val:
                 return override_val
 
-        return self.normalize_locale(self.settings.default_locale) or "en"
+        return self.normalize_locale(get_settings().default_locale) or "en"
 
     def _lookup(self, catalog: dict[str, Any], dotted_key: str) -> str | None:
         node: Any = catalog

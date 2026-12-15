@@ -485,16 +485,19 @@ async def _save_upload(upload: UploadFile | None, prefix: str = "img") -> str | 
 async def switch_language_redirect(
     locale: str,
     next_url: str = Query(default="/", alias="next"),
-    _current_user: CurrentUserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> RedirectResponse:
     i18n = get_i18n_service()
     normalized = i18n.normalize_locale(locale) or "en"
-    target = next_url if next_url.startswith("/") else "/"
+    await AuthService.persist_user_locale(session, current_user, normalized)
+    target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/"
     resp = RedirectResponse(url=target, status_code=303)
     resp.set_cookie(
         key=LOCALE_COOKIE_NAME,
         value=normalized,
         max_age=60 * 60 * 24 * 365,
+        path="/",
         httponly=False,
         samesite="lax",
     )
@@ -4321,7 +4324,6 @@ async def complete_first_run_setup_form(
             status_code=403,
             detail="Initial administrator setup has already been completed.",
         )
-    locale = await _resolve_view_locale(request, session, current_user)
     try:
         created_ctx = await AuthService.complete_initial_setup(
             session,
@@ -4330,7 +4332,7 @@ async def complete_first_run_setup_form(
             password=password,
             kiosk_pin=kiosk_pin.strip() or None,
             email=email.strip() or None,
-            locale=locale if locale in ("en", "de") else None,
+            locale=None,
         )
     except AuthError as exc:
         ctx = await _base_context(

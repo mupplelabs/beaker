@@ -144,17 +144,20 @@ async def _enforce_existing_item_write_access(
 @router.post("/locale/{locale}")
 async def switch_locale(
     locale: str,
+    session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
     i18n = get_i18n_service()
     normalized = i18n.normalize_locale(locale)
     if not normalized:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported locale")
+    await AuthService.persist_user_locale(session, current_user, normalized)
     resp = JSONResponse({"status": "ok", "locale": normalized, "user": current_user.username})
     resp.set_cookie(
         key=LOCALE_COOKIE_NAME,
         value=normalized,
         max_age=60 * 60 * 24 * 365,
+        path="/",
         httponly=False,
         samesite="lax",
     )
