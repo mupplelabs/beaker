@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html import escape
@@ -15,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 
 from app.config import get_settings
+from app.database import get_session_factory
 from app.models import (
     Item,
     Project,
@@ -176,6 +179,20 @@ class WikiSearchHit:
     page_type: str
     updated_at: datetime | None = None
     rank: float = 0.0
+    title_html: Markup | None = None
+    section_title: str | None = None
+    section_anchor: str | None = None
+    context_snippets: list[Markup] = field(default_factory=list)
+
+
+@dataclass
+class GuideSectionSummary:
+    guide_slug: str
+    guide_title: str
+    title: str
+    anchor: str
+    excerpt: str
+    snippet_html: Markup | None = None
 
 
 @dataclass
@@ -244,6 +261,106 @@ class WikiIndexService:
     OKF-aligned file-backed LMWiki & SQLite FTS5 knowledge base service (SPEC.md 5.4 & Module I).
     Plain Markdown files with YAML frontmatter under `./data/wiki/*.md` remain the single source of truth.
     """
+
+    _wiki_file_signatures: dict[str, tuple[int, int]] = {}
+    _guide_file_signatures: dict[str, tuple[int, int]] = {}
+    _watcher_task: asyncio.Task[None] | None = None
+    _watcher_stop_event: asyncio.Event | None = None
+    _watcher_wake_event: asyncio.Event | None = None
+
+    @classmethod
+    def clear_stat_cache(cls) -> None:
+        cls._wiki_file_signatures.clear()
+        cls._guide_file_signatures.clear()
+
+    @classmethod
+    async def get_sync_interval_seconds(cls, session: AsyncSession) -> int:
+        from app.services.settings_service import SettingsService
+
+        return await SettingsService.get_wiki_sync_interval_seconds(session)
+
+    @classmethod
+    def notify_watcher_config_changed(cls) -> None:
+        if cls._watcher_wake_event is not None:
+            cls._watcher_wake_event.set()
+
+    @classmethod
+    def is_background_watcher_running(cls) -> bool:
+        return cls._watcher_task is not None and not cls._watcher_task.done()
+
+    @classmethod
+    async def run_background_sync_once(cls) -> dict[str, int] | None:
+        """Run one incremental sync tick if `wiki_sync_interval_seconds > 0`."""
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            interval = await cls.get_sync_interval_seconds(session)
+            if interval <= 0:
+                return None
+            return await cls.sync_all(session, force=False)
+
+    @classmethod
+    async def _background_watcher_loop(cls) -> None:
+        stop_ev = cls._watcher_stop_event
+        wake_ev = cls._watcher_wake_event
+        if stop_ev is None or wake_ev is None:
+            return
+        while not stop_ev.is_set():
+            interval = 60
+            try:
+                session_factory = get_session_factory()
+                async with session_factory() as session:
+                    interval = await cls.get_sync_interval_seconds(session)
+            except Exception as exc:
+                logger.debug("Wiki background watcher interval lookup skipped: %s", exc)
+
+            wake_ev.clear()
+            if stop_ev.is_set():
+                break
+
+            if interval <= 0:
+                await wake_ev.wait()
+                continue
+
+            timed_out = False
+            try:
+                await asyncio.wait_for(wake_ev.wait(), timeout=float(interval))
+            except asyncio.TimeoutError:
+                timed_out = True
+
+            if stop_ev.is_set():
+                break
+            if timed_out:
+                try:
+                    await cls.run_background_sync_once()
+                except Exception as exc:
+                    logger.warning("Wiki background sync tick failed: %s", exc)
+
+    @classmethod
+    def start_background_watcher(cls) -> asyncio.Task[None]:
+        if cls._watcher_task is not None and not cls._watcher_task.done():
+            return cls._watcher_task
+        cls._watcher_stop_event = asyncio.Event()
+        cls._watcher_wake_event = asyncio.Event()
+        cls._watcher_task = asyncio.create_task(
+            cls._background_watcher_loop(),
+            name="lmwiki-background-sync",
+        )
+        return cls._watcher_task
+
+    @classmethod
+    async def stop_background_watcher(cls) -> None:
+        if cls._watcher_stop_event is not None:
+            cls._watcher_stop_event.set()
+        if cls._watcher_wake_event is not None:
+            cls._watcher_wake_event.set()
+        task = cls._watcher_task
+        cls._watcher_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        cls._watcher_stop_event = None
+        cls._watcher_wake_event = None
 
     @staticmethod
     def get_wiki_dir() -> Path:
@@ -510,20 +627,49 @@ class WikiIndexService:
         return page
 
     @classmethod
-    async def sync_static_guides(cls, session: AsyncSession) -> int:
-        """Index static app help guides (`docs/user_guide_{en,de}.md`) into SQLite FTS5."""
+    async def _sync_static_guides_incremental(
+        cls,
+        session: AsyncSession,
+        *,
+        force: bool = False,
+    ) -> tuple[int, int]:
+        """Incrementally index `docs/user_guide_{en,de}.md` into SQLite FTS5 using `(mtime_ns, st_size)`."""
         await cls._ensure_fts_table(session)
         docs_dir = cls.get_docs_dir()
-        indexed = 0
+        existing_guide_ids = {
+            str(r[0])
+            for r in (
+                await session.execute(
+                    text("SELECT doc_id FROM document_index WHERE source_type = 'user_guide'")
+                )
+            ).all()
+        }
+        present = 0
+        synced = 0
         for guide_slug in ("user_guide_en", "user_guide_de"):
             guide_path = docs_dir / f"{guide_slug}.md"
+            path_key = str(guide_path.resolve())
             doc_id = f"guide:{guide_slug}"
             if not guide_path.exists():
-                await session.execute(
-                    text("DELETE FROM document_index WHERE doc_id = :doc_id"),
-                    {"doc_id": doc_id},
-                )
+                cls._guide_file_signatures.pop(path_key, None)
+                if doc_id in existing_guide_ids:
+                    await session.execute(
+                        text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                        {"doc_id": doc_id},
+                    )
+                    synced += 1
                 continue
+
+            present += 1
+            stat = guide_path.stat()
+            sig = (int(stat.st_mtime_ns), int(stat.st_size))
+            if (
+                not force
+                and doc_id in existing_guide_ids
+                and cls._guide_file_signatures.get(path_key) == sig
+            ):
+                continue
+
             raw_md = guide_path.read_text(encoding="utf-8")
             parsed = cls.parse_markdown_document(raw_md, fallback_slug=guide_slug)
             await cls._upsert_fts_entry(
@@ -535,15 +681,25 @@ class WikiIndexService:
                 body=parsed.body,
                 tags=parsed.tags,
             )
-            indexed += 1
-        return indexed
+            cls._guide_file_signatures[path_key] = sig
+            synced += 1
+        return present, synced
+
+    @classmethod
+    async def sync_static_guides(cls, session: AsyncSession, *, force: bool = True) -> int:
+        """Index static app help guides (`docs/user_guide_{en,de}.md`) into SQLite FTS5."""
+        present, _synced = await cls._sync_static_guides_incremental(session, force=force)
+        return present
 
     @classmethod
     async def sync_all(cls, session: AsyncSession, *, force: bool = False) -> dict[str, int]:
         """
-        Synchronize `./data/wiki/*.md` files and static user guides (`docs/user_guide_{en,de}.md`)
-        into `WikiPage`, `WikiLink`, and SQLite FTS5 `document_index`.
+        Incrementally synchronize `./data/wiki/*.md` files and static user guides
+        (`docs/user_guide_{en,de}.md`) via `(mtime_ns, st_size)` checks into `WikiPage`,
+        `WikiLink`, and SQLite FTS5 `document_index`.
         """
+        if force:
+            cls.clear_stat_cache()
         await cls._ensure_fts_table(session)
         wiki_dir = cls.get_wiki_dir()
         existing_pages = {
@@ -552,14 +708,33 @@ class WikiIndexService:
         }
 
         disk_slugs: set[str] = set()
+        seen_paths: set[str] = set()
         synced_pages = 0
 
         for md_file in sorted(wiki_dir.glob("*.md")):
             if md_file.name.startswith((".", "_")):
                 continue
             try:
+                path_key = str(md_file.resolve())
+                seen_paths.add(path_key)
                 stat = md_file.stat()
                 mtime_ns = int(stat.st_mtime_ns)
+                file_size = int(stat.st_size)
+                sig = (mtime_ns, file_size)
+
+                stem_slug = slugify_wiki_id(md_file.stem, fallback="")
+                if stem_slug and not force:
+                    prev = existing_pages.get(stem_slug)
+                    cached_sig = cls._wiki_file_signatures.get(path_key)
+                    if prev is not None and prev.file_mtime_ns == mtime_ns and mtime_ns > 0:
+                        if cached_sig is None:
+                            cls._wiki_file_signatures[path_key] = sig
+                            disk_slugs.add(stem_slug)
+                            continue
+                        if cached_sig == sig:
+                            disk_slugs.add(stem_slug)
+                            continue
+
                 mtime_dt = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc)
                 raw_text = md_file.read_text(encoding="utf-8")
                 parsed = cls.parse_markdown_document(
@@ -567,22 +742,25 @@ class WikiIndexService:
                     fallback_slug=md_file.stem,
                     fallback_mtime=mtime_dt,
                 )
-                file_slug = slugify_wiki_id(md_file.stem, fallback=parsed.slug)
+                file_slug = stem_slug or slugify_wiki_id(md_file.stem, fallback=parsed.slug)
                 parsed.slug = file_slug
                 disk_slugs.add(file_slug)
-
-                prev = existing_pages.get(file_slug)
-                if not force and prev is not None and prev.file_mtime_ns == mtime_ns and mtime_ns > 0:
-                    continue
 
                 await cls._upsert_parsed_page_in_db(
                     session,
                     parsed,
                     file_mtime_ns=mtime_ns,
                 )
+                cls._wiki_file_signatures[path_key] = sig
                 synced_pages += 1
             except Exception as exc:
                 logger.warning("Failed to sync wiki file %s: %s", md_file, exc)
+
+        # Clean stale path signatures for removed files in this wiki_dir
+        wiki_root_prefix = str(wiki_dir.resolve())
+        for cached_key in list(cls._wiki_file_signatures.keys()):
+            if cached_key.startswith(wiki_root_prefix) and cached_key not in seen_paths:
+                cls._wiki_file_signatures.pop(cached_key, None)
 
         # Prune DB rows whose `.md` file was deleted from disk
         removed = 0
@@ -599,13 +777,17 @@ class WikiIndexService:
             )
             removed += 1
 
-        guides_count = await cls.sync_static_guides(session)
+        guides_present, guides_synced = await cls._sync_static_guides_incremental(
+            session,
+            force=force,
+        )
         await session.commit()
         return {
             "synced_pages": synced_pages,
             "total_pages": len(disk_slugs),
             "removed_pages": removed,
-            "guides_indexed": guides_count,
+            "guides_indexed": guides_present,
+            "synced_guides": guides_synced,
         }
 
     @classmethod
@@ -685,6 +867,7 @@ class WikiIndexService:
         orig_clean = slugify_wiki_id(original_slug, fallback="") if original_slug else ""
         if orig_clean and orig_clean != resolved_slug:
             old_path = cls.resolve_page_path(orig_clean)
+            cls._wiki_file_signatures.pop(str(old_path.resolve()), None)
             if old_path.exists():
                 old_path.unlink()
             await session.execute(delete(WikiLink).where(WikiLink.source_slug == orig_clean))
@@ -697,7 +880,9 @@ class WikiIndexService:
         tmp_path = md_path.with_suffix(".md.tmp")
         tmp_path.write_text(serialized, encoding="utf-8")
         tmp_path.replace(md_path)
-        mtime_ns = int(md_path.stat().st_mtime_ns)
+        st = md_path.stat()
+        mtime_ns = int(st.st_mtime_ns)
+        cls._wiki_file_signatures[str(md_path.resolve())] = (mtime_ns, int(st.st_size))
 
         page = await cls._upsert_parsed_page_in_db(
             session,
@@ -714,6 +899,7 @@ class WikiIndexService:
         if not safe_slug:
             return False
         md_path = cls.resolve_page_path(safe_slug)
+        cls._wiki_file_signatures.pop(str(md_path.resolve()), None)
         existed = md_path.exists()
         if existed:
             md_path.unlink()
@@ -822,13 +1008,159 @@ class WikiIndexService:
         )
 
     @staticmethod
-    def build_fts5_match_query(raw_query: str) -> str:
-        """Convert arbitrary user search input into a syntax-error-proof SQLite FTS5 prefix query."""
+    def extract_search_tokens(raw_query: str) -> list[str]:
         tokens = re.findall(r"[\w]+", (raw_query or "").strip(), flags=re.UNICODE)
-        clean_tokens = [tok.replace('"', "") for tok in tokens if tok.replace('"', "")]
+        return [tok.replace('"', "") for tok in tokens if tok.replace('"', "")][:12]
+
+    @classmethod
+    def build_fts5_match_query(cls, raw_query: str, *, operator: str = "AND") -> str:
+        """Convert arbitrary user search input into a syntax-error-proof SQLite FTS5 prefix query."""
+        clean_tokens = cls.extract_search_tokens(raw_query)
         if not clean_tokens:
             return ""
-        return " AND ".join(f'"{tok}"*' for tok in clean_tokens[:12])
+        joiner = " OR " if operator.upper() == "OR" else " AND "
+        return joiner.join(f'"{tok}"*' for tok in clean_tokens)
+
+    @classmethod
+    def highlight_query_terms(cls, raw_text: str, query: str) -> Markup:
+        """Safely HTML-escape `raw_text` and wrap prefix matches of `query` tokens in `<mark>`."""
+        text_val = str(raw_text or "")
+        tokens = sorted(set(cls.extract_search_tokens(query)), key=len, reverse=True)
+        if not tokens or not text_val:
+            return Markup(escape(text_val))
+        pattern = re.compile(
+            "(" + "|".join(re.escape(tok) + r"[\w]*" for tok in tokens) + ")",
+            flags=re.IGNORECASE | re.UNICODE,
+        )
+        parts: list[str] = []
+        last = 0
+        for m in pattern.finditer(text_val):
+            parts.append(escape(text_val[last : m.start()]))
+            parts.append(f"<mark>{escape(m.group(0))}</mark>")
+            last = m.end()
+        parts.append(escape(text_val[last:]))
+        return Markup("".join(parts))
+
+    @classmethod
+    def _extract_context_for_query(
+        cls,
+        body_text: str,
+        query: str,
+        *,
+        max_snippets: int = 2,
+    ) -> tuple[str | None, str | None, list[Markup]]:
+        """
+        Scan Markdown lines (analogous to Obsidian Search) to find the nearest section heading
+        and 1-2 clean contextual text snippets with `<mark>` highlighting.
+        """
+        tokens = cls.extract_search_tokens(query)
+        if not body_text or not tokens:
+            return None, None, []
+
+        tok_re = re.compile(
+            "(" + "|".join(re.escape(t) + r"[\w]*" for t in sorted(set(tokens), key=len, reverse=True)) + ")",
+            flags=re.IGNORECASE | re.UNICODE,
+        )
+        lines = body_text.replace("\r\n", "\n").split("\n")
+        curr_heading: str | None = None
+        curr_anchor: str | None = None
+        matched_heading: str | None = None
+        matched_anchor: str | None = None
+        snippets: list[Markup] = []
+        in_fence = False
+
+        for idx, raw_ln in enumerate(lines):
+            s = raw_ln.strip()
+            if s.startswith("```"):
+                in_fence = not in_fence
+                continue
+            if not s:
+                continue
+            if not in_fence:
+                hm = re.match(r"^(#{1,4})\s+(.+?)\s*$", s)
+                if hm:
+                    h_txt = hm.group(2).strip()
+                    curr_heading = h_txt
+                    curr_anchor = slugify_wiki_id(h_txt, fallback=f"sec-{idx}")
+                    if tok_re.search(h_txt) and matched_heading is None:
+                        matched_heading = curr_heading
+                        matched_anchor = curr_anchor
+                    continue
+
+            clean_ln = re.sub(r"\[\[(?:[^|\]]+\|)?([^\]]+)\]\]", r"\1", s)
+            clean_ln = re.sub(r"^>\s*(?:\[![A-Za-z_-]+\][+-]?\s*)?", "", clean_ln)
+            clean_ln = re.sub(r"^[-*+]\s+(?:\[[ xX]\]\s+)?", "", clean_ln)
+            clean_ln = re.sub(r"^\d+\.\s+", "", clean_ln)
+            clean_ln = clean_ln.replace("**", "").replace("__", "").strip()
+            if not clean_ln or _is_table_divider(clean_ln):
+                continue
+
+            m = tok_re.search(clean_ln)
+            if not m:
+                continue
+
+            if matched_heading is None and curr_heading is not None:
+                matched_heading = curr_heading
+                matched_anchor = curr_anchor
+
+            if len(clean_ln) > 136:
+                start = max(0, m.start() - 48)
+                end = min(len(clean_ln), m.end() + 72)
+                excerpt = ("… " if start > 0 else "") + clean_ln[start:end].strip() + (" …" if end < len(clean_ln) else "")
+            else:
+                excerpt = clean_ln
+
+            snippets.append(cls.highlight_query_terms(excerpt, query))
+            if len(snippets) >= max_snippets:
+                break
+
+        return matched_heading, matched_anchor, snippets
+
+    @classmethod
+    def extract_guide_sections(cls, guide_slug: str) -> list[GuideSectionSummary]:
+        """Parse `##` sections of a static user guide for quick jumps and 0-hit fallbacks."""
+        doc = cls.read_static_guide(guide_slug)
+        if doc is None:
+            return []
+        lines = (doc.body or "").replace("\r\n", "\n").split("\n")
+        sections: list[GuideSectionSummary] = []
+        curr_title: str | None = None
+        curr_anchor: str = ""
+        curr_excerpt_lines: list[str] = []
+
+        def _flush() -> None:
+            if not curr_title:
+                return
+            excerpt = " ".join(curr_excerpt_lines).strip()
+            if len(excerpt) > 130:
+                excerpt = excerpt[:127].rstrip() + "…"
+            sections.append(
+                GuideSectionSummary(
+                    guide_slug=guide_slug,
+                    guide_title=doc.title,
+                    title=curr_title,
+                    anchor=curr_anchor,
+                    excerpt=excerpt,
+                )
+            )
+
+        for idx, ln in enumerate(lines):
+            s = ln.strip()
+            hm = re.match(r"^##\s+(.+?)\s*$", s)
+            if hm:
+                _flush()
+                curr_title = hm.group(1).strip()
+                curr_anchor = slugify_wiki_id(curr_title, fallback=f"sec-{idx}")
+                curr_excerpt_lines = []
+                continue
+            if curr_title and s and not s.startswith(("#", "```")):
+                clean_s = re.sub(r"^[-*+]\s+|^\d+\.\s+", "", s)
+                clean_s = clean_s.replace("**", "").replace("`", "")
+                if len(" ".join(curr_excerpt_lines)) < 140:
+                    curr_excerpt_lines.append(clean_s)
+
+        _flush()
+        return sections
 
     @classmethod
     async def list_pages(
@@ -896,7 +1228,8 @@ class WikiIndexService:
                 title,
                 snippet(document_index, 4, '[[MARK_OPEN]]', '[[MARK_CLOSE]]', ' … ', 24) AS snip,
                 tags,
-                bm25(document_index, 0.0, 0.0, 0.0, 5.0, 1.0, 2.5) AS score
+                bm25(document_index, 0.0, 0.0, 0.0, 5.0, 1.0, 2.5) AS score,
+                body
             FROM document_index
             WHERE {' AND '.join(where_clauses)}
             ORDER BY score ASC
@@ -913,7 +1246,7 @@ class WikiIndexService:
 
         tag_needle = tag.strip().lower() if (tag and tag.strip()) else ""
         hits: list[WikiSearchHit] = []
-        for doc_id, s_type, slug, title, raw_snip, raw_tags, score in rows:
+        for doc_id, s_type, slug, title, raw_snip, raw_tags, score, raw_body in rows:
             page_obj = pages_by_slug.get(slug) if s_type == "wiki" else None
             eff_type = page_obj.page_type if page_obj is not None else "guide"
             if page_type and page_type in VALID_WIKI_PAGE_TYPES:
@@ -927,10 +1260,20 @@ class WikiIndexService:
             if tag_needle and not any(t.lower() == tag_needle for t in eff_tags):
                 continue
 
+            sec_title, sec_anchor, ctx_snippets = cls._extract_context_for_query(
+                str(raw_body or ""),
+                query,
+                max_snippets=2,
+            )
             escaped_snip = escape(str(raw_snip or ""))
             safe_snip = Markup(
                 escaped_snip.replace("[[MARK_OPEN]]", "<mark>").replace("[[MARK_CLOSE]]", "</mark>")
             )
+            if ctx_snippets and "<mark>" not in str(safe_snip):
+                safe_snip = ctx_snippets[0]
+            elif not ctx_snippets and str(safe_snip).strip():
+                ctx_snippets = [safe_snip]
+
             hits.append(
                 WikiSearchHit(
                     doc_id=str(doc_id),
@@ -942,9 +1285,131 @@ class WikiIndexService:
                     page_type=eff_type,
                     updated_at=page_obj.updated_at if page_obj is not None else None,
                     rank=float(score or 0.0),
+                    title_html=cls.highlight_query_terms(str(title), query),
+                    section_title=sec_title,
+                    section_anchor=sec_anchor,
+                    context_snippets=ctx_snippets,
                 )
             )
         return hits
+
+    @classmethod
+    async def get_guide_fallback_suggestions(
+        cls,
+        session: AsyncSession,
+        *,
+        query: str = "",
+        locale: str = "en",
+        limit: int = 3,
+    ) -> list[GuideSectionSummary]:
+        """
+        Return direct User Guide hits / sections when a wiki search or filter yields 0 matches.
+        """
+        preferred_slug = "user_guide_de" if locale == "de" else "user_guide_en"
+        clean_q = (query or "").strip()
+
+        if clean_q:
+            await cls._ensure_fts_table(session)
+            for op in ("AND", "OR"):
+                fts_expr = cls.build_fts5_match_query(clean_q, operator=op)
+                if not fts_expr:
+                    break
+                rows = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT slug, title, body
+                            FROM document_index
+                            WHERE source_type = 'user_guide' AND document_index MATCH :fts_query
+                            ORDER BY CASE WHEN slug = :pref THEN 0 ELSE 1 END, bm25(document_index) ASC
+                            LIMIT :lim
+                            """
+                        ),
+                        {"fts_query": fts_expr, "pref": preferred_slug, "lim": limit},
+                    )
+                ).all()
+                if rows:
+                    matched_suggestions: list[GuideSectionSummary] = []
+                    for g_slug, g_title, g_body in rows:
+                        sec_title, sec_anchor, ctx_snips = cls._extract_context_for_query(
+                            str(g_body or ""),
+                            clean_q,
+                            max_snippets=2,
+                        )
+                        snip = ctx_snips[0] if ctx_snips else cls.highlight_query_terms(str(g_title), clean_q)
+                        matched_suggestions.append(
+                            GuideSectionSummary(
+                                guide_slug=str(g_slug),
+                                guide_title=str(g_title),
+                                title=sec_title or str(g_title),
+                                anchor=sec_anchor or "",
+                                excerpt="",
+                                snippet_html=snip,
+                            )
+                        )
+                        if len(matched_suggestions) >= limit:
+                            break
+                    if matched_suggestions:
+                        return matched_suggestions
+
+        sections = cls.extract_guide_sections(preferred_slug)
+        if not sections and preferred_slug != "user_guide_en":
+            sections = cls.extract_guide_sections("user_guide_en")
+        return sections[:limit]
+
+    @classmethod
+    async def toggle_checklist_item(
+        cls,
+        session: AsyncSession,
+        *,
+        slug: str,
+        task_index: int,
+        checked: bool,
+    ) -> WikiPage | None:
+        """Persist an interactive task-list checkbox toggle directly to `./data/wiki/<slug>.md`."""
+        if task_index < 0:
+            return None
+        doc = cls.read_page_document(slug)
+        if doc is None:
+            return None
+
+        lines = (doc.body or "").replace("\r\n", "\n").split("\n")
+        in_fence = False
+        curr_idx = 0
+        updated = False
+
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            m = re.match(r"^(\s*[-*+]\s+\[)([ xX])(\]\s+.*)$", line)
+            if m:
+                if curr_idx == task_index:
+                    mark_char = "x" if checked else " "
+                    lines[i] = f"{m.group(1)}{mark_char}{m.group(3)}"
+                    updated = True
+                    break
+                curr_idx += 1
+
+        if not updated:
+            return await session.get(WikiPage, doc.slug)
+
+        return await cls.save_page(
+            session,
+            slug=doc.slug,
+            original_slug=doc.slug,
+            title=doc.title,
+            body="\n".join(lines),
+            page_type=doc.page_type,
+            tags=doc.tags,
+            linked_item_ids=doc.linked_item_ids,
+            linked_project_ids=doc.linked_project_ids,
+            linked_location_ids=doc.linked_location_ids,
+            sources=doc.sources,
+        )
 
     @classmethod
     async def get_backlinks_for_page(cls, session: AsyncSession, target_slug: str) -> list[WikiPage]:
@@ -1012,6 +1477,8 @@ class WikiIndexService:
         extra_location_ids: list[int] | None = None,
         locale: str = "en",
         t: Callable[..., str] | None = None,
+        page_slug: str | None = None,
+        interactive_tasks: bool = False,
     ) -> tuple[Markup, RenderedEntityCards]:
         """
         Render Markdown body into safe HTML while resolving `[[slug]]`, `[[item:<id>]]`,
@@ -1170,7 +1637,16 @@ class WikiIndexService:
                 f'data-wiki-slug="{escape(parsed.target_id)}">{lbl} +</a>'
             )
 
-        html_out = _render_markdown_blocks(body or "", _render_wikilink_chip)
+        copy_label = t("wiki.copy_code_btn") if t is not None else "Copy"
+        copied_label = t("wiki.copied_code_btn") if t is not None else "Copied"
+        html_out = _render_markdown_blocks(
+            body or "",
+            _render_wikilink_chip,
+            page_slug=page_slug,
+            interactive_tasks=interactive_tasks,
+            copy_label=copy_label,
+            copied_label=copied_label,
+        )
         entity_cards = RenderedEntityCards(
             items=[item_summaries[iid] for iid in item_ids if iid in item_summaries],
             projects=[projects_by_id[pid] for pid in project_ids if pid in projects_by_id],
@@ -1266,11 +1742,74 @@ def _split_table_row(line: str) -> list[str]:
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
-def _render_markdown_blocks(body: str, wikilink_renderer: Callable[[str], str]) -> str:
+_SYNTAX_TOKEN_RE = re.compile(
+    r"(?P<comment>//[^\n]*|/\*[\s\S]*?\*/|#[^\n]*)"
+    r"|(?P<str>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')"
+    r"|(?P<num>\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?(?:[kKmMuUnNpP]?[HzVAWFΩ]?)\b)"
+    r"|(?P<kw>\b(?:def|class|async|await|return|import|from|if|elif|else|for|while|try|except|with|as|pass|break|continue|True|False|None|void|int|float|double|char|bool|uint8_t|uint16_t|uint32_t|int32_t|const|static|struct|enum|switch|case|true|false|null|let|var|function|export)\b)"
+)
+
+_CALLOUT_TONE_MAP: dict[str, tuple[str, str]] = {
+    "note": ("note", "NOTE"),
+    "info": ("note", "INFO"),
+    "tip": ("tip", "TIP"),
+    "hint": ("tip", "TIP"),
+    "success": ("tip", "SUCCESS"),
+    "check": ("tip", "CHECK"),
+    "important": ("important", "IMPORTANT"),
+    "example": ("important", "EXAMPLE"),
+    "warning": ("warning", "WARNING"),
+    "warn": ("warning", "WARNING"),
+    "attention": ("warning", "WARNING"),
+    "caution": ("caution", "CAUTION"),
+    "danger": ("caution", "DANGER"),
+    "error": ("caution", "ERROR"),
+}
+
+
+def _highlight_code_syntax(code_text: str, lang: str) -> str:
+    """Safe single-pass syntax highlighter for workshop code blocks (zero XSS, zero external JS)."""
+    low_lang = (lang or "").strip().lower()
+    if low_lang in ("text", "plain", "txt", "ascii"):
+        return escape(code_text)
+
+    out_parts: list[str] = []
+    pos = 0
+    for m in _SYNTAX_TOKEN_RE.finditer(code_text):
+        if m.start() > pos:
+            out_parts.append(escape(code_text[pos : m.start()]))
+        tok_text = escape(m.group(0))
+        kind = m.lastgroup
+        if kind == "comment":
+            out_parts.append(f'<span class="wiki-tok-comment">{tok_text}</span>')
+        elif kind == "str":
+            out_parts.append(f'<span class="wiki-tok-str">{tok_text}</span>')
+        elif kind == "num":
+            out_parts.append(f'<span class="wiki-tok-num">{tok_text}</span>')
+        elif kind == "kw":
+            out_parts.append(f'<span class="wiki-tok-kw">{tok_text}</span>')
+        else:
+            out_parts.append(tok_text)
+        pos = m.end()
+    if pos < len(code_text):
+        out_parts.append(escape(code_text[pos:]))
+    return "".join(out_parts)
+
+
+def _render_markdown_blocks(
+    body: str,
+    wikilink_renderer: Callable[[str], str],
+    *,
+    page_slug: str | None = None,
+    interactive_tasks: bool = False,
+    copy_label: str = "Copy",
+    copied_label: str = "Copied",
+) -> str:
     lines = (body or "").replace("\r\n", "\n").split("\n")
     out: list[str] = []
     i = 0
     n = len(lines)
+    task_counter = 0
 
     while i < n:
         line = lines[i]
@@ -1280,9 +1819,10 @@ def _render_markdown_blocks(body: str, wikilink_renderer: Callable[[str], str]) 
             i += 1
             continue
 
-        # Fenced code block
+        # Fenced syntax code block with Copy button
         if stripped.startswith("```"):
-            lang = escape(stripped[3:].strip())
+            raw_lang = stripped[3:].strip()
+            lang = escape(raw_lang)
             code_lines: list[str] = []
             i += 1
             while i < n and not lines[i].strip().startswith("```"):
@@ -1290,10 +1830,30 @@ def _render_markdown_blocks(body: str, wikilink_renderer: Callable[[str], str]) 
                 i += 1
             if i < n:
                 i += 1
-            lang_badge = f'<div class="wiki-code-lang mono">{lang}</div>' if lang else ""
-            code_escaped = escape("\n".join(code_lines))
+            raw_code = "\n".join(code_lines)
+            highlighted_code = _highlight_code_syntax(raw_code, raw_lang)
+            disp_lang = lang if lang else "code"
+            safe_copy = escape(copy_label, quote=True)
+            safe_copied = escape(copied_label, quote=True)
+            copy_js = (
+                "const b=this,c=b.closest('.wiki-code-block')?.querySelector('code');"
+                "if(c&&navigator.clipboard){navigator.clipboard.writeText(c.textContent||'');"
+                "const s=b.querySelector('.wiki-copy-lbl');if(s){s.textContent=b.dataset.copiedLabel||'Copied';"
+                "b.classList.add('is-copied');"
+                "setTimeout(()=>{s.textContent=b.dataset.copyLabel||'Copy';b.classList.remove('is-copied');},1400);}}"
+            )
             out.append(
-                f'<div class="wiki-code-block">{lang_badge}<pre class="mono"><code>{code_escaped}</code></pre></div>'
+                f'<div class="wiki-code-block" data-code-lang="{disp_lang}">'
+                f'<div class="wiki-code-header">'
+                f'<span class="wiki-code-lang mono">{disp_lang}</span>'
+                f'<button type="button" class="wiki-code-copy-btn mono" data-testid="wiki-copy-code-btn" '
+                f'data-copy-label="{safe_copy}" data-copied-label="{safe_copied}" '
+                f'aria-label="{safe_copy}" title="{safe_copy}" onclick="{copy_js}">'
+                f'<span class="wiki-copy-lbl">{escape(copy_label)}</span>'
+                f"</button>"
+                f"</div>"
+                f'<pre class="mono"><code>{highlighted_code}</code></pre>'
+                f"</div>"
             )
             continue
 
@@ -1340,17 +1900,40 @@ def _render_markdown_blocks(body: str, wikilink_renderer: Callable[[str], str]) 
             )
             continue
 
-        # Blockquote
+        # Obsidian / GitHub Callout Block (`> [!NOTE] ...`) or Standard Blockquote
         if stripped.startswith(">"):
             q_lines: list[str] = []
             while i < n and lines[i].strip().startswith(">"):
                 q_lines.append(re.sub(r"^\s*>\s?", "", lines[i]))
                 i += 1
-            q_html = "<br>".join(_render_inline_markdown(ql, wikilink_renderer) for ql in q_lines)
-            out.append(f'<blockquote class="wiki-quote">{q_html}</blockquote>')
+            co_match = re.match(r"^\[!([A-Za-z_-]+)\][+-]?(?:\s+(.*))?$", (q_lines[0] if q_lines else "").strip())
+            if co_match:
+                raw_kind = co_match.group(1).strip().lower()
+                custom_title = (co_match.group(2) or "").strip()
+                tone, badge_txt = _CALLOUT_TONE_MAP.get(raw_kind, ("note", raw_kind.upper()[:16]))
+                title_html = (
+                    f'<strong class="wiki-callout-title">{_render_inline_markdown(custom_title, wikilink_renderer)}</strong>'
+                    if custom_title
+                    else ""
+                )
+                body_lines = [ql for ql in q_lines[1:] if ql.strip() or len(q_lines) > 2]
+                body_html = "<br>".join(_render_inline_markdown(ql, wikilink_renderer) for ql in body_lines)
+                body_div = f'<div class="wiki-callout-body">{body_html}</div>' if body_html else ""
+                out.append(
+                    f'<div class="wiki-callout wiki-callout-{escape(tone)}" data-callout="{escape(raw_kind)}" role="note">'
+                    f'<div class="wiki-callout-header">'
+                    f'<span class="wiki-callout-badge mono">{escape(badge_txt)}</span>'
+                    f"{title_html}"
+                    f"</div>"
+                    f"{body_div}"
+                    f"</div>"
+                )
+            else:
+                q_html = "<br>".join(_render_inline_markdown(ql, wikilink_renderer) for ql in q_lines)
+                out.append(f'<blockquote class="wiki-quote">{q_html}</blockquote>')
             continue
 
-        # Unordered list & task checklist (- / * / +)
+        # Unordered list & interactive task checklist (- / * / +)
         if re.match(r"^[-*+]\s+", stripped):
             items_html: list[str] = []
             has_checks = False
@@ -1360,12 +1943,27 @@ def _render_markdown_blocks(body: str, wikilink_renderer: Callable[[str], str]) 
                 if chk:
                     has_checks = True
                     checked = chk.group(1).lower() == "x"
-                    chk_attr = ' checked disabled' if checked else ' disabled'
+                    t_idx = task_counter
+                    task_counter += 1
                     cls = "wiki-task-item is-checked" if checked else "wiki-task-item"
                     lbl = _render_inline_markdown(chk.group(2), wikilink_renderer)
-                    items_html.append(
-                        f'<li class="{cls}"><label><input type="checkbox"{chk_attr}> <span>{lbl}</span></label></li>'
-                    )
+                    if interactive_tasks and page_slug:
+                        chk_state = " checked" if checked else ""
+                        safe_slug = escape(page_slug, quote=True)
+                        items_html.append(
+                            f'<li class="{cls}" data-task-item="{t_idx}">'
+                            f"<label>"
+                            f'<input type="checkbox" class="wiki-task-checkbox" '
+                            f'data-task-index="{t_idx}" data-wiki-slug="{safe_slug}"{chk_state} '
+                            f'onchange="window.beakerToggleWikiTask && window.beakerToggleWikiTask(this)"> '
+                            f"<span>{lbl}</span>"
+                            f"</label></li>"
+                        )
+                    else:
+                        chk_attr = " checked disabled" if checked else " disabled"
+                        items_html.append(
+                            f'<li class="{cls}" data-task-item="{t_idx}"><label><input type="checkbox"{chk_attr}> <span>{lbl}</span></label></li>'
+                        )
                 else:
                     items_html.append(f"<li>{_render_inline_markdown(item_raw, wikilink_renderer)}</li>")
                 i += 1

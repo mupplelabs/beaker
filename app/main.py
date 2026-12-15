@@ -72,9 +72,13 @@ async def lifespan(_app: FastAPI):
         await InventoryService.bootstrap_starter_taxonomy(session)
         await WikiIndexService.sync_all(session)
 
-    yield
-    LocationHardwareService.cancel_all_auto_off()
-    await dispose_engine()
+    WikiIndexService.start_background_watcher()
+    try:
+        yield
+    finally:
+        await WikiIndexService.stop_background_watcher()
+        LocationHardwareService.cancel_all_auto_off()
+        await dispose_engine()
 
 
 def create_app() -> FastAPI:

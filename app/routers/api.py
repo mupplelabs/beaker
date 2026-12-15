@@ -1145,6 +1145,8 @@ async def update_kiosk_settings_api(
     }
     if body.auth_allow_guest is not None:
         updates["auth.allow_guest"] = body.auth_allow_guest
+    if body.wiki_sync_interval_seconds is not None:
+        updates["wiki_sync_interval_seconds"] = max(0, min(86400, int(body.wiki_sync_interval_seconds)))
     await SettingsService.update_many(
         session,
         updates,

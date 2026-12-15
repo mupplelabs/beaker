@@ -87,6 +87,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "plugins.states",
         "plugins.disabled",
         "dashboard.default_layout",
+        "wiki_sync_interval_seconds",
+        "wiki.sync_interval_seconds",
     }
 )
 
@@ -127,6 +129,7 @@ class EffectiveKioskConfig:
     kiosk_force_touch_mode: bool = False
     auth_allow_guest: bool = True
     error_banner_style: Literal["standard", "guru"] = "guru"
+    wiki_sync_interval_seconds: int = 60
 
 
 @dataclass
@@ -227,9 +230,22 @@ class SettingsService:
         updates: dict[str, Any],
         user_id: int | None,
     ) -> None:
+        wiki_interval_touched = False
         for k, v in updates.items():
-            await cls.set_setting(session, key=k, value=v, user_id=user_id)
+            eff_key = "wiki_sync_interval_seconds" if k == "wiki.sync_interval_seconds" else k
+            eff_val = v
+            if eff_key == "wiki_sync_interval_seconds":
+                try:
+                    eff_val = max(0, min(86400, int(v)))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("wiki_sync_interval_seconds must be an integer >= 0.") from exc
+                wiki_interval_touched = True
+            await cls.set_setting(session, key=eff_key, value=eff_val, user_id=user_id)
         await session.commit()
+        if wiki_interval_touched:
+            from app.services.wiki_service import WikiIndexService
+
+            WikiIndexService.notify_watcher_config_changed()
 
     @classmethod
     def _resolve_active_provider(cls, rows: dict[str, SystemSetting]) -> LLMProviderName:
@@ -481,6 +497,20 @@ class SettingsService:
             else "guru"
         )
 
+        wiki_sync_raw = (
+            rows["wiki_sync_interval_seconds"].value_json
+            if "wiki_sync_interval_seconds" in rows
+            else (
+                rows["wiki.sync_interval_seconds"].value_json
+                if "wiki.sync_interval_seconds" in rows
+                else 60
+            )
+        )
+        try:
+            wiki_sync_sec = max(0, min(86400, int(wiki_sync_raw)))
+        except (TypeError, ValueError):
+            wiki_sync_sec = 60
+
         return EffectiveKioskConfig(
             label_default_format=label_fmt,
             kiosk_default_theme=theme,
@@ -489,7 +519,20 @@ class SettingsService:
             kiosk_force_touch_mode=bool(force_touch),
             auth_allow_guest=bool(auth_allow_guest),
             error_banner_style=error_banner_style,
+            wiki_sync_interval_seconds=wiki_sync_sec,
         )
+
+    @classmethod
+    async def get_wiki_sync_interval_seconds(cls, session: AsyncSession) -> int:
+        row = await session.get(SystemSetting, "wiki_sync_interval_seconds")
+        if row is None:
+            row = await session.get(SystemSetting, "wiki.sync_interval_seconds")
+        if row is None:
+            return 60
+        try:
+            return max(0, min(86400, int(row.value_json)))
+        except (TypeError, ValueError):
+            return 60
 
     @classmethod
     async def get_effective_partlens_config(cls, session: AsyncSession) -> EffectivePartLensConfig:
@@ -651,6 +694,7 @@ class SettingsService:
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
                 "auth.allow_guest": kiosk.auth_allow_guest,
+                "wiki_sync_interval_seconds": kiosk.wiki_sync_interval_seconds,
                 "appearance.error_banner_style": kiosk.error_banner_style,
                 "appearance.guru_meditation_enabled": kiosk.error_banner_style == "guru",
                 "partlens.enabled": partlens.enabled,

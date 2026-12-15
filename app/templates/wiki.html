@@ -5,6 +5,7 @@
 <div
   class="wiki-workspace-root"
   x-data="{
+    canWriteWiki: {{ 'true' if can_write_wiki else 'false' }},
     importDragging: false,
     deleteConfirmOpen: false,
     handleDrop(ev) {
@@ -16,27 +17,20 @@
     }
   }"
 >
-  <div class="page-header">
+  <div class="page-header wiki-slim-header">
     <div>
       <h1>{{ t("wiki.heading") }}</h1>
       <p class="page-subtitle hide-on-mobile">{{ t("wiki.subheading") }}</p>
     </div>
 
-    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-      <form action="/wiki/sync" method="POST" style="margin: 0;">
-        <button type="submit" class="btn" title="{{ t('wiki.sync_disk_hint') }}">
-          {{ icon("refresh-cw", size=15) }}
-          <span>{{ t("wiki.sync_disk_btn") }}</span>
-        </button>
-      </form>
-
-      {% if can_write_wiki %}
+    {% if can_write_wiki %}
+      <div style="display: flex; gap: 8px; align-items: center;">
         <a href="/wiki/new" id="wiki-new-note-btn" class="btn btn-primary">
           {{ icon("plus", size=16) }}
           <span>{{ t("wiki.new_note_btn") }}</span>
         </a>
-      {% endif %}
-    </div>
+      </div>
+    {% endif %}
   </div>
 
   {% if wiki_saved %}
@@ -66,242 +60,45 @@
   {% endif %}
 
   <div class="wiki-master-detail">
-    <!-- Left Sidebar: FTS5 Search, Type & Tag Filters, Index List & .md Drag-and-Drop Import -->
-    <aside class="panel wiki-sidebar-panel" aria-label="{{ t('wiki.index_heading') }}">
-      <form
-        action="/wiki"
-        method="GET"
-        hx-get="/wiki"
-        hx-target="#wiki-index-results"
-        hx-trigger="submit, input changed delay:200ms from:#wiki-fts-search-input"
-        class="wiki-search-form"
-      >
-        <input type="hidden" name="type" value="{{ selected_type }}">
-        <input type="hidden" name="tag" value="{{ selected_tag }}">
-        <label for="wiki-fts-search-input" class="visually-hidden">{{ t("wiki.search_placeholder") }}</label>
-        <input
-          type="search"
-          id="wiki-fts-search-input"
-          name="q"
-          value="{{ wiki_q }}"
-          placeholder="{{ t('wiki.search_placeholder') }}"
-          autocomplete="off"
-          autocorrect="off"
-          spellcheck="false"
-        >
-        <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('dashboard.search_btn') }}" title="{{ t('dashboard.search_btn') }}">
-          {{ icon("search", size=16) }}
-        </button>
-      </form>
+    {% include "wiki/sidebar.html" %}
 
-      <!-- Page Type Filter Pills -->
-      <div class="wiki-filter-pills" role="group" aria-label="{{ t('wiki.filter_type_label') }}">
-        <a
-          href="/wiki{% if wiki_q %}?q={{ wiki_q | urlencode }}{% endif %}"
-          class="wiki-filter-pill {% if not selected_type %}is-active{% endif %}"
-        >{{ t("wiki.type_all") }}</a>
-        {% for pt in wiki_page_types %}
-          <a
-            href="/wiki?type={{ pt }}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}&tag={{ selected_tag | urlencode }}{% endif %}"
-            class="wiki-filter-pill {% if selected_type == pt %}is-active{% endif %}"
-          >{{ t("wiki.type_" ~ pt) }}</a>
-        {% endfor %}
-      </div>
-
-      {% if wiki_all_tags %}
-        <div class="wiki-tag-filter-bar" aria-label="{{ t('wiki.filter_tags_label') }}">
-          {% for tg_name, tg_cnt in wiki_all_tags[:14] %}
-            <a
-              href="/wiki?tag={{ '' if selected_tag == tg_name else (tg_name | urlencode) }}{% if selected_type %}&type={{ selected_type | urlencode }}{% endif %}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}"
-              class="wiki-tag-chip mono {% if selected_tag == tg_name %}is-active{% endif %}"
-            >#{{ tg_name }} <span style="opacity: 0.7;">({{ tg_cnt }})</span></a>
-          {% endfor %}
-        </div>
-      {% endif %}
-
-      <div id="wiki-index-results">
-        {% include "partials/wiki_index_list.html" %}
-      </div>
-
-      {% if can_write_wiki %}
-        <!-- Drag-and-Drop .md Import Zone -->
-        <form
-          x-ref="mdImportForm"
-          action="/wiki/import"
-          method="POST"
-          enctype="multipart/form-data"
-          class="wiki-import-dropzone"
-          :class="importDragging ? 'is-dragging' : ''"
-          @dragover.prevent="importDragging = true"
-          @dragleave.prevent="importDragging = false"
-          @drop.prevent="handleDrop($event)"
-          data-testid="wiki-md-import-dropzone"
-        >
-          <input
-            x-ref="mdUploadInput"
-            type="file"
-            id="wiki-md-file-input"
-            name="files"
-            accept=".md,.markdown,text/markdown,text/plain"
-            multiple
-            class="visually-hidden"
-            @change="$refs.mdImportForm.submit()"
-          >
-          <label for="wiki-md-file-input" class="wiki-import-label">
-            {{ icon("upload", size=16) }}
-            <div>
-              <strong>{{ t("wiki.import_drop_title") }}</strong>
-              <span>{{ t("wiki.import_drop_sub") }}</span>
-            </div>
-          </label>
-        </form>
-      {% endif %}
-    </aside>
-
-    <!-- Right Main Reader Stage -->
     <article class="panel wiki-reader-panel" aria-live="polite">
       {% if active_doc %}
-        <header class="wiki-reader-header">
-          <div style="min-inline-size: 0; flex: 1;">
-            <div class="wiki-reader-badges">
-              {% if is_static_guide %}
-                <span class="badge badge-info mono">{{ t("wiki.source_guide_badge") }}</span>
-                <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">docs/{{ active_doc.slug }}.md</span>
-              {% else %}
-                <span class="badge badge-info mono">{{ t("wiki.type_" ~ active_doc.page_type) }}</span>
-                <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">data/wiki/{{ active_doc.slug }}.md</span>
-              {% endif %}
-              {% if active_doc.updated_at %}
-                <span class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
-                  · {{ t("wiki.updated_label") }} {{ active_doc.updated_at.strftime("%Y-%m-%d %H:%M") }}
-                </span>
-              {% endif %}
-            </div>
-
-            <h2 class="wiki-reader-title">{{ active_doc.title }}</h2>
-
-            {% if active_doc.tags %}
-              <div class="wiki-tag-row" style="margin-top: 8px;">
-                {% for tg in active_doc.tags %}
-                  <a href="/wiki?tag={{ tg | urlencode }}" class="wiki-tag-chip mono">#{{ tg }}</a>
-                {% endfor %}
-              </div>
-            {% endif %}
-          </div>
-
-          {% if not is_static_guide and active_page %}
-            <div class="wiki-reader-actions">
-              <a
-                href="/wiki/{{ active_page.slug }}/export"
-                class="btn"
-                id="wiki-export-md-btn"
-                title="{{ t('wiki.export_md_hint') }}"
-              >
-                {{ icon("download", size=15) }}
-                <span>{{ t("wiki.export_md_btn") }}</span>
-              </a>
-
-              {% if can_write_wiki %}
-                <a
-                  href="/wiki/{{ active_page.slug }}/edit"
-                  class="btn btn-primary"
-                  id="wiki-edit-page-btn"
-                >
-                  {{ icon("edit", size=15) }}
-                  <span>{{ t("wiki.edit_btn") }}</span>
-                </a>
-
-                <button
-                  type="button"
-                  class="btn btn-danger"
-                  @click="deleteConfirmOpen = !deleteConfirmOpen"
-                  :aria-expanded="deleteConfirmOpen.toString()"
-                  title="{{ t('wiki.delete_btn') }}"
-                >
-                  {{ icon("trash", size=15) }}
-                </button>
-              {% endif %}
-            </div>
-          {% endif %}
-        </header>
-
-        {% if can_write_wiki and not is_static_guide and active_page %}
-          <div
-            x-show="deleteConfirmOpen"
-            x-cloak
-            class="wiki-delete-confirm-bar"
-            role="alertdialog"
-            aria-label="{{ t('wiki.delete_confirm_title') }}"
-          >
-            <span>{{ t("wiki.delete_confirm_msg", title=active_page.title, slug=active_page.slug) }}</span>
-            <div style="display: inline-flex; gap: 8px;">
-              <button type="button" class="btn" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
-              <form action="/wiki/{{ active_page.slug }}/delete" method="POST" style="margin: 0;">
-                <button type="submit" class="btn btn-danger">{{ t("wiki.delete_confirm_btn") }}</button>
-              </form>
-            </div>
-          </div>
-        {% endif %}
-
-        {% include "partials/wiki_rendered_content.html" %}
-
-        {% if active_doc.sources %}
-          <section class="wiki-sources-section" aria-label="{{ t('wiki.sources_heading') }}">
-            <div class="wiki-section-heading">
-              {{ icon("file-text", size=15) }}
-              <span>{{ t("wiki.sources_heading") }}</span>
-            </div>
-            <ul class="wiki-sources-list">
-              {% for src in active_doc.sources %}
-                <li>{{ src }}</li>
-              {% endfor %}
-            </ul>
-          </section>
-        {% endif %}
-
-        {% if not is_static_guide %}
-          <section class="wiki-backlinks-section" aria-label="{{ t('wiki.backlinks_heading') }}" data-testid="wiki-backlinks-section">
-            <div class="wiki-section-heading">
-              {{ icon("git-branch", size=15) }}
-              <span>{{ t("wiki.backlinks_heading") }}</span>
-              <span class="badge mono">{{ backlinks | length }}</span>
-            </div>
-            {% if backlinks %}
-              <div class="wiki-backlinks-grid">
-                {% for bl in backlinks %}
-                  <a href="/wiki/{{ bl.slug }}" class="wiki-backlink-card" data-backlink-slug="{{ bl.slug }}">
-                    <strong>{{ bl.title }}</strong>
-                    <span class="mono">{{ bl.slug }}.md · {{ t("wiki.type_" ~ bl.page_type) }}</span>
-                  </a>
-                {% endfor %}
-              </div>
-            {% else %}
-              <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">
-                {{ t("wiki.no_backlinks", slug=active_doc.slug) }}
-              </p>
-            {% endif %}
-          </section>
-        {% endif %}
+        {% include "wiki/reader.html" %}
       {% else %}
-        <div class="wiki-welcome-empty">
-          <div class="wiki-welcome-icon">{{ icon("book-open", size=28) }}</div>
-          <h2>{{ t("wiki.welcome_title") }}</h2>
-          <p>{{ t("wiki.welcome_body") }}</p>
-          <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 8px;">
-            {% if can_write_wiki %}
-              <a href="/wiki/new" class="btn btn-primary">
-                {{ icon("plus", size=16) }}
-                <span>{{ t("wiki.new_note_btn") }}</span>
-              </a>
-            {% endif %}
-            <a href="/wiki/guide/{{ 'user_guide_de' if locale == 'de' else 'user_guide_en' }}" class="btn">
-              {{ icon("book-open", size=16) }}
-              <span>{{ t("wiki.open_user_guide") }}</span>
-            </a>
-          </div>
-        </div>
+        {% include "wiki/home.html" %}
       {% endif %}
     </article>
   </div>
 </div>
+
+<script>
+  window.beakerToggleWikiTask = async function (checkboxEl) {
+    if (!checkboxEl) return;
+    const slug = checkboxEl.dataset.wikiSlug;
+    const idx = parseInt(checkboxEl.dataset.taskIndex || "0", 10);
+    const checked = !!checkboxEl.checked;
+    const li = checkboxEl.closest(".wiki-task-item");
+    if (li) {
+      li.classList.toggle("is-checked", checked);
+    }
+    if (!slug || Number.isNaN(idx)) return;
+    try {
+      const resp = await fetch("/wiki/" + encodeURIComponent(slug) + "/toggle-task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_index: idx, checked: checked }),
+      });
+      if (!resp.ok && li) {
+        checkboxEl.checked = !checked;
+        li.classList.toggle("is-checked", !checked);
+      }
+    } catch (_err) {
+      if (li) {
+        checkboxEl.checked = !checked;
+        li.classList.toggle("is-checked", !checked);
+      }
+    }
+  };
+</script>
 {% endblock %}

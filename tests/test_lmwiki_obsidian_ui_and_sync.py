@@ -1,0 +1,359 @@
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+from httpx import ASGITransport, AsyncClient
+import pytest
+from sqlalchemy import select
+
+from app.config import get_settings
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
+from app.main import create_app
+from app.models import (
+    Item,
+    ItemStock,
+    Project,
+    StorageLocation,
+    SystemSetting,
+    User,
+    WikiPage,
+)
+from app.services import (
+    AiJobService,
+    AuthService,
+    CategoryResolverService,
+    WikiIndexService,
+    get_dashboard_widget_loader_service,
+    get_i18n_service,
+    get_plugin_loader_service,
+    get_tool_loader_service,
+)
+
+
+@pytest.fixture()
+async def wiki_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    data_dir = tmp_path / "data"
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    for guide_name in ("user_guide_en.md", "user_guide_de.md"):
+        src_guide = Path(__file__).resolve().parents[1] / "docs" / guide_name
+        if src_guide.exists():
+            (docs_dir / guide_name).write_text(src_guide.read_text(encoding="utf-8"), encoding="utf-8")
+
+    db_path = data_dir / "beaker_lmwiki_obsidian.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DOCS_DIR", str(docs_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("PARTLENS_ENABLED", "false")
+    monkeypatch.setenv("DEFAULT_LOCALE", "de")
+    get_settings.cache_clear()
+    WikiIndexService.clear_stat_cache()
+    await AiJobService.clear_all_jobs()
+
+    await configure_engine(db_url)
+    await init_db()
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await AuthService.bootstrap_defaults(session)
+        await CategoryResolverService.seed_all_plugins(session)
+        await WikiIndexService.sync_all(session)
+
+    get_dashboard_widget_loader_service().reload_widgets()
+    get_i18n_service().reload()
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+    await WikiIndexService.stop_background_watcher()
+    WikiIndexService.clear_stat_cache()
+    await AiJobService.clear_all_jobs()
+    await dispose_engine()
+    get_settings.cache_clear()
+    get_plugin_loader_service().reload_plugins()
+    get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
+    get_i18n_service().reload()
+
+
+async def test_wiki_background_watcher_incremental_mtime_size_and_admin_setting(
+    wiki_client: AsyncClient,
+) -> None:
+    session_factory = get_session_factory()
+    settings = get_settings()
+
+    # 1. Verify /admin?tab=general renders wiki_sync_interval_seconds with default 60s
+    admin_resp = await wiki_client.get("/admin?tab=general")
+    assert admin_resp.status_code == 200
+    assert 'name="wiki_sync_interval_seconds"' in admin_resp.text
+    assert 'id="kiosk-wiki-sync-sec"' in admin_resp.text
+    assert 'value="60"' in admin_resp.text
+
+    # 2. Update wiki_sync_interval_seconds via /admin/settings/kiosk form POST to 1s
+    save_cfg = await wiki_client.post(
+        "/admin/settings/kiosk",
+        data={
+            "label_default_format": "62x29mm",
+            "kiosk_default_locale": "de",
+            "kiosk_auto_logout_seconds": "120",
+            "wiki_sync_interval_seconds": "1",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_cfg.status_code == 200
+    assert 'value="1"' in save_cfg.text
+
+    async with session_factory() as session:
+        setting_row = await session.get(SystemSetting, "wiki_sync_interval_seconds")
+        assert setting_row is not None
+        assert int(setting_row.value_json) == 1
+        assert await WikiIndexService.get_sync_interval_seconds(session) == 1
+
+    # 3. Verify incremental mtime + size check on ./data/wiki/*.md and docs/user_guide_{en,de}.md
+    note_path = settings.wiki_dir / "incremental-probe.md"
+    note_path.write_text(
+        "---\ntitle: Incremental Probe v1\ntype: circuit_note\n---\nShort body.\n",
+        encoding="utf-8",
+    )
+
+    async with session_factory() as session:
+        first_sync = await WikiIndexService.sync_all(session)
+        assert first_sync["synced_pages"] == 1
+        assert first_sync["synced_guides"] == 0  # Already indexed during fixture bootstrap
+
+        # Unchanged mtime & size -> 0 re-reads / 0 DB writes
+        second_sync = await WikiIndexService.sync_all(session)
+        assert second_sync["synced_pages"] == 0
+        assert second_sync["synced_guides"] == 0
+
+    # Pin mtime_ns while changing byte size -> size check MUST detect change & re-index!
+    orig_stat = note_path.stat()
+    note_path.write_text(
+        "---\ntitle: Incremental Probe v2 Expanded\ntype: circuit_note\n---\nMuch longer body content with extra tokens.\n",
+        encoding="utf-8",
+    )
+    os.utime(note_path, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    async with session_factory() as session:
+        size_changed_sync = await WikiIndexService.sync_all(session)
+        assert size_changed_sync["synced_pages"] == 1
+        updated_pg = await session.get(WikiPage, "incremental-probe")
+        assert updated_pg is not None
+        assert updated_pg.title == "Incremental Probe v2 Expanded"
+
+    # 4. Start periodic background asyncio watcher (1s interval) and drop a file on disk
+    WikiIndexService.start_background_watcher()
+    assert WikiIndexService.is_background_watcher_running() is True
+
+    bg_file = settings.wiki_dir / "watcher-dropped-note.md"
+    bg_file.write_text(
+        "---\ntitle: Background Watcher Auto Indexed\ntype: guide\ntags: [async, watcher]\n---\n"
+        "Indexed automatically in the background without manual sync click.\n",
+        encoding="utf-8",
+    )
+
+    indexed_page: WikiPage | None = None
+    for _ in range(25):
+        await asyncio.sleep(0.1)
+        async with session_factory() as session:
+            indexed_page = await session.get(WikiPage, "watcher-dropped-note")
+            if indexed_page is not None:
+                break
+    assert indexed_page is not None
+    assert indexed_page.title == "Background Watcher Auto Indexed"
+
+    # 5. Setting wiki_sync_interval_seconds = 0 disables background sync ticks
+    disable_resp = await wiki_client.post(
+        "/api/admin/settings",
+        json={"settings": {"wiki_sync_interval_seconds": 0}},
+    )
+    assert disable_resp.status_code == 200
+    assert disable_resp.json()["runtime"]["wiki_sync_interval_seconds"] == 0
+
+    disabled_tick = await WikiIndexService.run_background_sync_once()
+    assert disabled_tick is None
+
+    await WikiIndexService.stop_background_watcher()
+    assert WikiIndexService.is_background_watcher_running() is False
+
+
+async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reader(
+    wiki_client: AsyncClient,
+) -> None:
+    session_factory = get_session_factory()
+    settings = get_settings()
+
+    # Seed component, location (with Pick-by-Light), and project
+    async with session_factory() as session:
+        loc = StorageLocation(
+            name="Labor Regal B2",
+            code="BKR:LOC:202",
+            hardware_config={"box": 2, "leds": "3,4", "color": "#10b981"},
+        )
+        session.add(loc)
+        await session.flush()
+
+        item = Item(
+            plugin_type="electronics",
+            code="BKR:ITEM:358",
+            name="LM358 Dual Op-Amp",
+            unit="pcs",
+            min_quantity=3.0,
+            attributes={"mpn": "LM358N", "package": "DIP-8"},
+        )
+        session.add(item)
+        await session.flush()
+        assert loc.id is not None and item.id is not None
+
+        session.add(ItemStock(item_id=item.id, storage_location_id=loc.id, quantity=22.0))
+
+        admin_user = (await session.execute(select(User).order_by(User.id.asc()))).scalars().first()
+        assert admin_user is not None and admin_user.id is not None
+        proj = Project(
+            name="Vorverstaerker Rev 2",
+            description="Low-noise bench preamp",
+            owner_user_id=admin_user.id,
+            visibility="public",
+        )
+        session.add(proj)
+        await session.commit()
+        await session.refresh(loc)
+        await session.refresh(item)
+        await session.refresh(proj)
+        loc_id, item_id, proj_id = int(loc.id), int(item.id), int(proj.id)
+
+    # Create two cross-linked notes with Callouts, Syntax Code Block, Interactive Checklist & Entities
+    resp1 = await wiki_client.post(
+        "/wiki/save",
+        data={
+            "title": "LM358 Messverstaerker Schaltung",
+            "page_type": "circuit_note",
+            "tags": "opamp, analog",
+            "sources": "TI LM358 Application Note",
+            "body": (
+                "> [!WARNING] Versorgungsspannung pruefen\n"
+                "> Vor dem Einschalten Polaritaet an Pin 8 und Pin 4 kontrollieren.\n\n"
+                f"Bauteil [[item:{item_id}|LM358 Op-Amp]] aus [[loc:{loc_id}]] fuer [[project:{proj_id}]].\n"
+                "Kalibrierung siehe [[netzteil-reparatur]].\n\n"
+                "```python\n"
+                "# Gain calculation\n"
+                "def calc_gain(rf: float, rin: float) -> float:\n"
+                "    return 1.0 + (rf / rin)\n"
+                "```\n\n"
+                "- [x] Offset gemessen\n"
+                "- [ ] Frequenzgang bis 20 kHz pruefen\n"
+            ),
+        },
+        follow_redirects=False,
+    )
+    assert resp1.status_code == 303
+
+    resp2 = await wiki_client.post(
+        "/wiki/save",
+        data={
+            "title": "Labornetzteil Ripple Reparatur",
+            "slug": "netzteil-reparatur",
+            "page_type": "repair_log",
+            "tags": "psu, elko",
+            "body": (
+                "> [!TIP] ESR-Messung\n"
+                "> Ladeelko C14 getauscht, Restwelligkeit unter 2 mVpp.\n\n"
+                "Getestet mit [[lm358-messverstaerker-schaltung]].\n"
+            ),
+        },
+        follow_redirects=False,
+    )
+    assert resp2.status_code == 303
+
+    # 1. Startansicht (GET /wiki without slug): slim header, compact sidebar icons, "Zuletzt bearbeitet", All Notes & User Guide
+    home_resp = await wiki_client.get("/wiki")
+    assert home_resp.status_code == 200
+    hhtml = home_resp.text
+
+    # Slim header: calm one-liner subtitle, "+ Neue Notiz", NO big "Dateien synchronisieren" text button
+    assert "Werkstatt-Notizen, Schaltungsideen und Anleitungen verknüpft mit Bauteilen &amp; Lagerorten." in hhtml
+    assert 'id="wiki-new-note-btn"' in hhtml
+    assert "<span>Dateien synchronisieren</span>" not in hhtml
+
+    # Sidebar: compact sync (↻) & import (↑) icon buttons with exact titles, sidebar drag-drop, horizontal type pills
+    assert 'data-testid="wiki-sidebar-sync-btn"' in hhtml
+    assert 'title="Wiki-Dateien jetzt synchronisieren"' in hhtml
+    assert 'data-testid="wiki-sidebar-import-btn"' in hhtml
+    assert 'title=".md-Datei importieren"' in hhtml
+    assert 'data-testid="wiki-md-import-dropzone"' not in hhtml
+    for pill_label in ("Alle", "Schaltungsnotiz", "Reparaturprotokoll", "Anleitung", "Referenz"):
+        assert pill_label in hhtml
+
+    # Home View right panel: "Zuletzt bearbeitet" cards with linked parts + All Notes + User Guide quick access
+    assert 'data-testid="wiki-home-recent"' in hhtml
+    assert "Zuletzt bearbeitet" in hhtml
+    assert 'data-recent-slug="lm358-messverstaerker-schaltung"' in hhtml
+    assert "LM358 Dual Op-Amp" in hhtml
+    assert 'data-testid="wiki-home-all-notes"' in hhtml
+    assert 'data-testid="wiki-home-user-guide"' in hhtml
+    assert "BEAKER Benutzerhandbuch" in hhtml
+
+    # 2. Contextual Search Snippets with <mark> highlighting (Obsidian-style)
+    search_resp = await wiki_client.get("/wiki?q=Restwelligkeit")
+    assert search_resp.status_code == 200
+    shtml = search_resp.text
+    assert 'data-wiki-hit="netzteil-reparatur"' in shtml
+    assert "<mark>Restwelligkeit</mark>" in shtml
+
+    # 3. 0-Hit Search & 0-Hit Filter Fallbacks: 1-click Reset + Direct User Guide matches
+    zero_search = await wiki_client.get("/wiki?q=UnbekannterQuantenFluxKompensator99")
+    assert zero_search.status_code == 200
+    zhtml = zero_search.text
+    assert 'data-testid="wiki-no-results"' in zhtml
+    assert 'data-testid="wiki-reset-filters-btn"' in zhtml
+    assert "Filter zurücksetzen" in zhtml
+    assert 'data-testid="wiki-guide-fallback"' in zhtml
+    assert 'data-guide-fallback="user_guide_de"' in zhtml
+
+    zero_filter = await wiki_client.get("/wiki?type=reference")
+    assert zero_filter.status_code == 200
+    zfhtml = zero_filter.text
+    assert 'data-testid="wiki-no-filter-results"' in zfhtml
+    assert 'data-testid="wiki-reset-filters-btn"' in zfhtml
+    assert 'data-testid="wiki-guide-fallback"' in zfhtml
+
+    # 4. Opened Wiki Page (780px Reader + Split/Edit Toggle + Callouts + Syntax Code Copy + Interactive Checklists + Entity Cards + Backlinks + ⋯ Menu)
+    reader_resp = await wiki_client.get("/wiki/lm358-messverstaerker-schaltung")
+    assert reader_resp.status_code == 200
+    rhtml = reader_resp.text
+
+    assert 'data-testid="wiki-reader-column"' in rhtml
+    assert 'data-testid="wiki-reader-tags"' in rhtml
+    assert "#opamp" in rhtml
+    assert 'data-callout="warning"' in rhtml
+    assert "Versorgungsspannung pruefen" in rhtml
+    assert 'data-testid="wiki-copy-code-btn"' in rhtml
+    assert 'class="wiki-tok-kw"' in rhtml
+    assert 'class="wiki-task-checkbox"' in rhtml
+    assert 'data-task-index="1"' in rhtml
+    assert 'data-testid="wiki-entity-cards"' in rhtml
+    assert f'data-pbl-location-id="{loc_id}"' in rhtml
+    assert 'data-testid="wiki-backlinks-section"' in rhtml
+    assert 'data-backlink-slug="netzteil-reparatur"' in rhtml
+    assert 'data-testid="wiki-reader-mode-toggle"' in rhtml
+    assert 'data-testid="wiki-actions-menu-btn"' in rhtml
+    assert 'data-testid="wiki-actions-menu"' in rhtml
+    assert 'id="wiki-export-md-btn"' in rhtml
+    assert 'id="wiki-edit-page-btn"' in rhtml
+
+    # 5. Interactive Checklist Toggle persists directly to ./data/wiki/<slug>.md
+    toggle_resp = await wiki_client.post(
+        "/wiki/lm358-messverstaerker-schaltung/toggle-task",
+        json={"task_index": 1, "checked": True},
+    )
+    assert toggle_resp.status_code == 200
+    assert toggle_resp.json()["checked"] is True
+
+    md_disk = (settings.wiki_dir / "lm358-messverstaerker-schaltung.md").read_text(encoding="utf-8")
+    assert "- [x] Frequenzgang bis 20 kHz pruefen" in md_disk

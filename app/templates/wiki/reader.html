@@ -1,0 +1,307 @@
+<!-- Focused 780px Wiki Reader View with Read / Split / Edit Toggle & ⋯ Menu -->
+<div
+  class="wiki-reader-shell"
+  :class="readerMode === 'split' ? 'is-split-mode' : ''"
+  x-data="{
+    readerMode: 'read',
+    actionsMenuOpen: false,
+    inlinePreviewTimer: null,
+    scheduleInlinePreview() {
+      if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
+      this.inlinePreviewTimer = setTimeout(() => this.refreshInlinePreview(), 220);
+    },
+    async refreshInlinePreview() {
+      if (!this.$refs.inlineMdTextarea || !this.$refs.inlinePreviewTarget) return;
+      const fd = new FormData();
+      fd.append('body', this.$refs.inlineMdTextarea.value);
+      fd.append('linked_item_ids', '{{ (active_doc.linked_item_ids or []) | join(',') }}');
+      fd.append('linked_project_ids', '{{ (active_doc.linked_project_ids or []) | join(',') }}');
+      fd.append('linked_location_ids', '{{ (active_doc.linked_location_ids or []) | join(',') }}');
+      try {
+        const resp = await fetch('/wiki/preview', { method: 'POST', body: fd });
+        if (resp.ok) {
+          this.$refs.inlinePreviewTarget.innerHTML = await resp.text();
+          if (window.htmx) window.htmx.process(this.$refs.inlinePreviewTarget);
+        }
+      } catch (_err) {}
+    }
+  }"
+>
+  <div class="wiki-reader-column" :class="readerMode === 'split' ? 'is-wide' : ''" data-testid="wiki-reader-column">
+    <header class="wiki-reader-header">
+      <div style="min-inline-size: 0; flex: 1;">
+        <div class="wiki-reader-badges">
+          <a href="/wiki" class="wiki-home-crumb">
+            {{ icon("chevron-left", size=13) }}
+            <span>{{ t("wiki.notes_section_label") }}</span>
+          </a>
+          <span style="color: var(--border-strong);">/</span>
+          {% if is_static_guide %}
+            <span class="badge badge-info mono">{{ t("wiki.source_guide_badge") }}</span>
+            <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ active_doc.slug }}.md</span>
+          {% else %}
+            <span class="badge badge-info mono">{{ t("wiki.type_" ~ active_doc.page_type) }}</span>
+            <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">data/wiki/{{ active_doc.slug }}.md</span>
+          {% endif %}
+          {% if active_doc.updated_at %}
+            <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">
+              · {{ active_doc.updated_at.strftime("%Y-%m-%d %H:%M") }}
+            </span>
+          {% endif %}
+        </div>
+
+        <h2 class="wiki-reader-title">{{ active_doc.title }}</h2>
+
+        {% if active_doc.tags %}
+          <div class="wiki-tag-row" style="margin-top: 8px;" data-testid="wiki-reader-tags">
+            {% for tg in active_doc.tags %}
+              <a href="/wiki?tag={{ tg | urlencode }}" class="wiki-tag-chip mono">#{{ tg }}</a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+
+      {% if not is_static_guide and active_page %}
+        <div class="wiki-reader-actions">
+          {% if can_write_wiki %}
+            <!-- Inline Read / Split / Edit Toggle -->
+            <div class="wiki-mode-switcher wiki-reader-mode-switcher" role="group" aria-label="{{ t('wiki.editor_mode_label') }}" data-testid="wiki-reader-mode-toggle">
+              <button
+                type="button"
+                class="wiki-mode-btn"
+                :class="readerMode === 'read' ? 'is-active' : ''"
+                @click="readerMode = 'read'"
+                data-testid="wiki-reader-mode-read"
+              >
+                {{ icon("book-open", size=13) }}
+                <span>{{ t("wiki.mode_read") }}</span>
+              </button>
+              <button
+                type="button"
+                class="wiki-mode-btn"
+                :class="readerMode === 'split' ? 'is-active' : ''"
+                @click="readerMode = 'split'; refreshInlinePreview()"
+                data-testid="wiki-reader-mode-split"
+              >
+                {{ icon("columns", size=13) }}
+                <span>{{ t("wiki.mode_split") }}</span>
+              </button>
+              <button
+                type="button"
+                class="wiki-mode-btn"
+                :class="readerMode === 'edit' ? 'is-active' : ''"
+                @click="readerMode = 'edit'"
+                data-testid="wiki-reader-mode-edit"
+              >
+                {{ icon("edit", size=13) }}
+                <span>{{ t("wiki.edit_btn") }}</span>
+              </button>
+            </div>
+          {% endif %}
+
+          <!-- Compact ⋯ Action Menu (Edit, Export .md, Delete) -->
+          <div class="wiki-more-menu-wrap" @keydown.escape.stop="actionsMenuOpen = false">
+            <button
+              type="button"
+              class="btn btn-icon-compact wiki-more-menu-btn"
+              data-testid="wiki-actions-menu-btn"
+              aria-haspopup="menu"
+              :aria-expanded="actionsMenuOpen.toString()"
+              aria-label="{{ t('wiki.more_actions_label') }}"
+              title="{{ t('wiki.more_actions_label') }}"
+              @click="actionsMenuOpen = !actionsMenuOpen"
+            >
+              <span class="wiki-more-dots" aria-hidden="true">⋯</span>
+            </button>
+
+            <div
+              class="wiki-more-dropdown"
+              role="menu"
+              x-show="actionsMenuOpen"
+              x-cloak
+              @click.outside="actionsMenuOpen = false"
+              data-testid="wiki-actions-menu"
+            >
+              {% if can_write_wiki %}
+                <a
+                  href="/wiki/{{ active_page.slug }}/edit"
+                  role="menuitem"
+                  class="wiki-more-item"
+                  id="wiki-edit-page-btn"
+                >
+                  {{ icon("edit", size=14) }}
+                  <span>{{ t("wiki.edit_btn") }}</span>
+                </a>
+              {% endif %}
+
+              <a
+                href="/wiki/{{ active_page.slug }}/export"
+                role="menuitem"
+                class="wiki-more-item"
+                id="wiki-export-md-btn"
+              >
+                {{ icon("download", size=14) }}
+                <span>{{ t("wiki.export_md_menu") }}</span>
+              </a>
+
+              {% if can_write_wiki %}
+                <div class="wiki-more-sep" role="separator"></div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="wiki-more-item is-danger"
+                  data-testid="wiki-delete-menu-btn"
+                  @click="actionsMenuOpen = false; deleteConfirmOpen = true"
+                >
+                  {{ icon("trash", size=14) }}
+                  <span>{{ t("wiki.delete_btn") }}</span>
+                </button>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      {% endif %}
+    </header>
+
+    {% if can_write_wiki and not is_static_guide and active_page %}
+      <div
+        x-show="deleteConfirmOpen"
+        x-cloak
+        class="wiki-delete-confirm-bar"
+        role="alertdialog"
+        aria-label="{{ t('wiki.delete_confirm_title') }}"
+      >
+        <span>{{ t("wiki.delete_confirm_msg", title=active_page.title, slug=active_page.slug) }}</span>
+        <div style="display: inline-flex; gap: 8px;">
+          <button type="button" class="btn" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
+          <form action="/wiki/{{ active_page.slug }}/delete" method="POST" style="margin: 0;">
+            <button type="submit" class="btn btn-danger">{{ t("wiki.delete_confirm_btn") }}</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
+
+    <!-- Default Calm Reading View -->
+    <div x-show="readerMode === 'read'">
+      {% include "partials/wiki_rendered_content.html" %}
+
+      {% if active_doc.sources %}
+        <section class="wiki-sources-section" aria-label="{{ t('wiki.sources_heading') }}">
+          <div class="wiki-section-heading">
+            {{ icon("file-text", size=14) }}
+            <span>{{ t("wiki.sources_heading") }}</span>
+          </div>
+          <ul class="wiki-sources-list">
+            {% for src in active_doc.sources %}
+              <li>{{ src }}</li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+
+      {% if not is_static_guide %}
+        <footer class="wiki-backlinks-section wiki-backlinks-footer" aria-label="{{ t('wiki.backlinks_heading') }}" data-testid="wiki-backlinks-section">
+          <div class="wiki-backlinks-footer-head">
+            <span class="wiki-section-heading" style="margin-bottom: 0;">
+              {{ icon("git-branch", size=14) }}
+              <span>{{ t("wiki.backlinks_heading") }}</span>
+              <span class="badge mono">{{ backlinks | length }}</span>
+            </span>
+          </div>
+          {% if backlinks %}
+            <div class="wiki-backlinks-compact-list">
+              {% for bl in backlinks %}
+                <a href="/wiki/{{ bl.slug }}" class="wiki-backlink-pill" data-backlink-slug="{{ bl.slug }}">
+                  <strong>{{ bl.title }}</strong>
+                  <span class="mono">{{ t("wiki.type_" ~ bl.page_type) }}</span>
+                </a>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="wiki-no-backlinks-note">
+              {{ t("wiki.no_backlinks", slug=active_doc.slug) }}
+            </p>
+          {% endif %}
+        </footer>
+      {% endif %}
+    </div>
+
+    <!-- Inline Split / Edit Workspace on Opened Note -->
+    {% if can_write_wiki and not is_static_guide and active_page %}
+      <form
+        x-show="readerMode !== 'read'"
+        x-cloak
+        action="/wiki/save"
+        method="POST"
+        class="wiki-inline-edit-form"
+        data-testid="wiki-inline-edit-form"
+      >
+        <input type="hidden" name="original_slug" value="{{ active_doc.slug }}">
+        <input type="hidden" name="slug" value="{{ active_doc.slug }}">
+        <input type="hidden" name="sources" value="{{ (active_doc.sources or []) | join(', ') }}">
+        <input type="hidden" name="linked_item_ids" value="{{ (active_doc.linked_item_ids or []) | join(',') }}">
+        <input type="hidden" name="linked_project_ids" value="{{ (active_doc.linked_project_ids or []) | join(',') }}">
+        <input type="hidden" name="linked_location_ids" value="{{ (active_doc.linked_location_ids or []) | join(',') }}">
+
+        <div class="wiki-inline-meta-bar">
+          <input
+            type="text"
+            name="title"
+            value="{{ active_doc.title }}"
+            aria-label="{{ t('wiki.field_title') }}"
+            required
+          >
+          <select name="page_type" aria-label="{{ t('wiki.field_type') }}">
+            {% for pt in wiki_page_types %}
+              <option value="{{ pt }}" {% if active_doc.page_type == pt %}selected{% endif %}>
+                {{ t("wiki.type_" ~ pt) }}
+              </option>
+            {% endfor %}
+          </select>
+          <input
+            type="text"
+            name="tags"
+            value="{{ (active_doc.tags or []) | join(', ') }}"
+            placeholder="{{ t('wiki.field_tags_placeholder') }}"
+            aria-label="{{ t('wiki.field_tags') }}"
+          >
+        </div>
+
+        <div class="wiki-inline-split-grid" :class="readerMode === 'split' ? 'is-split' : 'is-edit-only'">
+          <div class="wiki-inline-editor-col">
+            <label for="wiki-inline-md-textarea" class="visually-hidden">{{ t("wiki.markdown_body_label") }}</label>
+            <textarea
+              x-ref="inlineMdTextarea"
+              id="wiki-inline-md-textarea"
+              name="body"
+              class="wiki-markdown-textarea mono"
+              @input="scheduleInlinePreview()"
+            >{{ active_doc.body }}</textarea>
+          </div>
+
+          <div class="wiki-inline-preview-col" x-show="readerMode === 'split'">
+            <div class="wiki-preview-pane-header">
+              <span class="mono">{{ t("wiki.live_preview_label") }}</span>
+            </div>
+            <div x-ref="inlinePreviewTarget">
+              {% include "partials/wiki_rendered_content.html" %}
+            </div>
+          </div>
+        </div>
+
+        <div class="wiki-inline-edit-footer">
+          <a href="/wiki/{{ active_page.slug }}/edit" class="wiki-reset-inline-link">
+            {{ t("wiki.full_editor_menu") }}
+          </a>
+          <div style="display: inline-flex; gap: 8px;">
+            <button type="button" class="btn" @click="readerMode = 'read'">{{ t("common.cancel") }}</button>
+            <button type="submit" class="btn btn-primary">
+              {{ icon("check", size=15) }}
+              <span>{{ t("wiki.save_btn") }}</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+</div>

@@ -1,0 +1,158 @@
+<!-- Content-Centered Knowledge Hub Start View (when no note is opened) -->
+<div class="wiki-home-stage" data-testid="wiki-home-stage">
+  {% if recent_wiki_pages %}
+    <!-- 1. Recently Edited ("Zuletzt bearbeitet") -->
+    <section class="wiki-home-section" aria-labelledby="wiki-home-recent-title" data-testid="wiki-home-recent">
+      <div class="wiki-home-section-header">
+        <h2 id="wiki-home-recent-title" class="wiki-home-heading">
+          {{ icon("book-open", size=16) }}
+          <span>{{ t("wiki.recent_heading") }}</span>
+        </h2>
+      </div>
+
+      <div class="wiki-recent-grid">
+        {% for pg in recent_wiki_pages %}
+          <a href="/wiki/{{ pg.slug }}" class="wiki-recent-card" data-recent-slug="{{ pg.slug }}">
+            <div class="wiki-recent-card-meta">
+              <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.type_" ~ pg.page_type) }}</span>
+              {% if pg.updated_at %}
+                <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
+                  {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}
+                </time>
+              {% endif %}
+            </div>
+
+            <h3 class="wiki-recent-card-title">{{ pg.title }}</h3>
+
+            {% set ns = namespace(part_names=[]) %}
+            {% for iid in (pg.linked_item_ids or []) %}
+              {% if wiki_linked_items_by_id and iid in wiki_linked_items_by_id %}
+                {% set _ = ns.part_names.append(wiki_linked_items_by_id[iid].name) %}
+              {% endif %}
+            {% endfor %}
+
+            {% if ns.part_names %}
+              <div class="wiki-recent-parts" data-testid="wiki-recent-linked-parts">
+                {% for pname in ns.part_names[:3] %}
+                  <span class="wiki-linked-part-pill">
+                    {{ icon("package", size=12) }}
+                    <span>{{ pname }}</span>
+                  </span>
+                {% endfor %}
+                {% if (ns.part_names | length) > 3 %}
+                  <span class="wiki-linked-part-more mono">+{{ (ns.part_names | length) - 3 }}</span>
+                {% endif %}
+              </div>
+            {% elif pg.tags %}
+              <div class="wiki-tag-row">
+                {% for tg in pg.tags[:3] %}
+                  <span class="wiki-tag-chip mono">#{{ tg }}</span>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="wiki-recent-slug mono">{{ pg.slug }}.md</div>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- 2. Clean Directory of All Notes -->
+    <section class="wiki-home-section" aria-labelledby="wiki-home-all-title" data-testid="wiki-home-all-notes">
+      <div class="wiki-home-section-header">
+        <h2 id="wiki-home-all-title" class="wiki-home-heading">
+          {{ icon("file-text", size=16) }}
+          <span>{{ t("wiki.all_notes_heading") }}</span>
+          <span class="badge mono">{{ overview_wiki_pages | length }}</span>
+        </h2>
+        {% if selected_type or selected_tag %}
+          <a href="/wiki" class="wiki-reset-inline-link">{{ t("wiki.clear_filters_btn") }}</a>
+        {% endif %}
+      </div>
+
+      {% if overview_wiki_pages %}
+        <div class="wiki-directory-list">
+          {% for pg in overview_wiki_pages %}
+            <a href="/wiki/{{ pg.slug }}" class="wiki-directory-row" data-overview-slug="{{ pg.slug }}">
+              <div class="wiki-directory-main">
+                <span class="wiki-directory-title">{{ pg.title }}</span>
+                {% if pg.tags %}
+                  <span class="wiki-directory-tags">
+                    {% for tg in pg.tags[:3] %}
+                      <span class="wiki-tag-chip mono">#{{ tg }}</span>
+                    {% endfor %}
+                  </span>
+                {% endif %}
+              </div>
+              <div class="wiki-directory-aside">
+                {% if pg.linked_item_ids %}
+                  <span class="wiki-directory-parts mono" title="{{ t('wiki.referenced_entities_heading') }}">
+                    {{ icon("package", size=12) }}
+                    <span>{{ t("wiki.linked_parts_count", count=(pg.linked_item_ids | length)) }}</span>
+                  </span>
+                {% endif %}
+                <span class="badge mono wiki-type-pill">{{ t("wiki.type_" ~ pg.page_type) }}</span>
+                {% if pg.updated_at %}
+                  <span class="mono wiki-directory-date">{{ pg.updated_at.strftime("%Y-%m-%d") }}</span>
+                {% endif %}
+              </div>
+            </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="wiki-empty-list" style="text-align: start;">
+          <span>{{ t("wiki.no_filter_results") }}</span>
+          <a href="/wiki" class="btn" style="margin-inline-start: 10px; font-size: 0.8rem;">{{ t("wiki.clear_filters_btn") }}</a>
+        </div>
+      {% endif %}
+    </section>
+  {% else %}
+    <!-- Calm First-Run Welcome Card when 0 notes exist -->
+    <section class="wiki-welcome-empty" data-testid="wiki-home-empty">
+      <div class="wiki-welcome-icon">{{ icon("book-open", size=26) }}</div>
+      <h2>{{ t("wiki.welcome_title") }}</h2>
+      <p style="max-inline-size: 540px; margin-inline: auto; color: var(--text-secondary);">
+        {{ t("wiki.welcome_body") }}
+      </p>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 12px;">
+        {% if can_write_wiki %}
+          <a href="/wiki/new" class="btn btn-primary">
+            {{ icon("plus", size=16) }}
+            <span>{{ t("wiki.new_note_btn") }}</span>
+          </a>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+
+  <!-- 3. Quick Access to BEAKER User Guide -->
+  <section class="wiki-home-section wiki-guide-quick-card" aria-labelledby="wiki-home-guide-title" data-testid="wiki-home-user-guide">
+    <div class="wiki-guide-quick-top">
+      <div>
+        <div class="wiki-reader-badges" style="margin-bottom: 4px;">
+          <span class="badge badge-info mono">{{ t("wiki.source_guide_badge") }}</span>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ wiki_guide_slug }}.md</span>
+        </div>
+        <h2 id="wiki-home-guide-title" class="wiki-guide-quick-title">
+          <a href="/wiki/guide/{{ wiki_guide_slug }}">{{ t("wiki.guide_quick_heading") }}</a>
+        </h2>
+        <p class="wiki-guide-quick-desc">{{ t("wiki.guide_quick_desc") }}</p>
+      </div>
+      <a href="/wiki/guide/{{ wiki_guide_slug }}" class="btn">
+        {{ icon("book-open", size=15) }}
+        <span>{{ t("wiki.open_user_guide") }}</span>
+      </a>
+    </div>
+
+    {% if wiki_guide_sections %}
+      <div class="wiki-guide-chapter-pills">
+        {% for sec in wiki_guide_sections %}
+          <a href="/wiki/guide/{{ sec.guide_slug }}#{{ sec.anchor }}" class="wiki-guide-chapter-pill">
+            <span>{{ sec.title }}</span>
+            {{ icon("arrow-up-right", size=13) }}
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </section>
+</div>

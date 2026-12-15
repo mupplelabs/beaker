@@ -3899,6 +3899,7 @@ async def save_kiosk_settings_form(
     kiosk_force_touch_mode: str = Form(default=""),
     auth_allow_guest_present: str = Form(default=""),
     auth_allow_guest: str | None = Form(default=None),
+    wiki_sync_interval_seconds: int | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -3909,6 +3910,8 @@ async def save_kiosk_settings_form(
         "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
         "kiosk.force_touch_mode": force_touch_bool,
     }
+    if wiki_sync_interval_seconds is not None:
+        updates["wiki_sync_interval_seconds"] = max(0, min(86400, int(wiki_sync_interval_seconds)))
     if auth_allow_guest_present.strip().lower() in ("true", "1", "yes", "on"):
         updates["auth.allow_guest"] = (auth_allow_guest or "").strip().lower() in (
             "true",

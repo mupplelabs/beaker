@@ -132,6 +132,27 @@
     </div>
   </div>
 
+  <!-- Row 6: LMWiki Background Sync Interval (Seconds, 0 = Off) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-wiki-sync-sec" class="settings-row-title">{{ t("admin.wiki_sync_interval_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.wiki_sync_interval_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input
+        type="number"
+        inputmode="numeric"
+        min="0"
+        max="86400"
+        id="kiosk-wiki-sync-sec"
+        name="wiki_sync_interval_seconds"
+        class="mono"
+        value="{{ kiosk_cfg.wiki_sync_interval_seconds }}"
+        style="min-inline-size: 130px; max-inline-size: 150px;"
+      >
+    </div>
+  </div>
+
   <div class="settings-card-footer">
     <button type="submit" id="save-kiosk-settings-btn" class="btn btn-primary">
       <span id="kiosk-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>

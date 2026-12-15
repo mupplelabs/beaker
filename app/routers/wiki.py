@@ -72,6 +72,28 @@ def _serialize_wiki_page_json(page: WikiPage, body: str | None = None) -> dict[s
     return out
 
 
+class WikiTaskTogglePayload(BaseModel):
+    task_index: int
+    checked: bool
+
+
+async def _resolve_linked_items_map(
+    session: AsyncSession,
+    pages: list[WikiPage],
+) -> dict[int, Item]:
+    all_ids: list[int] = []
+    seen: set[int] = set()
+    for pg in pages:
+        for iid in pg.linked_item_ids or []:
+            if isinstance(iid, int) and iid > 0 and iid not in seen:
+                seen.add(iid)
+                all_ids.append(iid)
+    if not all_ids:
+        return {}
+    rows = (await session.execute(select(Item).where(Item.id.in_(all_ids)))).scalars().all()
+    return {int(it.id): it for it in rows if it.id is not None}
+
+
 async def _build_wiki_sidebar_state(
     session: AsyncSession,
     *,
@@ -79,6 +101,7 @@ async def _build_wiki_sidebar_state(
     page_type: str = "",
     tag: str = "",
     source: str = "",
+    locale: str = "en",
 ) -> dict[str, Any]:
     clean_q = q.strip()
     norm_type = page_type.strip().lower()
@@ -92,6 +115,9 @@ async def _build_wiki_sidebar_state(
     all_tags = await WikiIndexService.list_all_tags(session)
     search_hits = []
     pages: list[WikiPage] = []
+    guide_slug = "user_guide_de" if locale == "de" else "user_guide_en"
+    guide_sections = WikiIndexService.extract_guide_sections(guide_slug)
+    guide_fallback = []
 
     if clean_q:
         search_hits = await WikiIndexService.search_knowledge(
@@ -102,12 +128,26 @@ async def _build_wiki_sidebar_state(
             tag=clean_tag or None,
             limit=40,
         )
+        if not search_hits:
+            guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
+                session,
+                query=clean_q,
+                locale=locale,
+                limit=3,
+            )
     else:
         if norm_source != "user_guide":
             pages = await WikiIndexService.list_pages(
                 session,
                 page_type=norm_type or None,
                 tag=clean_tag or None,
+            )
+        if (norm_type or clean_tag) and not pages:
+            guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
+                session,
+                query="",
+                locale=locale,
+                limit=3,
             )
 
     return {
@@ -119,6 +159,9 @@ async def _build_wiki_sidebar_state(
         "wiki_search_hits": search_hits,
         "wiki_all_tags": all_tags,
         "wiki_page_types": VALID_WIKI_PAGE_TYPES,
+        "wiki_guide_slug": guide_slug,
+        "wiki_guide_sections": guide_sections,
+        "wiki_guide_fallback": guide_fallback,
     }
 
 
@@ -149,37 +192,25 @@ async def wiki_index_view(
 
     await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
-    t_fn = get_i18n_service().make_translator(locale)
     sidebar_state = await _build_wiki_sidebar_state(
         session,
         q=q,
         page_type=type,
         tag=tag,
         source=source,
+        locale=locale,
     )
 
-    # Default reader selection when opening /wiki without a slug
-    active_page: WikiPage | None = None
-    active_doc = None
-    rendered_html = None
-    entity_cards = None
-    backlinks: list[WikiPage] = []
-    is_static_guide = False
-
-    if not q.strip() and sidebar_state["wiki_pages"]:
-        active_page = sidebar_state["wiki_pages"][0]
-        active_doc = WikiIndexService.read_page_document(active_page.slug)
-        if active_doc is not None:
-            rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
-                session,
-                active_doc.body,
-                extra_item_ids=active_doc.linked_item_ids,
-                extra_project_ids=active_doc.linked_project_ids,
-                extra_location_ids=active_doc.linked_location_ids,
-                locale=locale,
-                t=t_fn,
-            )
-            backlinks = await WikiIndexService.get_backlinks_for_page(session, active_page.slug)
+    # Knowledge Hub Home View when opening /wiki without a note slug:
+    # Show "Zuletzt bearbeitet" (top 4 notes with linked parts), all-notes overview, and User Guide quick access.
+    all_pages_unfiltered = await WikiIndexService.list_pages(session)
+    recent_pages = all_pages_unfiltered[:4]
+    overview_pages = (
+        sidebar_state["wiki_pages"]
+        if (sidebar_state["selected_type"] or sidebar_state["selected_tag"])
+        else all_pages_unfiltered
+    )
+    linked_items_by_id = await _resolve_linked_items_map(session, all_pages_unfiltered)
 
     ctx = await _base_context(
         request,
@@ -187,12 +218,16 @@ async def wiki_index_view(
         current_user,
         active_nav="wiki",
         can_write_wiki=_can_write_wiki(current_user),
-        active_page=active_page,
-        active_doc=active_doc,
-        is_static_guide=is_static_guide,
-        rendered_html=rendered_html,
-        entity_cards=entity_cards,
-        backlinks=backlinks,
+        active_page=None,
+        active_doc=None,
+        is_static_guide=False,
+        rendered_html=None,
+        entity_cards=None,
+        backlinks=[],
+        recent_wiki_pages=recent_pages,
+        overview_wiki_pages=overview_pages,
+        all_wiki_pages_count=len(all_pages_unfiltered),
+        wiki_linked_items_by_id=linked_items_by_id,
         wiki_saved=bool(saved),
         wiki_imported=imported,
         wiki_deleted=bool(deleted),
@@ -336,7 +371,7 @@ async def wiki_static_guide_view(
         locale=locale,
         t=t_fn,
     )
-    sidebar_state = await _build_wiki_sidebar_state(session, q=q)
+    sidebar_state = await _build_wiki_sidebar_state(session, q=q, locale=locale)
 
     ctx = await _base_context(
         request,
@@ -483,12 +518,17 @@ async def wiki_import_markdown_form(
 
 @router.post("/wiki/sync")
 async def wiki_sync_disk_form(
+    next_url: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> RedirectResponse:
     if not current_user.has_permission("item:read"):
         raise HTTPException(status_code=403, detail="Missing required permission: item:read")
     await WikiIndexService.sync_all(session, force=True)
+    clean_next = next_url.strip()
+    if clean_next.startswith("/wiki") and not clean_next.startswith("//"):
+        sep = "&" if "?" in clean_next else "?"
+        return RedirectResponse(url=f"{clean_next}{sep}synced=1", status_code=303)
     return RedirectResponse(url="/wiki?synced=1", status_code=303)
 
 
@@ -572,6 +612,46 @@ async def wiki_edit_view(
     return templates.TemplateResponse(request, "wiki_editor.html", ctx)
 
 
+@router.post("/wiki/{slug}/toggle-task")
+async def wiki_toggle_checklist_task(
+    slug: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    if not _can_write_wiki(current_user):
+        raise HTTPException(status_code=403, detail="Missing required permission to edit wiki notes")
+
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        data = await request.json()
+        payload = WikiTaskTogglePayload.model_validate(data)
+        task_idx = payload.task_index
+        is_checked = payload.checked
+    else:
+        form = await request.form()
+        task_idx = int(str(form.get("task_index", "0")))
+        raw_chk = str(form.get("checked", "false")).strip().lower()
+        is_checked = raw_chk in ("1", "true", "yes", "on")
+
+    page = await WikiIndexService.toggle_checklist_item(
+        session,
+        slug=slug,
+        task_index=task_idx,
+        checked=is_checked,
+    )
+    if page is None:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+    return JSONResponse(
+        {
+            "ok": True,
+            "slug": page.slug,
+            "task_index": task_idx,
+            "checked": is_checked,
+        }
+    )
+
+
 @router.post("/wiki/{slug}/delete")
 async def wiki_delete_form(
     slug: str,
@@ -595,6 +675,7 @@ async def wiki_page_detail_view(
     tag: str = Query(default=""),
     saved: int = Query(default=0),
     imported: int = Query(default=0),
+    synced: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -615,6 +696,7 @@ async def wiki_page_detail_view(
     if page is None or doc is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
 
+    can_write = _can_write_wiki(current_user)
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
     rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
@@ -625,6 +707,8 @@ async def wiki_page_detail_view(
         extra_location_ids=doc.linked_location_ids,
         locale=locale,
         t=t_fn,
+        page_slug=page.slug,
+        interactive_tasks=can_write,
     )
     backlinks = await WikiIndexService.get_backlinks_for_page(session, page.slug)
     sidebar_state = await _build_wiki_sidebar_state(
@@ -632,6 +716,7 @@ async def wiki_page_detail_view(
         q=q,
         page_type=type,
         tag=tag,
+        locale=locale,
     )
 
     ctx = await _base_context(
@@ -639,7 +724,7 @@ async def wiki_page_detail_view(
         session,
         current_user,
         active_nav="wiki",
-        can_write_wiki=_can_write_wiki(current_user),
+        can_write_wiki=can_write,
         active_page=page,
         active_doc=doc,
         is_static_guide=False,
@@ -649,7 +734,7 @@ async def wiki_page_detail_view(
         wiki_saved=bool(saved),
         wiki_imported=imported,
         wiki_deleted=False,
-        wiki_synced=False,
+        wiki_synced=bool(synced),
         wiki_error="",
         **sidebar_state,
     )

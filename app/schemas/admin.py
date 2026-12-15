@@ -34,6 +34,7 @@ class KioskSettingsUpdateRequest(BaseModel):
     kiosk_auto_logout_seconds: int = Field(default=60, ge=10, le=86400)
     kiosk_force_touch_mode: bool = False
     auth_allow_guest: bool | None = None
+    wiki_sync_interval_seconds: int | None = Field(default=None, ge=0, le=86400)
 
 
 class AppearanceSettingsUpdateRequest(BaseModel):
