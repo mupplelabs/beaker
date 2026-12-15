@@ -7103,80 +7103,174 @@ document.addEventListener("alpine:init", () => {
     "pick-by-light": "hardware",
     "export-queue": "partlens",
     dataset: "partlens",
-    rbac: "roles",
-    permissions: "roles",
+    rbac: "users",
+    roles: "users",
+    permissions: "users",
     module: "plugins",
     modules: "plugins",
     "domain-plugins": "plugins",
   };
 
-  Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
-    activeTab: initialTab,
-    themeStudioOpen: false,
-    allowed: Array.isArray(allowedTabs) && allowedTabs.length
-      ? allowedTabs
-      : ["kiosk", "themes", "llm", "categories", "backup"],
+  Alpine.data(
+    "adminTabs",
+    (
+      initialTab = "kiosk",
+      allowedTabs = [],
+      initialUsersSubTab = "users",
+      allowedUsersSubTabs = ["users", "roles"]
+    ) => ({
+      activeTab: initialTab,
+      usersSubTab: initialUsersSubTab,
+      themeStudioOpen: false,
+      allowed:
+        Array.isArray(allowedTabs) && allowedTabs.length
+          ? allowedTabs
+          : ["kiosk", "themes", "llm", "categories", "backup"],
+      allowedUsersSub:
+        Array.isArray(allowedUsersSubTabs) && allowedUsersSubTabs.length
+          ? allowedUsersSubTabs
+          : ["users", "roles"],
 
-    init() {
-      this.syncFromUrl();
-      window.addEventListener("popstate", () => this.syncFromUrl());
-      window.addEventListener("hashchange", () => this.syncFromUrl());
-    },
+      init() {
+        if (!this.allowedUsersSub.includes(this.usersSubTab)) {
+          this.usersSubTab = this.allowedUsersSub[0] || "users";
+        }
+        this.syncFromUrl();
+        window.addEventListener("popstate", () => this.syncFromUrl());
+        window.addEventListener("hashchange", () => this.syncFromUrl());
+      },
 
-    normalizeTabKey(raw) {
-      const clean = String(raw || "").trim().toLowerCase();
-      return ADMIN_TAB_ALIASES[clean] || clean;
-    },
+      normalizeTabKey(raw) {
+        const clean = String(raw || "").trim().toLowerCase();
+        return ADMIN_TAB_ALIASES[clean] || clean;
+      },
 
-    syncFromUrl() {
-      try {
-        const url = new URL(window.location.href);
-        const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
-        const queryRaw = (url.searchParams.get("tab") || "").trim();
-        if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
-          if (this.allowed.includes("themes")) {
-            this.activeTab = "themes";
-            this.themeStudioOpen = true;
-            return;
+      syncFromUrl() {
+        try {
+          const url = new URL(window.location.href);
+          const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+          const queryRaw = (url.searchParams.get("tab") || "").trim();
+          const subRaw = (url.searchParams.get("sub") || "").trim().toLowerCase();
+          if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
+            if (this.allowed.includes("themes")) {
+              this.activeTab = "themes";
+              this.themeStudioOpen = true;
+              return;
+            }
+          }
+          const rawKey = (queryRaw || hashRaw).toLowerCase();
+          const candidate = this.normalizeTabKey(rawKey);
+          if (candidate && this.allowed.includes(candidate)) {
+            this.activeTab = candidate;
+          }
+          if (this.activeTab === "users") {
+            let desiredSub = subRaw;
+            if (!desiredSub && ["roles", "rbac", "permissions"].includes(rawKey)) {
+              desiredSub = "roles";
+            }
+            if (desiredSub && this.allowedUsersSub.includes(desiredSub)) {
+              this.usersSubTab = desiredSub;
+            } else if (!this.allowedUsersSub.includes(this.usersSubTab)) {
+              this.usersSubTab = this.allowedUsersSub[0] || "users";
+            }
+          }
+        } catch (_err) {}
+      },
+
+      selectTab(tabKey, focusTab = false) {
+        const rawKey = String(tabKey || "").trim().toLowerCase();
+        const resolved = this.normalizeTabKey(rawKey);
+        if (!this.allowed.includes(resolved)) return;
+        this.activeTab = resolved;
+        if (resolved === "users" && ["roles", "rbac", "permissions"].includes(rawKey)) {
+          if (this.allowedUsersSub.includes("roles")) {
+            this.usersSubTab = "roles";
           }
         }
-        const candidate = this.normalizeTabKey(queryRaw || hashRaw);
-        if (candidate && this.allowed.includes(candidate)) {
-          this.activeTab = candidate;
+        if (resolved !== "themes") {
+          this.themeStudioOpen = false;
         }
-      } catch (_err) {}
-    },
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", resolved);
+          if (resolved === "users" && this.usersSubTab === "roles" && this.allowedUsersSub.includes("users")) {
+            url.searchParams.set("sub", "roles");
+          } else {
+            url.searchParams.delete("sub");
+          }
+          url.searchParams.delete("studio");
+          url.searchParams.delete("saved");
+          url.searchParams.delete("error");
+          url.searchParams.delete("merged");
+          url.searchParams.delete("backup_created");
+          url.searchParams.delete("imported");
+          url.searchParams.delete("skipped");
+          url.searchParams.delete("create_modal");
+          url.hash = "";
+          window.history.replaceState({ tab: resolved, sub: this.usersSubTab }, "", url.toString());
+        } catch (_err) {}
 
-    selectTab(tabKey, focusTab = false) {
-      const resolved = this.normalizeTabKey(tabKey);
-      if (!this.allowed.includes(resolved)) return;
-      this.activeTab = resolved;
-      if (resolved !== "themes") {
-        this.themeStudioOpen = false;
-      }
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("tab", resolved);
-        url.searchParams.delete("studio");
-        url.searchParams.delete("saved");
-        url.searchParams.delete("error");
-        url.searchParams.delete("merged");
-        url.searchParams.delete("backup_created");
-        url.searchParams.delete("imported");
-        url.searchParams.delete("skipped");
-        url.searchParams.delete("create_modal");
-        url.hash = "";
-        window.history.replaceState({ tab: resolved }, "", url.toString());
-      } catch (_err) {}
+        this.$nextTick(() => {
+          const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
+          if (btn) {
+            btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+            if (focusTab) btn.focus();
+          }
+        });
+      },
 
-      this.$nextTick(() => {
-        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
-        if (btn) {
-          btn.scrollIntoView({ block: "nearest", inline: "nearest" });
-          if (focusTab) btn.focus();
+      selectUsersSubTab(subKey, focusSubTab = false) {
+        const clean = String(subKey || "").trim().toLowerCase();
+        if (!this.allowedUsersSub.includes(clean)) return;
+        this.activeTab = "users";
+        this.usersSubTab = clean;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", "users");
+          if (clean === "roles") {
+            url.searchParams.set("sub", "roles");
+          } else {
+            url.searchParams.delete("sub");
+          }
+          url.searchParams.delete("saved");
+          url.searchParams.delete("error");
+          url.searchParams.delete("create_modal");
+          url.hash = "";
+          window.history.replaceState({ tab: "users", sub: clean }, "", url.toString());
+        } catch (_err) {}
+
+        if (focusSubTab) {
+          this.$nextTick(() => {
+            const btn = this.$el.querySelector(`[role="tab"][data-subtab-key="${clean}"]`);
+            if (btn) btn.focus();
+          });
         }
-      });
-    },
+      },
+
+      onUsersSubTabKeydown(event) {
+        const subtabs = Array.from(
+          event.currentTarget.querySelectorAll('[role="tab"][data-subtab-key]')
+        );
+        if (!subtabs.length) return;
+        const currentIdx = subtabs.findIndex(
+          (b) => b.getAttribute("data-subtab-key") === this.usersSubTab
+        );
+        let nextIdx = -1;
+        if (event.key === "ArrowRight") {
+          nextIdx = (currentIdx + 1) % subtabs.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIdx = (currentIdx - 1 + subtabs.length) % subtabs.length;
+        } else if (event.key === "Home") {
+          nextIdx = 0;
+        } else if (event.key === "End") {
+          nextIdx = subtabs.length - 1;
+        }
+        if (nextIdx >= 0) {
+          event.preventDefault();
+          const key = subtabs[nextIdx].getAttribute("data-subtab-key");
+          if (key) this.selectUsersSubTab(key, true);
+        }
+      },
 
     openThemeStudio() {
       if (!this.allowed.includes("themes")) return;
@@ -7199,7 +7293,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onTabKeydown(event) {
-      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
+      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"][data-tab-key]'));
       if (!tabs.length) return;
       const currentIdx = tabs.findIndex(
         (b) => b.getAttribute("data-tab-key") === this.activeTab

@@ -141,7 +141,9 @@ async def test_first_run_bootstrap_from_env_credentials(
             admin_page = await client.get("/admin")
             assert admin_page.status_code == 200
             assert 'id="admin-tab-users"' in admin_page.text
-            assert 'id="admin-tab-roles"' in admin_page.text
+            assert 'id="admin-tab-roles"' not in admin_page.text
+            assert 'id="admin-subtab-users"' in admin_page.text
+            assert 'id="admin-subtab-roles"' in admin_page.text
             assert 'id="admin-tab-plugins"' in admin_page.text
             assert 'id="admin-tab-partlens"' in admin_page.text
     finally:
@@ -760,7 +762,7 @@ def PartLensSyncService_cls():
     return PartLensSyncService
 
 
-async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
+async def test_admin_users_and_roles_subtabs_modals_and_rbac(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -778,28 +780,34 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
                 json={"username": "split_admin", "password": "AdminPassword123"},
             )
 
-            # 1. German & English labels, separate tabs, and on-demand modals (no permanent inline create forms)
+            # 1. Combined sidebar entry 'Nutzer & Rollen' + horizontal sub-tabs + on-demand modals
             client.cookies.set("beaker_locale", "de")
             users_tab_de = await client.get("/admin?tab=users")
             assert users_tab_de.status_code == 200
             assert 'id="admin-tab-users"' in users_tab_de.text
-            assert 'id="admin-tab-roles"' in users_tab_de.text
+            assert 'id="admin-tab-roles"' not in users_tab_de.text
+            assert "Nutzer &amp; Rollen" in users_tab_de.text
+            assert 'data-testid="admin-users-subtablist"' in users_tab_de.text
+            assert 'id="admin-subtab-users"' in users_tab_de.text
+            assert 'id="admin-subtab-roles"' in users_tab_de.text
             assert "Nutzer &amp; Kiosk-PINs" in users_tab_de.text
             assert "Rollen &amp; Berechtigungen" in users_tab_de.text
-            assert "Nutzer &amp; Rollen" not in users_tab_de.text
             assert "admin-inline-create-box" not in users_tab_de.text
             assert 'data-testid="open-create-user-modal-btn"' in users_tab_de.text
             assert 'data-testid="admin-create-user-modal"' in users_tab_de.text
+            assert 'data-testid="open-create-role-modal-btn"' in users_tab_de.text
+            assert 'data-testid="admin-create-role-modal"' in users_tab_de.text
             assert "Neuer Nutzer" in users_tab_de.text
             assert "Nutzer anlegen" in users_tab_de.text
+            assert "Neue Rolle" in users_tab_de.text
+            assert "Rolle anlegen" in users_tab_de.text
 
-            roles_tab_de = await client.get("/admin?tab=roles")
-            assert roles_tab_de.status_code == 200
-            assert 'aria-selected="true"' in roles_tab_de.text
-            assert 'data-testid="open-create-role-modal-btn"' in roles_tab_de.text
-            assert 'data-testid="admin-create-role-modal"' in roles_tab_de.text
-            assert "Neue Rolle" in roles_tab_de.text
-            assert "Rolle anlegen" in roles_tab_de.text
+            # Both ?tab=users&sub=roles and ?tab=roles activate the Roles sub-tab
+            for roles_url in ("/admin?tab=users&sub=roles", "/admin?tab=roles"):
+                roles_sub_de = await client.get(roles_url)
+                assert roles_sub_de.status_code == 200
+                assert "adminTabs(&quot;users&quot;" in roles_sub_de.text or 'adminTabs("users"' in roles_sub_de.text
+                assert '&quot;roles&quot;' in roles_sub_de.text or '"roles"' in roles_sub_de.text
 
             # 2. Create delegated roles: one with ONLY user:manage, one with ONLY role:manage
             user_mgr_role = await client.post(
@@ -847,7 +855,7 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
                 )
             ).status_code == 201
 
-            # 3. User with ONLY user:manage sees ?tab=users, NOT ?tab=roles
+            # 3. User with ONLY user:manage sees sidebar 'Nutzer & Rollen' + ONLY sub-tab 'Nutzer & Kiosk-PINs'
             await client.post(
                 "/api/auth/login",
                 json={"username": "uma_users", "password": "UmaPassword123"},
@@ -855,9 +863,10 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
             uma_admin = await client.get("/admin?tab=users")
             assert uma_admin.status_code == 200
             assert 'id="admin-tab-users"' in uma_admin.text
-            assert 'id="admin-tabpanel-users"' in uma_admin.text
-            assert 'id="admin-tab-roles"' not in uma_admin.text
-            assert 'id="admin-tabpanel-roles"' not in uma_admin.text
+            assert 'id="admin-subtab-users"' in uma_admin.text
+            assert 'id="admin-subpanel-users"' in uma_admin.text
+            assert 'id="admin-subtab-roles"' not in uma_admin.text
+            assert 'id="admin-subpanel-roles"' not in uma_admin.text
 
             # Standard form POST redirects directly back to /admin?tab=users
             post_user_redir = await client.post(
@@ -883,19 +892,20 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
                 )
             ).status_code == 403
 
-            # 4. User with ONLY role:manage sees ?tab=roles, NOT ?tab=users
+            # 4. User with ONLY role:manage sees sidebar 'Nutzer & Rollen' + ONLY sub-tab 'Rollen & Berechtigungen'
             await client.post(
                 "/api/auth/login",
                 json={"username": "ralf_roles", "password": "RalfPassword123"},
             )
-            ralf_admin = await client.get("/admin?tab=roles")
+            ralf_admin = await client.get("/admin?tab=users")
             assert ralf_admin.status_code == 200
-            assert 'id="admin-tab-roles"' in ralf_admin.text
-            assert 'id="admin-tabpanel-roles"' in ralf_admin.text
-            assert 'id="admin-tab-users"' not in ralf_admin.text
-            assert 'id="admin-tabpanel-users"' not in ralf_admin.text
+            assert 'id="admin-tab-users"' in ralf_admin.text
+            assert 'id="admin-subtab-roles"' in ralf_admin.text
+            assert 'id="admin-subpanel-roles"' in ralf_admin.text
+            assert 'id="admin-subtab-users"' not in ralf_admin.text
+            assert 'id="admin-subpanel-users"' not in ralf_admin.text
 
-            # Standard form POST redirects directly to /admin?tab=roles
+            # Standard form POST redirects directly to /admin?tab=users&sub=roles
             post_role_redir = await client.post(
                 "/admin/roles/create",
                 data={
@@ -907,7 +917,7 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
                 follow_redirects=False,
             )
             assert post_role_redir.status_code == 303
-            assert post_role_redir.headers["location"] == "/admin?tab=roles&saved=role_saved"
+            assert post_role_redir.headers["location"] == "/admin?tab=users&sub=roles&saved=role_saved"
 
             # HTMX role creation returns roles partial immediately
             htmx_role_create = await client.post(
@@ -924,14 +934,16 @@ async def test_admin_separate_users_and_roles_tabs_modals_and_rbac(
             assert "literature_curator" in htmx_role_create.text
             assert 'id="admin-users-card"' not in htmx_role_create.text
 
-            # Duplicate role error keeps create_modal=role on redirect and redirects to ?tab=roles
+            # Duplicate role error keeps sub=roles and create_modal=role on redirect
             dup_role_redir = await client.post(
                 "/admin/roles/create",
                 data={"name": "literature_curator", "permissions": ["item:read"]},
                 follow_redirects=False,
             )
             assert dup_role_redir.status_code == 303
-            assert dup_role_redir.headers["location"].startswith("/admin?tab=roles&create_modal=role&error=")
+            assert dup_role_redir.headers["location"].startswith(
+                "/admin?tab=users&sub=roles&create_modal=role&error="
+            )
 
             # User creation is forbidden for role:manage-only account
             assert (
