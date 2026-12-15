@@ -219,6 +219,8 @@
       {% set full_imported = imported_count %}
       {% set full_open_create_user = open_create_user_modal %}
       {% set full_open_create_role = open_create_role_modal %}
+      {% set full_edit_user_id = edit_user_id %}
+      {% set full_open_role_id = open_role_id %}
 
       {% if "kiosk" in allowed_tabs %}
         <div
@@ -419,6 +421,7 @@
                 {% set saved = full_saved if (active_tab == "users" and active_users_subtab == "users") else "" %}
                 {% set error_msg = full_error if (active_tab == "users" and active_users_subtab == "users") else "" %}
                 {% set open_create_user_modal = full_open_create_user if (active_tab == "users" and active_users_subtab == "users") else false %}
+                {% set edit_user_id = full_edit_user_id if (active_tab == "users" and active_users_subtab == "users") else none %}
                 {% include "partials/admin_tab_users.html" %}
               </div>
             </div>
@@ -437,6 +440,7 @@
                 {% set saved = full_saved if (active_tab == "users" and active_users_subtab == "roles") else "" %}
                 {% set error_msg = full_error if (active_tab == "users" and active_users_subtab == "roles") else "" %}
                 {% set open_create_role_modal = full_open_create_role if (active_tab == "users" and active_users_subtab == "roles") else false %}
+                {% set open_role_id = full_open_role_id if (active_tab == "users" and active_users_subtab == "roles") else none %}
                 {% include "partials/admin_tab_roles.html" %}
               </div>
             </div>

@@ -7065,8 +7065,9 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Accessible Reactive 2-Column Admin Settings Controller + Theme Studio Drawer
   // -----------------------------------------------------------------------
-  Alpine.data("adminUsersModal", (initialOpen = false) => ({
+  Alpine.data("adminUsersModal", (initialOpen = false, initialEditUserId = null) => ({
     createUserOpen: Boolean(initialOpen),
+    editingUserId: initialEditUserId ? Number(initialEditUserId) : null,
     showPw: false,
 
     openCreateUserModal() {
@@ -7082,10 +7083,35 @@ document.addEventListener("alpine:init", () => {
         this.$refs.userModalBackdrop.style.display = "none";
       }
     },
+
+    toggleEditUser(userId) {
+      const uid = Number(userId);
+      if (this.editingUserId === uid) {
+        this.closeEditUser(uid);
+        return;
+      }
+      this.editingUserId = uid;
+      this.$nextTick(() => {
+        const sel = document.getElementById(`user-role-${uid}`);
+        if (sel) sel.focus();
+      });
+    },
+
+    closeEditUser(userId) {
+      const uid = Number(userId);
+      const form = document.getElementById(`admin-user-edit-form-${uid}`);
+      if (form && typeof form.reset === "function") {
+        form.reset();
+      }
+      if (this.editingUserId === uid) {
+        this.editingUserId = null;
+      }
+    },
   }));
 
-  Alpine.data("adminRolesModal", (initialOpen = false) => ({
+  Alpine.data("adminRolesModal", (initialOpen = false, initialOpenRoleId = null) => ({
     createRoleOpen: Boolean(initialOpen),
+    openRoles: initialOpenRoleId ? { [Number(initialOpenRoleId)]: true } : {},
 
     openCreateRoleModal() {
       this.createRoleOpen = true;
@@ -7099,6 +7125,15 @@ document.addEventListener("alpine:init", () => {
       if (this.$refs.roleModalBackdrop) {
         this.$refs.roleModalBackdrop.style.display = "none";
       }
+    },
+
+    isRoleOpen(roleId) {
+      return Boolean(this.openRoles[Number(roleId)]);
+    },
+
+    toggleRole(roleId) {
+      const rid = Number(roleId);
+      this.openRoles = { ...this.openRoles, [rid]: !this.openRoles[rid] };
     },
   }));
 

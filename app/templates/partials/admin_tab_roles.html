@@ -17,7 +17,7 @@
 
 {% if can_manage_roles %}
   <div
-    x-data="adminRolesModal({{ 'true' if open_create_role_modal else 'false' }})"
+    x-data="adminRolesModal({{ 'true' if open_create_role_modal else 'false' }}, {{ open_role_id if open_role_id else 'null' }})"
     @keydown.escape.window="if (createRoleOpen) { closeCreateRoleModal(); }"
   >
     <!-- RBAC Roles, Granular Permissions & allowed_plugin_types -->
@@ -45,90 +45,166 @@
         </div>
       </div>
 
-      {% for role_obj, role_user_cnt in admin_roles %}
-        <form
-          action="/admin/roles/{{ role_obj.id }}/update"
-          method="POST"
-          hx-post="/admin/roles/{{ role_obj.id }}/update"
-          hx-target="#admin-pane-roles"
-          hx-swap="innerHTML"
-          class="settings-row admin-role-editor-row"
-          data-role-name="{{ role_obj.name }}"
-        >
-          <div style="width: 100%;">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-block-end: 8px;">
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <strong class="mono" style="font-size: 0.96rem; color: var(--text-bright);">{{ role_obj.name }}</strong>
-                <span class="badge mono">{{ t("admin.role_users_count", count=role_user_cnt) }}</span>
+      <div class="admin-role-accordion-list" data-testid="admin-roles-accordion-list">
+        {% for role_obj, role_user_cnt in admin_roles %}
+          {% set is_initial_open = (open_role_id == role_obj.id) %}
+          {% set raw_perms = role_obj.permissions or [] %}
+          {% set locked_admin_perms = ["item:read", "user:manage", "role:manage", "system:admin"] if role_obj.name == "admin" else [] %}
+          {% set ns = namespace(perm_cnt=0) %}
+          {% for p in all_permissions %}
+            {% if p in raw_perms or p in locked_admin_perms %}
+              {% set ns.perm_cnt = ns.perm_cnt + 1 %}
+            {% endif %}
+          {% endfor %}
+
+          <div
+            class="admin-role-accordion"
+            :class="isRoleOpen({{ role_obj.id }}) ? 'is-open' : ''"
+            data-testid="admin-role-card-{{ role_obj.name }}"
+            data-role-name="{{ role_obj.name }}"
+          >
+            <button
+              type="button"
+              class="admin-role-accordion-trigger"
+              data-testid="role-accordion-trigger-{{ role_obj.name }}"
+              aria-expanded="{{ 'true' if is_initial_open else 'false' }}"
+              :aria-expanded="isRoleOpen({{ role_obj.id }}) ? 'true' : 'false'"
+              aria-controls="admin-role-panel-{{ role_obj.id }}"
+              @click="toggleRole({{ role_obj.id }})"
+            >
+              <div class="admin-role-summary-main">
+                <strong class="admin-role-title mono">{{ role_obj.name }}</strong>
+                <span class="admin-role-summary-desc">{{ role_obj.description or t("admin.role_no_desc") }}</span>
+              </div>
+
+              <div class="admin-role-summary-meta">
+                <span class="badge mono" data-testid="role-perm-count-{{ role_obj.name }}">
+                  {{ t("admin.role_permissions_count", count=ns.perm_cnt) }}
+                </span>
                 {% if not role_obj.allowed_plugin_types %}
                   <span class="badge badge-ok">{{ t("admin.role_all_domains_badge") }}</span>
                 {% else %}
                   {% for dom in role_obj.allowed_plugin_types %}
-                    <span class="badge badge-info mono">domain:{{ dom }}</span>
+                    <span class="badge badge-info mono">{{ dom }}</span>
                   {% endfor %}
                 {% endif %}
+                <span class="badge admin-badge-muted mono">{{ t("admin.role_users_count", count=role_user_cnt) }}</span>
+                <span class="admin-role-chevron" :class="isRoleOpen({{ role_obj.id }}) ? 'is-open' : ''" aria-hidden="true">
+                  {{ icon("chevron-down", size=16) }}
+                </span>
               </div>
-              <button type="submit" class="btn btn-primary" style="padding: 6px 12px;" hx-disabled-elt="this">
-                {{ icon("check", size=14) }}
-                <span>{{ t("admin.role_save_btn") }}</span>
-              </button>
-            </div>
+            </button>
 
-            <div class="field-group" style="margin-block-end: 10px;">
-              <label for="role-desc-{{ role_obj.id }}">{{ t("admin.role_desc_label") }}</label>
-              <input type="text" id="role-desc-{{ role_obj.id }}" name="description" value="{{ role_obj.description }}" maxlength="255">
-            </div>
-
-            <div style="margin-block-end: 10px;">
-              <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
-                {{ t("admin.role_permissions_label") }}
-              </div>
-              <div class="admin-perm-chip-grid">
-                {% for perm in all_permissions %}
-                  {% set is_locked_admin_perm = (role_obj.name == "admin" and perm in ["item:read", "user:manage", "role:manage", "system:admin"]) %}
-                  <label class="admin-perm-chip mono">
-                    <input
-                      type="checkbox"
-                      name="permissions"
-                      value="{{ perm }}"
-                      {% if perm in (role_obj.permissions or []) or is_locked_admin_perm %}checked{% endif %}
-                      {% if is_locked_admin_perm %}disabled{% endif %}
-                    >
-                    {% if is_locked_admin_perm %}
-                      <input type="hidden" name="permissions" value="{{ perm }}">
-                    {% endif %}
-                    <span>{{ perm }}</span>
-                  </label>
-                {% endfor %}
-              </div>
-              {% if role_obj.name == "admin" %}
-                <p class="field-hint" style="margin-block-start: 6px;">{{ t("admin.role_admin_lock_hint") }}</p>
-              {% endif %}
-            </div>
-
-            {% if role_obj.name != "admin" %}
-              <div>
-                <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
-                  {{ t("admin.role_allowed_plugins_label") }}
+            <div
+              id="admin-role-panel-{{ role_obj.id }}"
+              data-testid="admin-role-panel-{{ role_obj.name }}"
+              class="admin-role-accordion-body"
+              x-show="isRoleOpen({{ role_obj.id }})"
+              {% if not is_initial_open %}style="display: none;" x-cloak{% endif %}
+            >
+              <form
+                action="/admin/roles/{{ role_obj.id }}/update"
+                method="POST"
+                hx-post="/admin/roles/{{ role_obj.id }}/update"
+                hx-target="#admin-pane-roles"
+                hx-swap="innerHTML"
+                class="admin-role-editor-form"
+              >
+                <div class="field-group" style="margin-block-end: 14px;">
+                  <label for="role-desc-{{ role_obj.id }}">{{ t("admin.role_desc_label") }}</label>
+                  <input type="text" id="role-desc-{{ role_obj.id }}" name="description" value="{{ role_obj.description }}" maxlength="255">
                 </div>
-                <div class="admin-perm-chip-grid">
-                  {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
-                    <label class="admin-perm-chip mono">
-                      <input
-                        type="checkbox"
-                        name="allowed_plugin_types"
-                        value="{{ dom }}"
-                        {% if role_obj.allowed_plugin_types and dom in role_obj.allowed_plugin_types %}checked{% endif %}
-                      >
-                      <span>{{ dom }}</span>
-                    </label>
-                  {% endfor %}
+
+                <div style="margin-block-end: 14px;">
+                  <div class="admin-role-section-label">
+                    {{ t("admin.role_permissions_label") }}
+                  </div>
+                  <div class="admin-perm-groups-grid" data-testid="role-perm-groups-{{ role_obj.name }}">
+                    {% for grp in permission_groups %}
+                      {% set gns = namespace(active=0) %}
+                      {% for p in grp.permissions %}
+                        {% if p in raw_perms or p in locked_admin_perms %}
+                          {% set gns.active = gns.active + 1 %}
+                        {% endif %}
+                      {% endfor %}
+                      <div class="admin-perm-group-card" data-perm-group="{{ grp.key }}">
+                        <div class="admin-perm-group-header">
+                          <span class="admin-perm-group-title">
+                            {{ icon(grp.icon, size=14) }}
+                            <span>{{ t(grp.label_key) }}</span>
+                          </span>
+                          <span class="admin-perm-group-counter mono">{{ gns.active }}/{{ grp.permissions | length }}</span>
+                        </div>
+                        <div class="admin-perm-chip-grid">
+                          {% for perm in grp.permissions %}
+                            {% set is_locked_admin_perm = (perm in locked_admin_perms) %}
+                            <label class="admin-perm-chip mono">
+                              <input
+                                type="checkbox"
+                                name="permissions"
+                                value="{{ perm }}"
+                                {% if perm in raw_perms or is_locked_admin_perm %}checked{% endif %}
+                                {% if is_locked_admin_perm %}disabled{% endif %}
+                              >
+                              {% if is_locked_admin_perm %}
+                                <input type="hidden" name="permissions" value="{{ perm }}">
+                              {% endif %}
+                              <span>{{ perm }}</span>
+                            </label>
+                          {% endfor %}
+                        </div>
+                      </div>
+                    {% endfor %}
+                  </div>
+                  {% if role_obj.name == "admin" %}
+                    <p class="field-hint" style="margin-block-start: 8px;">{{ t("admin.role_admin_lock_hint") }}</p>
+                  {% endif %}
                 </div>
-              </div>
-            {% endif %}
+
+                {% if role_obj.name != "admin" %}
+                  <div style="margin-block-end: 14px;">
+                    <div class="admin-role-section-label">
+                      {{ t("admin.role_allowed_plugins_label") }}
+                    </div>
+                    <div class="admin-perm-chip-grid">
+                      {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                        <label class="admin-perm-chip mono">
+                          <input
+                            type="checkbox"
+                            name="allowed_plugin_types"
+                            value="{{ dom }}"
+                            {% if role_obj.allowed_plugin_types and dom in role_obj.allowed_plugin_types %}checked{% endif %}
+                          >
+                          <span>{{ dom }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                  </div>
+                {% endif %}
+
+                <div class="admin-inline-edit-actions">
+                  <button
+                    type="button"
+                    class="btn admin-user-action-btn"
+                    @click="toggleRole({{ role_obj.id }})"
+                  >
+                    <span>{{ t("common.cancel") }}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    class="btn btn-primary admin-user-action-btn"
+                    data-testid="save-role-btn-{{ role_obj.name }}"
+                    hx-disabled-elt="this"
+                  >
+                    {{ icon("check", size=14) }}
+                    <span>{{ t("admin.role_save_btn") }}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </form>
-      {% endfor %}
+        {% endfor %}
+      </div>
     </section>
 
     <!-- On-Demand Create Role Modal -->
@@ -211,15 +287,27 @@
             </div>
 
             <div style="margin-block-end: 14px;">
-              <span style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
+              <span class="admin-role-section-label">
                 {{ t("admin.role_permissions_label") }}
               </span>
-              <div class="admin-perm-chip-grid">
-                {% for perm in all_permissions %}
-                  <label class="admin-perm-chip mono">
-                    <input type="checkbox" name="permissions" value="{{ perm }}" {% if perm == "item:read" %}checked{% endif %}>
-                    <span>{{ perm }}</span>
-                  </label>
+              <div class="admin-perm-groups-grid">
+                {% for grp in permission_groups %}
+                  <div class="admin-perm-group-card" data-perm-group="{{ grp.key }}">
+                    <div class="admin-perm-group-header">
+                      <span class="admin-perm-group-title">
+                        {{ icon(grp.icon, size=14) }}
+                        <span>{{ t(grp.label_key) }}</span>
+                      </span>
+                    </div>
+                    <div class="admin-perm-chip-grid">
+                      {% for perm in grp.permissions %}
+                        <label class="admin-perm-chip mono">
+                          <input type="checkbox" name="permissions" value="{{ perm }}" {% if perm == "item:read" %}checked{% endif %}>
+                          <span>{{ perm }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                  </div>
                 {% endfor %}
               </div>
             </div>

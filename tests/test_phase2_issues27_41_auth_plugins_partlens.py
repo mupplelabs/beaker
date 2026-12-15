@@ -914,6 +914,34 @@ async def test_admin_users_and_roles_subtabs_modals_and_rbac(
             assert "Neue Rolle" in users_tab_de.text
             assert "Rolle anlegen" in users_tab_de.text
 
+            # Compact read-only user rows + collapsed role accordions + grouped permissions
+            assert "admin-user-inline-form" not in users_tab_de.text
+            assert 'data-testid="user-role-pill-split_admin"' in users_tab_de.text
+            assert 'data-testid="edit-user-btn-split_admin"' in users_tab_de.text
+            assert 'data-testid="admin-user-edit-panel-split_admin"' in users_tab_de.text
+            assert "Bearbeiten" in users_tab_de.text
+
+            for built_in_role in ("guest", "member", "maintainer", "admin"):
+                assert f'data-testid="role-accordion-trigger-{built_in_role}"' in users_tab_de.text
+                assert f'data-testid="admin-role-panel-{built_in_role}"' in users_tab_de.text
+                assert f'data-testid="role-perm-count-{built_in_role}"' in users_tab_de.text
+            assert 'aria-expanded="false"' in users_tab_de.text
+            for grp_key in ("inventory", "locations_hw", "projects_ai", "users_system"):
+                assert f'data-perm-group="{grp_key}"' in users_tab_de.text
+            assert "Bestand &amp; Bauteile" in users_tab_de.text
+            assert "Lagerorte &amp; Hardware" in users_tab_de.text
+            assert "Projekte &amp; KI" in users_tab_de.text
+            assert "Nutzer &amp; System" in users_tab_de.text
+
+            client.cookies.set("beaker_locale", "en")
+            users_tab_en = await client.get("/admin?tab=users&sub=roles")
+            assert users_tab_en.status_code == 200
+            assert "Inventory &amp; Stock" in users_tab_en.text
+            assert "Locations &amp; Hardware" in users_tab_en.text
+            assert "Projects &amp; AI" in users_tab_en.text
+            assert "Users &amp; System" in users_tab_en.text
+            client.cookies.set("beaker_locale", "de")
+
             # Both ?tab=users&sub=roles and ?tab=roles activate the Roles sub-tab
             for roles_url in ("/admin?tab=users&sub=roles", "/admin?tab=roles"):
                 roles_sub_de = await client.get(roles_url)
@@ -1069,6 +1097,53 @@ async def test_admin_users_and_roles_subtabs_modals_and_rbac(
                     follow_redirects=False,
                 )
             ).status_code == 403
+
+            # 5. Verify form update endpoints for user edit panel (PIN enroll + clear) and role accordion save
+            await client.post(
+                "/api/auth/login",
+                json={"username": "split_admin", "password": "AdminPassword123"},
+            )
+            all_users = (await client.get("/api/admin/users")).json()
+            uma_id = next(u["id"] for u in all_users if u["username"] == "uma_users")
+            upd_uma_pin = await client.post(
+                f"/admin/users/{uma_id}/update",
+                data={"role_id": str(role_mgr_role_id), "kiosk_pin": "6543"},
+                headers={"HX-Request": "true"},
+            )
+            assert upd_uma_pin.status_code == 200
+            assert 'name="clear_kiosk_pin"' in upd_uma_pin.text
+
+            # Duplicate PIN error on HTMX user update re-opens that user's edit panel
+            dup_pin_htmx = await client.post(
+                f"/admin/users/{uma_id}/update",
+                data={"role_id": str(role_mgr_role_id), "kiosk_pin": "4321"},
+                headers={"HX-Request": "true"},
+            )
+            assert dup_pin_htmx.status_code == 200
+            assert f"adminUsersModal(false, {uma_id})" in dup_pin_htmx.text
+
+            # Clear Uma's PIN via update form
+            clr_uma_pin = await client.post(
+                f"/admin/users/{uma_id}/update",
+                data={"role_id": str(user_mgr_role_id), "clear_kiosk_pin": "true"},
+                headers={"HX-Request": "true"},
+            )
+            assert clr_uma_pin.status_code == 200
+
+            all_roles = (await client.get("/api/admin/roles")).json()["roles"]
+            lit_role_id = next(r["id"] for r in all_roles if r["name"] == "literature_curator")
+            upd_lit_role = await client.post(
+                f"/admin/roles/{lit_role_id}/update",
+                data={
+                    "description": "Workshop library & datasheet curator",
+                    "permissions": ["item:read", "item:create", "item:update"],
+                    "allowed_plugin_types": ["literature"],
+                },
+                headers={"HX-Request": "true"},
+            )
+            assert upd_lit_role.status_code == 200
+            assert "Workshop library &amp; datasheet curator" in upd_lit_role.text
+            assert "3 Berechtigungen" in upd_lit_role.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()

@@ -10343,15 +10343,314 @@ body.kiosk-mode .theme-file-chip-delete {
   align-items: end;
 }
 
-.admin-user-inline-form {
+.admin-badge-muted {
+  background: transparent;
+  color: var(--text-secondary);
+  border-color: var(--border-subtle, var(--border));
+  font-weight: 500;
+}
+
+/* Compact Read-Only Users List & On-Demand Row Edit Panel */
+.admin-user-list {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
+}
+
+.admin-user-row {
+  border-block-end: 1px solid var(--border-subtle, var(--border));
+  transition: background-color 140ms ease;
+}
+
+.admin-user-row:last-child {
+  border-block-end: none;
+}
+
+.admin-user-row.is-editing {
+  background: color-mix(in srgb, var(--surface-elevated, var(--bg-editor)) 55%, transparent);
+}
+
+.admin-user-row-summary {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 20px;
+}
+
+.admin-user-identity {
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.admin-user-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.admin-role-editor-row {
-  align-items: stretch;
+.admin-user-display-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.admin-user-handle {
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+}
+
+.admin-user-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 5px;
+  flex-wrap: wrap;
+}
+
+.admin-user-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.admin-role-outline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.77rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.admin-user-action-btn {
+  min-block-size: 34px;
+  padding: 5px 11px;
+  font-size: 0.81rem;
+}
+
+.admin-user-action-btn.is-active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-muted);
+}
+
+.admin-user-deactivate-btn:hover:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.kiosk-mode .admin-user-action-btn {
+  min-block-size: var(--touch-min, 48px);
+  padding-inline: 14px;
+}
+
+.admin-user-edit-panel {
+  padding: 0 20px 16px;
+}
+
+.admin-user-edit-form {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+}
+
+.admin-user-edit-grid {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(180px, 1.1fr) minmax(200px, 1.3fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.admin-user-pin-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-user-pin-edit-row input[type="password"] {
+  flex: 1 1 130px;
+  min-inline-size: 0;
+}
+
+.admin-clear-pin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.admin-inline-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 12px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border-subtle, var(--border));
+}
+
+/* Collapsible Role Accordions & Grouped Permission Cards */
+.admin-role-accordion-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-role-accordion {
+  border-block-end: 1px solid var(--border-subtle, var(--border));
+  transition: background-color 140ms ease;
+}
+
+.admin-role-accordion:last-child {
+  border-block-end: none;
+}
+
+.admin-role-accordion.is-open {
+  background: color-mix(in srgb, var(--surface-elevated, var(--bg-editor)) 45%, transparent);
+}
+
+.admin-role-accordion-trigger {
+  inline-size: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 20px;
+  min-block-size: 52px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.admin-role-accordion-trigger:hover {
+  background: color-mix(in srgb, var(--surface-elevated, var(--bg-editor)) 65%, transparent);
+}
+
+.admin-role-accordion-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.admin-role-summary-main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.admin-role-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-bright);
+  flex-shrink: 0;
+}
+
+.admin-role-summary-desc {
+  font-size: 0.81rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.admin-role-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.admin-role-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  color: var(--text-secondary);
+  transition: transform 160ms ease, color 160ms ease;
+  margin-inline-start: 2px;
+}
+
+.admin-role-chevron.is-open {
+  transform: rotate(180deg);
+  color: var(--text-bright);
+}
+
+.admin-role-accordion-body {
+  padding: 2px 20px 18px;
+}
+
+.admin-role-editor-form {
+  padding: 15px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+}
+
+.admin-role-section-label {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-block-end: 8px;
+}
+
+.admin-perm-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.admin-perm-group-card {
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle, var(--border));
+  background: var(--bg-surface, var(--surface-elevated));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.admin-perm-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-perm-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--text-bright);
+}
+
+.admin-perm-group-counter {
+  font-size: 0.72rem;
+  color: var(--text-secondary);
 }
 
 .admin-perm-chip-grid {
@@ -10364,12 +10663,12 @@ body.kiosk-mode .theme-file-chip-delete {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
-  min-block-size: 32px;
+  padding: 4px 9px;
+  min-block-size: 30px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-editor);
-  font-size: 0.77rem;
+  font-size: 0.76rem;
   cursor: pointer;
   user-select: none;
 }
@@ -10377,6 +10676,57 @@ body.kiosk-mode .theme-file-chip-delete {
 .kiosk-mode .admin-perm-chip {
   min-block-size: 48px;
   padding-inline: 14px;
+}
+
+@media (max-width: 820px) {
+  .admin-user-edit-grid,
+  .admin-perm-groups-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .admin-user-row-summary {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px 16px;
+  }
+
+  .admin-user-row-actions {
+    justify-content: flex-start;
+  }
+
+  .admin-user-edit-panel,
+  .admin-role-accordion-body {
+    padding-inline: 16px;
+  }
+
+  .admin-role-accordion-trigger {
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    gap: 8px;
+  }
+
+  .admin-role-summary-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    flex: 1 1 100%;
+  }
+
+  .admin-role-summary-desc {
+    white-space: normal;
+  }
+
+  .admin-role-summary-meta {
+    inline-size: 100%;
+    justify-content: flex-start;
+  }
+
+  .admin-role-chevron {
+    margin-inline-start: auto;
+  }
 }
 
 .partlens-kpi-grid {

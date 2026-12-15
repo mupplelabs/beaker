@@ -3379,6 +3379,79 @@ async def receive_restock_form(
     return RedirectResponse(url="/restock", status_code=303)
 
 
+def _build_admin_permission_groups(
+    all_permissions: tuple[str, ...] | list[str],
+) -> list[dict[str, Any]]:
+    inv_order = (
+        "item:read",
+        "item:create",
+        "item:update",
+        "item:lend",
+        "stock:adjust",
+        "restock:manage",
+    )
+    loc_hw_order = ("location:manage", "hardware:trigger", "hardware:configure")
+    proj_ai_order = (
+        "project:read_public",
+        "project:read",
+        "project:use",
+        "ai:approve_category",
+        "dataset:contribute",
+    )
+    sys_order = ("user:manage", "role:manage", "system:admin")
+
+    perm_set = set(all_permissions)
+    assigned: set[str] = set()
+
+    def _collect(preferred: tuple[str, ...], prefixes: tuple[str, ...]) -> list[str]:
+        items: list[str] = []
+        for p in preferred:
+            if p in perm_set and p not in assigned:
+                items.append(p)
+                assigned.add(p)
+        for p in all_permissions:
+            if p not in assigned and p.startswith(prefixes):
+                items.append(p)
+                assigned.add(p)
+        return items
+
+    inv_perms = _collect(inv_order, ("item:", "stock:", "restock:"))
+    loc_hw_perms = _collect(loc_hw_order, ("location:", "hardware:"))
+    proj_ai_perms = _collect(proj_ai_order, ("project:", "ai:", "dataset:"))
+    sys_perms = _collect(sys_order, ("user:", "role:", "system:"))
+    for p in all_permissions:
+        if p not in assigned:
+            sys_perms.append(p)
+            assigned.add(p)
+
+    return [
+        {
+            "key": "inventory",
+            "label_key": "admin.perm_group_inventory",
+            "icon": "package",
+            "permissions": inv_perms,
+        },
+        {
+            "key": "locations_hw",
+            "label_key": "admin.perm_group_locations_hw",
+            "icon": "lightbulb",
+            "permissions": loc_hw_perms,
+        },
+        {
+            "key": "projects_ai",
+            "label_key": "admin.perm_group_projects_ai",
+            "icon": "sparkles",
+            "permissions": proj_ai_perms,
+        },
+        {
+            "key": "users_system",
+            "label_key": "admin.perm_group_users_system",
+            "icon": "shield",
+            "permissions": sys_perms,
+        },
+    ]
+
+
 async def _admin_context(
     request: Request,
     session: AsyncSession,
@@ -3400,6 +3473,8 @@ async def _admin_context(
     partlens_test_outcome: Any = None,
     open_create_user_modal: bool = False,
     open_create_role_modal: bool = False,
+    edit_user_id: int | None = None,
+    open_role_id: int | None = None,
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -3562,6 +3637,7 @@ async def _admin_context(
         admin_users=admin_users,
         admin_roles=admin_roles,
         all_permissions=ALL_PERMISSIONS,
+        permission_groups=_build_admin_permission_groups(ALL_PERMISSIONS),
         admin_plugins=admin_plugins,
         partlens_cfg=partlens_cfg,
         partlens_queue=partlens_queue,
@@ -3589,6 +3665,8 @@ async def _admin_context(
         deleted_theme_name=deleted_theme_name,
         open_create_user_modal=open_create_user_modal,
         open_create_role_modal=open_create_role_modal,
+        edit_user_id=edit_user_id,
+        open_role_id=open_role_id,
     )
 
 
@@ -4653,7 +4731,14 @@ async def update_admin_user_form(
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                edit_user_id=user_id,
+            )
             return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
         return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
 
@@ -4792,7 +4877,15 @@ async def update_admin_role_form(
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", sub="roles", error=str(exc))
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                sub="roles",
+                error=str(exc),
+                open_role_id=role_id,
+            )
             return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
         return RedirectResponse(url=f"/admin?tab=users&sub=roles&error={quote(str(exc))}", status_code=303)
 
