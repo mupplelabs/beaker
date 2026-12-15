@@ -188,6 +188,26 @@
         </button>
       {% endif %}
 
+      {% if "roles" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-roles"
+          aria-controls="admin-tabpanel-roles"
+          data-tab-key="roles"
+          class="admin-nav-item"
+          :class="activeTab === 'roles' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'roles' else 'false' }}"
+          :aria-selected="activeTab === 'roles' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'roles' else '-1' }}"
+          :tabindex="activeTab === 'roles' ? '0' : '-1'"
+          @click.prevent="selectTab('roles', false)"
+        >
+          {{ icon("shield", size=16) }}
+          <span>{{ t("admin.tab_roles") }}</span>
+        </button>
+      {% endif %}
+
       {% if "plugins" in allowed_tabs %}
         <button
           type="button"
@@ -217,6 +237,8 @@
       {% set full_translated = translated_count %}
       {% set full_backup = backup_created %}
       {% set full_imported = imported_count %}
+      {% set full_open_create_user = open_create_user_modal %}
+      {% set full_open_create_role = open_create_role_modal %}
 
       {% if "kiosk" in allowed_tabs %}
         <div
@@ -352,7 +374,26 @@
           <div id="admin-pane-users">
             {% set saved = full_saved if active_tab == "users" else "" %}
             {% set error_msg = full_error if active_tab == "users" else "" %}
+            {% set open_create_user_modal = full_open_create_user if active_tab == "users" else false %}
             {% include "partials/admin_tab_users.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "roles" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-roles"
+          role="tabpanel"
+          aria-labelledby="admin-tab-roles"
+          data-tab-key="roles"
+          x-show="activeTab === 'roles'"
+          {% if active_tab != "roles" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-roles">
+            {% set saved = full_saved if active_tab == "roles" else "" %}
+            {% set error_msg = full_error if active_tab == "roles" else "" %}
+            {% set open_create_role_modal = full_open_create_role if active_tab == "roles" else false %}
+            {% include "partials/admin_tab_roles.html" %}
           </div>
         </div>
       {% endif %}

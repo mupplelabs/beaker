@@ -3372,6 +3372,8 @@ async def _admin_context(
     hardware_results: list[Any] | None = None,
     partlens_retry_stats: dict[str, int] | None = None,
     partlens_test_outcome: Any = None,
+    open_create_user_modal: bool = False,
+    open_create_role_modal: bool = False,
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -3394,8 +3396,10 @@ async def _admin_context(
         allowed_tabs.append("hardware")
     if can_view_partlens:
         allowed_tabs.append("partlens")
-    if can_manage_users or can_manage_roles or is_sys_admin:
+    if can_manage_users:
         allowed_tabs.append("users")
+    if can_manage_roles:
+        allowed_tabs.append("roles")
     if is_sys_admin:
         allowed_tabs.append("plugins")
 
@@ -3408,8 +3412,8 @@ async def _admin_context(
         "pick-by-light": "hardware",
         "export-queue": "partlens",
         "dataset": "partlens",
-        "rbac": "users",
-        "roles": "users",
+        "rbac": "roles",
+        "permissions": "roles",
         "module": "plugins",
         "modules": "plugins",
         "domain-plugins": "plugins",
@@ -3539,6 +3543,8 @@ async def _admin_context(
         backup_created=backup_created,
         saved_theme_name=saved_theme_name,
         deleted_theme_name=deleted_theme_name,
+        open_create_user_modal=open_create_user_modal,
+        open_create_role_modal=open_create_role_modal,
     )
 
 
@@ -3548,6 +3554,7 @@ async def admin_dialog_view(
     tab: str = Query(default=""),
     saved: str = Query(default=""),
     error: str = Query(default=""),
+    create_modal: str = Query(default=""),
     merged: int | None = Query(default=None),
     translated: int | None = Query(default=None),
     imported: int | None = Query(default=None),
@@ -3578,6 +3585,8 @@ async def admin_dialog_view(
         imported=imported,
         skipped=skipped,
         backup_created=backup_created,
+        open_create_user_modal=(create_modal == "user"),
+        open_create_role_modal=(create_modal == "role"),
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
 
@@ -4519,13 +4528,28 @@ async def create_admin_user_form(
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                open_create_user_modal=True,
+            )
             return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+        return RedirectResponse(
+            url=f"/admin?tab=users&create_modal=user&error={quote(str(exc))}",
+            status_code=303,
+        )
 
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(request, session, current_user, tab="users", saved="user_created")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users" and ctx.get("can_manage_roles"):
+            roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+            roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+            users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
     return RedirectResponse(url="/admin?tab=users&saved=user_created", status_code=303)
 
 
@@ -4566,7 +4590,12 @@ async def update_admin_user_form(
 
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(request, session, current_user, tab="users", saved="user_updated")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users" and ctx.get("can_manage_roles"):
+            roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+            roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+            users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
     return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
 
 
@@ -4601,7 +4630,12 @@ async def toggle_admin_user_active_form(
 
     if request.headers.get("HX-Request") == "true":
         ctx = await _admin_context(request, session, current_user, tab="users", saved="user_updated")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users" and ctx.get("can_manage_roles"):
+            roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+            roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+            users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
     return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
 
 
@@ -4631,14 +4665,29 @@ async def create_admin_role_form(
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
-            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="roles",
+                error=str(exc),
+                open_create_role_modal=True,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+        return RedirectResponse(
+            url=f"/admin?tab=roles&create_modal=role&error={quote(str(exc))}",
+            status_code=303,
+        )
 
     if request.headers.get("HX-Request") == "true":
-        ctx = await _admin_context(request, session, current_user, tab="users", saved="role_saved")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-    return RedirectResponse(url="/admin?tab=users&saved=role_saved", status_code=303)
+        ctx = await _admin_context(request, session, current_user, tab="roles", saved="role_saved")
+        roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-roles" and ctx.get("can_manage_users"):
+            users_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_user_modal": False}
+            users_html = templates.env.get_template("partials/admin_tab_users.html").render(users_ctx)
+            roles_html += f'\n<div id="admin-pane-users" hx-swap-oob="innerHTML">{users_html}</div>'
+        return HTMLResponse(roles_html)
+    return RedirectResponse(url="/admin?tab=roles&saved=role_saved", status_code=303)
 
 
 @router.post("/admin/roles/{role_id}/update")
@@ -4668,14 +4717,14 @@ async def update_admin_role_form(
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
-            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
-            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+            ctx = await _admin_context(request, session, current_user, tab="roles", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=roles&error={quote(str(exc))}", status_code=303)
 
     if request.headers.get("HX-Request") == "true":
-        ctx = await _admin_context(request, session, current_user, tab="users", saved="role_saved")
-        return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
-    return RedirectResponse(url="/admin?tab=users&saved=role_saved", status_code=303)
+        ctx = await _admin_context(request, session, current_user, tab="roles", saved="role_saved")
+        return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+    return RedirectResponse(url="/admin?tab=roles&saved=role_saved", status_code=303)
 
 
 # --- /admin Tab: Domain Plugins ---

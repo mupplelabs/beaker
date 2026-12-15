@@ -7057,6 +7057,43 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Accessible Reactive 2-Column Admin Settings Controller + Theme Studio Drawer
   // -----------------------------------------------------------------------
+  Alpine.data("adminUsersModal", (initialOpen = false) => ({
+    createUserOpen: Boolean(initialOpen),
+    showPw: false,
+
+    openCreateUserModal() {
+      this.createUserOpen = true;
+      this.$nextTick(() => {
+        if (this.$refs.newUserUsername) this.$refs.newUserUsername.focus();
+      });
+    },
+
+    closeCreateUserModal() {
+      this.createUserOpen = false;
+      if (this.$refs.userModalBackdrop) {
+        this.$refs.userModalBackdrop.style.display = "none";
+      }
+    },
+  }));
+
+  Alpine.data("adminRolesModal", (initialOpen = false) => ({
+    createRoleOpen: Boolean(initialOpen),
+
+    openCreateRoleModal() {
+      this.createRoleOpen = true;
+      this.$nextTick(() => {
+        if (this.$refs.newRoleName) this.$refs.newRoleName.focus();
+      });
+    },
+
+    closeCreateRoleModal() {
+      this.createRoleOpen = false;
+      if (this.$refs.roleModalBackdrop) {
+        this.$refs.roleModalBackdrop.style.display = "none";
+      }
+    },
+  }));
+
   const ADMIN_TAB_ALIASES = {
     general: "kiosk",
     appearance: "themes",
@@ -7066,8 +7103,8 @@ document.addEventListener("alpine:init", () => {
     "pick-by-light": "hardware",
     "export-queue": "partlens",
     dataset: "partlens",
-    rbac: "users",
-    roles: "users",
+    rbac: "roles",
+    permissions: "roles",
     module: "plugins",
     modules: "plugins",
     "domain-plugins": "plugins",
@@ -7127,6 +7164,7 @@ document.addEventListener("alpine:init", () => {
         url.searchParams.delete("backup_created");
         url.searchParams.delete("imported");
         url.searchParams.delete("skipped");
+        url.searchParams.delete("create_modal");
         url.hash = "";
         window.history.replaceState({ tab: resolved }, "", url.toString());
       } catch (_err) {}
