@@ -231,12 +231,14 @@ def parse_wikilink_token(token: str) -> ParsedWikiLinkRef | None:
         if p_low == "wiki" and r_clean:
             slug = slugify_wiki_id(r_clean, fallback="")
             if slug:
-                return ParsedWikiLinkRef(WikiTargetType.WIKI.value, slug, label or r_clean)
+                explicit_lbl = label if label else (r_clean if r_clean != slug else None)
+                return ParsedWikiLinkRef(WikiTargetType.WIKI.value, slug, explicit_lbl)
 
     slug = slugify_wiki_id(target_clean, fallback="")
     if not slug:
         return None
-    return ParsedWikiLinkRef(WikiTargetType.WIKI.value, slug, label or target_clean)
+    explicit_lbl = label if label else (target_clean if target_clean != slug else None)
+    return ParsedWikiLinkRef(WikiTargetType.WIKI.value, slug, explicit_lbl)
 
 
 def extract_wikilinks_from_body(body: str) -> list[ParsedWikiLinkRef]:
@@ -1562,8 +1564,7 @@ class WikiIndexService:
                     stock_cls = "wiki-entity-chip-warn" if summ.is_low_stock else "wiki-entity-chip-ok"
                     return (
                         f'<a href="/items/{iid}" '
-                        f'hx-get="/items/{iid}/drawer" hx-target="#item-detail-drawer-body" hx-swap="innerHTML" '
-                        f'onclick="window.dispatchEvent(new CustomEvent(\'open-item-drawer\'))" '
+                        f'@click.prevent="openItemDrawer({iid})" '
                         f'class="wiki-entity-chip wiki-entity-item {stock_cls}" '
                         f'data-entity-type="item" data-entity-id="{iid}">'
                         f'<span class="wiki-chip-prefix mono">ITEM</span>'
@@ -1857,13 +1858,13 @@ def _render_markdown_blocks(
             )
             continue
 
-        # Heading (# .. ######)
-        h_match = re.match(r"^(#{1,6})\s+(.+?)\s*$", stripped)
+        # Heading (# .. ######), including live-typed empty headings ("#", "## ")
+        h_match = re.match(r"^(#{1,6})(?:\s+(.*?))?$", stripped)
         if h_match:
             level = len(h_match.group(1))
-            h_text = h_match.group(2)
-            h_id = slugify_wiki_id(h_text, fallback=f"sec-{i}")
-            inner = _render_inline_markdown(h_text, wikilink_renderer)
+            h_text = (h_match.group(2) or "").strip()
+            h_id = slugify_wiki_id(h_text, fallback=f"sec-{i}") if h_text else f"sec-{i}"
+            inner = _render_inline_markdown(h_text, wikilink_renderer) if h_text else ""
             out.append(f'<h{level} id="{escape(h_id)}">{inner}</h{level}>')
             i += 1
             continue
@@ -1934,19 +1935,23 @@ def _render_markdown_blocks(
             continue
 
         # Unordered list & interactive task checklist (- / * / +)
-        if re.match(r"^[-*+]\s+", stripped):
+        if re.match(r"^[-*+]\s+", line.lstrip()):
             items_html: list[str] = []
             has_checks = False
-            while i < n and re.match(r"^\s*[-*+]\s+", lines[i]):
+            while (
+                i < n
+                and re.match(r"^\s*[-*+]\s+", lines[i])
+                and not re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", lines[i].strip())
+            ):
                 item_raw = re.sub(r"^\s*[-*+]\s+", "", lines[i]).strip()
-                chk = re.match(r"^\[([ xX])\]\s+(.*)$", item_raw)
+                chk = re.match(r"^\[([ xX])\](?:\s+(.*))?$", item_raw)
                 if chk:
                     has_checks = True
                     checked = chk.group(1).lower() == "x"
                     t_idx = task_counter
                     task_counter += 1
                     cls = "wiki-task-item is-checked" if checked else "wiki-task-item"
-                    lbl = _render_inline_markdown(chk.group(2), wikilink_renderer)
+                    lbl = _render_inline_markdown(chk.group(2) or "", wikilink_renderer)
                     if interactive_tasks and page_slug:
                         chk_state = " checked" if checked else ""
                         safe_slug = escape(page_slug, quote=True)
@@ -1972,7 +1977,7 @@ def _render_markdown_blocks(
             continue
 
         # Ordered list (1. ...)
-        if re.match(r"^\d+\.\s+", stripped):
+        if re.match(r"^\d+\.\s+", line.lstrip()):
             ol_items: list[str] = []
             while i < n and re.match(r"^\s*\d+\.\s+", lines[i]):
                 item_raw = re.sub(r"^\s*\d+\.\s+", "", lines[i]).strip()
@@ -1986,14 +1991,17 @@ def _render_markdown_blocks(
         while (
             i < n
             and lines[i].strip()
-            and not lines[i].strip().startswith(("```", "#", ">"))
-            and not re.match(r"^([-*+]|\d+\.)\s+", lines[i].strip())
+            and not lines[i].strip().startswith(("```", ">"))
+            and not re.match(r"^#{1,6}(?:\s|$)", lines[i].strip())
+            and not re.match(r"^([-*+]|\d+\.)\s+", lines[i].lstrip())
             and not re.fullmatch(r"(-{3,}|\*{3,}|_{3,})", lines[i].strip())
             and not ("|" in lines[i] and (i + 1) < n and _is_table_divider(lines[i + 1]))
         ):
             p_lines.append(_render_inline_markdown(lines[i].strip(), wikilink_renderer))
             i += 1
-        if p_lines:
-            out.append(f"<p>{'<br>'.join(p_lines)}</p>")
+        if not p_lines:
+            p_lines.append(_render_inline_markdown(lines[i].strip(), wikilink_renderer))
+            i += 1
+        out.append(f"<p>{'<br>'.join(p_lines)}</p>")
 
     return "\n".join(out)

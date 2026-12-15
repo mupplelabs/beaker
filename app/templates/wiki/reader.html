@@ -2,30 +2,7 @@
 <div
   class="wiki-reader-shell"
   :class="readerMode === 'split' ? 'is-split-mode' : ''"
-  x-data="{
-    readerMode: 'read',
-    actionsMenuOpen: false,
-    inlinePreviewTimer: null,
-    scheduleInlinePreview() {
-      if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
-      this.inlinePreviewTimer = setTimeout(() => this.refreshInlinePreview(), 220);
-    },
-    async refreshInlinePreview() {
-      if (!this.$refs.inlineMdTextarea || !this.$refs.inlinePreviewTarget) return;
-      const fd = new FormData();
-      fd.append('body', this.$refs.inlineMdTextarea.value);
-      fd.append('linked_item_ids', '{{ (active_doc.linked_item_ids or []) | join(',') }}');
-      fd.append('linked_project_ids', '{{ (active_doc.linked_project_ids or []) | join(',') }}');
-      fd.append('linked_location_ids', '{{ (active_doc.linked_location_ids or []) | join(',') }}');
-      try {
-        const resp = await fetch('/wiki/preview', { method: 'POST', body: fd });
-        if (resp.ok) {
-          this.$refs.inlinePreviewTarget.innerHTML = await resp.text();
-          if (window.htmx) window.htmx.process(this.$refs.inlinePreviewTarget);
-        }
-      } catch (_err) {}
-    }
-  }"
+  x-data="wikiReader('{{ (active_doc.linked_item_ids or []) | join(',') }}', '{{ (active_doc.linked_project_ids or []) | join(',') }}', '{{ (active_doc.linked_location_ids or []) | join(',') }}')"
 >
   <div class="wiki-reader-column" :class="readerMode === 'split' ? 'is-wide' : ''" data-testid="wiki-reader-column">
     <header class="wiki-reader-header">
@@ -70,7 +47,7 @@
                 type="button"
                 class="wiki-mode-btn"
                 :class="readerMode === 'read' ? 'is-active' : ''"
-                @click="readerMode = 'read'"
+                @click="setReaderMode('read')"
                 data-testid="wiki-reader-mode-read"
               >
                 {{ icon("book-open", size=13) }}
@@ -80,7 +57,7 @@
                 type="button"
                 class="wiki-mode-btn"
                 :class="readerMode === 'split' ? 'is-active' : ''"
-                @click="readerMode = 'split'; refreshInlinePreview()"
+                @click="setReaderMode('split')"
                 data-testid="wiki-reader-mode-split"
               >
                 {{ icon("columns", size=13) }}
@@ -90,7 +67,7 @@
                 type="button"
                 class="wiki-mode-btn"
                 :class="readerMode === 'edit' ? 'is-active' : ''"
-                @click="readerMode = 'edit'"
+                @click="setReaderMode('edit')"
                 data-testid="wiki-reader-mode-edit"
               >
                 {{ icon("edit", size=13) }}
@@ -288,7 +265,8 @@
               id="wiki-inline-md-textarea"
               name="body"
               class="wiki-markdown-textarea mono"
-              @input="scheduleInlinePreview()"
+              @keydown="onInlineKeydown($event)"
+              @input="onInlineInput($event)"
             >{{ active_doc.body }}</textarea>
           </div>
 
@@ -296,7 +274,7 @@
             <div class="wiki-preview-pane-header">
               <span class="mono">{{ t("wiki.live_preview_label") }}</span>
             </div>
-            <div x-ref="inlinePreviewTarget">
+            <div x-ref="inlinePreviewTarget" id="wiki-inline-preview-body">
               {% include "partials/wiki_rendered_content.html" %}
             </div>
           </div>

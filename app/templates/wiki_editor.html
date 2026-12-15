@@ -4,88 +4,7 @@
 {% block content %}
 <div
   class="wiki-editor-root"
-  x-data="{
-    viewMode: 'split',
-    inserterOpen: false,
-    inserterKind: 'item',
-    inserterQuery: '',
-    inserterResults: [],
-    inserterLoading: false,
-    previewTimer: null,
-    async fetchEntities() {
-      this.inserterLoading = true;
-      try {
-        const resp = await fetch('/api/wiki/entities?kind=' + encodeURIComponent(this.inserterKind) + '&q=' + encodeURIComponent(this.inserterQuery));
-        if (resp.ok) {
-          const data = await resp.json();
-          this.inserterResults = data.results || [];
-        }
-      } catch (_e) {
-        this.inserterResults = [];
-      } finally {
-        this.inserterLoading = false;
-      }
-    },
-    openInserter(kind) {
-      this.inserterKind = kind;
-      this.inserterOpen = true;
-      this.inserterQuery = '';
-      this.fetchEntities();
-      this.$nextTick(() => {
-        if (this.$refs.entitySearchInput) this.$refs.entitySearchInput.focus();
-      });
-    },
-    wrapSelection(before, after, placeholder) {
-      const ta = this.$refs.mdTextarea;
-      if (!ta) return;
-      const start = ta.selectionStart || 0;
-      const end = ta.selectionEnd || 0;
-      const selected = ta.value.substring(start, end) || placeholder || '';
-      const replacement = before + selected + after;
-      ta.setRangeText(replacement, start, end, 'select');
-      ta.focus();
-      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
-      this.schedulePreview();
-    },
-    insertBlock(snippet) {
-      const ta = this.$refs.mdTextarea;
-      if (!ta) return;
-      const pos = ta.selectionStart || 0;
-      const prefix = (pos > 0 && ta.value[pos - 1] !== '\n') ? '\n' : '';
-      const text = prefix + snippet;
-      ta.setRangeText(text, pos, ta.selectionEnd || pos, 'end');
-      ta.focus();
-      this.schedulePreview();
-    },
-    insertToken(token) {
-      const ta = this.$refs.mdTextarea;
-      if (!ta) return;
-      const pos = ta.selectionStart || 0;
-      ta.setRangeText(token, pos, ta.selectionEnd || pos, 'end');
-      this.inserterOpen = false;
-      ta.focus();
-      this.schedulePreview();
-    },
-    schedulePreview() {
-      if (this.previewTimer) clearTimeout(this.previewTimer);
-      this.previewTimer = setTimeout(() => this.refreshPreview(), 220);
-    },
-    async refreshPreview() {
-      if (!this.$refs.mdTextarea || !this.$refs.previewTarget) return;
-      const fd = new FormData();
-      fd.append('body', this.$refs.mdTextarea.value);
-      fd.append('linked_item_ids', this.$refs.linkedItemsInput ? this.$refs.linkedItemsInput.value : '');
-      fd.append('linked_project_ids', this.$refs.linkedProjectsInput ? this.$refs.linkedProjectsInput.value : '');
-      fd.append('linked_location_ids', this.$refs.linkedLocationsInput ? this.$refs.linkedLocationsInput.value : '');
-      try {
-        const resp = await fetch('/wiki/preview', { method: 'POST', body: fd });
-        if (resp.ok) {
-          this.$refs.previewTarget.innerHTML = await resp.text();
-          if (window.htmx) window.htmx.process(this.$refs.previewTarget);
-        }
-      } catch (_err) {}
-    }
-  }"
+  x-data="wikiEditor()"
 >
   <form action="/wiki/save" method="POST" id="wiki-editor-form">
     <input type="hidden" name="original_slug" value="{{ original_slug }}">
@@ -110,7 +29,7 @@
             type="button"
             class="wiki-mode-btn"
             :class="viewMode === 'split' ? 'is-active' : ''"
-            @click="viewMode = 'split'; refreshPreview()"
+            @click="setViewMode('split')"
             data-testid="wiki-mode-split"
           >
             {{ icon("columns", size=14) }}
@@ -120,7 +39,7 @@
             type="button"
             class="wiki-mode-btn"
             :class="viewMode === 'editor' ? 'is-active' : ''"
-            @click="viewMode = 'editor'"
+            @click="setViewMode('editor')"
             data-testid="wiki-mode-editor"
           >
             {{ icon("edit", size=14) }}
@@ -130,7 +49,7 @@
             type="button"
             class="wiki-mode-btn"
             :class="viewMode === 'preview' ? 'is-active' : ''"
-            @click="viewMode = 'preview'; refreshPreview()"
+            @click="setViewMode('preview')"
             data-testid="wiki-mode-preview"
           >
             {{ icon("eye", size=14) }}
@@ -224,7 +143,7 @@
         <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('**', '**', 'bold')" title="{{ t('wiki.tool_bold') }}"><strong>B</strong></button>
         <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('*', '*', 'italic')" title="{{ t('wiki.tool_italic') }}"><em>I</em></button>
         <button type="button" class="btn wiki-tool-btn mono" @click="wrapSelection('`', '`', 'code')" title="{{ t('wiki.tool_inline_code') }}">`code`</button>
-        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('```\n\n```\n')" title="{{ t('wiki.tool_code_block') }}">
+        <button type="button" class="btn wiki-tool-btn" @click="insertCodeBlock()" title="{{ t('wiki.tool_code_block') }}">
           {{ icon("code", size=14) }}
         </button>
         <button type="button" class="btn wiki-tool-btn" @click="insertBlock('- ')" title="{{ t('wiki.tool_list') }}">
@@ -322,7 +241,8 @@
           name="body"
           class="wiki-markdown-textarea mono"
           placeholder="{{ t('wiki.markdown_placeholder') }}"
-          @input="schedulePreview()"
+          @keydown="onTextareaKeydown($event)"
+          @input="onTextareaInput($event)"
         >{{ form_body }}</textarea>
       </div>
 

@@ -8304,6 +8304,607 @@ document.addEventListener("alpine:init", () => {
     })
   );
 
+  // =========================================================================
+  // LMWiki Markdown Autocomplete & Live Preview Controllers
+  // =========================================================================
+
+  window.attachBeakerMarkdownInputGuards = function attachBeakerMarkdownInputGuards(ta) {
+    if (!ta || ta.__beakerMdGuardsAttached || typeof ta.addEventListener !== "function") return;
+    ta.__beakerMdGuardsAttached = true;
+
+    ta.addEventListener("keypress", (ev) => {
+      const expected = ta.__beakerSuppressNextChar;
+      if (!expected) return;
+      if (
+        (expected === "\n" && (ev.key === "Enter" || ev.keyCode === 13 || ev.charCode === 13)) ||
+        ev.key === expected
+      ) {
+        ev.preventDefault();
+      }
+    });
+
+    ta.addEventListener("beforeinput", (ev) => {
+      const expected = ta.__beakerSuppressNextChar;
+      if (!expected) return;
+      const isEnterInput =
+        expected === "\n" &&
+        (ev.inputType === "insertLineBreak" ||
+          ev.inputType === "insertParagraph" ||
+          ev.data === "\n" ||
+          ev.data === "\r");
+      if (isEnterInput || ev.data === expected) {
+        ev.preventDefault();
+      }
+      ta.__beakerSuppressNextChar = null;
+    });
+
+    ta.addEventListener("keyup", () => {
+      ta.__beakerSuppressNextChar = null;
+    });
+  };
+
+  window.handleBeakerMarkdownKeydown = function handleBeakerMarkdownKeydown(ev, ta, onMutate) {
+    if (!ev || !ta) return false;
+    window.attachBeakerMarkdownInputGuards(ta);
+    ta.__beakerSuppressNextChar = null;
+    if (ev.isComposing || ev.keyCode === 229) return false;
+    const val = ta.value || "";
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+    const lineStart = start > 0 ? val.lastIndexOf("\n", start - 1) + 1 : 0;
+    const nextNl = val.indexOf("\n", start);
+    const lineEnd = nextNl === -1 ? val.length : nextNl;
+    const currentLine = val.slice(lineStart, lineEnd);
+    const beforeCursor = val.slice(lineStart, start);
+    const afterCursor = val.slice(start, lineEnd);
+
+    // 1. Tab / Shift+Tab 2-space indent & outdent without losing focus
+    if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      const effectiveEnd = end > lineStart && val[end - 1] === "\n" ? end - 1 : end;
+      const endNl = val.indexOf("\n", effectiveEnd);
+      const blockEnd = endNl === -1 ? val.length : endNl;
+      const rawBlock = val.slice(lineStart, blockEnd);
+      const lines = rawBlock.split("\n");
+
+      if (!ev.shiftKey) {
+        const indented = lines.map((l) => "  " + l).join("\n");
+        ta.setRangeText(indented, lineStart, blockEnd, "preserve");
+        if (start === end) {
+          ta.setSelectionRange(start + 2, start + 2);
+        } else {
+          const newStart = start === lineStart ? lineStart : start + 2;
+          const newEnd = end + 2 * lines.length;
+          ta.setSelectionRange(newStart, newEnd);
+        }
+        if (typeof onMutate === "function") onMutate();
+      } else {
+        let firstRemoved = 0;
+        let totalRemoved = 0;
+        const outdented = lines
+          .map((l, idx) => {
+            let rem = 0;
+            if (l.startsWith("  ")) rem = 2;
+            else if (l.startsWith(" ") || l.startsWith("\t")) rem = 1;
+            if (idx === 0) firstRemoved = rem;
+            totalRemoved += rem;
+            return rem > 0 ? l.slice(rem) : l;
+          })
+          .join("\n");
+        if (totalRemoved > 0) {
+          ta.setRangeText(outdented, lineStart, blockEnd, "preserve");
+          const newStart = Math.max(lineStart, start - firstRemoved);
+          const newEnd = Math.max(newStart, end - totalRemoved);
+          ta.setSelectionRange(newStart, newEnd);
+          if (typeof onMutate === "function") onMutate();
+        }
+      }
+      return true;
+    }
+
+    // 2. Enter list & blockquote continuation + smart exit on empty prefix
+    if (
+      ev.key === "Enter" &&
+      !ev.shiftKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      start === end
+    ) {
+      // 2a. Task checklist: ^(\s*[-*+]\s+\[[ xX]\]\s+)
+      if (/^\s*[-*+]\s+\[[ xX]\]\s*$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const taskMatch = beforeCursor.match(/^(\s*)([-*+])\s+\[[ xX]\]\s+/);
+      if (taskMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + taskMatch[1] + taskMatch[2] + " [ ] ";
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2b. Unordered list: ^(\s*[-*+]\s+)
+      if (/^\s*[-*+]\s+$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const ulMatch = beforeCursor.match(/^(\s*[-*+]\s+)/);
+      if (ulMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + ulMatch[1];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2c. Ordered list: ^(\s*)(\d+)(\.\s+)
+      if (/^\s*\d+\.\s+$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const olMatch = beforeCursor.match(/^(\s*)(\d+)(\.\s+)/);
+      if (olMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const nextNum = parseInt(olMatch[2], 10) + 1;
+        const insertText = "\n" + olMatch[1] + String(nextNum) + olMatch[3];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2d. Blockquote: ^(\s*>\s+)
+      if (/^\s*>\s*$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const bqMatch = beforeCursor.match(/^(\s*>\s+)/);
+      if (bqMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + bqMatch[1];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+    }
+
+    // 3. Auto-pairing for fenced code blocks (typing 3rd backtick at line start)
+    if (ev.key === "`" && !ev.ctrlKey && !ev.metaKey && start === end) {
+      const fenceMatch = beforeCursor.match(/^(\s*)``$/);
+      if (fenceMatch && /^\s*$/.test(afterCursor)) {
+        const existingFences = (val.match(/^\s*```/gm) || []).length;
+        if (existingFences % 2 === 0) {
+          ev.preventDefault();
+          ta.__beakerSuppressNextChar = "`";
+          const indent = fenceMatch[1] || "";
+          const insertion = "`\n" + indent + "\n" + indent + "```";
+          ta.setRangeText(insertion, start, end, "end");
+          const cursorPos = start + 2 + indent.length;
+          ta.setSelectionRange(cursorPos, cursorPos);
+          if (typeof onMutate === "function") onMutate();
+          return true;
+        }
+      }
+    }
+
+    // 4. Auto-pairing for wikilinks (typing second '[' -> [[|]] when not followed by ']]')
+    if (ev.key === "[" && !ev.ctrlKey && !ev.metaKey && start === end) {
+      const prevIsSingleBracket =
+        start >= 1 && val[start - 1] === "[" && (start < 2 || val[start - 2] !== "[");
+      const followedByClosing = val.slice(start, start + 2) === "]]";
+      if (prevIsSingleBracket && !followedByClosing) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "[";
+        ta.setRangeText("[]]", start, end, "end");
+        const cursorPos = start + 1;
+        ta.setSelectionRange(cursorPos, cursorPos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+    }
+
+    // 5. Overtype auto-paired closing ']]' when user types ']' inside an open '[['
+    if (ev.key === "]" && !ev.ctrlKey && !ev.metaKey && start === end && val[start] === "]") {
+      const lastOpen = beforeCursor.lastIndexOf("[[");
+      const lastClose = beforeCursor.lastIndexOf("]]");
+      if (lastOpen !== -1 && lastOpen > lastClose) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "]";
+        ta.setSelectionRange(start + 1, start + 1);
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  window.handleBeakerMarkdownInput = function handleBeakerMarkdownInput(ev, ta) {
+    if (!ev || !ta || typeof ev.inputType !== "string" || !ev.inputType.startsWith("insert")) {
+      return false;
+    }
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+    if (start !== end) return false;
+
+    const val = ta.value || "";
+    const lineStart = start > 0 ? val.lastIndexOf("\n", start - 1) + 1 : 0;
+    const nextNl = val.indexOf("\n", start);
+    const lineEnd = nextNl === -1 ? val.length : nextNl;
+    const beforeCursor = val.slice(lineStart, start);
+    const afterCursor = val.slice(start, lineEnd);
+
+    // Dead-key fallback (e.g. macOS QWERTZ backtick composition) for ``` code fences
+    const fenceMatch = beforeCursor.match(/^(\s*)```$/);
+    if (fenceMatch && /^\s*$/.test(afterCursor)) {
+      const totalFences = (val.match(/^\s*```/gm) || []).length;
+      if (totalFences % 2 === 1) {
+        const indent = fenceMatch[1] || "";
+        const suffix = "\n" + indent + "\n" + indent + "```";
+        ta.setRangeText(suffix, start, start, "end");
+        const cursorPos = start + 1 + indent.length;
+        ta.setSelectionRange(cursorPos, cursorPos);
+        return true;
+      }
+    }
+
+    // Input-level fallback for [[ wikilink pairing when keyboard layout bypasses keydown '['
+    if (
+      start >= 2 &&
+      val.slice(start - 2, start) === "[[" &&
+      (start < 3 || val[start - 3] !== "[") &&
+      val.slice(start, start + 2) !== "]]" &&
+      ev.data === "["
+    ) {
+      ta.setRangeText("]]", start, start, "end");
+      ta.setSelectionRange(start, start);
+      return true;
+    }
+
+    return false;
+  };
+
+  async function postBeakerWikiPreview(paramsObj, signal) {
+    const bodyParams = new URLSearchParams();
+    bodyParams.set("body", paramsObj.body || "");
+    bodyParams.set("linked_item_ids", paramsObj.linkedItemIds || "");
+    bodyParams.set("linked_project_ids", paramsObj.linkedProjectIds || "");
+    bodyParams.set("linked_location_ids", paramsObj.linkedLocationIds || "");
+    return fetch("/wiki/preview", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      },
+      body: bodyParams.toString(),
+      signal: signal || undefined,
+    });
+  }
+
+  Alpine.data("wikiEditor", () => ({
+    viewMode: "split",
+    inserterOpen: false,
+    inserterKind: "item",
+    inserterQuery: "",
+    inserterResults: [],
+    inserterLoading: false,
+    previewTimer: null,
+    previewAbort: null,
+    previewSeq: 0,
+
+    init() {
+      this.$nextTick(() => {
+        const ta = this.getTextarea();
+        if (ta) {
+          window.attachBeakerMarkdownInputGuards(ta);
+          if (ta.value && ta.value.trim().length > 0) {
+            this.refreshPreview();
+          }
+        }
+      });
+    },
+
+    getTextarea() {
+      return (this.$refs && this.$refs.mdTextarea) || document.getElementById("wiki-markdown-textarea");
+    },
+
+    getPreviewTarget() {
+      return (this.$refs && this.$refs.previewTarget) || document.getElementById("wiki-live-preview-body");
+    },
+
+    setViewMode(mode) {
+      this.viewMode = mode;
+      if (mode !== "editor") {
+        if (this.previewTimer) {
+          clearTimeout(this.previewTimer);
+          this.previewTimer = null;
+        }
+        this.$nextTick(() => {
+          this.refreshPreview();
+        });
+      }
+    },
+
+    onTextareaKeydown(ev) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      window.handleBeakerMarkdownKeydown(ev, ta, () => this.schedulePreview(120));
+    },
+
+    onTextareaInput(ev) {
+      const ta = this.getTextarea();
+      if (ta) {
+        window.handleBeakerMarkdownInput(ev, ta);
+      }
+      this.schedulePreview(150);
+    },
+
+    async fetchEntities() {
+      this.inserterLoading = true;
+      try {
+        const resp = await fetch(
+          "/api/wiki/entities?kind=" +
+            encodeURIComponent(this.inserterKind) +
+            "&q=" +
+            encodeURIComponent(this.inserterQuery)
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          this.inserterResults = data.results || [];
+        }
+      } catch (_e) {
+        this.inserterResults = [];
+      } finally {
+        this.inserterLoading = false;
+      }
+    },
+
+    openInserter(kind) {
+      this.inserterKind = kind;
+      this.inserterOpen = true;
+      this.inserterQuery = "";
+      this.fetchEntities();
+      this.$nextTick(() => {
+        if (this.$refs && this.$refs.entitySearchInput) {
+          this.$refs.entitySearchInput.focus();
+        }
+      });
+    },
+
+    wrapSelection(before, after, placeholder) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      const selected = ta.value.substring(start, end) || placeholder || "";
+      const replacement = before + selected + after;
+      ta.setRangeText(replacement, start, end, "select");
+      ta.focus();
+      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+      this.refreshPreview();
+    },
+
+    insertBlock(snippet) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      const end = ta.selectionEnd || pos;
+      const prefix = pos > 0 && ta.value[pos - 1] !== "\n" ? "\n" : "";
+      const text = prefix + snippet;
+      ta.setRangeText(text, pos, end, "end");
+      ta.focus();
+      this.refreshPreview();
+    },
+
+    insertCodeBlock() {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || start;
+      const selected = ta.value.substring(start, end);
+      const prefix = start > 0 && ta.value[start - 1] !== "\n" ? "\n" : "";
+      const suffix = end < ta.value.length && ta.value[end] !== "\n" ? "\n" : "";
+      const openFence = prefix + "```\n";
+      const closeFence = "\n```" + suffix;
+      ta.setRangeText(openFence + selected + closeFence, start, end, "end");
+      ta.focus();
+      const innerStart = start + openFence.length;
+      ta.setSelectionRange(innerStart, innerStart + selected.length);
+      this.refreshPreview();
+    },
+
+    insertToken(token) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      const end = ta.selectionEnd || pos;
+      ta.setRangeText(token, pos, end, "end");
+      this.inserterOpen = false;
+      ta.focus();
+      this.refreshPreview();
+    },
+
+    schedulePreview(delayMs = 150) {
+      if (this.previewTimer) clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => {
+        this.previewTimer = null;
+        this.refreshPreview();
+      }, delayMs);
+    },
+
+    async refreshPreview() {
+      const ta = this.getTextarea();
+      const target = this.getPreviewTarget();
+      if (!ta || !target) return;
+
+      if (this.previewTimer) {
+        clearTimeout(this.previewTimer);
+        this.previewTimer = null;
+      }
+      if (this.previewAbort) {
+        try {
+          this.previewAbort.abort();
+        } catch (_e) {}
+      }
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      this.previewAbort = controller;
+      const seq = ++this.previewSeq;
+
+      const linkedItemsEl =
+        (this.$refs && this.$refs.linkedItemsInput) ||
+        document.querySelector('#wiki-editor-form input[name="linked_item_ids"]');
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        document.querySelector('#wiki-editor-form input[name="linked_project_ids"]');
+      const linkedLocationsEl =
+        (this.$refs && this.$refs.linkedLocationsInput) ||
+        document.querySelector('#wiki-editor-form input[name="linked_location_ids"]');
+
+      try {
+        const resp = await postBeakerWikiPreview(
+          {
+            body: ta.value,
+            linkedItemIds: linkedItemsEl ? linkedItemsEl.value : "",
+            linkedProjectIds: linkedProjectsEl ? linkedProjectsEl.value : "",
+            linkedLocationIds: linkedLocationsEl ? linkedLocationsEl.value : "",
+          },
+          controller ? controller.signal : undefined
+        );
+        if (!resp || !resp.ok || seq !== this.previewSeq) return;
+        const html = await resp.text();
+        if (seq !== this.previewSeq) return;
+        target.innerHTML = html;
+        if (window.htmx) window.htmx.process(target);
+      } catch (_err) {}
+    },
+  }));
+
+  Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "") => ({
+    readerMode: "read",
+    actionsMenuOpen: false,
+    inlinePreviewTimer: null,
+    inlinePreviewAbort: null,
+    inlinePreviewSeq: 0,
+    linkedItemIds: String(linkedItemIds || ""),
+    linkedProjectIds: String(linkedProjectIds || ""),
+    linkedLocationIds: String(linkedLocationIds || ""),
+
+    init() {
+      this.$nextTick(() => {
+        const ta = this.getInlineTextarea();
+        if (ta) {
+          window.attachBeakerMarkdownInputGuards(ta);
+        }
+      });
+    },
+
+    getInlineTextarea() {
+      return (this.$refs && this.$refs.inlineMdTextarea) || document.getElementById("wiki-inline-md-textarea");
+    },
+
+    getInlinePreviewTarget() {
+      return (this.$refs && this.$refs.inlinePreviewTarget) || document.getElementById("wiki-inline-preview-body");
+    },
+
+    setReaderMode(mode) {
+      this.readerMode = mode;
+      if (mode === "split") {
+        if (this.inlinePreviewTimer) {
+          clearTimeout(this.inlinePreviewTimer);
+          this.inlinePreviewTimer = null;
+        }
+        this.$nextTick(() => {
+          this.refreshInlinePreview();
+        });
+      }
+    },
+
+    onInlineKeydown(ev) {
+      const ta = this.getInlineTextarea();
+      if (!ta) return;
+      window.handleBeakerMarkdownKeydown(ev, ta, () => this.scheduleInlinePreview(120));
+    },
+
+    onInlineInput(ev) {
+      const ta = this.getInlineTextarea();
+      if (ta) {
+        window.handleBeakerMarkdownInput(ev, ta);
+      }
+      this.scheduleInlinePreview(150);
+    },
+
+    scheduleInlinePreview(delayMs = 150) {
+      if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
+      this.inlinePreviewTimer = setTimeout(() => {
+        this.inlinePreviewTimer = null;
+        this.refreshInlinePreview();
+      }, delayMs);
+    },
+
+    async refreshInlinePreview() {
+      const ta = this.getInlineTextarea();
+      const target = this.getInlinePreviewTarget();
+      if (!ta || !target) return;
+
+      if (this.inlinePreviewTimer) {
+        clearTimeout(this.inlinePreviewTimer);
+        this.inlinePreviewTimer = null;
+      }
+      if (this.inlinePreviewAbort) {
+        try {
+          this.inlinePreviewAbort.abort();
+        } catch (_e) {}
+      }
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      this.inlinePreviewAbort = controller;
+      const seq = ++this.inlinePreviewSeq;
+
+      try {
+        const resp = await postBeakerWikiPreview(
+          {
+            body: ta.value,
+            linkedItemIds: this.linkedItemIds,
+            linkedProjectIds: this.linkedProjectIds,
+            linkedLocationIds: this.linkedLocationIds,
+          },
+          controller ? controller.signal : undefined
+        );
+        if (!resp || !resp.ok || seq !== this.inlinePreviewSeq) return;
+        const html = await resp.text();
+        if (seq !== this.inlinePreviewSeq) return;
+        target.innerHTML = html;
+        if (window.htmx) window.htmx.process(target);
+      } catch (_err) {}
+    },
+  }));
+
   // Automatic Kiosk Idle Revert to 'guest' after KIOSK_AUTO_LOGOUT_SECONDS
   (function initKioskIdleWatcher() {
     if (!document || !document.body || !document.body.getAttribute) return;

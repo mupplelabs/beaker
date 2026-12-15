@@ -450,6 +450,7 @@ async def wiki_live_preview_htmx(
     if not current_user.has_permission("item:read"):
         raise HTTPException(status_code=403, detail="Missing required permission: item:read")
 
+    await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
     item_ids = [int(x.strip()) for x in linked_item_ids.split(",") if x.strip().isdigit()]
@@ -473,7 +474,12 @@ async def wiki_live_preview_htmx(
         rendered_html=rendered_html,
         entity_cards=entity_cards,
     )
-    return templates.TemplateResponse(request, "partials/wiki_rendered_content.html", ctx)
+    return templates.TemplateResponse(
+        request,
+        "partials/wiki_rendered_content.html",
+        ctx,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/wiki/save")

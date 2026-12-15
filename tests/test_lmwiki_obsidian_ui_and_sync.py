@@ -385,3 +385,247 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
 
     md_disk = (settings.wiki_dir / "lm358-messverstaerker-schaltung.md").read_text(encoding="utf-8")
     assert "- [x] Frequenzgang bis 20 kHz pruefen" in md_disk
+
+
+@pytest.mark.asyncio
+async def test_wiki_live_preview_live_typing_edge_cases_and_entity_cards(wiki_client: AsyncClient) -> None:
+    """
+    Live preview endpoint and editor templates must handle incomplete live-typed Markdown
+    (bare `#`, `## `, `- `, `- [ ] `, `1. `, `#hashtag`) without stalling and render all
+    Markdown blocks plus clickable BEAKER entity chips and cards.
+    """
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        user = (await session.execute(select(User).limit(1))).scalars().first()
+        assert user is not None
+        loc = StorageLocation(name="Shelf C3", code="LOC-C3", description="Oscillator drawer")
+        session.add(loc)
+        await session.flush()
+
+        item = Item(
+            name="CD40106 Schmitt Trigger",
+            code="IC-40106",
+            unit="pcs",
+            min_stock=2,
+            attributes={"mpn": "CD40106BE"},
+        )
+        session.add(item)
+        await session.flush()
+        session.add(ItemStock(item_id=item.id, storage_location_id=loc.id, quantity=18))
+
+        project = Project(
+            name="Hex Oscillator Synth",
+            description="6-voice drone generator",
+            owner_user_id=user.id,
+        )
+        session.add(project)
+        await session.commit()
+
+        await WikiIndexService.save_page(
+            session,
+            title="Power Rail Decoupling",
+            slug="power-rail-decoupling",
+            page_type="circuit_note",
+            body="Use 100nF ceramic bypass caps close to `VDD`.\n",
+            tags="power, decoupling",
+        )
+        item_id = int(item.id)
+        loc_id = int(loc.id)
+        proj_id = int(project.id)
+
+    # 1. Verify /wiki/new and /wiki/{slug}/edit bind wikiEditor() and @keydown/@input helpers
+    new_resp = await wiki_client.get("/wiki/new")
+    assert new_resp.status_code == 200
+    assert 'x-data="wikiEditor()"' in new_resp.text
+    assert '@keydown="onTextareaKeydown($event)"' in new_resp.text
+    assert '@input="onTextareaInput($event)"' in new_resp.text
+    assert "@click=\"setViewMode('split')\"" in new_resp.text
+    assert "@click=\"setViewMode('editor')\"" in new_resp.text
+    assert "@click=\"setViewMode('preview')\"" in new_resp.text
+    assert '@click="insertCodeBlock()"' in new_resp.text
+
+    edit_resp = await wiki_client.get("/wiki/power-rail-decoupling/edit")
+    assert edit_resp.status_code == 200
+    assert 'x-data="wikiEditor()"' in edit_resp.text
+    assert '<code class="mono">VDD</code>' in edit_resp.text
+
+    reader_resp = await wiki_client.get("/wiki/power-rail-decoupling")
+    assert reader_resp.status_code == 200
+    assert "x-data=\"wikiReader(" in reader_resp.text
+    assert '@keydown="onInlineKeydown($event)"' in reader_resp.text
+
+    # 2. Live-typing partial tokens that previously stalled _render_markdown_blocks
+    for partial_md in (
+        "#",
+        "## ",
+        "### ",
+        "####### seven hashes",
+        "#hashtag_without_space",
+        "# Live Title\n\n- Point A\n## ",
+        "- ",
+        "- [ ] ",
+        "1. ",
+        "```\nunclosed_code()",
+        "[[]]",
+    ):
+        resp = await wiki_client.post("/wiki/preview", data={"body": partial_md})
+        assert resp.status_code == 200
+
+    # 3. Full Markdown + BEAKER entity cards live preview
+    rich_markdown = (
+        "# Main Spec\n"
+        "## Sub Heading\n"
+        "### Pinout Details\n\n"
+        "- Supply `VCC` at +9V\n"
+        "1. Connect ground\n"
+        "- [ ] Measure frequency\n\n"
+        "```c\n"
+        "const int freq_hz = 440;\n"
+        "```\n\n"
+        "| Pin | Signal |\n"
+        "| --- | --- |\n"
+        "| 14 | VDD |\n\n"
+        f"Refs: [[item:{item_id}]] [[project:{proj_id}]] [[loc:{loc_id}]] [[power-rail-decoupling]]\n"
+    )
+    prev_resp = await wiki_client.post("/wiki/preview", data={"body": rich_markdown})
+    assert prev_resp.status_code == 200
+    phtml = prev_resp.text
+
+    assert '<h1 id="main-spec">Main Spec</h1>' in phtml
+    assert '<h2 id="sub-heading">Sub Heading</h2>' in phtml
+    assert '<h3 id="pinout-details">Pinout Details</h3>' in phtml
+    assert '<code class="mono">VCC</code>' in phtml
+    assert "<ul><li>Supply" in phtml
+    assert "<ol><li>Connect ground</li></ol>" in phtml
+    assert 'class="wiki-checklist"' in phtml
+    assert 'class="wiki-code-block"' in phtml
+    assert "freq_hz" in phtml
+    assert 'class="wiki-table"' in phtml
+    assert "<th>Pin</th><th>Signal</th>" in phtml
+
+    # Clickable inline chips + entity cards + human title on [[slug]]
+    assert f'@click.prevent="openItemDrawer({item_id})"' in phtml
+    assert f'data-entity-card="item" data-item-id="{item_id}"' in phtml
+    assert "CD40106 Schmitt Trigger" in phtml
+    assert f'data-entity-card="project" data-project-id="{proj_id}"' in phtml
+    assert "Hex Oscillator Synth" in phtml
+    assert f'data-entity-card="location" data-location-id="{loc_id}"' in phtml
+    assert "Shelf C3" in phtml
+    assert 'data-wiki-slug="power-rail-decoupling">Power Rail Decoupling</a>' in phtml
+
+
+def test_wiki_markdown_keydown_autocomplete_helper() -> None:
+    """Verify Vanilla/Alpine Markdown @keydown autocomplete helper behavior in beaker.js."""
+    import shutil
+    import subprocess
+
+    beaker_js = (Path(__file__).resolve().parents[1] / "app" / "static" / "js" / "beaker.js").read_text(
+        encoding="utf-8"
+    )
+    assert "window.handleBeakerMarkdownKeydown" in beaker_js
+    assert 'Alpine.data("wikiEditor"' in beaker_js
+    assert 'Alpine.data("wikiReader"' in beaker_js
+
+    osascript_bin = shutil.which("osascript")
+    node_bin = shutil.which("node")
+    if not osascript_bin and not node_bin:
+        pytest.skip("No local JS runtime (osascript/node) available")
+
+    js_test = f"""
+    const window = {{ addEventListener() {{}}, matchMedia() {{ return {{ matches: false, addEventListener() {{}} }}; }} }};
+    const document = {{
+      addEventListener(ev, fn) {{ if (ev === "alpine:init") this._alpineInit = fn; }},
+      querySelectorAll() {{ return []; }},
+      querySelector() {{ return null; }},
+      getElementById() {{ return null; }},
+      body: {{ addEventListener() {{}}, getAttribute() {{ return "false"; }} }},
+      documentElement: {{ getAttribute() {{ return "light"; }}, setAttribute() {{}}, removeAttribute() {{}} }}
+    }};
+    const Alpine = {{ data(name, factory) {{ window["__data_" + name] = factory; }} }};
+    {beaker_js}
+    document._alpineInit();
+
+    function makeTa(value, pos, endPos) {{
+      const listeners = {{}};
+      return {{
+        value,
+        selectionStart: pos,
+        selectionEnd: endPos === undefined ? pos : endPos,
+        addEventListener(type, fn) {{ (listeners[type] = listeners[type] || []).push(fn); }},
+        setRangeText(rep, s, e, mode) {{
+          this.value = this.value.slice(0, s) + rep + this.value.slice(e);
+          if (mode === "end") this.selectionStart = this.selectionEnd = s + rep.length;
+        }},
+        setSelectionRange(s, e) {{ this.selectionStart = s; this.selectionEnd = e; }}
+      }};
+    }}
+
+    function press(ta, key, opts = {{}}) {{
+      let prevented = false;
+      const ev = Object.assign({{
+        key, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false,
+        preventDefault() {{ prevented = true; }}
+      }}, opts);
+      window.handleBeakerMarkdownKeydown(ev, ta, () => {{}});
+      return {{ prevented, value: ta.value, pos: ta.selectionStart }};
+    }}
+
+    function check(cond, msg) {{ if (!cond) throw new Error(msg); }}
+
+    // Unordered list continuation + Smart Exit
+    let ta = makeTa("  - Cap 100nF", 13);
+    let r = press(ta, "Enter");
+    check(r.prevented && r.value === "  - Cap 100nF\\n  - " && r.pos === 18, "ul continue");
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "  - Cap 100nF\\n" && r.pos === 14, "ul smart exit");
+
+    // Task checklist continuation + Smart Exit
+    ta = makeTa("- [x] Solder IC", 15);
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "- [x] Solder IC\\n- [ ] " && r.pos === 22, "task continue");
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "- [x] Solder IC\\n" && r.pos === 16, "task smart exit");
+
+    // Ordered list auto-increment (1. -> 2. -> 3.) + Smart Exit
+    ta = makeTa("1. First", 8);
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "1. First\\n2. " && r.pos === 12, "ol 1->2");
+    ta.setRangeText("Second", ta.selectionStart, ta.selectionEnd, "end");
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "1. First\\n2. Second\\n3. " && r.pos === 22, "ol 2->3");
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "1. First\\n2. Second\\n" && r.pos === 19, "ol smart exit");
+
+    // Blockquote continuation + Smart Exit
+    ta = makeTa("> Note A", 8);
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "> Note A\\n> " && r.pos === 11, "bq continue");
+    r = press(ta, "Enter");
+    check(r.prevented && r.value === "> Note A\\n" && r.pos === 9, "bq smart exit");
+
+    // Code fence 3rd backtick auto-pairing
+    ta = makeTa("``", 2);
+    r = press(ta, "`");
+    check(r.prevented && r.value === "```\\n\\n```" && r.pos === 4, "fence auto-pair");
+
+    // Wikilink [[ auto-pairing & closing ]] overtype
+    ta = makeTa("[", 1);
+    r = press(ta, "[", {{ altKey: true }});
+    check(r.prevented && r.value === "[[]]" && r.pos === 2, "wikilink auto-pair");
+    ta.setRangeText("item:1", 2, 2, "end");
+    r = press(ta, "]");
+    check(r.prevented && r.value === "[[item:1]]" && r.pos === 9, "wikilink overtype 1");
+    r = press(ta, "]");
+    check(r.prevented && r.value === "[[item:1]]" && r.pos === 10, "wikilink overtype 2");
+
+    // Tab / Shift+Tab 2-space indent & outdent
+    ta = makeTa("- Subitem", 9);
+    r = press(ta, "Tab");
+    check(r.prevented && r.value === "  - Subitem" && r.pos === 11, "tab indent");
+    r = press(ta, "Tab", {{ shiftKey: true }});
+    check(r.prevented && r.value === "- Subitem" && r.pos === 9, "shift-tab outdent");
+    """
+
+    cmd = [osascript_bin, "-l", "JavaScript", "-e", js_test] if osascript_bin else [node_bin, "-e", js_test]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"JS test failed: {proc.stdout}\n{proc.stderr}"
