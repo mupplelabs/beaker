@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import re
@@ -502,3 +503,65 @@ async def test_pcb_roi_iou_045_dedup_and_concrete_designators_no_question_placeh
     assert "TP1" in designators
     assert "LED" in designators
     assert all("?" not in c["part_name"] for c in roi_data["components"])
+
+
+@pytest.mark.anyio
+async def test_pcb_new_board_concurrent_dismiss_and_viewport_sync_no_stale_data_error(
+    pcb_client: AsyncClient,
+) -> None:
+    jpg_bytes = _make_pcb_jpeg()
+    start_resp = await pcb_client.post(
+        "/api/pcb-inspector/analyze",
+        files={"file": ("race_board.jpg", jpg_bytes, "image/jpeg")},
+        data={"board_query": "ESP32-DevKitC"},
+    )
+    assert start_resp.status_code == 200
+    aid = start_resp.json()["analysis"]["id"]
+
+    # Simulate concurrent in-flight viewport sync racing with "<- New Board" session dismiss
+    results = await asyncio.gather(
+        pcb_client.post(
+            "/api/pcb-inspector/session/viewport",
+            json={"analysis_id": aid, "viewport_state": {"zoomRatio": 1.8}},
+        ),
+        pcb_client.post("/api/pcb-inspector/session/dismiss"),
+        pcb_client.post(
+            "/api/pcb-inspector/session/viewport",
+            json={"analysis_id": aid, "viewport_state": {"zoomRatio": 2.1}},
+        ),
+    )
+    for res in results:
+        assert res.status_code == 200
+
+    # A late viewport sync arriving after dismiss must neither 500 nor resurrect the dismissed session
+    late_vp = await pcb_client.post(
+        "/api/pcb-inspector/session/viewport",
+        json={"analysis_id": aid, "viewport_state": {"zoomRatio": 2.5}},
+    )
+    assert late_vp.status_code == 200
+
+    fresh_resp = await pcb_client.get("/tools/pcb-inspector")
+    assert fresh_resp.status_code == 200
+    fresh_boot = _extract_bootstrap_json(fresh_resp.text)
+    assert fresh_boot["initial_analysis"] is None
+
+    # Direct interleaved two-session test reproducing the exact SQLAlchemy StaleDataError window
+    from app.models import SystemSetting
+    from app.services.pcb_inspector_service import PcbInspectorService
+
+    sf = get_session_factory()
+    async with sf() as s_init:
+        await PcbInspectorService.set_active_session(s_init, 1, aid, {"zoomRatio": 1.0})
+
+    async with sf() as s_vp, sf() as s_dismiss:
+        # s_vp loads the ORM row into its identity map before s_dismiss deletes & commits it
+        _loaded = await s_vp.get(SystemSetting, "pcb_inspector.active_session.1")
+        assert _loaded is not None
+        await PcbInspectorService.clear_active_session(s_dismiss, 1)
+        await PcbInspectorService.set_active_session(
+            s_vp,
+            1,
+            aid,
+            viewport_state={"zoomRatio": 1.5},
+            only_if_active=True,
+        )

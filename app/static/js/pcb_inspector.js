@@ -637,6 +637,8 @@
         if (this.viewportSyncTimer) clearTimeout(this.viewportSyncTimer);
         var self = this;
         this.viewportSyncTimer = setTimeout(function () {
+          self.viewportSyncTimer = null;
+          if (self.hydrating || !self.hasActiveBoard || !self.analysisId) return;
           fetch("/api/pcb-inspector/session/viewport", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -655,6 +657,10 @@
         if (this.autoSaveTimer) {
           clearTimeout(this.autoSaveTimer);
           this.autoSaveTimer = null;
+        }
+        if (this.viewportSyncTimer) {
+          clearTimeout(this.viewportSyncTimer);
+          this.viewportSyncTimer = null;
         }
         if (this.autoSaveDirty) {
           this.saveAnalysis({ silent: true, keepalive: true });
@@ -846,7 +852,19 @@
           }
           this.endAnalysisState();
         }
-        this.flushPendingPersistence();
+        if (this.autoSaveTimer) {
+          clearTimeout(this.autoSaveTimer);
+          this.autoSaveTimer = null;
+        }
+        if (this.viewportSyncTimer) {
+          clearTimeout(this.viewportSyncTimer);
+          this.viewportSyncTimer = null;
+        }
+        if (this.autoSaveDirty && this.canSave && this.canEdit && this.hasActiveBoard) {
+          try {
+            await this.saveAnalysis({ silent: true });
+          } catch (_e) {}
+        }
         this.stopWebcam();
         this.clearLocalSnapshot();
         this.revokeStagedBlobUrl();

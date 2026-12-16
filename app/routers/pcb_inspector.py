@@ -303,6 +303,7 @@ async def api_save_pcb_session_viewport(
                 current_user.id,
                 rec.id,
                 viewport_state=payload.viewport_state,
+                only_if_active=True,
             )
     return JSONResponse({"ok": True})
 

@@ -8,7 +8,8 @@ import uuid
 from typing import Any
 
 from PIL import Image, ImageOps
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -1041,48 +1042,76 @@ class PcbInspectorService:
         user_id: int,
         analysis_id: int | None,
         viewport_state: dict[str, Any] | None = None,
+        *,
+        only_if_active: bool = False,
     ) -> None:
         if user_id < 0:
             return
         eff_uid = user_id if user_id > 0 else 1
+        updated_by = user_id if user_id > 0 else None
         key = cls._active_session_key(eff_uid)
-        existing = await session.get(SystemSetting, key)
+
         if analysis_id is None:
-            if existing is not None:
-                await session.delete(existing)
-                await session.commit()
+            await session.execute(delete(SystemSetting).where(SystemSetting.key == key))
+            await session.commit()
             return
+
+        cur_val = (
+            await session.execute(select(SystemSetting.value_json).where(SystemSetting.key == key))
+        ).scalar_one_or_none()
+
+        if only_if_active:
+            if not isinstance(cur_val, dict) or cur_val.get("analysis_id") != int(analysis_id):
+                return
 
         keep_vp: dict[str, Any] | None = viewport_state
         if (
             keep_vp is None
-            and existing is not None
-            and isinstance(existing.value_json, dict)
-            and existing.value_json.get("analysis_id") == analysis_id
+            and isinstance(cur_val, dict)
+            and cur_val.get("analysis_id") == int(analysis_id)
         ):
-            prev_vp = existing.value_json.get("viewport_state")
+            prev_vp = cur_val.get("viewport_state")
             if isinstance(prev_vp, dict):
                 keep_vp = prev_vp
 
+        now = utcnow()
         payload: dict[str, Any] = {
             "analysis_id": int(analysis_id),
             "viewport_state": keep_vp or {},
-            "updated_at": utcnow().isoformat(),
+            "updated_at": now.isoformat(),
         }
-        if existing is None:
-            session.add(
-                SystemSetting(
-                    key=key,
+
+        if only_if_active:
+            await session.execute(
+                update(SystemSetting)
+                .where(SystemSetting.key == key)
+                .values(
                     value_json=payload,
                     is_secret=False,
-                    updated_by_user_id=eff_uid,
+                    updated_by_user_id=updated_by,
+                    updated_at=now,
                 )
             )
-        else:
-            existing.value_json = payload
-            existing.updated_by_user_id = eff_uid
-            existing.updated_at = utcnow()
-            session.add(existing)
+            await session.commit()
+            return
+
+        stmt = sqlite_insert(SystemSetting).values(
+            key=key,
+            value_json=payload,
+            is_secret=False,
+            updated_by_user_id=updated_by,
+            updated_at=now,
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[SystemSetting.key],
+            set_={
+                "value_json": payload,
+                "is_secret": False,
+                "updated_by_user_id": updated_by,
+                "updated_at": now,
+            },
+        )
+        await session.execute(stmt)
         await session.commit()
 
     @classmethod
@@ -1099,18 +1128,20 @@ class PcbInspectorService:
             return None, {}
         eff_uid = current_user.id if current_user.id > 0 else 1
         key = cls._active_session_key(eff_uid)
-        row = await session.get(SystemSetting, key)
-        if row is None or not isinstance(row.value_json, dict):
+        cur_val = (
+            await session.execute(select(SystemSetting.value_json).where(SystemSetting.key == key))
+        ).scalar_one_or_none()
+        if not isinstance(cur_val, dict):
             return None, {}
-        raw_aid = row.value_json.get("analysis_id")
+        raw_aid = cur_val.get("analysis_id")
         if not isinstance(raw_aid, int):
             return None, {}
         rec = await session.get(PcbAnalysis, raw_aid)
         if rec is None or not await cls.can_view_analysis(session, rec, current_user):
-            await session.delete(row)
+            await session.execute(delete(SystemSetting).where(SystemSetting.key == key))
             await session.commit()
             return None, {}
-        vp = row.value_json.get("viewport_state")
+        vp = cur_val.get("viewport_state")
         return rec, (vp if isinstance(vp, dict) else {})
 
     @staticmethod
