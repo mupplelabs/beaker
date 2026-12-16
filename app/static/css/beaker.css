@@ -15129,18 +15129,155 @@ body.kiosk-mode .wiki-tool-btn {
   letter-spacing: 0.05em;
 }
 
-/* Unified Top-Left Progress HUD Bar inside PCB Canvas (Matches /items/capture .inspector-ai-progress-hud) */
+/* Unified Top-Center Progress HUD Bar inside PCB Canvas (Matches /items/capture .inspector-ai-progress-hud) */
 .pcb-stage-frame > .inspector-ai-progress-hud.pcb-ai-progress-hud,
 .kiosk-mode .pcb-stage-frame > .inspector-ai-progress-hud.pcb-ai-progress-hud {
   position: absolute;
-  inset-block-start: 12px;
-  inset-inline-start: 12px;
+  top: 0.75rem;
+  left: 50%;
+  right: auto;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 50%;
   inset-inline-end: auto;
-  transform: none;
-  z-index: 20;
-  inline-size: min(420px, calc(100% - 24px));
-  min-inline-size: 0;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: max-content;
+  inline-size: max-content;
+  min-width: min(360px, 90%);
+  min-inline-size: min(360px, 90%);
+  max-width: 90%;
+  max-inline-size: 90%;
   pointer-events: auto;
+}
+
+/* Smooth 300ms Canvas Image/SVG Blur & Subtle Scale during isAnalyzing (Matches /items/capture) */
+.pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport,
+.pcb-stage-frame .inspector-photo-stage .macro-crop-well {
+  transition: filter 300ms ease, transform 300ms ease;
+}
+
+.pcb-studio-container.is-ai-analyzing .pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport,
+.pcb-studio-container.is-ai-analyzing .pcb-stage-frame .inspector-photo-stage .macro-crop-well,
+.pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport.is-analyzing-blur,
+.pcb-stage-frame .inspector-photo-stage .macro-crop-well.is-analyzing-blur {
+  filter: blur(4px);
+  transform: scale(1.01);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Lock All Workspace Controls during Analysis except Centered HUD Cancel Button */
+.pcb-studio-container .opacity-50,
+.pcb-studio-container.is-ai-analyzing .pcb-studio-topbar,
+.pcb-studio-container.is-ai-analyzing .pcb-canvas-toolbar,
+.pcb-studio-container.is-ai-analyzing .pcb-trace-draw-bar,
+.pcb-studio-container.is-ai-analyzing .visual-selection-pills,
+.pcb-studio-container.is-ai-analyzing .pcb-inspector-pane {
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pcb-studio-container .pointer-events-none {
+  pointer-events: none;
+}
+
+/* Calm Right-Panel Skeleton Placeholder during Initial Analysis (isAnalyzing && items.length === 0) */
+.pcb-inspector-skeleton {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.pcb-skeleton-header-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.pcb-skeleton-thumb {
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-secondary) 14%, var(--bg-canvas));
+  border: 1px solid var(--border-faint);
+  flex-shrink: 0;
+}
+
+.pcb-skeleton-header-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.pcb-skeleton-line,
+.pcb-skeleton-pill,
+.pcb-skeleton-field,
+.pcb-skeleton-card {
+  background: color-mix(in srgb, var(--text-secondary) 13%, var(--bg-canvas));
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
+}
+
+.pcb-skeleton-line-lg {
+  inline-size: 68%;
+  block-size: 14px;
+}
+
+.pcb-skeleton-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcb-skeleton-pill {
+  inline-size: 72px;
+  block-size: 18px;
+  border-radius: 999px;
+}
+
+.pcb-skeleton-pill-sm {
+  inline-size: 48px;
+}
+
+.pcb-skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  flex: 1 1 0%;
+}
+
+.pcb-skeleton-grid-2 {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.pcb-skeleton-field {
+  block-size: 32px;
+}
+
+.pcb-skeleton-card {
+  block-size: 56px;
+  border-radius: var(--radius-md);
+}
+
+.pcb-skeleton-card-tall {
+  block-size: 96px;
+}
+
+.pcb-skeleton-caption {
+  margin: 4px 0 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  text-align: center;
 }
 
 .pcb-ai-hud-bar {

@@ -79,9 +79,12 @@ async def test_pcb_entry_has_no_redundant_buttons_or_presets(pcb_client: AsyncCl
     assert 'data-testid="pcb-toggle-hint-btn"' in body
     assert 'data-testid="pcb-new-board-btn"' in body
 
-    # Single compact 44px (h-11) topbar + light top-left progress HUD (matching /items/capture) + AbortController cancel
+    # Single compact 44px (h-11) topbar + horizontally centered top progress HUD (matching /items/capture) + AbortController cancel
     assert 'class="pcb-studio-topbar h-11"' in body
-    assert 'class="inspector-ai-progress-hud pcb-ai-progress-hud"' in body
+    assert (
+        'class="inspector-ai-progress-hud pcb-ai-progress-hud top-3 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90%]"'
+        in body
+    )
     assert 'class="inspector-ai-hud-capsule"' in body
     assert 'class="inspector-ai-hud-bar pcb-ai-hud-bar"' in body
     assert 'data-testid="pcb-analysis-overlay"' in body
@@ -91,14 +94,26 @@ async def test_pcb_entry_has_no_redundant_buttons_or_presets(pcb_client: AsyncCl
     assert "pcb-analysis-overlay-card" not in body
     assert "pcb-roi-scan-laser" not in body
 
-    # Duplicate bottom ROI CTA & toolbar timer removed; pager moved up into canvas toolbar
+    # Canvas viewport blur + zoom transition during isAnalyzing & initial right-panel skeleton state
+    assert "is-analyzing-blur blur-[4px] scale-[1.01] pointer-events-none" in body
+    assert 'class="photo-bbox-viewport transition-all duration-300"' in body
+    assert 'data-testid="pcb-inspector-skeleton"' in body
+    assert 'x-if="isAnalyzing && items.length === 0"' in body
+
+    # Duplicate bottom ROI CTA & toolbar timer removed; pager & always-visible Analyze Zoom Region in canvas toolbar
     assert 'data-testid="pcb-status-analyze-region-btn"' not in body
-    toolbar_block = body.split('<div class="pcb-canvas-toolbar"', 1)[1].split('<div class="pcb-stage-frame">', 1)[0]
+    toolbar_block = body.split('<div\n          class="pcb-canvas-toolbar"', 1)[1].split('<div class="pcb-stage-frame">', 1)[0]
     assert 'data-testid="pcb-pager-prev"' in toolbar_block
     assert 'data-testid="pcb-pager-group-cycle"' in toolbar_block
     assert 'data-testid="pcb-pager-next"' in toolbar_block
     assert 'data-testid="pcb-analyze-region-btn"' in toolbar_block
+    assert "isZoomedIn && stageViewMode" not in toolbar_block
     assert "analysisStepLabel" not in toolbar_block
+
+    # Cancel button inside centered HUD remains active (never disabled during isAnalyzing)
+    hud_block = body.split('id="pcb-ai-progress-hud"', 1)[1].split('<div class="inspector-photo-stage"', 1)[0]
+    assert 'data-testid="pcb-cancel-analysis-btn"' in hud_block
+    assert ":disabled=" not in hud_block
 
     bottom_dock_block = body.split('data-testid="pcb-silkscreen-strip"', 1)[1].split("</section>", 1)[0]
     assert 'data-testid="pcb-pager-prev"' not in bottom_dock_block

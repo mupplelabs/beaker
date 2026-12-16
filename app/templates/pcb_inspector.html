@@ -297,17 +297,24 @@
        ===================================================================== -->
   <div
     class="pcb-studio-container"
+    :class="{ 'is-ai-analyzing': isAnalyzing }"
     x-show="hasActiveBoard"
     x-cloak
     data-testid="pcb-studio-workspace"
   >
     <!-- Single-Line 44px Compact Workspace Header Bar -->
-    <header class="pcb-studio-topbar h-11" data-testid="pcb-studio-topbar">
+    <header
+      class="pcb-studio-topbar h-11"
+      :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+      :inert="isAnalyzing"
+      data-testid="pcb-studio-topbar"
+    >
       <div class="pcb-studio-topbar-left">
         <button
           type="button"
           class="btn pcb-header-btn pcb-back-new-btn"
           data-testid="pcb-new-board-btn"
+          :disabled="isAnalyzing"
           @click="startNewSession()"
         >
           <span>←</span>
@@ -321,6 +328,7 @@
           x-model="boardTitle"
           placeholder="{{ t('pcb_inspector.board_title_label') }}"
           :readonly="!canEdit"
+          :disabled="isAnalyzing"
           @input="scheduleAutoSave()"
           aria-label="{{ t('pcb_inspector.board_title_label') }}"
         >
@@ -332,6 +340,7 @@
           x-model="boardRevision"
           placeholder="Rev 1.0"
           :readonly="!canEdit"
+          :disabled="isAnalyzing"
           @input="scheduleAutoSave()"
           aria-label="{{ t('pcb_inspector.revision_label') }}"
         >
@@ -437,7 +446,12 @@
       <!-- =================================================================
            RIGHT COLUMN (~38%): Capture-Style Inspector Detail Card + PCB Tabs
            ================================================================= -->
-      <aside class="capture-inspector-pane pcb-inspector-pane" aria-label="{{ t('pcb_inspector.panel_aria_label') }}">
+      <aside
+        class="capture-inspector-pane pcb-inspector-pane"
+        :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+        :inert="isAnalyzing"
+        aria-label="{{ t('pcb_inspector.panel_aria_label') }}"
+      >
         <!-- 3-Tab Top Navigation: Parts & Stock | Silk & Traces | Notes (MD) -->
         <div class="project-tabs-bar pcb-right-tabs" role="tablist">
           <button
@@ -445,6 +459,7 @@
             role="tab"
             class="project-tab-btn"
             :class="{ 'is-active': rightTab === 'components' }"
+            :disabled="isAnalyzing"
             @click="rightTab = 'components'; scheduleViewportSync()"
           >
             {{ icon("cpu", size=14) }}
@@ -456,6 +471,7 @@
             role="tab"
             class="project-tab-btn"
             :class="{ 'is-active': rightTab === 'silkscreen' }"
+            :disabled="isAnalyzing"
             @click="rightTab = 'silkscreen'; scheduleViewportSync()"
           >
             {{ icon("scan", size=14) }}
@@ -468,6 +484,7 @@
             class="project-tab-btn"
             data-testid="pcb-tab-notes"
             :class="{ 'is-active': rightTab === 'notes' }"
+            :disabled="isAnalyzing"
             @click="rightTab = 'notes'; scheduleViewportSync()"
           >
             {{ icon("book-open", size=14) }}
@@ -475,8 +492,43 @@
           </button>
         </div>
 
+        <!-- Calm Skeleton / Placeholder State during Initial Analysis (isAnalyzing && items.length === 0) -->
+        <template x-if="isAnalyzing && items.length === 0">
+          <div
+            class="pcb-inspector-skeleton"
+            data-testid="pcb-inspector-skeleton"
+            aria-busy="true"
+            aria-live="polite"
+          >
+            <div class="pcb-skeleton-header-card">
+              <div class="pcb-skeleton-thumb"></div>
+              <div class="pcb-skeleton-header-lines">
+                <div class="pcb-skeleton-line pcb-skeleton-line-lg"></div>
+                <div class="pcb-skeleton-badges">
+                  <span class="pcb-skeleton-pill"></span>
+                  <span class="pcb-skeleton-pill pcb-skeleton-pill-sm"></span>
+                </div>
+              </div>
+            </div>
+            <div class="pcb-skeleton-body">
+              <div class="pcb-skeleton-grid-2">
+                <div class="pcb-skeleton-field"></div>
+                <div class="pcb-skeleton-field"></div>
+              </div>
+              <div class="pcb-skeleton-grid-2">
+                <div class="pcb-skeleton-field"></div>
+                <div class="pcb-skeleton-field"></div>
+              </div>
+              <div class="pcb-skeleton-card"></div>
+              <div class="pcb-skeleton-card pcb-skeleton-card-tall"></div>
+              <div class="pcb-skeleton-card"></div>
+              <p class="pcb-skeleton-caption mono" x-text="analysisStepLabel"></p>
+            </div>
+          </div>
+        </template>
+
         <!-- TAB 1: Capture-Style Active Component Card + PCB Diagnostics + Stock/BOM + Parts List -->
-        <div x-show="rightTab === 'components'" class="pcb-tab-column">
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'components'" class="pcb-tab-column">
           <template x-if="activeComponent">
             <div class="pcb-active-detail-shell" data-testid="pcb-active-component-card">
               <!-- Capture-Style Header-Card: Mini-Crop Thumbnail + Title + Crop Dimensions / Confidence + Actions -->
@@ -484,6 +536,7 @@
                 <button
                   type="button"
                   class="inspector-header-crop-well"
+                  :disabled="isAnalyzing"
                   @click="toggleStageViewMode()"
                   title="{{ t('capture.tab_loupe_hint') }}"
                 >
@@ -494,7 +547,7 @@
                   ></canvas>
                 </button>
 
-                <div class="inspector-header-meta" @click="toggleStageViewMode()" style="cursor: pointer;">
+                <div class="inspector-header-meta" @click="if (!isAnalyzing) toggleStageViewMode()" style="cursor: pointer;">
                   <div class="inspector-header-title-row">
                     <span class="inspector-header-index mono" x-text="'#' + (selectedCompIdx + 1)">#1</span>
                     <span
@@ -517,7 +570,7 @@
                     <select
                       class="mono pcb-kind-select"
                       x-model="activeComponent.box_kind"
-                      :disabled="!canEdit"
+                      :disabled="!canEdit || isAnalyzing"
                       @change="scheduleAutoSave()"
                       aria-label="Annotation kind"
                     >
@@ -532,6 +585,7 @@
                   <button
                     type="button"
                     class="btn btn-icon-compact"
+                    :disabled="isAnalyzing"
                     @click="selectComponent(selectedCompIdx, true)"
                     title="Focus on board"
                     aria-label="Focus on board"
@@ -542,6 +596,7 @@
                     type="button"
                     class="btn btn-icon-compact btn-danger"
                     x-show="canEdit && components.length > 0"
+                    :disabled="isAnalyzing"
                     @click="deleteBox(selectedCompIdx)"
                     title="{{ t('pcb_inspector.delete_box_btn') }}"
                     aria-label="{{ t('pcb_inspector.delete_box_btn') }}"
@@ -564,6 +619,7 @@
                       x-model="activeComponent.designator"
                       placeholder="TP4 / U2"
                       :readonly="!canEdit"
+                      :disabled="isAnalyzing"
                       @input="scheduleAutoSave()"
                       aria-label="{{ t('pcb_inspector.designator_label') }}"
                     >
@@ -577,6 +633,7 @@
                       x-model="activeComponent.part_name"
                       placeholder="Part / Testpoint Name"
                       :readonly="!canEdit"
+                      :disabled="isAnalyzing"
                       @input="scheduleAutoSave()"
                       aria-label="Part name"
                     >
@@ -593,6 +650,7 @@
                       x-model="activeComponent.mpn"
                       placeholder="ATMEGA328P, AMS1117-3.3..."
                       :readonly="!canEdit"
+                      :disabled="isAnalyzing"
                       @input="scheduleAutoSave()"
                       autocorrect="off"
                       spellcheck="false"
@@ -606,6 +664,7 @@
                       x-model="activeComponent.value"
                       placeholder="100nF, 10kΩ, 3.3V..."
                       :readonly="!canEdit"
+                      :disabled="isAnalyzing"
                       @input="scheduleAutoSave()"
                     >
                   </div>
@@ -619,6 +678,7 @@
                       type="button"
                       class="pcb-ocr-target-btn mono"
                       x-show="canEdit"
+                      :disabled="isAnalyzing"
                       @click="toggleOcrApplyTarget()"
                       x-text="ocrApplyTarget === 'mpn' ? '→ MPN' : '→ Name + MPN'"
                     ></button>
@@ -629,7 +689,7 @@
                         type="button"
                         class="ocr-token-pill mono"
                         :class="{ 'is-active': isActiveOcrTokenApplied(tok.value), 'is-full': tok.isFull }"
-                        :disabled="!canEdit"
+                        :disabled="!canEdit || isAnalyzing"
                         @click="applyActiveOcrToken(tok.value)"
                       >
                         <span x-text="tok.label"></span>
@@ -641,6 +701,7 @@
                       class="ocr-token-pill ocr-more-pills-toggle mono"
                       x-show="activeOcrTokens.length > ocrMaxVisiblePills"
                       x-cloak
+                      :disabled="isAnalyzing"
                       @click="ocrPillsExpanded = !ocrPillsExpanded"
                       x-text="ocrPillsExpanded ? '{{ t('capture.ocr_show_less') }}' : ('+' + hiddenActiveOcrTokenCount)"
                     ></button>
@@ -652,6 +713,7 @@
                   type="button"
                   class="mobile-footprint-disclosure show-on-mobile-only"
                   :aria-expanded="mobileFootprintExpanded.toString()"
+                  :disabled="isAnalyzing"
                   @click="mobileFootprintExpanded = !mobileFootprintExpanded"
                 >
                   <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
@@ -697,6 +759,7 @@
                         class="mono"
                         x-model="activeComponent.package"
                         :readonly="!canEdit"
+                        :disabled="isAnalyzing"
                         @input.debounce.300ms="onActiveFootprintInput($event.target.value)"
                         placeholder="SOT-223 / 0603 / SOIC-8"
                         autocorrect="off"
@@ -707,6 +770,7 @@
                         type="button"
                         class="btn pcb-fp-browse-btn"
                         x-show="canEdit"
+                        :disabled="isAnalyzing"
                         @click="openFootprintCatalog()"
                         title="{{ t('capture.browse_footprints') }}"
                       >
@@ -733,7 +797,7 @@
                         data-testid="pcb-status-untested"
                         :class="{ 'is-selected status-untested': (activeComponent.status || 'untested') === 'untested' }"
                         :aria-checked="((activeComponent.status || 'untested') === 'untested').toString()"
-                        :disabled="!canEdit"
+                        :disabled="!canEdit || isAnalyzing"
                         @click="setBoxStatus('untested')"
                       >— {{ t("pcb_inspector.status_untested") }}</button>
                       <button
@@ -743,7 +807,7 @@
                         data-testid="pcb-status-ok"
                         :class="{ 'is-selected status-ok': activeComponent.status === 'ok' }"
                         :aria-checked="(activeComponent.status === 'ok').toString()"
-                        :disabled="!canEdit"
+                        :disabled="!canEdit || isAnalyzing"
                         @click="setBoxStatus('ok')"
                       >{{ icon("check", size=11) }} <span>{{ t("pcb_inspector.status_ok") }}</span></button>
                       <button
@@ -753,7 +817,7 @@
                         data-testid="pcb-status-warning"
                         :class="{ 'is-selected status-warning': activeComponent.status === 'warning' }"
                         :aria-checked="(activeComponent.status === 'warning').toString()"
-                        :disabled="!canEdit"
+                        :disabled="!canEdit || isAnalyzing"
                         @click="setBoxStatus('warning')"
                       >{{ icon("alert-triangle", size=11) }} <span>{{ t("pcb_inspector.status_warning") }}</span></button>
                       <button
@@ -763,7 +827,7 @@
                         data-testid="pcb-status-fault"
                         :class="{ 'is-selected status-fault': activeComponent.status === 'fault' }"
                         :aria-checked="(activeComponent.status === 'fault').toString()"
-                        :disabled="!canEdit"
+                        :disabled="!canEdit || isAnalyzing"
                         @click="setBoxStatus('fault')"
                       >{{ icon("x", size=11) }} <span>{{ t("pcb_inspector.status_fault") }}</span></button>
                     </div>
@@ -778,6 +842,7 @@
                         data-testid="pcb-box-voltage-input"
                         x-model="activeComponent.measured_voltage"
                         :readonly="!canEdit"
+                        :disabled="isAnalyzing"
                         @input="scheduleAutoSave()"
                         placeholder="{{ t('pcb_inspector.measured_voltage_placeholder') }}"
                       >
@@ -790,6 +855,7 @@
                         data-testid="pcb-box-resistance-input"
                         x-model="activeComponent.measured_resistance"
                         :readonly="!canEdit"
+                        :disabled="isAnalyzing"
                         @input="scheduleAutoSave()"
                         placeholder="{{ t('pcb_inspector.measured_resistance_placeholder') }}"
                       >
@@ -802,6 +868,7 @@
                         data-testid="pcb-box-signal-input"
                         x-model="activeComponent.signal_note"
                         :readonly="!canEdit"
+                        :disabled="isAnalyzing"
                         @input="scheduleAutoSave()"
                         placeholder="e.g. GND OK · 16.000 MHz clean clock"
                       >
@@ -816,6 +883,7 @@
                       data-testid="pcb-box-notes-input"
                       x-model="activeComponent.notes"
                       :readonly="!canEdit"
+                      :disabled="isAnalyzing"
                       @input="scheduleAutoSave()"
                       placeholder="{{ t('pcb_inspector.component_note_placeholder') }}"
                     ></textarea>
@@ -829,6 +897,7 @@
                       <button
                         type="button"
                         class="btn badge-ok mono pcb-touch-btn"
+                        :disabled="isAnalyzing"
                         @click="openItemDrawer(activeComponent.stock.item_id)"
                       >
                         {{ icon("check", size=14) }}
@@ -840,6 +909,7 @@
                           type="button"
                           class="btn pcb-touch-btn"
                           data-testid="pcb-pick-by-light-btn"
+                          :disabled="isAnalyzing"
                           @click="triggerPickByLight(activeComponent.stock.location_id, activeComponent.id)"
                         >
                           {{ icon("lightbulb", size=15) }}
@@ -854,7 +924,12 @@
                       <span class="badge mono wb-stock-missing">{{ t("tools.pcb_inspector.not_in_stock") }}</span>
                       <template x-if="canCreateItem">
                         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                          <select style="width: 132px;" x-model="targetInventoryLocId" aria-label="Target storage location">
+                          <select
+                            style="width: 132px;"
+                            x-model="targetInventoryLocId"
+                            :disabled="isAnalyzing"
+                            aria-label="Target storage location"
+                          >
                             <option value="">Unassigned</option>
                             <template x-for="loc in storageLocations" :key="loc.id">
                               <option :value="String(loc.id)" x-text="loc.name"></option>
@@ -864,7 +939,7 @@
                             type="button"
                             class="btn pcb-touch-btn"
                             data-testid="pcb-add-to-inventory-btn"
-                            :disabled="actionBusy"
+                            :disabled="actionBusy || isAnalyzing"
                             @click="addComponentToInventory(selectedCompIdx)"
                           >
                             {{ icon("plus", size=14) }}
@@ -877,7 +952,12 @@
 
                   <template x-if="editableProjects.length > 0">
                     <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--border-faint);">
-                      <select style="flex: 1 1 120px;" x-model="targetBomProjectId" aria-label="Target BOM project">
+                      <select
+                        style="flex: 1 1 120px;"
+                        x-model="targetBomProjectId"
+                        :disabled="isAnalyzing"
+                        aria-label="Target BOM project"
+                      >
                         <template x-for="proj in editableProjects" :key="proj.id">
                           <option :value="String(proj.id)" x-text="proj.name"></option>
                         </template>
@@ -886,7 +966,7 @@
                         type="button"
                         class="btn pcb-touch-btn"
                         data-testid="pcb-add-to-bom-btn"
-                        :disabled="actionBusy || !targetBomProjectId"
+                        :disabled="actionBusy || isAnalyzing || !targetBomProjectId"
                         @click="addComponentToBom(selectedCompIdx)"
                       >
                         {{ icon("clipboard-list", size=14) }}
@@ -901,6 +981,7 @@
                   <input
                     type="search"
                     x-model="componentFilter"
+                    :disabled="isAnalyzing"
                     placeholder="{{ t('pcb_inspector.filter_components_placeholder') }}"
                     aria-label="{{ t('pcb_inspector.filter_components_placeholder') }}"
                   >
@@ -912,6 +993,7 @@
                         role="listitem"
                         class="pcb-comp-list-row"
                         :class="{ 'is-active': !fullImageSelected && selectedCompIdx === entry.idx }"
+                        :disabled="isAnalyzing"
                         @click="selectComponent(entry.idx, true)"
                       >
                         <div style="display: flex; align-items: center; gap: 8px; min-inline-size: 0;">
@@ -973,7 +1055,7 @@
         </div>
 
         <!-- TAB 2: Silkscreen Jump-Marks & Manual Trace Overlays -->
-        <div x-show="rightTab === 'silkscreen'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'silkscreen'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
           <div class="pcb-subsection-card">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
               <strong style="font-size: 0.84rem; color: var(--text-bright);">{{ t("pcb_inspector.traces_heading") }}</strong>
@@ -981,6 +1063,7 @@
                 type="button"
                 class="btn pcb-tool-btn"
                 x-show="canEdit"
+                :disabled="isAnalyzing"
                 @click="startTraceDraw()"
               >
                 {{ icon("plus", size=14) }}
@@ -1001,6 +1084,7 @@
                     <button
                       type="button"
                       class="pcb-trace-focus-btn mono"
+                      :disabled="isAnalyzing"
                       @click="focusTrace(tIdx)"
                     >
                       <span class="pcb-color-dot" :style="'background:' + tr.color"></span>
@@ -1009,10 +1093,10 @@
                     </button>
                     <div style="display: flex; gap: 4px; align-items: center;">
                       <label style="font-size: 0.74rem; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
-                        <input type="checkbox" x-model="tr.visible" @change="scheduleAutoSave()">
+                        <input type="checkbox" x-model="tr.visible" :disabled="isAnalyzing" @change="scheduleAutoSave()">
                         <span>Show</span>
                       </label>
-                      <button type="button" class="btn btn-icon-compact" x-show="canEdit" @click="removeTrace(tIdx)" aria-label="Delete trace">
+                      <button type="button" class="btn btn-icon-compact" x-show="canEdit" :disabled="isAnalyzing" @click="removeTrace(tIdx)" aria-label="Delete trace">
                         {{ icon("trash", size=14) }}
                       </button>
                     </div>
@@ -1023,6 +1107,7 @@
                     style="margin-top: 6px; font-size: 0.78rem;"
                     x-model="tr.notes"
                     :readonly="!canEdit"
+                    :disabled="isAnalyzing"
                     @input="scheduleAutoSave()"
                     placeholder="{{ t('pcb_inspector.trace_note_placeholder') }}"
                   >
@@ -1040,6 +1125,7 @@
                   class="mono"
                   style="width: 88px;"
                   x-model="newSilkLabel"
+                  :disabled="isAnalyzing"
                   placeholder="TP1 / GND"
                   aria-label="New silkscreen label"
                 >
@@ -1047,6 +1133,7 @@
                   type="button"
                   class="btn pcb-tool-btn"
                   :class="{ 'btn-primary': pinSilkscreenMode }"
+                  :disabled="isAnalyzing"
                   @click="pinSilkscreenMode = !pinSilkscreenMode; drawTraceMode = false; drawBoxMode = false; setStageViewMode('overview')"
                 >
                   {{ icon("plus", size=14) }}
@@ -1062,13 +1149,14 @@
                     type="button"
                     class="btn pcb-jumpmark-pill mono"
                     style="flex: 1; justify-content: flex-start;"
+                    :disabled="isAnalyzing"
                     @click="jumpToSilkscreen(mIdx)"
                   >
                     <span class="pcb-silk-kind-dot" :data-kind="mk.kind"></span>
                     <strong x-text="mk.label"></strong>
                     <span style="margin-inline-start: auto; font-size: 0.7rem; color: var(--text-secondary);" x-text="mk.kind"></span>
                   </button>
-                  <button type="button" class="btn btn-icon-compact" x-show="canEdit" @click="removeSilkscreenMarker(mIdx)" aria-label="Remove silkscreen marker">
+                  <button type="button" class="btn btn-icon-compact" x-show="canEdit" :disabled="isAnalyzing" @click="removeSilkscreenMarker(mIdx)" aria-label="Remove silkscreen marker">
                     {{ icon("x", size=13) }}
                   </button>
                 </div>
@@ -1078,12 +1166,14 @@
         </div>
 
         <!-- TAB 3: Markdown Diagnostic & Reverse-Engineering Notes -->
-        <div x-show="rightTab === 'notes'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'notes'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
             <label class="form-label" for="pcb-notes-md" style="margin: 0;">{{ t("pcb_inspector.notes_label") }}</label>
             <a
               :href="'/wiki/new?title=' + encodeURIComponent((boardTitle || 'PCB') + ' Repair Log') + (projectId ? '&project_id=' + projectId : '')"
               class="btn pcb-tool-btn"
+              :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+              :aria-disabled="isAnalyzing ? 'true' : 'false'"
               style="text-decoration: none;"
             >
               {{ icon("book-open", size=14) }}
@@ -1098,6 +1188,7 @@
             style="resize: vertical; line-height: 1.5; min-block-size: 220px;"
             x-model="notesMd"
             :readonly="!canEdit"
+            :disabled="isAnalyzing"
             @input="scheduleAutoSave()"
             placeholder="{{ t('pcb_inspector.notes_placeholder') }}"
           ></textarea>

@@ -271,6 +271,14 @@
         return this.stagedDataUrl || this.stagedBlobUrl || this.imagePath || "";
       },
 
+      get items() {
+        return this.components;
+      },
+
+      get isInitialAnalyzing() {
+        return Boolean(this.isAnalyzing && this.components.length === 0);
+      },
+
       get currentIndex() {
         if (this.selectedCompIdx === null || this.selectedCompIdx < 0) return -1;
         return this.selectedCompIdx;
@@ -608,6 +616,7 @@
       },
 
       rotateStage() {
+        if (this.isAnalyzing) return;
         this.rotationDeg = (this.rotationDeg + 90) % 360;
         this.macroRotation = this.rotationDeg;
         if (this.stageViewMode === "loupe") {
@@ -619,11 +628,13 @@
       },
 
       toggleContrast() {
+        if (this.isAnalyzing) return;
         this.macroHighContrast = !this.macroHighContrast;
         this.scheduleViewportSync();
       },
 
       selectFullBoardOverview() {
+        if (this.isAnalyzing) return;
         this.fullImageSelected = true;
         this.selectedSilkIdx = null;
         this.drawBoxMode = false;
@@ -1185,6 +1196,11 @@
         this.analysisAbortController = ctrl;
         this.analysisMode = mode === "region" ? "region" : "board";
         this.elapsedSeconds = 0;
+        this.drawBoxMode = false;
+        this.drawTraceMode = false;
+        this.pinSilkscreenMode = false;
+        this.studioSavedOpen = false;
+        this.fpModalOpen = false;
         this.isAnalyzing = true;
         this.analyzing = this.analysisMode === "board";
         this.analyzingRegion = this.analysisMode === "region";
@@ -1228,14 +1244,7 @@
       },
 
       async startNewSession() {
-        if (this.isAnalyzing) {
-          if (this.analysisAbortController) {
-            try {
-              this.analysisAbortController.abort();
-            } catch (_e) {}
-          }
-          this.endAnalysisState();
-        }
+        if (this.isAnalyzing) return;
         if (this.autoSaveTimer) {
           clearTimeout(this.autoSaveTimer);
           this.autoSaveTimer = null;
@@ -1842,7 +1851,7 @@
       },
 
       toggleDrawBoxMode() {
-        if (!this.canEdit) return;
+        if (!this.canEdit || this.isAnalyzing) return;
         this.setStageViewMode("overview");
         this.drawTraceMode = false;
         this.pinSilkscreenMode = false;
@@ -1895,7 +1904,7 @@
       },
 
       deleteBox(idx) {
-        if (idx === null || idx < 0 || idx >= this.components.length) return;
+        if (this.isAnalyzing || idx === null || idx < 0 || idx >= this.components.length) return;
         this.components.splice(idx, 1);
         if (this.components.length === 0) {
           this.selectedCompIdx = null;
@@ -1907,6 +1916,7 @@
       },
 
       setBoxStatus(status) {
+        if (this.isAnalyzing) return;
         var comp = this.activeComponent;
         if (!comp || !this.canEdit) return;
         comp.status = status;
@@ -1934,7 +1944,7 @@
       },
 
       selectComponent(idx, shouldZoom) {
-        if (idx < 0 || idx >= this.components.length) return;
+        if (this.isAnalyzing || idx < 0 || idx >= this.components.length) return;
         this.fullImageSelected = false;
         this.selectedCompIdx = idx;
         this.selectedSilkIdx = null;
@@ -1953,11 +1963,13 @@
       },
 
       cyclePillGroup() {
+        if (this.isAnalyzing) return;
         var cur = PILL_GROUPS.indexOf(this.pillGroupMode);
         this.pillGroupMode = PILL_GROUPS[(cur + 1) % PILL_GROUPS.length];
       },
 
       stepActivePart(delta) {
+        if (this.isAnalyzing) return;
         if (this.pillGroupMode === "silk" && this.silkscreenMarkers.length > 0) {
           var curS = this.selectedSilkIdx === null ? 0 : this.selectedSilkIdx;
           var nextS = (curS + delta + this.silkscreenMarkers.length) % this.silkscreenMarkers.length;
@@ -1971,7 +1983,7 @@
       },
 
       jumpToSilkscreen(idx) {
-        if (idx < 0 || idx >= this.silkscreenMarkers.length) return;
+        if (this.isAnalyzing || idx < 0 || idx >= this.silkscreenMarkers.length) return;
         this.fullImageSelected = false;
         this.selectedSilkIdx = idx;
         var m = this.silkscreenMarkers[idx];
@@ -2041,6 +2053,7 @@
       // Manual Trace / Net Overlay Drawing & Custom Silkscreen Pinning
       // ------------------------------------------------------------------
       startTraceDraw() {
+        if (this.isAnalyzing) return;
         this.setStageViewMode("overview");
         this.drawBoxMode = false;
         this.pinSilkscreenMode = false;
@@ -2290,6 +2303,7 @@
       },
 
       async addComponentToInventory(idx) {
+        if (this.isAnalyzing) return;
         var comp = this.components[idx];
         if (!comp || !this.canCreateItem) return;
         this.actionBusy = true;
@@ -2334,6 +2348,7 @@
       },
 
       async addComponentToBom(idx) {
+        if (this.isAnalyzing) return;
         var comp = this.components[idx];
         var projId = this.targetBomProjectId || this.projectId;
         if (!comp || !projId) {

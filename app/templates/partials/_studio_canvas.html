@@ -515,7 +515,13 @@
            ================================================================= -->
       <section class="capture-visual-pane pcb-visual-pane" aria-label="{{ t('pcb_inspector.canvas_aria_label') }}">
         <!-- Unified Compact Studio Toolbar (Identical Visual Language to /items/capture) -->
-        <div class="pcb-canvas-toolbar" role="toolbar" aria-label="{{ t('pcb_inspector.canvas_aria_label') }}">
+        <div
+          class="pcb-canvas-toolbar"
+          :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+          :inert="isAnalyzing"
+          role="toolbar"
+          aria-label="{{ t('pcb_inspector.canvas_aria_label') }}"
+        >
           <div class="visual-stage-header">
             <div class="visual-toolbar-row visual-toolbar-row-primary">
             <div class="visual-toolbar-left">
@@ -527,6 +533,7 @@
                   class="visual-seg-btn visual-seg-icon-btn"
                   :class="stageViewMode === 'overview' ? 'is-active' : ''"
                   :aria-selected="(stageViewMode === 'overview').toString()"
+                  :disabled="isAnalyzing"
                   @click="setStageViewMode('overview')"
                   aria-label="{{ t('pcb_inspector.mode_overview') }}"
                   title="{{ t('pcb_inspector.mode_overview') }}"
@@ -544,7 +551,7 @@
                   class="visual-seg-btn visual-seg-icon-btn"
                   :class="stageViewMode === 'loupe' ? 'is-active' : ''"
                   :aria-selected="(stageViewMode === 'loupe').toString()"
-                  :disabled="!activeComponent"
+                  :disabled="isAnalyzing || !activeComponent"
                   @click="setStageViewMode('loupe')"
                   aria-label="{{ t('pcb_inspector.mode_loupe') }}"
                   title="{{ t('pcb_inspector.mode_loupe') }}"
@@ -566,6 +573,7 @@
                   class="btn visual-tool-btn visual-icon-only-btn visual-draw-box-btn"
                   :class="drawBoxMode ? 'btn-accent is-active' : ''"
                   :aria-pressed="drawBoxMode ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
                   @click="toggleDrawBoxMode()"
                   aria-label="{{ t('pcb_inspector.draw_box_btn') }}"
                   title="{{ t('pcb_inspector.draw_box_btn') }}"
@@ -582,6 +590,7 @@
                   class="btn visual-tool-btn visual-icon-only-btn"
                   :class="drawTraceMode ? 'btn-accent is-active' : ''"
                   :aria-pressed="drawTraceMode ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
                   @click="drawTraceMode ? cancelTraceDraw() : startTraceDraw()"
                   aria-label="{{ t('pcb_inspector.draw_trace_probe_btn') }}"
                   title="{{ t('pcb_inspector.draw_trace_probe_btn') }}"
@@ -598,6 +607,7 @@
                     type="button"
                     class="btn visual-tool-btn pcb-layer-chip"
                     :class="{ 'is-active': showComponents }"
+                    :disabled="isAnalyzing"
                     @click="showComponents = !showComponents; scheduleViewportSync()"
                     title="{{ t('pcb_inspector.layer_components') }}"
                   >{{ t("pcb_inspector.layer_components") }}</button>
@@ -605,6 +615,7 @@
                     type="button"
                     class="btn visual-tool-btn pcb-layer-chip"
                     :class="{ 'is-active': showSilkscreen }"
+                    :disabled="isAnalyzing"
                     @click="showSilkscreen = !showSilkscreen; scheduleViewportSync()"
                     title="{{ t('pcb_inspector.layer_silkscreen_tp') }}"
                   >Silk/TP</button>
@@ -612,6 +623,7 @@
                     type="button"
                     class="btn visual-tool-btn pcb-layer-chip"
                     :class="{ 'is-active': showTraces }"
+                    :disabled="isAnalyzing"
                     @click="showTraces = !showTraces; scheduleViewportSync()"
                     title="{{ t('pcb_inspector.layer_traces') }}"
                   >{{ t("pcb_inspector.layer_traces") }}</button>
@@ -627,7 +639,7 @@
                     type="button"
                     class="btn visual-tool-btn visual-zoom-step-btn mono"
                     @click="stepStageZoom(-1)"
-                    :disabled="!canZoomOutStage()"
+                    :disabled="isAnalyzing || !canZoomOutStage()"
                     aria-label="Zoom out"
                     title="Zoom out"
                   >
@@ -641,7 +653,7 @@
                     data-testid="pcb-zoom-readout"
                     class="btn visual-tool-btn visual-zoom-readout mono"
                     @click="resetStageZoom()"
-                    :disabled="!canResetStageZoom()"
+                    :disabled="isAnalyzing || !canResetStageZoom()"
                     aria-label="{{ t('pcb_inspector.fit_btn') }}"
                     title="{{ t('pcb_inspector.fit_btn') }}"
                     x-text="stageZoomLabel()"
@@ -651,7 +663,7 @@
                     type="button"
                     class="btn visual-tool-btn visual-zoom-step-btn mono"
                     @click="stepStageZoom(1)"
-                    :disabled="!canZoomInStage()"
+                    :disabled="isAnalyzing || !canZoomInStage()"
                     aria-label="Zoom in"
                     title="Zoom in"
                   >
@@ -666,7 +678,7 @@
                   data-testid="pcb-fit-btn"
                   class="btn visual-tool-btn visual-icon-only-btn visual-zoom-fit-btn"
                   @click="resetStageZoom()"
-                  :disabled="!canResetStageZoom()"
+                  :disabled="isAnalyzing || !canResetStageZoom()"
                   aria-label="{{ t('pcb_inspector.fit_btn') }}"
                   title="{{ t('pcb_inspector.fit_btn') }}"
                 >
@@ -687,6 +699,7 @@
                   data-testid="pcb-rotate-btn"
                   class="btn visual-tool-btn visual-icon-only-btn"
                   :class="rotationDeg !== 0 ? 'is-active' : ''"
+                  :disabled="isAnalyzing"
                   @click="rotateStage()"
                   aria-label="{{ t('pcb_inspector.rotate_90_btn') }} (↻ 90°)"
                   title="{{ t('pcb_inspector.rotate_90_btn') }} (↻ 90°)"
@@ -703,6 +716,7 @@
                   class="btn visual-tool-btn visual-icon-only-btn"
                   :class="macroHighContrast ? 'is-active' : ''"
                   :aria-pressed="macroHighContrast ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
                   @click="toggleContrast()"
                   aria-label="{{ t('pcb_inspector.contrast_btn') }}"
                   title="{{ t('pcb_inspector.contrast_btn') }}"
@@ -715,7 +729,7 @@
               </div>
             </div>
 
-            <!-- Right Side: 1. Box Pager (◀ X/Y ▶) · 2. ✨ Analyze Zoom Region (> 115%) · 3. | [Delete Box] -->
+            <!-- Right Side: 1. Box Pager (◀ X/Y ▶) · 2. ✨ Analyze Zoom Region · 3. | [Delete Box] -->
             <div class="visual-toolbar-right">
               <div class="macro-instance-cluster">
                 <button
@@ -723,7 +737,7 @@
                   data-testid="pcb-pager-prev"
                   class="btn visual-tool-btn visual-box-step-btn mono"
                   @click="stepActivePart(-1)"
-                  :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+                  :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
                   aria-label="Previous item"
                   title="Previous item (←)"
                 >
@@ -735,6 +749,7 @@
                   type="button"
                   data-testid="pcb-pager-group-cycle"
                   class="macro-instance-pill pcb-pager-pill-btn mono"
+                  :disabled="isAnalyzing"
                   @click="cyclePillGroup()"
                   title="Cycle filter group (All / Parts / Testpoints / Silk)"
                   x-text="pillGroupMode === 'all' ? activePagerCounter : (pillGroupLabel + ' ' + activePagerCounter)"
@@ -744,7 +759,7 @@
                   data-testid="pcb-pager-next"
                   class="btn visual-tool-btn visual-box-step-btn mono"
                   @click="stepActivePart(1)"
-                  :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+                  :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
                   aria-label="Next item"
                   title="Next item (→)"
                 >
@@ -758,8 +773,6 @@
                 type="button"
                 data-testid="pcb-analyze-region-btn"
                 class="btn visual-tool-btn pcb-roi-analyze-btn"
-                x-show="isZoomedIn && stageViewMode === 'overview'"
-                x-cloak
                 :disabled="isAnalyzing"
                 @click="analyzeZoomRegion()"
                 title="{{ t('pcb_inspector.zoom_roi_hint') }}"
@@ -783,6 +796,7 @@
                 class="btn btn-danger visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
                 x-show="canEdit && activeComponent && !fullImageSelected"
                 x-cloak
+                :disabled="isAnalyzing"
                 @click="deleteBox(selectedCompIdx)"
                 aria-label="{{ t('pcb_inspector.delete_box_btn') }}"
                 title="{{ t('pcb_inspector.delete_box_btn') }}"
@@ -848,11 +862,11 @@
           </div>
         </div>
 
-        <!-- Stage Frame: Shared Photo Stage + Top-Left Progress HUD (Unified with /items/capture) -->
+        <!-- Stage Frame: Shared Photo Stage + Top-Center Progress HUD (Unified with /items/capture) -->
         <div class="pcb-stage-frame">
           <div
             id="pcb-ai-progress-hud"
-            class="inspector-ai-progress-hud pcb-ai-progress-hud"
+            class="inspector-ai-progress-hud pcb-ai-progress-hud top-3 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90%]"
             x-show="isAnalyzing"
             x-cloak
             data-testid="pcb-analysis-overlay"
@@ -907,7 +921,7 @@
             </div>
           </div>
 
-          <div class="inspector-photo-stage" x-ref="inspectorStageEl">
+          <div class="inspector-photo-stage" x-ref="inspectorStageEl" :inert="isAnalyzing">
             <!-- Tab 1: Shared bboxPhotoStage Overview (Pan/Zoom, Spotlight, Crosshair, 8-Handle Boxes, PCB Traces/Silk) -->
             <div class="stage-pane-wrap" x-show="stageViewMode === 'overview'">
               <div
@@ -927,14 +941,15 @@
                 @blur.window="spacePressed = false"
               >
                 <div
-                  class="photo-bbox-viewport"
+                  class="photo-bbox-viewport transition-all duration-300"
                   x-ref="viewportEl"
                   data-testid="pcb-stage-viewport"
                   :class="{
                     'is-zoomed': zoomScale > 1.01 || Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5,
                     'is-panning': isPanning,
                     'is-space-pan': spacePressed,
-                    'is-drawing': drawBoxMode || drawTraceMode || pinSilkscreenMode
+                    'is-drawing': drawBoxMode || drawTraceMode || pinSilkscreenMode,
+                    'is-analyzing-blur blur-[4px] scale-[1.01] pointer-events-none': isAnalyzing
                   }"
                   @wheel.prevent="onWheelZoom($event)"
                   @mousedown="if ($event.button === 1) $event.preventDefault()"
@@ -1134,9 +1149,14 @@
             <!-- Tab 2: Shared Centered High-DPI Marking Loupe (Pan & Cursor/Pinch Zoom) -->
             <div class="macro-loupe-stage" x-show="stageViewMode === 'loupe'" x-cloak>
               <div
-                class="macro-crop-well"
+                class="macro-crop-well transition-all duration-300"
                 x-ref="macroWell"
-                :class="{ 'is-zoomed': loupeCanPan(), 'is-panning': loupeIsPanning, 'is-space-pan': spacePressed }"
+                :class="{
+                  'is-zoomed': loupeCanPan(),
+                  'is-panning': loupeIsPanning,
+                  'is-space-pan': spacePressed,
+                  'is-analyzing-blur blur-[4px] scale-[1.01] pointer-events-none': isAnalyzing
+                }"
                 @wheel.prevent="onLoupeWheel($event)"
                 @mousedown="if ($event.button === 1) $event.preventDefault()"
                 @auxclick="if ($event.button === 1) $event.preventDefault()"
@@ -1157,12 +1177,17 @@
         </div>
 
         <!-- Flush Studio Object Pill Strip (◀ #1 U1 ... • Silk • Full Board ▶) Directly Beneath Image Stage -->
-        <div class="visual-selection-pills" data-testid="pcb-silkscreen-strip">
+        <div
+          class="visual-selection-pills"
+          :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+          :inert="isAnalyzing"
+          data-testid="pcb-silkscreen-strip"
+        >
           <button
             type="button"
             class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
             @click="stepActivePart(-1)"
-            :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+            :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
             aria-label="Previous item"
             title="Previous item (←)"
           >
@@ -1180,6 +1205,7 @@
                 :data-testid="entry.isSilk ? 'pcb-silkscreen-pill' : 'pcb-component-pill'"
                 class="visual-selection-pill"
                 :class="{ 'is-selected': entry.active }"
+                :disabled="isAnalyzing"
                 @click="entry.isSilk ? jumpToSilkscreen(entry.idx) : selectComponent(entry.idx, true)"
               >
                 <template x-if="!entry.isSilk">
@@ -1199,6 +1225,7 @@
               data-testid="pcb-full-board-btn"
               class="visual-selection-pill visual-selection-pill-full"
               :class="fullImageSelected ? 'is-selected' : ''"
+              :disabled="isAnalyzing"
               @click="selectFullBoardOverview()"
             >
               <span class="visual-pill-label">{{ t("pcb_inspector.full_board_btn") }}</span>
@@ -1209,7 +1236,7 @@
             type="button"
             class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
             @click="stepActivePart(1)"
-            :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+            :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
             aria-label="Next item"
             title="Next item (→)"
           >
