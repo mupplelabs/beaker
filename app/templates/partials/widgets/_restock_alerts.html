@@ -1,4 +1,4 @@
-<!-- 2. Restock Alerts (restock_alerts) — Capped at 5 entries + calm footer link -->
+<!-- 2. Restock Alerts (restock_alerts) — Calm divider list capped at 5 entries + footer link -->
 <section class="panel dash-widget-card" aria-labelledby="dash-restock-heading">
   <div class="dash-widget-header">
     <div>
@@ -22,17 +22,17 @@
   </div>
 
   {% if dashboard_restock_entries %}
-    <div class="dash-restock-list">
+    <div class="dash-calm-list dash-restock-list">
       {% for entry in dashboard_restock_entries[:5] %}
         {% set r_it = entry.summary.item %}
-        <div class="dash-restock-row" data-restock-item-id="{{ r_it.id }}">
-          <div style="min-inline-size: 0; flex: 1;">
+        <div class="dash-calm-row dash-restock-row" data-restock-item-id="{{ r_it.id }}">
+          <div class="dash-row-main">
             <a
               href="/items/{{ r_it.id }}"
-              class="dash-restock-name"
+              class="dash-row-title dash-restock-name"
               @click.prevent="openItemDrawer({{ r_it.id }})"
             >{{ r_it.name }}</a>
-            <div class="dash-restock-meta mono">
+            <div class="dash-row-meta dash-restock-meta mono">
               <span>{{ entry.summary.total_quantity | qty }} / {{ r_it.min_quantity | qty }} {{ r_it.unit }}</span>
               {% if entry.primary_location %}
                 · <a href="/locations/{{ entry.primary_location.id }}">{{ entry.primary_location.name }}</a>
@@ -40,7 +40,7 @@
             </div>
           </div>
 
-          <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;">
+          <div class="dash-row-aside">
             {% if r_it.restock_status.value == "ORDERED" %}
               <span class="badge badge-info mono">ORDERED</span>
             {% else %}

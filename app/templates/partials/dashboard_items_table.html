@@ -1,20 +1,8 @@
 {% if items %}
-  <div class="data-table-wrap">
-    <table class="data-table data-table-cards">
-      <thead>
-        <tr>
-          <th scope="col">{{ t("dashboard.col_part") }}</th>
-          <th scope="col">{{ t("dashboard.col_bin") }}</th>
-          <th scope="col" class="num-col">{{ t("dashboard.col_stock") }}</th>
-          <th scope="col" style="text-align: right;">{{ t("dashboard.col_quick_book") if can('stock:adjust') else t("inventory.col_actions") }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for s in items[:5] %}
-          {% include "partials/dashboard_item_row.html" %}
-        {% endfor %}
-      </tbody>
-    </table>
+  <div class="dash-calm-list" data-testid="recent-stock-calm-list">
+    {% for s in items[:5] %}
+      {% include "partials/dashboard_item_row.html" %}
+    {% endfor %}
   </div>
 
   <div class="dash-widget-footer">

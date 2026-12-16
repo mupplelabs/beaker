@@ -139,8 +139,8 @@
     "pinned_tools_empty": "Noch keine Tools angeheftet. Wähle Tools unter „Dashboard anpassen“.",
     "widgets": {
       "quick_actions": {
-        "name": "Schnellsuche & Kiosk-Aktionen",
-        "desc": "Fokussierte HTMX-Suchleiste, QR-Scanner und Domänen-Schnellzugriffe"
+        "name": "Schnellzugriffe",
+        "desc": "Domänen-Schnellzugriffe, QR-Scanner und Erfassung & Review"
       },
       "restock_alerts": {
         "name": "Nachbestell-Warnungen",

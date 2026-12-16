@@ -139,8 +139,8 @@
     "pinned_tools_empty": "No tools pinned yet. Select tools in Customize Dashboard.",
     "widgets": {
       "quick_actions": {
-        "name": "Quick Search & Kiosk Actions",
-        "desc": "Focused HTMX search bar, Scan QR trigger, and domain quick-filters"
+        "name": "Quick Actions",
+        "desc": "Domain shortcuts, Scan QR trigger, and Capture & Review"
       },
       "restock_alerts": {
         "name": "Restock Alerts",

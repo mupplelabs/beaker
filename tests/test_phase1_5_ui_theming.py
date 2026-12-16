@@ -471,7 +471,8 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
     assert 'id="dashboard-all-inventory-btn"' in main_html
     assert 'data-icon="arrow-up-right"' in main_html
     assert "All Inventory →" not in main_html
-    assert 'id="dashboard-search-submit-btn"' in main_html
+    assert 'id="dashboard-quick-search-q"' not in main_html
+    assert 'id="dashboard-filter-q"' not in main_html
     assert ">Search</button>" not in main_html
 
     inv_html = (await client.get("/inventory")).text
@@ -537,10 +538,12 @@ async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: As
         )
         assert create_resp.status_code == 201
 
+    inv_html = (await client.get("/inventory?domain=electronics")).text
+    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">TO-92</span>' in inv_html
+    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">DIP-14</span>' in inv_html
+    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">DIP-8</span>' in inv_html
+
     dash_html = (await client.get("/")).text
-    assert 'class="tech-chip tech-chip-footprint">TO-92</span>' in dash_html
-    assert 'class="tech-chip tech-chip-footprint">DIP-14</span>' in dash_html
-    assert 'class="tech-chip tech-chip-footprint">DIP-8</span>' in dash_html
 
     # 5. Header user-dropdown contains ONLY quick theme/custom-theme/language switchers (no token editor)
     header_html = dash_html[dash_html.index("<header") : dash_html.index("</header>") + len("</header>")]

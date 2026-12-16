@@ -539,14 +539,19 @@ async def test_calm_dashboard_ux_icon_drawer_five_row_cap_and_no_redundant_searc
     assert 'data-widget-id="restock_alerts"\n        data-widget-span="half"' in dhtml
     assert 'data-widget-id="recent_stock"\n        data-widget-span="half"' in dhtml
 
-    # Capped at max 5 entries per list card + calm footer links
-    assert dhtml.count("data-restock-item-id=") == 5
-    assert dhtml.count('id="dash-item-row-') == 5
-    assert 'data-testid="restock-view-all-link"' in dhtml
-    assert 'data-testid="recent-stock-view-all-link"' in dhtml
-    assert dhtml.count("Alle anzeigen →") >= 2
+    # Capped at max 5 entries per list card + calm footer links + no table headers/thumbs/bin-chips in recent_stock
+    assert main_html.count("data-restock-item-id=") == 5
+    assert main_html.count('id="dash-item-row-') == 5
+    assert 'data-testid="recent-stock-calm-list"' in main_html
+    assert "item-thumb-box" not in main_html
+    assert "bin-chip" not in main_html
+    assert "Bauteil / Wert" not in main_html
+    assert 'data-testid="restock-view-all-link"' in main_html
+    assert 'data-testid="recent-stock-view-all-link"' in main_html
+    assert main_html.count("Alle anzeigen →") >= 2
 
-    # 3. Redundant internal search field removed from recent_stock; quick_actions search remains
-    assert 'id="dashboard-filter-q"' not in dhtml
-    assert 'id="dashboard-quick-search-q"' in dhtml
+    # 3. All redundant search fields removed from dashboard widgets (Omni-Search in topbar handles search)
+    assert 'id="dashboard-filter-q"' not in main_html
+    assert 'id="dashboard-quick-search-q"' not in main_html
+    assert 'id="dashboard-quick-scan-qr-btn"' in main_html
 
