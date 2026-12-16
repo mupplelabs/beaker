@@ -180,7 +180,7 @@
         >
         <div class="pcb-entry-dropzone-icon" aria-hidden="true">
           <span x-show="!isAnalyzing">{{ icon("camera", size=24) }}</span>
-          <span class="pcb-analysis-spinner" x-show="isAnalyzing" x-cloak></span>
+          <span class="inspector-ai-hud-spinner" x-show="isAnalyzing" x-cloak>{{ icon("loader", size=22) }}</span>
         </div>
         <p class="pcb-entry-dropzone-title" x-text="isAnalyzing ? analysisStepLabel : '{{ t("pcb_inspector.dropzone_title") }}'"></p>
         <p class="pcb-entry-dropzone-hint" x-show="!isAnalyzing">{{ t("pcb_inspector.dropzone_hint") }}</p>
@@ -212,13 +212,13 @@
 
           <button
             type="button"
-            class="btn pcb-cancel-analysis-btn"
+            class="inspector-ai-hud-cancel-btn"
             x-show="isAnalyzing"
             x-cloak
             @click.stop="cancelAnalysis()"
           >
-            <span>✕</span>
-            <span>{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
+            {{ icon("x", size=14) }}
+            <span class="inspector-ai-hud-cancel-label">{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
           </button>
         </div>
       </div>

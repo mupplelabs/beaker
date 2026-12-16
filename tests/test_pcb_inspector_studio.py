@@ -79,19 +79,26 @@ async def test_pcb_entry_has_no_redundant_buttons_or_presets(pcb_client: AsyncCl
     assert 'data-testid="pcb-toggle-hint-btn"' in body
     assert 'data-testid="pcb-new-board-btn"' in body
 
-    # Single compact 44px (h-11) topbar + live analysis overlay + AbortController cancel button
+    # Single compact 44px (h-11) topbar + light top-left progress HUD (matching /items/capture) + AbortController cancel
     assert 'class="pcb-studio-topbar h-11"' in body
+    assert 'class="inspector-ai-progress-hud pcb-ai-progress-hud"' in body
+    assert 'class="inspector-ai-hud-capsule"' in body
+    assert 'class="inspector-ai-hud-bar pcb-ai-hud-bar"' in body
     assert 'data-testid="pcb-analysis-overlay"' in body
     assert 'data-testid="pcb-analysis-step-text"' in body
+    assert 'data-testid="pcb-analysis-timer"' in body
     assert 'data-testid="pcb-cancel-analysis-btn"' in body
+    assert "pcb-analysis-overlay-card" not in body
+    assert "pcb-roi-scan-laser" not in body
 
-    # Duplicate bottom ROI CTA removed; pager moved up into canvas toolbar
+    # Duplicate bottom ROI CTA & toolbar timer removed; pager moved up into canvas toolbar
     assert 'data-testid="pcb-status-analyze-region-btn"' not in body
     toolbar_block = body.split('<div class="pcb-canvas-toolbar"', 1)[1].split('<div class="pcb-stage-frame">', 1)[0]
     assert 'data-testid="pcb-pager-prev"' in toolbar_block
     assert 'data-testid="pcb-pager-group-cycle"' in toolbar_block
     assert 'data-testid="pcb-pager-next"' in toolbar_block
     assert 'data-testid="pcb-analyze-region-btn"' in toolbar_block
+    assert "analysisStepLabel" not in toolbar_block
 
     bottom_dock_block = body.split('data-testid="pcb-silkscreen-strip"', 1)[1].split("</section>", 1)[0]
     assert 'data-testid="pcb-pager-prev"' not in bottom_dock_block

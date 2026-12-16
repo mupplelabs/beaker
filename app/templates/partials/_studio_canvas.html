@@ -768,7 +768,7 @@
                   <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
                   <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
                 </svg>
-                <span x-text="(isAnalyzing && analysisMode === 'region') ? analysisStepLabel : '{{ t("pcb_inspector.analyze_region_btn") }}'"></span>
+                <span>{{ t("pcb_inspector.analyze_region_btn") }}</span>
               </button>
 
               <span
@@ -848,29 +848,62 @@
           </div>
         </div>
 
-        <!-- Stage Frame: Shared Photo Stage + Semi-Transparent Live Vision-LLM Analysis Overlay -->
+        <!-- Stage Frame: Shared Photo Stage + Top-Left Progress HUD (Unified with /items/capture) -->
         <div class="pcb-stage-frame">
           <div
-            class="pcb-analysis-overlay"
+            id="pcb-ai-progress-hud"
+            class="inspector-ai-progress-hud pcb-ai-progress-hud"
             x-show="isAnalyzing"
             x-cloak
             data-testid="pcb-analysis-overlay"
             role="status"
             aria-live="polite"
+            aria-labelledby="pcb-ai-progress-heading"
+            @pointerdown.stop
+            @click.stop
           >
-            <div class="pcb-roi-scan-laser"></div>
-            <div class="pcb-analysis-overlay-card" @pointerdown.stop @click.stop>
-              <span class="pcb-analysis-spinner" aria-hidden="true"></span>
-              <strong class="pcb-analysis-step mono" data-testid="pcb-analysis-step-text" x-text="analysisStepLabel"></strong>
-              <button
-                type="button"
-                class="btn pcb-cancel-analysis-btn"
-                data-testid="pcb-cancel-analysis-btn"
-                @click.stop="cancelAnalysis()"
+            <div class="inspector-ai-hud-capsule">
+              <div class="inspector-ai-hud-main">
+                <span class="inspector-ai-hud-status">
+                  <span class="inspector-ai-hud-spinner" aria-hidden="true">{{ icon("loader", size=16) }}</span>
+                  <span
+                    id="pcb-ai-progress-heading"
+                    class="inspector-ai-hud-title"
+                    data-testid="pcb-analysis-step-text"
+                    x-text="analysisStepLabel"
+                  ></span>
+                </span>
+
+                <span class="inspector-ai-hud-actions">
+                  <span
+                    class="inspector-ai-hud-timer mono"
+                    data-testid="pcb-analysis-timer"
+                    x-text="formattedElapsedTimer"
+                  >00:00</span>
+                  <span class="inspector-ai-hud-divider" aria-hidden="true"></span>
+                  <button
+                    type="button"
+                    class="inspector-ai-hud-cancel-btn"
+                    data-testid="pcb-cancel-analysis-btn"
+                    @click.stop="cancelAnalysis()"
+                    aria-label="{{ t('pcb_inspector.cancel_analysis_btn') }}"
+                    title="{{ t('pcb_inspector.cancel_analysis_btn') }}"
+                  >
+                    {{ icon("x", size=14) }}
+                    <span class="inspector-ai-hud-cancel-label">{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
+                  </button>
+                </span>
+              </div>
+
+              <div
+                class="inspector-ai-hud-bar pcb-ai-hud-bar"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="analysisStepLabel"
               >
-                <span>✕</span>
-                <span>{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
-              </button>
+                <span class="pcb-ai-hud-bar-fill"></span>
+              </div>
             </div>
           </div>
 

@@ -233,16 +233,21 @@
       },
 
       get analysisStepLabel() {
-        var stepText =
-          this.analysisMode === "region"
-            ? this.t("analyzing_region_step", "Analyzing zoom region…")
-            : this.t("analyzing_board_step", "Vision-LLM analyzing PCB…");
-        return stepText + " (" + String(this.elapsedSeconds || 0) + "s)";
+        return this.analysisMode === "region"
+          ? this.t("analyzing_region_step", "Analyzing zoom region…")
+          : this.t("analyzing_board_step", "Analyzing PCB…");
+      },
+
+      get formattedElapsedTimer() {
+        var total = Math.max(0, Math.floor(Number(this.elapsedSeconds) || 0));
+        var mm = String(Math.floor(total / 60)).padStart(2, "0");
+        var ss = String(total % 60).padStart(2, "0");
+        return mm + ":" + ss;
       },
 
       get headerStatusLabel() {
         if (this.isAnalyzing) {
-          return this.t("status_analyzing", "Analyzing…") + " (" + String(this.elapsedSeconds || 0) + "s)";
+          return this.t("status_analyzing", "Analyzing…");
         }
         if (this.autoSaveState === "saving" || this.saving) {
           return this.t("autosave_saving", "Saving…");
@@ -252,7 +257,8 @@
 
       get hasActiveBoard() {
         return Boolean(
-          this.imagePath ||
+          this.isAnalyzing ||
+            this.imagePath ||
             this.stagedDataUrl ||
             this.stagedBlobUrl ||
             this.components.length > 0 ||

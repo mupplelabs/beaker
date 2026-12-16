@@ -1587,7 +1587,7 @@
     "autosave_saving": "Speichert…",
     "autosave_saved": "Entwurf gespeichert",
     "status_analyzing": "Analysiere…",
-    "analyzing_board_step": "Vision-LLM analysiert Platine…",
+    "analyzing_board_step": "Analysiere Platine…",
     "analyzing_region_step": "Analysiere Zoom-Ausschnitt…",
     "cancel_analysis_btn": "Abbrechen",
     "analysis_cancelled_msg": "Vision-LLM-Analyse abgebrochen.",

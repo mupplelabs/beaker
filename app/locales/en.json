@@ -1587,7 +1587,7 @@
     "autosave_saving": "Saving…",
     "autosave_saved": "Draft saved",
     "status_analyzing": "Analyzing…",
-    "analyzing_board_step": "Vision-LLM analyzing PCB…",
+    "analyzing_board_step": "Analyzing PCB…",
     "analyzing_region_step": "Analyzing zoom region…",
     "cancel_analysis_btn": "Cancel",
     "analysis_cancelled_msg": "Vision-LLM analysis cancelled.",
