@@ -16099,7 +16099,7 @@ body.kiosk-mode .wiki-tool-btn {
 }
 
 /* =========================================================================
-   Sprint 3A — Issue #46: Project Moodboard & Workspace (/projects/{id})
+   Sprint 3A / Bento UX — Project Moodboard & Workspace (/projects/{id})
    ========================================================================= */
 .moodboard-workspace-root {
   display: flex;
@@ -16107,67 +16107,254 @@ body.kiosk-mode .wiki-tool-btn {
   gap: 16px;
 }
 
-.moodboard-two-col-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+/* 1. Unified Top Action Bar */
+.moodboard-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  flex-wrap: wrap;
 }
 
-@media (max-width: 899px) {
-  .moodboard-two-col-grid {
-    grid-template-columns: 1fr;
+.moodboard-add-dropdown-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.moodboard-add-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 40px;
+  padding: 0 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.moodboard-add-dropdown-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  min-inline-size: 230px;
+  padding: 6px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.moodboard-add-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.moodboard-add-menu-item:hover,
+.moodboard-add-menu-item:focus-visible {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+.moodboard-inline-dropzone {
+  flex: 1 1 210px;
+  min-inline-size: 180px;
+  min-block-size: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.moodboard-inline-dropzone.is-dragover {
+  border-color: var(--cyan, #38bdf8);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.moodboard-dropzone-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.moodboard-dropzone-input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 6px 2px !important;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  min-block-size: 36px;
+}
+
+.moodboard-dropzone-input:focus {
+  outline: none;
+}
+
+.moodboard-quick-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.moodboard-trigger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 0.79rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.moodboard-trigger-pill:hover,
+.moodboard-trigger-pill:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+/* 2. 65% / 35% Bento Workspace Split */
+.moodboard-bento-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 65fr) minmax(300px, 35fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.moodboard-bento-main {
+  min-inline-size: 0;
+}
+
+.moodboard-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1340px) {
+  .moodboard-bento-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.moodboard-upload-bar {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
-  align-items: end;
-  padding-bottom: 14px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--border-faint);
+@media (max-width: 1023px) {
+  .moodboard-bento-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.moodboard-file-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-bottom: 14px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--border-faint);
+@media (max-width: 639px) {
+  .moodboard-bento-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .moodboard-action-bar {
+    padding: 10px;
+  }
+  .moodboard-add-dropdown-wrap,
+  .moodboard-add-primary-btn {
+    inline-size: 100%;
+    justify-content: center;
+    min-block-size: 44px;
+  }
+  .moodboard-inline-dropzone {
+    flex-basis: 100%;
+    min-block-size: 44px;
+  }
+  .moodboard-quick-pills {
+    inline-size: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .moodboard-trigger-pill {
+    min-block-size: 44px;
+  }
 }
 
-.moodboard-form-row {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  align-items: flex-end;
-}
-
-.moodboard-gallery-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 14px;
-}
-
-.moodboard-photo-card {
+/* Bento Cards */
+.moodboard-bento-card {
   margin: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: border-color 150ms ease, transform 150ms ease;
 }
 
-.moodboard-photo-thumb-btn {
-  display: block;
+.moodboard-bento-card:hover {
+  border-color: var(--border-strong);
+}
+
+.moodboard-bento-card.is-pinned:not(.is-sticky-note) {
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.moodboard-card-media {
+  position: relative;
   inline-size: 100%;
-  block-size: 168px;
+  block-size: 176px;
+  background: #0b0f17;
+  overflow: hidden;
+}
+
+.moodboard-card-media.is-schematic-stage {
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-photo-thumb-btn,
+.moodboard-schematic-stage-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
   padding: 0;
   border: 0;
-  background: #090d16;
+  background: transparent;
   cursor: zoom-in;
   overflow: hidden;
 }
@@ -16179,47 +16366,836 @@ body.kiosk-mode .wiki-tool-btn {
   display: block;
 }
 
-.moodboard-photo-caption {
-  padding: 10px 12px;
+.moodboard-schematic-stage-btn img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  padding: 8px;
+  background: #f8fafc;
+  display: block;
 }
 
-.moodboard-item-stack {
+.moodboard-schematic-blueprint-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 6px;
+}
+
+.moodboard-pinned-pill {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.moodboard-pinned-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--cyan, #38bdf8);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.moodboard-media-zoom-btn {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.moodboard-card-body {
+  padding: 12px 14px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
-.moodboard-resource-row {
+.moodboard-card-eyebrow-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.moodboard-card-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.moodboard-card-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-heading);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-card-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.moodboard-card-caption {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.42;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.moodboard-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.moodboard-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #38bdf8;
+}
+
+[data-theme="light"] .moodboard-tag-pill {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0369a1;
+}
+
+.moodboard-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.moodboard-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.moodboard-icon-action:hover,
+.moodboard-icon-action:focus-visible {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+.moodboard-icon-action.is-active {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.moodboard-icon-action.is-danger:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+@media (max-width: 767px) {
+  .moodboard-icon-action {
+    min-inline-size: 38px;
+    min-block-size: 38px;
+  }
+}
+
+.moodboard-inline-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Color & Material Palette Card */
+.moodboard-palette-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.moodboard-swatch-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 3px;
+}
+
+.moodboard-swatch-chip {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1 / 0.88;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="light"] .moodboard-swatch-chip {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.moodboard-swatch-name {
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.moodboard-swatch-hex {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+
+/* Reference Link Bento Card */
+.moodboard-link-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-faint);
-  border-radius: var(--radius-sm);
+}
+
+.moodboard-link-cat-heading {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-heading);
+  margin-top: 1px;
+}
+
+.moodboard-link-emblem {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 999px;
   background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-heading);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.moodboard-link-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--cyan, #38bdf8);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-link-card-title:hover {
+  text-decoration: underline;
+}
+
+.moodboard-link-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
   flex-wrap: wrap;
 }
 
-.moodboard-empty-box {
+/* Yellow Workshop Sticky Note Card */
+.moodboard-bento-card.is-sticky-note {
+  background: linear-gradient(165deg, #fde068 0%, #f8cf40 100%);
+  border: 1px solid #eab308;
+  border-radius: 6px;
+  padding: 14px 15px 16px;
+  color: #1c1917;
+  box-shadow: 4px 5px 0 rgba(234, 179, 8, 0.24), 0 10px 22px rgba(0, 0, 0, 0.22);
+  transform: rotate(-0.7deg);
+}
+
+@media (max-width: 639px) {
+  .moodboard-bento-card.is-sticky-note {
+    transform: none;
+  }
+}
+
+.moodboard-sticky-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.moodboard-sticky-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #1c1917;
+}
+
+.moodboard-sticky-bang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 4px;
+  background: #f59e0b;
+  color: #1c1917;
+  font-weight: 900;
+  font-size: 0.76rem;
+}
+
+.moodboard-sticky-body {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #292524;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-sticky-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.moodboard-sticky-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(28, 25, 23, 0.08);
+  color: #292524;
+  cursor: pointer;
+}
+
+.moodboard-sticky-icon-btn:hover {
+  background: rgba(28, 25, 23, 0.18);
+}
+
+.moodboard-sticky-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.moodboard-sticky-tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(28, 25, 23, 0.11);
+  color: #1c1917;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+/* Empty State Drag-&-Drop Canvas & Trailing Drop Tile */
+.moodboard-empty-canvas {
+  inline-size: 100%;
+  min-block-size: 250px;
+  padding: 32px 24px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.moodboard-empty-canvas:hover,
+.moodboard-empty-canvas.is-dragover,
+.moodboard-drop-tile:hover,
+.moodboard-drop-tile.is-dragover {
+  border-color: var(--cyan, #38bdf8);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.moodboard-empty-canvas-plus,
+.moodboard-drop-tile-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-size: 1.35rem;
+  font-weight: 500;
+  color: var(--text-heading);
+}
+
+.moodboard-empty-canvas-title {
+  font-size: 0.96rem;
+  color: var(--text-heading);
+  max-inline-size: 420px;
+}
+
+.moodboard-empty-canvas-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  max-inline-size: 460px;
+}
+
+.moodboard-drop-tile {
+  min-block-size: 138px;
+  padding: 18px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.moodboard-drop-tile-label {
+  font-size: 0.8rem;
+  line-height: 1.38;
+  max-inline-size: 210px;
+}
+
+.moodboard-empty-readonly {
+  min-block-size: 180px;
+  padding: 28px 20px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.86rem;
+}
+
+/* 3. Right Sidebar (~35%): Connected Files & References */
+.moodboard-connected-sidebar {
+  min-inline-size: 0;
+}
+
+.moodboard-sidebar-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.moodboard-sidebar-heading {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-sidebar-heading h2 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-heading);
+}
+
+.moodboard-side-section {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-side-section:last-child {
+  border-bottom: 0;
+}
+
+.moodboard-side-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 12px;
+}
+
+.moodboard-side-toggle {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: start;
+}
+
+.moodboard-side-toggle:hover {
+  background: var(--bg-surface-hover);
+}
+
+.moodboard-side-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.moodboard-side-count {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.moodboard-side-chevron {
+  display: inline-flex;
+  color: var(--text-muted);
+  transition: transform 150ms ease;
+  transform: rotate(-90deg);
+}
+
+.moodboard-side-chevron.is-open {
+  transform: rotate(0deg);
+}
+
+.moodboard-pcb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.moodboard-pcb-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.moodboard-side-body {
+  padding: 2px 12px 12px;
+}
+
+.moodboard-side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.moodboard-side-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-canvas);
+}
+
+.moodboard-side-row-main {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.moodboard-side-title-btn,
+.moodboard-side-title-link {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-heading);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 100%;
+}
+
+.moodboard-side-title-btn:hover,
+.moodboard-side-title-link:hover {
+  color: var(--cyan, #38bdf8);
+}
+
+.moodboard-side-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moodboard-side-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.moodboard-side-empty {
+  padding: 10px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* File Type Badges (PDF / 3D / KiCad / SVG / IMG) */
+.moodboard-filetype-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 38px;
+  block-size: 34px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.moodboard-filetype-badge.is-pdf {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #f87171;
+}
+
+.moodboard-filetype-badge.is-3d {
+  background: rgba(20, 184, 166, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.32);
+  color: #2dd4bf;
+}
+
+.moodboard-filetype-badge.is-kicad {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  color: #fbbf24;
+}
+
+.moodboard-filetype-badge.is-svg,
+.moodboard-filetype-badge.is-img {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+.moodboard-filetype-badge.is-doc {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .moodboard-filetype-badge.is-pdf { color: #dc2626; }
+[data-theme="light"] .moodboard-filetype-badge.is-3d { color: #0f766e; }
+[data-theme="light"] .moodboard-filetype-badge.is-kicad { color: #b45309; }
+[data-theme="light"] .moodboard-filetype-badge.is-svg,
+[data-theme="light"] .moodboard-filetype-badge.is-img { color: #0284c7; }
+
+.moodboard-linktype-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 7px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.moodboard-linktype-icon.is-pcb {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+/* 4. Add-to-Moodboard Modal & Shared Form Helpers */
+.moodboard-add-modal-dialog {
+  inline-size: min(620px, 95vw);
+  max-block-size: 92dvh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.5);
+}
+
+.moodboard-modal-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  overflow-x: auto;
+}
+
+.moodboard-modal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 38px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.moodboard-modal-tab.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.moodboard-add-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.moodboard-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.moodboard-form-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.moodboard-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.moodboard-pin-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.moodboard-palette-editor-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.moodboard-palette-editor-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: 0.84rem;
+}
+
+.moodboard-color-picker {
+  inline-size: 40px;
+  block-size: 38px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .moodboard-snapshot-box {
-  border: 1px solid var(--border-faint);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
 }
 
 .moodboard-snapshot-summary {
-  padding: 10px 12px;
+  padding: 8px 10px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -16227,6 +17203,7 @@ body.kiosk-mode .wiki-tool-btn {
   gap: 8px;
 }
 
+/* Lightbox & Inline Asset Preview Modals */
 .moodboard-lightbox-backdrop {
   position: fixed;
   inset: 0;
@@ -16241,7 +17218,7 @@ body.kiosk-mode .wiki-tool-btn {
 .moodboard-lightbox-dialog {
   inline-size: min(880px, 95vw);
   max-block-size: 92dvh;
-  background: var(--surface);
+  background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   display: flex;
@@ -16255,7 +17232,7 @@ body.kiosk-mode .wiki-tool-btn {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .moodboard-lightbox-stage {
@@ -16287,7 +17264,14 @@ body.kiosk-mode .wiki-tool-btn {
   padding: 10px 16px;
   font-size: 0.86rem;
   color: var(--text-primary);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kiosk-mode .moodboard-add-primary-btn,
+.kiosk-mode .moodboard-trigger-pill,
+.kiosk-mode .moodboard-side-toggle,
+.kiosk-mode .moodboard-modal-tab {
+  min-block-size: 48px !important;
 }
 
 .kiosk-mode .pcb-studio-topbar {

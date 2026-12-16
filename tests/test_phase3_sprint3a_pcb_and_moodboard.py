@@ -609,3 +609,205 @@ async def test_pcb_webcam_base64_offline_silkscreen_pick_by_light_and_svg_csp(
         assert "sandbox;" in svg_get.headers["content-security-policy"]
     finally:
         await alice_client.aclose()
+
+
+@pytest.mark.anyio
+async def test_bento_moodboard_unified_bar_sticky_palette_pins_tags_3d_and_viewer_rbac(
+    sprint3a_env: tuple[Any, dict[str, Any]],
+):
+    import json
+    from pathlib import Path
+
+    from app.models import ProjectMoodboardNote
+
+    # 0. Verify EN/DE locale parity for all moodboard keys
+    en_proj = json.loads(Path("app/locales/en.json").read_text(encoding="utf-8"))["projects"]
+    de_proj = json.loads(Path("app/locales/de.json").read_text(encoding="utf-8"))["projects"]
+    moodboard_keys = {k for k in en_proj if k.startswith("moodboard_")}
+    assert moodboard_keys.issubset(de_proj.keys())
+
+    app, info = sprint3a_env
+    alice_client = await _login_client(app, "alice")
+    bob_client = await _login_client(app, "bob")
+    vera_client = await _login_client(app, "vera")
+    oscar_client = await _login_client(app, "oscar")
+
+    try:
+        # 1. Create a fresh public project to verify 0-item Empty State for Editor vs Public Viewer
+        create_resp = await alice_client.post(
+            "/projects",
+            data={"name": "Bento Hardware Deck", "visibility": "public"},
+            follow_redirects=False,
+        )
+        assert create_resp.status_code == 303
+        bento_pid = int(create_resp.headers["location"].rstrip("/").split("/")[-1].split("?")[0])
+        await alice_client.post(
+            f"/projects/{bento_pid}/collaborators",
+            data={"username": "bob", "access_level": "editor"},
+            follow_redirects=False,
+        )
+        await alice_client.post(
+            f"/projects/{bento_pid}/collaborators",
+            data={"username": "vera", "access_level": "viewer"},
+            follow_redirects=False,
+        )
+        await alice_client.post(
+            f"/projects/{bento_pid}/visibility",
+            data={"visibility": "public"},
+            follow_redirects=False,
+        )
+
+        # Editor sees unified "+ Add to Moodboard" bar & inviting Empty Dropzone Canvas
+        bob_empty = await bob_client.get(f"/projects/{bento_pid}?tab=workspace")
+        assert bob_empty.status_code == 200
+        assert 'data-testid="moodboard-unified-action-bar"' in bob_empty.text
+        assert 'data-testid="moodboard-add-primary-btn"' in bob_empty.text
+        assert 'data-testid="moodboard-inline-dropzone"' in bob_empty.text
+        assert 'data-testid="moodboard-empty-dropzone"' in bob_empty.text
+
+        # Public non-collaborator (oscar = viewer on public project) sees read-only empty state and NO add bar/dropzone
+        oscar_empty = await oscar_client.get(f"/projects/{bento_pid}?tab=workspace")
+        assert oscar_empty.status_code == 200
+        assert 'data-testid="moodboard-unified-action-bar"' not in oscar_empty.text
+        assert 'data-testid="moodboard-add-primary-btn"' not in oscar_empty.text
+        assert 'data-testid="moodboard-inline-dropzone"' not in oscar_empty.text
+        assert 'data-testid="moodboard-empty-dropzone"' not in oscar_empty.text
+        assert 'data-testid="moodboard-empty-readonly"' in oscar_empty.text
+
+        # 2. Editor adds Photo with tags, 3D STEP file, KiCad schematic, Sticky Note, Palette, and tagged Repo link
+        jpg_bytes = _make_test_jpeg_bytes(640, 480, (40, 90, 140))
+        await bob_client.post(
+            f"/projects/{bento_pid}/assets/upload",
+            files={"file": ("breadboard_revA.jpg", jpg_bytes, "image/jpeg")},
+            data={
+                "asset_kind": "gallery",
+                "title": "Breadboard Prototype Rev A",
+                "caption": "SPI display testing successful!",
+                "tags": "#hardware, #esp32 #prototyping",
+            },
+            follow_redirects=False,
+        )
+        await bob_client.post(
+            f"/projects/{bento_pid}/assets/upload",
+            files={"file": ("Enclosure_v1.2.step", b"ISO-10303-21;HEADER;ENDSEC;", "application/octet-stream")},
+            data={"asset_kind": "file", "title": "Enclosure_v1.2.step"},
+            follow_redirects=False,
+        )
+        await bob_client.post(
+            f"/projects/{bento_pid}/assets/upload",
+            files={"file": ("Main_Board.kicad_sch", b"(kicad_sch (version 20230121))", "text/plain")},
+            data={"asset_kind": "schematic", "title": "Main_Board.kicad_sch", "tags": "#kicad #circuit", "is_pinned": "1"},
+            follow_redirects=False,
+        )
+
+        # Workshop Sticky Note & Color/Material Palette
+        sticky_resp = await bob_client.post(
+            f"/projects/{bento_pid}/moodboard/notes",
+            data={
+                "note_kind": "sticky_note",
+                "title": "REMINDER:",
+                "body": "Check LDO thermal dissipation under 5V external load!",
+                "tags": "#thermal",
+            },
+            follow_redirects=False,
+        )
+        assert sticky_resp.status_code == 303
+
+        palette_resp = await bob_client.post(
+            f"/projects/{bento_pid}/moodboard/notes",
+            data={
+                "note_kind": "palette",
+                "title": "Color & Material Palette",
+                "body": "Enclosure & LED Theme",
+                "swatch_name": ["Matte Charcoal", "Safety Orange", "PCB Green"],
+                "swatch_hex": ["#1A1C1E", "#FF6B00", "#0B6623"],
+                "tags": "#enclosure",
+            },
+            follow_redirects=False,
+        )
+        assert palette_resp.status_code == 303
+
+        await bob_client.post(
+            f"/projects/{bento_pid}/links/add",
+            data={
+                "title": "esp32-bento-firmware",
+                "url": "https://github.com/mupplelabs/esp32-bento-firmware",
+                "category": "repo",
+                "description": "ESP-IDF firmware repository",
+                "tags": "#code, #github",
+            },
+            follow_redirects=False,
+        )
+
+        factory = get_session_factory()
+        async with factory() as session:
+            assets = await ProjectService.list_assets(session, bento_pid)
+            photo_asset = next(a for a in assets if a.asset_kind == "gallery")
+            notes = await ProjectService.list_moodboard_notes(session, bento_pid)
+            sticky_note = next(n for n in notes if n.note_kind == "sticky_note")
+            links = await ProjectService.list_links(session, bento_pid)
+            repo_link = links[0]
+
+        # Pin photo & sticky note
+        assert (await bob_client.post(f"/projects/{bento_pid}/assets/{photo_asset.id}/pin", follow_redirects=False)).status_code == 303
+        assert (await bob_client.post(f"/projects/{bento_pid}/moodboard/notes/{sticky_note.id}/pin", follow_redirects=False)).status_code == 303
+        assert (await bob_client.post(f"/projects/{bento_pid}/links/{repo_link.id}/pin", follow_redirects=False)).status_code == 303
+
+        # 3. Verify Bento cards, 3D / KiCad badges, Pinned badges, and #tag pills render cleanly
+        bob_populated = await bob_client.get(f"/projects/{bento_pid}?tab=workspace")
+        assert bob_populated.status_code == 200
+        assert 'data-testid="moodboard-bento-grid"' in bob_populated.text
+        assert 'data-testid="moodboard-connected-sidebar"' in bob_populated.text
+        assert 'data-testid="moodboard-sticky-card"' in bob_populated.text
+        assert 'data-testid="moodboard-palette-card"' in bob_populated.text
+        assert 'data-testid="moodboard-pinned-badge"' in bob_populated.text
+        assert 'data-testid="moodboard-grid-drop-tile"' in bob_populated.text
+        assert "#hardware" in bob_populated.text
+        assert "#esp32" in bob_populated.text
+        assert "#kicad" in bob_populated.text
+        assert "#FF6B00" in bob_populated.text
+        assert ">3D<" in bob_populated.text
+        assert ">KiCad<" in bob_populated.text
+
+        # 4. Viewer & Public Non-Collaborator RBAC: read-only Bento view, no add/drop/pin/delete controls, 403 on all mutations
+        for ro_client in (vera_client, oscar_client):
+            ro_view = await ro_client.get(f"/projects/{bento_pid}?tab=workspace")
+            assert ro_view.status_code == 200
+            assert "Breadboard Prototype Rev A" in ro_view.text
+            assert "Check LDO thermal dissipation" in ro_view.text
+            assert "Color &amp; Material Palette" in ro_view.text or "Color & Material Palette" in ro_view.text
+            assert 'data-testid="moodboard-unified-action-bar"' not in ro_view.text
+            assert 'data-testid="moodboard-grid-drop-tile"' not in ro_view.text
+            assert 'data-testid="moodboard-add-modal"' not in ro_view.text
+            assert f"/projects/{bento_pid}/assets/{photo_asset.id}/pin" not in ro_view.text
+            assert f"/projects/{bento_pid}/assets/{photo_asset.id}/delete" not in ro_view.text
+            assert f"/projects/{bento_pid}/moodboard/notes/{sticky_note.id}/delete" not in ro_view.text
+
+            assert (await ro_client.post(f"/projects/{bento_pid}/assets/{photo_asset.id}/pin")).status_code == 403
+            assert (await ro_client.post(f"/projects/{bento_pid}/links/{repo_link.id}/pin")).status_code == 403
+            assert (
+                await ro_client.post(
+                    f"/projects/{bento_pid}/moodboard/notes",
+                    data={"note_kind": "sticky_note", "body": "Forbidden"},
+                )
+            ).status_code == 403
+            assert (await ro_client.post(f"/projects/{bento_pid}/moodboard/notes/{sticky_note.id}/pin")).status_code == 403
+            assert (await ro_client.post(f"/projects/{bento_pid}/moodboard/notes/{sticky_note.id}/delete")).status_code == 403
+
+        # 5. Editor can delete sticky note, and deleting project cleans up ProjectMoodboardNote rows
+        del_note = await bob_client.post(
+            f"/projects/{bento_pid}/moodboard/notes/{sticky_note.id}/delete",
+            follow_redirects=False,
+        )
+        assert del_note.status_code == 303
+        await alice_client.post(f"/projects/{bento_pid}/delete", follow_redirects=False)
+        async with factory() as session:
+            remaining = (
+                await session.execute(select(ProjectMoodboardNote).where(ProjectMoodboardNote.project_id == bento_pid))
+            ).scalars().all()
+            assert remaining == []
+    finally:
+        await alice_client.aclose()
+        await bob_client.aclose()
+        await vera_client.aclose()
+        await oscar_client.aclose()

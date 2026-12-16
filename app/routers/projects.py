@@ -51,6 +51,9 @@ _KNOWN_PROJECT_SAVED_CODES: frozenset[str] = frozenset(
         "link_deleted",
         "snapshot_created",
         "snapshot_deleted",
+        "item_pinned",
+        "note_added",
+        "note_deleted",
     }
 )
 
@@ -75,6 +78,8 @@ _KNOWN_PROJECT_ERROR_CODES: frozenset[str] = frozenset(
         "pcb_analysis_not_found",
         "empty_version_tag",
         "snapshot_not_found",
+        "invalid_note_content",
+        "note_not_found",
     }
 )
 
@@ -398,6 +403,12 @@ async def project_detail(
     project_gallery = [a for a in all_assets if a.asset_kind == "gallery"]
     bom_datasheets = ProjectService.aggregate_bom_datasheets(availability)
     project_links = await ProjectService.list_links(session, project_id)
+    project_moodboard_notes = await ProjectService.list_moodboard_notes(session, project_id)
+    uploader_ids = {a.uploaded_by_user_id for a in all_assets if a.uploaded_by_user_id}
+    asset_uploader_names: dict[int, str] = {}
+    if uploader_ids:
+        u_rows = (await session.execute(select(User).where(User.id.in_(uploader_ids)))).scalars().all()
+        asset_uploader_names = {int(u.id): (u.display_name or u.username) for u in u_rows if u.id is not None}
     project_pcb_analyses = await PcbInspectorService.list_visible_analyses(
         session,
         current_user,
@@ -433,6 +444,8 @@ async def project_detail(
         project_gallery=project_gallery,
         bom_datasheets=bom_datasheets,
         project_links=project_links,
+        project_moodboard_notes=project_moodboard_notes,
+        asset_uploader_names=asset_uploader_names,
         project_pcb_analyses=project_pcb_analyses,
         attachable_pcb_analyses=attachable_pcb_analyses,
         project_snapshots=project_snapshots,
@@ -773,11 +786,14 @@ async def upload_project_asset(
     asset_kind: str = Form(default="file"),
     title: str = Form(default=""),
     caption: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
     await _require_editable_project(session, project_id, current_user)
     raw = await file.read() if file else b""
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
     try:
         await ProjectService.upload_asset(
             session,
@@ -787,6 +803,8 @@ async def upload_project_asset(
             asset_kind=asset_kind,
             title=title,
             caption=caption,
+            tags=tags,
+            is_pinned=pinned_flag,
             uploaded_by_user_id=current_user.id,
         )
     except ValueError as exc:
@@ -800,6 +818,7 @@ async def update_project_asset_caption(
     asset_id: int,
     title: str = Form(default=""),
     caption: str = Form(default=""),
+    tags: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
@@ -811,10 +830,26 @@ async def update_project_asset_caption(
             asset_id,
             title=title if title.strip() else None,
             caption=caption,
+            tags=tags,
         )
     except ValueError as exc:
         return _redirect(project_id, tab="workspace", error=str(exc))
     return _redirect(project_id, tab="workspace", saved="asset_updated")
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/pin")
+async def toggle_project_asset_pin(
+    project_id: int,
+    asset_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_asset_pin(session, project_id, asset_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
 
 
 @router.post("/projects/{project_id}/assets/{asset_id}/delete")
@@ -840,6 +875,8 @@ async def add_project_link(
     category: str = Form(default="reference"),
     description: str = Form(default=""),
     pcb_analysis_id: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("project:use")),
 ) -> RedirectResponse:
@@ -851,6 +888,7 @@ async def add_project_link(
         pcb_rec = await session.get(_PcbModel, pcb_id)
         if pcb_rec is None or not await PcbInspectorService.can_view_analysis(session, pcb_rec, current_user):
             return _redirect(project_id, tab="workspace", error="pcb_analysis_not_found")
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
     try:
         await ProjectService.add_link(
             session,
@@ -860,11 +898,93 @@ async def add_project_link(
             category=category,
             description=description,
             pcb_analysis_id=pcb_id,
+            tags=tags,
+            is_pinned=pinned_flag,
             created_by_user_id=current_user.id,
         )
     except ValueError as exc:
         return _redirect(project_id, tab="workspace", error=str(exc))
     return _redirect(project_id, tab="workspace", saved="link_added")
+
+
+@router.post("/projects/{project_id}/links/{link_id}/pin")
+async def toggle_project_link_pin(
+    project_id: int,
+    link_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_link_pin(session, project_id, link_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
+
+
+@router.post("/projects/{project_id}/moodboard/notes")
+async def add_project_moodboard_note(
+    project_id: int,
+    note_kind: str = Form(default="sticky_note"),
+    title: str = Form(default=""),
+    body: str = Form(default=""),
+    swatch_name: list[str] = Form(default=[]),
+    swatch_hex: list[str] = Form(default=[]),
+    swatch_lines: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        await ProjectService.add_moodboard_note(
+            session,
+            project_id,
+            note_kind=note_kind,
+            title=title,
+            body=body,
+            swatch_names=swatch_name,
+            swatch_hexes=swatch_hex,
+            swatch_lines=swatch_lines,
+            tags=tags,
+            is_pinned=pinned_flag,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="note_added")
+
+
+@router.post("/projects/{project_id}/moodboard/notes/{note_id}/pin")
+async def toggle_project_moodboard_note_pin(
+    project_id: int,
+    note_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_moodboard_note_pin(session, project_id, note_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
+
+
+@router.post("/projects/{project_id}/moodboard/notes/{note_id}/delete")
+async def delete_project_moodboard_note(
+    project_id: int,
+    note_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_moodboard_note(session, project_id, note_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="note_deleted")
 
 
 @router.post("/projects/{project_id}/links/{link_id}/move")

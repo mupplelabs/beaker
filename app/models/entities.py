@@ -416,6 +416,11 @@ class ProjectAsset(SQLModel, table=True):
     stored_rel_path: str = Field(max_length=512)
     mime_type: str = Field(default="application/octet-stream", max_length=120)
     size_bytes: int = Field(default=0)
+    is_pinned: bool = Field(default=False, index=True)
+    tags: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     sort_order: int = Field(default=100, index=True)
     uploaded_by_user_id: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow, index=True)
@@ -431,9 +436,36 @@ class ProjectLink(SQLModel, table=True):
     category: str = Field(default="reference", index=True, max_length=32)
     description: str | None = Field(default=None, max_length=500)
     pcb_analysis_id: int | None = Field(default=None, foreign_key="pcb_analyses.id", index=True)
+    is_pinned: bool = Field(default=False, index=True)
+    tags: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
     sort_order: int = Field(default=100, index=True)
     created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class ProjectMoodboardNote(SQLModel, table=True):
+    __tablename__ = "project_moodboard_notes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    note_kind: str = Field(default="sticky_note", index=True, max_length=32)
+    title: str = Field(default="", max_length=200)
+    body: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    swatches_json: list[dict[str, str]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    tags: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    is_pinned: bool = Field(default=False, index=True)
+    sort_order: int = Field(default=100, index=True)
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, index=True)
 
 
 class ProjectSnapshot(SQLModel, table=True):

@@ -22,6 +22,7 @@ from app.models import (
     ProjectBomItem,
     ProjectCollaborator,
     ProjectLink,
+    ProjectMoodboardNote,
     ProjectSnapshot,
     ProjectStatus,
     RestockStatus,
@@ -42,6 +43,7 @@ ProjectVisibility = Literal["private", "public"]
 EffectiveProjectRole = Literal["none", "viewer", "editor", "owner"]
 VALID_PROJECT_VISIBILITIES: tuple[ProjectVisibility, ...] = ("private", "public")
 VALID_PROJECT_ASSET_KINDS: tuple[str, ...] = ("schematic", "datasheet", "gallery", "file")
+VALID_MOODBOARD_NOTE_KINDS: tuple[str, ...] = ("sticky_note", "palette")
 VALID_PROJECT_LINK_CATEGORIES: tuple[str, ...] = (
     "repo",
     "pinout",
@@ -65,11 +67,86 @@ _ALLOWED_PROJECT_EXTENSIONS: dict[str, str] = {
     ".kicad_pcb": "text/plain",
     ".kicad_pro": "application/json",
     ".sch": "text/plain",
+    ".step": "model/step",
+    ".stp": "model/step",
+    ".stl": "model/stl",
+    ".3mf": "model/3mf",
+    ".obj": "model/obj",
     ".txt": "text/plain",
     ".md": "text/markdown",
     ".csv": "text/csv",
     ".json": "application/json",
 }
+
+
+def _parse_moodboard_tags(raw: str | list[str] | None) -> list[str]:
+    if raw is None:
+        return []
+    tokens: list[str] = []
+    if isinstance(raw, str):
+        tokens = re.split(r"[\s,;]+", raw.strip())
+    else:
+        for entry in raw:
+            tokens.extend(re.split(r"[\s,;]+", str(entry or "").strip()))
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        tag = re.sub(r"[^a-zA-Z0-9._-]+", "", tok.lstrip("#").strip()).lower()[:32]
+        if tag and tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+            if len(cleaned) >= 10:
+                break
+    return cleaned
+
+
+def _normalize_hex_color(raw_hex: str) -> str | None:
+    candidate = (raw_hex or "").strip()
+    if not candidate:
+        return None
+    if not candidate.startswith("#"):
+        candidate = f"#{candidate}"
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", candidate):
+        r, g, b = candidate[1], candidate[2], candidate[3]
+        return f"#{r}{r}{g}{g}{b}{b}".upper()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", candidate):
+        return candidate.upper()
+    return None
+
+
+def _parse_palette_swatches(
+    swatch_names: list[str] | None = None,
+    swatch_hexes: list[str] | None = None,
+    raw_lines: str = "",
+) -> list[dict[str, str]]:
+    swatches: list[dict[str, str]] = []
+    names = swatch_names or []
+    hexes = swatch_hexes or []
+    for idx, raw_hex in enumerate(hexes):
+        norm_hex = _normalize_hex_color(raw_hex)
+        if not norm_hex:
+            continue
+        label = (names[idx] if idx < len(names) else "").strip()[:48] or norm_hex
+        swatches.append({"name": label, "hex": norm_hex})
+        if len(swatches) >= 6:
+            return swatches
+
+    if raw_lines.strip():
+        for line in raw_lines.splitlines():
+            clean_line = line.strip()
+            if not clean_line:
+                continue
+            match = re.search(r"#?[0-9a-fA-F]{6}\b|#?[0-9a-fA-F]{3}\b", clean_line)
+            if not match:
+                continue
+            norm_hex = _normalize_hex_color(match.group(0))
+            if not norm_hex:
+                continue
+            label_part = (clean_line[: match.start()] + " " + clean_line[match.end() :]).strip(" -:,·")
+            swatches.append({"name": label_part[:48] or norm_hex, "hex": norm_hex})
+            if len(swatches) >= 6:
+                break
+    return swatches
 
 
 def _sanitize_project_filename(filename: str) -> tuple[str, str]:
@@ -546,6 +623,14 @@ class ProjectService:
         for sn in snaps:
             await session.delete(sn)
 
+        notes = (
+            await session.execute(
+                select(ProjectMoodboardNote).where(ProjectMoodboardNote.project_id == project_id)
+            )
+        ).scalars().all()
+        for nt in notes:
+            await session.delete(nt)
+
         pcb_rows = (
             await session.execute(select(PcbAnalysis).where(PcbAnalysis.project_id == project_id))
         ).scalars().all()
@@ -861,7 +946,12 @@ class ProjectService:
         stmt = (
             select(ProjectAsset)
             .where(ProjectAsset.project_id == project_id)
-            .order_by(ProjectAsset.sort_order, ProjectAsset.created_at.desc(), ProjectAsset.id.desc())
+            .order_by(
+                ProjectAsset.is_pinned.desc(),
+                ProjectAsset.sort_order,
+                ProjectAsset.created_at.desc(),
+                ProjectAsset.id.desc(),
+            )
         )
         if kind:
             stmt = stmt.where(ProjectAsset.asset_kind == kind)
@@ -878,6 +968,8 @@ class ProjectService:
         asset_kind: str = "file",
         title: str = "",
         caption: str = "",
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
         uploaded_by_user_id: int | None = None,
     ) -> ProjectAsset:
         if await session.get(Project, project_id) is None:
@@ -887,12 +979,22 @@ class ProjectService:
         if len(raw_bytes) > MAX_PROJECT_UPLOAD_BYTES:
             raise ValueError("upload_too_large")
 
-        norm_kind = (asset_kind or "file").strip().lower()
-        if norm_kind not in VALID_PROJECT_ASSET_KINDS:
-            norm_kind = "file"
-
         safe_name, ext = _sanitize_project_filename(original_filename)
         mime = _ALLOWED_PROJECT_EXTENSIONS[ext]
+
+        raw_kind = (asset_kind or "file").strip().lower()
+        if raw_kind == "auto":
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                norm_kind = "gallery"
+            elif ext in (".pdf", ".svg", ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".sch"):
+                norm_kind = "schematic"
+            else:
+                norm_kind = "file"
+        elif raw_kind in VALID_PROJECT_ASSET_KINDS:
+            norm_kind = raw_kind
+        else:
+            norm_kind = "file"
+
         if norm_kind == "gallery" and not mime.startswith("image/"):
             raise ValueError("gallery_requires_image")
 
@@ -922,6 +1024,7 @@ class ProjectService:
 
         clean_title = (title or "").strip()[:200] or Path(safe_name).stem.replace("_", " ")
         clean_caption = (caption or "").strip()[:2000] or None
+        parsed_tags = _parse_moodboard_tags(tags)
 
         asset = ProjectAsset(
             project_id=project_id,
@@ -932,6 +1035,8 @@ class ProjectService:
             stored_rel_path=rel_path,
             mime_type=mime,
             size_bytes=len(payload_bytes),
+            is_pinned=bool(is_pinned),
+            tags=parsed_tags,
             uploaded_by_user_id=uploaded_by_user_id if (uploaded_by_user_id and uploaded_by_user_id > 0) else None,
         )
         session.add(asset)
@@ -950,7 +1055,7 @@ class ProjectService:
                     slug=f"/projects/{project_id}/files/{asset.id}",
                     title=clean_title,
                     body=fts_body,
-                    tags=[f"project:{project_id}", norm_kind],
+                    tags=[f"project:{project_id}", norm_kind, *parsed_tags],
                 )
                 await session.commit()
             except Exception:
@@ -967,6 +1072,8 @@ class ProjectService:
         *,
         title: str | None = None,
         caption: str | None = None,
+        tags: str | list[str] | None = None,
+        is_pinned: bool | None = None,
     ) -> ProjectAsset:
         asset = await session.get(ProjectAsset, asset_id)
         if asset is None or asset.project_id != project_id:
@@ -975,6 +1082,25 @@ class ProjectService:
             asset.title = title.strip()[:200]
         if caption is not None:
             asset.caption = caption.strip()[:2000] or None
+        if tags is not None:
+            asset.tags = _parse_moodboard_tags(tags)
+        if is_pinned is not None:
+            asset.is_pinned = bool(is_pinned)
+        await session.commit()
+        await session.refresh(asset)
+        return asset
+
+    @classmethod
+    async def toggle_asset_pin(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        asset_id: int,
+    ) -> ProjectAsset:
+        asset = await session.get(ProjectAsset, asset_id)
+        if asset is None or asset.project_id != project_id:
+            raise ValueError("asset_not_found")
+        asset.is_pinned = not bool(asset.is_pinned)
         await session.commit()
         await session.refresh(asset)
         return asset
@@ -1060,6 +1186,8 @@ class ProjectService:
         category: str = "reference",
         description: str = "",
         pcb_analysis_id: int | None = None,
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
         created_by_user_id: int | None = None,
     ) -> ProjectLink:
         if await session.get(Project, project_id) is None:
@@ -1105,6 +1233,8 @@ class ProjectService:
             category=norm_cat,
             description=(description or "").strip()[:500] or None,
             pcb_analysis_id=pcb_analysis_id,
+            is_pinned=bool(is_pinned),
+            tags=_parse_moodboard_tags(tags),
             sort_order=next_order,
             created_by_user_id=created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None,
         )
@@ -1112,6 +1242,121 @@ class ProjectService:
         await session.commit()
         await session.refresh(link)
         return link
+
+    @staticmethod
+    async def toggle_link_pin(
+        session: AsyncSession,
+        project_id: int,
+        link_id: int,
+    ) -> ProjectLink:
+        link = await session.get(ProjectLink, link_id)
+        if link is None or link.project_id != project_id:
+            raise ValueError("link_not_found")
+        link.is_pinned = not bool(link.is_pinned)
+        await session.commit()
+        await session.refresh(link)
+        return link
+
+    @staticmethod
+    async def list_moodboard_notes(
+        session: AsyncSession,
+        project_id: int,
+    ) -> list[ProjectMoodboardNote]:
+        stmt = (
+            select(ProjectMoodboardNote)
+            .where(ProjectMoodboardNote.project_id == project_id)
+            .order_by(
+                ProjectMoodboardNote.is_pinned.desc(),
+                ProjectMoodboardNote.sort_order,
+                ProjectMoodboardNote.created_at.desc(),
+                ProjectMoodboardNote.id.desc(),
+            )
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def add_moodboard_note(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        note_kind: str = "sticky_note",
+        title: str = "",
+        body: str = "",
+        swatch_names: list[str] | None = None,
+        swatch_hexes: list[str] | None = None,
+        swatch_lines: str = "",
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
+        created_by_user_id: int | None = None,
+    ) -> ProjectMoodboardNote:
+        if await session.get(Project, project_id) is None:
+            raise ValueError(f"Project {project_id} not found")
+
+        norm_kind = (note_kind or "sticky_note").strip().lower()
+        if norm_kind not in VALID_MOODBOARD_NOTE_KINDS:
+            norm_kind = "sticky_note"
+
+        clean_title = (title or "").strip()[:200]
+        clean_body = (body or "").strip()[:2000]
+        swatches: list[dict[str, str]] = []
+
+        if norm_kind == "palette":
+            swatches = _parse_palette_swatches(swatch_names, swatch_hexes, swatch_lines)
+            if not swatches:
+                raise ValueError("invalid_note_content")
+            if not clean_title:
+                clean_title = "Color & Material Palette"
+        else:
+            if not clean_body and not clean_title:
+                raise ValueError("invalid_note_content")
+            if not clean_title:
+                clean_title = "REMINDER:"
+
+        existing = await cls.list_moodboard_notes(session, project_id)
+        next_order = (max((n.sort_order for n in existing), default=0) + 10) if existing else 10
+
+        note = ProjectMoodboardNote(
+            project_id=project_id,
+            note_kind=norm_kind,
+            title=clean_title,
+            body=clean_body or None,
+            swatches_json=swatches,
+            tags=_parse_moodboard_tags(tags),
+            is_pinned=bool(is_pinned),
+            sort_order=next_order,
+            created_by_user_id=created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None,
+        )
+        session.add(note)
+        await session.commit()
+        await session.refresh(note)
+        return note
+
+    @staticmethod
+    async def toggle_moodboard_note_pin(
+        session: AsyncSession,
+        project_id: int,
+        note_id: int,
+    ) -> ProjectMoodboardNote:
+        note = await session.get(ProjectMoodboardNote, note_id)
+        if note is None or note.project_id != project_id:
+            raise ValueError("note_not_found")
+        note.is_pinned = not bool(note.is_pinned)
+        await session.commit()
+        await session.refresh(note)
+        return note
+
+    @staticmethod
+    async def delete_moodboard_note(
+        session: AsyncSession,
+        project_id: int,
+        note_id: int,
+    ) -> None:
+        note = await session.get(ProjectMoodboardNote, note_id)
+        if note is None or note.project_id != project_id:
+            raise ValueError("note_not_found")
+        await session.delete(note)
+        await session.commit()
 
     @classmethod
     async def move_link(
