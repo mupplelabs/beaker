@@ -18,7 +18,17 @@
       "lend_confirm": "Verleihen",
       "return_btn": "Zurückgeben",
       "isbn_lookup": "ISBN-Lookup",
-      "isbn_not_found": "Zu dieser ISBN wurde kein Buch gefunden."
+      "isbn_not_found": "Zu dieser ISBN wurde kein Buch gefunden.",
+      "capture": {
+        "scan_title": "ISBN scannen oder eingeben",
+        "lookup_btn": "ISBN nachschlagen",
+        "scan_hint": "Kamera-Barcode, USB-Scanner oder Eingabe. Nutzt OpenLibrary / Google Books – keine KI-Tokens.",
+        "manual_link": "Buch ohne ISBN? Manuell erfassen",
+        "preview_title": "Prüfen & ins Inventar übernehmen",
+        "save_btn": "Ins Inventar übernehmen",
+        "isbn_invalid": "Ungültige ISBN-Prüfziffer.",
+        "found": "Gefunden über {source}."
+      }
     }
   }
 }

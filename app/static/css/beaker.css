@@ -17307,3 +17307,19 @@ body.kiosk-mode .wiki-tool-btn {
   border: 1px solid rgba(128, 128, 128, 0.6);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
 }
+
+/* Domain-specific capture flows: Filament & Literature (no LLM) */
+.capture-domain-flow { display: grid; gap: 14px; margin-top: 12px; }
+.capture-domain-flow-step { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius, 10px); }
+.capture-domain-flow-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cyan); }
+.capture-inline-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.capture-inline-row > input:not([type="color"]) { flex: 1; min-inline-size: 140px; }
+.capture-inline-row .btn { min-block-size: 44px; }
+.capture-domain-hint { margin: 4px 0 0; font-size: 0.76rem; color: var(--text-secondary); }
+.capture-domain-status { margin: 0; font-size: 0.82rem; color: var(--cyan); }
+.capture-domain-status.is-error { color: var(--amber); }
+.capture-barcode-reader { margin-top: 8px; max-inline-size: 420px; border-radius: 8px; overflow: hidden; }
+.capture-net-readout { min-inline-size: 80px; font-size: 1.05rem; color: var(--text-bright); }
+.capture-domain-details summary { cursor: pointer; font-size: 0.84rem; color: var(--text-secondary); min-block-size: 32px; }
+.capture-book-preview { display: flex; gap: 12px; align-items: flex-start; }
+.capture-book-cover { inline-size: 64px; block-size: auto; border-radius: 4px; background: #fff; flex-shrink: 0; }

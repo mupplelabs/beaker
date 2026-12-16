@@ -11,6 +11,8 @@
 {% set eff_auto_llm_empty = auto_llm_on_empty_prescan if (auto_llm_on_empty_prescan is defined) else true %}
 {% set in_capture_stage = true if (active_nav is defined and active_nav == "capture") else false %}
 {% set heading_tag = "h1" if in_capture_stage else "h2" %}
+{% set eff_dom = capture_domain | default("electronics") %}
+{% set eff_is_vision = eff_dom in ("electronics", "fasteners") %}
 
 <section
   class="capture-step1-card"
@@ -42,7 +44,14 @@
       </p>
     </div>
 
-    <div class="segmented-pills capture-mode-tabs" role="tablist" aria-label="{{ t('capture.step1_title') }}">
+    <div
+      class="segmented-pills capture-mode-tabs"
+      role="tablist"
+      aria-label="{{ t('capture.step1_title') }}"
+      data-domain-section="vision-tabs"
+      x-show="captureDomain === 'electronics' || captureDomain === 'fasteners'"
+      {% if not eff_is_vision %}style="display: none;"{% endif %}
+    >
       <button
         type="button"
         id="capture-tab-photo"
@@ -136,6 +145,12 @@
     </div>
   {% endif %}
 
+  <div
+    data-domain-section="vision"
+    data-testid="capture-vision-section"
+    x-show="captureDomain === 'electronics' || captureDomain === 'fasteners'"
+    {% if not eff_is_vision %}style="display: none;"{% endif %}
+  >
   <!-- =======================================================================
        Tabs 1 & 2: AI Capture (Photo / Webcam OR Text / MPN Lookup)
        ======================================================================= -->
@@ -263,6 +278,11 @@
           </button>
         </div>
 
+        <div
+          data-domain-section="electronics-autollm"
+          x-show="captureDomain === 'electronics'"
+          {% if eff_dom != 'electronics' %}style="display: none;"{% endif %}
+        >
         <label
           for="capture-auto-llm-toggle"
           class="capture-auto-llm-row"
@@ -278,6 +298,7 @@
           >
           <span>{{ t("capture.auto_llm_empty_toggle") }}</span>
         </label>
+        </div>
       </div>
 
       <!-- Shared Single Prompt Field (expanded in Text / MPN mode, toggled in Photo mode) -->
@@ -482,5 +503,8 @@
       </button>
     </form>
   </div>
+  </div>
+
+  {% include "partials/_capture_domain_flows.html" %}
 </section>
 {% endif %}

@@ -19,7 +19,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=76">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=77">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -103,7 +103,7 @@
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
   <script src="/static/js/studio_canvas.js?v=1" defer></script>
-  <script src="/static/js/beaker.js?v=67" defer></script>
+  <script src="/static/js/beaker.js?v=68" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/js/pcb_inspector.js?v=7" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
@@ -646,7 +646,7 @@
                   {{ icon("spool", size=15) }}
                   <span>{{ t("nav.domain_filaments") }}</span>
                 </span>
-                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.filament if domain_counts is defined else 0) }}</span>
               </a>
               {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
                 <a
@@ -668,7 +668,7 @@
                   {{ icon("book-open", size=15) }}
                   <span>{{ t("nav.domain_literature") }}</span>
                 </span>
-                <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
+                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.literature if domain_counts is defined else 0) }}</span>
               </a>
             </div>
           </div>

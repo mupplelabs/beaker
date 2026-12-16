@@ -1611,6 +1611,262 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
+  // Domain capture flows without LLM: shared barcode camera helper
+  // -----------------------------------------------------------------------
+  const beakerBarcodeCamera = {
+    async start(ctx, elementId, onCode) {
+      ctx.statusError = false;
+      if (typeof Html5Qrcode === "undefined") {
+        ctx.statusError = true;
+        ctx.statusText = window.beakerT("scanner.error_camera");
+        return;
+      }
+      try {
+        const fmts = typeof Html5QrcodeSupportedFormats !== "undefined"
+          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+             Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.CODE_128,
+             Html5QrcodeSupportedFormats.QR_CODE]
+          : undefined;
+        ctx.cameraActive = true;
+        await ctx.$nextTick();
+        ctx._cam = new Html5Qrcode(elementId, fmts ? { formatsToSupport: fmts, verbose: false } : undefined);
+        await ctx._cam.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 260, height: 130 } },
+          async (text) => {
+            await beakerBarcodeCamera.stop(ctx);
+            await onCode(String(text || "").trim());
+          },
+          () => {}
+        );
+      } catch (_err) {
+        ctx.cameraActive = false;
+        ctx.statusError = true;
+        ctx.statusText = window.beakerT("scanner.error_camera");
+      }
+    },
+    async stop(ctx) {
+      if (ctx._cam) {
+        try { await ctx._cam.stop(); } catch (_e) { /* ignore stop race */ }
+        try { ctx._cam.clear(); } catch (_e) { /* ignore */ }
+      }
+      ctx._cam = null;
+      ctx.cameraActive = false;
+    },
+  };
+
+  Alpine.data("filamentCapture", () => ({
+    eanInput: "",
+    rfidInput: "",
+    labelText: "",
+    statusText: "",
+    statusError: false,
+    cameraActive: false,
+    nfcSupported: typeof window.NDEFReader !== "undefined",
+    _cam: null,
+    f: {
+      brand: "", material: "PLA", color_name: "", color_hex: "#888888", diameter_mm: "1.75",
+      tare_weight_g: "", gross_weight_g: "", net_weight_g: "", temp_nozzle: "", temp_bed: "",
+      ean: "", rfid_uid: "",
+    },
+
+    get hasScaleWeights() {
+      return this.f.gross_weight_g !== "" && this.f.tare_weight_g !== "" &&
+        !isNaN(parseFloat(this.f.gross_weight_g)) && !isNaN(parseFloat(this.f.tare_weight_g));
+    },
+
+    init() {
+      this.$watch("f.gross_weight_g", () => this.recalcNet());
+      this.$watch("f.tare_weight_g", () => this.recalcNet());
+    },
+
+    recalcNet() {
+      if (this.hasScaleWeights) {
+        const net = Math.max(0, parseFloat(this.f.gross_weight_g) - parseFloat(this.f.tare_weight_g));
+        this.f.net_weight_g = String(Math.round(net * 10) / 10);
+      }
+    },
+
+    netLabel() {
+      const n = parseFloat(this.f.net_weight_g);
+      return isNaN(n) ? "— g" : `${n} g`;
+    },
+
+    applyAttributes(attrs) {
+      if (!attrs) return 0;
+      let n = 0;
+      for (const key of Object.keys(this.f)) {
+        if (attrs[key] !== undefined && attrs[key] !== null && attrs[key] !== "") {
+          this.f[key] = String(attrs[key]);
+          n += 1;
+        }
+      }
+      if (attrs.color_hex) this.f.color_hex = String(attrs.color_hex).slice(0, 7).toLowerCase();
+      this.recalcNet();
+      return n;
+    },
+
+    setStatus(text, isError = false) {
+      this.statusText = text;
+      this.statusError = isError;
+    },
+
+    async lookupEan(code) {
+      const raw = String(code || this.eanInput || "").trim();
+      if (!raw) return;
+      this.eanInput = raw;
+      try {
+        const resp = await fetch(`/api/v1/filament/ean/${encodeURIComponent(raw)}?hint=${encodeURIComponent(this.labelText || "")}`);
+        const data = await resp.json();
+        if (!data.valid) {
+          this.setStatus(window.beakerT("plugins.filament.capture.ean_invalid"), true);
+          return;
+        }
+        this.applyAttributes(data.attributes);
+        this.f.ean = data.ean;
+        this.setStatus(window.beakerT(
+          data.source === "local_db" ? "plugins.filament.capture.ean_found" : "plugins.filament.capture.ean_unknown"
+        ));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async parseRfid(payload, uid = "") {
+      const body = uid ? { uid: uid, blocks: null } : payload;
+      if (!body || (typeof body === "string" && !body.trim())) return;
+      try {
+        const resp = await fetch("/api/v1/filament/rfid/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ payload: body }),
+        });
+        const data = await resp.json();
+        if (data.format === "unknown") {
+          this.setStatus(window.beakerT("plugins.filament.capture.rfid_unknown"), true);
+          return;
+        }
+        this.applyAttributes(data.attributes);
+        this.setStatus(window.beakerT("plugins.filament.capture.rfid_found", { format: data.format }));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async scanNfc() {
+      if (!this.nfcSupported) return;
+      try {
+        const reader = new window.NDEFReader();
+        await reader.scan();
+        this.setStatus(window.beakerT("plugins.filament.capture.nfc_waiting"));
+        reader.onreading = async (event) => {
+          const uid = String(event.serialNumber || "").replace(/[^0-9a-f]/gi, "");
+          const dec = new TextDecoder();
+          for (const rec of event.message.records || []) {
+            if (rec.data && ["text", "mime", "unknown"].includes(rec.recordType)) {
+              const text = dec.decode(rec.data);
+              if (text.includes("{")) {
+                await this.parseRfid(text);
+                if (uid) this.f.rfid_uid = uid.toUpperCase();
+                return;
+              }
+            }
+          }
+          if (uid) {
+            this.rfidInput = uid;
+            await this.parseRfid(uid);
+          }
+        };
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.nfc_failed"), true);
+      }
+    },
+
+    async parseLabelText() {
+      if (!this.labelText.trim()) return;
+      try {
+        const resp = await fetch(`/api/v1/filament/parse-text?text=${encodeURIComponent(this.labelText)}`);
+        const data = await resp.json();
+        const n = this.applyAttributes(data.attributes);
+        this.setStatus(window.beakerT("plugins.filament.capture.label_parsed", { count: n }));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async toggleCamera() {
+      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
+      return beakerBarcodeCamera.start(this, "filament-barcode-reader", (code) => this.lookupEan(code));
+    },
+
+    destroy() { beakerBarcodeCamera.stop(this); },
+  }));
+
+  Alpine.data("literatureCapture", () => ({
+    isbnInput: "",
+    statusText: "",
+    statusError: false,
+    loading: false,
+    found: false,
+    manualOpen: false,
+    cameraActive: false,
+    _cam: null,
+    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "" },
+
+    async lookupIsbn(code) {
+      const raw = String(code || this.isbnInput || "").trim();
+      if (!raw) return;
+      this.isbnInput = raw;
+      this.loading = true;
+      this.statusError = false;
+      this.statusText = "";
+      try {
+        const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}`);
+        if (resp.status === 422) {
+          this.statusError = true;
+          this.statusText = window.beakerT("plugins.literature.capture.isbn_invalid");
+          return;
+        }
+        if (!resp.ok) {
+          this.found = false;
+          this.manualOpen = true;
+          this.b.isbn = raw.replace(/[^0-9Xx]/g, "");
+          this.statusError = true;
+          this.statusText = window.beakerT("plugins.literature.isbn_not_found");
+          return;
+        }
+        const data = await resp.json();
+        const a = data.attributes || {};
+        this.b = {
+          title: data.title || "",
+          author: a.author || "",
+          publisher: a.publisher || "",
+          year: a.year || "",
+          pages: a.pages ? String(a.pages) : "",
+          language: a.language || "",
+          isbn: data.isbn || "",
+          cover_path: data.cover_path || "",
+          cover_url: data.cover_local_url || "",
+        };
+        this.found = true;
+        this.statusText = window.beakerT("plugins.literature.capture.found", { source: data.source || "" });
+      } catch (_err) {
+        this.statusError = true;
+        this.statusText = window.beakerT("plugins.filament.capture.lookup_failed");
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async toggleCamera() {
+      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
+      return beakerBarcodeCamera.start(this, "literature-barcode-reader", (code) => this.lookupIsbn(code));
+    },
+
+    destroy() { beakerBarcodeCamera.stop(this); },
+  }));
+
+  // -----------------------------------------------------------------------
   // Reusable PartLens Bounding-Box Spotlight, Crosshair & Zoom-to-Box Stage
   // -----------------------------------------------------------------------
   Alpine.data("bboxPhotoStage", () => ({

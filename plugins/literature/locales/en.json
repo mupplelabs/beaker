@@ -18,7 +18,17 @@
       "lend_confirm": "Lend",
       "return_btn": "Return",
       "isbn_lookup": "ISBN lookup",
-      "isbn_not_found": "No book found for this ISBN."
+      "isbn_not_found": "No book found for this ISBN.",
+      "capture": {
+        "scan_title": "Scan or enter ISBN",
+        "lookup_btn": "Look up ISBN",
+        "scan_hint": "Camera barcode, USB scanner or manual entry. Uses OpenLibrary / Google Books – no AI tokens.",
+        "manual_link": "Book without ISBN? Enter manually",
+        "preview_title": "Check & add to inventory",
+        "save_btn": "Add to inventory",
+        "isbn_invalid": "Invalid ISBN check digit.",
+        "found": "Found via {source}."
+      }
     }
   }
 }

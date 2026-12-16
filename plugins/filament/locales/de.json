@@ -24,7 +24,31 @@
       "weigh_hint": "Netto = Brutto − Tara ({tare} g)",
       "tare_missing": "Bitte zuerst ein Tara-Gewicht angeben.",
       "ean_lookup": "EAN-Lookup",
-      "rfid_scan": "RFID- / NFC-Tag scannen"
+      "rfid_scan": "RFID- / NFC-Tag scannen",
+      "capture": {
+        "scan_title": "Barcode oder RFID-Tag einlesen",
+        "ean_label": "EAN / Barcode",
+        "camera_btn": "Mit Kamera scannen",
+        "rfid_label": "RFID- / NFC-Tag (OpenSpool, OpenPrintTag, Bambu Lab)",
+        "rfid_placeholder": "UID oder OpenSpool-JSON (USB-Leser)",
+        "rfid_parse_btn": "Tag auslesen",
+        "rfid_hint": "USB-Leser tippen in dieses Feld. Web-NFC funktioniert in Chrome auf Android.",
+        "form_title": "Spulendaten",
+        "net_hint": "Netto = Brutto − Tara. Ohne Waage das Nettogewicht direkt eintragen.",
+        "photo_toggle": "Foto der Spule / des Etiketts anhängen",
+        "label_text_label": "Etikett-Text (Offline-Parser)",
+        "label_text_btn": "Auswerten",
+        "save_btn": "Spule speichern",
+        "ean_invalid": "Ungültige EAN-Prüfziffer.",
+        "ean_found": "Spule in der lokalen Filament-Datenbank gefunden.",
+        "ean_unknown": "Unbekannte EAN – bitte Felder ergänzen.",
+        "lookup_failed": "Abfrage fehlgeschlagen.",
+        "rfid_unknown": "Tag-Format nicht erkannt.",
+        "rfid_found": "Tag gelesen ({format}).",
+        "nfc_waiting": "Spulen-Tag an das Telefon halten…",
+        "nfc_failed": "Web-NFC nicht verfügbar oder Berechtigung verweigert.",
+        "label_parsed": "{count} Felder aus dem Etikett-Text vorbefüllt."
+      }
     }
   }
 }
