@@ -636,8 +636,8 @@ async def kiosk_dashboard(
         locale=locale,
     )
     if not q.strip() and cat_int is None and loc_int is None:
-        recent_quota = max(6, int(batch_created or 0))
-        max_rows = max(12, recent_quota)
+        recent_quota = min(5, max(3, int(batch_created or 0)))
+        max_rows = 5
         recent_slice = items[:recent_quota]
         seen_ids = {s.item.id for s in recent_slice if s.item.id is not None}
         low_stock_rest = [
@@ -647,7 +647,7 @@ async def kiosk_dashboard(
         other_rest = [s for s in items if s.item.id not in seen_ids]
         dashboard_items = (recent_slice + low_stock_rest + other_rest)[:max_rows]
     else:
-        dashboard_items = items
+        dashboard_items = items[:5]
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)

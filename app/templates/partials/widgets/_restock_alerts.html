@@ -1,0 +1,70 @@
+<!-- 2. Restock Alerts (restock_alerts) — Capped at 5 entries + calm footer link -->
+<section class="panel dash-widget-card" aria-labelledby="dash-restock-heading">
+  <div class="dash-widget-header">
+    <div>
+      <h2 id="dash-restock-heading" class="dash-widget-title">
+        {{ icon("shopping-cart", size=18) }}
+        <span>{{ w.name }}</span>
+        {% if restock_count > 0 %}
+          <span class="badge badge-warn mono">{{ restock_count }}</span>
+        {% endif %}
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ w.description }}</p>
+    </div>
+    <a
+      href="/restock"
+      class="btn btn-icon-compact"
+      title="{{ t('nav.restock') }}"
+      aria-label="{{ t('nav.restock') }}"
+    >
+      {{ icon("arrow-up-right", size=18) }}
+    </a>
+  </div>
+
+  {% if dashboard_restock_entries %}
+    <div class="dash-restock-list">
+      {% for entry in dashboard_restock_entries[:5] %}
+        {% set r_it = entry.summary.item %}
+        <div class="dash-restock-row" data-restock-item-id="{{ r_it.id }}">
+          <div style="min-inline-size: 0; flex: 1;">
+            <a
+              href="/items/{{ r_it.id }}"
+              class="dash-restock-name"
+              @click.prevent="openItemDrawer({{ r_it.id }})"
+            >{{ r_it.name }}</a>
+            <div class="dash-restock-meta mono">
+              <span>{{ entry.summary.total_quantity | qty }} / {{ r_it.min_quantity | qty }} {{ r_it.unit }}</span>
+              {% if entry.primary_location %}
+                · <a href="/locations/{{ entry.primary_location.id }}">{{ entry.primary_location.name }}</a>
+              {% endif %}
+            </div>
+          </div>
+
+          <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;">
+            {% if r_it.restock_status.value == "ORDERED" %}
+              <span class="badge badge-info mono">ORDERED</span>
+            {% else %}
+              <span class="badge badge-warn mono">{{ icon("alert-triangle", size=12) }} NEEDED</span>
+            {% endif %}
+
+            {% if entry.primary_location %}
+              {% set _pbl_loc = entry.primary_location %}
+              {% set _pbl_scope = "dash-restock-" ~ r_it.id %}
+              {% set _pbl_compact = true %}
+              {% include "partials/pick_by_light_button.html" %}
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="dash-widget-footer">
+      <a href="/restock" class="dash-widget-footer-link" data-testid="restock-view-all-link">{{ t("dashboard.view_all_link") }}</a>
+    </div>
+  {% else %}
+    <div class="dash-empty-state">
+      {{ icon("check-circle", size=18) }}
+      <span>{{ t("dashboard.restock_all_clear") }}</span>
+    </div>
+  {% endif %}
+</section>

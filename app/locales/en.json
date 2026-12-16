@@ -99,6 +99,7 @@
     "recent_low_title": "Recent & Low Stock Items",
     "recent_low_sub": "Click any component to inspect details or book −1 / +1 directly.",
     "view_all_inventory": "All Inventory →",
+    "view_all_link": "View all →",
     "view_all_tooltip": "Open full inventory",
     "col_part": "Component / Value",
     "col_bin": "Primary Bin",

@@ -487,3 +487,66 @@ async def test_customizable_dashboard_presets_persistence_custom_widgets_and_rba
         get_tool_loader_service().reload_tools()
         get_dashboard_widget_loader_service().reload_widgets()
         get_i18n_service().reload()
+
+
+async def test_calm_dashboard_ux_icon_drawer_five_row_cap_and_no_redundant_search(
+    client: AsyncClient,
+) -> None:
+    """
+    Calm Dashboard UI/UX checks:
+    1. Compact icon-only trigger (w-9 h-9, border-faint, title/aria-label) + slim right Slide-Over-Drawer.
+    2. restock_alerts & recent_stock default to half-width ('half') side-by-side in Workshop Daily,
+       capped at max 5 rows each with a calm 'View all →' / 'Alle anzeigen →' footer link.
+    3. Redundant internal search bar (#dashboard-filter-q) inside recent_stock is removed.
+    """
+    loc_resp = await client.post("/api/locations", json={"name": "Calm Rack A1"})
+    assert loc_resp.status_code == 201
+    loc_id = loc_resp.json()["id"]
+
+    # Seed 8 low-stock items so both restock_alerts and recent_stock have > 5 candidates
+    for i in range(8):
+        item_resp = await client.post(
+            "/api/items",
+            json={
+                "name": f"Calm Resistor R{i + 1}",
+                "min_quantity": 10,
+                "unit": "pcs",
+                "initial_quantity": 2,
+                "initial_location_id": loc_id,
+                "attributes": {"item_type": "electronics", "class": "resistor", "value": f"{i + 1}k"},
+            },
+        )
+        assert item_resp.status_code == 201
+
+    # Switch to German locale via /lang/de to verify 'Dashboard anpassen' and 'Alle anzeigen →'
+    lang_switch = await client.get("/lang/de?next=/", follow_redirects=False)
+    assert lang_switch.status_code in (302, 303)
+    dash_de_resp = await client.get("/")
+    assert dash_de_resp.status_code == 200
+    dhtml = dash_de_resp.text
+
+    # 1. Compact icon-only trigger + Slide-Over-Drawer (not inline block)
+    main_html = dhtml[dhtml.index('<main id="main-content"') : dhtml.index("</main>")]
+    assert 'id="dashboard-customize-toggle-btn"' in main_html
+    assert 'class="dash-customize-trigger w-9 h-9"' in main_html
+    assert 'title="Dashboard anpassen"' in main_html
+    assert 'aria-label="Dashboard anpassen"' in main_html
+    assert "Anpassung schließen" not in main_html
+    assert "Close Customizer" not in main_html
+    assert 'class="slide-drawer dash-customize-drawer"' in main_html
+
+    # 2. Workshop Daily defaults restock_alerts & recent_stock to half-width side-by-side
+    assert 'data-widget-id="restock_alerts"\n        data-widget-span="half"' in dhtml
+    assert 'data-widget-id="recent_stock"\n        data-widget-span="half"' in dhtml
+
+    # Capped at max 5 entries per list card + calm footer links
+    assert dhtml.count("data-restock-item-id=") == 5
+    assert dhtml.count('id="dash-item-row-') == 5
+    assert 'data-testid="restock-view-all-link"' in dhtml
+    assert 'data-testid="recent-stock-view-all-link"' in dhtml
+    assert dhtml.count("Alle anzeigen →") >= 2
+
+    # 3. Redundant internal search field removed from recent_stock; quick_actions search remains
+    assert 'id="dashboard-filter-q"' not in dhtml
+    assert 'id="dashboard-quick-search-q"' in dhtml
+

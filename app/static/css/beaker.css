@@ -8164,6 +8164,7 @@ body.kiosk-mode .resistor-batch-merge-btn {
 @media (max-width: 1023.98px), (pointer: coarse) {
   .topbar-icon-btn,
   .btn-icon-compact,
+  .dash-customize-trigger,
   .capture-mode-icon-pill,
   .theme-seg-btn,
   .lang-seg-btn {
@@ -8174,6 +8175,7 @@ body.kiosk-mode .resistor-batch-merge-btn {
 
 body.kiosk-mode .topbar-icon-btn,
 body.kiosk-mode .btn-icon-compact,
+body.kiosk-mode .dash-customize-trigger,
 body.kiosk-mode .capture-mode-icon-pill,
 body.kiosk-mode .theme-seg-btn,
 body.kiosk-mode .lang-seg-btn {
@@ -10970,7 +10972,7 @@ body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .dashboard-widget-slot.dash-span-full {
@@ -10993,6 +10995,163 @@ body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
 
 .dash-widget-card {
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.dash-recent-results-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+
+.dash-widget-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-faint);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.dash-widget-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.81rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 4px 2px;
+  transition: color 0.14s ease;
+}
+
+.dash-widget-footer-link:hover {
+  color: var(--text-bright);
+  text-decoration: underline;
+}
+
+.dash-customize-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 36px;
+  block-size: 36px;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  padding: 0;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.dash-customize-trigger:hover,
+.dash-customize-trigger.is-active {
+  color: var(--text-bright);
+  background: var(--surface-elevated);
+  border-color: var(--border-hover);
+}
+
+@media (max-width: 1023.98px), (pointer: coarse) {
+  .dash-customize-trigger {
+    inline-size: 44px;
+    block-size: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+body.kiosk-mode .dash-customize-trigger {
+  inline-size: var(--touch-min);
+  block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
+  min-block-size: var(--touch-min);
+}
+
+/* Compact row cards when recent_stock sits in a half-width (1/2) dashboard slot */
+.dashboard-widget-slot.dash-span-half .data-table-wrap:has(.data-table-cards) {
+  overflow-x: visible;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards,
+.dashboard-widget-slot.dash-span-half .data-table-cards tbody {
+  display: block;
+  width: 100%;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards thead {
+  display: none;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards tbody tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "main stock"
+    "bin  actions";
+  gap: 4px 10px;
+  padding: 8px 10px;
+  margin-block-end: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm, 8px);
+  align-items: center;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards tbody tr:last-child {
+  margin-block-end: 0;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards td {
+  padding: 0;
+  border: 0;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-main {
+  grid-area: main;
+  min-inline-size: 0;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-stock {
+  grid-area: stock;
+  text-align: right;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-stock .qty-readout {
+  font-size: 0.92rem !important;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-bin {
+  grid-area: bin;
+  align-self: center;
+  min-inline-size: 0;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-actions {
+  grid-area: actions;
+  justify-self: end;
+  align-self: center;
+}
+
+.dashboard-widget-slot.dash-span-half .data-table-cards .td-card-actions .btn-stepper {
+  min-inline-size: 38px;
+  min-block-size: 34px;
+  padding: 0 8px;
+}
+
+body.kiosk-mode .dashboard-widget-slot.dash-span-half .data-table-cards .td-card-actions .btn-stepper {
+  min-inline-size: 56px;
+  min-block-size: 50px;
 }
 
 .dash-widget-header {
@@ -11138,23 +11297,26 @@ body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
   min-block-size: 48px;
 }
 
-/* Customize Dashboard Edit Panel */
-.dash-customize-panel {
-  margin-bottom: 18px;
-  border-color: var(--accent-primary);
+/* Customize Dashboard Slim Right Slide-Over Drawer */
+.dash-customize-backdrop {
+  background: rgba(2, 6, 23, 0.22);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-.dash-customize-top {
+.dash-customize-drawer {
+  width: min(410px, 100vw);
+}
+
+.dash-customize-drawer-body {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
 }
 
 .dash-preset-bar {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
@@ -11170,19 +11332,18 @@ body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 
 .dash-customize-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm, 8px);
   background: var(--bg-input);
-  flex-wrap: wrap;
 }
 
 .dash-customize-toggle {
@@ -11190,19 +11351,21 @@ body.kiosk-mode .app-topbar .topbar-user-kiosk-pill {
   align-items: flex-start;
   gap: 10px;
   cursor: pointer;
-  flex: 1 1 240px;
-  min-block-size: 44px;
+  flex: 1 1 auto;
+  min-block-size: 38px;
 }
 
 .dash-customize-toggle input[type="checkbox"] {
   inline-size: 18px;
   block-size: 18px;
-  margin-top: 3px;
+  margin-top: 2px;
+  flex-shrink: 0;
 }
 
 .dash-customize-controls {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -11237,17 +11400,33 @@ body.kiosk-mode .dash-action-pill {
 .dash-pinned-picker {
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 
-.dash-customize-footer {
+.dash-customize-drawer-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-subtle);
+}
+
+.dash-customize-save-form {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+}
+
+.dash-customize-global-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  inline-size: 100%;
 }
 
 /* LMWiki Workspace — Calm Obsidian & Knowledge-Hub UI */

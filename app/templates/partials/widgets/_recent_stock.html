@@ -1,0 +1,27 @@
+<!-- 3. Recent Activity & Quick Stock (recent_stock) — No internal search bar; capped at 5 entries -->
+<section class="panel dash-widget-card" aria-labelledby="recent-low-heading">
+  <div class="dash-widget-header">
+    <div>
+      <h2 id="recent-low-heading" class="dash-widget-title">
+        {{ icon("package", size=18) }}
+        <span>{{ t("dashboard.recent_low_title") }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">
+        {{ t("dashboard.recent_low_sub") }}
+      </p>
+    </div>
+    <a
+      href="/inventory?domain=electronics"
+      id="dashboard-all-inventory-btn"
+      class="btn btn-icon-compact"
+      title="{{ t('dashboard.view_all_tooltip') }}"
+      aria-label="{{ t('dashboard.view_all_tooltip') }}"
+    >
+      {{ icon("arrow-up-right", size=18) }}
+    </a>
+  </div>
+
+  <div id="inventory-results" class="dash-recent-results-wrap">
+    {% include "partials/dashboard_items_table.html" %}
+  </div>
+</section>

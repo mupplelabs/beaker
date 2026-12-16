@@ -1,0 +1,71 @@
+<!-- 1. Quick Search & Kiosk Actions (quick_actions) -->
+<section class="panel dash-widget-card dash-quick-actions-card" aria-label="{{ w.name }}">
+  <form
+    action="/"
+    method="GET"
+    {% if "recent_stock" in active_widget_ids %}
+    hx-get="/"
+    hx-target="#inventory-results"
+    hx-trigger="submit, input changed delay:240ms from:#dashboard-quick-search-q"
+    {% endif %}
+    class="dash-quick-search-row"
+  >
+    <label for="dashboard-quick-search-q" class="visually-hidden">{{ t("dashboard.search_label") }}</label>
+    <input
+      type="search"
+      id="dashboard-quick-search-q"
+      name="q"
+      value="{{ q }}"
+      placeholder="{{ t('dashboard.quick_actions_placeholder') }}"
+      autocorrect="off"
+      spellcheck="false"
+    >
+    <button
+      type="submit"
+      id="dashboard-search-submit-btn"
+      class="btn btn-icon-compact"
+      title="{{ t('dashboard.search_btn') }}"
+      aria-label="{{ t('dashboard.search_btn') }}"
+    >
+      {{ icon("search", size=18) }}
+    </button>
+    <button
+      type="button"
+      id="dashboard-quick-scan-qr-btn"
+      class="btn"
+      @click="$dispatch('open-qr-modal')"
+    >
+      {{ icon("qr-scan", size=17) }}
+      <span>{{ t("nav.scan_qr") }}</span>
+    </button>
+  </form>
+
+  <div class="dash-quick-pills" aria-label="{{ t('dashboard.quick_filters_label') }}">
+    {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+      <a href="/inventory?domain=electronics" class="btn dash-action-pill">
+        {{ icon("cpu", size=15) }}
+        <span>{{ t("nav.domain_electronics") }}</span>
+      </a>
+    {% endif %}
+    {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+      <a href="/inventory?domain=fasteners" class="btn dash-action-pill">
+        {{ icon("wrench", size=15) }}
+        <span>{{ t("nav.domain_fasteners") }}</span>
+      </a>
+    {% endif %}
+    <a href="/locations" class="btn dash-action-pill">
+      {{ icon("archive", size=15) }}
+      <span>{{ t("nav.locations") }}</span>
+    </a>
+    <a href="/wiki" class="btn dash-action-pill">
+      {{ icon("book-open", size=15) }}
+      <span>{{ t("nav.wiki") }}</span>
+    </a>
+    {% if can('item:create') %}
+      <a href="/items/capture" class="btn btn-primary dash-action-pill">
+        {{ icon("camera", size=15) }}
+        <span>{{ t("nav.capture_full") }}</span>
+      </a>
+    {% endif %}
+  </div>
+</section>

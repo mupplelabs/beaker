@@ -1,0 +1,180 @@
+<!-- Right Slide-Over Drawer (Bottom-Sheet on < 768px): Customize Workflow Dashboard -->
+<div
+  class="slide-drawer-backdrop dash-customize-backdrop"
+  x-show="customizeOpen"
+  {% if not customize_open %}x-cloak{% endif %}
+  x-transition.opacity
+  @click="customizeOpen = false"
+  aria-hidden="true"
+></div>
+
+<aside
+  id="dashboard-customize-panel"
+  class="slide-drawer dash-customize-drawer"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="dashboard-customize-drawer-title"
+  data-testid="dashboard-customize-panel"
+  x-show="customizeOpen"
+  {% if not customize_open %}x-cloak{% endif %}
+  x-transition:enter="transition ease-out duration-150"
+  x-transition:leave="transition ease-in duration-100"
+  @keydown.escape.window="if (customizeOpen) customizeOpen = false"
+>
+  <div class="slide-drawer-header">
+    <div style="min-inline-size: 0;">
+      <h2
+        id="dashboard-customize-drawer-title"
+        style="margin: 0; font-size: 1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;"
+      >
+        {{ icon("sliders", size=17) }}
+        <span>{{ t("dashboard.customize_heading") }}</span>
+      </h2>
+      <p style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+        {{ t("dashboard.customize_sub") }}
+      </p>
+    </div>
+    <button
+      type="button"
+      class="btn btn-icon-compact"
+      @click="customizeOpen = false"
+      title="{{ t('common.close') }}"
+      aria-label="{{ t('common.close') }}"
+    >
+      {{ icon("x", size=18) }}
+    </button>
+  </div>
+
+  <div class="slide-drawer-body dash-customize-drawer-body">
+    <!-- Quick Presets: Workshop Daily vs. Intake / Kiosk -->
+    <div class="dash-preset-bar" role="group" aria-label="{{ t('dashboard.presets_label') }}">
+      <span class="dash-preset-caption">{{ t("dashboard.presets_label") }}:</span>
+      <form action="/dashboard/layout/preset" method="POST" style="margin: 0;">
+        <input type="hidden" name="preset" value="workshop_daily">
+        <button
+          type="submit"
+          class="btn {% if dashboard_layout.preset == 'workshop_daily' %}btn-primary{% endif %}"
+          data-testid="preset-workshop-daily-btn"
+        >
+          {{ icon("layout-dashboard", size=15) }}
+          <span>{{ t("dashboard.preset_workshop_daily") }}</span>
+        </button>
+      </form>
+      <form action="/dashboard/layout/preset" method="POST" style="margin: 0;">
+        <input type="hidden" name="preset" value="intake_kiosk">
+        <button
+          type="submit"
+          class="btn {% if dashboard_layout.preset == 'intake_kiosk' %}btn-primary{% endif %}"
+          data-testid="preset-intake-kiosk-btn"
+        >
+          {{ icon("camera", size=15) }}
+          <span>{{ t("dashboard.preset_intake_kiosk") }}</span>
+        </button>
+      </form>
+    </div>
+
+    <!-- Widget Order, Visibility & Column Width Rows -->
+    <div class="dash-customize-list" role="list">
+      <template x-for="(item, idx) in widgets" :key="item.id">
+        <div class="dash-customize-row" role="listitem" :data-widget-config-id="item.id">
+          <label class="dash-customize-toggle">
+            <input
+              type="checkbox"
+              :checked="item.visible"
+              @change="toggleVisible(idx)"
+            >
+            <div style="min-inline-size: 0;">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <strong style="color: var(--text-bright); font-size: 0.88rem;" x-text="item.name"></strong>
+                <span class="badge mono" style="font-size: 0.66rem;" x-text="item.domain"></span>
+              </div>
+              <span style="display: block; font-size: 0.76rem; color: var(--text-secondary);" x-text="item.description"></span>
+            </div>
+          </label>
+
+          <div class="dash-customize-controls">
+            <!-- Column Span: Half vs Full -->
+            <div class="dash-span-seg" role="group">
+              <button
+                type="button"
+                class="dash-span-btn mono"
+                :class="item.span === 'half' ? 'is-active' : ''"
+                @click="setSpan(idx, 'half')"
+              >{{ t("dashboard.span_half") }}</button>
+              <button
+                type="button"
+                class="dash-span-btn mono"
+                :class="item.span === 'full' ? 'is-active' : ''"
+                @click="setSpan(idx, 'full')"
+              >{{ t("dashboard.span_full") }}</button>
+            </div>
+
+            <!-- Touch-Safe Up / Down Reorder Buttons -->
+            <button
+              type="button"
+              class="btn btn-icon-compact"
+              :disabled="idx === 0"
+              @click="moveUp(idx)"
+              title="{{ t('dashboard.move_up') }}"
+              aria-label="{{ t('dashboard.move_up') }}"
+            >{{ icon("arrow-up", size=15) }}</button>
+            <button
+              type="button"
+              class="btn btn-icon-compact"
+              :disabled="idx === widgets.length - 1"
+              @click="moveDown(idx)"
+              title="{{ t('dashboard.move_down') }}"
+              aria-label="{{ t('dashboard.move_down') }}"
+            >{{ icon("arrow-down", size=15) }}</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    {% if workbench_tools %}
+      <div class="dash-pinned-picker">
+        <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">
+          {{ t("dashboard.pinned_tools_select_label") }}
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          {% for wb_tool in workbench_tools %}
+            <label class="wiki-filter-pill" style="cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+              <input
+                type="checkbox"
+                :checked="pinnedTools.includes('{{ wb_tool.id }}')"
+                @change="togglePinnedTool('{{ wb_tool.id }}')"
+              >
+              <span>{{ wb_tool.name }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="slide-drawer-footer dash-customize-drawer-footer">
+    <form action="/dashboard/layout/reset" method="POST" style="margin: 0;">
+      <button type="submit" class="btn" data-testid="dashboard-reset-layout-btn">
+        {{ icon("rotate-ccw", size=15) }}
+        <span>{{ t("dashboard.reset_layout_btn") }}</span>
+      </button>
+    </form>
+
+    <form action="/dashboard/layout" method="POST" class="dash-customize-save-form">
+      <input type="hidden" name="layout_json" :value="serializedLayout()">
+      {% if can('system:admin') and settings.auth_mode != "disabled" %}
+        <label class="dash-customize-global-check">
+          <input type="checkbox" name="save_as_global_default" value="1">
+          <span>{{ t("dashboard.save_global_default_label") }}</span>
+        </label>
+      {% endif %}
+      <div style="display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto;">
+        <button type="button" class="btn" @click="customizeOpen = false">{{ t("common.cancel") }}</button>
+        <button type="submit" class="btn btn-primary" data-testid="dashboard-save-layout-btn">
+          {{ icon("check", size=16) }}
+          <span>{{ t("dashboard.save_layout_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</aside>
