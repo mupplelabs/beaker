@@ -12,7 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, StorageLocation, WikiCategory, WikiPage, WikiPageType
+from app.models import (
+    Item,
+    Project,
+    Role,
+    StorageLocation,
+    User,
+    WikiCategory,
+    WikiPage,
+    WikiPageType,
+)
 from app.routers.views import (
     _base_context,
     _render_forbidden_view,
@@ -28,8 +37,12 @@ from app.services import (
 )
 from app.services.wiki_service import (
     VALID_WIKI_PAGE_TYPES,
+    VALID_WIKI_VISIBILITIES,
+    WikiAccessService,
     WikiIndexService,
     normalize_page_type,
+    normalize_wiki_access_level,
+    normalize_wiki_visibility,
     slugify_wiki_category,
     slugify_wiki_id,
     validate_internal_wiki_slug,
@@ -44,6 +57,8 @@ class WikiPageUpsertPayload(BaseModel):
     title: str
     page_type: str = WikiPageType.GENERAL.value
     category: str | None = None
+    visibility: str | None = None
+    collaborators: list[dict[str, Any]] | None = None
     tags: list[str] = Field(default_factory=list)
     linked_item_ids: list[int] = Field(default_factory=list)
     linked_project_ids: list[int] = Field(default_factory=list)
@@ -92,12 +107,18 @@ def _serialize_wiki_category_json(cat: WikiCategory, locale: str = "en") -> dict
     }
 
 
-def _serialize_wiki_page_json(page: WikiPage, body: str | None = None) -> dict[str, Any]:
+def _serialize_wiki_page_json(
+    page: WikiPage,
+    body: str | None = None,
+    collaborators: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "slug": page.slug,
         "title": page.title,
         "page_type": page.page_type,
         "category": page.page_type,
+        "visibility": normalize_wiki_visibility(page.visibility),
+        "owner_user_id": page.owner_user_id,
         "tags": list(page.tags or []),
         "linked_item_ids": list(page.linked_item_ids or []),
         "linked_project_ids": list(page.linked_project_ids or []),
@@ -105,9 +126,121 @@ def _serialize_wiki_page_json(page: WikiPage, body: str | None = None) -> dict[s
         "sources": list(page.sources or []),
         "updated_at": page.updated_at.isoformat() if page.updated_at else None,
     }
+    if collaborators is not None:
+        out["collaborators"] = collaborators
     if body is not None:
         out["body"] = body
     return out
+
+
+async def _load_wiki_editor_access_context(
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    page: WikiPage | None = None,
+    requested_visibility: str = "",
+) -> dict[str, Any]:
+    if page is not None:
+        form_vis = normalize_wiki_visibility(page.visibility)
+        can_manage_access = await WikiAccessService.can_manage_access(
+            session, page, current_user
+        )
+        owner_uid = page.owner_user_id
+        owner_user = await session.get(User, owner_uid) if owner_uid else None
+        collab_views = await WikiIndexService.list_collaborators(session, page.slug)
+    else:
+        form_vis = normalize_wiki_visibility(requested_visibility or "public")
+        can_manage_access = True
+        owner_uid = current_user.id if (current_user.is_authenticated and current_user.id > 0) else None
+        owner_user = current_user.user if owner_uid else None
+        collab_views = []
+
+    collaborators_list = [
+        {
+            "user_id": int(cv.user.id),
+            "username": cv.user.username,
+            "display_name": cv.user.display_name or cv.user.username,
+            "access_level": cv.collaborator.normalized_access_level,
+        }
+        for cv in collab_views
+        if cv.user.id is not None and cv.user.username != "guest"
+    ]
+
+    all_active_users = (
+        await session.execute(
+            select(User)
+            .outerjoin(Role, User.role_id == Role.id)
+            .where(
+                User.is_active.is_(True),
+                User.username != "guest",
+                (Role.name.is_(None)) | (Role.name != "guest"),
+            )
+            .order_by(User.username, User.display_name)
+        )
+    ).scalars().all()
+    candidates = [
+        {
+            "user_id": int(u.id),
+            "username": u.username,
+            "display_name": u.display_name or u.username,
+        }
+        for u in all_active_users
+        if u.id is not None and u.id > 0 and u.id != owner_uid
+    ]
+
+    visible_projects = await ProjectService.list_visible_projects(session, current_user)
+    projects_by_id: dict[int, Project] = {
+        int(p.id): p for p in visible_projects if p.id is not None
+    }
+    if page is not None and page.linked_project_ids:
+        for pid in page.linked_project_ids:
+            if isinstance(pid, int) and pid not in projects_by_id:
+                p_obj = await session.get(Project, pid)
+                if p_obj is not None and await ProjectService.can_view_project(
+                    session, p_obj, current_user
+                ):
+                    projects_by_id[pid] = p_obj
+
+    projects_access_map: dict[str, dict[str, Any]] = {}
+    for pid, proj in projects_by_id.items():
+        p_owner = await session.get(User, proj.owner_user_id) if proj.owner_user_id else None
+        p_collabs = await ProjectService.list_collaborators(session, pid)
+        members: list[dict[str, str]] = []
+        if p_owner is not None and p_owner.username != "guest":
+            members.append(
+                {
+                    "username": p_owner.username,
+                    "display_name": p_owner.display_name or p_owner.username,
+                    "role": "owner",
+                }
+            )
+        for pcv in p_collabs:
+            if pcv.user.username == "guest":
+                continue
+            if p_owner is not None and pcv.user.id == p_owner.id:
+                continue
+            members.append(
+                {
+                    "username": pcv.user.username,
+                    "display_name": pcv.user.display_name or pcv.user.username,
+                    "role": pcv.collaborator.access_level,
+                }
+            )
+        projects_access_map[str(pid)] = {
+            "id": pid,
+            "name": proj.name,
+            "members": members,
+        }
+
+    return {
+        "form_visibility": form_vis,
+        "wiki_visibilities": VALID_WIKI_VISIBILITIES,
+        "can_manage_wiki_access": can_manage_access,
+        "wiki_owner_user": owner_user,
+        "wiki_collaborators_list": collaborators_list,
+        "wiki_collaborator_candidates": candidates,
+        "wiki_projects_access_map": projects_access_map,
+    }
 
 
 class WikiTaskTogglePayload(BaseModel):
@@ -135,6 +268,7 @@ async def _resolve_linked_items_map(
 async def _build_wiki_sidebar_state(
     session: AsyncSession,
     *,
+    current_user: CurrentUserContext | None = None,
     q: str = "",
     page_type: str = "",
     tag: str = "",
@@ -153,11 +287,16 @@ async def _build_wiki_sidebar_state(
         norm_source = ""
     clean_tag = tag.strip()
 
-    all_tags = await WikiIndexService.list_all_tags(session)
+    all_tags = await WikiIndexService.list_all_tags(session, current_user=current_user)
     search_hits = []
     pages: list[WikiPage] = []
     guide_slug = "user_guide_de" if locale == "de" else "user_guide_en"
-    guide_sections = WikiIndexService.extract_guide_sections(guide_slug)
+    can_read_guides = (
+        await WikiAccessService.can_read_guides(session, current_user)
+        if current_user is not None
+        else True
+    )
+    guide_sections = WikiIndexService.extract_guide_sections(guide_slug) if can_read_guides else []
     guide_fallback = []
 
     if clean_q:
@@ -168,8 +307,9 @@ async def _build_wiki_sidebar_state(
             page_type=norm_type or None,
             tag=clean_tag or None,
             limit=40,
+            current_user=current_user,
         )
-        if not search_hits:
+        if not search_hits and can_read_guides:
             guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
                 session,
                 query=clean_q,
@@ -182,8 +322,9 @@ async def _build_wiki_sidebar_state(
                 session,
                 page_type=norm_type or None,
                 tag=clean_tag or None,
+                current_user=current_user,
             )
-        if (norm_type or clean_tag) and not pages:
+        if (norm_type or clean_tag) and not pages and can_read_guides:
             guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
                 session,
                 query="",
@@ -242,21 +383,24 @@ async def wiki_index_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_permission("item:read"):
+    await WikiIndexService.sync_all(session)
+    can_read_guides = await WikiAccessService.can_read_guides(session, current_user)
+    all_pages_unfiltered = await WikiIndexService.list_pages(session, current_user=current_user)
+    if not can_read_guides and not all_pages_unfiltered and not _can_write_wiki(current_user):
         return await _render_forbidden_view(
             request,
             session,
             current_user,
-            required_permission="item:read",
-            detail="Missing required permission: item:read",
+            required_permission="wiki:read",
+            detail="Missing required permission: wiki:read",
             active_nav="wiki",
         )
 
-    await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
     eff_type = (category or type).strip()
     sidebar_state = await _build_wiki_sidebar_state(
         session,
+        current_user=current_user,
         q=q,
         page_type=eff_type,
         tag=tag,
@@ -283,13 +427,16 @@ async def wiki_index_view(
 
     # Knowledge Hub Start View when opening /wiki without a note slug:
     # Show compact "Zuletzt bearbeitet" (when custom notes exist) and render the BEAKER User Guide directly.
-    all_pages_unfiltered = await WikiIndexService.list_pages(session)
     recent_pages = all_pages_unfiltered[:4]
     linked_items_by_id = await _resolve_linked_items_map(session, recent_pages)
 
     t_fn = get_i18n_service().make_translator(locale)
-    guide_doc = WikiIndexService.read_static_guide(sidebar_state["wiki_guide_slug"])
-    if guide_doc is None and sidebar_state["wiki_guide_slug"] != "user_guide_en":
+    guide_doc = (
+        WikiIndexService.read_static_guide(sidebar_state["wiki_guide_slug"])
+        if can_read_guides
+        else None
+    )
+    if can_read_guides and guide_doc is None and sidebar_state["wiki_guide_slug"] != "user_guide_en":
         guide_doc = WikiIndexService.read_static_guide("user_guide_en")
 
     home_guide_html = None
@@ -300,6 +447,7 @@ async def wiki_index_view(
             clean_guide_body,
             locale=locale,
             t=t_fn,
+            current_user=current_user,
         )
 
     ctx = await _base_context(
@@ -337,6 +485,7 @@ async def wiki_new_editor_view(
     title: str = Query(default=""),
     type: str = Query(default="general"),
     category: str = Query(default=""),
+    visibility: str = Query(default="public"),
     item_id: int | None = Query(default=None),
     project_id: int | None = Query(default=None),
     location_id: int | None = Query(default=None),
@@ -350,7 +499,7 @@ async def wiki_new_editor_view(
             request,
             session,
             current_user,
-            required_permission="item:create",
+            required_permission="wiki:write",
             detail="Missing required permission to create wiki notes",
             active_nav="wiki",
         )
@@ -403,12 +552,19 @@ async def wiki_new_editor_view(
         extra_location_ids=linked_locations,
         locale=locale,
         t=t_fn,
+        current_user=current_user,
     )
 
     wiki_categories = await WikiIndexService.list_categories(session)
     valid_slugs = {c.slug for c in wiki_categories}
     requested_cat = (category or type).strip() or WikiPageType.GENERAL.value
     safe_return_to = validate_internal_wiki_slug(return_to)
+    access_ctx = await _load_wiki_editor_access_context(
+        session,
+        current_user,
+        page=None,
+        requested_visibility=visibility,
+    )
     ctx = await _base_context(
         request,
         session,
@@ -432,6 +588,7 @@ async def wiki_new_editor_view(
         wiki_page_types=tuple(c.slug for c in wiki_categories),
         can_manage_wiki_categories=_can_manage_wiki_categories(current_user),
         wiki_error=error.strip(),
+        **access_ctx,
     )
     return templates.TemplateResponse(request, "wiki_editor.html", ctx)
 
@@ -495,13 +652,13 @@ async def wiki_static_guide_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_permission("item:read"):
+    if not await WikiAccessService.can_read_guides(session, current_user):
         return await _render_forbidden_view(
             request,
             session,
             current_user,
-            required_permission="item:read",
-            detail="Missing required permission: item:read",
+            required_permission="wiki:read",
+            detail="Missing required permission: wiki:read",
             active_nav="wiki",
         )
 
@@ -518,8 +675,11 @@ async def wiki_static_guide_view(
         clean_guide_body,
         locale=locale,
         t=t_fn,
+        current_user=current_user,
     )
-    sidebar_state = await _build_wiki_sidebar_state(session, q=q, locale=locale)
+    sidebar_state = await _build_wiki_sidebar_state(
+        session, current_user=current_user, q=q, locale=locale
+    )
 
     ctx = await _base_context(
         request,
@@ -553,8 +713,11 @@ async def wiki_live_preview_htmx(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_permission("item:read"):
-        raise HTTPException(status_code=403, detail="Missing required permission: item:read")
+    if (
+        not current_user.is_authenticated
+        and not await WikiAccessService.can_read_guides(session, current_user)
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission: wiki:read")
 
     await WikiIndexService.sync_all(session)
     locale = await _resolve_view_locale(request, session, current_user)
@@ -571,6 +734,7 @@ async def wiki_live_preview_htmx(
         extra_location_ids=loc_ids,
         locale=locale,
         t=t_fn,
+        current_user=current_user,
     )
     ctx = await _base_context(
         request,
@@ -596,6 +760,8 @@ async def _handle_wiki_form_save(
     original_slug: str,
     page_type: str,
     category: str,
+    visibility: str,
+    collaborators_json: str,
     tags: str,
     sources: str,
     linked_item_ids: str,
@@ -606,12 +772,20 @@ async def _handle_wiki_form_save(
     session: AsyncSession,
     current_user: CurrentUserContext,
 ) -> Response:
-    if not _can_write_wiki(current_user):
-        raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
-
+    await WikiIndexService.sync_all(session)
     raw_return_to = return_to.strip() or request.query_params.get("return_to", "").strip()
     safe_return_to = validate_internal_wiki_slug(raw_return_to)
     wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+
+    orig_clean = slugify_wiki_id(original_slug.strip(), fallback="") if original_slug.strip() else ""
+    existing_orig = await session.get(WikiPage, orig_clean) if orig_clean else None
+
+    if existing_orig is not None:
+        if not await WikiAccessService.can_edit(session, existing_orig, current_user):
+            raise HTTPException(status_code=403, detail="Access denied to edit this wiki note")
+    else:
+        if not _can_write_wiki(current_user):
+            raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
 
     if not title.strip():
         if wants_json:
@@ -622,6 +796,36 @@ async def _handle_wiki_form_save(
             err_qs += f"&return_to={quote(safe_return_to)}"
         return RedirectResponse(url=f"{target}?{err_qs}", status_code=303)
 
+    resolved_slug = slugify_wiki_id(slug.strip() or title.strip(), fallback="note")
+    existing_target = await session.get(WikiPage, resolved_slug)
+    if existing_target is not None and (existing_orig is None or existing_target.slug != existing_orig.slug):
+        if not await WikiAccessService.can_edit(session, existing_target, current_user):
+            raise HTTPException(status_code=403, detail="Access denied to overwrite target wiki note")
+
+    ref_page = existing_orig or existing_target
+    vis_to_save: str | None = None
+    collabs_to_save: Any = None
+    owner_uid_to_save: int | None = None
+
+    if ref_page is None:
+        if current_user.is_authenticated and current_user.id > 0:
+            owner_uid_to_save = current_user.id
+        vis_to_save = normalize_wiki_visibility(visibility or "public")
+        collabs_to_save = collaborators_json if collaborators_json.strip() else []
+    else:
+        if await WikiAccessService.can_manage_access(session, ref_page, current_user):
+            if visibility.strip():
+                vis_to_save = normalize_wiki_visibility(visibility)
+            if collaborators_json.strip():
+                collabs_to_save = collaborators_json
+            if (
+                ref_page.owner_user_id is None
+                and vis_to_save in ("shared", "private")
+                and current_user.is_authenticated
+                and current_user.id > 0
+            ):
+                owner_uid_to_save = current_user.id
+
     eff_category = (category or page_type).strip() or WikiPageType.GENERAL.value
     page = await WikiIndexService.save_page(
         session,
@@ -630,6 +834,9 @@ async def _handle_wiki_form_save(
         slug=slug.strip() or None,
         original_slug=original_slug.strip() or None,
         page_type=eff_category,
+        visibility=vis_to_save,
+        owner_user_id=owner_uid_to_save,
+        collaborators=collabs_to_save,
         tags=tags,
         sources=sources,
         linked_item_ids=linked_item_ids,
@@ -658,6 +865,9 @@ async def wiki_create_new_form(
     original_slug: str = Form(default=""),
     page_type: str = Form(default=""),
     category: str = Form(default=""),
+    visibility: str = Form(default=""),
+    collaborators_json: str = Form(default=""),
+    collaborators: str = Form(default=""),
     tags: str = Form(default=""),
     sources: str = Form(default=""),
     linked_item_ids: str = Form(default=""),
@@ -668,6 +878,7 @@ async def wiki_create_new_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
+    eff_collabs = collaborators_json if collaborators_json.strip() else collaborators
     return await _handle_wiki_form_save(
         request,
         title=title,
@@ -675,6 +886,8 @@ async def wiki_create_new_form(
         original_slug=original_slug,
         page_type=page_type,
         category=category,
+        visibility=visibility,
+        collaborators_json=eff_collabs,
         tags=tags,
         sources=sources,
         linked_item_ids=linked_item_ids,
@@ -695,6 +908,9 @@ async def wiki_save_form(
     original_slug: str = Form(default=""),
     page_type: str = Form(default=""),
     category: str = Form(default=""),
+    visibility: str = Form(default=""),
+    collaborators_json: str = Form(default=""),
+    collaborators: str = Form(default=""),
     tags: str = Form(default=""),
     sources: str = Form(default=""),
     linked_item_ids: str = Form(default=""),
@@ -705,6 +921,7 @@ async def wiki_save_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
+    eff_collabs = collaborators_json if collaborators_json.strip() else collaborators
     return await _handle_wiki_form_save(
         request,
         title=title,
@@ -712,6 +929,8 @@ async def wiki_save_form(
         original_slug=original_slug,
         page_type=page_type,
         category=category,
+        visibility=visibility,
+        collaborators_json=eff_collabs,
         tags=tags,
         sources=sources,
         linked_item_ids=linked_item_ids,
@@ -750,6 +969,9 @@ async def wiki_import_markdown_form(
                 filename=upload.filename,
                 content_text=text_content,
                 overwrite=allow_overwrite,
+                fallback_owner_user_id=(
+                    current_user.id if (current_user.is_authenticated and current_user.id > 0) else None
+                ),
             )
             imported_pages.append(page)
         except ValueError:
@@ -790,11 +1012,14 @@ async def wiki_export_markdown(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
-    if not current_user.has_permission("item:read"):
-        raise HTTPException(status_code=403, detail="Missing required permission: item:read")
-    exported = WikiIndexService.export_markdown_file(slug)
-    if exported is None:
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    exported = WikiIndexService.export_markdown_file(safe_slug) if safe_slug else None
+    if page is None or exported is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
+    if not await WikiAccessService.can_read(session, page, current_user):
+        raise HTTPException(status_code=403, detail="Access denied for this wiki note")
     filename, content = exported
     return Response(
         content=content.encode("utf-8"),
@@ -813,20 +1038,22 @@ async def wiki_edit_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not _can_write_wiki(current_user):
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    doc = WikiIndexService.read_page_document(safe_slug) if safe_slug else None
+    if page is None or doc is None:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+
+    if not await WikiAccessService.can_edit(session, page, current_user):
         return await _render_forbidden_view(
             request,
             session,
             current_user,
-            required_permission="item:update",
-            detail="Missing required permission to edit wiki notes",
+            required_permission="wiki:write",
+            detail="Missing required permission to edit this wiki note",
             active_nav="wiki",
         )
-
-    await WikiIndexService.sync_all(session)
-    doc = WikiIndexService.read_page_document(slug)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Wiki page not found")
 
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
@@ -838,10 +1065,16 @@ async def wiki_edit_view(
         extra_location_ids=doc.linked_location_ids,
         locale=locale,
         t=t_fn,
+        current_user=current_user,
     )
 
     wiki_categories = await WikiIndexService.list_categories(session)
     valid_slugs = {c.slug for c in wiki_categories}
+    access_ctx = await _load_wiki_editor_access_context(
+        session,
+        current_user,
+        page=page,
+    )
     ctx = await _base_context(
         request,
         session,
@@ -865,6 +1098,7 @@ async def wiki_edit_view(
         wiki_page_types=tuple(c.slug for c in wiki_categories),
         can_manage_wiki_categories=_can_manage_wiki_categories(current_user),
         wiki_error=error.strip(),
+        **access_ctx,
     )
     return templates.TemplateResponse(request, "wiki_editor.html", ctx)
 
@@ -876,8 +1110,13 @@ async def wiki_toggle_checklist_task(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not _can_write_wiki(current_user):
-        raise HTTPException(status_code=403, detail="Missing required permission to edit wiki notes")
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    existing_page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    if existing_page is None:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+    if not await WikiAccessService.can_edit(session, existing_page, current_user):
+        raise HTTPException(status_code=403, detail="Missing required permission to edit this wiki note")
 
     content_type = (request.headers.get("content-type") or "").lower()
     if "application/json" in content_type:
@@ -893,7 +1132,7 @@ async def wiki_toggle_checklist_task(
 
     page = await WikiIndexService.toggle_checklist_item(
         session,
-        slug=slug,
+        slug=safe_slug,
         task_index=task_idx,
         checked=is_checked,
     )
@@ -915,9 +1154,14 @@ async def wiki_delete_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> RedirectResponse:
-    if not _can_write_wiki(current_user):
-        raise HTTPException(status_code=403, detail="Missing required permission to delete wiki notes")
-    existed = await WikiIndexService.delete_page(session, slug)
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    if page is None:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+    if not await WikiAccessService.can_delete(session, page, current_user):
+        raise HTTPException(status_code=403, detail="Missing required permission to delete this wiki note")
+    existed = await WikiIndexService.delete_page(session, safe_slug)
     if not existed:
         raise HTTPException(status_code=404, detail="Wiki page not found")
     return RedirectResponse(url="/wiki?deleted=1", status_code=303)
@@ -937,16 +1181,6 @@ async def wiki_page_detail_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
-    if not current_user.has_permission("item:read"):
-        return await _render_forbidden_view(
-            request,
-            session,
-            current_user,
-            required_permission="item:read",
-            detail="Missing required permission: item:read",
-            active_nav="wiki",
-        )
-
     await WikiIndexService.sync_all(session)
     safe_slug = slugify_wiki_id(slug, fallback="")
     page = await session.get(WikiPage, safe_slug) if safe_slug else None
@@ -954,7 +1188,19 @@ async def wiki_page_detail_view(
     if page is None or doc is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
 
-    can_write = _can_write_wiki(current_user)
+    if not await WikiAccessService.can_read(session, page, current_user):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="wiki:read",
+            detail="Access denied for this wiki note",
+            active_nav="wiki",
+        )
+
+    can_write_global = _can_write_wiki(current_user)
+    can_edit_page = await WikiAccessService.can_edit(session, page, current_user)
+    can_delete_page = await WikiAccessService.can_delete(session, page, current_user)
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
     rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
@@ -966,11 +1212,15 @@ async def wiki_page_detail_view(
         locale=locale,
         t=t_fn,
         page_slug=page.slug,
-        interactive_tasks=can_write,
+        interactive_tasks=can_edit_page,
+        current_user=current_user,
     )
-    backlinks = await WikiIndexService.get_backlinks_for_page(session, page.slug)
+    backlinks = await WikiIndexService.get_backlinks_for_page(
+        session, page.slug, current_user=current_user
+    )
     sidebar_state = await _build_wiki_sidebar_state(
         session,
+        current_user=current_user,
         q=q,
         page_type=(category or type).strip(),
         tag=tag,
@@ -982,7 +1232,9 @@ async def wiki_page_detail_view(
         session,
         current_user,
         active_nav="wiki",
-        can_write_wiki=can_write,
+        can_write_wiki=can_write_global,
+        can_edit_wiki_page=can_edit_page,
+        can_delete_wiki_page=can_delete_page,
         active_page=page,
         active_doc=doc,
         is_static_guide=False,
@@ -1084,7 +1336,7 @@ async def api_wiki_entity_autocomplete(
 
     else:
         await WikiIndexService.sync_all(session)
-        pages = await WikiIndexService.list_pages(session)
+        pages = await WikiIndexService.list_pages(session, current_user=current_user)
         for p in pages:
             hay = f"{p.title} {p.slug} {' '.join(p.tags or [])}".lower()
             if needle and needle not in hay:
@@ -1112,8 +1364,11 @@ async def api_list_or_search_wiki_pages(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not current_user.has_permission("item:read"):
-        raise HTTPException(status_code=403, detail="Missing required permission: item:read")
+    if (
+        not current_user.is_authenticated
+        and not await WikiAccessService.can_read_guides(session, current_user)
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission: wiki:read")
 
     await WikiIndexService.sync_all(session)
     if q.strip():
@@ -1123,6 +1378,7 @@ async def api_list_or_search_wiki_pages(
             source_type=source_type.strip() or None,
             page_type=page_type.strip() or None,
             tag=tag.strip() or None,
+            current_user=current_user,
         )
         return JSONResponse(
             {
@@ -1136,6 +1392,7 @@ async def api_list_or_search_wiki_pages(
                         "snippet": str(h.snippet_html),
                         "tags": h.tags,
                         "page_type": h.page_type,
+                        "visibility": h.visibility,
                     }
                     for h in hits
                 ],
@@ -1146,6 +1403,7 @@ async def api_list_or_search_wiki_pages(
         session,
         page_type=page_type.strip() or None,
         tag=tag.strip() or None,
+        current_user=current_user,
     )
     return JSONResponse({"pages": [_serialize_wiki_page_json(p) for p in pages]})
 
@@ -1156,16 +1414,23 @@ async def api_get_wiki_page(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not current_user.has_permission("item:read"):
-        raise HTTPException(status_code=403, detail="Missing required permission: item:read")
     await WikiIndexService.sync_all(session)
     safe_slug = slugify_wiki_id(slug, fallback="")
     page = await session.get(WikiPage, safe_slug) if safe_slug else None
     doc = WikiIndexService.read_page_document(safe_slug) if safe_slug else None
     if page is None or doc is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
-    backlinks = await WikiIndexService.get_backlinks_for_page(session, page.slug)
-    payload = _serialize_wiki_page_json(page, body=doc.body)
+    if not await WikiAccessService.can_read(session, page, current_user):
+        raise HTTPException(status_code=403, detail="Access denied for this wiki note")
+    backlinks = await WikiIndexService.get_backlinks_for_page(
+        session, page.slug, current_user=current_user
+    )
+    collab_views = await WikiIndexService.list_collaborators(session, page.slug)
+    collabs_json = [
+        {"user_id": cv.user.id, "username": cv.user.username, "access_level": cv.collaborator.normalized_access_level}
+        for cv in collab_views
+    ]
+    payload = _serialize_wiki_page_json(page, body=doc.body, collaborators=collabs_json)
     payload["backlinks"] = [{"slug": b.slug, "title": b.title} for b in backlinks]
     return JSONResponse(payload)
 
@@ -1176,8 +1441,43 @@ async def api_upsert_wiki_page(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not _can_write_wiki(current_user):
-        raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
+    await WikiIndexService.sync_all(session)
+    orig_clean = slugify_wiki_id(payload.original_slug or "", fallback="") if payload.original_slug else ""
+    resolved_slug = slugify_wiki_id(payload.slug or payload.title, fallback="note")
+    existing_orig = await session.get(WikiPage, orig_clean) if orig_clean else None
+    existing_target = await session.get(WikiPage, resolved_slug)
+    ref_page = existing_orig or existing_target
+
+    if ref_page is not None:
+        if not await WikiAccessService.can_edit(session, ref_page, current_user):
+            raise HTTPException(status_code=403, detail="Access denied to edit this wiki note")
+        if existing_orig is not None and existing_target is not None and existing_orig.slug != existing_target.slug:
+            if not await WikiAccessService.can_edit(session, existing_target, current_user):
+                raise HTTPException(status_code=403, detail="Access denied to overwrite target wiki note")
+    else:
+        if not _can_write_wiki(current_user):
+            raise HTTPException(status_code=403, detail="Missing required permission to save wiki notes")
+
+    vis_to_save: str | None = None
+    collabs_to_save: Any = None
+    owner_uid_to_save: int | None = None
+
+    if ref_page is None:
+        if current_user.is_authenticated and current_user.id > 0:
+            owner_uid_to_save = current_user.id
+        vis_to_save = payload.visibility or "public"
+        collabs_to_save = payload.collaborators if payload.collaborators is not None else []
+    elif await WikiAccessService.can_manage_access(session, ref_page, current_user):
+        vis_to_save = payload.visibility
+        collabs_to_save = payload.collaborators
+        if (
+            ref_page.owner_user_id is None
+            and vis_to_save in ("shared", "private")
+            and current_user.is_authenticated
+            and current_user.id > 0
+        ):
+            owner_uid_to_save = current_user.id
+
     try:
         eff_cat = (payload.category or payload.page_type or WikiPageType.GENERAL.value).strip()
         page = await WikiIndexService.save_page(
@@ -1187,6 +1487,9 @@ async def api_upsert_wiki_page(
             slug=payload.slug,
             original_slug=payload.original_slug,
             page_type=eff_cat,
+            visibility=vis_to_save,
+            owner_user_id=owner_uid_to_save,
+            collaborators=collabs_to_save,
             tags=payload.tags,
             linked_item_ids=payload.linked_item_ids,
             linked_project_ids=payload.linked_project_ids,
@@ -1208,12 +1511,17 @@ async def api_delete_wiki_page(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not _can_write_wiki(current_user):
-        raise HTTPException(status_code=403, detail="Missing required permission to delete wiki notes")
-    deleted = await WikiIndexService.delete_page(session, slug)
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    if page is None:
+        raise HTTPException(status_code=404, detail="Wiki page not found")
+    if not await WikiAccessService.can_delete(session, page, current_user):
+        raise HTTPException(status_code=403, detail="Missing required permission to delete this wiki note")
+    deleted = await WikiIndexService.delete_page(session, safe_slug)
     if not deleted:
         raise HTTPException(status_code=404, detail="Wiki page not found")
-    return JSONResponse({"deleted": True, "slug": slugify_wiki_id(slug)})
+    return JSONResponse({"deleted": True, "slug": safe_slug})
 
 
 @router.post("/api/wiki/import", status_code=201)
@@ -1236,6 +1544,9 @@ async def api_import_wiki_markdown(
             filename=file.filename or "imported.md",
             content_text=content_text,
             overwrite=overwrite,
+            fallback_owner_user_id=(
+                current_user.id if (current_user.is_authenticated and current_user.id > 0) else None
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1249,13 +1560,17 @@ async def api_import_wiki_markdown(
 @router.get("/api/wiki/pages/{slug}/export")
 async def api_export_wiki_markdown(
     slug: str,
+    session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
-    if not current_user.has_permission("item:read"):
-        raise HTTPException(status_code=403, detail="Missing required permission: item:read")
-    exported = WikiIndexService.export_markdown_file(slug)
-    if exported is None:
+    await WikiIndexService.sync_all(session)
+    safe_slug = slugify_wiki_id(slug, fallback="")
+    page = await session.get(WikiPage, safe_slug) if safe_slug else None
+    exported = WikiIndexService.export_markdown_file(safe_slug) if safe_slug else None
+    if page is None or exported is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
+    if not await WikiAccessService.can_read(session, page, current_user):
+        raise HTTPException(status_code=403, detail="Access denied for this wiki note")
     filename, content = exported
     return Response(
         content=content.encode("utf-8"),

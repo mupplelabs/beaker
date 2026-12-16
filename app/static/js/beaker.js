@@ -8860,6 +8860,14 @@ document.addEventListener("alpine:init", () => {
     pendingMissingLabel: "",
     missingLinkSaving: false,
     missingLinkSaveError: "",
+    visibility: "public",
+    collaborators: [],
+    collaboratorCandidates: [],
+    projectsAccessMap: {},
+    selectedCandidateUsername: "",
+    selectedCandidateLevel: "editor",
+    linkedProjectTokensVersion: 0,
+    _hasAccessDom: false,
     _beforeUnloadHandler: null,
 
     getRootEl() {
@@ -8915,6 +8923,154 @@ document.addEventListener("alpine:init", () => {
         : null;
     },
 
+    getVisibilityInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-visibility-input")
+        : null;
+    },
+
+    getCollaboratorsInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-collaborators-input")
+        : null;
+    },
+
+    setVisibility(mode) {
+      const norm = mode === "shared" || mode === "private" ? mode : "public";
+      this.visibility = norm;
+      const visEl = this.getVisibilityInput();
+      if (visEl) visEl.value = norm;
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    availableCandidates() {
+      const existing = new Set(
+        (this.collaborators || []).map((c) => String(c.username || c.user || "").toLowerCase())
+      );
+      return (this.collaboratorCandidates || []).filter(
+        (u) => u && u.username && !existing.has(String(u.username).toLowerCase())
+      );
+    },
+
+    syncSelectedCandidate() {
+      const avail = this.availableCandidates();
+      if (!avail.length) {
+        this.selectedCandidateUsername = "";
+        return;
+      }
+      const curLow = String(this.selectedCandidateUsername || "").toLowerCase();
+      if (!curLow || !avail.some((u) => String(u.username).toLowerCase() === curLow)) {
+        this.selectedCandidateUsername = avail[0].username;
+      }
+    },
+
+    syncCollaboratorsHiddenInput() {
+      const colEl = this.getCollaboratorsInput();
+      if (colEl) {
+        colEl.value = JSON.stringify(this.collaborators || []);
+      }
+    },
+
+    addCollaborator() {
+      const uname = String(this.selectedCandidateUsername || "").trim();
+      if (!uname) return;
+      const cand = (this.collaboratorCandidates || []).find(
+        (u) => String(u.username || "").toLowerCase() === uname.toLowerCase()
+      );
+      if (!cand) return;
+      if (
+        (this.collaborators || []).some(
+          (c) => String(c.username || c.user || "").toLowerCase() === uname.toLowerCase()
+        )
+      ) {
+        return;
+      }
+      const lvl = this.selectedCandidateLevel === "viewer" ? "viewer" : "editor";
+      this.collaborators.push({
+        user_id: cand.user_id,
+        username: cand.username,
+        display_name: cand.display_name || cand.username,
+        access_level: lvl,
+      });
+      this.syncCollaboratorsHiddenInput();
+      this.syncSelectedCandidate();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    updateCollaboratorLevel(username, rawLevel) {
+      const norm = rawLevel === "viewer" ? "viewer" : "editor";
+      const low = String(username || "").toLowerCase();
+      this.collaborators = (this.collaborators || []).map((c) =>
+        String(c.username || c.user || "").toLowerCase() === low
+          ? Object.assign({}, c, { access_level: norm })
+          : c
+      );
+      this.syncCollaboratorsHiddenInput();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    removeCollaborator(username) {
+      const low = String(username || "").toLowerCase();
+      this.collaborators = (this.collaborators || []).filter(
+        (c) => String(c.username || c.user || "").toLowerCase() !== low
+      );
+      this.syncCollaboratorsHiddenInput();
+      this.syncSelectedCandidate();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    linkedProjectsWithAccess() {
+      void this.linkedProjectTokensVersion;
+      const ids = [];
+      const seen = new Set();
+      const pushId = (raw) => {
+        const s = String(raw || "").trim();
+        if (/^\d+$/.test(s)) {
+          const n = String(parseInt(s, 10));
+          if (!seen.has(n)) {
+            seen.add(n);
+            ids.push(n);
+          }
+        }
+      };
+
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        (document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
+      if (linkedProjectsEl && linkedProjectsEl.value) {
+        String(linkedProjectsEl.value)
+          .split(",")
+          .forEach((p) => pushId(p));
+      }
+
+      const ta = this.getTextarea();
+      const bodyText = ta && typeof ta.value === "string" ? ta.value : "";
+      if (bodyText) {
+        const re = /\[\[\s*(?:project|proj)\s*:\s*(\d+)(?:\s*\|[^\]]*)?\]\]/gi;
+        let m = null;
+        while ((m = re.exec(bodyText)) !== null) {
+          pushId(m[1]);
+        }
+      }
+
+      const out = [];
+      for (const pid of ids) {
+        const entry = this.projectsAccessMap && this.projectsAccessMap[pid];
+        if (entry) {
+          out.push(entry);
+        } else {
+          out.push({ id: parseInt(pid, 10), name: "Project #" + pid, members: [] });
+        }
+      }
+      return out;
+    },
+
     readCurrentFields() {
       const titleEl = this.getTitleInput();
       const catEl = this.getCategorySelect();
@@ -8922,7 +9078,7 @@ document.addEventListener("alpine:init", () => {
       const tagsEl = this.getTagsInput();
       const sourcesEl = this.getSourcesInput();
       const bodyEl = this.getTextarea();
-      return {
+      const out = {
         title: titleEl ? String(titleEl.value || "") : "",
         category: catEl ? String(catEl.value || "") : "",
         slug: slugEl ? String(slugEl.value || "") : "",
@@ -8930,6 +9086,11 @@ document.addEventListener("alpine:init", () => {
         sources: sourcesEl ? String(sourcesEl.value || "") : "",
         content: bodyEl ? String(bodyEl.value || "") : "",
       };
+      if (this._hasAccessDom) {
+        out.visibility = this.visibility || "public";
+        out.collaboratorsJson = JSON.stringify(this.collaborators || []);
+      }
+      return out;
     },
 
     applyFields(state) {
@@ -8951,19 +9112,46 @@ document.addEventListener("alpine:init", () => {
       if (tagsEl && typeof state.tags === "string") tagsEl.value = state.tags;
       if (sourcesEl && typeof state.sources === "string") sourcesEl.value = state.sources;
       if (bodyEl && typeof state.content === "string") bodyEl.value = state.content;
+      if (this._hasAccessDom) {
+        if (typeof state.visibility === "string" && state.visibility) {
+          this.visibility =
+            state.visibility === "shared" || state.visibility === "private"
+              ? state.visibility
+              : "public";
+          const visEl = this.getVisibilityInput();
+          if (visEl) visEl.value = this.visibility;
+        }
+        if (typeof state.collaboratorsJson === "string") {
+          try {
+            const parsedCollabs = JSON.parse(state.collaboratorsJson);
+            if (Array.isArray(parsedCollabs)) {
+              this.collaborators = parsedCollabs;
+              this.syncCollaboratorsHiddenInput();
+              this.syncSelectedCandidate();
+            }
+          } catch (_e) {}
+        }
+      }
     },
 
     fieldsDifferFromInitial(candidate) {
       const base = this.initialState;
       if (!base || !candidate) return false;
-      return (
+      const coreDiff =
         candidate.title !== base.title ||
         candidate.category !== base.category ||
         candidate.slug !== base.slug ||
         candidate.tags !== base.tags ||
         candidate.sources !== base.sources ||
-        candidate.content !== base.content
-      );
+        candidate.content !== base.content;
+      if (coreDiff) return true;
+      if (this._hasAccessDom) {
+        return (
+          candidate.visibility !== base.visibility ||
+          candidate.collaboratorsJson !== base.collaboratorsJson
+        );
+      }
+      return false;
     },
 
     updateDirtyState() {
@@ -8976,6 +9164,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onEditorFormInput(_ev) {
+      this.linkedProjectTokensVersion += 1;
       this.updateDirtyState();
     },
 
@@ -9002,6 +9191,10 @@ document.addEventListener("alpine:init", () => {
         content: cur.content,
         savedAt: new Date().toISOString(),
       };
+      if (this._hasAccessDom) {
+        payload.visibility = cur.visibility;
+        payload.collaboratorsJson = cur.collaboratorsJson;
+      }
       try {
         store.setItem(this.draftKey, JSON.stringify(payload));
         return true;
@@ -9046,6 +9239,16 @@ document.addEventListener("alpine:init", () => {
         sources: typeof parsed.sources === "string" ? parsed.sources : base.sources,
         content: typeof parsed.content === "string" ? parsed.content : base.content,
       };
+      if (this._hasAccessDom) {
+        merged.visibility =
+          typeof parsed.visibility === "string" && parsed.visibility
+            ? parsed.visibility
+            : base.visibility;
+        merged.collaboratorsJson =
+          typeof parsed.collaboratorsJson === "string"
+            ? parsed.collaboratorsJson
+            : base.collaboratorsJson;
+      }
       if (!this.fieldsDifferFromInitial(merged)) {
         this.clearDraft();
         return false;
@@ -9195,6 +9398,33 @@ document.addEventListener("alpine:init", () => {
       this.returnTo = returnAttr || (returnInput ? String(returnInput.value || "").trim() : "");
       const resolvedDraftSlug = draftAttr || this.originalSlug || "new";
       this.draftKey = "beaker:wiki:draft:" + resolvedDraftSlug;
+
+      const accessDataEl =
+        document && typeof document.getElementById === "function"
+          ? document.getElementById("wiki-editor-access-data")
+          : null;
+      if (accessDataEl && typeof accessDataEl.textContent === "string") {
+        this._hasAccessDom = true;
+        try {
+          const accessPayload = JSON.parse(accessDataEl.textContent);
+          if (accessPayload && typeof accessPayload === "object") {
+            const v = String(accessPayload.visibility || "public").toLowerCase();
+            this.visibility = v === "shared" || v === "private" ? v : "public";
+            this.collaborators = Array.isArray(accessPayload.collaborators)
+              ? accessPayload.collaborators
+              : [];
+            this.collaboratorCandidates = Array.isArray(accessPayload.candidates)
+              ? accessPayload.candidates
+              : [];
+            this.projectsAccessMap =
+              accessPayload.projects && typeof accessPayload.projects === "object"
+                ? accessPayload.projects
+                : {};
+            this.syncCollaboratorsHiddenInput();
+            this.syncSelectedCandidate();
+          }
+        } catch (_e) {}
+      }
 
       this.initialState = this.readCurrentFields();
       const restored = this.restoreDraftIfPresent();
@@ -9367,7 +9597,7 @@ document.addEventListener("alpine:init", () => {
         (formEl && typeof formEl.getAttribute === "function" && formEl.getAttribute("action")) ||
         (this.originalSlug ? "/wiki/save" : "/wiki/new");
 
-      const encodedBody = encodeBeakerFormPairs([
+      const formPairs = [
         ["original_slug", this.originalSlug || ""],
         ["title", cur.title],
         ["page_type", cur.category || "general"],
@@ -9378,7 +9608,12 @@ document.addEventListener("alpine:init", () => {
         ["linked_project_ids", linkedProjectsEl ? linkedProjectsEl.value || "" : ""],
         ["linked_location_ids", linkedLocationsEl ? linkedLocationsEl.value || "" : ""],
         ["body", cur.content],
-      ]);
+      ];
+      if (this._hasAccessDom) {
+        formPairs.push(["visibility", cur.visibility || "public"]);
+        formPairs.push(["collaborators_json", cur.collaboratorsJson || "[]"]);
+      }
+      const encodedBody = encodeBeakerFormPairs(formPairs);
 
       this.missingLinkSaving = true;
       this.missingLinkSaveError = "";

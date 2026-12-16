@@ -331,10 +331,11 @@ async def project_detail(
         session,
         WikiTargetType.PROJECT.value,
         project_id,
+        current_user=current_user,
     )
     can_write_wiki = (
         current_user.role.name != "guest"
-        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+        and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
     )
     ctx = await _base_context(
         request,

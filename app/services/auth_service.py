@@ -67,6 +67,7 @@ ALL_PERMISSIONS: tuple[str, ...] = (
     "project:use",
     "project:read",
     "project:read_public",
+    "wiki:read",
     "wiki:write",
     "wiki:manage_categories",
     "location:manage",
@@ -82,7 +83,7 @@ ALL_PERMISSIONS: tuple[str, ...] = (
 DEFAULT_ROLES: dict[str, dict[str, object]] = {
     "guest": {
         "description": "Unauthenticated kiosk base role (read & locate only)",
-        "permissions": ["item:read", "hardware:trigger"],
+        "permissions": ["item:read", "hardware:trigger", "wiki:read"],
     },
     "member": {
         "description": "Workshop member (stock adjustments, item capture, BOM use)",
@@ -94,6 +95,7 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
             "item:update",
             "item:lend",
             "project:use",
+            "wiki:read",
             "wiki:write",
             "wiki:manage_categories",
         ],
@@ -108,6 +110,7 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
             "item:update",
             "item:lend",
             "project:use",
+            "wiki:read",
             "wiki:write",
             "wiki:manage_categories",
             "location:manage",
@@ -127,6 +130,7 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
             "item:update",
             "item:lend",
             "project:use",
+            "wiki:read",
             "wiki:write",
             "wiki:manage_categories",
             "location:manage",

@@ -14,8 +14,18 @@
         >
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ (hit.title_html if hit.title_html else hit.title) | safe if hit.title_html else hit.title }}</span>
-            <span class="badge mono wiki-type-pill {{ 'badge-info' if hit.source_type == 'user_guide' else '' }}">
-              {{ t("wiki.source_guide_badge") if hit.source_type == "user_guide" else wiki_cat_label(hit.page_type) }}
+            <span style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+              {% if hit.source_type == "wiki" %}
+                {% set hit_vis = (hit.visibility or "public") | lower %}
+                {% if hit_vis == "shared" %}
+                  <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="shared" title="{{ t('wiki.visibility_shared') }}" aria-label="{{ t('wiki.visibility_shared') }}">{{ icon("users", size=11) }} <span>{{ t("wiki.visibility_shared") }}</span></span>
+                {% elif hit_vis == "private" %}
+                  <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="private" title="{{ t('wiki.visibility_private') }}" aria-label="{{ t('wiki.visibility_private') }}">{{ icon("lock", size=11) }} <span>{{ t("wiki.visibility_private") }}</span></span>
+                {% endif %}
+              {% endif %}
+              <span class="badge mono wiki-type-pill {{ 'badge-info' if hit.source_type == 'user_guide' else '' }}">
+                {{ t("wiki.source_guide_badge") if hit.source_type == "user_guide" else wiki_cat_label(hit.page_type) }}
+              </span>
             </span>
           </div>
 
@@ -78,7 +88,15 @@
         >
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ pg.title }}</span>
-            <span class="badge mono wiki-type-pill">{{ wiki_cat_label(pg.page_type) }}</span>
+            <span style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+              {% set pg_vis = (pg.visibility or "public") | lower %}
+              {% if pg_vis == "shared" %}
+                <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="shared" title="{{ t('wiki.visibility_shared') }}" aria-label="{{ t('wiki.visibility_shared') }}">{{ icon("users", size=11) }} <span>{{ t("wiki.visibility_shared") }}</span></span>
+              {% elif pg_vis == "private" %}
+                <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="private" title="{{ t('wiki.visibility_private') }}" aria-label="{{ t('wiki.visibility_private') }}">{{ icon("lock", size=11) }} <span>{{ t("wiki.visibility_private") }}</span></span>
+              {% endif %}
+              <span class="badge mono wiki-type-pill">{{ wiki_cat_label(pg.page_type) }}</span>
+            </span>
           </div>
           <div class="wiki-nav-item-meta mono">
             {% if pg.updated_at %}

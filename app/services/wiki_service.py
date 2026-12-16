@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from html import escape
+import json
 import logging
 from pathlib import Path
 import re
 import unicodedata
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Literal
 from urllib.parse import quote
 
 from markupsafe import Markup
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 import yaml
 
@@ -22,8 +24,12 @@ from app.database import get_session_factory
 from app.models import (
     Item,
     Project,
+    ProjectCollaborator,
+    Role,
     StorageLocation,
+    User,
     WikiCategory,
+    WikiCollaborator,
     WikiLink,
     WikiPage,
     WikiPageType,
@@ -33,7 +39,15 @@ from app.models import (
 from app.services.hardware_service import LocationHardwareService
 from app.services.inventory_service import InventoryService, ItemSummaryView
 
+if TYPE_CHECKING:
+    from app.services.auth_service import CurrentUserContext
+
 logger = logging.getLogger(__name__)
+
+WikiVisibility = Literal["public", "shared", "private"]
+WikiAccessLevel = Literal["viewer", "editor"]
+VALID_WIKI_VISIBILITIES: tuple[WikiVisibility, ...] = ("public", "shared", "private")
+VALID_WIKI_ACCESS_LEVELS: tuple[WikiAccessLevel, ...] = ("viewer", "editor")
 
 VALID_WIKI_PAGE_TYPES: tuple[str, ...] = tuple(pt.value for pt in WikiPageType)
 
@@ -219,6 +233,131 @@ def _parse_iso_datetime(raw: Any) -> datetime:
     return utcnow()
 
 
+def normalize_wiki_visibility(raw: Any, *, strict: bool = False) -> WikiVisibility:
+    """Normalize wiki visibility ('public' | 'shared' | 'private'; missing/legacy defaults to 'public')."""
+    if raw is None or not str(raw).strip():
+        return "public"
+    norm = str(raw).strip().lower()
+    if norm == "public":
+        return "public"
+    if norm == "shared":
+        return "shared"
+    if norm == "private":
+        return "private"
+    if strict:
+        raise ValueError("invalid_wiki_visibility")
+    return "public"
+
+
+def normalize_wiki_access_level(raw: Any, *, strict: bool = False) -> WikiAccessLevel:
+    """Normalize collaborator access level ('viewer' | 'editor'; defaults to 'editor')."""
+    if raw is None or not str(raw).strip():
+        return "editor"
+    norm = str(raw).strip().lower()
+    if norm == "viewer":
+        return "viewer"
+    if norm == "editor":
+        return "editor"
+    if strict:
+        raise ValueError("invalid_wiki_access_level")
+    return "editor"
+
+
+def _normalize_owner_token(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().lstrip("@")
+    if not s or s.lower() in ("none", "null", "guest"):
+        return None
+    return s[:64]
+
+
+@dataclass(frozen=True)
+class ParsedWikiCollaboratorRef:
+    user: str
+    access_level: WikiAccessLevel = "editor"
+
+
+@dataclass
+class WikiCollaboratorView:
+    collaborator: WikiCollaborator
+    user: User
+
+
+def _normalize_collaborator_refs(raw: Any) -> list[ParsedWikiCollaboratorRef]:
+    if raw is None:
+        return []
+    entries: list[tuple[str, WikiAccessLevel]] = []
+
+    def _push(raw_user: Any, raw_level: Any = "editor") -> None:
+        tok = _normalize_owner_token(raw_user)
+        if not tok:
+            return
+        entries.append((tok, normalize_wiki_access_level(raw_level)))
+
+    parsed_raw = raw
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        if s.startswith(("[", "{")):
+            try:
+                parsed_raw = json.loads(s)
+            except Exception:
+                parsed_raw = [p.strip() for p in s.split(",") if p.strip()]
+        else:
+            parsed_raw = [p.strip() for p in s.split(",") if p.strip()]
+
+    if isinstance(parsed_raw, dict):
+        if any(k in parsed_raw for k in ("user", "username", "user_id", "id")):
+            u_val = (
+                parsed_raw.get("user")
+                or parsed_raw.get("username")
+                or parsed_raw.get("user_id")
+                or parsed_raw.get("id")
+            )
+            lvl_val = parsed_raw.get("access_level") or parsed_raw.get("role") or "editor"
+            _push(u_val, lvl_val)
+        else:
+            for k, v in parsed_raw.items():
+                _push(k, v)
+    elif isinstance(parsed_raw, (list, tuple, set)):
+        for item in parsed_raw:
+            if isinstance(item, ParsedWikiCollaboratorRef):
+                _push(item.user, item.access_level)
+            elif isinstance(item, dict):
+                if any(k in item for k in ("user", "username", "user_id", "id")):
+                    u_val = (
+                        item.get("user")
+                        or item.get("username")
+                        or item.get("user_id")
+                        or item.get("id")
+                    )
+                    lvl_val = item.get("access_level") or item.get("role") or "editor"
+                    _push(u_val, lvl_val)
+                elif len(item) == 1:
+                    k, v = next(iter(item.items()))
+                    _push(k, v)
+            elif isinstance(item, str):
+                part = item.strip()
+                if ":" in part:
+                    u_part, lvl_part = part.split(":", 1)
+                    _push(u_part, lvl_part)
+                else:
+                    _push(part, "editor")
+            elif isinstance(item, int):
+                _push(str(item), "editor")
+
+    by_key: dict[str, ParsedWikiCollaboratorRef] = {}
+    order: list[str] = []
+    for tok, lvl in entries:
+        low = tok.lower()
+        if low not in by_key:
+            order.append(low)
+        by_key[low] = ParsedWikiCollaboratorRef(user=tok, access_level=lvl)
+    return [by_key[k] for k in order]
+
+
 @dataclass(frozen=True)
 class ParsedWikiLinkRef:
     target_type: str  # wiki | item | project | location
@@ -231,6 +370,9 @@ class ParsedWikiDocument:
     slug: str
     title: str
     page_type: str
+    visibility: WikiVisibility = "public"
+    owner: str | None = None
+    collaborators: list[ParsedWikiCollaboratorRef] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     linked_item_ids: list[int] = field(default_factory=list)
     linked_project_ids: list[int] = field(default_factory=list)
@@ -256,6 +398,7 @@ class WikiSearchHit:
     section_title: str | None = None
     section_anchor: str | None = None
     context_snippets: list[Markup] = field(default_factory=list)
+    visibility: WikiVisibility = "public"
 
 
 @dataclass
@@ -329,6 +472,417 @@ def extract_wikilinks_from_body(body: str) -> list[ParsedWikiLinkRef]:
             seen.add(key)
             found.append(parsed)
     return found
+
+
+class WikiAccessService:
+    """
+    Central access-control service for LMWiki notes (`public` | `shared` | `private`),
+    analogous to `Projects & BOMs` (`ProjectService`), including automatic access
+    inheritance from linked `entities.projects` (`Project.owner_user_id` & `ProjectCollaborator`).
+    """
+
+    @staticmethod
+    def _is_unrestricted(ctx: CurrentUserContext) -> bool:
+        if get_settings().auth_mode == "disabled" or ctx.auth_method == "disabled":
+            return True
+        return bool(ctx.has_permission("system:admin") or ctx.role.name == "admin")
+
+    @staticmethod
+    async def _coerce_user_context(
+        session: AsyncSession,
+        user_or_ctx: CurrentUserContext | User | None,
+    ) -> CurrentUserContext:
+        from app.services.auth_service import CurrentUserContext as _Ctx
+
+        if isinstance(user_or_ctx, _Ctx):
+            return user_or_ctx
+
+        if user_or_ctx is None:
+            if get_settings().auth_mode == "disabled":
+                admin_role = (
+                    await session.execute(select(Role).where(Role.name == "admin"))
+                ).scalars().first() or Role(
+                    id=1,
+                    name="admin",
+                    permissions=["wiki:read", "wiki:write", "system:admin"],
+                )
+                sys_user = (
+                    await session.execute(select(User).where(User.username == "system"))
+                ).scalars().first() or User(
+                    id=1,
+                    username="system",
+                    display_name="Workshop Admin",
+                    role_id=admin_role.id or 1,
+                    is_active=True,
+                )
+                return _Ctx(user=sys_user, role=admin_role, auth_method="disabled")
+
+            guest_role = (
+                await session.execute(select(Role).where(Role.name == "guest"))
+            ).scalars().first() or Role(
+                id=0,
+                name="guest",
+                permissions=["item:read", "hardware:trigger", "wiki:read"],
+            )
+            guest_user = User(
+                id=0,
+                username="guest",
+                display_name="Guest",
+                role_id=guest_role.id or 0,
+                is_active=True,
+            )
+            return _Ctx(user=guest_user, role=guest_role, auth_method="guest")
+
+        role: Role | None = None
+        if user_or_ctx.role_id:
+            role = await session.get(Role, user_or_ctx.role_id)
+        if role is None:
+            role = (
+                await session.execute(select(Role).where(Role.name == "guest"))
+            ).scalars().first() or Role(
+                id=0,
+                name="guest",
+                permissions=["item:read", "hardware:trigger", "wiki:read"],
+            )
+        is_guest_user = (user_or_ctx.id or 0) <= 0 or user_or_ctx.username == "guest" or role.name == "guest"
+        method: Literal["disabled", "password", "guest"] = (
+            "disabled"
+            if get_settings().auth_mode == "disabled"
+            else ("guest" if is_guest_user else "password")
+        )
+        return _Ctx(user=user_or_ctx, role=role, auth_method=method)
+
+    @staticmethod
+    def _unpack_call(
+        page_or_session: WikiPage | AsyncSession,
+        user_or_page: CurrentUserContext | User | WikiPage | None,
+        user: CurrentUserContext | User | None = None,
+        session: AsyncSession | None = None,
+    ) -> tuple[AsyncSession | None, WikiPage, CurrentUserContext | User | None]:
+        if isinstance(page_or_session, AsyncSession):
+            if not isinstance(user_or_page, WikiPage):
+                raise TypeError("Expected WikiPage as second argument when passing AsyncSession first.")
+            return page_or_session, user_or_page, user
+        if not isinstance(page_or_session, WikiPage):
+            raise TypeError("Expected WikiPage or AsyncSession as first argument.")
+        if isinstance(user_or_page, WikiPage):
+            raise TypeError("Unexpected WikiPage as second argument.")
+        return session, page_or_session, user_or_page
+
+    @classmethod
+    async def _resolve_access_pair(
+        cls,
+        session: AsyncSession,
+        page: WikiPage,
+        user_or_ctx: CurrentUserContext | User | None,
+    ) -> tuple[bool, bool]:
+        ctx = await cls._coerce_user_context(session, user_or_ctx)
+        if cls._is_unrestricted(ctx):
+            return True, True
+
+        is_guest = ctx.role.name == "guest" or (ctx.user.id or 0) <= 0 or ctx.username == "guest"
+        uid = int(ctx.user.id or 0) if not is_guest else 0
+        vis = normalize_wiki_visibility(page.visibility)
+        is_owner = bool(
+            not is_guest
+            and uid > 0
+            and page.owner_user_id is not None
+            and page.owner_user_id == uid
+        )
+
+        if vis == "private":
+            return (True, True) if is_owner else (False, False)
+
+        explicit_level: WikiAccessLevel | None = None
+        if not is_guest and uid > 0 and page.slug:
+            wc = (
+                await session.execute(
+                    select(WikiCollaborator).where(
+                        WikiCollaborator.wiki_page_id == page.slug,
+                        WikiCollaborator.user_id == uid,
+                    )
+                )
+            ).scalars().first()
+            if wc is not None:
+                explicit_level = wc.normalized_access_level
+
+        if vis == "public":
+            readable = bool(
+                is_owner
+                or explicit_level is not None
+                or ctx.has_permission("wiki:read")
+            )
+            editable = bool(
+                is_owner
+                or explicit_level == "editor"
+                or (not is_guest and ctx.has_permission("wiki:write"))
+            )
+            return readable, editable
+
+        # vis == "shared"
+        if is_owner:
+            return True, True
+        if is_guest or uid <= 0:
+            return False, False
+
+        levels: set[WikiAccessLevel] = set()
+        if explicit_level is not None:
+            levels.add(explicit_level)
+
+        proj_ids: list[int] = []
+        for raw_pid in page.linked_project_ids or []:
+            if isinstance(raw_pid, int) and raw_pid > 0 and raw_pid not in proj_ids:
+                proj_ids.append(raw_pid)
+            elif str(raw_pid).strip().isdigit():
+                val = int(str(raw_pid).strip())
+                if val > 0 and val not in proj_ids:
+                    proj_ids.append(val)
+
+        if not proj_ids and page.slug:
+            link_rows = (
+                await session.execute(
+                    select(WikiLink.target_id).where(
+                        WikiLink.source_slug == page.slug,
+                        WikiLink.target_type == WikiTargetType.PROJECT.value,
+                    )
+                )
+            ).scalars().all()
+            for raw_tid in link_rows:
+                if str(raw_tid).isdigit():
+                    val = int(str(raw_tid))
+                    if val > 0 and val not in proj_ids:
+                        proj_ids.append(val)
+
+        if proj_ids:
+            owned_proj = (
+                await session.execute(
+                    select(Project.id).where(
+                        Project.id.in_(proj_ids),
+                        Project.owner_user_id == uid,
+                    )
+                )
+            ).scalars().first()
+            if owned_proj is not None:
+                levels.add("editor")
+
+            p_collabs = (
+                await session.execute(
+                    select(ProjectCollaborator).where(
+                        ProjectCollaborator.project_id.in_(proj_ids),
+                        ProjectCollaborator.user_id == uid,
+                    )
+                )
+            ).scalars().all()
+            for pc in p_collabs:
+                levels.add(pc.access_level)
+
+        if "editor" in levels:
+            return True, True
+        if "viewer" in levels:
+            return True, False
+        return False, False
+
+    @classmethod
+    async def can_read(
+        cls,
+        page_or_session: WikiPage | AsyncSession,
+        user_or_page: CurrentUserContext | User | WikiPage | None = None,
+        user: CurrentUserContext | User | None = None,
+        *,
+        session: AsyncSession | None = None,
+    ) -> bool:
+        """Return True if `user` is allowed to read `page` (supports `(page, user)` and `(session, page, user)`)."""
+        sess, page, usr = cls._unpack_call(page_or_session, user_or_page, user, session)
+        if sess is not None:
+            readable, _editable = await cls._resolve_access_pair(sess, page, usr)
+            return readable
+        factory = get_session_factory()
+        async with factory() as temp_session:
+            readable, _editable = await cls._resolve_access_pair(temp_session, page, usr)
+            return readable
+
+    @classmethod
+    async def can_edit(
+        cls,
+        page_or_session: WikiPage | AsyncSession,
+        user_or_page: CurrentUserContext | User | WikiPage | None = None,
+        user: CurrentUserContext | User | None = None,
+        *,
+        session: AsyncSession | None = None,
+    ) -> bool:
+        """Return True if `user` is allowed to edit `page` (supports `(page, user)` and `(session, page, user)`)."""
+        sess, page, usr = cls._unpack_call(page_or_session, user_or_page, user, session)
+        if sess is not None:
+            _readable, editable = await cls._resolve_access_pair(sess, page, usr)
+            return editable
+        factory = get_session_factory()
+        async with factory() as temp_session:
+            _readable, editable = await cls._resolve_access_pair(temp_session, page, usr)
+            return editable
+
+    @classmethod
+    async def can_manage_access(
+        cls,
+        page_or_session: WikiPage | AsyncSession,
+        user_or_page: CurrentUserContext | User | WikiPage | None = None,
+        user: CurrentUserContext | User | None = None,
+        *,
+        session: AsyncSession | None = None,
+    ) -> bool:
+        """Return True if `user` can change `visibility` / `collaborators` of `page` (owner, admin, or unowned-note editor)."""
+        sess, page, usr = cls._unpack_call(page_or_session, user_or_page, user, session)
+
+        async def _check(active_sess: AsyncSession) -> bool:
+            ctx = await cls._coerce_user_context(active_sess, usr)
+            if cls._is_unrestricted(ctx):
+                return True
+            is_guest = ctx.role.name == "guest" or (ctx.user.id or 0) <= 0 or ctx.username == "guest"
+            if is_guest:
+                return False
+            if page.owner_user_id is not None:
+                return page.owner_user_id == int(ctx.user.id or 0)
+            _r, editable = await cls._resolve_access_pair(active_sess, page, ctx)
+            return editable
+
+        if sess is not None:
+            return await _check(sess)
+        factory = get_session_factory()
+        async with factory() as temp_session:
+            return await _check(temp_session)
+
+    @classmethod
+    async def can_delete(
+        cls,
+        page_or_session: WikiPage | AsyncSession,
+        user_or_page: CurrentUserContext | User | WikiPage | None = None,
+        user: CurrentUserContext | User | None = None,
+        *,
+        session: AsyncSession | None = None,
+    ) -> bool:
+        """Return True if `user` can delete `page` (owner, admin, or editor on an unowned public page)."""
+        sess, page, usr = cls._unpack_call(page_or_session, user_or_page, user, session)
+
+        async def _check(active_sess: AsyncSession) -> bool:
+            ctx = await cls._coerce_user_context(active_sess, usr)
+            if cls._is_unrestricted(ctx):
+                return True
+            is_guest = ctx.role.name == "guest" or (ctx.user.id or 0) <= 0 or ctx.username == "guest"
+            if is_guest:
+                return False
+            if page.owner_user_id is not None and page.owner_user_id == int(ctx.user.id or 0):
+                return True
+            if normalize_wiki_visibility(page.visibility) == "public" and page.owner_user_id is None:
+                _r, editable = await cls._resolve_access_pair(active_sess, page, ctx)
+                return editable
+            return False
+
+        if sess is not None:
+            return await _check(sess)
+        factory = get_session_factory()
+        async with factory() as temp_session:
+            return await _check(temp_session)
+
+    @classmethod
+    async def can_read_guides(
+        cls,
+        session: AsyncSession,
+        user_or_ctx: CurrentUserContext | User | None,
+    ) -> bool:
+        ctx = await cls._coerce_user_context(session, user_or_ctx)
+        if cls._is_unrestricted(ctx):
+            return True
+        return ctx.has_permission("wiki:read")
+
+    @classmethod
+    async def filter_readable_pages(
+        cls,
+        session: AsyncSession,
+        pages: Sequence[WikiPage],
+        user_or_ctx: CurrentUserContext | User | None,
+    ) -> list[WikiPage]:
+        """Batch-filter `pages` to only those readable by `user_or_ctx` without N+1 queries."""
+        page_list = list(pages)
+        if not page_list:
+            return []
+        ctx = await cls._coerce_user_context(session, user_or_ctx)
+        if cls._is_unrestricted(ctx):
+            return page_list
+
+        is_guest = ctx.role.name == "guest" or (ctx.user.id or 0) <= 0 or ctx.username == "guest"
+        uid = int(ctx.user.id or 0) if not is_guest else 0
+        has_wiki_read = ctx.has_permission("wiki:read")
+
+        explicit_slugs: set[str] = set()
+        accessible_project_ids: set[int] = set()
+
+        if not is_guest and uid > 0:
+            slugs = [p.slug for p in page_list if p.slug]
+            if slugs:
+                wc_rows = (
+                    await session.execute(
+                        select(WikiCollaborator.wiki_page_id).where(
+                            WikiCollaborator.wiki_page_id.in_(slugs),
+                            WikiCollaborator.user_id == uid,
+                        )
+                    )
+                ).scalars().all()
+                explicit_slugs = {str(s) for s in wc_rows}
+
+            shared_proj_ids: set[int] = set()
+            for p in page_list:
+                if normalize_wiki_visibility(p.visibility) == "shared":
+                    for raw_pid in p.linked_project_ids or []:
+                        if isinstance(raw_pid, int) and raw_pid > 0:
+                            shared_proj_ids.add(raw_pid)
+                        elif str(raw_pid).strip().isdigit():
+                            val = int(str(raw_pid).strip())
+                            if val > 0:
+                                shared_proj_ids.add(val)
+
+            if shared_proj_ids:
+                owned_p = (
+                    await session.execute(
+                        select(Project.id).where(
+                            Project.id.in_(shared_proj_ids),
+                            Project.owner_user_id == uid,
+                        )
+                    )
+                ).scalars().all()
+                accessible_project_ids.update(int(pid) for pid in owned_p if pid is not None)
+
+                collab_p = (
+                    await session.execute(
+                        select(ProjectCollaborator.project_id).where(
+                            ProjectCollaborator.project_id.in_(shared_proj_ids),
+                            ProjectCollaborator.user_id == uid,
+                        )
+                    )
+                ).scalars().all()
+                accessible_project_ids.update(int(pid) for pid in collab_p if pid is not None)
+
+        visible: list[WikiPage] = []
+        for p in page_list:
+            vis = normalize_wiki_visibility(p.visibility)
+            is_owner = bool(not is_guest and uid > 0 and p.owner_user_id is not None and p.owner_user_id == uid)
+            if vis == "private":
+                if is_owner:
+                    visible.append(p)
+            elif vis == "public":
+                if is_owner or (p.slug in explicit_slugs) or has_wiki_read:
+                    visible.append(p)
+            else:  # shared
+                if is_owner or (p.slug in explicit_slugs):
+                    visible.append(p)
+                    continue
+                if accessible_project_ids:
+                    p_ids = {
+                        int(str(x).strip())
+                        for x in (p.linked_project_ids or [])
+                        if str(x).strip().isdigit()
+                    }
+                    if p_ids & accessible_project_ids:
+                        visible.append(p)
+        return visible
 
 
 class WikiIndexService:
@@ -688,6 +1242,14 @@ class WikiIndexService:
             str(raw_cat or ""),
             valid_categories=valid_categories,
         )
+        visibility = normalize_wiki_visibility(meta.get("visibility"))
+        raw_owner = meta.get("owner")
+        if raw_owner in (None, ""):
+            raw_owner = meta.get("owner_username")
+        if raw_owner in (None, ""):
+            raw_owner = meta.get("owner_user_id")
+        owner = _normalize_owner_token(raw_owner)
+        collaborators = _normalize_collaborator_refs(meta.get("collaborators"))
         tags = _normalize_str_list(meta.get("tags"))
         sources = _normalize_str_list(meta.get("sources"))
 
@@ -747,6 +1309,9 @@ class WikiIndexService:
             slug=slug,
             title=raw_title[:240],
             page_type=page_type,
+            visibility=visibility,
+            owner=owner,
+            collaborators=collaborators,
             tags=tags,
             linked_item_ids=item_ids,
             linked_project_ids=project_ids,
@@ -765,20 +1330,38 @@ class WikiIndexService:
     ) -> str:
         """Serialize a `ParsedWikiDocument` with canonical OKF YAML frontmatter + Markdown body."""
         norm_cat = normalize_page_type(doc.page_type, valid_categories=valid_categories)
+        norm_vis = normalize_wiki_visibility(doc.visibility)
         frontmatter: dict[str, Any] = {
             "id": doc.slug,
             "title": doc.title,
             "category": norm_cat,
             "type": norm_cat,
-            "tags": list(doc.tags),
-            "entities": {
-                "items": list(doc.linked_item_ids),
-                "projects": list(doc.linked_project_ids),
-                "locations": list(doc.linked_location_ids),
-            },
-            "sources": list(doc.sources),
-            "updated_at": doc.updated_at.astimezone(timezone.utc).isoformat(),
+            "visibility": norm_vis,
         }
+        clean_owner = _normalize_owner_token(doc.owner)
+        if clean_owner:
+            frontmatter["owner"] = clean_owner
+        if doc.collaborators:
+            frontmatter["collaborators"] = [
+                {
+                    "user": c.user,
+                    "access_level": normalize_wiki_access_level(c.access_level),
+                }
+                for c in doc.collaborators
+                if _normalize_owner_token(c.user)
+            ]
+        frontmatter.update(
+            {
+                "tags": list(doc.tags),
+                "entities": {
+                    "items": list(doc.linked_item_ids),
+                    "projects": list(doc.linked_project_ids),
+                    "locations": list(doc.linked_location_ids),
+                },
+                "sources": list(doc.sources),
+                "updated_at": doc.updated_at.astimezone(timezone.utc).isoformat(),
+            }
+        )
         yaml_block = yaml.safe_dump(
             frontmatter,
             sort_keys=False,
@@ -842,6 +1425,198 @@ class WikiIndexService:
             },
         )
 
+    @staticmethod
+    async def _resolve_user_ref(
+        session: AsyncSession,
+        token: str | int | None,
+    ) -> User | None:
+        clean = _normalize_owner_token(token)
+        if not clean:
+            return None
+        if clean.isdigit():
+            uid = int(clean)
+            if uid > 0:
+                by_id = await session.get(User, uid)
+                if by_id is not None and by_id.username != "guest":
+                    return by_id
+        return (
+            await session.execute(
+                select(User).where(
+                    func.lower(User.username) == clean.lower(),
+                    User.username != "guest",
+                )
+            )
+        ).scalars().first()
+
+    @classmethod
+    async def list_collaborators(
+        cls,
+        session: AsyncSession,
+        slug: str,
+    ) -> list[WikiCollaboratorView]:
+        safe_slug = slugify_wiki_id(slug, fallback="")
+        if not safe_slug:
+            return []
+        rows = (
+            await session.execute(
+                select(WikiCollaborator, User)
+                .join(User, WikiCollaborator.user_id == User.id)
+                .where(WikiCollaborator.wiki_page_id == safe_slug)
+                .order_by(User.username.asc())
+            )
+        ).all()
+        return [WikiCollaboratorView(collaborator=r[0], user=r[1]) for r in rows]
+
+    @classmethod
+    async def sync_page_access_to_disk(
+        cls,
+        session: AsyncSession,
+        page_or_slug: WikiPage | str,
+        *,
+        commit: bool = True,
+    ) -> WikiPage | None:
+        """Synchronize DB `WikiPage.visibility`, `owner_user_id`, and `WikiCollaborator` rows back to YAML frontmatter on disk."""
+        page = (
+            page_or_slug
+            if isinstance(page_or_slug, WikiPage)
+            else await session.get(WikiPage, slugify_wiki_id(str(page_or_slug), fallback=""))
+        )
+        if page is None:
+            return None
+        doc = cls.read_page_document(page.slug)
+        if doc is None:
+            return page
+
+        valid_cats = {c.slug for c in await cls.list_categories(session)}
+        owner_user = await session.get(User, page.owner_user_id) if page.owner_user_id else None
+        collab_views = await cls.list_collaborators(session, page.slug)
+
+        doc.visibility = normalize_wiki_visibility(page.visibility)
+        doc.owner = (
+            owner_user.username
+            if (owner_user is not None and owner_user.username != "guest")
+            else None
+        )
+        doc.collaborators = [
+            ParsedWikiCollaboratorRef(
+                user=cv.user.username,
+                access_level=cv.collaborator.normalized_access_level,
+            )
+            for cv in collab_views
+            if cv.user.username != "guest" and cv.user.id != page.owner_user_id
+        ]
+
+        serialized = cls.serialize_markdown_document(doc, valid_categories=valid_cats)
+        md_path = cls.resolve_page_path(page.slug)
+        tmp_path = md_path.with_suffix(".md.tmp")
+        tmp_path.write_text(serialized, encoding="utf-8")
+        tmp_path.replace(md_path)
+        st = md_path.stat()
+        page.file_mtime_ns = int(st.st_mtime_ns)
+        cls._wiki_file_signatures[str(md_path.resolve())] = (
+            int(st.st_mtime_ns),
+            int(st.st_size),
+        )
+        session.add(page)
+        await session.flush()
+        if commit:
+            await session.commit()
+            await session.refresh(page)
+        return page
+
+    @classmethod
+    async def set_page_visibility(
+        cls,
+        session: AsyncSession,
+        slug: str,
+        visibility: str,
+        *,
+        owner_user_id: int | None = None,
+    ) -> WikiPage:
+        safe_slug = slugify_wiki_id(slug, fallback="")
+        page = await session.get(WikiPage, safe_slug) if safe_slug else None
+        if page is None:
+            raise ValueError("wiki_page_not_found")
+        page.visibility = normalize_wiki_visibility(visibility, strict=True)
+        if owner_user_id is not None and owner_user_id > 0:
+            page.owner_user_id = owner_user_id
+        session.add(page)
+        await session.flush()
+        synced = await cls.sync_page_access_to_disk(session, page, commit=True)
+        return synced or page
+
+    @classmethod
+    async def add_collaborator(
+        cls,
+        session: AsyncSession,
+        slug: str,
+        *,
+        user_id: int,
+        access_level: str = "editor",
+    ) -> WikiCollaborator:
+        safe_slug = slugify_wiki_id(slug, fallback="")
+        page = await session.get(WikiPage, safe_slug) if safe_slug else None
+        if page is None:
+            raise ValueError("wiki_page_not_found")
+        user = await session.get(User, user_id)
+        if user is None or not user.is_active or user.username == "guest":
+            raise ValueError("user_not_found")
+        if page.owner_user_id is not None and page.owner_user_id == user_id:
+            raise ValueError("owner_is_already_member")
+        norm_lvl = normalize_wiki_access_level(access_level, strict=True)
+        existing = (
+            await session.execute(
+                select(WikiCollaborator).where(
+                    WikiCollaborator.wiki_page_id == safe_slug,
+                    WikiCollaborator.user_id == user_id,
+                )
+            )
+        ).scalars().first()
+        if existing is not None:
+            existing.access_level = norm_lvl
+            session.add(existing)
+            await session.flush()
+            await cls.sync_page_access_to_disk(session, page, commit=True)
+            await session.refresh(existing)
+            return existing
+        collab = WikiCollaborator(
+            wiki_page_id=safe_slug,
+            user_id=user_id,
+            access_level=norm_lvl,
+        )
+        session.add(collab)
+        await session.flush()
+        await cls.sync_page_access_to_disk(session, page, commit=True)
+        await session.refresh(collab)
+        return collab
+
+    @classmethod
+    async def remove_collaborator(
+        cls,
+        session: AsyncSession,
+        slug: str,
+        *,
+        user_id: int,
+    ) -> bool:
+        safe_slug = slugify_wiki_id(slug, fallback="")
+        page = await session.get(WikiPage, safe_slug) if safe_slug else None
+        if page is None:
+            return False
+        existing = (
+            await session.execute(
+                select(WikiCollaborator).where(
+                    WikiCollaborator.wiki_page_id == safe_slug,
+                    WikiCollaborator.user_id == user_id,
+                )
+            )
+        ).scalars().first()
+        if existing is None:
+            return False
+        await session.delete(existing)
+        await session.flush()
+        await cls.sync_page_access_to_disk(session, page, commit=True)
+        return True
+
     @classmethod
     async def _upsert_parsed_page_in_db(
         cls,
@@ -850,12 +1625,22 @@ class WikiIndexService:
         *,
         file_mtime_ns: int = 0,
     ) -> WikiPage:
+        owner_user = await cls._resolve_user_ref(session, doc.owner)
+        owner_uid = (
+            int(owner_user.id)
+            if (owner_user is not None and owner_user.id is not None and owner_user.id > 0)
+            else None
+        )
+        norm_vis = normalize_wiki_visibility(doc.visibility)
+
         page = await session.get(WikiPage, doc.slug)
         if page is None:
             page = WikiPage(
                 slug=doc.slug,
                 title=doc.title,
                 page_type=doc.page_type,
+                owner_user_id=owner_uid,
+                visibility=norm_vis,
                 tags=list(doc.tags),
                 linked_item_ids=list(doc.linked_item_ids),
                 linked_project_ids=list(doc.linked_project_ids),
@@ -868,6 +1653,8 @@ class WikiIndexService:
         else:
             page.title = doc.title
             page.page_type = doc.page_type
+            page.owner_user_id = owner_uid
+            page.visibility = norm_vis
             page.tags = list(doc.tags)
             page.linked_item_ids = list(doc.linked_item_ids)
             page.linked_project_ids = list(doc.linked_project_ids)
@@ -877,6 +1664,27 @@ class WikiIndexService:
             page.updated_at = doc.updated_at
 
         await session.flush()
+
+        await session.execute(
+            delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == doc.slug)
+        )
+        seen_collab_uids: set[int] = set()
+        for c_ref in doc.collaborators:
+            c_user = await cls._resolve_user_ref(session, c_ref.user)
+            if c_user is None or c_user.id is None or c_user.id <= 0:
+                continue
+            if owner_uid is not None and c_user.id == owner_uid:
+                continue
+            if c_user.id in seen_collab_uids:
+                continue
+            seen_collab_uids.add(c_user.id)
+            session.add(
+                WikiCollaborator(
+                    wiki_page_id=doc.slug,
+                    user_id=int(c_user.id),
+                    access_level=normalize_wiki_access_level(c_ref.access_level),
+                )
+            )
 
         await session.execute(
             delete(WikiLink).where(WikiLink.source_slug == doc.slug)
@@ -1046,6 +1854,9 @@ class WikiIndexService:
         removed = 0
         for stale_slug in set(existing_pages.keys()) - disk_slugs:
             await session.execute(
+                delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == stale_slug)
+            )
+            await session.execute(
                 delete(WikiLink).where(WikiLink.source_slug == stale_slug)
             )
             await session.execute(
@@ -1112,6 +1923,10 @@ class WikiIndexService:
         slug: str | None = None,
         original_slug: str | None = None,
         page_type: str = WikiPageType.GENERAL.value,
+        visibility: str | None = None,
+        owner: str | int | None = None,
+        owner_user_id: int | None = None,
+        collaborators: Any = None,
         tags: list[str] | str | None = None,
         linked_item_ids: list[int] | str | None = None,
         linked_project_ids: list[int] | str | None = None,
@@ -1124,13 +1939,83 @@ class WikiIndexService:
 
         valid_cats = {c.slug for c in await cls.list_categories(session)}
         resolved_slug = slugify_wiki_id(slug or clean_title, fallback="note")
+        orig_clean = slugify_wiki_id(original_slug, fallback="") if original_slug else ""
         md_path = cls.resolve_page_path(resolved_slug)
+
+        lookup_slug = orig_clean or resolved_slug
+        existing_page = await session.get(WikiPage, lookup_slug)
+        existing_doc = cls.read_page_document(lookup_slug)
+
+        # Resolve effective owner (explicit -> existing DB/frontmatter -> None)
+        resolved_owner_user: User | None = None
+        explicit_owner_tok = owner_user_id if owner_user_id is not None else owner
+        if explicit_owner_tok is not None:
+            resolved_owner_user = await cls._resolve_user_ref(session, explicit_owner_tok)
+        elif existing_page is not None and existing_page.owner_user_id is not None:
+            resolved_owner_user = await session.get(User, existing_page.owner_user_id)
+        elif existing_doc is not None and existing_doc.owner:
+            resolved_owner_user = await cls._resolve_user_ref(session, existing_doc.owner)
+
+        effective_owner_name = (
+            resolved_owner_user.username
+            if (resolved_owner_user is not None and resolved_owner_user.username != "guest")
+            else (_normalize_owner_token(explicit_owner_tok) if explicit_owner_tok is not None and not str(explicit_owner_tok).strip().isdigit() else (existing_doc.owner if existing_doc and existing_page is None else None))
+        )
+
+        # Resolve effective visibility (explicit -> existing DB/frontmatter -> "public")
+        if visibility is not None and str(visibility).strip():
+            effective_vis = normalize_wiki_visibility(visibility, strict=True)
+        elif existing_page is not None:
+            effective_vis = normalize_wiki_visibility(existing_page.visibility)
+        elif existing_doc is not None:
+            effective_vis = normalize_wiki_visibility(existing_doc.visibility)
+        else:
+            effective_vis = "public"
+
+        # Resolve effective collaborators (canonicalize user IDs -> usernames for portable YAML)
+        canonical_collabs: list[ParsedWikiCollaboratorRef] = []
+        if collaborators is not None:
+            raw_refs = _normalize_collaborator_refs(collaborators)
+            seen_names: set[str] = set()
+            for cref in raw_refs:
+                u_obj = await cls._resolve_user_ref(session, cref.user)
+                uname = u_obj.username if u_obj is not None else cref.user
+                if not uname or uname.lower() == "guest":
+                    continue
+                if effective_owner_name and uname.lower() == effective_owner_name.lower():
+                    continue
+                low_u = uname.lower()
+                if low_u in seen_names:
+                    continue
+                seen_names.add(low_u)
+                canonical_collabs.append(
+                    ParsedWikiCollaboratorRef(
+                        user=uname,
+                        access_level=normalize_wiki_access_level(cref.access_level),
+                    )
+                )
+        elif existing_page is not None:
+            existing_cviews = await cls.list_collaborators(session, existing_page.slug)
+            canonical_collabs = [
+                ParsedWikiCollaboratorRef(
+                    user=cv.user.username,
+                    access_level=cv.collaborator.normalized_access_level,
+                )
+                for cv in existing_cviews
+                if cv.user.username != "guest"
+                and (not effective_owner_name or cv.user.username.lower() != effective_owner_name.lower())
+            ]
+        elif existing_doc is not None:
+            canonical_collabs = list(existing_doc.collaborators)
 
         # Build merged document (frontmatter metadata + inline wikilinks from body)
         draft_doc = ParsedWikiDocument(
             slug=resolved_slug,
             title=clean_title[:240],
             page_type=normalize_page_type(page_type, valid_categories=valid_cats),
+            visibility=effective_vis,
+            owner=effective_owner_name,
+            collaborators=canonical_collabs,
             tags=_normalize_str_list(tags),
             linked_item_ids=_normalize_int_list(linked_item_ids),
             linked_project_ids=_normalize_int_list(linked_project_ids),
@@ -1149,12 +2034,14 @@ class WikiIndexService:
         serialized = cls.serialize_markdown_document(final_doc, valid_categories=valid_cats)
 
         # Handle slug rename cleanly on disk & in SQLite
-        orig_clean = slugify_wiki_id(original_slug, fallback="") if original_slug else ""
         if orig_clean and orig_clean != resolved_slug:
             old_path = cls.resolve_page_path(orig_clean)
             cls._wiki_file_signatures.pop(str(old_path.resolve()), None)
             if old_path.exists():
                 old_path.unlink()
+            await session.execute(
+                delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == orig_clean)
+            )
             await session.execute(delete(WikiLink).where(WikiLink.source_slug == orig_clean))
             await session.execute(delete(WikiPage).where(WikiPage.slug == orig_clean))
             await session.execute(
@@ -1190,6 +2077,9 @@ class WikiIndexService:
             md_path.unlink()
 
         page = await session.get(WikiPage, safe_slug)
+        await session.execute(
+            delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == safe_slug)
+        )
         await session.execute(delete(WikiLink).where(WikiLink.source_slug == safe_slug))
         if page is not None:
             existed = True
@@ -1210,6 +2100,7 @@ class WikiIndexService:
         filename: str,
         content_text: str,
         overwrite: bool = True,
+        fallback_owner_user_id: int | None = None,
     ) -> WikiPage:
         """Import an uploaded `.md` / `.markdown` file, parsing OKF YAML frontmatter if present."""
         clean_name = Path(filename or "imported-note.md").name
@@ -1233,12 +2124,19 @@ class WikiIndexService:
                 target_slug = f"{base_slug}-{suffix}"
                 suffix += 1
 
+        eff_owner: str | int | None = parsed.owner
+        if eff_owner is None and fallback_owner_user_id is not None and fallback_owner_user_id > 0:
+            eff_owner = fallback_owner_user_id
+
         return await cls.save_page(
             session,
             slug=target_slug,
             title=parsed.title,
             body=parsed.body,
             page_type=parsed.page_type,
+            visibility=parsed.visibility,
+            owner=eff_owner,
+            collaborators=parsed.collaborators,
             tags=parsed.tags,
             linked_item_ids=parsed.linked_item_ids,
             linked_project_ids=parsed.linked_project_ids,
@@ -1459,20 +2357,30 @@ class WikiIndexService:
         *,
         page_type: str | None = None,
         tag: str | None = None,
+        current_user: CurrentUserContext | User | None = None,
     ) -> list[WikiPage]:
         valid_cats = {c.slug for c in await cls.list_categories(session)}
         stmt = select(WikiPage).order_by(WikiPage.updated_at.desc(), WikiPage.title.asc())
         if page_type and page_type in valid_cats:
             stmt = stmt.where(WikiPage.page_type == page_type)
         pages = list((await session.execute(stmt)).scalars().all())
+        if current_user is not None:
+            pages = await WikiAccessService.filter_readable_pages(session, pages, current_user)
         if tag and tag.strip():
             needle = tag.strip().lower()
             pages = [p for p in pages if any(str(t).lower() == needle for t in (p.tags or []))]
         return pages
 
     @classmethod
-    async def list_all_tags(cls, session: AsyncSession) -> list[tuple[str, int]]:
-        pages = (await session.execute(select(WikiPage))).scalars().all()
+    async def list_all_tags(
+        cls,
+        session: AsyncSession,
+        *,
+        current_user: CurrentUserContext | User | None = None,
+    ) -> list[tuple[str, int]]:
+        pages = list((await session.execute(select(WikiPage))).scalars().all())
+        if current_user is not None:
+            pages = await WikiAccessService.filter_readable_pages(session, pages, current_user)
         counts: dict[str, int] = {}
         display: dict[str, str] = {}
         for p in pages:
@@ -1498,6 +2406,7 @@ class WikiIndexService:
         page_type: str | None = None,
         tag: str | None = None,
         limit: int = 30,
+        current_user: CurrentUserContext | User | None = None,
     ) -> list[WikiSearchHit]:
         """Full-text search across LMWiki pages and static app user guides via SQLite FTS5."""
         await cls._ensure_fts_table(session)
@@ -1505,7 +2414,9 @@ class WikiIndexService:
         if not fts_expr:
             return []
 
-        params: dict[str, Any] = {"fts_query": fts_expr, "lim": max(1, min(limit, 100))}
+        target_limit = max(1, min(limit, 100))
+        fetch_limit = min(300, max(target_limit * 4, 80)) if current_user is not None else target_limit
+        params: dict[str, Any] = {"fts_query": fts_expr, "lim": fetch_limit}
         where_clauses = ["document_index MATCH :fts_query"]
         if source_type in ("wiki", "user_guide"):
             where_clauses.append("source_type = :source_type")
@@ -1529,17 +2440,44 @@ class WikiIndexService:
         rows = (await session.execute(text(sql), params)).all()
         wiki_slugs = [str(r[2]) for r in rows if r[1] == "wiki"]
         pages_by_slug: dict[str, WikiPage] = {}
+        readable_wiki_slugs: set[str] | None = None
+        can_read_static_guides = True
+
         if wiki_slugs:
-            page_rows = (
-                await session.execute(select(WikiPage).where(WikiPage.slug.in_(wiki_slugs)))
-            ).scalars().all()
+            page_rows = list(
+                (
+                    await session.execute(select(WikiPage).where(WikiPage.slug.in_(wiki_slugs)))
+                )
+                .scalars()
+                .all()
+            )
             pages_by_slug = {p.slug: p for p in page_rows}
+            if current_user is not None:
+                readable_pages = await WikiAccessService.filter_readable_pages(
+                    session, page_rows, current_user
+                )
+                readable_wiki_slugs = {p.slug for p in readable_pages}
+
+        if current_user is not None:
+            if readable_wiki_slugs is None:
+                readable_wiki_slugs = set()
+            can_read_static_guides = await WikiAccessService.can_read_guides(session, current_user)
 
         valid_cats = {c.slug for c in await cls.list_categories(session)}
         tag_needle = tag.strip().lower() if (tag and tag.strip()) else ""
         hits: list[WikiSearchHit] = []
         for doc_id, s_type, slug, title, raw_snip, raw_tags, score, raw_body in rows:
-            page_obj = pages_by_slug.get(slug) if s_type == "wiki" else None
+            if s_type == "wiki":
+                page_obj = pages_by_slug.get(slug)
+                if page_obj is None:
+                    continue
+                if readable_wiki_slugs is not None and slug not in readable_wiki_slugs:
+                    continue
+            else:
+                page_obj = None
+                if not can_read_static_guides:
+                    continue
+
             eff_type = page_obj.page_type if page_obj is not None else "guide"
             if page_type and page_type in valid_cats:
                 if s_type != "wiki" or eff_type != page_type:
@@ -1581,9 +2519,89 @@ class WikiIndexService:
                     section_title=sec_title,
                     section_anchor=sec_anchor,
                     context_snippets=ctx_snippets,
+                    visibility=(
+                        normalize_wiki_visibility(page_obj.visibility)
+                        if page_obj is not None
+                        else "public"
+                    ),
                 )
             )
+            if len(hits) >= target_limit:
+                break
         return hits
+
+    @classmethod
+    async def search_wiki(
+        cls,
+        session: AsyncSession,
+        query: str,
+        user: CurrentUserContext | User | None = None,
+        *,
+        source_type: str | None = None,
+        page_type: str | None = None,
+        tag: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """RBAC-filtered Beaker Assistant tool for searching LMWiki notes & user guides via FTS5."""
+        await cls.sync_all(session)
+        hits = await cls.search_knowledge(
+            session,
+            query,
+            source_type=source_type,
+            page_type=page_type,
+            tag=tag,
+            limit=limit,
+            current_user=user,
+        )
+        return [
+            {
+                "doc_id": h.doc_id,
+                "source_type": h.source_type,
+                "slug": h.slug,
+                "title": h.title,
+                "page_type": h.page_type,
+                "visibility": h.visibility,
+                "tags": list(h.tags),
+                "snippet": re.sub(r"</?mark>", "", str(h.snippet_html)),
+            }
+            for h in hits
+        ]
+
+    @classmethod
+    async def get_wiki_page(
+        cls,
+        session: AsyncSession,
+        slug: str,
+        user: CurrentUserContext | User | None = None,
+    ) -> dict[str, Any] | None:
+        """RBAC-filtered Beaker Assistant tool returning a single LMWiki note if `can_read(page, user)`."""
+        await cls.sync_all(session)
+        safe_slug = slugify_wiki_id(slug, fallback="")
+        if not safe_slug:
+            return None
+        page = await session.get(WikiPage, safe_slug)
+        if page is None:
+            return None
+        if not await WikiAccessService.can_read(session, page, user):
+            return None
+        doc = cls.read_page_document(safe_slug)
+        if doc is None:
+            return None
+        return {
+            "slug": page.slug,
+            "title": page.title,
+            "page_type": page.page_type,
+            "visibility": normalize_wiki_visibility(page.visibility),
+            "owner": doc.owner,
+            "owner_user_id": page.owner_user_id,
+            "tags": list(page.tags or []),
+            "linked_item_ids": list(page.linked_item_ids or []),
+            "linked_project_ids": list(page.linked_project_ids or []),
+            "linked_location_ids": list(page.linked_location_ids or []),
+            "sources": list(page.sources or []),
+            "body": doc.body,
+            "updated_at": page.updated_at.isoformat() if page.updated_at else None,
+        }
 
     @classmethod
     async def get_guide_fallback_suggestions(
@@ -1704,7 +2722,13 @@ class WikiIndexService:
         )
 
     @classmethod
-    async def get_backlinks_for_page(cls, session: AsyncSession, target_slug: str) -> list[WikiPage]:
+    async def get_backlinks_for_page(
+        cls,
+        session: AsyncSession,
+        target_slug: str,
+        *,
+        current_user: CurrentUserContext | User | None = None,
+    ) -> list[WikiPage]:
         clean = slugify_wiki_id(target_slug, fallback="")
         if not clean:
             return []
@@ -1725,6 +2749,8 @@ class WikiIndexService:
             if p.slug not in seen:
                 seen.add(p.slug)
                 deduped.append(p)
+        if current_user is not None:
+            deduped = await WikiAccessService.filter_readable_pages(session, deduped, current_user)
         return deduped
 
     @classmethod
@@ -1733,6 +2759,8 @@ class WikiIndexService:
         session: AsyncSession,
         target_type: str,
         entity_id: int,
+        *,
+        current_user: CurrentUserContext | User | None = None,
     ) -> list[WikiPage]:
         if target_type not in (
             WikiTargetType.ITEM.value,
@@ -1756,6 +2784,8 @@ class WikiIndexService:
             if p.slug not in seen:
                 seen.add(p.slug)
                 deduped.append(p)
+        if current_user is not None:
+            deduped = await WikiAccessService.filter_readable_pages(session, deduped, current_user)
         return deduped
 
     @classmethod
@@ -1771,6 +2801,7 @@ class WikiIndexService:
         t: Callable[..., str] | None = None,
         page_slug: str | None = None,
         interactive_tasks: bool = False,
+        current_user: CurrentUserContext | User | None = None,
     ) -> tuple[Markup, RenderedEntityCards]:
         """
         Render Markdown body into safe HTML while resolving `[[slug]]`, `[[item:<id>]]`,
@@ -1800,11 +2831,24 @@ class WikiIndexService:
                     wiki_slugs.append(lnk.target_id)
 
         existing_wiki: dict[str, WikiPage] = {}
+        unreadable_wiki_slugs: set[str] = set()
         if wiki_slugs:
-            w_rows = (
-                await session.execute(select(WikiPage).where(WikiPage.slug.in_(wiki_slugs)))
-            ).scalars().all()
-            existing_wiki = {p.slug: p for p in w_rows}
+            w_rows = list(
+                (
+                    await session.execute(select(WikiPage).where(WikiPage.slug.in_(wiki_slugs)))
+                )
+                .scalars()
+                .all()
+            )
+            if current_user is not None:
+                readable_rows = await WikiAccessService.filter_readable_pages(
+                    session, w_rows, current_user
+                )
+                readable_set = {p.slug for p in readable_rows}
+                existing_wiki = {p.slug: p for p in readable_rows}
+                unreadable_wiki_slugs = {p.slug for p in w_rows if p.slug not in readable_set}
+            else:
+                existing_wiki = {p.slug: p for p in w_rows}
 
         item_summaries: dict[int, ItemSummaryView] = {}
         for iid in item_ids:
@@ -1915,6 +2959,12 @@ class WikiIndexService:
                 return (
                     f'<a href="/wiki/{escape(w_page.slug)}" class="wiki-link-pill" '
                     f'data-wiki-slug="{escape(w_page.slug)}">{lbl}</a>'
+                )
+            if parsed.target_id in unreadable_wiki_slugs:
+                lbl = escape(parsed.label or parsed.target_id)
+                return (
+                    f'<span class="wiki-link-pill wiki-link-restricted mono" '
+                    f'data-wiki-slug="{escape(parsed.target_id)}">{lbl}</span>'
                 )
             if parsed.target_id in ("user_guide_en", "user_guide_de"):
                 lbl = escape(parsed.label or parsed.target_id)
@@ -2301,3 +3351,62 @@ def _render_markdown_blocks(
         out.append(f"<p>{'<br>'.join(p_lines)}</p>")
 
     return "\n".join(out)
+
+
+async def search_wiki(
+    session_or_query: AsyncSession | str,
+    query_or_user: str | CurrentUserContext | User | None = None,
+    user: CurrentUserContext | User | None = None,
+    *,
+    source_type: str | None = None,
+    page_type: str | None = None,
+    tag: str | None = None,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """Assistant tool wrapper for `WikiIndexService.search_wiki` (supports `(session, query, user)` and `(query, user)`)."""
+    if isinstance(session_or_query, AsyncSession):
+        return await WikiIndexService.search_wiki(
+            session_or_query,
+            str(query_or_user or ""),
+            user=user,
+            source_type=source_type,
+            page_type=page_type,
+            tag=tag,
+            limit=limit,
+        )
+    if isinstance(query_or_user, str):
+        raise TypeError("Expected user as second argument when omitting AsyncSession.")
+    factory = get_session_factory()
+    async with factory() as temp_session:
+        return await WikiIndexService.search_wiki(
+            temp_session,
+            session_or_query,
+            user=query_or_user,
+            source_type=source_type,
+            page_type=page_type,
+            tag=tag,
+            limit=limit,
+        )
+
+
+async def get_wiki_page(
+    session_or_slug: AsyncSession | str,
+    slug_or_user: str | CurrentUserContext | User | None = None,
+    user: CurrentUserContext | User | None = None,
+) -> dict[str, Any] | None:
+    """Assistant tool wrapper for `WikiIndexService.get_wiki_page` (supports `(session, slug, user)` and `(slug, user)`)."""
+    if isinstance(session_or_slug, AsyncSession):
+        return await WikiIndexService.get_wiki_page(
+            session_or_slug,
+            str(slug_or_user or ""),
+            user=user,
+        )
+    if isinstance(slug_or_user, str):
+        raise TypeError("Expected user as second argument when omitting AsyncSession.")
+    factory = get_session_factory()
+    async with factory() as temp_session:
+        return await WikiIndexService.get_wiki_page(
+            temp_session,
+            session_or_slug,
+            user=slug_or_user,
+        )

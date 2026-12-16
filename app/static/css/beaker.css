@@ -12543,6 +12543,10 @@ body.kiosk-mode .wiki-task-checkbox {
   grid-column: span 2;
 }
 
+.wiki-fm-full-row {
+  grid-column: 1 / -1;
+}
+
 @media (max-width: 820px) {
   .wiki-frontmatter-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -12550,6 +12554,136 @@ body.kiosk-mode .wiki-task-checkbox {
   .wiki-fm-title {
     grid-column: span 1;
   }
+}
+
+.wiki-visibility-switcher {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wiki-vis-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: var(--touch-min, 44px);
+  min-inline-size: 92px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 0.81rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wiki-vis-seg-btn:hover {
+  color: var(--text-bright);
+  border-color: var(--text-secondary);
+}
+
+.wiki-vis-seg-btn.is-active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-fg);
+  border-color: var(--btn-primary-bg);
+}
+
+body.kiosk-mode .wiki-vis-seg-btn {
+  min-block-size: 48px;
+  padding: 0 14px;
+}
+
+.wiki-shared-collab-panel {
+  margin-top: 2px;
+  padding: 12px;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--border-faint);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wiki-collab-add-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.8fr) minmax(110px, 0.9fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+@media (max-width: 720px) {
+  .wiki-collab-add-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.wiki-collab-add-row select,
+.wiki-collab-add-row button {
+  min-block-size: var(--touch-min, 44px);
+}
+
+.wiki-collab-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.wiki-collab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  flex-wrap: wrap;
+}
+
+.wiki-collab-row + .wiki-collab-row {
+  border-top: 1px solid var(--border-faint);
+}
+
+.wiki-collab-row select,
+.wiki-collab-row button {
+  min-block-size: var(--touch-min, 44px);
+}
+
+.wiki-project-inherit-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-primary);
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.wiki-vis-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  background: transparent;
+}
+
+.wiki-vis-badge svg {
+  flex-shrink: 0;
+}
+
+.wiki-vis-badge-compact {
+  padding: 1px 5px;
+  font-size: 0.67rem;
 }
 
 .wiki-fm-field label {

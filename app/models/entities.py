@@ -318,6 +318,8 @@ class WikiPage(SQLModel, table=True):
     slug: str = Field(primary_key=True, max_length=160)
     title: str = Field(index=True, max_length=240)
     page_type: str = Field(default=WikiPageType.GENERAL.value, index=True, max_length=64)
+    owner_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    visibility: str = Field(default="public", max_length=16, index=True)
     tags: list[str] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
@@ -340,6 +342,23 @@ class WikiPage(SQLModel, table=True):
     )
     file_mtime_ns: int = Field(default=0)
     updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class WikiCollaborator(SQLModel, table=True):
+    __tablename__ = "wiki_collaborators"
+    __table_args__ = (
+        UniqueConstraint("wiki_page_id", "user_id", name="uq_wiki_collaborator"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    wiki_page_id: str = Field(foreign_key="wiki_pages.slug", index=True, max_length=160)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    access_level: str = Field(default="editor", max_length=16)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def normalized_access_level(self) -> Literal["editor", "viewer"]:
+        return "viewer" if (self.access_level or "").strip().lower() == "viewer" else "editor"
 
 
 class WikiLink(SQLModel, table=True):

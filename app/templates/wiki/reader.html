@@ -1,4 +1,6 @@
 <!-- Focused 780px Wiki Reader View with Read / Split / Edit Toggle & ⋯ Menu -->
+{% set allow_edit_page = can_edit_wiki_page if can_edit_wiki_page is defined else can_write_wiki %}
+{% set allow_delete_page = can_delete_wiki_page if can_delete_wiki_page is defined else allow_edit_page %}
 <div
   class="wiki-reader-shell"
   :class="readerMode === 'split' ? 'is-split-mode' : ''"
@@ -22,6 +24,28 @@
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ active_doc.slug }}.md</span>
           {% else %}
             <span class="badge badge-info mono" title="{{ t('wiki.field_category') }}">{{ wiki_cat_label(active_doc.page_type) }}</span>
+            {% set page_vis = ((active_page.visibility if active_page else active_doc.visibility) or "public") | lower %}
+            {% if page_vis == "shared" %}
+              <span
+                class="badge mono wiki-vis-badge"
+                data-wiki-visibility="shared"
+                data-testid="wiki-reader-visibility-badge"
+                title="{{ t('wiki.visibility_shared_hint') }}"
+              >
+                {{ icon("users", size=12) }}
+                <span>{{ t("wiki.visibility_shared") }}</span>
+              </span>
+            {% elif page_vis == "private" %}
+              <span
+                class="badge mono wiki-vis-badge"
+                data-wiki-visibility="private"
+                data-testid="wiki-reader-visibility-badge"
+                title="{{ t('wiki.visibility_private_hint') }}"
+              >
+                {{ icon("lock", size=12) }}
+                <span>{{ t("wiki.visibility_private") }}</span>
+              </span>
+            {% endif %}
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">data/wiki/{{ active_doc.slug }}.md</span>
           {% endif %}
           {% if active_doc.updated_at %}
@@ -44,7 +68,7 @@
 
       {% if not is_static_guide and active_page %}
         <div class="wiki-reader-actions">
-          {% if can_write_wiki %}
+          {% if allow_edit_page %}
             <!-- Inline Read / Split / Edit Toggle -->
             <div class="wiki-mode-switcher wiki-reader-mode-switcher" role="group" aria-label="{{ t('wiki.editor_mode_label') }}" data-testid="wiki-reader-mode-toggle">
               <button
@@ -103,7 +127,7 @@
               @click.outside="actionsMenuOpen = false"
               data-testid="wiki-actions-menu"
             >
-              {% if can_write_wiki %}
+              {% if allow_edit_page %}
                 <a
                   href="/wiki/{{ active_page.slug }}/edit"
                   role="menuitem"
@@ -125,7 +149,7 @@
                 <span>{{ t("wiki.export_md_menu") }}</span>
               </a>
 
-              {% if can_write_wiki %}
+              {% if allow_delete_page %}
                 <div class="wiki-more-sep" role="separator"></div>
                 <button
                   type="button"
@@ -144,7 +168,7 @@
       {% endif %}
     </header>
 
-    {% if can_write_wiki and not is_static_guide and active_page %}
+    {% if allow_delete_page and not is_static_guide and active_page %}
       <div
         x-show="deleteConfirmOpen"
         x-cloak
@@ -221,7 +245,7 @@
     </div>
 
     <!-- Inline Split / Edit Workspace on Opened Note -->
-    {% if can_write_wiki and not is_static_guide and active_page %}
+    {% if allow_edit_page and not is_static_guide and active_page %}
       <form
         x-show="readerMode !== 'read'"
         x-cloak
@@ -236,6 +260,7 @@
       >
         <input type="hidden" name="original_slug" value="{{ active_doc.slug }}">
         <input type="hidden" name="slug" value="{{ active_doc.slug }}">
+        <input type="hidden" name="visibility" value="{{ active_page.visibility or 'public' }}">
         <input type="hidden" name="sources" value="{{ (active_doc.sources or []) | join(', ') }}">
         <input type="hidden" name="linked_item_ids" value="{{ (active_doc.linked_item_ids or []) | join(',') }}">
         <input type="hidden" name="linked_project_ids" value="{{ (active_doc.linked_project_ids or []) | join(',') }}">

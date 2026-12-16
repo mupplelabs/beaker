@@ -74,6 +74,7 @@ from app.services import (
     render_icon,
     require_any_permission,
     require_permission,
+    WikiAccessService,
     WikiIndexService,
 )
 from app.services.backup_service import IMPORTABLE_FIELDS
@@ -171,7 +172,13 @@ async def _base_context(
         domain_counts[norm_k] = domain_counts.get(norm_k, 0) + int(d_cnt or 0)
 
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
-    total_wiki_q = (await session.execute(select(func.count(WikiPage.slug)))).scalar_one()
+    if WikiAccessService._is_unrestricted(current_user):
+        total_wiki_q = (await session.execute(select(func.count(WikiPage.slug)))).scalar_one()
+    else:
+        all_wiki_rows = list((await session.execute(select(WikiPage))).scalars().all())
+        total_wiki_q = len(
+            await WikiAccessService.filter_readable_pages(session, all_wiki_rows, current_user)
+        )
     wiki_categories_list = await WikiIndexService.list_categories(session)
     wiki_category_labels: dict[str, str] = {
         c.slug: c.display_name(locale) for c in wiki_categories_list
@@ -572,7 +579,12 @@ async def omni_search_htmx(
         matched_locations = matched_locations[:6]
         locale = await _resolve_view_locale(request, session, current_user)
         matched_items = (await InventoryService.search_items(session, query=clean_q, locale=locale))[:8]
-        matched_wiki = (await WikiIndexService.search_knowledge(session, clean_q, limit=5))
+        matched_wiki = await WikiIndexService.search_knowledge(
+            session,
+            clean_q,
+            limit=5,
+            current_user=current_user,
+        )
     else:
         matched_wiki = []
 
@@ -3050,10 +3062,11 @@ async def _render_item_drawer_response(
         session,
         WikiTargetType.ITEM.value,
         item_id,
+        current_user=current_user,
     )
     can_write_wiki = (
         current_user.role.name != "guest"
-        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+        and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
     )
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
@@ -3220,10 +3233,11 @@ async def item_detail_view(
         session,
         WikiTargetType.ITEM.value,
         item_id,
+        current_user=current_user,
     )
     can_write_wiki = (
         current_user.role.name != "guest"
-        and current_user.has_any_permission("item:create", "item:update", "system:admin")
+        and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
     )
     can_edit = current_user.has_any_permission("item:update", "location:manage")
     is_edit = (
@@ -3507,6 +3521,9 @@ def _build_admin_permission_groups(
         "project:read_public",
         "project:read",
         "project:use",
+        "wiki:read",
+        "wiki:write",
+        "wiki:manage_categories",
         "ai:approve_category",
         "dataset:contribute",
     )
