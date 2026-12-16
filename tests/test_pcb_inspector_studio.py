@@ -78,6 +78,24 @@ async def test_pcb_entry_has_no_redundant_buttons_or_presets(pcb_client: AsyncCl
     assert 'data-testid="pcb-toggle-hint-btn"' in body
     assert 'data-testid="pcb-new-board-btn"' in body
 
+    # Single compact 44px (h-11) topbar + live analysis overlay + AbortController cancel button
+    assert 'class="pcb-studio-topbar h-11"' in body
+    assert 'data-testid="pcb-analysis-overlay"' in body
+    assert 'data-testid="pcb-analysis-step-text"' in body
+    assert 'data-testid="pcb-cancel-analysis-btn"' in body
+
+    # Duplicate bottom ROI CTA removed; pager moved up into canvas toolbar
+    assert 'data-testid="pcb-status-analyze-region-btn"' not in body
+    toolbar_block = body.split('<div class="pcb-canvas-toolbar"', 1)[1].split('<div class="pcb-stage-frame">', 1)[0]
+    assert 'data-testid="pcb-pager-prev"' in toolbar_block
+    assert 'data-testid="pcb-pager-group-cycle"' in toolbar_block
+    assert 'data-testid="pcb-pager-next"' in toolbar_block
+    assert 'data-testid="pcb-analyze-region-btn"' in toolbar_block
+
+    bottom_dock_block = body.split('data-testid="pcb-silkscreen-strip"', 1)[1].split("</section>", 1)[0]
+    assert 'data-testid="pcb-pager-prev"' not in bottom_dock_block
+    assert "analyzeZoomRegion" not in bottom_dock_block
+
     # Quick Board Profiles & duplicate Capture/Upload bars removed from workspace DOM
     ws_html = body.split('data-testid="pcb-inspector-workspace"', 1)[1]
     assert "pcb-preset-bar" not in ws_html
@@ -330,3 +348,157 @@ async def test_pcb_box_measurements_and_auto_resume_across_navigation(
     fresh_boot = _extract_bootstrap_json(fresh_resp.text)
     assert fresh_boot["initial_analysis"] is None
     assert any(sa["id"] == aid for sa in fresh_boot["saved_analyses"])
+
+
+@pytest.mark.anyio
+async def test_pcb_roi_iou_045_dedup_and_concrete_designators_no_question_placeholders(
+    pcb_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("LLM_API_KEY", "test-gemini-key")
+    get_settings.cache_clear()
+
+    call_idx = {"n": 0}
+
+    async def _fake_llm(*_args, **_kwargs):
+        call_idx["n"] += 1
+        if call_idx["n"] == 1:
+            return {
+                "board_title": "USB Power Board",
+                "board_revision": "Rev 1.2",
+                "board_summary": "5V to 3.3V regulator stage",
+                "components": [
+                    {
+                        "ocr_text": "1117-33",
+                        "designator": "U1",
+                        "part_name": "AMS1117-3.3",
+                        "mpn": "AMS1117-3.3",
+                        "package": "SOT-223",
+                        "component_class": "ic",
+                        "xmin": 0.20,
+                        "ymin": 0.20,
+                        "xmax": 0.40,
+                        "ymax": 0.40,
+                        "confidence": 0.96,
+                    }
+                ],
+                "silkscreen_markers": [],
+            }
+        # ROI = full [0, 0, 1, 1] for exact IoU math:
+        # 1) Candidate overlapping U1 [0.20..0.40, 0.20..0.40] with [0.20..0.34, 0.20..0.34]:
+        #    inter = 0.14*0.14 = 0.0196, union = 0.04, IoU = 0.49 (> 0.45, < 0.50) -> MUST deduplicate!
+        # 2) Generic placeholders F?, C?, TP? (GND), TP? (unmarked), D? (LED) -> MUST map to concrete names!
+        return {
+            "board_title": "ROI",
+            "board_revision": None,
+            "board_summary": "",
+            "components": [
+                {
+                    "ocr_text": "",
+                    "designator": "U?",
+                    "part_name": "Regulator Body",
+                    "component_class": "ic",
+                    "xmin": 0.20,
+                    "ymin": 0.20,
+                    "xmax": 0.34,
+                    "ymax": 0.34,
+                    "confidence": 0.88,
+                },
+                {
+                    "ocr_text": "500mA",
+                    "designator": "F?",
+                    "part_name": "Polyfuse F?",
+                    "package": "1206",
+                    "component_class": "other",
+                    "xmin": 0.05,
+                    "ymin": 0.10,
+                    "xmax": 0.12,
+                    "ymax": 0.16,
+                    "confidence": 0.91,
+                },
+                {
+                    "ocr_text": "",
+                    "designator": "C?",
+                    "part_name": "Unknown",
+                    "package": "0603",
+                    "value": "100nF",
+                    "component_class": "capacitor",
+                    "xmin": 0.46,
+                    "ymin": 0.22,
+                    "xmax": 0.52,
+                    "ymax": 0.28,
+                    "confidence": 0.90,
+                },
+                {
+                    "ocr_text": "GND",
+                    "designator": "TP?",
+                    "part_name": "Pad?",
+                    "package": "SMD-PAD",
+                    "component_class": "test_point",
+                    "xmin": 0.60,
+                    "ymin": 0.30,
+                    "xmax": 0.66,
+                    "ymax": 0.36,
+                    "confidence": 0.93,
+                },
+                {
+                    "ocr_text": "",
+                    "designator": "TP?",
+                    "part_name": "Copper Test Point",
+                    "package": "SMD-PAD",
+                    "component_class": "test_point",
+                    "xmin": 0.70,
+                    "ymin": 0.30,
+                    "xmax": 0.76,
+                    "ymax": 0.36,
+                    "confidence": 0.92,
+                },
+                {
+                    "ocr_text": "",
+                    "designator": "D?",
+                    "part_name": "Green Power LED",
+                    "package": "0603",
+                    "component_class": "led",
+                    "xmin": 0.80,
+                    "ymin": 0.30,
+                    "xmax": 0.86,
+                    "ymax": 0.36,
+                    "confidence": 0.94,
+                },
+            ],
+            "silkscreen_markers": [],
+        }
+
+    monkeypatch.setattr(LLMService, "call_structured_json", _fake_llm)
+
+    jpg_bytes = _make_pcb_jpeg()
+    init_resp = await pcb_client.post(
+        "/api/pcb-inspector/analyze",
+        files={"file": ("usb_pwr.jpg", jpg_bytes, "image/jpeg")},
+    )
+    assert init_resp.status_code == 200
+    analysis = init_resp.json()["analysis"]
+
+    roi_resp = await pcb_client.post(
+        "/tools/pcb-inspector/analyze-region",
+        json={
+            "analysis_id": analysis["id"],
+            "image_path": analysis["image_path"],
+            "roi": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+        },
+    )
+    assert roi_resp.status_code == 200
+    roi_data = roi_resp.json()
+
+    # IoU 0.49 box against U1 deduplicated; 5 concrete new boxes added
+    assert len(roi_data["added_components"]) == 5
+    designators = [c["designator"] for c in roi_data["components"]]
+    assert all("?" not in d for d in designators)
+    assert "U1" in designators
+    assert "PTC Fuse" in designators
+    assert "SMD Cap" in designators
+    assert "GND Pad" in designators
+    assert "TP1" in designators
+    assert "LED" in designators
+    assert all("?" not in c["part_name"] for c in roi_data["components"])

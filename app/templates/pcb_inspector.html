@@ -20,6 +20,14 @@
   "i18n": {
     "autosave_saving": t("pcb_inspector.autosave_saving"),
     "autosave_saved": t("pcb_inspector.autosave_saved"),
+    "status_analyzing": t("pcb_inspector.status_analyzing"),
+    "analyzing_board_step": t("pcb_inspector.analyzing_board_step"),
+    "analyzing_region_step": t("pcb_inspector.analyzing_region_step"),
+    "cancel_analysis_btn": t("pcb_inspector.cancel_analysis_btn"),
+    "analysis_cancelled_msg": t("pcb_inspector.analysis_cancelled_msg"),
+    "roi_zero_new_msg": t("pcb_inspector.roi_zero_new_msg"),
+    "roi_added_msg": t("pcb_inspector.roi_added_msg"),
+    "board_zero_new_msg": t("pcb_inspector.board_zero_new_msg"),
     "analyze_region_btn": t("pcb_inspector.analyze_region_btn"),
     "analyzing_region_btn": t("pcb_inspector.analyzing_region_btn")
   }
@@ -36,9 +44,9 @@
   @blur.window="spacePressed = false"
   @resize.window="onWindowResize()"
 >
-  <!-- Feedback Banners -->
+  <!-- Feedback Toast / Banners -->
   <template x-if="errorMsg">
-    <div class="alert-banner alert-banner-amber" role="alert" style="margin-bottom: 8px;">
+    <div class="alert-banner alert-banner-amber pcb-toast-banner" data-testid="pcb-error-banner" role="alert">
       <strong style="display: inline-flex; align-items: center; gap: 6px;">
         {{ icon("alert-triangle", size=16) }}
         <span x-text="errorMsg"></span>
@@ -49,9 +57,19 @@
     </div>
   </template>
   <template x-if="statusMsg">
-    <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 8px;">
+    <div
+      class="alert-banner pcb-toast-banner"
+      :class="toastKind === 'warning' ? 'alert-banner-amber' : 'alert-banner-emerald'"
+      data-testid="pcb-status-banner"
+      role="status"
+    >
       <strong style="display: inline-flex; align-items: center; gap: 6px;">
-        {{ icon("check-circle", size=16) }}
+        <template x-if="toastKind === 'warning'">
+          <span>{{ icon("alert-triangle", size=16) }}</span>
+        </template>
+        <template x-if="toastKind !== 'warning'">
+          <span>{{ icon("check-circle", size=16) }}</span>
+        </template>
         <span x-text="statusMsg"></span>
       </strong>
       <button type="button" class="btn btn-icon-compact" @click="statusMsg = ''" aria-label="{{ t('common.close') }}">
@@ -148,12 +166,12 @@
       <!-- Single Clean Capture Dropzone -->
       <div
         class="pcb-entry-dropzone"
-        :class="{ 'is-dragover': dropHover, 'is-busy': analyzing }"
+        :class="{ 'is-dragover': dropHover, 'is-busy': isAnalyzing }"
         data-testid="pcb-entry-dropzone"
         @dragover.prevent="dropHover = true"
         @dragleave.prevent="dropHover = false"
         @drop.prevent="onFileDrop($event)"
-        @click="if (!analyzing) $refs.pcbFileInput.click()"
+        @click="if (!isAnalyzing) $refs.pcbFileInput.click()"
       >
         <input
           type="file"
@@ -163,32 +181,46 @@
           @change="onFileSelected($event, true)"
         >
         <div class="pcb-entry-dropzone-icon" aria-hidden="true">
-          {{ icon("camera", size=24) }}
+          <span x-show="!isAnalyzing">{{ icon("camera", size=24) }}</span>
+          <span class="pcb-analysis-spinner" x-show="isAnalyzing" x-cloak></span>
         </div>
-        <p class="pcb-entry-dropzone-title" x-text="analyzing ? '{{ t("pcb_inspector.analyzing_btn") }}' : '{{ t("pcb_inspector.dropzone_title") }}'"></p>
-        <p class="pcb-entry-dropzone-hint">{{ t("pcb_inspector.dropzone_hint") }}</p>
+        <p class="pcb-entry-dropzone-title" x-text="isAnalyzing ? analysisStepLabel : '{{ t("pcb_inspector.dropzone_title") }}'"></p>
+        <p class="pcb-entry-dropzone-hint" x-show="!isAnalyzing">{{ t("pcb_inspector.dropzone_hint") }}</p>
 
         <div class="pcb-entry-dropzone-actions" @click.stop>
           <button
             type="button"
             class="btn btn-primary pcb-touch-btn"
             data-testid="pcb-upload-camera-btn"
-            :disabled="analyzing"
+            :disabled="isAnalyzing"
+            x-show="!isAnalyzing"
             @click="$refs.pcbFileInput.click()"
           >
             {{ icon("camera", size=16) }}
-            <span x-text="analyzing ? '{{ t("pcb_inspector.analyzing_btn") }}' : '{{ t("pcb_inspector.upload_or_camera_btn") }}'"></span>
+            <span>{{ t("pcb_inspector.upload_or_camera_btn") }}</span>
           </button>
 
           <button
             type="button"
             class="btn pcb-touch-btn"
             data-testid="pcb-webcam-btn"
-            :disabled="analyzing"
+            :disabled="isAnalyzing"
+            x-show="!isAnalyzing"
             @click="toggleWebcam()"
           >
             {{ icon("scan", size=16) }}
             <span x-text="webcamOpen ? '{{ t("common.close") }}' : '{{ t("pcb_inspector.webcam_btn") }}'"></span>
+          </button>
+
+          <button
+            type="button"
+            class="btn pcb-cancel-analysis-btn"
+            x-show="isAnalyzing"
+            x-cloak
+            @click.stop="cancelAnalysis()"
+          >
+            <span>✕</span>
+            <span>{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
           </button>
         </div>
       </div>
@@ -252,10 +284,10 @@
           type="submit"
           class="btn btn-primary pcb-touch-btn"
           data-testid="pcb-analyze-submit-btn"
-          :disabled="analyzing || (!boardQuery.trim() && !selectedFile && !stagedDataUrl && !imagePath)"
+          :disabled="isAnalyzing || (!boardQuery.trim() && !selectedFile && !stagedDataUrl && !stagedBlobUrl && !imagePath)"
         >
           {{ icon("sparkles", size=16) }}
-          <span x-text="analyzing ? '{{ t("pcb_inspector.analyzing_btn") }}' : '{{ t("pcb_inspector.analyze_btn") }}'"></span>
+          <span x-text="isAnalyzing ? analysisStepLabel : '{{ t("pcb_inspector.analyze_btn") }}'"></span>
         </button>
       </form>
     </div>
@@ -271,12 +303,12 @@
     x-cloak
     data-testid="pcb-studio-workspace"
   >
-    <!-- Compact Workspace Header Bar (Analogous to Component Review Inspector) -->
-    <header class="pcb-studio-topbar">
+    <!-- Single-Line 44px Compact Workspace Header Bar (Analogous to Component Review Inspector) -->
+    <header class="pcb-studio-topbar h-11" data-testid="pcb-studio-topbar">
       <div class="pcb-studio-topbar-left">
         <button
           type="button"
-          class="btn pcb-touch-btn pcb-back-new-btn"
+          class="btn pcb-header-btn pcb-back-new-btn"
           data-testid="pcb-new-board-btn"
           @click="startNewSession()"
         >
@@ -284,37 +316,39 @@
           <span>{{ t("pcb_inspector.new_board_btn") }}</span>
         </button>
 
-        <div class="pcb-inline-board-identity">
-          <input
-            id="pcb-title-input"
-            type="text"
-            class="form-input pcb-inline-title-input"
-            x-model="boardTitle"
-            :readonly="!canEdit"
-            @input="scheduleAutoSave()"
-            aria-label="{{ t('pcb_inspector.board_title_label') }}"
-          >
-          <input
-            id="pcb-rev-input"
-            type="text"
-            class="form-input mono pcb-inline-rev-input"
-            data-testid="pcb-revision-badge"
-            x-model="boardRevision"
-            placeholder="Rev 1.0"
-            :readonly="!canEdit"
-            @input="scheduleAutoSave()"
-            aria-label="{{ t('pcb_inspector.revision_label') }}"
-          >
-        </div>
+        <input
+          id="pcb-title-input"
+          type="text"
+          class="pcb-inline-title-input"
+          x-model="boardTitle"
+          placeholder="{{ t('pcb_inspector.board_title_label') }}"
+          :readonly="!canEdit"
+          @input="scheduleAutoSave()"
+          aria-label="{{ t('pcb_inspector.board_title_label') }}"
+        >
+        <input
+          id="pcb-rev-input"
+          type="text"
+          class="mono pcb-inline-rev-input"
+          data-testid="pcb-revision-badge"
+          x-model="boardRevision"
+          placeholder="Rev 1.0"
+          :readonly="!canEdit"
+          @input="scheduleAutoSave()"
+          aria-label="{{ t('pcb_inspector.revision_label') }}"
+        >
 
-        <template x-if="canSave">
+        <template x-if="isAnalyzing || canSave">
           <span
             class="pcb-autosave-pill mono"
-            :class="{ 'is-saving': autoSaveState === 'saving' || saving }"
+            :class="{
+              'is-analyzing': isAnalyzing,
+              'is-saving': !isAnalyzing && (autoSaveState === 'saving' || saving)
+            }"
             data-testid="pcb-autosave-pill"
           >
             <span class="pcb-autosave-dot"></span>
-            <span x-text="(autoSaveState === 'saving' || saving) ? '{{ t("pcb_inspector.autosave_saving") }}' : '{{ t("pcb_inspector.autosave_saved") }}'"></span>
+            <span x-text="headerStatusLabel"></span>
           </span>
         </template>
       </div>
@@ -324,12 +358,13 @@
         <div style="position: relative;">
           <button
             type="button"
-            class="btn pcb-touch-btn"
+            class="btn pcb-header-btn"
             data-testid="pcb-studio-saved-btn"
+            :disabled="isAnalyzing"
             @click="studioSavedOpen = !studioSavedOpen"
             :aria-expanded="studioSavedOpen.toString()"
           >
-            {{ icon("archive", size=16) }}
+            {{ icon("archive", size=15) }}
             <span class="hide-on-mobile">{{ t("pcb_inspector.saved_analyses_btn") }}</span>
             <span class="badge mono" x-text="savedAnalyses.length"></span>
           </button>
@@ -381,11 +416,12 @@
 
         <button
           type="button"
-          class="btn pcb-touch-btn"
+          class="btn pcb-header-btn"
           data-testid="pcb-export-csv-btn"
+          :disabled="isAnalyzing"
           @click="exportBomCsv()"
         >
-          {{ icon("clipboard-list", size=16) }}
+          {{ icon("clipboard-list", size=15) }}
           <span class="hide-on-mobile">{{ t("pcb_inspector.export_csv_btn") }}</span>
         </button>
       </div>
@@ -469,7 +505,35 @@
             </button>
           </div>
 
-          <!-- Contextual Zoom-Region Re-Analyze CTA (Shown whenever zoom > fitScale) -->
+          <!-- Box Stepper / Pager (◀ X/Y ▶) in Top Canvas Toolbar -->
+          <div class="pcb-pager-controls">
+            <button
+              type="button"
+              class="btn pcb-pager-btn pcb-tool-btn mono"
+              data-testid="pcb-pager-prev"
+              @click="stepActivePart(-1)"
+              :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+              aria-label="Previous item"
+            >◀</button>
+            <button
+              type="button"
+              class="btn pcb-pager-group-btn pcb-tool-btn mono"
+              data-testid="pcb-pager-group-cycle"
+              @click="cyclePillGroup()"
+              title="Cycle pill group filter (All / Parts / Testpoints / Silk)"
+              x-text="pillGroupMode === 'all' ? activePagerCounter : (pillGroupLabel + ' ' + activePagerCounter)"
+            >0/0</button>
+            <button
+              type="button"
+              class="btn pcb-pager-btn pcb-tool-btn mono"
+              data-testid="pcb-pager-next"
+              @click="stepActivePart(1)"
+              :disabled="components.length === 0 && silkscreenMarkers.length === 0"
+              aria-label="Next item"
+            >▶</button>
+          </div>
+
+          <!-- Contextual Zoom-Region Re-Analyze CTA (Shown in toolbar only when zoom > 115%) -->
           <div class="pcb-toolbar-group" style="margin-inline-start: auto;">
             <button
               type="button"
@@ -477,11 +541,11 @@
               data-testid="pcb-analyze-region-btn"
               x-show="isZoomedIn && viewMode === 'overview'"
               x-cloak
-              :disabled="analyzingRegion"
+              :disabled="isAnalyzing"
               @click="analyzeZoomRegion()"
             >
               {{ icon("sparkles", size=14) }}
-              <span x-text="analyzingRegion ? '{{ t("pcb_inspector.analyzing_region_btn") }}' : '{{ t("pcb_inspector.analyze_region_btn") }}'"></span>
+              <span x-text="(isAnalyzing && analysisMode === 'region') ? analysisStepLabel : '{{ t("pcb_inspector.analyze_region_btn") }}'"></span>
             </button>
 
             <div class="pcb-toolbar-zoom-cluster" x-show="viewMode === 'overview'">
@@ -564,30 +628,51 @@
           </div>
         </div>
 
-        <!-- Stage Mode A: Unclipped Free Pan & Cursor-Zoom Board Canvas (Outer Frame Clips Only) -->
-        <div
-          class="pcb-stage-viewport"
-          x-show="viewMode === 'overview'"
-          x-ref="pcbViewportEl"
-          data-testid="pcb-stage-viewport"
-          :class="{
-            'is-drawing': drawBoxMode || drawTraceMode || pinSilkscreenMode,
-            'is-panning': isPanning || spacePressed
-          }"
-          @wheel.prevent="onWheelZoom($event)"
-          @pointerdown="onStagePointerDown($event)"
-          @pointermove="onStagePointerMove($event)"
-          @pointerup="onStagePointerUp($event)"
-          @pointercancel="onStagePointerUp($event)"
-          @touchstart="onStageTouchStart($event)"
-          @touchmove="onStageTouchMove($event)"
-          @touchend="onStageTouchEnd($event)"
-        >
-          <!-- Laser Scan Sweep Overlay during Zoom-Region Re-Analysis -->
-          <div class="pcb-roi-scan-overlay" x-show="analyzingRegion" x-cloak data-testid="pcb-roi-scan-overlay">
+        <!-- Stage Frame: Wraps Overview & Loupe + Semi-Transparent Live Vision-LLM Analysis Overlay -->
+        <div class="pcb-stage-frame">
+          <div
+            class="pcb-analysis-overlay"
+            x-show="isAnalyzing"
+            x-cloak
+            data-testid="pcb-analysis-overlay"
+            role="status"
+            aria-live="polite"
+          >
             <div class="pcb-roi-scan-laser"></div>
-            <span class="pcb-roi-scan-badge mono">{{ t("pcb_inspector.analyzing_region_btn") }}</span>
+            <div class="pcb-analysis-overlay-card" @pointerdown.stop @click.stop>
+              <span class="pcb-analysis-spinner" aria-hidden="true"></span>
+              <strong class="pcb-analysis-step mono" data-testid="pcb-analysis-step-text" x-text="analysisStepLabel"></strong>
+              <button
+                type="button"
+                class="btn pcb-cancel-analysis-btn"
+                data-testid="pcb-cancel-analysis-btn"
+                @click.stop="cancelAnalysis()"
+              >
+                <span>✕</span>
+                <span>{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
+              </button>
+            </div>
           </div>
+
+          <!-- Stage Mode A: Unclipped Free Pan & Cursor-Zoom Board Canvas (Outer Frame Clips Only) -->
+          <div
+            class="pcb-stage-viewport"
+            x-show="viewMode === 'overview'"
+            x-ref="pcbViewportEl"
+            data-testid="pcb-stage-viewport"
+            :class="{
+              'is-drawing': drawBoxMode || drawTraceMode || pinSilkscreenMode,
+              'is-panning': isPanning || spacePressed
+            }"
+            @wheel.prevent="onWheelZoom($event)"
+            @pointerdown="onStagePointerDown($event)"
+            @pointermove="onStagePointerMove($event)"
+            @pointerup="onStagePointerUp($event)"
+            @pointercancel="onStagePointerUp($event)"
+            @touchstart="onStageTouchStart($event)"
+            @touchmove="onStageTouchMove($event)"
+            @touchend="onStageTouchEnd($event)"
+          >
 
           <div
             class="pcb-stage-inner"
@@ -732,51 +817,23 @@
           </div>
         </div>
 
-        <!-- Stage Mode B: High-Magnification Marking Loupe -->
-        <div class="pcb-loupe-stage" x-show="viewMode === 'loupe'" x-cloak>
-          <canvas x-ref="loupeCanvas" class="pcb-loupe-canvas"></canvas>
-          <template x-if="activeComponent">
-            <div class="pcb-loupe-caption mono">
-              <strong x-text="formatBoxBadge(activeComponent, selectedCompIdx) + ' — ' + activeComponent.part_name"></strong>
-              <template x-if="activeComponent.ocr_text">
-                <span style="color: var(--cyan);" x-text="'OCR: ' + activeComponent.ocr_text"></span>
-              </template>
-            </div>
-          </template>
+          <!-- Stage Mode B: High-Magnification Marking Loupe -->
+          <div class="pcb-loupe-stage" x-show="viewMode === 'loupe'" x-cloak>
+            <canvas x-ref="loupeCanvas" class="pcb-loupe-canvas"></canvas>
+            <template x-if="activeComponent">
+              <div class="pcb-loupe-caption mono">
+                <strong x-text="formatBoxBadge(activeComponent, selectedCompIdx) + ' — ' + activeComponent.part_name"></strong>
+                <template x-if="activeComponent.ocr_text">
+                  <span style="color: var(--cyan);" x-text="'OCR: ' + activeComponent.ocr_text"></span>
+                </template>
+              </div>
+            </template>
+          </div>
         </div>
 
-        <!-- Bottom Pill & Pager Bar + Status Bar -->
+        <!-- Compact 1-Line Bottom Jump-Mark Pills & Telemetry Bar (No duplicate ROI CTA or Pager) -->
         <div class="pcb-bottom-dock" data-testid="pcb-silkscreen-strip">
           <div class="pcb-pill-pager-row">
-            <!-- Group / Category Skip & Box Stepper -->
-            <div class="pcb-pager-controls">
-              <button
-                type="button"
-                class="btn pcb-pager-btn mono"
-                data-testid="pcb-pager-prev"
-                @click="stepActivePart(-1)"
-                :disabled="components.length === 0 && silkscreenMarkers.length === 0"
-                aria-label="Previous item"
-              >◀</button>
-              <button
-                type="button"
-                class="btn pcb-pager-group-btn mono"
-                data-testid="pcb-pager-group-cycle"
-                @click="cyclePillGroup()"
-                title="Cycle pill group filter (All / Parts / Testpoints / Silk)"
-                x-text="pillGroupLabel + ' ' + activePagerCounter"
-              >All 1/1</button>
-              <button
-                type="button"
-                class="btn pcb-pager-btn mono"
-                data-testid="pcb-pager-next"
-                @click="stepActivePart(1)"
-                :disabled="components.length === 0 && silkscreenMarkers.length === 0"
-                aria-label="Next item"
-              >▶</button>
-            </div>
-
-            <!-- Scrollable Clickable Pills (Boxes + Silkscreen Jump-Marks) -->
             <div class="pcb-jumpmark-pills">
               <template x-for="entry in visibleDockPills" :key="entry.key">
                 <button
@@ -792,33 +849,17 @@
               </template>
             </div>
 
+            <span
+              class="pcb-status-telemetry mono"
+              x-text="components.length + ' parts · ' + silkscreenMarkers.length + ' silk · ' + inStockCount + ' in stock · ' + displayZoomPercent + '%'"
+            ></span>
+
             <button
               type="button"
               class="btn pcb-jumpmark-pill mono pcb-full-board-btn"
               data-testid="pcb-full-board-btn"
               @click="fitToViewport(true)"
             >{{ t("pcb_inspector.full_board_btn") }}</button>
-          </div>
-
-          <!-- 1-Line Telemetry & Contextual Zoom-Region Scan Status Bar -->
-          <div class="pcb-status-bar mono">
-            <span x-text="components.length + ' parts · ' + silkscreenMarkers.length + ' silkscreen · ' + inStockCount + ' in stock'"></span>
-            <div class="pcb-status-bar-right">
-              <button
-                type="button"
-                class="pcb-status-roi-link mono"
-                data-testid="pcb-status-analyze-region-btn"
-                x-show="isZoomedIn && viewMode === 'overview'"
-                x-cloak
-                :disabled="analyzingRegion"
-                @click="analyzeZoomRegion()"
-                style="display: inline-flex; align-items: center; gap: 4px;"
-              >
-                {{ icon("sparkles", size=13) }}
-                <span x-text="analyzingRegion ? '{{ t("pcb_inspector.analyzing_region_btn") }}' : '{{ t("pcb_inspector.analyze_region_btn") }}'"></span>
-              </button>
-              <span x-text="'Zoom: ' + displayZoomPercent + '%'"></span>
-            </div>
           </div>
         </div>
       </section>

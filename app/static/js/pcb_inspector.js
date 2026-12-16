@@ -33,11 +33,13 @@
       itemId: null,
       imagePath: "",
       stagedDataUrl: "",
+      stagedBlobUrl: "",
       selectedFile: null,
       selectedFileName: "",
       boardQuery: "",
       boardHintOpen: false,
       dropHover: false,
+      i18n: {},
 
       // Permissions & reference lists
       canEdit: true,
@@ -123,7 +125,12 @@
       webcamOpen: false,
       webcamStream: null,
 
-      // Async status, ROI scan & Auto-Save feedback
+      // Async status, live elapsed timer, AbortController, ROI scan & Auto-Save feedback
+      isAnalyzing: false,
+      analysisMode: "board",
+      elapsedSeconds: 0,
+      analysisTimer: null,
+      analysisAbortController: null,
       analyzing: false,
       analyzingRegion: false,
       saving: false,
@@ -133,6 +140,8 @@
       viewportSyncTimer: null,
       hydrating: false,
       actionBusy: false,
+      toastKind: "success",
+      toastTimer: null,
       statusMsg: "",
       errorMsg: "",
       pblFeedback: {},
@@ -157,6 +166,9 @@
           this.savedAnalyses = Array.isArray(boot.saved_analyses) ? boot.saved_analyses : [];
           this.editableProjects = Array.isArray(boot.editable_projects) ? boot.editable_projects : [];
           this.storageLocations = Array.isArray(boot.storage_locations) ? boot.storage_locations : [];
+          if (boot.i18n && typeof boot.i18n === "object") {
+            this.i18n = boot.i18n;
+          }
 
           if (boot.prefill_project_id) {
             this.projectId = String(boot.prefill_project_id);
@@ -231,12 +243,38 @@
       },
 
       // ------------------------------------------------------------------
-      // Computed Getters
+      // Computed Getters & i18n Helpers
       // ------------------------------------------------------------------
+      t(key, fallback) {
+        if (this.i18n && typeof this.i18n[key] === "string" && this.i18n[key]) {
+          return this.i18n[key];
+        }
+        return fallback || key;
+      },
+
+      get analysisStepLabel() {
+        var stepText =
+          this.analysisMode === "region"
+            ? this.t("analyzing_region_step", "Analyzing zoom region…")
+            : this.t("analyzing_board_step", "Vision-LLM analyzing PCB…");
+        return stepText + " (" + String(this.elapsedSeconds || 0) + "s)";
+      },
+
+      get headerStatusLabel() {
+        if (this.isAnalyzing) {
+          return this.t("status_analyzing", "Analyzing…") + " (" + String(this.elapsedSeconds || 0) + "s)";
+        }
+        if (this.autoSaveState === "saving" || this.saving) {
+          return this.t("autosave_saving", "Saving…");
+        }
+        return this.t("autosave_saved", "Draft saved");
+      },
+
       get hasActiveBoard() {
         return Boolean(
           this.imagePath ||
             this.stagedDataUrl ||
+            this.stagedBlobUrl ||
             this.components.length > 0 ||
             this.silkscreenMarkers.length > 0 ||
             this.boardTitle
@@ -244,7 +282,7 @@
       },
 
       get displayImageUrl() {
-        return this.stagedDataUrl || this.imagePath || "";
+        return this.stagedDataUrl || this.stagedBlobUrl || this.imagePath || "";
       },
 
       get minZoom() {
@@ -261,7 +299,7 @@
       },
 
       get isZoomedIn() {
-        return this.zoomScale > (this.fitScale || 1.0) * 1.04;
+        return this.displayZoomPercent > 115;
       },
 
       get inStockCount() {
@@ -373,17 +411,55 @@
       // ------------------------------------------------------------------
       // Box Normalization & Live Canvas Measurement Badge Formatting
       // ------------------------------------------------------------------
+      sanitizeClientDesignator(rawDes, rawComp, idx) {
+        var des = String(rawDes || "").trim();
+        if (des && des.indexOf("?") === -1 && !/^(unknown|unlabeled|unmarked|none|n\/a|null|-|tbd)$/i.test(des)) {
+          return des;
+        }
+        var prefixMatch = des.match(/^([A-Za-z]+)\?+$/);
+        var prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "";
+        var ocr = String((rawComp && rawComp.ocr_text) || "").trim();
+        var cls = String((rawComp && (rawComp.component_class || rawComp.box_kind)) || "").toLowerCase();
+        var pname = String((rawComp && rawComp.part_name) || "");
+        var role = String((rawComp && rawComp.role) || "");
+        var blob = (cls + " " + pname + " " + role + " " + ocr).toLowerCase();
+
+        if (/^TP\d+[A-Z0-9_]*$/i.test(ocr)) return ocr.toUpperCase();
+        if (/^(GND|AGND|DGND|PGND)$/i.test(ocr) || (blob.indexOf("gnd") !== -1 && (cls === "test_point" || prefix === "TP" || blob.indexOf("pad") !== -1))) {
+          return "GND Pad";
+        }
+        if (cls === "test_point" || prefix === "TP" || blob.indexOf("testpad") !== -1 || blob.indexOf("test point") !== -1 || blob.indexOf("probe") !== -1) {
+          return "TP" + (idx + 1);
+        }
+        if (prefix === "LED" || blob.indexOf("led") !== -1) return "LED";
+        if (prefix === "F" || blob.indexOf("fuse") !== -1 || blob.indexOf("ptc") !== -1) return "SMD Fuse";
+        if (prefix === "C" || blob.indexOf("cap") !== -1 || blob.indexOf("mlcc") !== -1) return "SMD Cap";
+        if (prefix === "R" || blob.indexOf("resistor") !== -1) return "SMD Res";
+        if (prefix === "D" || blob.indexOf("diode") !== -1) return "SMD Diode";
+        if (prefix === "L" || prefix === "FB" || blob.indexOf("inductor") !== -1 || blob.indexOf("ferrite") !== -1) return "Inductor";
+        if (prefix === "Q" || blob.indexOf("mosfet") !== -1 || blob.indexOf("transistor") !== -1) return "MOSFET";
+        if (prefix === "Y" || prefix === "X" || blob.indexOf("crystal") !== -1) return "Crystal";
+        if (prefix === "U" || cls === "ic" || blob.indexOf("regulator") !== -1) return "SMD IC";
+        return des && des.indexOf("?") === -1 ? des : "TP" + (idx + 1);
+      },
+
       normalizeClientComponent(raw, idx) {
         var c = Object.assign({}, raw || {});
         c.id = c.id || "comp-" + idx + "-" + Date.now();
-        c.designator = String(c.designator || "#" + (idx + 1)).trim();
-        c.part_name = String(c.part_name || "Component").trim();
+        c.designator = this.sanitizeClientDesignator(c.designator, c, idx);
+        var cleanName = String(c.part_name || "Component").trim();
+        if (cleanName.indexOf("?") !== -1 || /^unknown\b/i.test(cleanName)) {
+          cleanName = c.designator === "GND Pad" ? "Ground Probe Pad" : c.designator;
+        }
+        c.part_name = cleanName;
         c.mpn = c.mpn || "";
         c.package = c.package || "";
         c.value = c.value || "";
         c.role = c.role || "Onboard Component";
         c.ocr_text = c.ocr_text || "";
-        c.box_kind = c.box_kind || (/^TP/i.test(c.designator) ? "test_point" : "component");
+        c.box_kind =
+          c.box_kind ||
+          (/^TP/i.test(c.designator) || /\bpad$/i.test(c.designator) ? "test_point" : "component");
         c.measured_voltage = c.measured_voltage || "";
         c.measured_resistance = c.measured_resistance || "";
         c.signal_note = c.signal_note || "";
@@ -621,6 +697,7 @@
           if (data.image_path) {
             this.imagePath = data.image_path;
             this.stagedDataUrl = "";
+            this.revokeStagedBlobUrl();
             this.selectedFile = null;
           }
           var rawComps = Array.isArray(data.components)
@@ -676,10 +753,103 @@
         this.writeLocalSnapshot();
       },
 
+      revokeStagedBlobUrl() {
+        if (this.stagedBlobUrl) {
+          try {
+            URL.revokeObjectURL(this.stagedBlobUrl);
+          } catch (_e) {}
+          this.stagedBlobUrl = "";
+        }
+      },
+
+      showFeedback(kind, message, autoHideMs) {
+        if (this.toastTimer) {
+          clearTimeout(this.toastTimer);
+          this.toastTimer = null;
+        }
+        this.toastKind = kind || "success";
+        if (kind === "error") {
+          this.errorMsg = message || "";
+          this.statusMsg = "";
+        } else {
+          this.statusMsg = message || "";
+          this.errorMsg = "";
+        }
+        if (autoHideMs && autoHideMs > 0) {
+          var self = this;
+          this.toastTimer = setTimeout(function () {
+            if (kind === "error") self.errorMsg = "";
+            else self.statusMsg = "";
+            self.toastTimer = null;
+          }, autoHideMs);
+        }
+      },
+
+      beginAnalysisState(mode) {
+        if (this.analysisTimer) {
+          clearInterval(this.analysisTimer);
+          this.analysisTimer = null;
+        }
+        var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        this.analysisAbortController = ctrl;
+        this.analysisMode = mode === "region" ? "region" : "board";
+        this.elapsedSeconds = 0;
+        this.isAnalyzing = true;
+        this.analyzing = this.analysisMode === "board";
+        this.analyzingRegion = this.analysisMode === "region";
+        this.errorMsg = "";
+        this.statusMsg = "";
+        var startedAt = Date.now();
+        var self = this;
+        this.analysisTimer = setInterval(function () {
+          self.elapsedSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+        }, 250);
+        return ctrl;
+      },
+
+      endAnalysisState() {
+        if (this.analysisTimer) {
+          clearInterval(this.analysisTimer);
+          this.analysisTimer = null;
+        }
+        this.analysisAbortController = null;
+        this.isAnalyzing = false;
+        this.analyzing = false;
+        this.analyzingRegion = false;
+      },
+
+      cancelAnalysis() {
+        if (!this.isAnalyzing) return;
+        var mode = this.analysisMode;
+        var ctrl = this.analysisAbortController;
+        if (ctrl) {
+          try {
+            ctrl.abort();
+          } catch (_e) {}
+        }
+        this.endAnalysisState();
+        if (mode === "board" && (this.stagedBlobUrl || this.stagedDataUrl || this.imagePath) && !this.boardTitle) {
+          this.boardTitle = this.selectedFileName
+            ? this.selectedFileName.replace(/\.[^.]+$/, "")
+            : "PCB Draft";
+          this.$nextTick(() => this.recomputeStageMetrics(true));
+        }
+        this.showFeedback("warning", this.t("analysis_cancelled_msg", "Vision-LLM analysis cancelled."), 6000);
+      },
+
       async startNewSession() {
+        if (this.isAnalyzing) {
+          if (this.analysisAbortController) {
+            try {
+              this.analysisAbortController.abort();
+            } catch (_e) {}
+          }
+          this.endAnalysisState();
+        }
         this.flushPendingPersistence();
         this.stopWebcam();
         this.clearLocalSnapshot();
+        this.revokeStagedBlobUrl();
         try {
           await fetch("/api/pcb-inspector/session/dismiss", { method: "POST" });
         } catch (_e) {}
@@ -716,12 +886,17 @@
 
       onFileDrop(evt) {
         this.dropHover = false;
+        if (this.isAnalyzing) return;
         var files = evt && evt.dataTransfer && evt.dataTransfer.files;
         if (!files || !files.length) return;
         this.stageFileAndAnalyze(files[0], true);
       },
 
       onFileSelected(evt, autoAnalyze) {
+        if (this.isAnalyzing) {
+          if (evt && evt.target) evt.target.value = "";
+          return;
+        }
         var file = evt && evt.target && evt.target.files ? evt.target.files[0] : null;
         if (!file) return;
         this.stageFileAndAnalyze(file, autoAnalyze !== false);
@@ -729,16 +904,31 @@
       },
 
       stageFileAndAnalyze(file, autoAnalyze) {
+        if (this.isAnalyzing) return;
         this.selectedFile = file;
         this.selectedFileName = file.name;
+        this.revokeStagedBlobUrl();
+        if (typeof URL !== "undefined" && URL.createObjectURL) {
+          try {
+            this.stagedBlobUrl = URL.createObjectURL(file);
+          } catch (_e) {
+            this.stagedBlobUrl = "";
+          }
+        }
         var reader = new FileReader();
         reader.onload = (e) => {
-          this.stagedDataUrl = String((e && e.target && e.target.result) || "");
-          if (autoAnalyze) {
+          var dataUrl = String((e && e.target && e.target.result) || "");
+          if (!this.imagePath && dataUrl) {
+            this.stagedDataUrl = dataUrl;
+          }
+          if (autoAnalyze && !this.stagedBlobUrl && !this.isAnalyzing) {
             this.analyzeBoard();
           }
         };
         reader.readAsDataURL(file);
+        if (autoAnalyze && this.stagedBlobUrl) {
+          this.analyzeBoard();
+        }
       },
 
       async toggleWebcam() {
@@ -771,6 +961,7 @@
       },
 
       snapWebcam(autoAnalyze) {
+        if (this.isAnalyzing) return;
         var videoEl = this.$refs.webcamVideo;
         if (!videoEl || !videoEl.videoWidth) return;
         var maxEdge = 1600;
@@ -782,6 +973,7 @@
         canvas.height = Math.max(1, Math.round(vh * scale));
         var ctx = canvas.getContext("2d");
         ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+        this.revokeStagedBlobUrl();
         this.stagedDataUrl = canvas.toDataURL("image/jpeg", 0.92);
         this.selectedFile = null;
         this.selectedFileName = "webcam_pcb_snapshot.jpg";
@@ -802,9 +994,8 @@
       },
 
       async analyzeBoard() {
-        this.analyzing = true;
-        this.errorMsg = "";
-        this.statusMsg = "";
+        if (this.isAnalyzing) return;
+        var ctrl = this.beginAnalysisState("board");
         try {
           var fd = new FormData();
           fd.append("board_query", this.boardQuery || "");
@@ -822,22 +1013,41 @@
           var resp = await fetch("/api/pcb-inspector/analyze", {
             method: "POST",
             body: fd,
+            signal: ctrl ? ctrl.signal : undefined,
           });
           var payload = await resp.json();
           if (!resp.ok || !payload.ok) {
-            this.errorMsg = payload.detail || payload.error || "PCB analysis failed.";
+            this.showFeedback("error", payload.detail || payload.error || "PCB analysis failed.");
             return;
           }
           this.applyAnalysisPayload(payload.analysis, null);
           await this.refreshSavedList();
+          if (this.components.length === 0 && this.silkscreenMarkers.length === 0) {
+            this.showFeedback(
+              "warning",
+              this.t(
+                "board_zero_new_msg",
+                "0 components auto-detected — draw boxes manually or add a board hint."
+              ),
+              7000
+            );
+          }
           this.$nextTick(() => {
             this.recomputeStageMetrics(true);
             this.renderMiniCrop();
           });
         } catch (err) {
-          this.errorMsg = String((err && err.message) || err);
+          if ((err && err.name === "AbortError") || (ctrl && ctrl.signal && ctrl.signal.aborted)) {
+            if (!this.statusMsg && !this.errorMsg) {
+              this.showFeedback("warning", this.t("analysis_cancelled_msg", "Vision-LLM analysis cancelled."), 6000);
+            }
+            return;
+          }
+          this.showFeedback("error", String((err && err.message) || err));
         } finally {
-          this.analyzing = false;
+          if (this.analysisAbortController === ctrl) {
+            this.endAnalysisState();
+          }
         }
       },
 
@@ -915,17 +1125,47 @@
         }
       },
 
+      computeBoxIou(a, b) {
+        if (!a || !b) return 0;
+        var ix0 = Math.max(Number(a.xmin) || 0, Number(b.xmin) || 0);
+        var iy0 = Math.max(Number(a.ymin) || 0, Number(b.ymin) || 0);
+        var ix1 = Math.min(Number(a.xmax) || 0, Number(b.xmax) || 0);
+        var iy1 = Math.min(Number(a.ymax) || 0, Number(b.ymax) || 0);
+        var iw = Math.max(0, ix1 - ix0);
+        var ih = Math.max(0, iy1 - iy0);
+        var inter = iw * ih;
+        if (inter <= 0) return 0;
+        var areaA = Math.max(1e-6, ((Number(a.xmax) || 0) - (Number(a.xmin) || 0)) * ((Number(a.ymax) || 0) - (Number(a.ymin) || 0)));
+        var areaB = Math.max(1e-6, ((Number(b.xmax) || 0) - (Number(b.xmin) || 0)) * ((Number(b.ymax) || 0) - (Number(b.ymin) || 0)));
+        return inter / Math.max(1e-6, areaA + areaB - inter);
+      },
+
+      deduplicateClientComponents(list) {
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+          var cand = list[i];
+          var dup = false;
+          for (var j = 0; j < out.length; j++) {
+            if (this.computeBoxIou(cand.bbox, out[j].bbox) > 0.45) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup) out.push(cand);
+        }
+        return out;
+      },
+
       async analyzeZoomRegion() {
-        if (this.analyzingRegion) return;
-        this.analyzingRegion = true;
-        this.errorMsg = "";
-        this.statusMsg = "";
+        if (this.isAnalyzing || this.analyzingRegion) return;
+        var ctrl = this.beginAnalysisState("region");
         try {
           var roi = this.computeVisibleRoi();
           var cropDataUrl = !this.imagePath ? this.extractClientRoiDataUrl(roi) : "";
           var resp = await fetch("/tools/pcb-inspector/analyze-region", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: ctrl ? ctrl.signal : undefined,
             body: JSON.stringify({
               analysis_id: this.analysisId,
               image_path: this.imagePath || null,
@@ -938,31 +1178,58 @@
           });
           var data = await resp.json();
           if (!resp.ok || !data.ok) {
-            this.errorMsg = data.detail || "Zoom region analysis failed.";
+            this.showFeedback("error", data.detail || "Zoom region analysis failed.");
             return;
           }
           var prevCount = this.components.length;
+          var prevSilkCount = this.silkscreenMarkers.length;
           var self = this;
-          this.components = (data.components || []).map(function (c, i) {
+          var normalized = (data.components || []).map(function (c, i) {
             return self.normalizeClientComponent(c, i);
           });
+          this.components = this.deduplicateClientComponents(normalized);
           this.silkscreenMarkers = Array.isArray(data.silkscreen_markers)
             ? data.silkscreen_markers
             : this.silkscreenMarkers;
           if (this.components.length > prevCount) {
             this.selectedCompIdx = prevCount;
           }
-          var addedTotal = Number(data.added_count) || 0;
-          this.statusMsg =
-            addedTotal > 0
-              ? "+" + addedTotal + " items added from zoomed region."
-              : "Zoomed region scanned — all visible items already mapped.";
+          var addedComps = Math.max(0, this.components.length - prevCount);
+          var addedSilks = Math.max(0, this.silkscreenMarkers.length - prevSilkCount);
+          var addedTotal = addedComps + addedSilks;
+          if (addedTotal > 0) {
+            this.showFeedback(
+              "success",
+              this.t("roi_added_msg", "+{count} new item(s) added from zoomed region.").replace(
+                "{count}",
+                String(addedTotal)
+              ),
+              6000
+            );
+          } else {
+            this.showFeedback(
+              "warning",
+              this.t(
+                "roi_zero_new_msg",
+                "Zoom region analyzed — 0 new items found (all visible elements already mapped)."
+              ),
+              7000
+            );
+          }
           this.scheduleAutoSave();
           this.$nextTick(() => this.renderMiniCrop());
         } catch (err) {
-          this.errorMsg = String((err && err.message) || err);
+          if ((err && err.name === "AbortError") || (ctrl && ctrl.signal && ctrl.signal.aborted)) {
+            if (!this.statusMsg && !this.errorMsg) {
+              this.showFeedback("warning", this.t("analysis_cancelled_msg", "Vision-LLM analysis cancelled."), 6000);
+            }
+            return;
+          }
+          this.showFeedback("error", String((err && err.message) || err));
         } finally {
-          this.analyzingRegion = false;
+          if (this.analysisAbortController === ctrl) {
+            this.endAnalysisState();
+          }
         }
       },
 
@@ -2136,6 +2403,7 @@
       },
 
       async exportBomCsv() {
+        if (this.isAnalyzing) return;
         try {
           var resp = await fetch("/api/pcb-inspector/export-csv", {
             method: "POST",

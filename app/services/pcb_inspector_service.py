@@ -54,7 +54,8 @@ PCB_VISION_SYSTEM_PROMPT = (
     "3. `board_summary`: Concise 1-2 sentence functional summary of the board architecture.\n"
     "4. `components`: Distinct onboard ICs, voltage regulators, crystals/oscillators, connectors, transistors, diodes, and key passives "
     "(up to 20 components). Read `ocr_text` line-by-line FIRST before naming `part_name` and `mpn`. Include normalized [0.0..1.0] "
-    "bounding boxes (`ymin`, `xmin`, `ymax`, `xmax`), `designator` (from nearby silkscreen like 'U1', 'R12', 'C3', or '#1' if unlabeled), "
+    "bounding boxes (`ymin`, `xmin`, `ymax`, `xmax`), `designator` (exact nearby silkscreen like 'U1', 'R12', 'C3', 'TP1'; NEVER output generic "
+    "question-mark placeholders like 'F?', 'C?', 'R?', or '?' — if unlabeled, use a concrete type/pad label like 'TP1', 'GND Pad', 'SMD Cap', 'LED', or 'SMD Fuse'), "
     "`package` (e.g. 'SOT-223', 'QFN-28', 'SOIC-8', '0603'), `value`, `role`, and `confidence`.\n"
     "5. `silkscreen_markers`: Readable PCB silkscreen labels, pinout headers, power rails, test points, jumper pads, and revision markings "
     "(such as 'BOOT', 'EN', 'RST', '3V3', '5V', 'GND', 'TX0', 'RX0', 'SDA', 'SCL', 'TP1', 'JP1', 'Rev 1.2') with `kind` "
@@ -66,11 +67,16 @@ PCB_ROI_VISION_SYSTEM_PROMPT = (
     "You are BEAKER PCB Inspector Zoom-Region (ROI) Micro-Analyzer. "
     "The provided image is a high-resolution zoomed-in crop of a specific region on a PCB. "
     "Focus exclusively on missed micro-details inside this cropped region:\n"
-    "1. Test points & probe pads (`TP1`, `TP_VCC`, gold test pads, jumper pads).\n"
-    "2. Small SMD components (`0402`/`0603`/`0805` resistors, decoupling capacitors, SOT-23 transistors/diodes, crystal oscillators, ICs).\n"
+    "1. Test points & probe pads (`TP1`, `GND Pad`, `3V3 Pad`, gold test pads, jumper pads).\n"
+    "2. Small SMD components (`0402`/`0603`/`0805` resistors, decoupling capacitors, LEDs, fuses, SOT-23 transistors/diodes, crystal oscillators, ICs).\n"
     "3. Fine silkscreen labels, pin numbers, rail markings (`3V3`, `5V`, `GND`, `SDA`, `SCL`, `TX`, `RX`, `RST`, `BOOT`).\n"
+    "NEVER output generic question-mark placeholders like `F?`, `C?`, `R?`, `TP?`, or `?` for `designator` or `label`. "
+    "If no silkscreen designator is visible next to a component or pad, assign a concrete descriptive type or sequential label "
+    "(`TP1`, `GND Pad`, `SMD Cap`, `SMD Res`, `LED`, `SMD Fuse`).\n"
     "Return normalized [0.0..1.0] bounding boxes (`ymin`, `xmin`, `ymax`, `xmax`) RELATIVE TO THIS CROPPED IMAGE."
 )
+
+PCB_ROI_DEDUP_IOU_THRESHOLD = 0.45
 
 
 def _bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
@@ -608,10 +614,184 @@ _SILKSCREEN_TOKEN_RE = re.compile(
 )
 
 
-def _normalize_component_dict(raw: dict[str, Any], idx: int) -> dict[str, Any]:
+_GENERIC_DESIGNATOR_TOKENS = frozenset(
+    {
+        "",
+        "?",
+        "UNKNOWN",
+        "UNLABELED",
+        "UNMARKED",
+        "NONE",
+        "N/A",
+        "NA",
+        "NULL",
+        "-",
+        "—",
+        "TBD",
+        "COMPONENT",
+        "PART",
+        "PAD",
+        "SMD",
+    }
+)
+
+
+def _is_generic_designator_placeholder(raw_des: str) -> bool:
+    cleaned = (raw_des or "").strip()
+    if not cleaned or "?" in cleaned:
+        return True
+    up = cleaned.upper()
+    if up in _GENERIC_DESIGNATOR_TOKENS:
+        return True
+    if re.fullmatch(r"#\d+", up):
+        return True
+    return False
+
+
+def _allocate_unique_designator(
+    base: str,
+    used_designators: set[str] | None,
+    *,
+    numbered_prefix: bool = False,
+) -> str:
+    used = used_designators if used_designators is not None else set()
+    if numbered_prefix:
+        n = 1
+        while f"{base}{n}".upper() in used:
+            n += 1
+        chosen = f"{base}{n}"
+        used.add(chosen.upper())
+        return chosen
+
+    if base.upper() not in used:
+        used.add(base.upper())
+        return base
+    n = 2
+    while f"{base} {n}".upper() in used:
+        n += 1
+    chosen = f"{base} {n}"
+    used.add(chosen.upper())
+    return chosen
+
+
+def _resolve_concrete_designator_and_name(
+    raw: dict[str, Any],
+    idx: int,
+    used_designators: set[str] | None = None,
+) -> tuple[str, str]:
+    raw_des = str(raw.get("designator") or "").strip()[:40]
+    raw_name = str(raw.get("part_name") or raw.get("name") or raw.get("query") or "").strip()[:200]
+    ocr = str(raw.get("ocr_text") or "").strip()
+    cls_str = str(raw.get("component_class") or raw.get("box_kind") or "").strip().lower()
+    role = str(raw.get("role") or "").strip()
+    pkg = str(raw.get("package") or "").strip()
+    val = str(raw.get("value") or "").strip()
+
+    if not _is_generic_designator_placeholder(raw_des):
+        if used_designators is not None:
+            used_designators.add(raw_des.upper())
+        clean_name = raw_name if (raw_name and "?" not in raw_name) else f"Component {raw_des}"
+        return raw_des, clean_name
+
+    prefix_match = re.match(r"^([A-Za-z]+)\?+$", raw_des)
+    prefix = prefix_match.group(1).upper() if prefix_match else ""
+    blob = f"{cls_str} {raw_name} {role} {pkg} {ocr}".lower()
+
+    default_name = raw_name if (raw_name and "?" not in raw_name and not raw_name.lower().startswith("unknown")) else ""
+
+    if re.fullmatch(r"TP\d+[A-Z0-9_]*", ocr, re.IGNORECASE):
+        des = _allocate_unique_designator(ocr.upper(), used_designators)
+        return des, (default_name or f"Probe Testpad {des}")
+
+    ocr_up = ocr.upper()
+    if ocr_up in {"GND", "AGND", "DGND", "PGND"} or (
+        "gnd" in blob and (cls_str == "test_point" or prefix == "TP" or "pad" in blob or "test" in blob)
+    ):
+        des = _allocate_unique_designator("GND Pad", used_designators)
+        return des, (default_name or "Ground Probe Pad")
+
+    if ocr_up in {"3V3", "3.3V", "5V", "12V", "VCC", "VDD", "VIN", "VBAT", "VBUS", "SDA", "SCL", "TX", "RX", "RST", "BOOT"} and (
+        cls_str == "test_point" or prefix == "TP" or "pad" in blob or "test" in blob or not default_name
+    ):
+        rail = "3V3" if ocr_up == "3.3V" else ocr_up
+        des = _allocate_unique_designator(f"{rail} Pad", used_designators)
+        return des, (default_name or f"{rail} Rail Test Pad")
+
+    if (
+        cls_str in ("test_point", "testpoint", "tp", "probe")
+        or prefix == "TP"
+        or any(k in blob for k in ("test_point", "testpoint", "test point", "testpad", "test pad", "probe pad"))
+    ):
+        des = _allocate_unique_designator("TP", used_designators, numbered_prefix=True)
+        return des, (default_name or f"Probe Testpad {des}")
+
+    if prefix == "LED" or "led" in blob:
+        des = _allocate_unique_designator("LED", used_designators)
+        return des, (default_name or "SMD Status LED")
+
+    if prefix == "F" or any(k in blob for k in ("fuse", "polyfuse", "ptc")):
+        base_lbl = "PTC Fuse" if ("ptc" in blob or "poly" in blob) else "SMD Fuse"
+        des = _allocate_unique_designator(base_lbl, used_designators)
+        return des, (default_name or "SMD Resettable Fuse")
+
+    if prefix == "C" or "capacitor" in blob or "mlcc" in blob or re.search(r"\bcap\b", blob):
+        des = _allocate_unique_designator("SMD Cap", used_designators)
+        fallback_cap = f"{val} SMD Capacitor" if val and "?" not in val else "SMD Ceramic Capacitor"
+        return des, (default_name or fallback_cap)
+
+    if prefix == "R" or "resistor" in blob or re.search(r"\bres\b", blob):
+        des = _allocate_unique_designator("SMD Res", used_designators)
+        fallback_res = f"{val} SMD Resistor" if val and "?" not in val else "SMD Chip Resistor"
+        return des, (default_name or fallback_res)
+
+    if prefix == "D" or any(k in blob for k in ("diode", "schottky", "tvs", "zener")):
+        des = _allocate_unique_designator("SMD Diode", used_designators)
+        return des, (default_name or "SMD Diode")
+
+    if prefix in ("L", "FB") or any(k in blob for k in ("ferrite", "inductor", "coil", "choke")):
+        base_ind = "Ferrite Bead" if ("ferrite" in blob or prefix == "FB") else "Inductor"
+        des = _allocate_unique_designator(base_ind, used_designators)
+        return des, (default_name or f"SMD {base_ind}")
+
+    if prefix == "Q" or any(k in blob for k in ("mosfet", "transistor", "bjt")):
+        base_tr = "MOSFET" if "mosfet" in blob else "Transistor"
+        des = _allocate_unique_designator(base_tr, used_designators)
+        return des, (default_name or f"SMD {base_tr}")
+
+    if prefix in ("Y", "X") or any(k in blob for k in ("crystal", "oscillator", "resonator")):
+        des = _allocate_unique_designator("Crystal", used_designators)
+        return des, (default_name or "Quartz Crystal Oscillator")
+
+    if prefix in ("SW", "S", "BTN") or any(k in blob for k in ("button", "switch", "tact")):
+        des = _allocate_unique_designator("Tact Switch", used_designators)
+        return des, (default_name or "Tactile Pushbutton")
+
+    if prefix in ("J", "CN", "CON", "P") or any(k in blob for k in ("usb", "header", "connector", "socket")):
+        base_con = "USB Port" if "usb" in blob else ("Pin Header" if "header" in blob else "Connector")
+        des = _allocate_unique_designator(base_con, used_designators)
+        return des, (default_name or base_con)
+
+    if prefix in ("U", "IC") or cls_str == "ic" or any(k in blob for k in ("regulator", "ldo", "mcu", "ic")):
+        base_ic = "LDO Reg" if ("regulator" in blob or "ldo" in blob) else "SMD IC"
+        des = _allocate_unique_designator(base_ic, used_designators)
+        return des, (default_name or base_ic)
+
+    if ocr and "?" not in ocr and 2 <= len(ocr) <= 10 and re.fullmatch(r"[A-Za-z0-9._-]+", ocr):
+        des = _allocate_unique_designator(ocr.upper(), used_designators)
+        return des, (default_name or f"SMD Part ({ocr})")
+
+    des = _allocate_unique_designator("TP", used_designators, numbered_prefix=True)
+    return des, (default_name or f"Probe Pad {des}")
+
+
+def _normalize_component_dict(
+    raw: dict[str, Any],
+    idx: int,
+    *,
+    used_designators: set[str] | None = None,
+) -> dict[str, Any]:
     comp_id = str(raw.get("id") or f"comp-{idx}").strip()
-    designator = str(raw.get("designator") or f"#{idx}").strip()[:40]
-    part_name = str(raw.get("part_name") or raw.get("name") or raw.get("query") or f"Component #{idx}").strip()[:200]
+    designator, part_name = _resolve_concrete_designator_and_name(raw, idx, used_designators=used_designators)
     mpn = str(raw.get("mpn") or "").strip()[:120] or None
     package = str(raw.get("package") or "").strip()[:80]
     value = str(raw.get("value") or "").strip()[:80] or None
@@ -698,7 +878,11 @@ def _normalize_component_dict(raw: dict[str, Any], idx: int) -> dict[str, Any]:
 
 def _normalize_silkscreen_dict(raw: dict[str, Any], idx: int) -> dict[str, Any]:
     marker_id = str(raw.get("id") or f"silk-{idx}").strip()
-    label = str(raw.get("label") or f"TP{idx}").strip()[:64]
+    raw_lbl = str(raw.get("label") or "").strip()[:64]
+    if not raw_lbl or "?" in raw_lbl or raw_lbl.upper() in {"UNKNOWN", "N/A", "NONE"}:
+        label = f"TP{idx}"
+    else:
+        label = raw_lbl
     kind = normalize_silkscreen_kind(raw.get("kind"), label=label)
     if all(k in raw for k in ("xmin", "ymin", "xmax", "ymax")):
         box = PcbNormalizedBox(
@@ -980,7 +1164,8 @@ class PcbInspectorService:
             user_prompt = (
                 f"Zoomed-in PCB region ROI (x={roi['x']:.3f}, y={roi['y']:.3f}, w={roi['w']:.3f}, h={roi['h']:.3f}). "
                 f"Board context: {board_query or 'High-resolution PCB micro-inspection'}.\n"
-                "Identify missed test points (TP*), small SMD passives/ICs, and silkscreen markings inside this crop. "
+                "Identify missed test points (TP1, GND Pad, 3V3 Pad), small SMD passives/LEDs/fuses/ICs, and silkscreen markings inside this crop. "
+                "Do NOT use generic 'F?' or 'C?' placeholders; use concrete types or nearby silkscreen labels. "
                 "Return [0.0..1.0] bounding boxes relative to this cropped image."
             )
             raw_json = await LLMService.call_structured_json(
@@ -1095,8 +1280,9 @@ class PcbInspectorService:
             else (list(rec.silkscreen_markers_json or []) if rec is not None else [])
         )
 
+        used_des: set[str] = set()
         existing_comps = [
-            _normalize_component_dict(c, idx)
+            _normalize_component_dict(c, idx, used_designators=used_des)
             for idx, c in enumerate(raw_existing_comps, start=1)
             if isinstance(c, dict)
         ]
@@ -1146,31 +1332,41 @@ class PcbInspectorService:
                 continue
             local_bbox = raw_c.get("bbox") if isinstance(raw_c.get("bbox"), dict) else raw_c
             global_bbox = transform_roi_bbox_to_board(local_bbox, roi)
-            cand_raw = {
-                **raw_c,
-                "id": f"comp-roi-{uuid.uuid4().hex[:8]}",
-                "bbox": global_bbox,
-            }
-            norm_cand = _normalize_component_dict(cand_raw, len(merged_comps) + 1)
 
-            cand_des = norm_cand["designator"].strip().upper()
-            cand_ocr = norm_cand["ocr_text"].strip().upper()
+            raw_cand_des = str(raw_c.get("designator") or "").strip().upper()
+            raw_cand_ocr = str(raw_c.get("ocr_text") or "").strip().upper()
             is_dup = False
             for ex in merged_comps:
                 ex_box = ex.get("bbox") or {}
-                if _bbox_iou(norm_cand["bbox"], ex_box) >= 0.50:
+                if _bbox_iou(global_bbox, ex_box) > PCB_ROI_DEDUP_IOU_THRESHOLD:
                     is_dup = True
                     break
-                dist = _bbox_center_dist(norm_cand["bbox"], ex_box)
+                dist = _bbox_center_dist(global_bbox, ex_box)
                 ex_des = str(ex.get("designator") or "").strip().upper()
                 ex_ocr = str(ex.get("ocr_text") or "").strip().upper()
-                if cand_des and not cand_des.startswith("#") and cand_des == ex_des and dist < 0.05:
+                if (
+                    raw_cand_des
+                    and not _is_generic_designator_placeholder(raw_cand_des)
+                    and raw_cand_des == ex_des
+                    and dist < 0.05
+                ):
                     is_dup = True
                     break
-                if cand_ocr and cand_ocr == ex_ocr and dist < 0.035:
+                if raw_cand_ocr and "?" not in raw_cand_ocr and raw_cand_ocr == ex_ocr and dist < 0.035:
                     is_dup = True
                     break
+
             if not is_dup:
+                cand_raw = {
+                    **raw_c,
+                    "id": f"comp-roi-{uuid.uuid4().hex[:8]}",
+                    "bbox": global_bbox,
+                }
+                norm_cand = _normalize_component_dict(
+                    cand_raw,
+                    len(merged_comps) + 1,
+                    used_designators=used_des,
+                )
                 merged_comps.append(norm_cand)
                 added_comps.append(norm_cand)
 
@@ -1202,7 +1398,7 @@ class PcbInspectorService:
                     "xmax": ex_s.get("xmax", 0.1),
                     "ymax": ex_s.get("ymax", 0.1),
                 }
-                if _bbox_iou(s_box, ex_s_box) >= 0.50:
+                if _bbox_iou(s_box, ex_s_box) > PCB_ROI_DEDUP_IOU_THRESHOLD:
                     is_s_dup = True
                     break
                 if cand_lbl == str(ex_s.get("label") or "").strip().upper() and _bbox_center_dist(s_box, ex_s_box) < 0.05:
@@ -1439,8 +1635,9 @@ class PcbInspectorService:
             if not parsed.components and not parsed.silkscreen_markers:
                 return None
 
+            board_used_des: set[str] = set()
             comps = [
-                _normalize_component_dict(c.model_dump(), idx)
+                _normalize_component_dict(c.model_dump(), idx, used_designators=board_used_des)
                 for idx, c in enumerate(parsed.components, start=1)
             ]
             silks = [

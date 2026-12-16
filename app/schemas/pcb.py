@@ -72,7 +72,8 @@ def normalize_box_kind(raw: Any, designator: str = "") -> BoxAnnotationKind:
         return "marker"
     if norm in VALID_BOX_KINDS:
         return norm  # type: ignore[return-value]
-    if (designator or "").strip().upper().startswith("TP"):
+    up_des = (designator or "").strip().upper()
+    if up_des.startswith("TP") or up_des.endswith(" PAD"):
         return "test_point"
     return "component"
 
