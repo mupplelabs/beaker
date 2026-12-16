@@ -1,5 +1,6 @@
 {% from "macros/avatar.html" import user_avatar %}
 {% set u_info = avatar_user_info(profile_user) %}
+{% set swatches = color_swatches if color_swatches is defined else avatar_color_swatches() %}
 
 {% if identity_saved %}
   <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-identity-saved">
@@ -24,7 +25,9 @@
   aria-labelledby="profile-identity-heading"
   x-data="{
     bioText: '',
-    previewDataUrl: ''
+    previewDataUrl: '',
+    livePresetId: '',
+    liveColor: '{{ u_info.avatar_color or '' }}'
   }"
   x-init="bioText = $refs.bioInput ? $refs.bioInput.value : ''"
 >
@@ -38,106 +41,210 @@
     </div>
   </div>
 
-  <!-- Avatar Live Preview + Upload / Reset Row -->
-  <div class="profile-avatar-stage" data-testid="profile-avatar-stage">
-    <div class="profile-avatar-preview-box">
-      <template x-if="previewDataUrl">
-        <span class="beaker-avatar beaker-avatar-lg is-upload">
-          <img :src="previewDataUrl" alt="" width="68" height="68" class="beaker-avatar-img">
-        </span>
-      </template>
-      <div x-show="!previewDataUrl">
-        {{ user_avatar(profile_user, size="lg") }}
+  <div class="profile-card-body">
+  <!-- Calm Two-Column Avatar Workbench: Left (72x72 Live Preview + Photo/SVG Upload + Remove), Right (3x3 Presets + Accent Colors) -->
+  <div class="profile-avatar-workbench" data-testid="profile-avatar-stage">
+    <!-- Left Zone: 72x72 Live Preview & Compact Upload/Remove Actions -->
+    <div class="profile-avatar-left">
+      <div class="profile-avatar-preview-box" data-testid="profile-avatar-preview-box">
+        <template x-if="previewDataUrl">
+          <span class="beaker-avatar beaker-avatar-lg is-upload">
+            <img :src="previewDataUrl" alt="" width="72" height="72" class="beaker-avatar-img">
+          </span>
+        </template>
+
+        {% for preset in presets %}
+          <template x-if="!previewDataUrl && livePresetId === '{{ preset.id }}'">
+            <span
+              class="beaker-avatar beaker-avatar-lg is-preset is-svg-avatar"
+              :class="liveColor ? 'has-accent-color' : ''"
+              :style="liveColor ? ('--avatar-accent: ' + liveColor + ';') : ''"
+              data-avatar-type="preset"
+              data-avatar-preset="{{ preset.id }}"
+            >
+              {{ avatar_preset_svg(preset.id, size=32) }}
+            </span>
+          </template>
+        {% endfor %}
+
+        <div x-show="!previewDataUrl && !livePresetId" class="profile-avatar-server-preview">
+          {% if u_info.avatar_type == "upload_svg" and u_info.avatar_value %}
+            <span
+              class="beaker-avatar beaker-avatar-lg is-upload-svg is-svg-avatar {% if u_info.avatar_color %}has-accent-color{% endif %}"
+              :class="liveColor ? 'has-accent-color' : ''"
+              :style="liveColor ? ('--avatar-accent: ' + liveColor + ';') : ''"
+              data-avatar-type="upload_svg"
+              data-avatar-user="{{ u_info.username }}"
+              {% if u_info.avatar_color %}data-avatar-color="{{ u_info.avatar_color }}" style="--avatar-accent: {{ u_info.avatar_color }};"{% endif %}
+            >
+              {{ avatar_uploaded_svg(u_info.avatar_value, size=32) }}
+            </span>
+          {% elif u_info.avatar_type == "preset" and u_info.avatar_value %}
+            <span
+              class="beaker-avatar beaker-avatar-lg is-preset is-svg-avatar {% if u_info.avatar_color %}has-accent-color{% endif %}"
+              :class="liveColor ? 'has-accent-color' : ''"
+              :style="liveColor ? ('--avatar-accent: ' + liveColor + ';') : ''"
+              data-avatar-type="preset"
+              data-avatar-preset="{{ u_info.avatar_value }}"
+              data-avatar-user="{{ u_info.username }}"
+              {% if u_info.avatar_color %}data-avatar-color="{{ u_info.avatar_color }}" style="--avatar-accent: {{ u_info.avatar_color }};"{% endif %}
+            >
+              {{ avatar_preset_svg(u_info.avatar_value, size=32) }}
+            </span>
+          {% else %}
+            {{ user_avatar(profile_user, size="lg") }}
+          {% endif %}
+        </div>
       </div>
-    </div>
 
-    <div class="profile-avatar-controls">
-      <div class="profile-avatar-actions-row">
-        <form
-          action="/profile/avatar/upload"
-          method="POST"
-          enctype="multipart/form-data"
-          hx-post="/profile/avatar/upload"
-          hx-encoding="multipart/form-data"
-          hx-target="#profile-pane-identity"
-          hx-swap="innerHTML"
-          hx-disabled-elt="find button, find input"
-          style="margin: 0; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;"
-        >
-          <label for="profile-avatar-file-input" class="btn profile-upload-label" data-testid="profile-avatar-upload-label">
-            {{ icon("upload", size=15) }}
-            <span>{{ t("profile.avatar_upload_btn") }}</span>
-          </label>
-          <input
-            type="file"
-            id="profile-avatar-file-input"
-            name="avatar_file"
-            accept="image/png,image/jpeg,image/webp"
-            class="visually-hidden"
-            data-testid="profile-avatar-file-input"
-            data-msg-empty="{{ t('profile.error_avatar_empty') }}"
-            data-msg-too-large="{{ t('profile.error_avatar_too_large') }}"
-            data-msg-invalid-format="{{ t('profile.error_avatar_invalid_format') }}"
-            @change="window.handleProfileAvatarFileChange && window.handleProfileAvatarFileChange($el, (url) => { previewDataUrl = url; })"
-          >
-        </form>
-
-        {% if u_info.avatar_type != "initials" %}
+      <div class="profile-avatar-controls">
+        <div class="profile-avatar-actions-row">
           <form
-            action="/profile/avatar/reset"
+            action="/profile/avatar/upload"
             method="POST"
-            hx-post="/profile/avatar/reset"
+            enctype="multipart/form-data"
+            hx-post="/profile/avatar/upload"
+            hx-encoding="multipart/form-data"
             hx-target="#profile-pane-identity"
             hx-swap="innerHTML"
-            hx-disabled-elt="find button"
-            style="margin: 0;"
+            hx-disabled-elt="find label, find input"
+            style="margin: 0; display: inline-flex;"
           >
-            <button
-              type="submit"
-              class="btn btn-danger-outline"
-              data-testid="profile-avatar-reset-btn"
-              style="min-block-size: var(--touch-min);"
+            <label for="profile-avatar-file-input" class="btn profile-upload-label" data-testid="profile-avatar-upload-label">
+              {{ icon("upload", size=15) }}
+              <span>{{ t("profile.avatar_upload_btn") }}</span>
+            </label>
+            <input
+              type="file"
+              id="profile-avatar-file-input"
+              name="avatar_file"
+              accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg"
+              class="visually-hidden"
+              data-testid="profile-avatar-file-input"
+              data-msg-empty="{{ t('profile.error_avatar_empty') }}"
+              data-msg-too-large="{{ t('profile.error_avatar_too_large') }}"
+              data-msg-svg-too-large="{{ t('profile.error_avatar_svg_too_large') }}"
+              data-msg-invalid-format="{{ t('profile.error_avatar_invalid_format') }}"
+              @change="window.handleProfileAvatarFileChange && window.handleProfileAvatarFileChange($el, (url) => { livePresetId = ''; previewDataUrl = url; })"
             >
-              {{ icon("x", size=15) }}
-              <span>{{ t("profile.avatar_reset_btn") }}</span>
-            </button>
           </form>
-        {% endif %}
-      </div>
-      <p class="profile-field-hint">{{ t("profile.avatar_upload_hint") }}</p>
-    </div>
-  </div>
 
-  <!-- 8 Workshop SVG Presets (currentColor, >= 48x48px touch targets) -->
-  <div class="profile-presets-block">
-    <div class="profile-section-sublabel">{{ t("profile.avatar_presets_label") }}</div>
-    <div class="profile-preset-grid" role="group" aria-label="{{ t('profile.avatar_presets_label') }}" data-testid="profile-preset-grid">
-      {% for preset in presets %}
-        {% set is_selected = (u_info.avatar_type == "preset" and u_info.avatar_value == preset.id) %}
-        <form
-          action="/profile/avatar/preset"
-          method="POST"
-          hx-post="/profile/avatar/preset"
-          hx-target="#profile-pane-identity"
-          hx-swap="innerHTML"
-          hx-disabled-elt="find button"
-          style="margin: 0;"
-        >
-          <input type="hidden" name="preset_id" value="{{ preset.id }}">
-          <button
-            type="submit"
-            class="profile-preset-tile {% if is_selected %}is-selected{% endif %}"
-            aria-pressed="{{ 'true' if is_selected else 'false' }}"
-            data-testid="profile-preset-{{ preset.id }}"
-            data-preset-id="{{ preset.id }}"
-          >
-            <span class="profile-preset-icon-wrap">
-              {{ avatar_preset_svg(preset.id, size=22) }}
+          {% if u_info.avatar_type != "initials" %}
+            <form
+              action="/profile/avatar/reset"
+              method="POST"
+              hx-post="/profile/avatar/reset"
+              hx-target="#profile-pane-identity"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button"
+              style="margin: 0; display: inline-flex;"
+            >
+              <button
+                type="submit"
+                class="btn btn-quiet-remove"
+                data-testid="profile-avatar-reset-btn"
+              >
+                {{ icon("x", size=14) }}
+                <span>{{ t("profile.avatar_reset_btn") }}</span>
+              </button>
+            </form>
+          {% endif %}
+        </div>
+        <p class="profile-field-hint" data-testid="profile-avatar-upload-hint">{{ t("profile.avatar_upload_hint") }}</p>
+      </div>
+    </div>
+
+    <!-- Right Zone: 3x3 Workshop SVG Presets Grid + Single-Row Accent Colors Swatch Bar -->
+    <div class="profile-avatar-right">
+      <div class="profile-presets-block">
+        <div class="profile-section-sublabel">{{ t("profile.avatar_presets_label") }}</div>
+        <div class="profile-preset-grid" role="group" aria-label="{{ t('profile.avatar_presets_label') }}" data-testid="profile-preset-grid">
+          {% for preset in presets %}
+            {% set is_selected = (u_info.avatar_type == "preset" and u_info.avatar_value == preset.id) %}
+            <form
+              action="/profile/avatar/preset"
+              method="POST"
+              hx-post="/profile/avatar/preset"
+              hx-target="#profile-pane-identity"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button"
+              style="margin: 0;"
+            >
+              <input type="hidden" name="preset_id" value="{{ preset.id }}">
+              <button
+                type="submit"
+                class="profile-preset-tile {% if is_selected %}is-selected{% endif %}"
+                aria-pressed="{{ 'true' if is_selected else 'false' }}"
+                data-testid="profile-preset-{{ preset.id }}"
+                data-preset-id="{{ preset.id }}"
+                @click="previewDataUrl = ''; livePresetId = '{{ preset.id }}'"
+              >
+                <span
+                  class="profile-preset-icon-wrap"
+                  {% if is_selected and u_info.avatar_color %}style="--preset-active-accent: {{ u_info.avatar_color }};"{% endif %}
+                >
+                  {{ avatar_preset_svg(preset.id, size=20) }}
+                </span>
+                <span class="profile-preset-name">{{ t(preset.i18n_key) }}</span>
+              </button>
+            </form>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Accent Colors Swatch Strip (active when an SVG preset or uploaded SVG icon is selected) -->
+      {% set svg_color_enabled = u_info.is_svg %}
+      <div
+        class="profile-accent-bar {% if not svg_color_enabled %}is-disabled{% endif %}"
+        data-testid="profile-accent-colors"
+        data-accent-enabled="{{ 'true' if svg_color_enabled else 'false' }}"
+      >
+        <div class="profile-accent-header">
+          <span class="profile-section-sublabel" style="margin-bottom: 0;">{{ t("profile.avatar_accent_label") }}</span>
+          {% if not svg_color_enabled %}
+            <span class="profile-accent-hint">
+              {{ t("profile.avatar_accent_photo_disabled") if u_info.avatar_type == "upload" else t("profile.avatar_accent_svg_only_hint") }}
             </span>
-            <span class="profile-preset-name">{{ t(preset.i18n_key) }}</span>
-          </button>
-        </form>
-      {% endfor %}
+          {% endif %}
+        </div>
+
+        <div class="profile-accent-swatches" role="group" aria-label="{{ t('profile.avatar_accent_label') }}">
+          {% for swatch in swatches %}
+            {% set swatch_val = swatch.hex_value or "" %}
+            {% set is_swatch_active = ((u_info.avatar_color or "") == swatch_val) %}
+            <form
+              action="/profile/avatar/color"
+              method="POST"
+              hx-post="/profile/avatar/color"
+              hx-target="#profile-pane-identity"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button"
+              style="margin: 0;"
+            >
+              <input type="hidden" name="avatar_color" value="{{ swatch.hex_value or 'default' }}">
+              <button
+                type="submit"
+                class="profile-color-swatch-btn {% if is_swatch_active %}is-selected{% endif %} {% if not swatch.hex_value %}is-theme-default{% endif %}"
+                data-testid="profile-swatch-{{ swatch.id }}"
+                data-swatch-id="{{ swatch.id }}"
+                data-swatch-hex="{{ swatch_val }}"
+                aria-label="{{ t(swatch.i18n_key) }}"
+                title="{{ t(swatch.i18n_key) }}"
+                aria-pressed="{{ 'true' if is_swatch_active else 'false' }}"
+                {% if not svg_color_enabled %}disabled aria-disabled="true"{% endif %}
+                {% if swatch.hex_value %}style="--swatch-color: {{ swatch.hex_value }};"{% endif %}
+                @click="liveColor = '{{ swatch_val }}'"
+              >
+                <span class="profile-color-swatch-dot" aria-hidden="true">
+                  {% if is_swatch_active %}
+                    {{ icon("check", size=13) }}
+                  {% endif %}
+                </span>
+              </button>
+            </form>
+          {% endfor %}
+        </div>
+      </div>
     </div>
   </div>
 
@@ -212,4 +319,5 @@
       </button>
     </div>
   </form>
+  </div>
 </section>

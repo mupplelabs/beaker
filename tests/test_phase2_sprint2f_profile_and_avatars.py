@@ -83,7 +83,7 @@ def test_alembic_0014_migration_on_existing_and_fresh_sqlite_db(
 
     with sqlite3.connect(fresh_db) as conn:
         cols = {row[1]: row for row in conn.execute("PRAGMA table_info(users)").fetchall()}
-        assert {"bio", "avatar_type", "avatar_value", "theme_preference"}.issubset(cols.keys())
+        assert {"bio", "avatar_type", "avatar_value", "avatar_color", "theme_preference"}.issubset(cols.keys())
 
     # 2. Existing pre-0014 DB with user data -> upgrade head -> downgrade -> upgrade head
     existing_db = tmp_path / "existing_0013.db"
@@ -103,15 +103,16 @@ def test_alembic_0014_migration_on_existing_and_fresh_sqlite_db(
     command.upgrade(cfg_existing, "head")
     with sqlite3.connect(existing_db) as conn:
         row = conn.execute(
-            "SELECT username, bio, avatar_type, avatar_value, theme_preference FROM users WHERE id = 7"
+            "SELECT username, bio, avatar_type, avatar_value, avatar_color, theme_preference FROM users WHERE id = 7"
         ).fetchone()
-        assert row == ("legacy_maker", None, "initials", None, None)
+        assert row == ("legacy_maker", None, "initials", None, None, None)
 
     command.downgrade(cfg_existing, "0013_add_location_hierarchy_type")
     with sqlite3.connect(existing_db) as conn:
         cols_after_down = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         assert "bio" not in cols_after_down
         assert "avatar_type" not in cols_after_down
+        assert "avatar_color" not in cols_after_down
 
     command.upgrade(cfg_existing, "head")
     get_settings.cache_clear()
@@ -275,8 +276,12 @@ async def test_profile_identity_avatar_upload_presets_reset_and_validation(
         assert 'data-avatar-type="initials"' in prof_page.text
         assert 'data-avatar-initials="MM"' in prof_page.text
         assert "04:A2:9F:11:CC" in prof_page.text
-        for preset in AvatarService.list_presets():
+        presets = AvatarService.list_presets()
+        assert len(presets) == 9
+        assert presets[0].id == "account"
+        for preset in presets:
             assert f'data-preset-id="{preset.id}"' in prof_page.text
+        assert "PNG, JPEG, WebP (max. 2 MB) or SVG icon (max. 256 KB)" in prof_page.text
 
         # 2. Update display_name & bio (including quotes) via HTMX (includes OOB header + sidebar swap)
         bio_text = 'Analog "synth" repairs, \'SMD\' hot-air rework & custom KiCad footprints.'
@@ -612,17 +617,25 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
         assert "2 MB" in hx_oversize_en.text
         assert "data-error-banner" not in hx_oversize_en.text
 
-        full_svg_en = await client.post(
+        full_invalid_en = await client.post(
             "/profile/avatar/upload",
-            files={"avatar_file": ("icon.svg", svg_bytes, "image/svg+xml")},
+            files={"avatar_file": ("anim.gif", gif_bytes, "image/gif")},
         )
-        assert full_svg_en.status_code == 400
-        assert 'data-testid="profile-identity-error"' in full_svg_en.text
-        assert "Unsupported image format" in full_svg_en.text
-        assert "data-error-banner" not in full_svg_en.text
-        guru_idx = full_svg_en.text.index('id="guru-meditation-bar"')
-        guru_open_tag = full_svg_en.text[guru_idx : full_svg_en.text.index(">", guru_idx) + 1]
+        assert full_invalid_en.status_code == 400
+        assert 'data-testid="profile-identity-error"' in full_invalid_en.text
+        assert "Unsupported image format" in full_invalid_en.text
+        assert "data-error-banner" not in full_invalid_en.text
+        guru_idx = full_invalid_en.text.index('id="guru-meditation-bar"')
+        guru_open_tag = full_invalid_en.text[guru_idx : full_invalid_en.text.index(">", guru_idx) + 1]
         assert "hidden" in guru_open_tag
+
+        full_empty_svg_en = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("empty.svg", svg_bytes, "image/svg+xml")},
+        )
+        assert full_empty_svg_en.status_code == 400
+        assert 'data-testid="profile-identity-error"' in full_empty_svg_en.text
+        assert "data-error-banner" not in full_empty_svg_en.text
 
         # 2. German validation errors (GIF, oversize GIF, and > 2 MB PNG): localized DE messages, no Guru Meditation
         client.cookies.set("beaker_locale", "de")
@@ -720,6 +733,7 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
             profile: {
               error_avatar_empty: "Leer",
               error_avatar_too_large: "Zu groß (max. 2 MB)",
+              error_avatar_svg_too_large: "SVG zu groß (max. 256 KB)",
               error_avatar_invalid_format: "Ungültiges Format",
             },
           },
@@ -765,9 +779,13 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
             closest: (sel) => (sel === "#profile-pane-identity" ? pane : null),
           });
 
-          const okSvg = window.handleProfileAvatarFileChange(makeInput({ name: "bad.svg", type: "image/svg+xml", size: 512 }));
-          if (okSvg !== false || submitted !== 0 || errSpan.textContent !== "Ungültiges Format") {
-            throw new Error("Expected SVG precheck rejection, got: " + errSpan.textContent);
+          const okGif = window.handleProfileAvatarFileChange(makeInput({ name: "bad.gif", type: "image/gif", size: 512 }));
+          if (okGif !== false || submitted !== 0 || errSpan.textContent !== "Ungültiges Format") {
+            throw new Error("Expected GIF precheck rejection, got: " + errSpan.textContent);
+          }
+          const okBigSvg = window.handleProfileAvatarFileChange(makeInput({ name: "huge.svg", type: "image/svg+xml", size: 256 * 1024 + 1 }));
+          if (okBigSvg !== false || submitted !== 0 || errSpan.textContent !== "SVG zu groß (max. 256 KB)") {
+            throw new Error("Expected >256KB SVG precheck rejection, got: " + errSpan.textContent);
           }
           const okBig = window.handleProfileAvatarFileChange(makeInput({ name: "big.png", type: "image/png", size: 2 * 1024 * 1024 + 1 }));
           if (okBig !== false || submitted !== 0 || errSpan.textContent !== "Zu groß (max. 2 MB)") {
@@ -777,6 +795,8 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
 
           const okPng = window.handleProfileAvatarFileChange(makeInput({ name: "ok.png", type: "image/png", size: 4096 }));
           if (okPng !== true || submitted !== 1) throw new Error("Expected valid PNG to submit");
+          const okSvg = window.handleProfileAvatarFileChange(makeInput({ name: "ok.svg", type: "image/svg+xml", size: 2048 }));
+          if (okSvg !== true || submitted !== 2) throw new Error("Expected valid <=256KB SVG to submit");
 
           // C) Genuine HTTP 500, network failure, and explicit system-error DO trigger Guru Meditation
           global.document.dispatchEvent({ type: "htmx:responseError", detail: { xhr: { status: 502 } } });
@@ -805,3 +825,194 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
         )
         assert proc.returncode == 0, f"Node check failed: {proc.stderr or proc.stdout}"
         assert "AVATAR_GURU_GUARD_OK" in proc.stdout
+
+
+@pytest.mark.asyncio
+async def test_svg_avatar_upload_sanitization_account_preset_and_accent_colors(
+    local_auth_env: dict[str, object],
+) -> None:
+    app = local_auth_env["app"]
+    users = local_auth_env["users"]  # type: ignore[assignment]
+    data_dir: Path = local_auth_env["data_dir"]  # type: ignore[assignment]
+    ada_id = users["ada_admin"]
+    max_id = users["max_maker"]
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        proj = await ProjectService.create_project(
+            session,
+            name="SVG Accent Bench Supply",
+            description="Dual-rail linear bench PSU",
+            visibility="public",
+            owner_user_id=max_id,
+        )
+        assert proj.id is not None
+        proj_id = int(proj.id)
+        await ProjectService.add_collaborator(session, proj_id, user_id=ada_id, role="viewer")
+        await WikiIndexService.save_page(
+            session,
+            title="Bench PSU Ripple Test",
+            slug="bench-psu-ripple-test",
+            body="Measure RMS ripple under 2A load.",
+            page_type="guide",
+            visibility="public",
+            owner_user_id=max_id,
+        )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        login_res = await client.post(
+            "/api/auth/login",
+            json={"username": "max_maker", "password": "max-initial-password"},
+        )
+        assert login_res.status_code == 200
+
+        # 1. Select new classic "account" preset (first in Workshop icon presets)
+        acc_resp = await client.post(
+            "/profile/avatar/preset",
+            data={"preset_id": "account"},
+            headers={"HX-Request": "true"},
+        )
+        assert acc_resp.status_code == 200
+        assert 'data-avatar-type="preset"' in acc_resp.text
+        assert 'data-avatar-preset="account"' in acc_resp.text
+        assert 'data-accent-enabled="true"' in acc_resp.text
+
+        # 2. Apply curated Accent Color (#059669 Emerald) -> reflected on /profile, Top-Header OOB, Projects & LMWiki
+        color_resp = await client.post(
+            "/profile/avatar/color",
+            data={"avatar_color": "#059669"},
+            headers={"HX-Request": "true"},
+        )
+        assert color_resp.status_code == 200
+        assert 'data-avatar-color="#059669"' in color_resp.text
+        assert "--avatar-accent: #059669;" in color_resp.text
+        assert 'id="topbar-user-avatar-slot"' in color_resp.text
+
+        # Reject arbitrary unlisted color hex / CSS injection attempt
+        bad_color = await client.post(
+            "/profile/avatar/color",
+            data={"avatar_color": "#123456;background:url(evil)"},
+        )
+        assert bad_color.status_code == 400
+        assert 'data-testid="profile-identity-error"' in bad_color.text
+
+        # 3. Reject malicious SVG uploads (<script> alongside valid path, XXE <!ENTITY>, and >256 KB SVG)
+        script_with_path_svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            b'<script>fetch("https://evil.invalid")</script>'
+            b'<circle cx="12" cy="12" r="8"/></svg>'
+        )
+        rej_script = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("trojan.svg", script_with_path_svg, "image/svg+xml")},
+        )
+        assert rej_script.status_code == 400
+        assert 'data-testid="profile-identity-error"' in rej_script.text
+
+        xxe_svg = (
+            b'<?xml version="1.0"?>'
+            b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+            b'<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h10"/></svg>'
+        )
+        rej_xxe = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("xxe.svg", xxe_svg, "image/svg+xml")},
+        )
+        assert rej_xxe.status_code == 400
+
+        oversize_svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            + (b'<path d="M1 1h2"/>' * 16000)
+            + b"</svg>"
+        )
+        assert len(oversize_svg) > 256 * 1024
+        rej_big_svg = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("huge_icon.svg", oversize_svg, "image/svg+xml")},
+        )
+        assert rej_big_svg.status_code == 400
+        assert "256 KB" in rej_big_svg.text
+
+        # 4. Upload dirty SVG containing on* handlers, <foreignObject>, external xlink:href, javascript: link & hardcoded hex stroke
+        dirty_svg = (
+            b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            b'width="48px" height="48px" onload="alert(1)">'
+            b'<foreignObject width="20" height="20"><body xmlns="http://www.w3.org/1999/xhtml">XSS</body></foreignObject>'
+            b'<image href="https://evil.invalid/track.png" xlink:href="https://evil.invalid/track.png"/>'
+            b'<a href="javascript:alert(2)" xlink:href="javascript:alert(3)">'
+            b'<path d="M8 24h32M24 8v32" style="fill:none;stroke:#ff0055;stroke-width:3" onclick="evil()"/>'
+            b"</a>"
+            b"</svg>"
+        )
+        ok_svg_resp = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("custom_crosshair.svg", dirty_svg, "image/svg+xml")},
+            headers={"HX-Request": "true"},
+        )
+        assert ok_svg_resp.status_code == 200
+        assert 'data-avatar-type="upload_svg"' in ok_svg_resp.text
+        assert 'data-avatar-uploaded-svg="true"' in ok_svg_resp.text
+        assert "ns0:" not in ok_svg_resp.text
+        assert "<path " in ok_svg_resp.text
+        assert 'data-avatar-color="#059669"' in ok_svg_resp.text
+        assert 'data-accent-enabled="true"' in ok_svg_resp.text
+
+        saved_svgs = list((data_dir / "avatars").glob(f"u{max_id}_*.svg"))
+        assert len(saved_svgs) == 1
+        stored_svg_text = saved_svgs[0].read_text(encoding="utf-8")
+        assert "onload" not in stored_svg_text
+        assert "onclick" not in stored_svg_text
+        assert "foreignObject" not in stored_svg_text
+        assert "javascript:" not in stored_svg_text
+        assert "evil.invalid" not in stored_svg_text
+        assert "#ff0055" not in stored_svg_text
+        assert 'stroke="currentColor"' in stored_svg_text
+        assert 'fill="none"' in stored_svg_text
+        assert 'viewBox="0 0 48 48"' in stored_svg_text
+
+        # Served /avatars/{id} includes strict CSP sandbox & image/svg+xml
+        raw_svg_get = await client.get(f"/avatars/{max_id}?v=svg1")
+        assert raw_svg_get.status_code == 200
+        assert "image/svg+xml" in raw_svg_get.headers["content-type"]
+        assert "sandbox" in raw_svg_get.headers["content-security-policy"]
+
+        # 5. Projects & LMWiki render the uploaded SVG inline with Max's #059669 accent color
+        proj_page = await client.get("/projects")
+        assert proj_page.status_code == 200
+        assert 'data-avatar-type="upload_svg"' in proj_page.text
+        assert 'data-avatar-color="#059669"' in proj_page.text
+
+        wiki_page = await client.get("/wiki/bench-psu-ripple-test")
+        assert wiki_page.status_code == 200
+        assert 'data-avatar-type="upload_svg"' in wiki_page.text
+        assert 'data-avatar-color="#059669"' in wiki_page.text
+
+        # 6. Uploading a raster PNG disables accent color swatches & cleans up old .svg file
+        png_bytes = _make_image_bytes("PNG", width=200, height=200, color=(37, 99, 235, 255))
+        raster_resp = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("photo.png", png_bytes, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        assert raster_resp.status_code == 200
+        assert 'data-avatar-type="upload"' in raster_resp.text
+        assert 'data-accent-enabled="false"' in raster_resp.text
+        assert list((data_dir / "avatars").glob(f"u{max_id}_*.svg")) == []
+        assert len(list((data_dir / "avatars").glob(f"u{max_id}_*.png"))) == 1
+
+        # 7. Resetting ("Remove") removes raster file & falls back to initials; default color resets avatar_color to None
+        rem_resp = await client.post("/profile/avatar/reset", headers={"HX-Request": "true"})
+        assert rem_resp.status_code == 200
+        assert 'data-avatar-type="initials"' in rem_resp.text
+        assert list((data_dir / "avatars").glob(f"u{max_id}_*")) == []
+
+        clr_reset = await client.post(
+            "/profile/avatar/color",
+            data={"avatar_color": "default"},
+            headers={"HX-Request": "true"},
+        )
+        assert clr_reset.status_code == 200
+        assert "data-avatar-color=" not in clr_reset.text

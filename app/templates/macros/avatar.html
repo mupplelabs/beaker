@@ -3,8 +3,8 @@
 {% macro user_avatar(user, size="md", show_bio_tooltip=false, role_label="", extra_class="") -%}
   {% set norm_size = size if size in ("sm", "md", "lg") else "md" %}
   {% set info = avatar_user_info(user) %}
-  {% set icon_px = 15 if norm_size == "sm" else (18 if norm_size == "md" else 30) %}
-  {% set img_px = 26 if norm_size == "sm" else (34 if norm_size == "md" else 68) %}
+  {% set icon_px = 15 if norm_size == "sm" else (18 if norm_size == "md" else 32) %}
+  {% set img_px = 26 if norm_size == "sm" else (34 if norm_size == "md" else 72) %}
   {% set tip_summary = info.display_name ~ (" (@" ~ info.username ~ ")" if not info.is_guest and info.display_name != info.username else "") ~ (" — " ~ info.bio if info.bio else "") %}
   {% if show_bio_tooltip and not info.is_guest %}
     <span
@@ -57,12 +57,23 @@
         loading="lazy"
       >
     </span>
+  {% elif info.avatar_type == "upload_svg" and info.avatar_value %}
+    <span
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-upload-svg is-svg-avatar {% if info.avatar_color %}has-accent-color{% endif %} {{ extra_class }}"
+      data-avatar-type="upload_svg"
+      data-avatar-user="{{ info.username }}"
+      {% if info.avatar_color %}data-avatar-color="{{ info.avatar_color }}" style="--avatar-accent: {{ info.avatar_color }};"{% endif %}
+      {% if title_attr %}title="{{ title_attr }}"{% endif %}
+    >
+      {{- avatar_uploaded_svg(info.avatar_value, size=icon_px) -}}
+    </span>
   {% elif info.avatar_type == "preset" and info.avatar_value %}
     <span
-      class="beaker-avatar beaker-avatar-{{ norm_size }} is-preset avatar-tone-{{ info.tone }} {{ extra_class }}"
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-preset is-svg-avatar {% if info.avatar_color %}has-accent-color{% endif %} {{ extra_class }}"
       data-avatar-type="preset"
       data-avatar-preset="{{ info.avatar_value }}"
       data-avatar-user="{{ info.username }}"
+      {% if info.avatar_color %}data-avatar-color="{{ info.avatar_color }}" style="--avatar-accent: {{ info.avatar_color }};"{% endif %}
       {% if title_attr %}title="{{ title_attr }}"{% endif %}
     >
       {{- avatar_preset_svg(info.avatar_value, size=icon_px) -}}

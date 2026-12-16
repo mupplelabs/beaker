@@ -17,8 +17,11 @@ from app.services.auth_service import (
     require_permission,
 )
 from app.services.avatar_service import (
+    AVATAR_ACCENT_SWATCHES,
     AVATAR_PRESETS,
     MAX_AVATAR_BYTES,
+    MAX_AVATAR_SVG_BYTES,
+    AvatarColorSwatch,
     AvatarPreset,
     AvatarService,
     AvatarValidationError,
@@ -127,17 +130,20 @@ from app.services.wiki_service import (
 
 __all__ = [
     "ALL_PERMISSIONS",
+    "AVATAR_ACCENT_SWATCHES",
     "AVATAR_PRESETS",
     "AiCaptureJob",
     "AiJobService",
     "AuthError",
     "AuthRedirectException",
     "AuthService",
+    "AvatarColorSwatch",
     "AvatarPreset",
     "AvatarService",
     "AvatarValidationError",
     "BackupService",
     "MAX_AVATAR_BYTES",
+    "MAX_AVATAR_SVG_BYTES",
     "CategoryResolution",
     "CategoryResolverService",
     "CategoryStatView",

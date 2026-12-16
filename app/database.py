@@ -168,6 +168,10 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE users ADD COLUMN avatar_value VARCHAR(255)")
             )
+        if "avatar_color" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN avatar_color VARCHAR(16)")
+            )
         if "theme_preference" not in user_cols:
             sync_conn.execute(
                 text("ALTER TABLE users ADD COLUMN theme_preference VARCHAR(64)")

@@ -125,7 +125,9 @@ templates.env.globals["new_guru_code"] = _new_guru_code
 templates.env.globals["can"] = _jinja_can
 templates.env.globals["avatar_user_info"] = AvatarService.extract_user_info
 templates.env.globals["avatar_preset_svg"] = AvatarService.render_preset_svg
+templates.env.globals["avatar_uploaded_svg"] = AvatarService.render_uploaded_svg
 templates.env.globals["avatar_presets"] = AvatarService.list_presets
+templates.env.globals["avatar_color_swatches"] = AvatarService.list_color_swatches
 templates.env.globals["user_avatar"] = _jinja_user_avatar
 
 

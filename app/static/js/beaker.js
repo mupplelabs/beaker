@@ -548,14 +548,16 @@ if (
 }
 
 window.BEAKER_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+window.BEAKER_MAX_AVATAR_SVG_BYTES = 256 * 1024;
 window.BEAKER_ALLOWED_AVATAR_MIMES = new Set([
   "image/png",
   "image/jpeg",
   "image/jpg",
   "image/pjpeg",
   "image/webp",
+  "image/svg+xml",
 ]);
-window.BEAKER_ALLOWED_AVATAR_EXTS = new Set(["png", "jpg", "jpeg", "webp"]);
+window.BEAKER_ALLOWED_AVATAR_EXTS = new Set(["png", "jpg", "jpeg", "webp", "svg"]);
 
 window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messages = {}) {
   const resolveMsg = (overrideText, i18nKey, fallbackText) => {
@@ -574,7 +576,7 @@ window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messag
       message: resolveMsg(
         messages.empty,
         "profile.error_avatar_empty",
-        "Please choose an image file (PNG, JPEG, or WebP)."
+        "Please choose an image or SVG file (PNG, JPEG, WebP, or SVG)."
       ),
     };
   }
@@ -588,8 +590,13 @@ window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messag
 
   const genericBinaryMime =
     mime === "application/octet-stream" || mime === "binary/octet-stream";
+  const svgXmlFallbackMime =
+    ext === "svg" && (mime === "text/xml" || mime === "application/xml" || mime === "text/plain");
   const mimeRejected =
-    Boolean(mime) && !genericBinaryMime && !window.BEAKER_ALLOWED_AVATAR_MIMES.has(mime);
+    Boolean(mime) &&
+    !genericBinaryMime &&
+    !svgXmlFallbackMime &&
+    !window.BEAKER_ALLOWED_AVATAR_MIMES.has(mime);
   const extRejected = Boolean(ext) && !window.BEAKER_ALLOWED_AVATAR_EXTS.has(ext);
   const missingBoth = (!mime || genericBinaryMime) && !ext;
 
@@ -600,12 +607,25 @@ window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messag
       message: resolveMsg(
         messages.invalidFormat,
         "profile.error_avatar_invalid_format",
-        "Unsupported image format. Allowed formats: PNG, JPEG, or WebP (max. 2 MB)."
+        "Unsupported image format. Allowed formats: PNG, JPEG, WebP (max. 2 MB) or SVG (max. 256 KB)."
       ),
     };
   }
 
-  if (Number(file.size) > window.BEAKER_MAX_AVATAR_BYTES) {
+  const isSvgFile = ext === "svg" || mime === "image/svg+xml";
+  if (isSvgFile && Number(file.size) > window.BEAKER_MAX_AVATAR_SVG_BYTES) {
+    return {
+      ok: false,
+      code: "avatar_svg_too_large",
+      message: resolveMsg(
+        messages.svgTooLarge,
+        "profile.error_avatar_svg_too_large",
+        "SVG icon is too large (max. 256 KB). Please upload an SVG file up to 256 KB."
+      ),
+    };
+  }
+
+  if (!isSvgFile && Number(file.size) > window.BEAKER_MAX_AVATAR_BYTES) {
     return {
       ok: false,
       code: "avatar_too_large",
@@ -684,6 +704,7 @@ window.handleProfileAvatarFileChange = function handleProfileAvatarFileChange(
   const check = window.validateBeakerAvatarFile(f, {
     empty: ds.msgEmpty,
     tooLarge: ds.msgTooLarge,
+    svgTooLarge: ds.msgSvgTooLarge,
     invalidFormat: ds.msgInvalidFormat,
   });
 

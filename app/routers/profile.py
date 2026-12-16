@@ -154,6 +154,7 @@ async def _profile_context(
         profile_user=user_obj,
         active_profile_tab=_normalize_profile_tab(active_tab),
         presets=AvatarService.list_presets(),
+        color_swatches=AvatarService.list_color_swatches(),
         identity_saved=identity_saved,
         identity_error=identity_error,
         preferences_saved=preferences_saved,
@@ -188,7 +189,7 @@ async def serve_user_avatar(
     if (
         user is None
         or not user.is_active
-        or (user.avatar_type or "").strip().lower() != "upload"
+        or not AvatarService.is_file_avatar_type(user.avatar_type)
         or not user.avatar_value
     ):
         raise HTTPException(status_code=404, detail="Avatar not found")
@@ -199,13 +200,16 @@ async def serve_user_avatar(
 
     file_path, media_type = resolved
     cache_ctrl = "public, max-age=86400" if v else "no-cache"
+    headers = {
+        "Cache-Control": cache_ctrl,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if media_type == "image/svg+xml":
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     return FileResponse(
         path=str(file_path),
         media_type=media_type,
-        headers={
-            "Cache-Control": cache_ctrl,
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )
 
 
@@ -241,6 +245,7 @@ async def update_profile_identity(
     display_name: str = Form(default=""),
     bio: str = Form(default=""),
     avatar_preset: str = Form(default=""),
+    avatar_color: str | None = Form(default=None),
     reset_avatar: str = Form(default=""),
     avatar_file: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
@@ -266,17 +271,30 @@ async def update_profile_identity(
     elif len(raw_bio) > 500:
         error_code = "bio_too_long"
 
+    if not error_code and avatar_color is not None:
+        try:
+            db_user.avatar_color = AvatarService.validate_avatar_color(avatar_color)
+        except AvatarValidationError as exc:
+            error_code = f"avatar_{exc.code}"
+            error_fallback = str(exc)
+
     if not error_code:
-        prev_upload = db_user.avatar_value if db_user.avatar_type == "upload" else None
+        prev_upload = (
+            db_user.avatar_value
+            if AvatarService.is_file_avatar_type(db_user.avatar_type)
+            else None
+        )
         if avatar_file is not None and (avatar_file.filename or "").strip():
             raw_bytes = await avatar_file.read(MAX_AVATAR_BYTES + 1)
             try:
-                new_filename = AvatarService.save_uploaded_avatar(
+                new_type, new_filename = AvatarService.save_uploaded_file(
                     int(db_user.id or current_user.id),
                     raw_bytes,
+                    filename_hint=(avatar_file.filename or "").strip(),
+                    content_type=(avatar_file.content_type or ""),
                     previous_filename=prev_upload,
                 )
-                db_user.avatar_type = "upload"
+                db_user.avatar_type = new_type
                 db_user.avatar_value = new_filename
             except AvatarValidationError as exc:
                 error_code = f"avatar_{exc.code}"
@@ -333,12 +351,24 @@ async def update_profile_identity(
 
 
 _ALLOWED_AVATAR_MIMES: frozenset[str] = frozenset(
-    {"image/png", "image/jpeg", "image/jpg", "image/pjpeg", "image/webp"}
+    {
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/pjpeg",
+        "image/webp",
+        "image/svg+xml",
+    }
+)
+_XML_SVG_FALLBACK_MIMES: frozenset[str] = frozenset(
+    {"text/xml", "application/xml", "text/plain"}
 )
 _GENERIC_BINARY_MIMES: frozenset[str] = frozenset(
     {"application/octet-stream", "binary/octet-stream"}
 )
-_ALLOWED_AVATAR_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_ALLOWED_AVATAR_EXTS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp", ".svg"}
+)
 
 
 @router.post("/profile/avatar/upload", response_class=HTMLResponse)
@@ -375,10 +405,12 @@ async def upload_profile_avatar(
     content_type = (avatar_file.content_type or "").split(";")[0].strip().lower()
     dot_idx = clean_filename.rfind(".")
     ext = clean_filename[dot_idx:].lower() if dot_idx >= 0 else ""
+    svg_xml_mime_ok = ext == ".svg" and content_type in _XML_SVG_FALLBACK_MIMES
     mime_disallowed = (
         bool(content_type)
         and content_type not in _GENERIC_BINARY_MIMES
         and content_type not in _ALLOWED_AVATAR_MIMES
+        and not svg_xml_mime_ok
     )
     ext_disallowed = bool(ext) and ext not in _ALLOWED_AVATAR_EXTS
     if mime_disallowed or ext_disallowed:
@@ -396,11 +428,17 @@ async def upload_profile_avatar(
         return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
 
     raw_bytes = await avatar_file.read(MAX_AVATAR_BYTES + 1)
-    prev_upload = db_user.avatar_value if db_user.avatar_type == "upload" else None
+    prev_upload = (
+        db_user.avatar_value
+        if AvatarService.is_file_avatar_type(db_user.avatar_type)
+        else None
+    )
     try:
-        filename = AvatarService.save_uploaded_avatar(
+        new_type, filename = AvatarService.save_uploaded_file(
             int(db_user.id or current_user.id),
             raw_bytes,
+            filename_hint=clean_filename,
+            content_type=content_type,
             previous_filename=prev_upload,
         )
     except AvatarValidationError as exc:
@@ -417,7 +455,7 @@ async def upload_profile_avatar(
             return templates.TemplateResponse(request, "partials/profile_identity_card.html", ctx)
         return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
 
-    db_user.avatar_type = "upload"
+    db_user.avatar_type = new_type
     db_user.avatar_value = filename
     await session.commit()
     await session.refresh(db_user)
@@ -467,7 +505,7 @@ async def select_profile_avatar_preset(
             return templates.TemplateResponse(request, "partials/profile_identity_card.html", ctx)
         return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
 
-    if db_user.avatar_type == "upload" and db_user.avatar_value:
+    if AvatarService.is_file_avatar_type(db_user.avatar_type) and db_user.avatar_value:
         AvatarService.delete_avatar_file(db_user.avatar_value)
 
     db_user.avatar_type = "preset"
@@ -489,6 +527,55 @@ async def select_profile_avatar_preset(
     return RedirectResponse(url="/profile?tab=profile&saved=avatar_updated", status_code=303)
 
 
+@router.post("/profile/avatar/color", response_class=HTMLResponse)
+async def select_profile_avatar_color(
+    request: Request,
+    avatar_color: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    locale = await _resolve_view_locale(request, session, current_user)
+
+    try:
+        valid_color = AvatarService.validate_avatar_color(avatar_color)
+    except AvatarValidationError as exc:
+        err_msg = _translate_profile_error(f"avatar_{exc.code}", locale, fallback=str(exc))
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="profile",
+            identity_error=err_msg,
+        )
+        if is_htmx:
+            return templates.TemplateResponse(request, "partials/profile_identity_card.html", ctx)
+        return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
+
+    db_user.avatar_color = valid_color
+    await session.commit()
+    await session.refresh(db_user)
+
+    if is_htmx:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="profile",
+            identity_saved=_translate_profile_saved("avatar_color_updated", locale),
+        )
+        return _render_identity_htmx_with_oob(ctx)
+
+    return RedirectResponse(url="/profile?tab=profile&saved=avatar_color_updated", status_code=303)
+
+
 @router.post("/profile/avatar/reset", response_class=HTMLResponse)
 async def reset_profile_avatar(
     request: Request,
@@ -503,7 +590,7 @@ async def reset_profile_avatar(
     db_user = await _load_authenticated_db_user(session, current_user)
     locale = await _resolve_view_locale(request, session, current_user)
 
-    if db_user.avatar_type == "upload" and db_user.avatar_value:
+    if AvatarService.is_file_avatar_type(db_user.avatar_type) and db_user.avatar_value:
         AvatarService.delete_avatar_file(db_user.avatar_value)
 
     db_user.avatar_type = "initials"

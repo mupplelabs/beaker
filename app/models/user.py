@@ -22,6 +22,7 @@ class User(SQLModel, table=True):
     bio: str | None = Field(default=None, max_length=500)
     avatar_type: str = Field(default="initials", max_length=24)
     avatar_value: str | None = Field(default=None, max_length=255)
+    avatar_color: str | None = Field(default=None, max_length=16)
     theme_preference: str | None = Field(default=None, max_length=64)
     password_hash: str | None = Field(default=None, max_length=255)
     kiosk_pin_hash: str | None = Field(default=None, max_length=255)

@@ -13923,10 +13923,28 @@ body.kiosk-mode .wiki-tool-btn {
 }
 
 .beaker-avatar-lg {
-  inline-size: 68px;
-  block-size: 68px;
-  font-size: 1.35rem;
+  inline-size: 72px;
+  block-size: 72px;
+  font-size: 1.4rem;
   border-width: 1.5px;
+}
+
+.beaker-avatar.is-svg-avatar {
+  background: var(--bg-surface-elevated, var(--bg-editor));
+  color: var(--text-heading, var(--text-bright));
+  border-color: var(--border-strong, var(--border-subtle, var(--border)));
+}
+
+.beaker-avatar.is-svg-avatar.has-accent-color {
+  background: color-mix(in srgb, var(--avatar-accent, #2563eb) 13%, var(--bg-surface, #ffffff));
+  color: var(--avatar-accent, #2563eb);
+  border-color: color-mix(in srgb, var(--avatar-accent, #2563eb) 38%, var(--border-subtle, #cbd5e1));
+}
+
+[data-theme="dark"] .beaker-avatar.is-svg-avatar.has-accent-color {
+  background: color-mix(in srgb, var(--avatar-accent, #2563eb) 19%, var(--bg-surface, #161920));
+  color: color-mix(in srgb, var(--avatar-accent, #2563eb) 72%, #ffffff);
+  border-color: color-mix(in srgb, var(--avatar-accent, #2563eb) 46%, var(--border-subtle, #2d3340));
 }
 
 .beaker-avatar.is-guest {
@@ -14165,16 +14183,33 @@ body.kiosk-mode .wiki-tool-btn {
   white-space: nowrap;
 }
 
-.profile-avatar-stage {
+.profile-card-body,
+.profile-settings-main .settings-card > form {
+  padding: 18px 20px;
+}
+
+.profile-avatar-workbench {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+  margin-bottom: 4px;
+}
+
+.profile-avatar-left {
   display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
-  padding: 14px;
-  border-radius: var(--radius-md, 8px);
-  border: 1px solid var(--border-faint, var(--border-subtle));
-  background: var(--bg-canvas, var(--bg-editor));
-  margin-bottom: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-inline-end: 20px;
+  border-inline-end: 1px solid var(--border-faint, var(--border-subtle));
+}
+
+.profile-avatar-right {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-inline-size: 0;
 }
 
 .profile-avatar-preview-box {
@@ -14182,33 +14217,60 @@ body.kiosk-mode .wiki-tool-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  inline-size: 72px;
+  block-size: 72px;
+}
+
+.profile-avatar-server-preview {
+  display: inline-flex;
+  line-height: 0;
 }
 
 .profile-avatar-controls {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  min-inline-size: 200px;
-  flex: 1;
+  inline-size: 100%;
 }
 
 .profile-avatar-actions-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .profile-upload-label {
   cursor: pointer;
   min-block-size: var(--touch-min, 44px);
+  padding-inline: 12px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  font-size: 0.81rem;
+  font-weight: 500;
+}
+
+.btn-quiet-remove {
+  min-block-size: var(--touch-min, 44px);
+  padding-inline: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle, var(--border));
+}
+
+.btn-quiet-remove:hover {
+  color: var(--danger, #dc2626);
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border-subtle, var(--border)));
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
 }
 
 .profile-presets-block {
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .profile-section-sublabel {
@@ -14220,7 +14282,7 @@ body.kiosk-mode .wiki-tool-btn {
 
 .profile-preset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -14230,7 +14292,7 @@ body.kiosk-mode .wiki-tool-btn {
   gap: 8px;
   inline-size: 100%;
   min-block-size: max(46px, var(--touch-min, 44px));
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-md, 8px);
   border: 1px solid var(--border-subtle, var(--border));
   background: var(--bg-surface, var(--bg-primary));
@@ -14250,7 +14312,7 @@ body.kiosk-mode .wiki-tool-btn {
 
 .profile-preset-tile.is-selected {
   border-color: var(--accent-primary, #2563eb);
-  background: color-mix(in srgb, var(--accent-primary, #2563eb) 10%, var(--bg-surface, #ffffff));
+  background: color-mix(in srgb, var(--accent-primary, #2563eb) 9%, var(--bg-surface, #ffffff));
   font-weight: 600;
 }
 
@@ -14258,8 +14320,8 @@ body.kiosk-mode .wiki-tool-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 30px;
-  block-size: 30px;
+  inline-size: 28px;
+  block-size: 28px;
   border-radius: 999px;
   background: var(--bg-surface-elevated, var(--bg-editor));
   color: var(--text-heading, var(--text-bright));
@@ -14267,14 +14329,137 @@ body.kiosk-mode .wiki-tool-btn {
 }
 
 .profile-preset-tile.is-selected .profile-preset-icon-wrap {
-  background: var(--accent-primary, #2563eb);
+  background: var(--preset-active-accent, var(--accent-primary, #2563eb));
   color: #ffffff;
 }
 
 .profile-preset-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.22;
+  min-inline-size: 0;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Single-Row SVG Accent Color Swatch Bar */
+.profile-accent-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.profile-accent-bar.is-disabled .profile-accent-swatches {
+  opacity: 0.44;
+}
+
+.profile-accent-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.profile-accent-hint {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+}
+
+.profile-accent-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.profile-color-swatch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: max(44px, var(--touch-min, 44px));
+  block-size: max(44px, var(--touch-min, 44px));
+  padding: 0;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-subtle, var(--border));
+  background: var(--bg-surface, var(--bg-primary));
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.1s ease;
+}
+
+.profile-color-swatch-btn:hover:not(:disabled) {
+  border-color: var(--border-strong, var(--accent-primary));
+  background: var(--bg-surface-elevated, var(--bg-editor));
+}
+
+.profile-color-swatch-btn:disabled {
+  cursor: not-allowed;
+}
+
+.profile-color-swatch-btn.is-selected {
+  border-color: var(--swatch-color, var(--accent-primary, #2563eb));
+  box-shadow: 0 0 0 1px var(--swatch-color, var(--accent-primary, #2563eb));
+  background: color-mix(in srgb, var(--swatch-color, var(--accent-primary, #2563eb)) 10%, var(--bg-surface, #ffffff));
+}
+
+.profile-color-swatch-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 999px;
+  background: var(--swatch-color, var(--text-heading, #334155));
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+
+.profile-color-swatch-btn.is-theme-default .profile-color-swatch-dot {
+  background: linear-gradient(135deg, #f8fafc 0%, #f8fafc 49%, #1e293b 51%, #1e293b 100%);
+  color: var(--accent-primary, #2563eb);
+  box-shadow: inset 0 0 0 1.5px var(--border-strong, #64748b);
+}
+
+.profile-color-swatch-btn.is-theme-default.is-selected .profile-color-swatch-dot {
+  background: var(--text-heading, #1e293b);
+  color: var(--bg-surface, #ffffff);
+  box-shadow: none;
+}
+
+@media (max-width: 860px) {
+  .profile-avatar-workbench {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .profile-avatar-left {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+    padding-inline-end: 0;
+    padding-block-end: 16px;
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border-faint, var(--border-subtle));
+  }
+}
+
+@media (max-width: 560px) {
+  .profile-card-body,
+  .profile-settings-main .settings-card > form {
+    padding: 15px 14px;
+  }
+
+  .profile-preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .profile-accent-swatches {
+    gap: 5px;
+  }
+
+  body:not(.kiosk-mode) .profile-color-swatch-btn {
+    inline-size: 40px;
+    block-size: 44px;
+  }
 }
 
 .profile-section-divider {
@@ -14318,6 +14503,7 @@ body.kiosk-mode .wiki-tool-btn {
 
 .kiosk-mode .profile-preset-tile,
 .kiosk-mode .profile-upload-label,
+.kiosk-mode .profile-color-swatch-btn,
 .kiosk-mode .user-dropdown-profile-link {
   min-block-size: 48px !important;
 }
