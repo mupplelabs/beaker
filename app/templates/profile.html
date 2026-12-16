@@ -14,8 +14,9 @@
 </div>
 
 <div
+  data-initial-tab="{{ active_profile_tab }}"
   x-data="{
-    activeTab: {{ active_profile_tab | tojson }},
+    activeTab: '{{ active_profile_tab }}',
     selectTab(tabKey) {
       this.activeTab = tabKey;
       try {

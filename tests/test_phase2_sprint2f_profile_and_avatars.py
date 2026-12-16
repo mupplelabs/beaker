@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import io
 import json
 from pathlib import Path
@@ -26,6 +27,20 @@ from app.services import (
     get_theme_loader_service,
 )
 from app.services.theme_service import build_custom_theme_css
+
+
+def _extract_xdata_attributes(html_text: str) -> list[str]:
+    found: list[str] = []
+
+    class _XDataParser(HTMLParser):
+        def handle_starttag(self, _tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            for k, v in attrs:
+                if k == "x-data" and v is not None:
+                    found.append(v.strip())
+
+    parser = _XDataParser()
+    parser.feed(html_text)
+    return found
 
 
 def _make_image_bytes(
@@ -247,9 +262,14 @@ async def test_profile_identity_avatar_upload_presets_reset_and_validation(
         )
         assert login_res.status_code == 200
 
-        # 1. Load /profile: initials avatar ("MM"), 8 workshop presets, RFID UID badge, header link
+        # 1. Load /profile: initials avatar ("MM"), 8 workshop presets, RFID UID badge, header link, intact x-data
         prof_page = await client.get("/profile")
         assert prof_page.status_code == 200
+        xdata_attrs = _extract_xdata_attributes(prof_page.text)
+        assert any("activeTab: 'profile'" in xd and "selectTab(tabKey)" in xd for xd in xdata_attrs)
+        assert any("bioText: ''" in xd and "previewDataUrl: ''" in xd for xd in xdata_attrs)
+        for xd in xdata_attrs:
+            assert not xd.startswith("{") or xd.endswith("}"), f"Truncated x-data attribute: {xd!r}"
         assert 'id="dropdown-profile-link"' in prof_page.text
         assert 'href="/profile"' in prof_page.text
         assert 'data-avatar-type="initials"' in prof_page.text
@@ -258,8 +278,8 @@ async def test_profile_identity_avatar_upload_presets_reset_and_validation(
         for preset in AvatarService.list_presets():
             assert f'data-preset-id="{preset.id}"' in prof_page.text
 
-        # 2. Update display_name & bio via HTMX (includes OOB header + sidebar swap)
-        bio_text = "Analog synth repairs, SMD hot-air rework & custom KiCad footprints."
+        # 2. Update display_name & bio (including quotes) via HTMX (includes OOB header + sidebar swap)
+        bio_text = 'Analog "synth" repairs, \'SMD\' hot-air rework & custom KiCad footprints.'
         upd_resp = await client.post(
             "/profile/identity",
             data={"display_name": "Maximilian Bench", "bio": bio_text},
@@ -267,9 +287,12 @@ async def test_profile_identity_avatar_upload_presets_reset_and_validation(
         )
         assert upd_resp.status_code == 200
         assert "Maximilian Bench" in upd_resp.text
-        assert "Analog synth repairs, SMD hot-air rework &amp; custom KiCad footprints." in upd_resp.text
+        assert "custom KiCad footprints." in upd_resp.text
         assert 'id="topbar-user-avatar-slot"' in upd_resp.text
         assert 'hx-swap-oob="true"' in upd_resp.text
+        reloaded_prof = await client.get("/profile")
+        for xd in _extract_xdata_attributes(reloaded_prof.text):
+            assert not xd.startswith("{") or xd.endswith("}"), f"Truncated x-data after quote bio: {xd!r}"
 
         # Bio > 500 chars is rejected cleanly
         too_long_bio = await client.post(

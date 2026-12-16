@@ -23,9 +23,10 @@
   id="profile-identity-card"
   aria-labelledby="profile-identity-heading"
   x-data="{
-    bioText: {{ (form_bio if form_bio is defined else (profile_user.bio or '')) | tojson }},
+    bioText: '',
     previewDataUrl: ''
   }"
+  x-init="bioText = $refs.bioInput ? $refs.bioInput.value : ''"
 >
   <div class="settings-card-header">
     <div>
@@ -194,6 +195,7 @@
       </div>
       <textarea
         id="profile-bio-input"
+        x-ref="bioInput"
         name="bio"
         rows="3"
         maxlength="500"
