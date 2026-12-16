@@ -1,27 +1,38 @@
 /* =========================================================================
-   BEAKER — PCB Inspector Studio Controller
-   "Google Maps for PCBs" free pan & cursor-anchored 800% zoom,
-   ROI zoom-region re-analysis, box diagnostic measurements, and auto-persistence.
+   BEAKER PCB Inspector Studio (`mode: "pcb_inspector"`)
+   Built on shared `window.BeakerStudioCanvas` + `_studio_canvas.html`:
+   - Shared Overview / Marking Loupe, 8-Handle Bounding Boxes, Spotlight & Crosshair
+   - Live Vision-LLM Progress Overlay, Elapsed Timer & AbortController Cancel
+   - Zoom-Region Re-Analysis (zoom > 115%) with IoU > 0.45 Deduplication
+   - Capture-Style Inspector Detail Card (Mini-Crop, OCR Token Pills, KiCad Footprint)
+   - PCB Diagnostic Measurements, Silkscreen Jump-Marks, Trace Overlays & BOM/Stock
    ========================================================================= */
 (function () {
   "use strict";
 
   var TRACE_PALETTE = [
-    { hex: "#22d3ee", name: "Cyan" },
-    { hex: "#10b981", name: "Emerald" },
-    { hex: "#f59e0b", name: "Amber" },
-    { hex: "#f43f5e", name: "Rose" },
-    { hex: "#a855f7", name: "Violet" },
+    { name: "Cyan", hex: "#22d3ee" },
+    { name: "Emerald", hex: "#10b981" },
+    { name: "Amber", hex: "#f59e0b" },
+    { name: "Magenta", hex: "#ec4899" },
+    { name: "Red", hex: "#ef4444" },
   ];
 
   var PILL_GROUPS = ["all", "parts", "testpoints", "silk"];
 
   function clamp(val, min, max) {
-    return Math.max(min, Math.min(max, val));
+    return Math.min(max, Math.max(min, val));
   }
 
   function createPcbInspectorWorkspace() {
-    return {
+    var studioApi =
+      (typeof window !== "undefined" && window.BeakerStudioCanvas) || null;
+    var loupeMixin =
+      studioApi && typeof studioApi.createStudioLoupeMixin === "function"
+        ? studioApi.createStudioLoupeMixin({ mode: "pcb_inspector" })
+        : {};
+
+    var baseObj = {
       // User & persistence context
       userId: 1,
       analysisId: null,
@@ -63,49 +74,34 @@
       componentFilter: "",
       selectedCompIdx: 0,
       selectedSilkIdx: null,
+      fullImageSelected: false,
       savedListOpen: false,
       studioSavedOpen: false,
       pillGroupMode: "all",
 
-      // "Google Maps for PCBs" Stage Viewport State (Unclipped up to 800%)
-      viewMode: "overview",
+      // Shared Studio Canvas & Loupe state
       boardNaturalW: 960,
       boardNaturalH: 640,
-      boardBaseW: 720,
-      boardBaseH: 480,
-      fitScale: 1.0,
-      zoomScale: 1.0,
-      panX: 0,
-      panY: 0,
       rotationDeg: 0,
-      highContrast: false,
-      isAnimatingZoom: false,
-      zoomAnimTimer: null,
+      spacePressed: false,
+      drawBoxMode: false,
       pendingRestoredViewport: null,
 
-      // Pointer, Touch, Space+Drag & Box Manipulation State
-      spacePressed: false,
-      isPanning: false,
-      panStartX: 0,
-      panStartY: 0,
-      panOriginX: 0,
-      panOriginY: 0,
-      pointerMoved: false,
-      touchPinchDist: 0,
-      touchPinchScale: 1,
-      touchPinchMidX: 0,
-      touchPinchMidY: 0,
-      drawBoxMode: false,
-      draftBoxStart: null,
-      draftBoxRect: null,
-      boxDragState: null,
+      // OCR Token Pills & Offline KiCad/Custom Footprint Picker State
+      ocrApplyTarget: "mpn",
+      ocrMaxVisiblePills: 4,
+      ocrPillsExpanded: false,
+      mobileFootprintExpanded: false,
+      footprintCache: {},
+      fpQuery: "",
+      fpGroup: "all",
+      fpResults: [],
+      fpLoading: false,
 
-      // Overlay layer switches & Spotlight
+      // Overlay layer switches
       showComponents: true,
       showSilkscreen: true,
       showTraces: true,
-      hoveredSpotlight: null,
-      pinnedSpotlight: null,
 
       // Manual Trace / Net & Silkscreen Pin tools
       tracePalette: TRACE_PALETTE,
@@ -196,39 +192,23 @@
         }
 
         this.$nextTick(() => {
-          this.recomputeStageMetrics(false);
           if (this.pendingRestoredViewport) {
             this.applyViewportSnapshot(this.pendingRestoredViewport);
             this.pendingRestoredViewport = null;
           }
           this.renderMiniCrop();
+          this.ensureActiveFootprintResolved();
         });
 
-        this.$watch("viewMode", (mode) => {
-          if (mode === "loupe") {
-            this.$nextTick(() => this.renderLoupeCanvas());
-          } else {
-            this.$nextTick(() => this.recomputeStageMetrics(false));
-          }
-          this.scheduleViewportSync();
-        });
         this.$watch("selectedCompIdx", () => {
+          this.ocrPillsExpanded = false;
           this.$nextTick(() => {
             this.renderMiniCrop();
-            if (this.viewMode === "loupe") this.renderLoupeCanvas();
+            if (this.stageViewMode === "loupe") this.renderLoupeCanvas();
+            this.ensureActiveFootprintResolved();
+            this.scrollSelectedPillIntoView();
           });
           this.scheduleViewportSync();
-        });
-        this.$watch("rotationDeg", () => {
-          this.$nextTick(() => {
-            this.renderMiniCrop();
-            if (this.viewMode === "loupe") this.renderLoupeCanvas();
-          });
-        });
-        this.$watch("highContrast", () => {
-          this.$nextTick(() => {
-            if (this.viewMode === "loupe") this.renderLoupeCanvas();
-          });
         });
 
         var self = this;
@@ -285,17 +265,13 @@
         return this.stagedDataUrl || this.stagedBlobUrl || this.imagePath || "";
       },
 
-      get minZoom() {
-        return Math.min(0.35, this.fitScale * 0.5);
-      },
-
-      get maxZoom() {
-        return Math.max(8.0, this.fitScale * 8.0);
+      get currentIndex() {
+        if (this.selectedCompIdx === null || this.selectedCompIdx < 0) return -1;
+        return this.selectedCompIdx;
       },
 
       get displayZoomPercent() {
-        var base = Math.max(0.05, this.fitScale || 1.0);
-        return Math.max(10, Math.min(800, Math.round((this.zoomScale / base) * 100)));
+        return Math.max(10, Math.min(800, Math.round(this.stageZoomScaleVal() * 100)));
       },
 
       get isZoomedIn() {
@@ -346,8 +322,62 @@
         return this.components[this.selectedCompIdx] || null;
       },
 
-      get activeSpotlight() {
-        return this.hoveredSpotlight || this.pinnedSpotlight;
+      get activeConfidencePct() {
+        var c = this.activeComponent;
+        var raw = c && typeof c.confidence === "number" && !isNaN(c.confidence) ? c.confidence : 0.92;
+        return Math.round(clamp(raw, 0, 1) * 100);
+      },
+
+      get activeCropDimensionsLabel() {
+        var c = this.activeComponent;
+        var nw = Number(this.boardNaturalW) || 0;
+        var nh = Number(this.boardNaturalH) || 0;
+        if (!c || !c.bbox || nw <= 0 || nh <= 0) return "";
+        var wPx = Math.max(1, Math.round((c.bbox.xmax - c.bbox.xmin) * nw));
+        var hPx = Math.max(1, Math.round((c.bbox.ymax - c.bbox.ymin) * nh));
+        return wPx + "×" + hPx + " px";
+      },
+
+      get activeOcrTokens() {
+        var c = this.activeComponent;
+        if (!c || !c.ocr_text) return [];
+        var api = window.BeakerStudioCanvas;
+        if (api && typeof api.parseOcrTokens === "function") {
+          return api.parseOcrTokens(c.ocr_text, { allowPinTokens: true, minLength: 2 });
+        }
+        return [
+          {
+            key: "raw-ocr",
+            value: String(c.ocr_text).trim(),
+            label: String(c.ocr_text).trim(),
+            isFull: true,
+          },
+        ];
+      },
+
+      get visibleActiveOcrTokens() {
+        var all = this.activeOcrTokens;
+        if (this.ocrPillsExpanded) return all;
+        return all.slice(0, this.ocrMaxVisiblePills);
+      },
+
+      get hiddenActiveOcrTokenCount() {
+        return Math.max(0, this.activeOcrTokens.length - this.ocrMaxVisiblePills);
+      },
+
+      get activeFootprintEntry() {
+        var c = this.activeComponent;
+        var pkg = c && c.package ? String(c.package).trim() : "";
+        if (!pkg) return { id: "", imageUrl: "", library: "" };
+        return this.footprintCache[pkg] || { id: pkg, imageUrl: "", library: "" };
+      },
+
+      get activeFootprintImg() {
+        return this.activeFootprintEntry.imageUrl || "";
+      },
+
+      get activeFootprintLib() {
+        return this.activeFootprintEntry.library || "";
       },
 
       get pillGroupLabel() {
@@ -363,7 +393,10 @@
         if (this.pillGroupMode !== "silk") {
           for (i = 0; i < this.components.length; i++) {
             var c = this.components[i];
-            var isTp = c.box_kind === "test_point" || /^TP/i.test(c.designator || "");
+            var isTp =
+              c.box_kind === "test_point" ||
+              /^TP/i.test(c.designator || "") ||
+              /\bpad$/i.test(c.designator || "");
             if (this.pillGroupMode === "parts" && isTp) continue;
             if (this.pillGroupMode === "testpoints" && !isTp) continue;
             var dotKind =
@@ -380,7 +413,7 @@
               key: "comp-pill-" + (c.id || i),
               isSilk: false,
               idx: i,
-              active: this.selectedCompIdx === i && this.selectedSilkIdx === null,
+              active: !this.fullImageSelected && this.selectedCompIdx === i && this.selectedSilkIdx === null,
               dotKind: dotKind,
               label: this.formatBoxBadge(c, i),
             });
@@ -393,7 +426,7 @@
               key: "silk-pill-" + (mk.id || i),
               isSilk: true,
               idx: i,
-              active: this.selectedSilkIdx === i,
+              active: !this.fullImageSelected && this.selectedSilkIdx === i,
               dotKind: mk.kind || "label",
               label: mk.label,
             });
@@ -406,6 +439,326 @@
         if (this.components.length === 0) return "0/0";
         var cur = (this.selectedCompIdx !== null && this.selectedCompIdx >= 0 ? this.selectedCompIdx : 0) + 1;
         return cur + "/" + this.components.length;
+      },
+
+      // ------------------------------------------------------------------
+      // Shared Studio Canvas Parent Hooks (consumed by `bboxPhotoStage()`)
+      // ------------------------------------------------------------------
+      isIncluded() {
+        return true;
+      },
+
+      activeBoxIndexFor() {
+        return 0;
+      },
+
+      itemBoxCount() {
+        return 1;
+      },
+
+      allFlatBoxes() {
+        var out = [];
+        for (var i = 0; i < this.components.length; i++) {
+          var c = this.components[i];
+          var b = (c && c.bbox) || { xmin: 0.12, ymin: 0.12, xmax: 0.28, ymax: 0.28 };
+          var x = clamp(Number(b.xmin) || 0, 0, 0.985);
+          var y = clamp(Number(b.ymin) || 0, 0, 0.985);
+          var w = clamp((Number(b.xmax) || x + 0.1) - x, 0.015, 1 - x);
+          var h = clamp((Number(b.ymax) || y + 0.1) - y, 0.015, 1 - y);
+          out.push({
+            id: c.id || "pcb-box-" + i,
+            itemIdx: i,
+            localIdx: 0,
+            flatIdx: i,
+            x: x,
+            y: y,
+            w: w,
+            h: h,
+            svgX: Math.round(x * 10000) / 10,
+            svgY: Math.round(y * 10000) / 10,
+            svgW: Math.round(w * 10000) / 10,
+            svgH: Math.round(h * 10000) / 10,
+            badgeLabel: this.formatBoxBadge(c, i),
+            status: c.status || "untested",
+            boxKind: c.box_kind || "component",
+          });
+        }
+        return out;
+      },
+
+      currentMacroBox() {
+        var comp = this.activeComponent;
+        if (!comp || !comp.bbox) return null;
+        return {
+          idx: this.selectedCompIdx || 0,
+          group: (this.selectedCompIdx || 0) + 1,
+          xmin: comp.bbox.xmin,
+          ymin: comp.bbox.ymin,
+          xmax: comp.bbox.xmax,
+          ymax: comp.bbox.ymax,
+        };
+      },
+
+      selectBoxOnStage(itemIdx) {
+        this.fullImageSelected = false;
+        this.selectComponent(itemIdx, false);
+      },
+
+      openBoxInLoupe(itemIdx) {
+        this.fullImageSelected = false;
+        this.selectComponent(itemIdx, false);
+        this.resetLoupeViewportState(false);
+        this.setStageViewMode("loupe");
+      },
+
+      commitDrawnBox(rect) {
+        if (!this.canEdit || !rect) return;
+        var x0 = clamp(Number(rect.x) || 0, 0, 0.97);
+        var y0 = clamp(Number(rect.y) || 0, 0, 0.97);
+        var x1 = clamp(x0 + Math.max(0.02, Number(rect.w) || 0.05), x0 + 0.015, 1);
+        var y1 = clamp(y0 + Math.max(0.02, Number(rect.h) || 0.05), y0 + 0.015, 1);
+        this.drawBoxMode = false;
+        this.createManualBox(x0, y0, x1, y1);
+      },
+
+      beginInspectorBoxTransform(itemIdx) {
+        if (!this.canEdit) return;
+        this.fullImageSelected = false;
+        this.selectedCompIdx = itemIdx;
+      },
+
+      updateInspectorBoxRect(itemIdx, _localIdx, nextRect) {
+        if (!this.canEdit || !nextRect || !this.components[itemIdx]) return;
+        var x = clamp(Number(nextRect.x) || 0, 0, 0.985);
+        var y = clamp(Number(nextRect.y) || 0, 0, 0.985);
+        var w = clamp(Number(nextRect.w) || 0.02, 0.015, 1 - x);
+        var h = clamp(Number(nextRect.h) || 0.02, 0.015, 1 - y);
+        this.components[itemIdx].bbox = {
+          xmin: Number(x.toFixed(4)),
+          ymin: Number(y.toFixed(4)),
+          xmax: Number((x + w).toFixed(4)),
+          ymax: Number((y + h).toFixed(4)),
+        };
+        this.renderMiniCrop();
+      },
+
+      commitInspectorBoxTransform() {
+        if (!this.canEdit) return;
+        this.renderMiniCrop();
+        if (this.stageViewMode === "loupe") this.renderLoupeCanvas();
+        this.scheduleAutoSave();
+      },
+
+      endInspectorBoxTransform() {},
+
+      onStageViewportChange(vp) {
+        if (!vp || typeof vp !== "object") return;
+        this.stageViewport = {
+          zoomScale: Math.max(1, Number(vp.zoomScale) || 1),
+          panRatioX: Number(vp.panRatioX) || 0,
+          panRatioY: Number(vp.panRatioY) || 0,
+          focusedBoxIdx: vp.focusedBoxIdx !== undefined ? vp.focusedBoxIdx : null,
+          groupCursorMap: vp.groupCursorMap || {},
+        };
+        if (!this.hydrating) {
+          this.scheduleViewportSync();
+        }
+      },
+
+      setStageViewMode(mode) {
+        var next = mode === "loupe" && this.activeComponent ? "loupe" : "overview";
+        var enteringLoupe = next === "loupe" && this.stageViewMode !== "loupe";
+        this.stageViewMode = next;
+        if (next === "loupe") {
+          this.drawBoxMode = false;
+          this.drawTraceMode = false;
+          this.pinSilkscreenMode = false;
+          this.fullImageSelected = false;
+          if (enteringLoupe) {
+            this.resetLoupeViewportState(false);
+          }
+          this.$nextTick(() => this.renderLoupeCanvas());
+        } else {
+          this.$nextTick(() => {
+            var vp = this.stageViewport;
+            if (
+              vp &&
+              (vp.zoomScale > 1.005 ||
+                Math.abs(Number(vp.panRatioX) || 0) > 0.001 ||
+                Math.abs(Number(vp.panRatioY) || 0) > 0.001)
+            ) {
+              window.dispatchEvent(
+                new CustomEvent("beaker-stage-restore-viewport", { detail: vp })
+              );
+            }
+          });
+        }
+        this.scheduleViewportSync();
+      },
+
+      toggleStageViewMode() {
+        if (!this.activeComponent) return;
+        this.setStageViewMode(this.stageViewMode === "loupe" ? "overview" : "loupe");
+      },
+
+      rotateStage() {
+        this.rotationDeg = (this.rotationDeg + 90) % 360;
+        this.macroRotation = this.rotationDeg;
+        if (this.stageViewMode === "loupe") {
+          this.resetLoupeViewportState(false);
+          this.$nextTick(() => this.renderLoupeCanvas());
+        }
+        this.renderMiniCrop();
+        this.scheduleViewportSync();
+      },
+
+      toggleContrast() {
+        this.macroHighContrast = !this.macroHighContrast;
+        this.scheduleViewportSync();
+      },
+
+      selectFullBoardOverview() {
+        this.fullImageSelected = true;
+        this.selectedSilkIdx = null;
+        this.drawBoxMode = false;
+        this.drawTraceMode = false;
+        this.pinSilkscreenMode = false;
+        if (this.stageViewMode !== "overview") {
+          this.stageViewMode = "overview";
+        }
+        this.resetStageZoom();
+        window.dispatchEvent(new CustomEvent("beaker-stage-box-reset", { detail: {} }));
+        this.$nextTick(() => this.scrollSelectedPillIntoView());
+      },
+
+      scrollSelectedPillIntoView() {
+        if (typeof this.scrollActivePillIntoView !== "function") return;
+        if (this.fullImageSelected) {
+          this.scrollActivePillIntoView(".visual-selection-pill-full");
+        } else {
+          this.scrollActivePillIntoView(".visual-selection-pill.is-selected");
+        }
+      },
+
+      // ------------------------------------------------------------------
+      // OCR Token Pills & Offline KiCad / Custom Footprint Preview
+      // ------------------------------------------------------------------
+      toggleOcrApplyTarget() {
+        this.ocrApplyTarget = this.ocrApplyTarget === "mpn" ? "both" : "mpn";
+      },
+
+      applyActiveOcrToken(tokenValue) {
+        var comp = this.activeComponent;
+        var clean = String(tokenValue || "").trim();
+        if (!comp || !clean || !this.canEdit) return;
+        comp.mpn = clean;
+        if (this.ocrApplyTarget !== "mpn") {
+          comp.part_name = clean;
+        }
+        this.scheduleAutoSave();
+      },
+
+      isActiveOcrTokenApplied(tokenValue) {
+        var comp = this.activeComponent;
+        var clean = String(tokenValue || "").trim();
+        if (!comp || !clean) return false;
+        if (this.ocrApplyTarget === "mpn") {
+          return String(comp.mpn || "").trim() === clean;
+        }
+        return String(comp.mpn || "").trim() === clean && String(comp.part_name || "").trim() === clean;
+      },
+
+      async ensureActiveFootprintResolved() {
+        var comp = this.activeComponent;
+        var pkg = comp && comp.package ? String(comp.package).trim() : "";
+        if (!pkg || this.footprintCache[pkg]) return;
+        await this.resolvePackageToFootprint(pkg);
+      },
+
+      async resolvePackageToFootprint(pkgStr) {
+        var clean = String(pkgStr || "").trim();
+        if (!clean) return;
+        var api = window.BeakerStudioCanvas;
+        if (!api || typeof api.resolveFootprintPreview !== "function") return;
+        var hit = await api.resolveFootprintPreview(clean, true);
+        this.footprintCache = Object.assign({}, this.footprintCache, {
+          [clean]: {
+            id: hit.id || clean,
+            imageUrl: hit.imageUrl || "",
+            library: hit.library || "",
+          },
+        });
+      },
+
+      async onActiveFootprintInput(val) {
+        var comp = this.activeComponent;
+        if (!comp) return;
+        var clean = String(val || "").trim();
+        comp.package = clean;
+        this.scheduleAutoSave();
+        if (clean) {
+          await this.resolvePackageToFootprint(clean);
+        }
+      },
+
+      async openFootprintCatalog() {
+        var comp = this.activeComponent;
+        if (!comp || !this.canEdit) return;
+        var dlg = this.$refs.pcbFpDialog;
+        if (dlg && !dlg.open && typeof dlg.showModal === "function") {
+          dlg.showModal();
+        }
+        var cur = String(comp.package || "").trim();
+        this.fpQuery = cur.indexOf(":") !== -1 ? cur.split(":")[1] : cur;
+        await this.searchFootprintCatalog();
+      },
+
+      closeFootprintCatalog() {
+        var dlg = this.$refs.pcbFpDialog;
+        if (dlg && dlg.open && typeof dlg.close === "function") {
+          dlg.close();
+        }
+      },
+
+      async setFootprintGroup(grp) {
+        this.fpGroup = grp;
+        await this.searchFootprintCatalog();
+      },
+
+      async searchFootprintCatalog() {
+        this.fpLoading = true;
+        try {
+          var url =
+            "/api/footprints/search?q=" +
+            encodeURIComponent(this.fpQuery || "") +
+            "&group=" +
+            encodeURIComponent(this.fpGroup || "all") +
+            "&limit=60";
+          var res = await fetch(url);
+          if (res.ok) {
+            var data = await res.json();
+            this.fpResults = Array.isArray(data.footprints) ? data.footprints : [];
+          }
+        } catch (_e) {
+          this.fpResults = [];
+        } finally {
+          this.fpLoading = false;
+        }
+      },
+
+      selectCatalogFootprint(fp) {
+        var comp = this.activeComponent;
+        if (!comp || !fp || !fp.id) return;
+        comp.package = fp.id;
+        this.footprintCache = Object.assign({}, this.footprintCache, {
+          [fp.id]: {
+            id: fp.id,
+            imageUrl: fp.image_url || "",
+            library: fp.library || "",
+          },
+        });
+        this.closeFootprintCatalog();
+        this.scheduleAutoSave();
       },
 
       // ------------------------------------------------------------------
@@ -425,10 +778,19 @@
         var blob = (cls + " " + pname + " " + role + " " + ocr).toLowerCase();
 
         if (/^TP\d+[A-Z0-9_]*$/i.test(ocr)) return ocr.toUpperCase();
-        if (/^(GND|AGND|DGND|PGND)$/i.test(ocr) || (blob.indexOf("gnd") !== -1 && (cls === "test_point" || prefix === "TP" || blob.indexOf("pad") !== -1))) {
+        if (
+          /^(GND|AGND|DGND|PGND)$/i.test(ocr) ||
+          (blob.indexOf("gnd") !== -1 && (cls === "test_point" || prefix === "TP" || blob.indexOf("pad") !== -1))
+        ) {
           return "GND Pad";
         }
-        if (cls === "test_point" || prefix === "TP" || blob.indexOf("testpad") !== -1 || blob.indexOf("test point") !== -1 || blob.indexOf("probe") !== -1) {
+        if (
+          cls === "test_point" ||
+          prefix === "TP" ||
+          blob.indexOf("testpad") !== -1 ||
+          blob.indexOf("test point") !== -1 ||
+          blob.indexOf("probe") !== -1
+        ) {
           return "TP" + (idx + 1);
         }
         if (prefix === "LED" || blob.indexOf("led") !== -1) return "LED";
@@ -436,7 +798,9 @@
         if (prefix === "C" || blob.indexOf("cap") !== -1 || blob.indexOf("mlcc") !== -1) return "SMD Cap";
         if (prefix === "R" || blob.indexOf("resistor") !== -1) return "SMD Res";
         if (prefix === "D" || blob.indexOf("diode") !== -1) return "SMD Diode";
-        if (prefix === "L" || prefix === "FB" || blob.indexOf("inductor") !== -1 || blob.indexOf("ferrite") !== -1) return "Inductor";
+        if (prefix === "L" || prefix === "FB" || blob.indexOf("inductor") !== -1 || blob.indexOf("ferrite") !== -1) {
+          return "Inductor";
+        }
         if (prefix === "Q" || blob.indexOf("mosfet") !== -1 || blob.indexOf("transistor") !== -1) return "MOSFET";
         if (prefix === "Y" || prefix === "X" || blob.indexOf("crystal") !== -1) return "Crystal";
         if (prefix === "U" || cls === "ic" || blob.indexOf("regulator") !== -1) return "SMD IC";
@@ -486,17 +850,9 @@
         else if (!v && s) parts.push(s.length > 16 ? s.slice(0, 15) + "…" : s);
 
         var st = comp.status || "untested";
-        var suffix = st === "ok" ? " [OK]" : st === "warning" ? " [WARN]" : st === "fault" ? " [FAULT]" : "";
+        var suffix =
+          st === "ok" ? " [OK]" : st === "warning" ? " [WARN]" : st === "fault" ? " [FAULT]" : "";
         return parts.join(" · ") + suffix;
-      },
-
-      boxPositionStyle(comp) {
-        var b = (comp && comp.bbox) || { xmin: 0.1, ymin: 0.1, xmax: 0.2, ymax: 0.2 };
-        var left = (b.xmin * 100).toFixed(3);
-        var top = (b.ymin * 100).toFixed(3);
-        var width = (Math.max(0.004, b.xmax - b.xmin) * 100).toFixed(3);
-        var height = (Math.max(0.004, b.ymax - b.ymin) * 100).toFixed(3);
-        return "left:" + left + "%; top:" + top + "%; width:" + width + "%; height:" + height + "%;";
       },
 
       // ------------------------------------------------------------------
@@ -507,15 +863,14 @@
       },
 
       buildViewportSnapshot() {
-        var bw = Math.max(1, this.boardBaseW || 720);
-        var bh = Math.max(1, this.boardBaseH || 480);
+        var vp = this.stageViewport || {};
         return {
-          zoomRatio: Number((this.zoomScale / Math.max(0.05, this.fitScale || 1)).toFixed(4)),
-          panRatioX: Number((this.panX / bw).toFixed(4)),
-          panRatioY: Number((this.panY / bh).toFixed(4)),
+          zoomRatio: Number((Number(vp.zoomScale) || 1).toFixed(4)),
+          panRatioX: Number((Number(vp.panRatioX) || 0).toFixed(4)),
+          panRatioY: Number((Number(vp.panRatioY) || 0).toFixed(4)),
           rotationDeg: this.rotationDeg % 360,
-          highContrast: Boolean(this.highContrast),
-          viewMode: this.viewMode,
+          highContrast: Boolean(this.macroHighContrast),
+          viewMode: this.stageViewMode || "overview",
           selectedCompIdx: this.selectedCompIdx,
           rightTab: this.rightTab,
           showComponents: Boolean(this.showComponents),
@@ -528,8 +883,11 @@
         if (!vp || typeof vp !== "object") return;
         if (typeof vp.rotationDeg === "number") {
           this.rotationDeg = ((vp.rotationDeg % 360) + 360) % 360;
+          this.macroRotation = this.rotationDeg;
         }
-        if (typeof vp.highContrast === "boolean") this.highContrast = vp.highContrast;
+        if (typeof vp.highContrast === "boolean") {
+          this.macroHighContrast = vp.highContrast;
+        }
         if (typeof vp.showComponents === "boolean") this.showComponents = vp.showComponents;
         if (typeof vp.showSilkscreen === "boolean") this.showSilkscreen = vp.showSilkscreen;
         if (typeof vp.showTraces === "boolean") this.showTraces = vp.showTraces;
@@ -541,21 +899,30 @@
         ) {
           this.selectedCompIdx = vp.selectedCompIdx;
         }
-        this.recomputeStageMetrics(false);
-        var zRatio = Number(vp.zoomRatio);
-        if (zRatio > 0.1) {
-          this.zoomScale = clamp(this.fitScale * zRatio, this.minZoom, this.maxZoom);
-        }
-        if (typeof vp.panRatioX === "number") {
-          this.panX = vp.panRatioX * (this.boardBaseW || 720);
-        }
-        if (typeof vp.panRatioY === "number") {
-          this.panY = vp.panRatioY * (this.boardBaseH || 480);
-        }
+
+        var zScale = Math.max(1, Number(vp.zoomRatio || vp.zoomScale) || 1);
+        var pRx = Number(vp.panRatioX) || 0;
+        var pRy = Number(vp.panRatioY) || 0;
+        this.stageViewport = {
+          zoomScale: zScale,
+          panRatioX: pRx,
+          panRatioY: pRy,
+          focusedBoxIdx: null,
+          groupCursorMap: {},
+        };
+
         if (vp.viewMode === "loupe" && this.activeComponent) {
-          this.viewMode = "loupe";
+          this.stageViewMode = "loupe";
+          this.$nextTick(() => this.renderLoupeCanvas());
         } else {
-          this.viewMode = "overview";
+          this.stageViewMode = "overview";
+          this.$nextTick(() => {
+            window.dispatchEvent(
+              new CustomEvent("beaker-stage-restore-viewport", {
+                detail: this.stageViewport,
+              })
+            );
+          });
         }
       },
 
@@ -604,7 +971,7 @@
               board_revision: snap.boardRevision || "",
               board_summary: snap.boardSummary || "",
               analysis_source: snap.analysisSource || "vision_llm",
-              project_id: snap.projectId ? parseInt(snap.projectId, 10) : null,
+              project_id: snap.projectId || null,
               item_id: snap.itemId || null,
               image_path: snap.imagePath || "",
               components: snap.components || [],
@@ -729,11 +1096,10 @@
           }
           this.selectedCompIdx = this.components.length > 0 ? 0 : null;
           this.selectedSilkIdx = null;
-          this.pinnedSpotlight = null;
+          this.fullImageSelected = false;
           this.autoSaveState = "saved";
           this.autoSaveDirty = false;
 
-          // Prefer newer local viewport if matching analysisId
           var effViewport = viewportState || null;
           try {
             var localRaw = window.localStorage.getItem(this.localDraftKey());
@@ -751,12 +1117,25 @@
             this.pendingRestoredViewport = effViewport;
           } else {
             this.rotationDeg = 0;
-            this.fitToViewport(false);
+            this.macroRotation = 0;
+            this.stageViewMode = "overview";
+            this.stageViewport = {
+              zoomScale: 1,
+              panRatioX: 0,
+              panRatioY: 0,
+              focusedBoxIdx: null,
+              groupCursorMap: {},
+            };
+            window.dispatchEvent(new CustomEvent("beaker-stage-reset-zoom"));
           }
         } finally {
           this.hydrating = false;
         }
         this.writeLocalSnapshot();
+        this.$nextTick(() => {
+          this.renderMiniCrop();
+          this.ensureActiveFootprintResolved();
+        });
       },
 
       revokeStagedBlobUrl() {
@@ -838,7 +1217,6 @@
           this.boardTitle = this.selectedFileName
             ? this.selectedFileName.replace(/\.[^.]+$/, "")
             : "PCB Draft";
-          this.$nextTick(() => this.recomputeStageMetrics(true));
         }
         this.showFeedback("warning", this.t("analysis_cancelled_msg", "Vision-LLM analysis cancelled."), 6000);
       },
@@ -889,7 +1267,8 @@
         this.notesMd = "";
         this.selectedCompIdx = null;
         this.selectedSilkIdx = null;
-        this.pinnedSpotlight = null;
+        this.fullImageSelected = false;
+        this.stageViewMode = "overview";
         this.drawBoxMode = false;
         this.drawTraceMode = false;
         this.pinSilkscreenMode = false;
@@ -1050,10 +1429,6 @@
               7000
             );
           }
-          this.$nextTick(() => {
-            this.recomputeStageMetrics(true);
-            this.renderMiniCrop();
-          });
         } catch (err) {
           if ((err && err.name === "AbortError") || (ctrl && ctrl.signal && ctrl.signal.aborted)) {
             if (!this.statusMsg && !this.errorMsg) {
@@ -1073,50 +1448,66 @@
       // Targeted Zoom-Region Re-Analysis (POST /tools/pcb-inspector/analyze-region)
       // ------------------------------------------------------------------
       computeVisibleRoi() {
-        var vpEl = this.$refs.pcbViewportEl;
-        var vw = vpEl && vpEl.clientWidth ? vpEl.clientWidth : 720;
-        var vh = vpEl && vpEl.clientHeight ? vpEl.clientHeight : 480;
-        var bw = Math.max(1, this.boardBaseW || 720);
-        var bh = Math.max(1, this.boardBaseH || 480);
-        var z = Math.max(0.1, this.zoomScale || 1.0);
-        var rot = ((this.rotationDeg % 360) + 360) % 360;
-
-        var corners = [
-          [0, 0],
-          [vw, 0],
-          [vw, vh],
-          [0, vh],
-        ];
-        var xs = [];
-        var ys = [];
-        for (var i = 0; i < corners.length; i++) {
-          var rx = (corners[i][0] - vw * 0.5 - this.panX) / z;
-          var ry = (corners[i][1] - vh * 0.5 - this.panY) / z;
-          var lx = rx;
-          var ly = ry;
-          if (rot === 90) {
-            lx = ry;
-            ly = -rx;
-          } else if (rot === 180) {
-            lx = -rx;
-            ly = -ry;
-          } else if (rot === 270) {
-            lx = -ry;
-            ly = rx;
+        var vpEl = this.$el ? this.$el.querySelector('[data-testid="pcb-stage-viewport"]') : null;
+        var stEl = vpEl ? vpEl.querySelector(".photo-bbox-stage") : null;
+        if (vpEl && stEl) {
+          var vpRect = vpEl.getBoundingClientRect();
+          var stRect = stEl.getBoundingClientRect();
+          if (vpRect.width > 10 && vpRect.height > 10 && stRect.width > 10 && stRect.height > 10) {
+            var corners = [
+              [vpRect.left, vpRect.top],
+              [vpRect.right, vpRect.top],
+              [vpRect.right, vpRect.bottom],
+              [vpRect.left, vpRect.bottom],
+            ];
+            var api = window.BeakerStudioCanvas;
+            var xs = [];
+            var ys = [];
+            for (var i = 0; i < corners.length; i++) {
+              var pt =
+                api && typeof api.clientPointToStageNormalized === "function"
+                  ? api.clientPointToStageNormalized(
+                      corners[i][0],
+                      corners[i][1],
+                      stRect,
+                      this.rotationDeg
+                    )
+                  : {
+                      x: clamp((corners[i][0] - stRect.left) / stRect.width, 0, 1),
+                      y: clamp((corners[i][1] - stRect.top) / stRect.height, 0, 1),
+                    };
+              if (pt) {
+                xs.push(pt.x);
+                ys.push(pt.y);
+              }
+            }
+            if (xs.length === 4) {
+              var x0 = clamp(Math.min.apply(null, xs), 0.0, 0.96);
+              var y0 = clamp(Math.min.apply(null, ys), 0.0, 0.96);
+              var x1 = clamp(Math.max.apply(null, xs), x0 + 0.04, 1.0);
+              var y1 = clamp(Math.max.apply(null, ys), y0 + 0.04, 1.0);
+              return {
+                x: Number(x0.toFixed(4)),
+                y: Number(y0.toFixed(4)),
+                w: Number((x1 - x0).toFixed(4)),
+                h: Number((y1 - y0).toFixed(4)),
+              };
+            }
           }
-          xs.push(0.5 + lx / bw);
-          ys.push(0.5 + ly / bh);
         }
 
-        var x0 = clamp(Math.min.apply(null, xs), 0.0, 0.96);
-        var y0 = clamp(Math.min.apply(null, ys), 0.0, 0.96);
-        var x1 = clamp(Math.max.apply(null, xs), x0 + 0.04, 1.0);
-        var y1 = clamp(Math.max.apply(null, ys), y0 + 0.04, 1.0);
+        // Fallback analytical ROI from stageViewport
+        var z = Math.max(1, this.stageZoomScaleVal());
+        var span = clamp(1 / z, 0.08, 1.0);
+        var cx = clamp(0.5 - Number((this.stageViewport && this.stageViewport.panRatioX) || 0) / z, 0.04, 0.96);
+        var cy = clamp(0.5 - Number((this.stageViewport && this.stageViewport.panRatioY) || 0) / z, 0.04, 0.96);
+        var fx0 = clamp(cx - span * 0.5, 0, 0.96);
+        var fy0 = clamp(cy - span * 0.5, 0, 0.96);
         return {
-          x: Number(x0.toFixed(4)),
-          y: Number(y0.toFixed(4)),
-          w: Number((x1 - x0).toFixed(4)),
-          h: Number((y1 - y0).toFixed(4)),
+          x: Number(fx0.toFixed(4)),
+          y: Number(fy0.toFixed(4)),
+          w: Number(clamp(span, 0.04, 1 - fx0).toFixed(4)),
+          h: Number(clamp(span, 0.04, 1 - fy0).toFixed(4)),
         };
       },
 
@@ -1143,28 +1534,18 @@
         }
       },
 
-      computeBoxIou(a, b) {
-        if (!a || !b) return 0;
-        var ix0 = Math.max(Number(a.xmin) || 0, Number(b.xmin) || 0);
-        var iy0 = Math.max(Number(a.ymin) || 0, Number(b.ymin) || 0);
-        var ix1 = Math.min(Number(a.xmax) || 0, Number(b.xmax) || 0);
-        var iy1 = Math.min(Number(a.ymax) || 0, Number(b.ymax) || 0);
-        var iw = Math.max(0, ix1 - ix0);
-        var ih = Math.max(0, iy1 - iy0);
-        var inter = iw * ih;
-        if (inter <= 0) return 0;
-        var areaA = Math.max(1e-6, ((Number(a.xmax) || 0) - (Number(a.xmin) || 0)) * ((Number(a.ymax) || 0) - (Number(a.ymin) || 0)));
-        var areaB = Math.max(1e-6, ((Number(b.xmax) || 0) - (Number(b.xmin) || 0)) * ((Number(b.ymax) || 0) - (Number(b.ymin) || 0)));
-        return inter / Math.max(1e-6, areaA + areaB - inter);
-      },
-
       deduplicateClientComponents(list) {
+        var api = window.BeakerStudioCanvas;
         var out = [];
         for (var i = 0; i < list.length; i++) {
           var cand = list[i];
           var dup = false;
           for (var j = 0; j < out.length; j++) {
-            if (this.computeBoxIou(cand.bbox, out[j].bbox) > 0.45) {
+            var iou =
+              api && typeof api.computeBoxIou === "function"
+                ? api.computeBoxIou(cand.bbox, out[j].bbox)
+                : 0;
+            if (iou > 0.45) {
               dup = true;
               break;
             }
@@ -1210,6 +1591,7 @@
             ? data.silkscreen_markers
             : this.silkscreenMarkers;
           if (this.components.length > prevCount) {
+            this.fullImageSelected = false;
             this.selectedCompIdx = prevCount;
           }
           var addedComps = Math.max(0, this.components.length - prevCount);
@@ -1235,7 +1617,10 @@
             );
           }
           this.scheduleAutoSave();
-          this.$nextTick(() => this.renderMiniCrop());
+          this.$nextTick(() => {
+            this.renderMiniCrop();
+            this.ensureActiveFootprintResolved();
+          });
         } catch (err) {
           if ((err && err.name === "AbortError") || (ctrl && ctrl.signal && ctrl.signal.aborted)) {
             if (!this.statusMsg && !this.errorMsg) {
@@ -1295,7 +1680,7 @@
             }
             return;
           }
-          var isFirstCreate = !this.analysisId && data.analysis && data.analysis.id;
+          var isFirstCreate = !this.analysisId;
           this.analysisId = data.analysis.id;
           this.autoSaveDirty = false;
           this.autoSaveState = "saved";
@@ -1365,10 +1750,6 @@
           this.applyAnalysisPayload(data.analysis, null);
           this.savedListOpen = false;
           this.studioSavedOpen = false;
-          this.$nextTick(() => {
-            this.recomputeStageMetrics(true);
-            this.renderMiniCrop();
-          });
         } catch (err) {
           this.errorMsg = String((err && err.message) || err);
         }
@@ -1388,452 +1769,78 @@
       },
 
       // ------------------------------------------------------------------
-      // "Google Maps for PCBs" Unclipped Stage Geometry, Pan & 800% Zoom
+      // Image Load, Loupe Rendering, Box Creation & Keyboard Shortcuts
       // ------------------------------------------------------------------
-      onBoardImageLoaded() {
-        var img = this.$refs.boardImg;
+      onBoardImageLoaded(evt) {
+        var img = (evt && evt.target) || this.$refs.boardImg;
         if (img && img.naturalWidth && img.naturalHeight) {
           this.boardNaturalW = img.naturalWidth;
           this.boardNaturalH = img.naturalHeight;
-          this.recomputeStageMetrics(!this.pendingRestoredViewport && this.panX === 0 && this.panY === 0);
           if (this.pendingRestoredViewport) {
             this.applyViewportSnapshot(this.pendingRestoredViewport);
             this.pendingRestoredViewport = null;
           }
           this.renderMiniCrop();
-          if (this.viewMode === "loupe") this.renderLoupeCanvas();
+          if (this.stageViewMode === "loupe") this.renderLoupeCanvas();
         }
       },
 
       onWindowResize() {
         if (!this.hasActiveBoard) return;
-        this.recomputeStageMetrics(false);
-      },
-
-      recomputeStageMetrics(resetToFit) {
-        var vpEl = this.$refs.pcbViewportEl;
-        var vw = vpEl && vpEl.clientWidth > 60 ? vpEl.clientWidth : 780;
-        var vh = vpEl && vpEl.clientHeight > 60 ? vpEl.clientHeight : 500;
-        var pad = 28;
-        var availW = Math.max(120, vw - pad);
-        var availH = Math.max(120, vh - pad);
-
-        var nw = Math.max(100, this.boardNaturalW || 960);
-        var nh = Math.max(100, this.boardNaturalH || 640);
-        var baseFit = Math.min(availW / nw, availH / nh);
-        this.boardBaseW = Math.max(120, Math.round(nw * baseFit));
-        this.boardBaseH = Math.max(100, Math.round(nh * baseFit));
-
-        var rot = ((this.rotationDeg % 360) + 360) % 360;
-        if (rot === 90 || rot === 270) {
-          this.fitScale = Math.min(availW / this.boardBaseH, availH / this.boardBaseW);
-        } else {
-          this.fitScale = 1.0;
-        }
-
-        if (resetToFit) {
-          this.zoomScale = this.fitScale;
-          this.panX = 0;
-          this.panY = 0;
-        } else {
-          this.zoomScale = clamp(this.zoomScale, this.minZoom, this.maxZoom);
+        if (this.stageViewMode === "loupe") {
+          this.$nextTick(() => this.renderLoupeCanvas());
         }
       },
 
-      stageTransformStyle() {
-        var w = Math.max(120, this.boardBaseW || 720);
-        var h = Math.max(100, this.boardBaseH || 480);
-        var parts = [
-          "translate3d(" + this.panX.toFixed(1) + "px, " + this.panY.toFixed(1) + "px, 0)",
-          "scale(" + this.zoomScale.toFixed(4) + ")",
-        ];
-        if (this.rotationDeg % 360 !== 0) {
-          parts.push("rotate(" + (this.rotationDeg % 360) + "deg)");
+      renderMiniCrop() {
+        var canvas = this.$refs.headerCropCanvas;
+        var comp = this.activeComponent;
+        if (!canvas) return;
+        var img = this.$refs.boardImg;
+        var api = window.BeakerStudioCanvas;
+        if (api && typeof api.renderHeaderMiniCrop === "function") {
+          api.renderHeaderMiniCrop(
+            canvas,
+            img && img.complete ? img : null,
+            comp ? comp.bbox : null,
+            54,
+            comp ? comp.designator : "#"
+          );
         }
-        return (
-          "width:" +
-          w +
-          "px; height:" +
-          h +
-          "px; margin-left:" +
-          (-w / 2).toFixed(1) +
-          "px; margin-top:" +
-          (-h / 2).toFixed(1) +
-          "px; transform:" +
-          parts.join(" ") +
-          "; --bbox-zoom:" +
-          this.zoomScale.toFixed(3) +
-          ";"
-        );
       },
 
-      stageImageFilterStyle() {
-        if (!this.highContrast) return "";
-        return "filter: contrast(1.38) brightness(1.06) saturate(1.14);";
-      },
-
-      triggerZoomAnimation() {
-        this.isAnimatingZoom = true;
-        if (this.zoomAnimTimer) clearTimeout(this.zoomAnimTimer);
-        var self = this;
-        this.zoomAnimTimer = setTimeout(function () {
-          self.isAnimatingZoom = false;
-        }, 180);
-      },
-
-      zoomAboutPoint(targetScale, pxInVp, pyInVp, animate) {
-        var vpEl = this.$refs.pcbViewportEl;
-        var vw = vpEl && vpEl.clientWidth ? vpEl.clientWidth : 780;
-        var vh = vpEl && vpEl.clientHeight ? vpEl.clientHeight : 500;
-        var oldScale = Math.max(0.05, this.zoomScale || 1.0);
-        var nextScale = clamp(targetScale, this.minZoom, this.maxZoom);
-        var relX = pxInVp - vw * 0.5;
-        var relY = pyInVp - vh * 0.5;
-
-        var nextPanX = relX - ((relX - this.panX) / oldScale) * nextScale;
-        var nextPanY = relY - ((relY - this.panY) / oldScale) * nextScale;
-
-        if (animate) this.triggerZoomAnimation();
-        this.zoomScale = nextScale;
-        this.panX = nextPanX;
-        this.panY = nextPanY;
-        this.scheduleViewportSync();
-      },
-
-      onWheelZoom(evt) {
-        if (this.viewMode !== "overview") return;
-        var vpEl = this.$refs.pcbViewportEl;
-        if (!vpEl) return;
-        var rect = vpEl.getBoundingClientRect();
-        var mx = evt.clientX - rect.left;
-        var my = evt.clientY - rect.top;
-        var dy = clamp(evt.deltaY, -180, 180);
-        var factor = Math.exp(-dy * 0.0024);
-        this.zoomAboutPoint(this.zoomScale * factor, mx, my, false);
-      },
-
-      stepZoom(dir) {
-        var vpEl = this.$refs.pcbViewportEl;
-        var vw = vpEl && vpEl.clientWidth ? vpEl.clientWidth : 780;
-        var vh = vpEl && vpEl.clientHeight ? vpEl.clientHeight : 500;
-        var factor = dir > 0 ? 1.38 : 1 / 1.38;
-        this.zoomAboutPoint(this.zoomScale * factor, vw * 0.5, vh * 0.5, true);
-      },
-
-      fitToViewport(animate) {
-        this.viewMode = "overview";
-        this.pinnedSpotlight = null;
-        this.recomputeStageMetrics(false);
-        if (animate) this.triggerZoomAnimation();
-        this.zoomScale = this.fitScale;
-        this.panX = 0;
-        this.panY = 0;
-        this.scheduleViewportSync();
-      },
-
-      resetViewport() {
-        this.fitToViewport(true);
-      },
-
-      rotateStage() {
-        this.rotationDeg = (this.rotationDeg + 90) % 360;
-        var prevRatio = this.zoomScale / Math.max(0.05, this.fitScale || 1.0);
-        this.recomputeStageMetrics(false);
-        this.zoomScale = clamp(this.fitScale * prevRatio, this.minZoom, this.maxZoom);
-        this.scheduleViewportSync();
-      },
-
-      toggleContrast() {
-        this.highContrast = !this.highContrast;
-        this.scheduleViewportSync();
-      },
-
-      // ------------------------------------------------------------------
-      // Keyboard Shortcuts (Space+Drag, Esc, Arrow Pager, +/-/0 Zoom)
-      // ------------------------------------------------------------------
-      isTypingTarget(el) {
-        if (!el || !el.tagName) return false;
-        var tag = el.tagName.toLowerCase();
-        return tag === "input" || tag === "textarea" || tag === "select" || Boolean(el.isContentEditable);
-      },
-
-      onWindowKeydown(evt) {
-        if (!this.hasActiveBoard) return;
-        if (evt.code === "Escape") {
-          if (this.drawBoxMode) {
-            this.drawBoxMode = false;
-            this.draftBoxRect = null;
+      renderLoupeCanvas() {
+        this.renderMiniCrop();
+        var canvas = this.$refs.macroCanvas;
+        var img = this.$refs.boardImg;
+        var comp = this.activeComponent;
+        if (!canvas || !comp || !comp.bbox) return;
+        var api = window.BeakerStudioCanvas;
+        var dims = this.loupeStageDimensions();
+        if (api && typeof api.renderMacroLoupeCanvas === "function" && img && img.complete && img.naturalWidth) {
+          var metrics = api.renderMacroLoupeCanvas(
+            canvas,
+            img,
+            comp.bbox,
+            dims.stageW,
+            dims.stageH,
+            this.macroRotation
+          );
+          if (metrics) {
+            this.loupeBaseFitScale = metrics.fitScale;
+            this.loupeCropFitScale = metrics.initialScale;
+            this.loupeBaseCssW = metrics.baseCssW;
+            this.loupeBaseCssH = metrics.baseCssH;
           }
-          if (this.drawTraceMode) this.cancelTraceDraw();
-          if (this.pinSilkscreenMode) this.pinSilkscreenMode = false;
-          return;
         }
-        if (this.isTypingTarget(evt.target)) return;
-        if (evt.code === "Space") {
-          evt.preventDefault();
-          this.spacePressed = true;
-        } else if (evt.key === "+" || evt.key === "=") {
-          evt.preventDefault();
-          this.stepZoom(1);
-        } else if (evt.key === "-") {
-          evt.preventDefault();
-          this.stepZoom(-1);
-        } else if (evt.key === "0") {
-          evt.preventDefault();
-          this.fitToViewport(true);
-        }
-      },
-
-      onWindowKeyup(evt) {
-        if (evt.code === "Space") {
-          this.spacePressed = false;
-        }
-      },
-
-      // ------------------------------------------------------------------
-      // Pointer, Touch & Box Move / Resize / Draw Handlers
-      // ------------------------------------------------------------------
-      clientToNormalizedPoint(clientX, clientY) {
-        var vpEl = this.$refs.pcbViewportEl;
-        if (!vpEl) return null;
-        var rect = vpEl.getBoundingClientRect();
-        if (!rect.width || !rect.height) return null;
-        var sx = clientX - rect.left;
-        var sy = clientY - rect.top;
-        var z = Math.max(0.05, this.zoomScale || 1.0);
-        var rx = (sx - rect.width * 0.5 - this.panX) / z;
-        var ry = (sy - rect.height * 0.5 - this.panY) / z;
-        var rot = ((this.rotationDeg % 360) + 360) % 360;
-        var lx = rx;
-        var ly = ry;
-        if (rot === 90) {
-          lx = ry;
-          ly = -rx;
-        } else if (rot === 180) {
-          lx = -rx;
-          ly = -ry;
-        } else if (rot === 270) {
-          lx = -ry;
-          ly = rx;
-        }
-        var bw = Math.max(1, this.boardBaseW || 720);
-        var bh = Math.max(1, this.boardBaseH || 480);
-        return {
-          x: Number(clamp(0.5 + lx / bw, 0, 1).toFixed(4)),
-          y: Number(clamp(0.5 + ly / bh, 0, 1).toFixed(4)),
-        };
-      },
-
-      eventToNormalizedPoint(evt) {
-        return this.clientToNormalizedPoint(evt.clientX, evt.clientY);
       },
 
       toggleDrawBoxMode() {
-        this.viewMode = "overview";
+        if (!this.canEdit) return;
+        this.setStageViewMode("overview");
         this.drawTraceMode = false;
         this.pinSilkscreenMode = false;
         this.drawBoxMode = !this.drawBoxMode;
-        this.draftBoxStart = null;
-        this.draftBoxRect = null;
-      },
-
-      onBoxPointerDown(evt, idx, mode) {
-        if (this.spacePressed || this.drawBoxMode || this.drawTraceMode || this.pinSilkscreenMode) {
-          return;
-        }
-        if (evt.button !== undefined && evt.button !== 0) return;
-        if (!this.canEdit) return;
-        if (mode !== "resize" && this.selectedCompIdx !== idx) {
-          // Let background pan work naturally; click without drag will select the box
-          return;
-        }
-        evt.stopPropagation();
-        var pt = this.eventToNormalizedPoint(evt);
-        var comp = this.components[idx];
-        if (!pt || !comp || !comp.bbox) return;
-        this.pointerMoved = false;
-        this.boxDragState = {
-          idx: idx,
-          mode: mode,
-          startX: pt.x,
-          startY: pt.y,
-          orig: {
-            xmin: comp.bbox.xmin,
-            ymin: comp.bbox.ymin,
-            xmax: comp.bbox.xmax,
-            ymax: comp.bbox.ymax,
-          },
-        };
-      },
-
-      onStagePointerDown(evt) {
-        if (this.viewMode !== "overview") return;
-        if (evt.pointerType === "touch") return;
-        if (evt.button !== undefined && evt.button !== 0 && evt.button !== 1) return;
-
-        if (this.drawBoxMode && !this.spacePressed) {
-          var pt = this.eventToNormalizedPoint(evt);
-          if (!pt) return;
-          this.draftBoxStart = pt;
-          this.draftBoxRect = { xmin: pt.x, ymin: pt.y, xmax: pt.x, ymax: pt.y };
-          return;
-        }
-
-        if ((this.drawTraceMode || this.pinSilkscreenMode) && !this.spacePressed) {
-          return;
-        }
-
-        this.isPanning = true;
-        this.pointerMoved = false;
-        this.panStartX = evt.clientX;
-        this.panStartY = evt.clientY;
-        this.panOriginX = this.panX;
-        this.panOriginY = this.panY;
-      },
-
-      onStagePointerMove(evt) {
-        if (evt.pointerType === "touch") return;
-
-        if (this.boxDragState) {
-          var pt = this.eventToNormalizedPoint(evt);
-          if (!pt) return;
-          var dxN = pt.x - this.boxDragState.startX;
-          var dyN = pt.y - this.boxDragState.startY;
-          if (Math.abs(dxN) > 0.002 || Math.abs(dyN) > 0.002) {
-            this.pointerMoved = true;
-          }
-          var comp = this.components[this.boxDragState.idx];
-          if (!comp) return;
-          var orig = this.boxDragState.orig;
-          if (this.boxDragState.mode === "move") {
-            var w = orig.xmax - orig.xmin;
-            var h = orig.ymax - orig.ymin;
-            var nx0 = clamp(orig.xmin + dxN, 0, 1 - w);
-            var ny0 = clamp(orig.ymin + dyN, 0, 1 - h);
-            comp.bbox = {
-              xmin: Number(nx0.toFixed(4)),
-              ymin: Number(ny0.toFixed(4)),
-              xmax: Number((nx0 + w).toFixed(4)),
-              ymax: Number((ny0 + h).toFixed(4)),
-            };
-          } else {
-            comp.bbox = {
-              xmin: orig.xmin,
-              ymin: orig.ymin,
-              xmax: Number(clamp(orig.xmax + dxN, orig.xmin + 0.008, 1).toFixed(4)),
-              ymax: Number(clamp(orig.ymax + dyN, orig.ymin + 0.008, 1).toFixed(4)),
-            };
-          }
-          return;
-        }
-
-        if (this.drawBoxMode && this.draftBoxStart) {
-          var dpt = this.eventToNormalizedPoint(evt);
-          if (!dpt) return;
-          this.draftBoxRect = {
-            xmin: Math.min(this.draftBoxStart.x, dpt.x),
-            ymin: Math.min(this.draftBoxStart.y, dpt.y),
-            xmax: Math.max(this.draftBoxStart.x, dpt.x),
-            ymax: Math.max(this.draftBoxStart.y, dpt.y),
-          };
-          return;
-        }
-
-        if (!this.isPanning) return;
-        var dx = evt.clientX - this.panStartX;
-        var dy = evt.clientY - this.panStartY;
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-          this.pointerMoved = true;
-          this.panX = this.panOriginX + dx;
-          this.panY = this.panOriginY + dy;
-        }
-      },
-
-      onStagePointerUp() {
-        if (this.boxDragState) {
-          var moved = this.pointerMoved;
-          this.boxDragState = null;
-          if (moved) {
-            this.renderMiniCrop();
-            this.scheduleAutoSave();
-          }
-          setTimeout(() => {
-            this.pointerMoved = false;
-          }, 0);
-          return;
-        }
-
-        if (this.drawBoxMode && this.draftBoxStart && this.draftBoxRect) {
-          var r = this.draftBoxRect;
-          this.draftBoxStart = null;
-          this.draftBoxRect = null;
-          var x0 = clamp(r.xmin, 0, 0.97);
-          var y0 = clamp(r.ymin, 0, 0.97);
-          var x1 = clamp(Math.max(r.xmax, x0 + 0.025), x0 + 0.008, 1);
-          var y1 = clamp(Math.max(r.ymax, y0 + 0.025), y0 + 0.008, 1);
-          this.createManualBox(x0, y0, x1, y1);
-          this.drawBoxMode = false;
-          return;
-        }
-
-        if (this.isPanning) {
-          this.isPanning = false;
-          if (this.pointerMoved) {
-            this.scheduleViewportSync();
-          }
-          setTimeout(() => {
-            this.pointerMoved = false;
-          }, 0);
-        }
-      },
-
-      onStageTouchStart(evt) {
-        if (this.viewMode !== "overview" || this.drawBoxMode || this.drawTraceMode) return;
-        if (evt.touches.length === 1) {
-          this.isPanning = true;
-          this.pointerMoved = false;
-          this.panStartX = evt.touches[0].clientX;
-          this.panStartY = evt.touches[0].clientY;
-          this.panOriginX = this.panX;
-          this.panOriginY = this.panY;
-        } else if (evt.touches.length === 2) {
-          this.isPanning = false;
-          var t0 = evt.touches[0];
-          var t1 = evt.touches[1];
-          this.touchPinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-          this.touchPinchScale = this.zoomScale;
-          var vpEl = this.$refs.pcbViewportEl;
-          var rect = vpEl ? vpEl.getBoundingClientRect() : { left: 0, top: 0 };
-          this.touchPinchMidX = (t0.clientX + t1.clientX) * 0.5 - rect.left;
-          this.touchPinchMidY = (t0.clientY + t1.clientY) * 0.5 - rect.top;
-        }
-      },
-
-      onStageTouchMove(evt) {
-        if (this.viewMode !== "overview") return;
-        if (evt.touches.length === 1 && this.isPanning) {
-          evt.preventDefault();
-          var dx = evt.touches[0].clientX - this.panStartX;
-          var dy = evt.touches[0].clientY - this.panStartY;
-          if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-            this.pointerMoved = true;
-            this.panX = this.panOriginX + dx;
-            this.panY = this.panOriginY + dy;
-          }
-        } else if (evt.touches.length === 2 && this.touchPinchDist > 8) {
-          evt.preventDefault();
-          var t0 = evt.touches[0];
-          var t1 = evt.touches[1];
-          var dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-          var nextScale = this.touchPinchScale * (dist / this.touchPinchDist);
-          this.zoomAboutPoint(nextScale, this.touchPinchMidX, this.touchPinchMidY, false);
-        }
-      },
-
-      onStageTouchEnd() {
-        this.isPanning = false;
-        this.touchPinchDist = 0;
-        this.scheduleViewportSync();
       },
 
       createManualBox(xmin, ymin, xmax, ymax) {
@@ -1870,11 +1877,15 @@
           this.components.length
         );
         this.components.push(newComp);
+        this.fullImageSelected = false;
         this.selectedCompIdx = this.components.length - 1;
         this.selectedSilkIdx = null;
         this.rightTab = "components";
         this.scheduleAutoSave();
-        this.$nextTick(() => this.renderMiniCrop());
+        this.$nextTick(() => {
+          this.renderMiniCrop();
+          this.ensureActiveFootprintResolved();
+        });
       },
 
       deleteBox(idx) {
@@ -1882,6 +1893,7 @@
         this.components.splice(idx, 1);
         if (this.components.length === 0) {
           this.selectedCompIdx = null;
+          if (this.stageViewMode === "loupe") this.setStageViewMode("overview");
         } else {
           this.selectedCompIdx = Math.min(idx, this.components.length - 1);
         }
@@ -1895,92 +1907,41 @@
         this.scheduleAutoSave();
       },
 
-      applyOcrToActiveBox() {
-        var comp = this.activeComponent;
-        if (!comp || !comp.ocr_text || !this.canEdit) return;
-        var clean = comp.ocr_text.replace(/\s+/g, " ").trim();
-        if (!comp.mpn) comp.mpn = clean;
-        comp.part_name = clean;
-        this.scheduleAutoSave();
-      },
-
-      // ------------------------------------------------------------------
-      // Spotlight, Focus, Loupe, Mini Crop & Bottom Pill Pager
-      // ------------------------------------------------------------------
-      setBoxHover(box) {
-        if (!box) {
-          this.hoveredSpotlight = null;
-          return;
+      focusNormalizedRegion(xmin, ymin, xmax, ymax) {
+        if (this.stageViewMode !== "overview") {
+          this.setStageViewMode("overview");
         }
-        var pad = 0.012;
-        var x0 = clamp((box.xmin || 0) - pad, 0, 1);
-        var y0 = clamp((box.ymin || 0) - pad, 0, 1);
-        var x1 = clamp((box.xmax || 0.2) + pad, 0, 1);
-        var y1 = clamp((box.ymax || 0.2) + pad, 0, 1);
-        this.hoveredSpotlight = {
-          x: Math.round(x0 * 1000),
-          y: Math.round(y0 * 1000),
-          w: Math.max(20, Math.round((x1 - x0) * 1000)),
-          h: Math.max(20, Math.round((y1 - y0) * 1000)),
-        };
-      },
-
-      focusNormalizedRegion(xmin, ymin, xmax, ymax, targetZoomMult) {
-        this.viewMode = "overview";
-        this.recomputeStageMetrics(false);
-        var cx = (xmin + xmax) * 0.5;
-        var cy = (ymin + ymax) * 0.5;
-        var mult = targetZoomMult || 2.4;
-        var z = clamp(this.fitScale * mult, this.fitScale * 1.35, this.maxZoom);
-
-        var dx = (cx - 0.5) * this.boardBaseW;
-        var dy = (cy - 0.5) * this.boardBaseH;
-        var rot = ((this.rotationDeg % 360) + 360) % 360;
-        var rdx = dx;
-        var rdy = dy;
-        if (rot === 90) {
-          rdx = -dy;
-          rdy = dx;
-        } else if (rot === 180) {
-          rdx = -dx;
-          rdy = -dy;
-        } else if (rot === 270) {
-          rdx = dy;
-          rdy = -dx;
-        }
-
-        this.triggerZoomAnimation();
-        this.zoomScale = z;
-        this.panX = -rdx * z;
-        this.panY = -rdy * z;
-
-        var pad = 0.014;
-        var sx0 = clamp(xmin - pad, 0, 1);
-        var sy0 = clamp(ymin - pad, 0, 1);
-        var sx1 = clamp(xmax + pad, 0, 1);
-        var sy1 = clamp(ymax + pad, 0, 1);
-        this.pinnedSpotlight = {
-          x: Math.round(sx0 * 1000),
-          y: Math.round(sy0 * 1000),
-          w: Math.max(24, Math.round((sx1 - sx0) * 1000)),
-          h: Math.max(24, Math.round((sy1 - sy0) * 1000)),
-        };
-        this.scheduleViewportSync();
+        window.dispatchEvent(
+          new CustomEvent("beaker-stage-focus-box", {
+            detail: {
+              box: {
+                idx: this.selectedCompIdx || 0,
+                xmin: xmin,
+                ymin: ymin,
+                xmax: xmax,
+                ymax: ymax,
+              },
+              toggle: false,
+            },
+          })
+        );
       },
 
       selectComponent(idx, shouldZoom) {
         if (idx < 0 || idx >= this.components.length) return;
+        this.fullImageSelected = false;
         this.selectedCompIdx = idx;
         this.selectedSilkIdx = null;
         this.rightTab = "components";
         var comp = this.components[idx];
-        if (comp && comp.bbox && shouldZoom) {
+        if (this.stageViewMode === "loupe") {
+          this.$nextTick(() => this.renderLoupeCanvas());
+        } else if (comp && comp.bbox && shouldZoom) {
           this.focusNormalizedRegion(
             comp.bbox.xmin,
             comp.bbox.ymin,
             comp.bbox.xmax,
-            comp.bbox.ymax,
-            2.4
+            comp.bbox.ymax
           );
         }
       },
@@ -2000,114 +1961,81 @@
         if (this.components.length === 0) return;
         var cur = this.selectedCompIdx === null ? 0 : this.selectedCompIdx;
         var next = (cur + delta + this.components.length) % this.components.length;
-        this.selectComponent(next, this.isZoomedIn || this.viewMode === "loupe");
-      },
-
-      openComponentInLoupe(idx) {
-        this.selectComponent(idx, false);
-        this.viewMode = "loupe";
-        this.$nextTick(() => this.renderLoupeCanvas());
+        this.selectComponent(next, this.isZoomedIn || this.stageViewMode === "loupe");
       },
 
       jumpToSilkscreen(idx) {
         if (idx < 0 || idx >= this.silkscreenMarkers.length) return;
+        this.fullImageSelected = false;
         this.selectedSilkIdx = idx;
         var m = this.silkscreenMarkers[idx];
-        this.focusNormalizedRegion(m.xmin, m.ymin, m.xmax, m.ymax, 3.0);
+        this.focusNormalizedRegion(m.xmin, m.ymin, m.xmax, m.ymax);
       },
 
-      renderMiniCrop() {
-        var canvas = this.$refs.miniCropCanvas;
-        var comp = this.activeComponent;
-        if (!canvas || !comp || !comp.bbox) return;
-        var ctx = canvas.getContext("2d");
-        var img = this.$refs.boardImg;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (!img || !img.complete || !img.naturalWidth) {
-          ctx.fillStyle = "#0b253c";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.fillStyle = "#e2e8f0";
-          ctx.font = "bold 12px monospace";
-          ctx.textAlign = "center";
-          ctx.fillText((comp.designator || "#").slice(0, 6), 32, 36);
+      isTypingTarget(el) {
+        if (!el || !el.tagName) return false;
+        var tag = el.tagName.toLowerCase();
+        return (
+          tag === "input" ||
+          tag === "textarea" ||
+          tag === "select" ||
+          Boolean(el.isContentEditable)
+        );
+      },
+
+      onWindowKeydown(evt) {
+        if (!this.hasActiveBoard || this.isAnalyzing) return;
+        if (this.$refs && this.$refs.pcbFpDialog && this.$refs.pcbFpDialog.open) return;
+        if (evt.code === "Escape") {
+          if (this.drawBoxMode) this.drawBoxMode = false;
+          if (this.drawTraceMode) this.cancelTraceDraw();
+          if (this.pinSilkscreenMode) this.pinSilkscreenMode = false;
           return;
         }
-        var nw = img.naturalWidth;
-        var nh = img.naturalHeight;
-        var padX = (comp.bbox.xmax - comp.bbox.xmin) * 0.2;
-        var padY = (comp.bbox.ymax - comp.bbox.ymin) * 0.2;
-        var x0 = clamp(comp.bbox.xmin - padX, 0, 0.98);
-        var y0 = clamp(comp.bbox.ymin - padY, 0, 0.98);
-        var x1 = clamp(comp.bbox.xmax + padX, x0 + 0.01, 1);
-        var y1 = clamp(comp.bbox.ymax + padY, y0 + 0.01, 1);
-        var sx = Math.round(x0 * nw);
-        var sy = Math.round(y0 * nh);
-        var sw = Math.max(8, Math.round((x1 - x0) * nw));
-        var sh = Math.max(8, Math.round((y1 - y0) * nh));
-        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-      },
-
-      renderLoupeCanvas() {
-        var canvas = this.$refs.loupeCanvas;
-        var img = this.$refs.boardImg;
-        var comp = this.activeComponent;
-        if (!canvas || !comp || !comp.bbox) return;
-        var ctx = canvas.getContext("2d");
-        if (!img || !img.complete || !img.naturalWidth) {
-          canvas.width = 480;
-          canvas.height = 300;
-          ctx.fillStyle = "#0b1320";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.strokeStyle = "#22d3ee";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(24, 24, canvas.width - 48, canvas.height - 48);
-          ctx.fillStyle = "#e2e8f0";
-          ctx.font = "bold 18px monospace";
-          ctx.fillText(this.formatBoxBadge(comp, this.selectedCompIdx) + " · " + (comp.part_name || ""), 42, 135);
-          if (comp.ocr_text) {
-            ctx.fillStyle = "#22d3ee";
-            ctx.font = "15px monospace";
-            ctx.fillText("OCR: " + comp.ocr_text.replace(/\n/g, " / "), 42, 170);
+        if (this.isTypingTarget(evt.target) || evt.metaKey || evt.ctrlKey) return;
+        if (evt.code === "Space" || evt.key === " ") {
+          if (evt.target && evt.target.tagName && evt.target.tagName.toLowerCase() !== "button") {
+            evt.preventDefault();
           }
-          return;
+          this.spacePressed = true;
+        } else if (evt.key === "ArrowLeft") {
+          evt.preventDefault();
+          this.stepActivePart(-1);
+        } else if (evt.key === "ArrowRight") {
+          evt.preventDefault();
+          this.stepActivePart(1);
+        } else if (evt.key === "+" || evt.key === "=") {
+          evt.preventDefault();
+          this.stepStageZoom(1);
+        } else if (evt.key === "-") {
+          evt.preventDefault();
+          this.stepStageZoom(-1);
+        } else if (evt.key === "0") {
+          evt.preventDefault();
+          this.resetStageZoom();
+        } else if (evt.key === "m" || evt.key === "M") {
+          evt.preventDefault();
+          this.toggleStageViewMode();
+        } else if (evt.key === "r" || evt.key === "R") {
+          evt.preventDefault();
+          this.rotateStage();
+        } else if (evt.key === "c" || evt.key === "C") {
+          evt.preventDefault();
+          this.toggleContrast();
         }
-        var nw = img.naturalWidth;
-        var nh = img.naturalHeight;
-        var padX = (comp.bbox.xmax - comp.bbox.xmin) * 0.22;
-        var padY = (comp.bbox.ymax - comp.bbox.ymin) * 0.22;
-        var x0 = clamp(comp.bbox.xmin - padX, 0, 0.98);
-        var y0 = clamp(comp.bbox.ymin - padY, 0, 0.98);
-        var x1 = clamp(comp.bbox.xmax + padX, x0 + 0.02, 1.0);
-        var y1 = clamp(comp.bbox.ymax + padY, y0 + 0.02, 1.0);
-        var sx = Math.round(x0 * nw);
-        var sy = Math.round(y0 * nh);
-        var sw = Math.max(16, Math.round((x1 - x0) * nw));
-        var sh = Math.max(16, Math.round((y1 - y0) * nh));
+      },
 
-        var rot = this.rotationDeg % 360;
-        var outW = rot === 90 || rot === 270 ? sh : sw;
-        var outH = rot === 90 || rot === 270 ? sw : sh;
-        var scale = clamp(560 / Math.max(outW, outH), 0.5, 4.0);
-        canvas.width = Math.round(outW * scale);
-        canvas.height = Math.round(outH * scale);
-
-        ctx.save();
-        if (this.highContrast) {
-          ctx.filter = "contrast(1.42) brightness(1.08)";
+      onWindowKeyup(evt) {
+        if (!evt || evt.code === "Space" || evt.key === " ") {
+          this.spacePressed = false;
         }
-        ctx.translate(canvas.width / 2, canvas.height / 2);
-        ctx.rotate((rot * Math.PI) / 180);
-        var drawW = Math.round(sw * scale);
-        var drawH = Math.round(sh * scale);
-        ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-        ctx.restore();
       },
 
       // ------------------------------------------------------------------
       // Manual Trace / Net Overlay Drawing & Custom Silkscreen Pinning
       // ------------------------------------------------------------------
       startTraceDraw() {
-        this.viewMode = "overview";
+        this.setStageViewMode("overview");
         this.drawBoxMode = false;
         this.pinSilkscreenMode = false;
         this.showTraces = true;
@@ -2122,16 +2050,29 @@
         };
       },
 
-      onCanvasOverlayClick(evt) {
+      onCanvasOverlayClick(evt, stageEl) {
         if (this.spacePressed) return;
-        var pt = this.eventToNormalizedPoint(evt);
+        var el =
+          stageEl ||
+          (this.$el ? this.$el.querySelector(".pcb-stage-frame .photo-bbox-stage") : null);
+        if (!el) return;
+        var rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var api = window.BeakerStudioCanvas;
+        var pt =
+          api && typeof api.clientPointToStageNormalized === "function"
+            ? api.clientPointToStageNormalized(evt.clientX, evt.clientY, rect, this.rotationDeg)
+            : {
+                x: clamp((evt.clientX - rect.left) / rect.width, 0, 1),
+                y: clamp((evt.clientY - rect.top) / rect.height, 0, 1),
+              };
         if (!pt) return;
 
         if (this.drawTraceMode) {
           var pinLbl = (this.draftTrace.nextPinLabel || "").trim();
           this.draftTrace.points.push({
-            x: pt.x,
-            y: pt.y,
+            x: Number(pt.x.toFixed(4)),
+            y: Number(pt.y.toFixed(4)),
             pin_label: pinLbl || "P" + (this.draftTrace.points.length + 1),
           });
           this.draftTrace.nextPinLabel = "";
@@ -2140,7 +2081,6 @@
 
         if (this.pinSilkscreenMode) {
           var lbl = (this.newSilkLabel || "TP").trim() || "TP";
-          var idx = this.silkscreenMarkers.length + 1;
           var marker = {
             id: "silk-custom-" + Date.now(),
             label: lbl,
@@ -2149,13 +2089,13 @@
             ymin: clamp(pt.y - 0.025, 0, 0.96),
             xmax: clamp(pt.x + 0.04, 0.04, 1),
             ymax: clamp(pt.y + 0.025, 0.04, 1),
-            x: pt.x,
-            y: pt.y,
+            x: Number(pt.x.toFixed(4)),
+            y: Number(pt.y.toFixed(4)),
             notes: "",
           };
           this.silkscreenMarkers.push(marker);
           this.pinSilkscreenMode = false;
-          this.selectedSilkIdx = idx - 1;
+          this.selectedSilkIdx = this.silkscreenMarkers.length - 1;
           this.scheduleAutoSave();
         }
       },
@@ -2173,7 +2113,8 @@
 
       commitDraftTrace() {
         if (this.draftTrace.points.length < 1) {
-          this.errorMsg = "Click at least one probe point or two pads on the board to create a trace overlay.";
+          this.errorMsg =
+            "Click at least one probe point or two pads on the board to create a trace overlay.";
           return;
         }
         var autoLabel = this.draftTrace.net_label.trim();
@@ -2244,7 +2185,12 @@
             );
           }
         }
-        if (this.drawTraceMode && this.draftTrace && Array.isArray(this.draftTrace.points) && this.draftTrace.points.length > 0) {
+        if (
+          this.drawTraceMode &&
+          this.draftTrace &&
+          Array.isArray(this.draftTrace.points) &&
+          this.draftTrace.points.length > 0
+        ) {
           col = this.sanitizeHexColor(this.draftTrace.color, "#22d3ee");
           poly = this.tracePolylinePoints(this.draftTrace.points);
           html.push(
@@ -2275,13 +2221,17 @@
         if (!tr || !Array.isArray(tr.points) || tr.points.length === 0) return;
         tr.visible = true;
         this.showTraces = true;
-        var xs = tr.points.map(function (p) { return p.x; });
-        var ys = tr.points.map(function (p) { return p.y; });
+        var xs = tr.points.map(function (p) {
+          return p.x;
+        });
+        var ys = tr.points.map(function (p) {
+          return p.y;
+        });
         var xmin = clamp(Math.min.apply(null, xs) - 0.05, 0, 1);
         var ymin = clamp(Math.min.apply(null, ys) - 0.05, 0, 1);
         var xmax = clamp(Math.max.apply(null, xs) + 0.05, 0, 1);
         var ymax = clamp(Math.max.apply(null, ys) + 0.05, 0, 1);
-        this.focusNormalizedRegion(xmin, ymin, xmax, ymax, 2.3);
+        this.focusNormalizedRegion(xmin, ymin, xmax, ymax);
       },
 
       removeTrace(idx) {
@@ -2303,7 +2253,10 @@
         if (window.htmx) {
           var drawerBody = document.getElementById("item-drawer-body");
           if (drawerBody) {
-            window.htmx.ajax("GET", "/items/" + itemId + "/drawer", { target: "#item-drawer-body", swap: "innerHTML" });
+            window.htmx.ajax("GET", "/items/" + itemId + "/drawer", {
+              target: "#item-drawer-body",
+              swap: "innerHTML",
+            });
             window.dispatchEvent(new CustomEvent("open-item-drawer"));
             return;
           }
@@ -2386,7 +2339,8 @@
         try {
           var payload = {
             project_id: parseInt(String(projId), 10),
-            item_id: comp.stock && comp.stock.item_id ? comp.stock.item_id : comp.matched_item_id || null,
+            item_id:
+              comp.stock && comp.stock.item_id ? comp.stock.item_id : comp.matched_item_id || null,
             create_if_missing: true,
             part_name: comp.part_name,
             mpn: comp.mpn || null,
@@ -2447,6 +2401,11 @@
         } catch (_e) {}
       },
     };
+
+    // Merge shared Studio Loupe & Zoom Mixin while preserving all reactive getters on baseObj
+    var merged = Object.assign({}, loupeMixin);
+    Object.defineProperties(merged, Object.getOwnPropertyDescriptors(baseObj));
+    return merged;
   }
 
   window.pcbInspectorWorkspace = createPcbInspectorWorkspace;

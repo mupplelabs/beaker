@@ -1620,6 +1620,7 @@ document.addEventListener("alpine:init", () => {
     crosshairX: 500,
     crosshairY: 500,
     inspectorMode: false,
+    stageMode: "capture",
     inspectorDynamicReady: false,
     boxes: [],
     zoomScale: 1,
@@ -1644,6 +1645,7 @@ document.addEventListener("alpine:init", () => {
     init() {
       this.activePointers = new Map();
       this.inspectorMode = this.$el.dataset.inspectorMode === "true";
+      this.stageMode = this.$el.dataset.stageMode || "capture";
       try {
         const rawBoxes = this.$el.dataset.boxes;
         if (rawBoxes) {
@@ -1757,6 +1759,11 @@ document.addEventListener("alpine:init", () => {
       const s = Number(this.zoomScale) || 1;
       const x = Math.round((Number(this.panX) || 0) * 100) / 100;
       const y = Math.round((Number(this.panY) || 0) * 100) / 100;
+      if (this.stageMode === "pcb_inspector") {
+        const rot = (((Number(this.rotationDeg) || 0) % 360) + 360) % 360;
+        const rotPart = rot !== 0 ? ` rotate(${rot}deg)` : "";
+        return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)})${rotPart}; --bbox-zoom: ${s.toFixed(4)};`;
+      }
       return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)}); --bbox-zoom: ${s.toFixed(4)};`;
     },
 
@@ -2162,6 +2169,24 @@ document.addEventListener("alpine:init", () => {
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      if (
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.clientPointToStageNormalized === "function"
+      ) {
+        const pt = window.BeakerStudioCanvas.clientPointToStageNormalized(
+          event.clientX,
+          event.clientY,
+          rect,
+          this.rotationDeg
+        );
+        if (pt) {
+          this.crosshairX = Math.max(0, Math.min(1000, Math.round(pt.x * 10000) / 10));
+          this.crosshairY = Math.max(0, Math.min(1000, Math.round(pt.y * 10000) / 10));
+          this.crosshairVisible = true;
+          return;
+        }
+      }
       const nx = ((event.clientX - rect.left) / rect.width) * 1000;
       const ny = ((event.clientY - rect.top) / rect.height) * 1000;
       this.crosshairX = Math.max(0, Math.min(1000, Math.round(nx * 10) / 10));
@@ -2185,6 +2210,18 @@ document.addEventListener("alpine:init", () => {
       if (!el) return null;
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height) return null;
+      if (
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.clientPointToStageNormalized === "function"
+      ) {
+        return window.BeakerStudioCanvas.clientPointToStageNormalized(
+          clientX,
+          clientY,
+          rect,
+          this.rotationDeg
+        );
+      }
       return {
         x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
         y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
@@ -2276,6 +2313,9 @@ document.addEventListener("alpine:init", () => {
 
     isTransformableBox(rb) {
       if (!this.inspectorMode || !rb || this.drawBoxMode) return false;
+      if (this.stageMode === "pcb_inspector" && (this.canEdit === false || this.fullImageSelected === true)) {
+        return false;
+      }
       const inc = typeof this.isIncluded === "function" ? this.isIncluded(rb.itemIdx) : true;
       if (!inc) return false;
       const activeLocal =
@@ -2388,14 +2428,27 @@ document.addEventListener("alpine:init", () => {
       event.stopPropagation();
       const stage = this.$refs.stageEl;
       const curRect = stage ? stage.getBoundingClientRect() : bt.startRect;
-      const { dx, dy } = window.beakerPointerDeltaToNormalized(
-        bt.startClientX,
-        bt.startClientY,
-        event.clientX,
-        event.clientY,
-        bt.startRect,
-        curRect
-      );
+      const { dx, dy } =
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.pointerDeltaToNormalized === "function"
+          ? window.BeakerStudioCanvas.pointerDeltaToNormalized(
+              bt.startClientX,
+              bt.startClientY,
+              event.clientX,
+              event.clientY,
+              bt.startRect,
+              curRect,
+              this.rotationDeg
+            )
+          : window.beakerPointerDeltaToNormalized(
+              bt.startClientX,
+              bt.startClientY,
+              event.clientX,
+              event.clientY,
+              bt.startRect,
+              curRect
+            );
       const nextRect = window.beakerComputeBoxTransform(
         bt.startBox,
         bt.mode,

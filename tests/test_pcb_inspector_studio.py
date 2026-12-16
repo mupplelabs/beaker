@@ -565,3 +565,33 @@ async def test_pcb_new_board_concurrent_dismiss_and_viewport_sync_no_stale_data_
             viewport_state={"zoomRatio": 1.5},
             only_if_active=True,
         )
+
+
+@pytest.mark.anyio
+async def test_shared_studio_canvas_and_capture_aligned_pcb_detail_card(
+    pcb_client: AsyncClient,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    studio_partial = repo_root / "app" / "templates" / "partials" / "_studio_canvas.html"
+    studio_js = repo_root / "app" / "static" / "js" / "studio_canvas.js"
+    assert studio_partial.exists()
+    assert studio_js.exists()
+
+    cap_tpl = (repo_root / "app" / "templates" / "partials" / "capture_review.html").read_text(encoding="utf-8")
+    pcb_tpl = (repo_root / "app" / "templates" / "pcb_inspector.html").read_text(encoding="utf-8")
+    assert '{% include "partials/_studio_canvas.html" %}' in cap_tpl
+    assert '{% include "partials/_studio_canvas.html" %}' in pcb_tpl
+
+    js_resp = await pcb_client.get("/static/js/studio_canvas.js")
+    assert js_resp.status_code == 200
+    assert "window.BeakerStudioCanvas" in js_resp.text
+
+    page_resp = await pcb_client.get("/tools/pcb-inspector")
+    assert page_resp.status_code == 200
+    html = page_resp.text
+    assert "/static/js/studio_canvas.js" in html
+    assert 'data-stage-mode="pcb_inspector"' in html
+    assert "inspector-header-crop-canvas" in html
+    assert "ocr-token-pills" in html
+    assert 'data-testid="pcb-footprint-card"' in html
+    assert 'data-testid="pcb-box-diagnostics-card"' in html
