@@ -16,6 +16,13 @@ from app.services.auth_service import (
     require_any_permission,
     require_permission,
 )
+from app.services.avatar_service import (
+    AVATAR_PRESETS,
+    MAX_AVATAR_BYTES,
+    AvatarPreset,
+    AvatarService,
+    AvatarValidationError,
+)
 from app.services.backup_service import BackupService
 from app.services.category_resolver_service import (
     CategoryResolution,
@@ -120,12 +127,17 @@ from app.services.wiki_service import (
 
 __all__ = [
     "ALL_PERMISSIONS",
+    "AVATAR_PRESETS",
     "AiCaptureJob",
     "AiJobService",
     "AuthError",
     "AuthRedirectException",
     "AuthService",
+    "AvatarPreset",
+    "AvatarService",
+    "AvatarValidationError",
     "BackupService",
+    "MAX_AVATAR_BYTES",
     "CategoryResolution",
     "CategoryResolverService",
     "CategoryStatView",

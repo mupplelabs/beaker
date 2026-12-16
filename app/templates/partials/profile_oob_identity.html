@@ -1,0 +1,21 @@
+{% from "macros/avatar.html" import user_avatar %}
+
+<div id="profile-sidebar-summary" class="profile-sidebar-summary-card" data-testid="profile-sidebar-summary" hx-swap-oob="true">
+  {{ user_avatar(profile_user, size="md") }}
+  <div class="profile-sidebar-summary-meta">
+    <strong class="profile-sidebar-display">{{ profile_user.display_name or profile_user.username }}</strong>
+    <span class="profile-sidebar-handle mono">@{{ profile_user.username }}</span>
+  </div>
+</div>
+
+<span id="topbar-user-avatar-slot" class="topbar-user-avatar-slot" hx-swap-oob="true">
+  {{ user_avatar(profile_user, size="sm") }}
+</span>
+
+<span id="dropdown-user-identity-slot" class="user-dropdown-identity" hx-swap-oob="true">
+  {{ user_avatar(profile_user, size="sm") }}
+  <span style="display: flex; flex-direction: column; min-inline-size: 0; line-height: 1.2;">
+    <strong style="font-size: 0.82rem; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ profile_user.display_name or profile_user.username }}</strong>
+    <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">@{{ profile_user.username }}</span>
+  </span>
+</span>

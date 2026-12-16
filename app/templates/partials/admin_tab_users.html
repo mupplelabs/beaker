@@ -71,6 +71,7 @@
           >
             <div class="admin-user-row-summary">
               <div class="admin-user-identity">
+                {{ user_avatar(u_obj, size="sm") }}
                 <span class="admin-user-display-name">{{ u_obj.display_name }}</span>
                 <span class="admin-user-handle mono">@{{ u_obj.username }}</span>
                 {% if u_obj.id == current_user.id %}

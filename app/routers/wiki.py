@@ -429,6 +429,13 @@ async def wiki_index_view(
     # Show compact "Zuletzt bearbeitet" (when custom notes exist) and render the BEAKER User Guide directly.
     recent_pages = all_pages_unfiltered[:4]
     linked_items_by_id = await _resolve_linked_items_map(session, recent_pages)
+    recent_owner_ids = {int(pg.owner_user_id) for pg in recent_pages if pg.owner_user_id}
+    wiki_owners_by_id: dict[int, User] = {}
+    if recent_owner_ids:
+        owner_rows = (
+            await session.execute(select(User).where(User.id.in_(recent_owner_ids)))
+        ).scalars().all()
+        wiki_owners_by_id = {int(u.id): u for u in owner_rows if u.id is not None}
 
     t_fn = get_i18n_service().make_translator(locale)
     guide_doc = (
@@ -463,6 +470,7 @@ async def wiki_index_view(
         entity_cards=None,
         backlinks=[],
         recent_wiki_pages=recent_pages,
+        wiki_owners_by_id=wiki_owners_by_id,
         all_wiki_pages_count=len(all_pages_unfiltered),
         wiki_linked_items_by_id=linked_items_by_id,
         home_guide_doc=guide_doc,
@@ -1201,15 +1209,26 @@ async def wiki_page_detail_view(
     can_write_global = _can_write_wiki(current_user)
     can_edit_page = await WikiAccessService.can_edit(session, page, current_user)
     can_delete_page = await WikiAccessService.can_delete(session, page, current_user)
-    access_ctx = (
-        await _load_wiki_editor_access_context(
+    if can_edit_page:
+        access_ctx = await _load_wiki_editor_access_context(
             session,
             current_user,
             page=page,
         )
-        if can_edit_page
-        else {"can_manage_wiki_access": False}
-    )
+    else:
+        readonly_owner: User | None = None
+        if page.owner_user_id:
+            readonly_owner = await session.get(User, page.owner_user_id)
+        elif doc.owner:
+            readonly_owner = await WikiIndexService._resolve_user_ref(session, doc.owner)
+        access_ctx = {
+            "can_manage_wiki_access": False,
+            "wiki_owner_user": readonly_owner,
+        }
+    if access_ctx.get("wiki_owner_user") is None and doc.owner:
+        access_ctx["wiki_owner_user"] = await WikiIndexService._resolve_user_ref(
+            session, doc.owner
+        )
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
     rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(

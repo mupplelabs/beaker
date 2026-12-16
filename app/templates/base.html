@@ -1,4 +1,5 @@
 {% from "macros/icons.html" import icon %}
+{% from "macros/avatar.html" import user_avatar %}
 <!DOCTYPE html>
 <html
   lang="{{ locale }}"
@@ -18,7 +19,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=73">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=74">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -27,6 +28,8 @@
 
   <script>
     window.BEAKER_DEFAULT_THEME = {{ theme_ctx.default_theme_mode | tojson }};
+    window.BEAKER_USER_THEME = {{ user_theme_preference | default(none) | tojson }};
+    window.BEAKER_CURRENT_USER = {{ (current_user.username if (current_user and current_user.is_authenticated and current_user.username != 'guest') else '') | tojson }};
     window.BEAKER_ERROR_BANNER_STYLE = {{ theme_ctx.global_error_banner_style | tojson }};
     window.BEAKER_THEMES = {{ theme_registry_json | safe }};
     (function () {
@@ -35,6 +38,13 @@
         var fallbackMode = window.BEAKER_DEFAULT_THEME || "system";
         var rawSaved = null;
         try {
+          if (window.BEAKER_USER_THEME && window.BEAKER_CURRENT_USER) {
+            var lastThemeUser = localStorage.getItem("beaker_theme_user");
+            if (lastThemeUser !== window.BEAKER_CURRENT_USER) {
+              localStorage.setItem("beaker_theme", window.BEAKER_USER_THEME);
+              localStorage.setItem("beaker_theme_user", window.BEAKER_CURRENT_USER);
+            }
+          }
           rawSaved = localStorage.getItem("beaker_theme");
         } catch (_storageErr) {}
         var mode = String(rawSaved || fallbackMode).trim().toLowerCase();
@@ -322,7 +332,9 @@
           aria-label="{{ t('nav.account_menu') }}"
           title="{{ t('auth.idle_lock_title') if kiosk_countdown_active else t('nav.account_menu') }}"
         >
-          {{ icon("user", size=18) }}
+          <span id="topbar-user-avatar-slot" class="topbar-user-avatar-slot" data-icon="user">
+            {{ user_avatar(current_user, size="sm") }}
+          </span>
           {% if kiosk_countdown_active %}
             <span class="topbar-user-kiosk-name">{{ current_user.display_name or current_user.username }}</span>
             <span class="topbar-user-kiosk-sep" aria-hidden="true">·</span>
@@ -342,9 +354,18 @@
           x-transition.opacity.duration.120ms
         >
           <div class="user-dropdown-header">
-            <span class="user-dropdown-identity">
-              {{ icon("user", size=15) }}
-              <strong class="mono">{% if settings.auth_mode != "disabled" and not kiosk_cfg.auth_allow_guest and not current_user.is_authenticated %}{{ t("auth.unauthenticated_label") }}{% else %}{{ current_user.username }}{% endif %}</strong>
+            <span id="dropdown-user-identity-slot" class="user-dropdown-identity">
+              {{ user_avatar(current_user, size="sm") }}
+              <span style="display: flex; flex-direction: column; min-inline-size: 0; line-height: 1.2;">
+                {% if settings.auth_mode != "disabled" and not kiosk_cfg.auth_allow_guest and not current_user.is_authenticated %}
+                  <strong class="mono">{{ t("auth.unauthenticated_label") }}</strong>
+                {% elif current_user.username == "guest" %}
+                  <strong class="mono">{{ current_user.username }}</strong>
+                {% else %}
+                  <strong style="font-size: 0.82rem; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ current_user.display_name or current_user.username }}</strong>
+                  <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">@{{ current_user.username }}</span>
+                {% endif %}
+              </span>
             </span>
             {% if settings.auth_mode == "disabled" %}
               <span class="brand-badge">{{ t("app.auth_disabled_badge") }}</span>
@@ -352,6 +373,21 @@
               <span class="badge badge-info mono">{{ current_user.role.name }}</span>
             {% endif %}
           </div>
+
+          {% if settings.auth_mode != "disabled" and current_user.is_authenticated and current_user.username != "guest" %}
+            <div class="user-dropdown-section">
+              <a
+                href="/profile"
+                id="dropdown-profile-link"
+                data-testid="dropdown-profile-link"
+                class="btn user-dropdown-profile-link"
+                style="width: 100%; justify-content: flex-start;"
+              >
+                {{ icon("user", size=15) }}
+                <span>{{ t("nav.profile_settings") }}</span>
+              </a>
+            </div>
+          {% endif %}
 
           <div class="user-dropdown-section">
             <div class="user-dropdown-label">{{ t("nav.theme_label") }}</div>

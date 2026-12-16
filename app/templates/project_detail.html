@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/avatar.html" import user_avatar %}
 {% block title %}{{ project.name }} | {{ t("projects.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
@@ -32,7 +33,25 @@
           {{ icon("edit" if eff_role == "editor" else "user", size=12) }} <span>{{ t("projects.role_" ~ eff_role) }}</span>
         </span>
         {% if project_owner is defined and project_owner and project.owner_user_id != current_user.id %}
-          <span class="badge mono" style="font-size: 0.72rem;">{{ icon("user", size=12) }} <span>{{ t("projects.badge_shared_by", owner=project_owner.display_name or project_owner.username) }}</span></span>
+          <span class="badge mono" style="font-size: 0.72rem; display: inline-flex; align-items: center; gap: 5px;">
+            {{ user_avatar(project_owner, size="sm", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
+            <span>{{ t("projects.badge_shared_by", owner=project_owner.display_name or project_owner.username) }}</span>
+          </span>
+        {% endif %}
+        {% if (project_owner is defined and project_owner and project_owner.username != "guest") or project_collaborators %}
+          <div class="beaker-avatar-stack" data-testid="project-detail-avatar-stack">
+            {% if project_owner is defined and project_owner and project_owner.username != "guest" %}
+              {{ user_avatar(project_owner, size="sm", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
+            {% endif %}
+            {% for cv in (project_collaborators or [])[:4] %}
+              {% if not (project_owner is defined and project_owner and cv.user.id == project_owner.id) %}
+                {{ user_avatar(cv.user, size="sm", show_bio_tooltip=true, role_label=t("projects.collab_role_" ~ cv.collaborator.access_level)) }}
+              {% endif %}
+            {% endfor %}
+            {% if (project_collaborators | default([]) | length) > 4 %}
+              <span class="beaker-avatar-stack-more mono">+{{ (project_collaborators | length) - 4 }}</span>
+            {% endif %}
+          </div>
         {% endif %}
       </div>
 
@@ -490,19 +509,44 @@
             <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-bright); margin-bottom: 6px;">
               {{ t("projects.collab_manage_section_title") }}
             </div>
+            {% if project_owner is defined and project_owner and project_owner.username != "guest" %}
+              <div
+                class="project-collab-owner-row"
+                data-testid="project-owner-access-row"
+                style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; margin-bottom: 8px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-primary); flex-wrap: wrap;"
+              >
+                <div style="display: inline-flex; align-items: center; gap: 10px; min-inline-size: 0;">
+                  {{ user_avatar(project_owner, size="md", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
+                  <div style="min-inline-size: 0;">
+                    <div style="font-size: 0.85rem; color: var(--text-bright);">
+                      <strong class="mono">{{ project_owner.username }}</strong>{% if project_owner.display_name and project_owner.display_name != project_owner.username %} <span style="color: var(--text-secondary);">({{ project_owner.display_name }})</span>{% endif %}
+                    </div>
+                    {% if project_owner.bio %}
+                      <div class="collab-inline-bio">{{ project_owner.bio }}</div>
+                    {% endif %}
+                  </div>
+                </div>
+                <span class="badge badge-ok mono" style="font-size: 0.72rem;">{{ t("projects.role_owner") }}</span>
+              </div>
+            {% endif %}
             {% if project_collaborators %}
-              <div style="border: 1px solid var(--border-faint); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-primary);">
+              <div style="border: 1px solid var(--border-faint); border-radius: var(--radius-sm); overflow: visible; background: var(--bg-primary);">
                 {% for cv in project_collaborators %}
                   {% set c_level = cv.collaborator.access_level %}
                   <div
                     data-collaborator-username="{{ cv.user.username }}"
                     style="display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; flex-wrap: wrap;{% if not loop.first %} border-top: 1px solid var(--border-faint);{% endif %}"
                   >
-                    <div style="display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0;">
-                      <span style="color: var(--text-secondary); flex-shrink: 0;">{{ icon("user", size=15) }}</span>
-                      <span style="font-size: 0.85rem; color: var(--text-bright);">
-                        <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
-                      </span>
+                    <div style="display: inline-flex; align-items: center; gap: 10px; min-inline-size: 0;">
+                      {{ user_avatar(cv.user, size="md", show_bio_tooltip=true, role_label=t("projects.collab_role_" ~ c_level)) }}
+                      <div style="min-inline-size: 0;">
+                        <div style="font-size: 0.85rem; color: var(--text-bright);">
+                          <strong class="mono">{{ cv.user.username }}</strong>{% if cv.user.display_name and cv.user.display_name != cv.user.username %} <span style="color: var(--text-secondary);">({{ cv.user.display_name }})</span>{% endif %}
+                        </div>
+                        {% if cv.user.bio %}
+                          <div class="collab-inline-bio">{{ cv.user.bio }}</div>
+                        {% endif %}
+                      </div>
                     </div>
 
                     {% if allow_manage_collabs %}

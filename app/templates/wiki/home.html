@@ -1,3 +1,4 @@
+{% from "macros/avatar.html" import user_avatar %}
 <!-- Calm LMWiki Start View: Compact "Recently Edited" (when notes exist) + Direct BEAKER User Guide Reader -->
 <div class="wiki-home-stage wiki-reader-column" data-testid="wiki-home-stage">
   {% if recent_wiki_pages %}
@@ -24,11 +25,19 @@
                   <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="private" title="{{ t('wiki.visibility_private') }}">{{ icon("lock", size=11) }} <span>{{ t("wiki.visibility_private") }}</span></span>
                 {% endif %}
               </span>
-              {% if pg.updated_at %}
-                <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
-                  {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}
-                </time>
-              {% endif %}
+              {% set pg_owner = (wiki_owners_by_id.get(pg.owner_user_id) if (wiki_owners_by_id is defined and pg.owner_user_id) else none) %}
+              <span style="display: inline-flex; align-items: center; gap: 6px;">
+                {% if pg_owner and pg_owner.username != "guest" %}
+                  <span class="wiki-recent-author" title="{{ pg_owner.display_name or pg_owner.username }}">
+                    {{ user_avatar(pg_owner, size="sm") }}
+                  </span>
+                {% endif %}
+                {% if pg.updated_at %}
+                  <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
+                    {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}
+                  </time>
+                {% endif %}
+              </span>
             </div>
 
             <h3 class="wiki-recent-card-title">{{ pg.title }}</h3>

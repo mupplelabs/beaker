@@ -1,3 +1,4 @@
+{% from "macros/avatar.html" import user_avatar %}
 <!-- Focused 780px Wiki Reader View with Read / Edit Toggle & ⋯ Menu -->
 {% set allow_edit_page = can_edit_wiki_page if can_edit_wiki_page is defined else can_write_wiki %}
 {% set allow_delete_page = can_delete_wiki_page if can_delete_wiki_page is defined else allow_edit_page %}
@@ -52,6 +53,12 @@
               </span>
             {% endif %}
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">data/wiki/{{ active_doc.slug }}.md</span>
+          {% endif %}
+          {% if not is_static_guide and wiki_owner_user is defined and wiki_owner_user and wiki_owner_user.username != "guest" %}
+            <span class="wiki-author-meta-pill" data-testid="wiki-reader-author">
+              {{ user_avatar(wiki_owner_user, size="sm", show_bio_tooltip=true) }}
+              <span class="wiki-author-meta-name">{{ wiki_owner_user.display_name or wiki_owner_user.username }}</span>
+            </span>
           {% endif %}
           {% if active_doc.updated_at %}
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">

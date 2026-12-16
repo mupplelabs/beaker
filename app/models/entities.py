@@ -7,6 +7,8 @@ from typing import Any, Literal
 from sqlalchemy import Column, Enum as SAEnum, JSON, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
+from app.models.user import User
+
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -90,26 +92,6 @@ class Role(SQLModel, table=True):
         default=None,
         sa_column=Column(JSON, nullable=True),
     )
-
-
-class User(SQLModel, table=True):
-    __tablename__ = "users"
-
-    id: int | None = Field(default=None, primary_key=True)
-    username: str = Field(index=True, unique=True, max_length=64)
-    display_name: str = Field(max_length=120)
-    email: str | None = Field(default=None, max_length=255)
-    locale: str | None = Field(default=None, max_length=8)
-    password_hash: str | None = Field(default=None, max_length=255)
-    kiosk_pin_hash: str | None = Field(default=None, max_length=255)
-    rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
-    role_id: int = Field(foreign_key="roles.id", index=True)
-    is_active: bool = Field(default=True)
-    dashboard_layout: dict[str, Any] | None = Field(
-        default=None,
-        sa_column=Column(JSON, nullable=True),
-    )
-    created_at: datetime = Field(default_factory=utcnow)
 
 
 class StorageLocation(SQLModel, table=True):

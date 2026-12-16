@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, ProjectStatus, Role, User
+from app.models import Item, Project, ProjectCollaborator, ProjectStatus, Role, User
 from app.routers.hardware import _render_trigger_result
 from app.routers.views import (
     _base_context,
@@ -170,6 +170,41 @@ async def projects_index(
         ).scalars().all()
         owners_by_id = {u.id: u for u in owner_rows if u.id is not None}
 
+    proj_ids = [int(p.id) for p in projects if p.id is not None]
+    collabs_by_project: dict[int, list[tuple[ProjectCollaborator, User]]] = {}
+    if proj_ids:
+        collab_rows = (
+            await session.execute(
+                select(ProjectCollaborator, User)
+                .join(User, ProjectCollaborator.user_id == User.id)
+                .where(
+                    ProjectCollaborator.project_id.in_(proj_ids),
+                    User.is_active.is_(True),
+                    User.username != "guest",
+                )
+                .order_by(ProjectCollaborator.id)
+            )
+        ).all()
+        for pc, u_obj in collab_rows:
+            collabs_by_project.setdefault(int(pc.project_id), []).append((pc, u_obj))
+
+    project_member_stacks: dict[int, list[dict[str, object]]] = {}
+    for p in projects:
+        if p.id is None:
+            continue
+        pid = int(p.id)
+        stack: list[dict[str, object]] = []
+        seen_uids: set[int] = set()
+        owner_u = owners_by_id.get(p.owner_user_id)
+        if owner_u is not None and owner_u.id is not None and owner_u.username != "guest":
+            stack.append({"user": owner_u, "role": "owner"})
+            seen_uids.add(int(owner_u.id))
+        for pc, u_obj in collabs_by_project.get(pid, []):
+            if u_obj.id is not None and int(u_obj.id) not in seen_uids:
+                stack.append({"user": u_obj, "role": pc.access_level})
+                seen_uids.add(int(u_obj.id))
+        project_member_stacks[pid] = stack
+
     overviews = []
     project_roles: dict[int, str] = {}
     for p in projects:
@@ -205,6 +240,7 @@ async def projects_index(
         active_nav="projects",
         project_overviews=overviews,
         project_owners=owners_by_id,
+        project_member_stacks=project_member_stacks,
         project_roles=project_roles,
         project_statuses=[s.value for s in ProjectStatus],
         proj_error=norm_error,

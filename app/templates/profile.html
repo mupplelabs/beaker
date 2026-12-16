@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% from "macros/avatar.html" import user_avatar %}
+{% block title %}{{ t("profile.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="page-header" style="max-inline-size: 1180px;">
+  <div>
+    <h1>{{ t("profile.heading") }}</h1>
+    <p class="page-subtitle">{{ t("profile.subheading") }}</p>
+  </div>
+  <div style="display: flex; gap: 8px; align-items: center;">
+    <span class="badge badge-info mono">{{ t("profile.role_badge", role=current_user.role.name) }}</span>
+  </div>
+</div>
+
+<div
+  x-data="{
+    activeTab: {{ active_profile_tab | tojson }},
+    selectTab(tabKey) {
+      this.activeTab = tabKey;
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', tabKey);
+        url.searchParams.delete('saved');
+        url.searchParams.delete('error');
+        window.history.replaceState({}, '', url.pathname + url.search);
+      } catch (_e) {}
+    }
+  }"
+>
+  <div class="admin-settings-shell profile-settings-shell" data-testid="profile-settings-shell">
+    <!-- Left Column: Calm Identity Card + 3-Section Settings Navigation -->
+    <aside class="admin-settings-sidebar" aria-label="{{ t('profile.nav_aria_label') }}">
+      <div id="profile-sidebar-summary" class="profile-sidebar-summary-card" data-testid="profile-sidebar-summary">
+        {{ user_avatar(profile_user, size="md") }}
+        <div class="profile-sidebar-summary-meta">
+          <strong class="profile-sidebar-display">{{ profile_user.display_name or profile_user.username }}</strong>
+          <span class="profile-sidebar-handle mono">@{{ profile_user.username }}</span>
+        </div>
+      </div>
+
+      <div class="admin-settings-group-label" style="margin-top: 8px;">{{ t("profile.nav_group_label") }}</div>
+
+      <button
+        type="button"
+        role="tab"
+        id="profile-tab-profile"
+        data-testid="profile-tab-profile"
+        aria-controls="profile-tabpanel-profile"
+        class="admin-nav-item"
+        :class="activeTab === 'profile' ? 'is-active' : ''"
+        :aria-selected="activeTab === 'profile' ? 'true' : 'false'"
+        @click="selectTab('profile')"
+      >
+        {{ icon("user", size=16) }}
+        <span>{{ t("profile.tab_identity") }}</span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        id="profile-tab-preferences"
+        data-testid="profile-tab-preferences"
+        aria-controls="profile-tabpanel-preferences"
+        class="admin-nav-item"
+        :class="activeTab === 'preferences' ? 'is-active' : ''"
+        :aria-selected="activeTab === 'preferences' ? 'true' : 'false'"
+        @click="selectTab('preferences')"
+      >
+        {{ icon("palette", size=16) }}
+        <span>{{ t("profile.tab_preferences") }}</span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        id="profile-tab-security"
+        data-testid="profile-tab-security"
+        aria-controls="profile-tabpanel-security"
+        class="admin-nav-item"
+        :class="activeTab === 'security' ? 'is-active' : ''"
+        :aria-selected="activeTab === 'security' ? 'true' : 'false'"
+        @click="selectTab('security')"
+      >
+        {{ icon("key", size=16) }}
+        <span>{{ t("profile.tab_security") }}</span>
+      </button>
+    </aside>
+
+    <!-- Right Column: Focused Settings Cards -->
+    <div class="profile-settings-main" style="min-inline-size: 0;">
+      <div
+        id="profile-tabpanel-profile"
+        role="tabpanel"
+        aria-labelledby="profile-tab-profile"
+        x-show="activeTab === 'profile'"
+        {% if active_profile_tab != "profile" %}x-cloak{% endif %}
+      >
+        <div id="profile-pane-identity">
+          {% include "partials/profile_identity_card.html" %}
+        </div>
+      </div>
+
+      <div
+        id="profile-tabpanel-preferences"
+        role="tabpanel"
+        aria-labelledby="profile-tab-preferences"
+        x-show="activeTab === 'preferences'"
+        {% if active_profile_tab != "preferences" %}x-cloak{% endif %}
+      >
+        <div id="profile-pane-preferences">
+          {% include "partials/profile_preferences_card.html" %}
+        </div>
+      </div>
+
+      <div
+        id="profile-tabpanel-security"
+        role="tabpanel"
+        aria-labelledby="profile-tab-security"
+        x-show="activeTab === 'security'"
+        {% if active_profile_tab != "security" %}x-cloak{% endif %}
+      >
+        <div id="profile-pane-security">
+          {% include "partials/profile_security_card.html" %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

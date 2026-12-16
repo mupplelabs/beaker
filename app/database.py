@@ -154,6 +154,24 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE users ADD COLUMN dashboard_layout JSON")
             )
+        if "bio" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN bio VARCHAR(500)")
+            )
+        if "avatar_type" not in user_cols:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN avatar_type VARCHAR(24) NOT NULL DEFAULT 'initials'"
+                )
+            )
+        if "avatar_value" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN avatar_value VARCHAR(255)")
+            )
+        if "theme_preference" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN theme_preference VARCHAR(64)")
+            )
     if inspector.has_table("wiki_pages"):
         wiki_cols = {col["name"] for col in inspector.get_columns("wiki_pages")}
         if "sources" not in wiki_cols:

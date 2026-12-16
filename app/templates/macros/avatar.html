@@ -1,0 +1,81 @@
+{% from "macros/icons.html" import icon %}
+
+{% macro user_avatar(user, size="md", show_bio_tooltip=false, role_label="", extra_class="") -%}
+  {% set norm_size = size if size in ("sm", "md", "lg") else "md" %}
+  {% set info = avatar_user_info(user) %}
+  {% set icon_px = 15 if norm_size == "sm" else (18 if norm_size == "md" else 30) %}
+  {% set img_px = 26 if norm_size == "sm" else (34 if norm_size == "md" else 68) %}
+  {% set tip_summary = info.display_name ~ (" (@" ~ info.username ~ ")" if not info.is_guest and info.display_name != info.username else "") ~ (" — " ~ info.bio if info.bio else "") %}
+  {% if show_bio_tooltip and not info.is_guest %}
+    <span
+      class="beaker-avatar-tooltip-wrap {{ extra_class }}"
+      tabindex="0"
+      data-avatar-user="{{ info.username }}"
+      aria-label="{{ tip_summary }}"
+    >
+      {{- _render_avatar_badge(info, norm_size, icon_px, img_px, "") -}}
+      <span class="beaker-avatar-popover" role="tooltip">
+        <span class="beaker-avatar-popover-head">
+          {{- _render_avatar_badge(info, "sm", 15, 26, "") -}}
+          <span class="beaker-avatar-popover-names">
+            <strong class="beaker-avatar-popover-display">{{ info.display_name }}</strong>
+            <span class="beaker-avatar-popover-handle mono">@{{ info.username }}{% if role_label %} · {{ role_label }}{% endif %}</span>
+          </span>
+        </span>
+        {% if info.bio %}
+          <span class="beaker-avatar-popover-bio">{{ info.bio }}</span>
+        {% endif %}
+      </span>
+    </span>
+  {% else %}
+    {{- _render_avatar_badge(info, norm_size, icon_px, img_px, extra_class, tip_summary if not info.is_guest else "") -}}
+  {% endif %}
+{%- endmacro %}
+
+{% macro _render_avatar_badge(info, norm_size, icon_px, img_px, extra_class="", title_attr="") -%}
+  {% if info.is_guest %}
+    <span
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-guest {{ extra_class }}"
+      data-avatar-type="guest"
+      aria-hidden="true"
+    >
+      {{- icon("user", size=icon_px) -}}
+    </span>
+  {% elif info.avatar_type == "upload" and info.avatar_value %}
+    <span
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-upload {{ extra_class }}"
+      data-avatar-type="upload"
+      data-avatar-user="{{ info.username }}"
+      {% if title_attr %}title="{{ title_attr }}"{% endif %}
+    >
+      <img
+        src="/avatars/{{ info.id }}?v={{ info.cache_v | urlencode }}"
+        alt="{{ info.display_name }}"
+        width="{{ img_px }}"
+        height="{{ img_px }}"
+        class="beaker-avatar-img"
+        loading="lazy"
+      >
+    </span>
+  {% elif info.avatar_type == "preset" and info.avatar_value %}
+    <span
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-preset avatar-tone-{{ info.tone }} {{ extra_class }}"
+      data-avatar-type="preset"
+      data-avatar-preset="{{ info.avatar_value }}"
+      data-avatar-user="{{ info.username }}"
+      {% if title_attr %}title="{{ title_attr }}"{% endif %}
+    >
+      {{- avatar_preset_svg(info.avatar_value, size=icon_px) -}}
+    </span>
+  {% else %}
+    <span
+      class="beaker-avatar beaker-avatar-{{ norm_size }} is-initials avatar-tone-{{ info.tone }} {{ extra_class }}"
+      data-avatar-type="initials"
+      data-avatar-initials="{{ info.initials }}"
+      data-avatar-user="{{ info.username }}"
+      {% if title_attr %}title="{{ title_attr }}"{% endif %}
+    >
+      <span class="beaker-avatar-monogram mono">{{ info.initials }}</span>
+    </span>
+  {% endif %}
+{%- endmacro %}

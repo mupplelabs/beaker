@@ -14,6 +14,7 @@ from app.routers import (
     api_router,
     dashboard_router,
     hardware_router,
+    profile_router,
     projects_router,
     views_router,
     wiki_router,
@@ -37,6 +38,7 @@ from app.services import (
 _SETUP_EXEMPT_PREFIXES: tuple[str, ...] = (
     "/static/",
     "/uploads/",
+    "/avatars/",
     "/custom-themes/",
     "/setup",
     "/auth/setup",
@@ -52,6 +54,7 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    settings.avatars_dir.mkdir(parents=True, exist_ok=True)
     settings.backups_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
@@ -85,6 +88,7 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
+    settings.avatars_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
@@ -218,6 +222,7 @@ def create_app() -> FastAPI:
 
     application.include_router(api_router)
     application.include_router(hardware_router)
+    application.include_router(profile_router)
     application.include_router(projects_router)
     application.include_router(wiki_router)
     application.include_router(dashboard_router)

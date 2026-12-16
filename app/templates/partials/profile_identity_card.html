@@ -1,0 +1,219 @@
+{% from "macros/avatar.html" import user_avatar %}
+{% set u_info = avatar_user_info(profile_user) %}
+
+{% if identity_saved %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-identity-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ identity_saved }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if identity_error %}
+  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert" data-testid="profile-identity-error">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ identity_error }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<section
+  class="settings-card"
+  id="profile-identity-card"
+  aria-labelledby="profile-identity-heading"
+  x-data="{
+    bioText: {{ (form_bio if form_bio is defined else (profile_user.bio or '')) | tojson }},
+    previewDataUrl: ''
+  }"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 id="profile-identity-heading" class="settings-card-title">
+        {{ icon("user", size=17) }}
+        <span>{{ t("profile.identity_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("profile.identity_subheading") }}</p>
+    </div>
+  </div>
+
+  <!-- Avatar Live Preview + Upload / Reset Row -->
+  <div class="profile-avatar-stage" data-testid="profile-avatar-stage">
+    <div class="profile-avatar-preview-box">
+      <template x-if="previewDataUrl">
+        <span class="beaker-avatar beaker-avatar-lg is-upload">
+          <img :src="previewDataUrl" alt="" width="68" height="68" class="beaker-avatar-img">
+        </span>
+      </template>
+      <div x-show="!previewDataUrl">
+        {{ user_avatar(profile_user, size="lg") }}
+      </div>
+    </div>
+
+    <div class="profile-avatar-controls">
+      <div class="profile-avatar-actions-row">
+        <form
+          action="/profile/avatar/upload"
+          method="POST"
+          enctype="multipart/form-data"
+          hx-post="/profile/avatar/upload"
+          hx-encoding="multipart/form-data"
+          hx-target="#profile-pane-identity"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button, find input"
+          style="margin: 0; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+        >
+          <label for="profile-avatar-file-input" class="btn profile-upload-label" data-testid="profile-avatar-upload-label">
+            {{ icon("upload", size=15) }}
+            <span>{{ t("profile.avatar_upload_btn") }}</span>
+          </label>
+          <input
+            type="file"
+            id="profile-avatar-file-input"
+            name="avatar_file"
+            accept="image/png,image/jpeg,image/webp"
+            class="visually-hidden"
+            data-testid="profile-avatar-file-input"
+            @change="
+              const f = $event.target.files && $event.target.files[0];
+              if (!f) return;
+              if (f.size <= 2 * 1024 * 1024) {
+                const reader = new FileReader();
+                reader.onload = (ev) => { previewDataUrl = String(ev.target?.result || ''); };
+                reader.readAsDataURL(f);
+              }
+              if ($el.form.requestSubmit) { $el.form.requestSubmit(); } else { $el.form.submit(); }
+            "
+          >
+        </form>
+
+        {% if u_info.avatar_type != "initials" %}
+          <form
+            action="/profile/avatar/reset"
+            method="POST"
+            hx-post="/profile/avatar/reset"
+            hx-target="#profile-pane-identity"
+            hx-swap="innerHTML"
+            hx-disabled-elt="find button"
+            style="margin: 0;"
+          >
+            <button
+              type="submit"
+              class="btn btn-danger-outline"
+              data-testid="profile-avatar-reset-btn"
+              style="min-block-size: var(--touch-min);"
+            >
+              {{ icon("x", size=15) }}
+              <span>{{ t("profile.avatar_reset_btn") }}</span>
+            </button>
+          </form>
+        {% endif %}
+      </div>
+      <p class="profile-field-hint">{{ t("profile.avatar_upload_hint") }}</p>
+    </div>
+  </div>
+
+  <!-- 8 Workshop SVG Presets (currentColor, >= 48x48px touch targets) -->
+  <div class="profile-presets-block">
+    <div class="profile-section-sublabel">{{ t("profile.avatar_presets_label") }}</div>
+    <div class="profile-preset-grid" role="group" aria-label="{{ t('profile.avatar_presets_label') }}" data-testid="profile-preset-grid">
+      {% for preset in presets %}
+        {% set is_selected = (u_info.avatar_type == "preset" and u_info.avatar_value == preset.id) %}
+        <form
+          action="/profile/avatar/preset"
+          method="POST"
+          hx-post="/profile/avatar/preset"
+          hx-target="#profile-pane-identity"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button"
+          style="margin: 0;"
+        >
+          <input type="hidden" name="preset_id" value="{{ preset.id }}">
+          <button
+            type="submit"
+            class="profile-preset-tile {% if is_selected %}is-selected{% endif %}"
+            aria-pressed="{{ 'true' if is_selected else 'false' }}"
+            data-testid="profile-preset-{{ preset.id }}"
+            data-preset-id="{{ preset.id }}"
+          >
+            <span class="profile-preset-icon-wrap">
+              {{ avatar_preset_svg(preset.id, size=22) }}
+            </span>
+            <span class="profile-preset-name">{{ t(preset.i18n_key) }}</span>
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+
+  <hr class="profile-section-divider">
+
+  <!-- Display Name + "Who I Am" Bio Form -->
+  <form
+    action="/profile/identity"
+    method="POST"
+    hx-post="/profile/identity"
+    hx-target="#profile-pane-identity"
+    hx-swap="innerHTML"
+    hx-disabled-elt="find button[type='submit']"
+    id="profile-identity-form"
+    data-testid="profile-identity-form"
+  >
+    <div class="profile-two-col-fields">
+      <div class="field-group">
+        <label for="profile-display-name">{{ t("profile.field_display_name") }} *</label>
+        <input
+          type="text"
+          id="profile-display-name"
+          name="display_name"
+          required
+          maxlength="120"
+          value="{{ form_display_name if form_display_name is defined else (profile_user.display_name or profile_user.username) }}"
+          style="min-block-size: var(--touch-min);"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="profile-username-readonly">{{ t("profile.field_username") }}</label>
+        <input
+          type="text"
+          id="profile-username-readonly"
+          value="@{{ profile_user.username }}"
+          class="mono"
+          readonly
+          disabled
+          style="min-block-size: var(--touch-min); opacity: 0.78;"
+        >
+      </div>
+    </div>
+
+    <div class="field-group" style="margin-top: 12px;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 8px;">
+        <label for="profile-bio-input">{{ t("profile.field_bio") }}</label>
+        <span class="mono" style="font-size: 0.74rem; color: var(--text-secondary);" x-text="(bioText ? bioText.length : 0) + ' / 500'">0 / 500</span>
+      </div>
+      <textarea
+        id="profile-bio-input"
+        name="bio"
+        rows="3"
+        maxlength="500"
+        x-model="bioText"
+        placeholder="{{ t('profile.field_bio_placeholder') }}"
+      >{{ form_bio if form_bio is defined else (profile_user.bio or "") }}</textarea>
+      <p class="profile-field-hint">{{ t("profile.field_bio_hint") }}</p>
+    </div>
+
+    <div class="profile-form-actions">
+      <button
+        type="submit"
+        class="btn btn-primary"
+        id="profile-save-identity-btn"
+        data-testid="profile-save-identity-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("check", size=15) }}
+        <span>{{ t("profile.save_identity_btn") }}</span>
+      </button>
+    </div>
+  </form>
+</section>

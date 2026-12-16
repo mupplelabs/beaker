@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros/avatar.html" import user_avatar %}
 {% block title %}{{ t("projects.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% macro avail_badge(status, ok, partial, missing, lines) -%}
@@ -84,6 +85,7 @@
         <thead>
           <tr>
             <th scope="col">{{ t("projects.col_project") }}</th>
+            <th scope="col">{{ t("projects.col_members") }}</th>
             <th scope="col">{{ t("projects.col_status") }}</th>
             <th scope="col" class="num-col">{{ t("projects.col_bom_lines") }}</th>
             <th scope="col">{{ t("projects.col_availability") }}</th>
@@ -93,6 +95,7 @@
           {% for ov in project_overviews %}
             {% set p = ov.project %}
             {% set p_owner = project_owners.get(p.owner_user_id) if project_owners is defined else none %}
+            {% set p_members = (project_member_stacks.get(p.id, []) if project_member_stacks is defined else []) %}
             {% set p_vis = (p.visibility or "private") | lower %}
             {% set eff_role = project_roles.get(p.id, "viewer") if project_roles is defined else ("owner" if p.owner_user_id == current_user.id else "viewer") %}
             <tr
@@ -117,6 +120,22 @@
                 </div>
                 {% if p.description %}
                   <div style="font-size: 0.78rem; color: var(--text-secondary); max-inline-size: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ p.description }}">{{ p.description }}</div>
+                {% endif %}
+              </td>
+              <td @click.stop>
+                {% if p_members %}
+                  <div class="beaker-avatar-stack" data-testid="project-avatar-stack-{{ p.id }}">
+                    {% for m in p_members[:4] %}
+                      {{ user_avatar(m.user, size="sm", show_bio_tooltip=true, role_label=t("projects.role_" ~ m.role)) }}
+                    {% endfor %}
+                    {% if (p_members | length) > 4 %}
+                      <span class="beaker-avatar-stack-more mono">+{{ (p_members | length) - 4 }}</span>
+                    {% endif %}
+                  </div>
+                {% elif p_owner %}
+                  <div class="beaker-avatar-stack" data-testid="project-avatar-stack-{{ p.id }}">
+                    {{ user_avatar(p_owner, size="sm", show_bio_tooltip=true, role_label=t("projects.role_owner")) }}
+                  </div>
                 {% endif %}
               </td>
               <td><span class="badge badge-info">{{ t("projects.status_" ~ p.status.value) }}</span></td>

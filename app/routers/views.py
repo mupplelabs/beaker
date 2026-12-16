@@ -47,6 +47,7 @@ from app.services import (
     AiJobService,
     AuthError,
     AuthService,
+    AvatarService,
     BackupService,
     CurrentUserContext,
     FLASH_COOKIE_NAME,
@@ -113,11 +114,19 @@ def _jinja_can(ctx: Any, permission: str) -> bool:
     return "system:admin" in perms or permission in perms
 
 
+def _jinja_user_avatar(*args: Any, **kwargs: Any) -> Any:
+    return templates.env.get_template("macros/avatar.html").module.user_avatar(*args, **kwargs)
+
+
 templates.env.filters["qty"] = _format_qty
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
 templates.env.globals["new_guru_code"] = _new_guru_code
 templates.env.globals["can"] = _jinja_can
+templates.env.globals["avatar_user_info"] = AvatarService.extract_user_info
+templates.env.globals["avatar_preset_svg"] = AvatarService.render_preset_svg
+templates.env.globals["avatar_presets"] = AvatarService.list_presets
+templates.env.globals["user_avatar"] = _jinja_user_avatar
 
 
 async def _resolve_view_locale(
@@ -236,8 +245,18 @@ async def _base_context(
         force_kiosk_mode = kiosk_cfg.kiosk_force_touch_mode
 
     theme_loader = get_theme_loader_service()
+    raw_user_theme = (
+        (current_user.user.theme_preference or "").strip().lower()
+        if (current_user.is_authenticated and current_user.username != "guest")
+        else ""
+    )
+    resolved_user_theme = (
+        raw_user_theme
+        if (raw_user_theme and theme_loader.is_valid_theme_choice(raw_user_theme))
+        else None
+    )
     theme_ctx = theme_loader.resolve_theme_context(
-        kiosk_cfg.kiosk_default_theme,
+        resolved_user_theme or kiosk_cfg.kiosk_default_theme,
         global_error_style=kiosk_cfg.error_banner_style,
     )
 
@@ -265,6 +284,7 @@ async def _base_context(
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
         "theme_ctx": theme_ctx,
+        "user_theme_preference": resolved_user_theme,
         "theme_registry_json": json.dumps(theme_ctx["theme_registry"], ensure_ascii=False),
         "custom_themes": theme_ctx["custom_themes"],
         "builtin_themes": theme_ctx["builtin_themes"],
