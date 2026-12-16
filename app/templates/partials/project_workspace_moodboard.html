@@ -1,0 +1,735 @@
+{# =========================================================================
+   Project Moodboard & Workspace Tab Partial (Issue #46)
+   Sections:
+     1. Visual Moodboard & Build Gallery (with Lightbox modal)
+     2. Schematics, Datasheets & Files (/data/projects/<id>/ + BOM datasheets)
+     3. Ordered Reference Links & Linked PCB Inspector Analyses
+     4. LMWiki [[project:<id>]] Notes & Frozen Release Snapshots
+   ========================================================================= #}
+{% set files_list = project_files if (project_files is defined and project_files) else [] %}
+{% set gallery_list = project_gallery if (project_gallery is defined and project_gallery) else [] %}
+{% set bom_ds_list = bom_datasheets if (bom_datasheets is defined and bom_datasheets) else [] %}
+{% set links_list = project_links if (project_links is defined and project_links) else [] %}
+{% set pcb_list = project_pcb_analyses if (project_pcb_analyses is defined and project_pcb_analyses) else [] %}
+{% set attach_pcb_list = attachable_pcb_analyses if (attachable_pcb_analyses is defined and attachable_pcb_analyses) else [] %}
+{% set snapshots_list = project_snapshots if (project_snapshots is defined and project_snapshots) else [] %}
+{% set wiki_list = linked_wiki_pages if (linked_wiki_pages is defined and linked_wiki_pages) else [] %}
+
+{% set ns_gal = namespace(items=[]) %}
+{% for g in gallery_list %}
+  {% set ns_gal.items = ns_gal.items + [{
+    "id": g.id,
+    "title": g.title,
+    "caption": g.caption or "",
+    "filename": g.filename,
+    "url": "/projects/" ~ project.id ~ "/files/" ~ g.id
+  }] %}
+{% endfor %}
+
+<script type="application/json" id="project-moodboard-gallery-json">
+{{ ns_gal.items | tojson }}
+</script>
+
+<div
+  class="moodboard-workspace-root"
+  data-testid="project-moodboard-workspace"
+  x-data="{
+    galleryItems: [],
+    lightboxIdx: null,
+    previewAssetUrl: '',
+    previewAssetTitle: '',
+    previewAssetMime: '',
+    init() {
+      const el = document.getElementById('project-moodboard-gallery-json');
+      if (el && el.textContent) {
+        try { this.galleryItems = JSON.parse(el.textContent) || []; } catch (_e) {}
+      }
+    },
+    openLightbox(idx) {
+      if (idx >= 0 && idx < this.galleryItems.length) {
+        this.lightboxIdx = idx;
+      }
+    },
+    closeLightbox() {
+      this.lightboxIdx = null;
+    },
+    stepLightbox(dir) {
+      if (this.lightboxIdx === null || this.galleryItems.length === 0) return;
+      this.lightboxIdx = (this.lightboxIdx + dir + this.galleryItems.length) % this.galleryItems.length;
+    },
+    openAssetPreview(url, title, mime) {
+      this.previewAssetUrl = url;
+      this.previewAssetTitle = title;
+      this.previewAssetMime = mime;
+    },
+    closeAssetPreview() {
+      this.previewAssetUrl = '';
+      this.previewAssetTitle = '';
+      this.previewAssetMime = '';
+    }
+  }"
+  @keydown.escape.window="closeLightbox(); closeAssetPreview()"
+  @keydown.arrow-left.window="if (lightboxIdx !== null) stepLightbox(-1)"
+  @keydown.arrow-right.window="if (lightboxIdx !== null) stepLightbox(1)"
+>
+  <!-- =====================================================================
+       SECTION 1: Visual Moodboard & Build Snapshots Gallery
+       ===================================================================== -->
+  <section class="project-card" data-testid="project-moodboard-gallery">
+    <div class="project-card-header">
+      <h2 class="project-card-title">
+        {{ icon("camera", size=16) }}
+        <span>{{ t("projects.moodboard_gallery_title") }}</span>
+        <span class="project-tab-counter mono">{{ gallery_list | length }}</span>
+      </h2>
+    </div>
+
+    <div class="project-card-body">
+      {% if allow_edit_proj %}
+        <form
+          action="/projects/{{ project.id }}/assets/upload"
+          method="POST"
+          enctype="multipart/form-data"
+          class="moodboard-upload-bar"
+          data-testid="project-gallery-upload-form"
+        >
+          <input type="hidden" name="asset_kind" value="gallery">
+          <div class="field-group" style="margin: 0;">
+            <label for="gallery-file-input">{{ t("projects.moodboard_photo_label") }} *</label>
+            <input
+              id="gallery-file-input"
+              type="file"
+              name="file"
+              accept="image/*"
+              required
+              class="form-input"
+            >
+          </div>
+          <div class="field-group" style="margin: 0;">
+            <label for="gallery-title-input">{{ t("projects.moodboard_title_label") }}</label>
+            <input
+              id="gallery-title-input"
+              type="text"
+              name="title"
+              maxlength="200"
+              placeholder="{{ t('projects.moodboard_title_placeholder') }}"
+            >
+          </div>
+          <div class="field-group" style="margin: 0;">
+            <label for="gallery-caption-input">{{ t("projects.moodboard_caption_label") }}</label>
+            <input
+              id="gallery-caption-input"
+              type="text"
+              name="caption"
+              maxlength="500"
+              placeholder="{{ t('projects.moodboard_caption_placeholder') }}"
+            >
+          </div>
+          <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min); white-space: nowrap;">
+            {{ icon("plus", size=15) }}
+            <span>{{ t("projects.moodboard_upload_photo_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+
+      {% if gallery_list %}
+        <div class="moodboard-gallery-grid">
+          {% for img in gallery_list %}
+            <figure class="moodboard-photo-card" data-testid="moodboard-gallery-item">
+              <button
+                type="button"
+                class="moodboard-photo-thumb-btn"
+                @click="openLightbox({{ loop.index0 }})"
+                aria-label="{{ t('projects.moodboard_open_lightbox') }}: {{ img.title }}"
+              >
+                <img
+                  src="/projects/{{ project.id }}/files/{{ img.id }}"
+                  alt="{{ img.caption or img.title }}"
+                  loading="lazy"
+                >
+              </button>
+              <figcaption class="moodboard-photo-caption">
+                <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">
+                  <div style="min-inline-size: 0;">
+                    <strong style="display: block; font-size: 0.85rem; color: var(--text-bright);">{{ img.title }}</strong>
+                    {% if img.caption %}
+                      <p style="margin: 3px 0 0; font-size: 0.78rem; color: var(--text-secondary);">{{ img.caption }}</p>
+                    {% endif %}
+                  </div>
+                  {% if allow_edit_proj %}
+                    <form action="/projects/{{ project.id }}/assets/{{ img.id }}/delete" method="POST" style="margin: 0;">
+                      <button
+                        type="submit"
+                        class="btn btn-icon-compact"
+                        aria-label="{{ t('common.delete') }}: {{ img.title }}"
+                        title="{{ t('common.delete') }}"
+                      >
+                        {{ icon("trash", size=14) }}
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+
+                {% if allow_edit_proj %}
+                  <details style="margin-top: 6px; font-size: 0.76rem;">
+                    <summary style="cursor: pointer; color: var(--text-secondary);">{{ t("projects.moodboard_edit_caption_btn") }}</summary>
+                    <form
+                      action="/projects/{{ project.id }}/assets/{{ img.id }}/caption"
+                      method="POST"
+                      style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px;"
+                    >
+                      <input type="text" name="title" value="{{ img.title }}" class="form-input" maxlength="200">
+                      <input type="text" name="caption" value="{{ img.caption or '' }}" class="form-input" maxlength="500" placeholder="{{ t('projects.moodboard_caption_placeholder') }}">
+                      <button type="submit" class="btn" style="min-block-size: 36px;">{{ t("projects.save_btn") }}</button>
+                    </form>
+                  </details>
+                {% endif %}
+              </figcaption>
+            </figure>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="moodboard-empty-box">
+          {{ icon("camera", size=20) }}
+          <span>{{ t("projects.moodboard_gallery_empty") }}</span>
+        </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- =====================================================================
+       SECTION 2 & 3: Two-Column Workspace Grid
+       Left: Schematics, Datasheets & Files | Right: Ordered Resource Links & PCB Sessions
+       ===================================================================== -->
+  <div class="moodboard-two-col-grid">
+    <!-- Left Card: Schematics, Datasheets & Files -->
+    <section class="project-card" data-testid="project-schematics-card">
+      <div class="project-card-header">
+        <h2 class="project-card-title">
+          {{ icon("archive", size=16) }}
+          <span>{{ t("projects.schematics_files_title") }}</span>
+          <span class="project-tab-counter mono">{{ (files_list | length) + (bom_ds_list | length) }}</span>
+        </h2>
+      </div>
+
+      <div class="project-card-body">
+        {% if allow_edit_proj %}
+          <form
+            action="/projects/{{ project.id }}/assets/upload"
+            method="POST"
+            enctype="multipart/form-data"
+            class="moodboard-file-form"
+            data-testid="project-file-upload-form"
+          >
+            <div class="moodboard-form-row">
+              <div class="field-group" style="margin: 0; flex: 1 1 180px;">
+                <label for="proj-asset-file">{{ t("projects.file_select_label") }} *</label>
+                <input
+                  id="proj-asset-file"
+                  type="file"
+                  name="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.kicad_sch,.kicad_pcb,.kicad_pro,.sch,.txt,.md,.csv,.json"
+                  required
+                  class="form-input"
+                >
+              </div>
+              <div class="field-group" style="margin: 0; flex: 0 1 150px;">
+                <label for="proj-asset-kind">{{ t("projects.file_kind_label") }}</label>
+                <select id="proj-asset-kind" name="asset_kind" style="min-block-size: var(--touch-min);">
+                  <option value="schematic">{{ t("projects.asset_kind_schematic") }}</option>
+                  <option value="datasheet">{{ t("projects.asset_kind_datasheet") }}</option>
+                  <option value="file">{{ t("projects.asset_kind_file") }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="moodboard-form-row">
+              <div class="field-group" style="margin: 0; flex: 1;">
+                <label for="proj-asset-title">{{ t("projects.moodboard_title_label") }}</label>
+                <input id="proj-asset-title" type="text" name="title" maxlength="200" placeholder="Main_Schematic_RevB.pdf">
+              </div>
+              <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min); align-self: flex-end;">
+                {{ icon("plus", size=15) }}
+                <span>{{ t("projects.upload_file_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        {% endif %}
+
+        {% if files_list %}
+          <div class="moodboard-item-stack">
+            {% for f in files_list %}
+              <div class="moodboard-resource-row" data-testid="project-asset-row">
+                <div style="min-inline-size: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="badge mono" style="font-size: 0.68rem;">{{ t("projects.asset_kind_" ~ f.asset_kind) }}</span>
+                    <strong style="color: var(--text-bright); font-size: 0.88rem;">{{ f.title }}</strong>
+                  </div>
+                  <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;">
+                    {{ f.filename }} · {{ (f.size_bytes / 1024) | round(1) }} KB
+                  </div>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  {% if f.mime_type.startswith("image/") or f.mime_type == "application/pdf" %}
+                    <button
+                      type="button"
+                      class="btn"
+                      style="min-block-size: 38px;"
+                      @click="openAssetPreview('/projects/{{ project.id }}/files/{{ f.id }}', {{ f.title | tojson | forceescape }}, '{{ f.mime_type }}')"
+                    >
+                      {{ icon("search", size=14) }}
+                      <span>{{ t("projects.preview_btn") }}</span>
+                    </button>
+                  {% endif %}
+                  <a
+                    href="/projects/{{ project.id }}/files/{{ f.id }}?download=1"
+                    class="btn"
+                    style="min-block-size: 38px; text-decoration: none;"
+                  >
+                    <span>{{ t("projects.download_btn") }}</span>
+                  </a>
+                  {% if allow_edit_proj %}
+                    <form action="/projects/{{ project.id }}/assets/{{ f.id }}/delete" method="POST" style="margin: 0;">
+                      <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('common.delete') }}: {{ f.title }}">
+                        {{ icon("trash", size=14) }}
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% elif not bom_ds_list %}
+          <div class="moodboard-empty-box">
+            {{ icon("archive", size=18) }}
+            <span>{{ t("projects.schematics_empty") }}</span>
+          </div>
+        {% endif %}
+
+        {% if bom_ds_list %}
+          <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-faint);">
+            <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.04em;">
+              {{ t("projects.bom_datasheets_heading") }} ({{ bom_ds_list | length }})
+            </div>
+            <div class="moodboard-item-stack">
+              {% for ds in bom_ds_list %}
+                <div class="moodboard-resource-row">
+                  <div style="min-inline-size: 0;">
+                    <a href="/items/{{ ds.item_id }}" class="mono" style="font-size: 0.78rem; color: var(--text-bright); font-weight: 700; text-decoration: none;">
+                      {{ ds.item_code }} · {{ ds.item_name }}
+                    </a>
+                  </div>
+                  <a href="{{ ds.url }}" target="_blank" rel="noopener" class="btn mono" style="min-block-size: 36px; font-size: 0.76rem; text-decoration: none;">
+                    <span>{{ ds.label }} ↗</span>
+                  </a>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Right Card: Reference Links & Linked PCB Analyses -->
+    <section class="project-card" data-testid="project-links-card">
+      <div class="project-card-header">
+        <h2 class="project-card-title">
+          {{ icon("globe", size=16) }}
+          <span>{{ t("projects.links_resources_title") }}</span>
+          <span class="project-tab-counter mono">{{ (links_list | length) + (pcb_list | length) }}</span>
+        </h2>
+        {% if can('item:read') %}
+          <a
+            href="/tools/pcb-inspector?project_id={{ project.id }}"
+            class="btn"
+            style="min-block-size: 38px; text-decoration: none;"
+          >
+            {{ icon("cpu", size=14) }}
+            <span>{{ t("projects.open_pcb_inspector_btn") }}</span>
+          </a>
+        {% endif %}
+      </div>
+
+      <div class="project-card-body">
+        {% if allow_edit_proj %}
+          <form
+            action="/projects/{{ project.id }}/links/add"
+            method="POST"
+            class="moodboard-file-form"
+            data-testid="project-link-add-form"
+          >
+            <div class="moodboard-form-row">
+              <div class="field-group" style="margin: 0; flex: 1 1 150px;">
+                <label for="proj-link-title">{{ t("projects.link_title_label") }} *</label>
+                <input id="proj-link-title" type="text" name="title" maxlength="200" placeholder="GitHub Repo / Pinout Guide">
+              </div>
+              <div class="field-group" style="margin: 0; flex: 0 1 150px;">
+                <label for="proj-link-cat">{{ t("projects.link_category_label") }}</label>
+                <select id="proj-link-cat" name="category" style="min-block-size: var(--touch-min);">
+                  <option value="repo">{{ t("projects.link_cat_repo") }}</option>
+                  <option value="pinout">{{ t("projects.link_cat_pinout") }}</option>
+                  <option value="shop">{{ t("projects.link_cat_shop") }}</option>
+                  <option value="simulator">{{ t("projects.link_cat_simulator") }}</option>
+                  <option value="pcb_analysis">{{ t("projects.link_cat_pcb_analysis") }}</option>
+                  <option value="inspiration">{{ t("projects.link_cat_inspiration") }}</option>
+                  <option value="reference">{{ t("projects.link_cat_reference") }}</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="moodboard-form-row">
+              <div class="field-group" style="margin: 0; flex: 1 1 200px;">
+                <label for="proj-link-url">{{ t("projects.link_url_label") }}</label>
+                <input id="proj-link-url" type="text" name="url" maxlength="1024" class="mono" placeholder="https://github.com/...">
+              </div>
+              {% if attach_pcb_list %}
+                <div class="field-group" style="margin: 0; flex: 1 1 160px;">
+                  <label for="proj-link-pcb">{{ t("projects.link_pcb_session_label") }}</label>
+                  <select id="proj-link-pcb" name="pcb_analysis_id" style="min-block-size: var(--touch-min);">
+                    <option value="">—</option>
+                    {% for pa in attach_pcb_list %}
+                      <option value="{{ pa.id }}">#{{ pa.id }} · {{ pa.title }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              {% endif %}
+            </div>
+
+            <div class="moodboard-form-row">
+              <div class="field-group" style="margin: 0; flex: 1;">
+                <label for="proj-link-desc">{{ t("projects.field_description") }}</label>
+                <input id="proj-link-desc" type="text" name="description" maxlength="500" placeholder="{{ t('projects.link_desc_placeholder') }}">
+              </div>
+              <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min); align-self: flex-end;">
+                {{ icon("plus", size=15) }}
+                <span>{{ t("projects.add_link_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        {% endif %}
+
+        {% if pcb_list %}
+          <div style="margin-bottom: 12px;">
+            <div style="font-size: 0.76rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; text-transform: uppercase;">
+              {{ t("projects.linked_pcb_analyses_heading") }}
+            </div>
+            <div class="moodboard-item-stack">
+              {% for pa in pcb_list %}
+                <div class="moodboard-resource-row" data-testid="project-pcb-analysis-row">
+                  <div style="min-inline-size: 0;">
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <span class="badge badge-info mono">{{ icon("cpu", size=12) }} PCB #{{ pa.id }}</span>
+                      <strong style="color: var(--text-bright);">{{ pa.title }}</strong>
+                      {% if pa.board_revision %}
+                        <span class="badge mono">{{ pa.board_revision }}</span>
+                      {% endif %}
+                    </div>
+                    <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;">
+                      {{ (pa.components_json or []) | length }} parts · {{ (pa.silkscreen_markers_json or []) | length }} silkscreen · {{ (pa.trace_overlays_json or []) | length }} traces
+                    </div>
+                  </div>
+                  <a
+                    href="/tools/pcb-inspector?analysis_id={{ pa.id }}"
+                    class="btn"
+                    style="min-block-size: 38px; text-decoration: none;"
+                  >
+                    <span>{{ t("projects.open_btn") }} →</span>
+                  </a>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+
+        {% if links_list %}
+          <div class="moodboard-item-stack">
+            {% for lnk in links_list %}
+              <div class="moodboard-resource-row" data-testid="project-link-card">
+                <div style="min-inline-size: 0; flex: 1;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="badge mono" style="font-size: 0.68rem;">{{ t("projects.link_cat_" ~ lnk.category) }}</span>
+                    <a
+                      href="{{ lnk.url }}"
+                      {% if lnk.url.startswith("http") %}target="_blank" rel="noopener"{% endif %}
+                      style="font-weight: 700; color: var(--cyan); text-decoration: none;"
+                    >
+                      {{ lnk.title }} {% if lnk.url.startswith("http") %}↗{% else %}→{% endif %}
+                    </a>
+                  </div>
+                  {% if lnk.description %}
+                    <p style="margin: 3px 0 0; font-size: 0.8rem; color: var(--text-secondary);">{{ lnk.description }}</p>
+                  {% endif %}
+                </div>
+
+                {% if allow_edit_proj %}
+                  <div style="display: inline-flex; gap: 4px; align-items: center;">
+                    {% if not loop.first %}
+                      <form action="/projects/{{ project.id }}/links/{{ lnk.id }}/move" method="POST" style="margin: 0;">
+                        <input type="hidden" name="direction" value="up">
+                        <button type="submit" class="btn btn-icon-compact mono" title="Move up" aria-label="Move link up">↑</button>
+                      </form>
+                    {% endif %}
+                    {% if not loop.last %}
+                      <form action="/projects/{{ project.id }}/links/{{ lnk.id }}/move" method="POST" style="margin: 0;">
+                        <input type="hidden" name="direction" value="down">
+                        <button type="submit" class="btn btn-icon-compact mono" title="Move down" aria-label="Move link down">↓</button>
+                      </form>
+                    {% endif %}
+                    <form action="/projects/{{ project.id }}/links/{{ lnk.id }}/delete" method="POST" style="margin: 0;">
+                      <button type="submit" class="btn btn-icon-compact" aria-label="{{ t('common.delete') }}: {{ lnk.title }}">
+                        {{ icon("trash", size=14) }}
+                      </button>
+                    </form>
+                  </div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% elif not pcb_list %}
+          <div class="moodboard-empty-box">
+            {{ icon("globe", size=18) }}
+            <span>{{ t("projects.links_empty") }}</span>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <!-- =====================================================================
+       SECTION 4: Two-Column LMWiki [[project:<id>]] Notes & Release Snapshots
+       ===================================================================== -->
+  <div class="moodboard-two-col-grid" data-testid="project-wiki-snapshots-grid">
+    <!-- LMWiki Project Notes Integration -->
+    <section class="project-card" data-testid="project-moodboard-wiki-card">
+      <div class="project-card-header">
+        <h2 class="project-card-title">
+          {{ icon("book-open", size=16) }}
+          <span>{{ t("projects.lmwiki_section_title") }}</span>
+          <span class="badge mono" style="font-size: 0.7rem;">[[project:{{ project.id }}]]</span>
+          <span class="project-tab-counter mono">{{ wiki_list | length }}</span>
+        </h2>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          {% if can_write_wiki %}
+            <a
+              href="/wiki/new?project_id={{ project.id }}"
+              class="btn btn-primary"
+              style="min-block-size: 38px; text-decoration: none;"
+            >
+              {{ icon("plus", size=14) }}
+              <span>{{ t("wiki.new_note_btn") }}</span>
+            </a>
+          {% endif %}
+          <button
+            type="button"
+            class="btn"
+            style="min-block-size: 38px;"
+            @click="activeTab = 'wiki'"
+          >
+            <span>{{ t("projects.view_all_wiki_btn") }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="project-card-body">
+        {% if wiki_list %}
+          <div class="moodboard-item-stack">
+            {% for wp in wiki_list %}
+              <a
+                href="/wiki/{{ wp.slug }}"
+                class="moodboard-resource-row"
+                style="text-decoration: none;"
+                data-testid="moodboard-wiki-note-link"
+              >
+                <div style="min-inline-size: 0;">
+                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span class="badge mono" style="font-size: 0.68rem;">{{ wp.page_type }}</span>
+                    <strong style="color: var(--text-bright);">{{ wp.title }}</strong>
+                  </div>
+                  {% if wp.tags %}
+                    <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px;">
+                      {% for tag in wp.tags[:5] %}
+                        <span class="mono" style="font-size: 0.7rem; color: var(--text-secondary);">#{{ tag }}</span>
+                      {% endfor %}
+                    </div>
+                  {% endif %}
+                </div>
+                <span class="mono" style="font-size: 0.76rem; color: var(--cyan);">/wiki/{{ wp.slug }} →</span>
+              </a>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="moodboard-empty-box">
+            {{ icon("book-open", size=18) }}
+            <span>{{ t("projects.lmwiki_empty", id=project.id) }}</span>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+
+    <!-- Lightweight Frozen Project Snapshots / Releases -->
+    <section class="project-card" data-testid="project-snapshots-card">
+      <div class="project-card-header">
+        <h2 class="project-card-title">
+          {{ icon("sparkles", size=16) }}
+          <span>{{ t("projects.snapshots_title") }}</span>
+          <span class="project-tab-counter mono">{{ snapshots_list | length }}</span>
+        </h2>
+      </div>
+
+      <div class="project-card-body">
+        {% if allow_edit_proj %}
+          <form
+            action="/projects/{{ project.id }}/snapshots"
+            method="POST"
+            class="moodboard-form-row"
+            style="margin-bottom: 12px;"
+            data-testid="project-snapshot-form"
+          >
+            <div class="field-group" style="margin: 0; flex: 0 1 120px;">
+              <label for="snap-version-tag">{{ t("projects.snapshot_tag_label") }} *</label>
+              <input id="snap-version-tag" type="text" name="version_tag" required maxlength="64" class="mono" placeholder="v0.1">
+            </div>
+            <div class="field-group" style="margin: 0; flex: 1 1 180px;">
+              <label for="snap-notes">{{ t("projects.snapshot_notes_label") }}</label>
+              <input id="snap-notes" type="text" name="notes" maxlength="500" placeholder="{{ t('projects.snapshot_notes_placeholder') }}">
+            </div>
+            <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min); align-self: flex-end;">
+              {{ icon("plus", size=14) }}
+              <span>{{ t("projects.create_snapshot_btn") }}</span>
+            </button>
+          </form>
+        {% endif %}
+
+        {% if snapshots_list %}
+          <div class="moodboard-item-stack">
+            {% for sn in snapshots_list %}
+              <details class="moodboard-snapshot-box" data-testid="project-snapshot-row">
+                <summary class="moodboard-snapshot-summary">
+                  <span class="badge badge-ok mono">{{ sn.version_tag }}</span>
+                  <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">
+                    {{ (sn.bom_snapshot_json or []) | length }} BOM · {{ (sn.assets_snapshot_json or []) | length }} files · {{ sn.created_at.strftime("%Y-%m-%d %H:%M") if sn.created_at else "" }}
+                  </span>
+                </summary>
+                <div style="padding: 10px 12px; border-top: 1px solid var(--border-faint); font-size: 0.8rem;">
+                  {% if sn.notes %}
+                    <p style="margin: 0 0 8px; color: var(--text-bright);">{{ sn.notes }}</p>
+                  {% endif %}
+                  {% if sn.bom_snapshot_json %}
+                    <ul class="mono" style="margin: 0 0 8px; padding-inline-start: 18px; font-size: 0.76rem; color: var(--text-secondary);">
+                      {% for bl in sn.bom_snapshot_json %}
+                        <li>{{ bl.code }} — {{ bl.name }} ({{ bl.required_quantity }} {{ bl.unit }}){% if bl.notes %} [{{ bl.notes }}]{% endif %}</li>
+                      {% endfor %}
+                    </ul>
+                  {% endif %}
+                  {% if allow_edit_proj %}
+                    <form action="/projects/{{ project.id }}/snapshots/{{ sn.id }}/delete" method="POST" style="margin: 0;">
+                      <button type="submit" class="btn btn-danger-outline" style="min-block-size: 36px; font-size: 0.76rem;">
+                        {{ t("common.delete") }} {{ sn.version_tag }}
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </details>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="moodboard-empty-box">
+            {{ icon("sparkles", size=18) }}
+            <span>{{ t("projects.snapshots_empty") }}</span>
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <!-- =====================================================================
+       Gallery Lightbox Modal
+       ===================================================================== -->
+  <div
+    class="moodboard-lightbox-backdrop"
+    x-show="lightboxIdx !== null"
+    x-cloak
+    role="dialog"
+    aria-modal="true"
+    data-testid="moodboard-lightbox-modal"
+    @click.self="closeLightbox()"
+  >
+    <template x-if="lightboxIdx !== null && galleryItems[lightboxIdx]">
+      <div class="moodboard-lightbox-dialog">
+        <div class="moodboard-lightbox-header">
+          <div>
+            <strong style="color: var(--text-bright);" x-text="galleryItems[lightboxIdx].title"></strong>
+            <span class="mono" style="margin-inline-start: 8px; font-size: 0.76rem; color: var(--text-secondary);" x-text="(lightboxIdx + 1) + ' / ' + galleryItems.length"></span>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <a :href="galleryItems[lightboxIdx].url + '?download=1'" class="btn" style="min-block-size: 44px; text-decoration: none;">
+              <span>{{ t("projects.download_btn") }}</span>
+            </a>
+            <button type="button" class="btn" style="min-block-size: 44px; min-inline-size: 44px;" @click="closeLightbox()" aria-label="{{ t('common.close') }}">
+              {{ icon("x", size=18) }}
+            </button>
+          </div>
+        </div>
+        <div class="moodboard-lightbox-stage">
+          <button
+            type="button"
+            class="btn moodboard-lightbox-nav"
+            x-show="galleryItems.length > 1"
+            @click="stepLightbox(-1)"
+            aria-label="Previous image"
+          >←</button>
+          <img
+            :src="galleryItems[lightboxIdx].url"
+            :alt="galleryItems[lightboxIdx].caption || galleryItems[lightboxIdx].title"
+            class="moodboard-lightbox-img"
+          >
+          <button
+            type="button"
+            class="btn moodboard-lightbox-nav"
+            x-show="galleryItems.length > 1"
+            @click="stepLightbox(1)"
+            aria-label="Next image"
+          >→</button>
+        </div>
+        <template x-if="galleryItems[lightboxIdx].caption">
+          <p class="moodboard-lightbox-caption" x-text="galleryItems[lightboxIdx].caption"></p>
+        </template>
+      </div>
+    </template>
+  </div>
+
+  <!-- =====================================================================
+       Schematic / Datasheet Inline Preview Modal (PDF & Images)
+       ===================================================================== -->
+  <div
+    class="moodboard-lightbox-backdrop"
+    x-show="previewAssetUrl !== ''"
+    x-cloak
+    role="dialog"
+    aria-modal="true"
+    data-testid="moodboard-asset-preview-modal"
+    @click.self="closeAssetPreview()"
+  >
+    <div class="moodboard-lightbox-dialog" style="inline-size: min(960px, 95vw);">
+      <div class="moodboard-lightbox-header">
+        <strong style="color: var(--text-bright);" x-text="previewAssetTitle"></strong>
+        <div style="display: flex; gap: 8px;">
+          <a :href="previewAssetUrl" target="_blank" rel="noopener" class="btn" style="min-block-size: 44px; text-decoration: none;">
+            <span>Open Tab ↗</span>
+          </a>
+          <button type="button" class="btn" style="min-block-size: 44px; min-inline-size: 44px;" @click="closeAssetPreview()" aria-label="{{ t('common.close') }}">
+            {{ icon("x", size=18) }}
+          </button>
+        </div>
+      </div>
+      <div class="moodboard-lightbox-stage" style="min-block-size: 65dvh;">
+        <template x-if="previewAssetMime && previewAssetMime.startsWith('image/')">
+          <img :src="previewAssetUrl" :alt="previewAssetTitle" class="moodboard-lightbox-img">
+        </template>
+        <template x-if="previewAssetMime === 'application/pdf'">
+          <iframe :src="previewAssetUrl" style="inline-size: 100%; block-size: 70dvh; border: 0; border-radius: var(--radius-sm); background: #fff;" :title="previewAssetTitle"></iframe>
+        </template>
+      </div>
+    </div>
+  </div>
+</div>

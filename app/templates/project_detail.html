@@ -11,7 +11,10 @@
 {% set qp_tab = request.query_params.get("tab", "") if request is defined else "" %}
 {% set settings_saved_flags = ("updated", "collaborator_added", "collaborator_role_updated", "collaborator_removed", "visibility_updated") %}
 {% set settings_error_flags = ("empty_name", "user_not_found", "owner_is_already_member", "collaborator_not_found", "invalid_collaborator_role", "invalid_visibility") %}
-{% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else ("wiki" if qp_tab == "wiki" else "bom") %}
+{% set workspace_saved_flags = ("asset_uploaded", "asset_updated", "asset_deleted", "link_added", "link_moved", "link_deleted", "snapshot_created", "snapshot_deleted") %}
+{% set workspace_error_flags = ("empty_upload", "upload_too_large", "unsupported_file_type", "gallery_requires_image", "asset_not_found", "invalid_link_title", "invalid_link_url", "link_not_found", "pcb_analysis_not_found", "empty_version_tag", "snapshot_not_found") %}
+{% set workspace_total_count = ((project_files | default([])) | length) + ((project_gallery | default([])) | length) + ((project_links | default([])) | length) + ((project_pcb_analyses | default([])) | length) %}
+{% set initial_tab = "settings" if (qp_tab == "settings" or proj_saved in settings_saved_flags or proj_error in settings_error_flags) else ("workspace" if (qp_tab == "workspace" or proj_saved in workspace_saved_flags or proj_error in workspace_error_flags) else ("wiki" if qp_tab == "wiki" else "bom")) %}
 
 <div class="project-detail-shell" x-data="{ activeTab: '{{ initial_tab }}' }">
   <a href="/projects" class="project-breadcrumb">
@@ -150,6 +153,20 @@
       {{ icon("clipboard-list", size=15) }}
       <span>{{ t("projects.tab_bom") }}</span>
       <span class="project-tab-counter mono">{{ availability.lines | length }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      id="project-tab-workspace"
+      class="project-tab-btn"
+      :class="{ 'is-active': activeTab === 'workspace' }"
+      :aria-selected="(activeTab === 'workspace').toString()"
+      aria-controls="project-panel-workspace"
+      @click="activeTab = 'workspace'"
+    >
+      {{ icon("layout-dashboard", size=15) }}
+      <span>{{ t("projects.tab_workspace") }}</span>
+      <span class="project-tab-counter mono">{{ workspace_total_count }}</span>
     </button>
     <button
       type="button"
@@ -691,6 +708,19 @@
       {% set new_wiki_query = "project_id=" ~ project.id %}
       {% include "partials/contextual_wiki_notes.html" %}
     </div>
+  </section>
+
+  {# ========================================================================
+     TAB 4: Project Moodboard & Workspace (Issue #46)
+     ======================================================================== #}
+  <section
+    id="project-panel-workspace"
+    role="tabpanel"
+    aria-labelledby="project-tab-workspace"
+    x-show="activeTab === 'workspace'"
+    {% if initial_tab != "workspace" %}x-cloak{% endif %}
+  >
+    {% include "partials/project_workspace_moodboard.html" %}
   </section>
 </div>
 {% endblock %}

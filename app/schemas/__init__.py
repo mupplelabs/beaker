@@ -48,6 +48,18 @@ from app.schemas.llm import (
     LLMMultiCaptureSchema,
     TextCaptureRequest,
 )
+from app.schemas.pcb import (
+    PcbAddToBomRequest,
+    PcbAddToInventoryRequest,
+    PcbAnalysisSaveRequest,
+    PcbCsvExportRequest,
+    PcbNormalizedBox,
+    PcbTraceOverlay,
+    PcbTracePoint,
+    PcbVisionAnalysisSchema,
+    PcbVisionComponentItem,
+    PcbVisionSilkscreenItem,
+)
 
 __all__ = [
     "AdminRoleCreateRequest",
@@ -86,6 +98,16 @@ __all__ = [
     "PartLensConnectionTestRequest",
     "PartLensRetryRequest",
     "PartLensSettingsUpdateRequest",
+    "PcbAddToBomRequest",
+    "PcbAddToInventoryRequest",
+    "PcbAnalysisSaveRequest",
+    "PcbCsvExportRequest",
+    "PcbNormalizedBox",
+    "PcbTraceOverlay",
+    "PcbTracePoint",
+    "PcbVisionAnalysisSchema",
+    "PcbVisionComponentItem",
+    "PcbVisionSilkscreenItem",
     "PluginToggleRequest",
     "RestockReceiveRequest",
     "RestockUpdateRequest",

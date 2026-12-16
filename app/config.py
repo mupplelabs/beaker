@@ -62,6 +62,10 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads"
 
     @property
+    def projects_dir(self) -> Path:
+        return self.data_dir / "projects"
+
+    @property
     def avatars_dir(self) -> Path:
         return self.data_dir / "avatars"
 

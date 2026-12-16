@@ -1,158 +1,21 @@
-<div
-  class="wb-tool-card"
-  x-data="{
-    board_query: 'ESP32-DevKitC V4',
-    image_data_url: '',
-    image_name: '',
-    loading: false,
-    errorMsg: '',
-    result: null,
-    init() {
-      this.inspectBoard();
-    },
-    usePreset(q) {
-      this.board_query = q;
-      this.inspectBoard();
-    },
-    onPhotoSelected(evt) {
-      const file = evt.target.files && evt.target.files[0];
-      if (!file) return;
-      this.image_name = file.name;
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        this.image_data_url = String(e.target.result || '');
-      };
-      reader.readAsDataURL(file);
-    },
-    clearPhoto() {
-      this.image_data_url = '';
-      this.image_name = '';
-    },
-    async inspectBoard() {
-      this.loading = true;
-      this.errorMsg = '';
-      try {
-        const resp = await fetch('{{ execute_url }}', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            board_query: this.board_query,
-            image_data_url: this.image_data_url
-          })
-        });
-        const data = await resp.json();
-        if (!resp.ok || !data.ok) {
-          this.errorMsg = data.detail || data.error || 'PCB inspection failed.';
-          return;
-        }
-        this.result = data.result;
-      } catch (err) {
-        this.errorMsg = String(err.message || err);
-      } finally {
-        this.loading = false;
-      }
-    }
-  }"
->
-  <div class="wb-preset-row" aria-label="Common development boards">
-    <button type="button" class="btn wb-preset-chip mono" @click="usePreset('ESP32-DevKitC V4')">ESP32-DevKitC</button>
-    <button type="button" class="btn wb-preset-chip mono" @click="usePreset('Arduino Nano V3')">Arduino Nano V3</button>
-    <button type="button" class="btn wb-preset-chip mono" @click="usePreset('STM32F103C8 BluePill')">STM32 BluePill</button>
-    <button type="button" class="btn wb-preset-chip mono" @click="usePreset('Raspberry Pi Pico RP2040')">Pi Pico (RP2040)</button>
+<div class="wb-tool-card" data-testid="pcb-inspector-drawer-launcher">
+  <div style="display: flex; flex-direction: column; gap: 10px;">
+    <p style="margin: 0; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.45;">
+      {{ t("pcb_inspector.drawer_upgrade_hint") }}
+    </p>
+    <a
+      href="/tools/pcb-inspector"
+      class="btn btn-primary wb-touch-btn"
+      style="justify-content: center; text-decoration: none; min-block-size: var(--touch-min, 44px);"
+    >
+      {{ icon("cpu", size=16) }}
+      <span>{{ t("pcb_inspector.open_workspace_btn") }}</span>
+    </a>
+    <div class="wb-preset-row" aria-label="{{ t('pcb_inspector.quick_presets_label') }}">
+      <a href="/tools/pcb-inspector?preset=ESP32-DevKitC+V4" class="btn wb-preset-chip mono" style="text-decoration: none;">ESP32-DevKitC</a>
+      <a href="/tools/pcb-inspector?preset=Arduino+Nano+V3" class="btn wb-preset-chip mono" style="text-decoration: none;">Arduino Nano V3</a>
+      <a href="/tools/pcb-inspector?preset=STM32F103C8+BluePill" class="btn wb-preset-chip mono" style="text-decoration: none;">STM32 BluePill</a>
+      <a href="/tools/pcb-inspector?preset=Raspberry+Pi+Pico+RP2040" class="btn wb-preset-chip mono" style="text-decoration: none;">Pi Pico (RP2040)</a>
+    </div>
   </div>
-
-  <form class="wb-form-grid" @submit.prevent="inspectBoard()">
-    <div style="grid-column: 1 / -1;">
-      <label class="form-label" for="pcb-insp-query">{{ t("tools.pcb_inspector.query_label") }}</label>
-      <input
-        id="pcb-insp-query"
-        type="text"
-        class="form-input mono"
-        x-model="board_query"
-        placeholder="ESP32-DevKitC, Arduino Nano, or markings: AMS1117-3.3 CH340G 100nF 10k"
-      >
-    </div>
-
-    <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-      <label class="btn wb-preset-chip" style="cursor: pointer;">
-        {{ icon("camera", size=15) }}
-        <span x-text="image_name || '{{ t("tools.pcb_inspector.photo_btn") }}'"></span>
-        <input type="file" accept="image/*" style="display: none;" @change="onPhotoSelected($event)">
-      </label>
-      <template x-if="image_data_url">
-        <button type="button" class="btn wb-preset-chip" @click="clearPhoto()">
-          {{ icon("x", size=14) }}
-          <span>{{ t("common.clear") }}</span>
-        </button>
-      </template>
-
-      <button type="submit" class="btn btn-primary wb-touch-btn" style="margin-inline-start: auto;" :disabled="loading">
-        {{ icon("cpu", size=16) }}
-        <span x-text="loading ? '{{ t("workbench.calculating") }}' : '{{ t("tools.pcb_inspector.inspect_btn") }}'"></span>
-      </button>
-    </div>
-  </form>
-
-  <template x-if="errorMsg">
-    <div class="alert-banner alert-banner-rose" role="alert">
-      <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
-    </div>
-  </template>
-
-  <template x-if="result">
-    <div style="display: flex; flex-direction: column; gap: 10px;" aria-live="polite">
-      <div class="wb-kpi-grid">
-        <div class="wb-kpi-cell">
-          <div class="wb-kpi-label">{{ t("tools.pcb_inspector.board_label") }}</div>
-          <div class="mono" style="font-size: 0.9rem; font-weight: 700; color: var(--text-bright); margin-top: 3px;" x-text="result.board_title"></div>
-        </div>
-        <div class="wb-kpi-cell">
-          <div class="wb-kpi-label">{{ t("tools.pcb_inspector.spare_coverage") }}</div>
-          <div class="mono wb-kpi-val" style="color: var(--accent);" x-text="result.in_stock_count + ' / ' + result.subcomponents_count"></div>
-          <div class="mono wb-kpi-sub">{{ t("workbench.in_stock_badge") }}</div>
-        </div>
-      </div>
-
-      <template x-if="!result.subcomponents || result.subcomponents.length === 0">
-        <div class="wb-empty-state">
-          {{ icon("info", size=16) }}
-          <span>{{ t("tools.pcb_inspector.empty_hint") }}</span>
-        </div>
-      </template>
-
-      <template x-if="result.subcomponents && result.subcomponents.length > 0">
-        <div class="wb-results-list">
-          <template x-for="(sub, idx) in result.subcomponents" :key="sub.designator + '-' + idx">
-            <div class="wb-result-row" :class="{ 'is-fully-stocked': sub.in_stock }">
-              <div class="wb-result-main">
-                <div class="mono wb-pair-values">
-                  <span class="wb-pin-tag" x-text="sub.designator"></span>
-                  <strong x-text="sub.part_name"></strong>
-                  <template x-if="sub.package">
-                    <span class="tech-chip tech-chip-footprint" x-text="sub.package"></span>
-                  </template>
-                </div>
-                <span style="font-size: 0.78rem; color: var(--text-secondary);" x-text="sub.role"></span>
-              </div>
-              <div class="wb-stock-chips">
-                <template x-if="sub.in_stock && sub.stock">
-                  <button
-                    type="button"
-                    class="btn wb-stock-chip badge-ok"
-                    @click="openItemDrawer(sub.stock.item_id)"
-                  >
-                    {{ icon("check", size=13) }}
-                    <span class="mono" x-text="sub.stock.total_quantity + ' ' + sub.stock.unit + ' · ' + sub.stock.location_name"></span>
-                  </button>
-                </template>
-                <template x-if="!sub.in_stock">
-                  <span class="badge mono wb-stock-missing">{{ t("tools.pcb_inspector.not_in_stock") }}</span>
-                </template>
-              </div>
-            </div>
-          </template>
-        </div>
-      </template>
-    </div>
-  </template>
 </div>

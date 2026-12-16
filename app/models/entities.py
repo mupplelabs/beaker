@@ -373,3 +373,83 @@ class WikiLink(SQLModel, table=True):
     source_slug: str = Field(foreign_key="wiki_pages.slug", index=True, max_length=160)
     target_type: str = Field(index=True, max_length=24)
     target_id: str = Field(index=True, max_length=160)
+
+
+class PcbAnalysis(SQLModel, table=True):
+    __tablename__ = "pcb_analyses"
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str = Field(default="Untitled PCB Analysis", index=True, max_length=200)
+    board_revision: str | None = Field(default=None, max_length=80)
+    board_summary: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    owner_user_id: int = Field(foreign_key="users.id", index=True)
+    project_id: int | None = Field(default=None, foreign_key="projects.id", index=True)
+    item_id: int | None = Field(default=None, foreign_key="items.id", index=True)
+    image_path: str | None = Field(default=None, max_length=512)
+    components_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    silkscreen_markers_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    trace_overlays_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    notes_md: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    analysis_source: str = Field(default="vision_llm", max_length=32)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ProjectAsset(SQLModel, table=True):
+    __tablename__ = "project_assets"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    asset_kind: str = Field(default="file", index=True, max_length=32)
+    title: str = Field(max_length=200)
+    caption: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    filename: str = Field(max_length=255)
+    stored_rel_path: str = Field(max_length=512)
+    mime_type: str = Field(default="application/octet-stream", max_length=120)
+    size_bytes: int = Field(default=0)
+    sort_order: int = Field(default=100, index=True)
+    uploaded_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class ProjectLink(SQLModel, table=True):
+    __tablename__ = "project_links"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    title: str = Field(max_length=200)
+    url: str = Field(max_length=1024)
+    category: str = Field(default="reference", index=True, max_length=32)
+    description: str | None = Field(default=None, max_length=500)
+    pcb_analysis_id: int | None = Field(default=None, foreign_key="pcb_analyses.id", index=True)
+    sort_order: int = Field(default=100, index=True)
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class ProjectSnapshot(SQLModel, table=True):
+    __tablename__ = "project_snapshots"
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    version_tag: str = Field(max_length=64, index=True)
+    notes: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    bom_snapshot_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    assets_snapshot_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, index=True)

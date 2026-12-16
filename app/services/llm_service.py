@@ -1978,6 +1978,77 @@ class LLMService:
             )
 
     @classmethod
+    async def call_structured_json(
+        cls,
+        session: AsyncSession,
+        *,
+        system_prompt: str,
+        user_text: str,
+        openai_schema: dict[str, Any],
+        gemini_schema: dict[str, Any],
+        schema_name: str = "BeakerStructuredOutput",
+        tail_instruction: str = "Output strictly valid raw JSON matching the requested schema without markdown fences.",
+        image_bytes: bytes | None = None,
+        mime_type: str = "image/jpeg",
+        job_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a custom Structured Output JSON query across openai_compatible, gemini, or anthropic and log AiUsageLog."""
+        llm_cfg = await SettingsService.get_effective_llm_config(session)
+        override_tok = _custom_schema_override.set(
+            {
+                "name": schema_name,
+                "openai": openai_schema,
+                "gemini": gemini_schema,
+                "tail_instruction": tail_instruction,
+            }
+        )
+        usage_tok = _provider_token_usage.set(None)
+        t0 = time.perf_counter()
+        try:
+            raw_resp = await cls._dispatch_provider(
+                llm_cfg,
+                system_prompt,
+                user_text,
+                image_bytes=image_bytes,
+                mime_type=mime_type,
+            )
+        finally:
+            _custom_schema_override.reset(override_tok)
+            reported_usage = _provider_token_usage.get()
+            _provider_token_usage.reset(usage_tok)
+
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if reported_usage is not None and reported_usage.total_tokens > 0:
+            p_tok = reported_usage.prompt_tokens
+            c_tok = reported_usage.completion_tokens
+        else:
+            p_tok = max(
+                1,
+                (len(system_prompt) + len(user_text)) // 4 + (258 if image_bytes else 0),
+            )
+            c_tok = max(1, len(json.dumps(raw_resp, default=str)) // 4)
+
+        try:
+            session.add(
+                AiUsageLog(
+                    job_id=job_id or f"struct-{uuid.uuid4().hex[:10]}",
+                    provider=llm_cfg.provider,
+                    model=llm_cfg.model,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    total_tokens=p_tok + c_tok,
+                    duration_ms=elapsed_ms,
+                )
+            )
+            await session.commit()
+        except Exception:
+            await session.rollback()
+
+        if isinstance(raw_resp, dict):
+            return raw_resp
+        return {"items": raw_resp}
+
+    @classmethod
     async def _dispatch_provider(
         cls,
         cfg: EffectiveLLMConfig,
@@ -2720,11 +2791,18 @@ class LLMService:
                 }
             )
         is_crop = _crop_inference_mode.get()
-        anthropic_tail = (
-            "Output strictly raw JSON for the cropped component starting with 'ocr_text' and no markdown fences."
-            if is_crop
-            else "Output strictly raw JSON with a root 'components' array ('ocr_text' first in each item) and no markdown fences."
-        )
+        custom_override = _custom_schema_override.get()
+        if custom_override is not None:
+            anthropic_tail = str(
+                custom_override.get("tail_instruction")
+                or "Output strictly valid raw JSON matching the requested schema without markdown fences."
+            )
+        else:
+            anthropic_tail = (
+                "Output strictly raw JSON for the cropped component starting with 'ocr_text' and no markdown fences."
+                if is_crop
+                else "Output strictly raw JSON with a root 'components' array ('ocr_text' first in each item) and no markdown fences."
+            )
         msg_content.append(
             {
                 "type": "text",

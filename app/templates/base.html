@@ -104,6 +104,7 @@
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
   <script src="/static/js/beaker.js?v=66" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
+  <script src="/static/js/pcb_inspector.js?v=1" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
 {% set kiosk_countdown_active = (settings.auth_mode != 'disabled' and current_user.username != 'guest' and current_user.kiosk_session) %}
@@ -530,6 +531,16 @@
       {{ icon("book-open", size=18) }}
       <span>{{ t("nav.wiki") }}</span>
     </a>
+    {% if can('item:read') and ((plugin_states is not defined) or plugin_states.get('electronics', true)) %}
+      <a
+        href="/tools/pcb-inspector"
+        id="kiosk-nav-pcb-inspector"
+        class="btn {% if active_nav == 'pcb_inspector' %}btn-primary{% endif %}"
+      >
+        {{ icon("cpu", size=18) }}
+        <span>{{ t("nav.pcb_inspector") }}</span>
+      </a>
+    {% endif %}
     {% if settings.auth_mode != "disabled" %}
       <button
         type="button"
@@ -686,6 +697,22 @@
               <span class="sidebar-link-main">
                 {{ icon("sparkles", size=18) }}
                 <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
+              </span>
+            </a>
+          {% endif %}
+
+          {% if can('item:read') and ((plugin_states is not defined) or plugin_states.get('electronics', true)) %}
+            <!-- PCB Inspector v2 Workspace -->
+            <a
+              href="/tools/pcb-inspector"
+              id="sidebar-nav-pcb-inspector"
+              class="sidebar-link {% if active_nav == 'pcb_inspector' %}is-active{% endif %}"
+              {% if active_nav == "pcb_inspector" %}aria-current="page"{% endif %}
+              title="{{ t('nav.pcb_inspector') }}"
+            >
+              <span class="sidebar-link-main">
+                {{ icon("cpu", size=18) }}
+                <span class="sidebar-text">{{ t("nav.pcb_inspector") }}</span>
               </span>
             </a>
           {% endif %}

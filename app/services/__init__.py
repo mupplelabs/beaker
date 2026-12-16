@@ -49,6 +49,7 @@ from app.services.inventory_service import (
 )
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
 from app.services.partlens_sync_service import PartLensConnectionTestOutcome, PartLensSyncService
+from app.services.pcb_inspector_service import PcbInspectorService
 from app.services.plugin_service import (
     PluginAttributeDef,
     PluginLoaderService,
@@ -169,6 +170,7 @@ __all__ = [
     "ParsedSearchQuery",
     "ParsedThemeHeader",
     "PartLensSyncService",
+    "PcbInspectorService",
     "PluginAttributeDef",
     "PluginLoaderService",
     "PluginManifest",

@@ -1,6 +1,7 @@
 from app.routers.api import router as api_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.hardware import router as hardware_router
+from app.routers.pcb_inspector import router as pcb_inspector_router
 from app.routers.profile import router as profile_router
 from app.routers.projects import router as projects_router
 from app.routers.views import router as views_router
@@ -10,6 +11,7 @@ __all__ = [
     "api_router",
     "dashboard_router",
     "hardware_router",
+    "pcb_inspector_router",
     "profile_router",
     "projects_router",
     "views_router",
