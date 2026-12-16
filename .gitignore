@@ -32,7 +32,9 @@ env/
 *.key
 
 # --- BEAKER Runtime Data, SQLite & Backups ---
-data/
+/data/
+plugins/*/data/footprints/images/
+plugins/*/data/footprints/index.json
 *.db
 *.db-wal
 *.db-shm
@@ -59,5 +61,6 @@ htmlcov/
 .LSOverride
 Thumbs.db
 
-# Local AI agent skills (proprietary / local-only)
+# Local AI agent skills & sample assets (proprietary / local-only)
 .agents/
+schrauben/

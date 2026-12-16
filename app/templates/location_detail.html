@@ -15,9 +15,11 @@
   </div>
 
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-    <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
-      + {{ t("locations.store_here_btn") }}
-    </a>
+    {% if can('item:create') %}
+      <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+        + {{ t("locations.store_here_btn") }}
+      </a>
+    {% endif %}
     <a href="/labels/print?type=location&id={{ location.id }}" class="btn">
       {{ t("locations.print_label_btn") }}
     </a>
@@ -50,13 +52,15 @@
       </figure>
     {% endif %}
 
-    <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data">
-      <div class="field-group" style="margin-block-end: 10px;">
-        <label for="update-loc-photo">{{ t("locations.update_photo_label") }}</label>
-        <input type="file" id="update-loc-photo" name="photo" accept="image/*" required>
-      </div>
-      <button type="submit" class="btn" style="width: 100%;">{{ t("locations.upload_photo_btn") }}</button>
-    </form>
+    {% if can('location:manage') %}
+      <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data">
+        <div class="field-group" style="margin-block-end: 10px;">
+          <label for="update-loc-photo">{{ t("locations.update_photo_label") }}</label>
+          <input type="file" id="update-loc-photo" name="photo" accept="image/*" required>
+        </div>
+        <button type="submit" class="btn" style="width: 100%;">{{ t("locations.upload_photo_btn") }}</button>
+      </form>
+    {% endif %}
 
     {% if child_locations %}
       <hr style="border: none; border-top: 1px solid var(--border); margin: 18px 0;">
@@ -84,7 +88,7 @@
             <tr>
               <th scope="col">{{ t("restock.col_item") }}</th>
               <th scope="col" class="num-col">{{ t("capture.field_initial_qty") }}</th>
-              <th scope="col" style="text-align: right;">+/−</th>
+              {% if can('stock:adjust') %}<th scope="col" style="text-align: right;">+/−</th>{% endif %}
             </tr>
           </thead>
           <tbody>
@@ -98,9 +102,11 @@
       <div class="empty-state" style="margin-bottom: 24px;">
         <h3>{{ t("locations.bin_empty_title") }}</h3>
         <p>{{ t("locations.bin_empty_body") }}</p>
-        <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
-          + {{ t("locations.store_here_btn") }}
-        </a>
+        {% if can('item:create') %}
+          <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
+            + {{ t("locations.store_here_btn") }}
+          </a>
+        {% endif %}
       </div>
     {% endif %}
 

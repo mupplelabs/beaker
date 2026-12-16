@@ -3,13 +3,15 @@
   <div>
     <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 6px;">
       <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-        {% if s.item.image_path %}
-          <img
-            src="{{ s.item.image_path }}"
-            alt="{{ s.item.name }}"
-            loading="lazy"
-            style="width: 44px; height: 44px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
-          >
+        {% set thumb_url = s.effective_thumb_url %}
+        {% if thumb_url %}
+          <div class="item-thumb-box {{ 'item-thumb-footprint' if s.thumb_is_footprint else '' }}">
+            <img
+              src="{{ thumb_url }}"
+              alt="{{ s.item.name }}"
+              loading="lazy"
+            >
+          </div>
         {% endif %}
         <h2 class="item-card-title" style="min-width: 0; word-break: break-word;">
           <a href="/items/{{ s.item.id }}">{{ s.item.name }}</a>
@@ -61,7 +63,7 @@
       </div>
     </div>
 
-    {% if s.stocks or s.unassigned_quantity > 0 %}
+    {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
       {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
       <div style="display: flex; gap: 6px;">
         <form

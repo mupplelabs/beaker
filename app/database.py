@@ -98,10 +98,110 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE items ADD COLUMN unassigned_quantity FLOAT NOT NULL DEFAULT 0.0")
             )
+        if "crop_image_path" not in existing_cols:
+            sync_conn.execute(
+                text("ALTER TABLE items ADD COLUMN crop_image_path VARCHAR(512)")
+            )
+        if "preview_mode" not in existing_cols:
+            sync_conn.execute(
+                text("ALTER TABLE items ADD COLUMN preview_mode VARCHAR(24) NOT NULL DEFAULT 'FOOTPRINT'")
+            )
+    if inspector.has_table("storage_locations"):
+        loc_cols = {col["name"] for col in inspector.get_columns("storage_locations")}
+        if "location_type" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN location_type VARCHAR(24) NOT NULL DEFAULT 'STANDARD'")
+            )
+        if "collection_annotations" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN collection_annotations JSON NOT NULL DEFAULT '[]'")
+            )
+        if "visual_bbox" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN visual_bbox JSON")
+            )
+        if "hierarchy_type" not in loc_cols:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE storage_locations ADD COLUMN hierarchy_type VARCHAR(24) NOT NULL DEFAULT 'cabinet'"
+                )
+            )
+            sync_conn.execute(
+                text(
+                    "UPDATE storage_locations SET hierarchy_type = CASE "
+                    "WHEN UPPER(COALESCE(location_type, '')) = 'COLLECTION' THEN 'collection' "
+                    "WHEN parent_id IS NULL THEN 'cabinet' "
+                    "ELSE 'bin' END"
+                )
+            )
     if inspector.has_table("categories"):
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:
             CategoryResolverService.migrate_and_deduplicate_categories_sync(sync_conn)
+    if inspector.has_table("projects"):
+        proj_cols = {col["name"] for col in inspector.get_columns("projects")}
+        if "owner_user_id" not in proj_cols:
+            sync_conn.execute(
+                text("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER NOT NULL DEFAULT 1")
+            )
+        if "visibility" not in proj_cols:
+            sync_conn.execute(
+                text("ALTER TABLE projects ADD COLUMN visibility VARCHAR(16) NOT NULL DEFAULT 'private'")
+            )
+    if inspector.has_table("users"):
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "dashboard_layout" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN dashboard_layout JSON")
+            )
+        if "bio" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN bio VARCHAR(500)")
+            )
+        if "avatar_type" not in user_cols:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN avatar_type VARCHAR(24) NOT NULL DEFAULT 'initials'"
+                )
+            )
+        if "avatar_value" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN avatar_value VARCHAR(255)")
+            )
+        if "avatar_color" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN avatar_color VARCHAR(16)")
+            )
+        if "theme_preference" not in user_cols:
+            sync_conn.execute(
+                text("ALTER TABLE users ADD COLUMN theme_preference VARCHAR(64)")
+            )
+    if inspector.has_table("wiki_pages"):
+        wiki_cols = {col["name"] for col in inspector.get_columns("wiki_pages")}
+        if "sources" not in wiki_cols:
+            sync_conn.execute(
+                text("ALTER TABLE wiki_pages ADD COLUMN sources JSON NOT NULL DEFAULT '[]'")
+            )
+        if "file_mtime_ns" not in wiki_cols:
+            sync_conn.execute(
+                text("ALTER TABLE wiki_pages ADD COLUMN file_mtime_ns INTEGER NOT NULL DEFAULT 0")
+            )
+    if sync_conn.dialect.name == "sqlite":
+        sync_conn.execute(
+            text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS document_index USING fts5(
+                    doc_id UNINDEXED,
+                    source_type UNINDEXED,
+                    slug UNINDEXED,
+                    title,
+                    body,
+                    tags,
+                    tokenize='unicode61'
+                )
+                """
+            )
+        )
 
 
 async def init_db() -> None:

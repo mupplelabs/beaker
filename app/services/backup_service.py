@@ -85,6 +85,11 @@ HEADER_SYNONYMS: dict[str, str] = {
     "spannung": "voltage",
     "datasheet": "datasheet_url",
     "datasheet_url": "datasheet_url",
+    "instock": "quantity",
+    "in_stock": "quantity",
+    "mininstock": "min_quantity",
+    "min_in_stock": "min_quantity",
+    "manufacturer_product_number": "mpn",
 }
 
 
@@ -301,6 +306,207 @@ class BackupService:
                 }
             )
         return json.dumps({"version": "1.0", "items": payload}, indent=2, ensure_ascii=False)
+
+    @staticmethod
+    async def export_partdb_csv(
+        session: AsyncSession,
+        *,
+        plugin_type: str | None = None,
+    ) -> str:
+        """Export inventory in Part-DB compatible CSV interchange format."""
+        summaries = await InventoryService.search_items(
+            session,
+            plugin_type=plugin_type,
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "Name",
+                "Description",
+                "Category",
+                "Footprint",
+                "Storage location",
+                "Instock",
+                "Mininstock",
+                "Manufacturer",
+                "Manufacturer product number",
+                "Comment",
+                "Datasheet",
+            ]
+        )
+        for s in summaries:
+            it = s.item
+            attrs = it.attributes or {}
+            cat_str = (
+                s.category_path.replace(" › ", " > ")
+                if (s.category_path and s.category_path != "—")
+                else ""
+            )
+            footprint_str = str(attrs.get("footprint") or attrs.get("package") or "")
+            mfr_str = str(attrs.get("manufacturer") or "")
+            mpn_str = str(attrs.get("mpn") or "")
+            datasheet_str = str(attrs.get("datasheet_url") or "")
+            comment_parts = [
+                f"{k}: {v}"
+                for k, v in attrs.items()
+                if v
+                and k
+                not in (
+                    "footprint",
+                    "manufacturer",
+                    "mpn",
+                    "datasheet_url",
+                    "component_class",
+                )
+            ]
+            comment_str = "; ".join(comment_parts)
+            unassigned_qty = max(0.0, float(it.unassigned_quantity or 0.0))
+
+            if s.stocks:
+                for st, _loc, crumb in s.stocks:
+                    writer.writerow(
+                        [
+                            it.name,
+                            it.description or "",
+                            cat_str,
+                            footprint_str,
+                            crumb.replace(" › ", " > "),
+                            st.quantity,
+                            it.min_quantity,
+                            mfr_str,
+                            mpn_str,
+                            comment_str,
+                            datasheet_str,
+                        ]
+                    )
+                if unassigned_qty > 0.0:
+                    writer.writerow(
+                        [
+                            it.name,
+                            it.description or "",
+                            cat_str,
+                            footprint_str,
+                            "",
+                            unassigned_qty,
+                            it.min_quantity,
+                            mfr_str,
+                            mpn_str,
+                            comment_str,
+                            datasheet_str,
+                        ]
+                    )
+            else:
+                writer.writerow(
+                    [
+                        it.name,
+                        it.description or "",
+                        cat_str,
+                        footprint_str,
+                        "",
+                        unassigned_qty,
+                        it.min_quantity,
+                        mfr_str,
+                        mpn_str,
+                        comment_str,
+                        datasheet_str,
+                    ]
+                )
+        return buf.getvalue()
+
+    @staticmethod
+    async def export_partdb_json(
+        session: AsyncSession,
+        *,
+        plugin_type: str | None = None,
+    ) -> str:
+        """Export inventory in Part-DB compatible structured JSON format."""
+        summaries = await InventoryService.search_items(
+            session,
+            plugin_type=plugin_type,
+        )
+        parts: list[dict[str, Any]] = []
+        for s in summaries:
+            it = s.item
+            attrs = it.attributes or {}
+            cat_full = (
+                s.category_path.replace(" › ", " / ")
+                if (s.category_path and s.category_path != "—")
+                else "Uncategorized"
+            )
+            cat_leaf = cat_full.split(" / ")[-1]
+            fp_name = str(attrs.get("footprint") or attrs.get("package") or "")
+            mfr_name = str(attrs.get("manufacturer") or "")
+            mpn_str = str(attrs.get("mpn") or "")
+
+            parameters = [
+                {"name": k, "value": str(v)}
+                for k, v in attrs.items()
+                if v not in (None, "")
+                and k not in ("footprint", "manufacturer", "mpn", "datasheet_url")
+            ]
+            attachments: list[dict[str, str]] = []
+            if attrs.get("datasheet_url"):
+                attachments.append(
+                    {"name": "Datasheet", "url": str(attrs["datasheet_url"]), "type": "datasheet"}
+                )
+            if it.image_path:
+                attachments.append(
+                    {"name": "Photo", "url": str(it.image_path), "type": "picture"}
+                )
+
+            part_lots = [
+                {
+                    "storage_location": {
+                        "name": loc.name,
+                        "full_path": crumb.replace(" › ", " / "),
+                        "code": loc.code,
+                    },
+                    "amount": st.quantity,
+                    "instock": st.quantity,
+                }
+                for st, loc, crumb in s.stocks
+            ]
+            unassigned_qty = max(0.0, float(it.unassigned_quantity or 0.0))
+            if unassigned_qty > 0.0:
+                part_lots.append(
+                    {
+                        "storage_location": None,
+                        "amount": unassigned_qty,
+                        "instock": unassigned_qty,
+                    }
+                )
+
+            parts.append(
+                {
+                    "beaker_code": it.code,
+                    "plugin_type": it.plugin_type,
+                    "name": it.name,
+                    "description": it.description or "",
+                    "category": {"name": cat_leaf, "full_path": cat_full},
+                    "footprint": {"name": fp_name} if fp_name else None,
+                    "manufacturer": {"name": mfr_name} if mfr_name else None,
+                    "manufacturer_product_number": mpn_str,
+                    "instock": s.total_quantity,
+                    "minamount": it.min_quantity,
+                    "mass_unit": it.unit,
+                    "partLots": part_lots,
+                    "parameters": parameters,
+                    "attachments": attachments,
+                }
+            )
+
+        return json.dumps(
+            {
+                "format": "part-db-compatible",
+                "version": "1.0",
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+                "count": len(parts),
+                "parts": parts,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
 
     @classmethod
     def stage_csv_preview(cls, raw_bytes: bytes, filename: str = "import.csv") -> CsvPreviewSession:

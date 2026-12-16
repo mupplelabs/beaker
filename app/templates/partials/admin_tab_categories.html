@@ -10,6 +10,18 @@
   <div class="alert-banner alert-banner-emerald" role="status">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_cat_moved") }}</span></strong>
   </div>
+{% elif saved == "wiki_category_created" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_wiki_cat_created") }}</span></strong>
+  </div>
+{% elif saved == "wiki_category_renamed" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_wiki_cat_renamed") }}</span></strong>
+  </div>
+{% elif saved == "wiki_category_deleted" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("admin.saved_wiki_cat_deleted") }}</span></strong>
+  </div>
 {% endif %}
 
 {% if merged_count is not none %}
@@ -25,7 +37,7 @@
 {% endif %}
 
 {% if error_msg %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
+  <div class="alert-banner alert-banner-amber" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
@@ -297,6 +309,174 @@
                   {{ t("admin.cat_rename_btn") }}
                 </button>
               </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Card 3: Compact LMWiki Categories Management (Bilingual Rename DE/EN & Delete Custom Categories with General Fallback) -->
+<section class="settings-card" id="admin-wiki-categories-card" data-testid="admin-wiki-categories-card" aria-labelledby="wiki-cat-admin-heading" style="margin-top: 16px;">
+  <div class="settings-card-header" style="flex-wrap: wrap; gap: 12px;">
+    <div>
+      <h3 id="wiki-cat-admin-heading" class="settings-card-title">
+        {{ icon("book-open", size=16) }}
+        <span>{{ t("admin.wiki_cat_heading") }}</span>
+      </h3>
+      <p class="settings-card-subtitle">{{ t("admin.wiki_cat_desc") }}</p>
+    </div>
+    <a href="/wiki" class="btn admin-cat-touch-btn" style="padding: 6px 12px; min-block-size: 36px; font-size: 0.8rem;">
+      {{ icon("book-open", size=14) }}
+      <span>/wiki</span>
+      {{ icon("arrow-up-right", size=14) }}
+    </a>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="new-wiki-cat-de" class="settings-row-title">{{ t("admin.wiki_cat_add_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.wiki_cat_add_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <form
+        action="/admin/wiki-categories/create"
+        method="POST"
+        hx-post="/admin/wiki-categories/create"
+        hx-target="#admin-pane-categories"
+        hx-swap="innerHTML"
+        style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;"
+        data-testid="admin-wiki-category-create-form"
+      >
+        <div class="admin-cat-lang-field">
+          <label for="new-wiki-cat-de" class="admin-cat-lang-tag mono">
+            <span aria-hidden="true">DE</span>
+            <span class="visually-hidden">{{ t("wiki.category_name_de_label") }}</span>
+          </label>
+          <input
+            type="text"
+            id="new-wiki-cat-de"
+            name="name_de"
+            class="admin-cat-touch-input"
+            placeholder="{{ t('wiki.category_name_de_placeholder') }}"
+            maxlength="120"
+          >
+        </div>
+        <div class="admin-cat-lang-field">
+          <label for="new-wiki-cat-en" class="admin-cat-lang-tag mono">
+            <span aria-hidden="true">EN</span>
+            <span class="visually-hidden">{{ t("wiki.category_name_en_label") }}</span>
+          </label>
+          <input
+            type="text"
+            id="new-wiki-cat-en"
+            name="name_en"
+            class="admin-cat-touch-input"
+            placeholder="{{ t('wiki.category_name_en_placeholder') }}"
+            maxlength="120"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary admin-cat-touch-btn" style="padding: 7px 14px; min-block-size: 38px;">
+          {{ icon("plus", size=15) }}
+          <span>{{ t("admin.wiki_cat_add_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="data-table-wrap" style="border: none; border-radius: 0;">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">{{ t("admin.wiki_cat_col_category") }}</th>
+          <th scope="col" class="num-col">{{ t("admin.wiki_cat_col_notes") }}</th>
+          <th scope="col">{{ t("admin.wiki_cat_col_actions") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for wcat, note_cnt in (wiki_category_stats | default([])) %}
+          <tr data-wiki-category-slug="{{ wcat.slug }}">
+            <td>
+              <div style="display: flex; flex-direction: column; gap: 4px;">
+                <span style="font-size: 0.88rem; font-weight: 600; color: var(--text-bright);">{{ wcat.display_name(locale) }}</span>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span class="mono" style="font-size: 0.74rem; color: var(--text-muted);">{{ wcat.slug }}</span>
+                  {% if wcat.is_system %}
+                    <span class="badge mono" style="font-size: 0.68rem; padding: 1px 6px;">{{ t("admin.cat_system_badge") }}</span>
+                  {% endif %}
+                </div>
+              </div>
+            </td>
+            <td class="num-col">{{ note_cnt }}</td>
+            <td>
+              <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <form
+                  action="/admin/wiki-categories/{{ wcat.slug }}/rename"
+                  method="POST"
+                  hx-post="/admin/wiki-categories/{{ wcat.slug }}/rename"
+                  hx-target="#admin-pane-categories"
+                  hx-swap="innerHTML"
+                  class="admin-cat-bilingual-form"
+                  style="flex: 1; min-inline-size: 260px;"
+                >
+                  <div class="admin-cat-lang-field">
+                    <label for="rename-wcat-de-{{ wcat.slug }}" class="admin-cat-lang-tag mono">
+                      <span aria-hidden="true">DE</span>
+                      <span class="visually-hidden">{{ t("wiki.category_name_de_label") }}</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="rename-wcat-de-{{ wcat.slug }}"
+                      name="name_de"
+                      value="{{ wcat.name_de }}"
+                      required
+                      class="admin-cat-touch-input"
+                    >
+                  </div>
+
+                  <div class="admin-cat-lang-field">
+                    <label for="rename-wcat-en-{{ wcat.slug }}" class="admin-cat-lang-tag mono">
+                      <span aria-hidden="true">EN</span>
+                      <span class="visually-hidden">{{ t("wiki.category_name_en_label") }}</span>
+                    </label>
+                    <input
+                      type="text"
+                      id="rename-wcat-en-{{ wcat.slug }}"
+                      name="name_en"
+                      value="{{ wcat.name_en }}"
+                      required
+                      class="admin-cat-touch-input"
+                    >
+                  </div>
+
+                  <button type="submit" class="btn admin-cat-touch-btn" style="padding: 6px 12px; min-block-size: 38px;">
+                    {{ t("admin.cat_rename_btn") }}
+                  </button>
+                </form>
+
+                {% if not wcat.is_system %}
+                  <form
+                    action="/admin/wiki-categories/{{ wcat.slug }}/delete"
+                    method="POST"
+                    hx-post="/admin/wiki-categories/{{ wcat.slug }}/delete"
+                    hx-target="#admin-pane-categories"
+                    hx-swap="innerHTML"
+                    style="margin: 0;"
+                  >
+                    <button
+                      type="submit"
+                      class="btn btn-danger admin-cat-touch-btn"
+                      data-testid="delete-wiki-cat-{{ wcat.slug }}"
+                      title="{{ t('admin.wiki_cat_delete_hint') }}"
+                      style="padding: 6px 12px; min-block-size: 38px;"
+                    >
+                      {{ icon("trash", size=14) }}
+                      <span>{{ t("admin.wiki_cat_delete_btn") }}</span>
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
             </td>
           </tr>
         {% endfor %}

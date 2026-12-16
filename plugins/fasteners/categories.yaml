@@ -1,0 +1,121 @@
+# Curated bilingual starter taxonomy for the Fasteners & Hardware domain plugin (SPEC.md Section 8 #3)
+plugin_type: fasteners
+categories:
+  - slug: fasteners
+    parent_slug: null
+    name_en: Fasteners & Hardware
+    name_de: Eisenwaren & Verbindungselemente
+    aliases:
+      - Fasteners
+      - Hardware
+      - Eisenwaren
+      - Verbindungselemente
+
+  - slug: fasteners.screws_bolts
+    parent_slug: fasteners
+    name_en: Screws & Bolts
+    name_de: Schrauben & Bolzen
+    aliases:
+      - Screws
+      - Screw
+      - Bolts
+      - Bolt
+      - Schrauben
+      - Schraube
+
+  - slug: fasteners.screws_bolts.machine
+    parent_slug: fasteners.screws_bolts
+    name_en: Machine Screws
+    name_de: Maschinenschrauben
+    aliases:
+      - Cylinder Head Screws
+      - Zylinderschrauben
+      - DIN 912
+      - ISO 4762
+      - ISO 7380
+      - DIN 965
+
+  - slug: fasteners.screws_bolts.wood_sheet
+    parent_slug: fasteners.screws_bolts
+    name_en: Wood & Sheet-Metal Screws
+    name_de: Holz- & Blechschrauben
+    aliases:
+      - Wood Screws
+      - Holzschrauben
+      - Spax
+      - Blechschrauben
+
+  - slug: fasteners.screws_bolts.set_screws
+    parent_slug: fasteners.screws_bolts
+    name_en: Grub & Set Screws
+    name_de: Madenschrauben & Gewindestifte
+    aliases:
+      - Grub Screws
+      - Set Screws
+      - Madenschrauben
+      - Gewindestifte
+      - DIN 913
+
+  - slug: fasteners.nuts
+    parent_slug: fasteners
+    name_en: Nuts
+    name_de: Muttern
+    aliases:
+      - Nut
+      - Hex Nuts
+      - Locknuts
+      - Mutter
+      - Sechskantmuttern
+      - Stoppmuttern
+      - DIN 934
+      - DIN 985
+
+  - slug: fasteners.washers
+    parent_slug: fasteners
+    name_en: Washers & Shims
+    name_de: Unterlegscheiben & Federringe
+    aliases:
+      - Washers
+      - Washer
+      - Unterlegscheiben
+      - Beilagscheiben
+      - Federringe
+      - DIN 125
+      - DIN 9021
+
+  - slug: fasteners.standoffs_spacers
+    parent_slug: fasteners
+    name_en: Standoffs & Spacers
+    name_de: Abstandsbolzen & Distanzhülsen
+    aliases:
+      - Standoffs
+      - Spacers
+      - PCB Standoffs
+      - Abstandsbolzen
+      - Distanzbolzen
+      - Distanzhülsen
+
+  - slug: fasteners.inserts_rivets
+    parent_slug: fasteners
+    name_en: Threaded Inserts & Rivets
+    name_de: Gewindeeinsätze & Nieten
+    aliases:
+      - Heat-Set Inserts
+      - Brass Inserts
+      - Einschmelzmuttern
+      - Einpressmuttern
+      - Blindnieten
+      - Rivets
+
+  - slug: fasteners.pins_clips
+    parent_slug: fasteners
+    name_en: Pins, Rings & Clips
+    name_de: Stifte, Sicherungsringe & Splinte
+    aliases:
+      - Dowel Pins
+      - Retaining Rings
+      - Circlips
+      - Cotter Pins
+      - Zylinderstifte
+      - Sicherungsringe
+      - Splinte

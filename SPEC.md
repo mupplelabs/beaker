@@ -186,8 +186,9 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
    * `id`, `item_id` (FK `Item`), `storage_location_id` (FK `StorageLocation`), `user_id` (FK `User`), `delta` (+/- quantity), `reason` (`usage`, `restock`, `inventory`, `project_checkout`), `timestamp`.
 
 ### 5.3 Projects, BOMs, Export Queue & System Settings
-8. **`Project` & `ProjectBomItem`:**
-   * `Project`: `id`, `name`, `description`, `owner_user_id` (FK `User`), `status` (`planning`, `active`, `completed`), `created_at`.
+8. **`Project`, `ProjectCollaborator` & `ProjectBomItem`:**
+   * `Project`: `id`, `name`, `description`, `owner_user_id` (FK `User`), `visibility` (`"private"` default | `"public"`), `status` (`planning`, `active`, `completed`), `created_at`.
+   * `ProjectCollaborator`: `id`, `project_id` (FK `Project`), `user_id` (FK `User`), `role` / `access_level` (`"editor"` | `"viewer"`), `created_at`.
    * `ProjectBomItem`: `id`, `project_id` (FK `Project`), `item_id` (FK `Item`), `required_quantity` (Float/Int), `notes` (e.g., designators `R1, R2, R5`).
 9. **`PartLensExportQueue` (Offline Active-Learning Buffer):**
    * `id`, `item_id`, `image_path`, `payload_json`, `status` (`pending`, `sent`, `failed`), `retry_count`, `created_at`.
@@ -245,6 +246,10 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
 
 ### Module F: Project & BOM Management
 * Create projects and assign required components (`ProjectBomItem`).
+* **Visibility & Collaborator Access Model (`private` vs. `public`):**
+  * Projects default to `visibility="private"` (visible only to the project owner, invited `ProjectCollaborator` members, and `system:admin`).
+  * Setting `visibility="public"` makes the project and its BOM visible in strict read-only **`Viewer`** mode to all active non-guest workshop members (guests remain blocked unless explicitly granted `project:read_public`), while only the owner, `editor` collaborators, and admins can modify the project, edit BOM lines, flag shortages, or run a checkout.
+  * Effective access (`"none" | "viewer" | "editor" | "owner"`) is resolved centrally via `ProjectService.get_effective_project_role(project, user)` and surfaced as visibility (`Private` / `Public`) and role (`Owner` / `Editor` / `Viewer`) badges across `/projects` and `/projects/{id}`.
 * **Availability Check:** Traffic-light status per BOM (green = in stock, yellow/red = shortage with 1-click addition to the Restock List).
 * **Project Checkout:** 1-click deduction of all available BOM items (with optional Pick-by-Light illumination of all relevant bins).
 

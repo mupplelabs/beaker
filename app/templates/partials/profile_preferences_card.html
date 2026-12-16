@@ -1,0 +1,130 @@
+{% if preferences_saved %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-preferences-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ preferences_saved }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if preferences_error %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-preferences-error">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ preferences_error }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+{% set selected_theme = (profile_user.theme_preference or "") | lower %}
+{% set selected_locale = (profile_user.locale or "") | lower %}
+
+<section class="settings-card" id="profile-preferences-card" aria-labelledby="profile-preferences-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="profile-preferences-heading" class="settings-card-title">
+        {{ icon("palette", size=17) }}
+        <span>{{ t("profile.preferences_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("profile.preferences_subheading") }}</p>
+    </div>
+  </div>
+
+  <form
+    action="/profile/preferences"
+    method="POST"
+    hx-post="/profile/preferences"
+    hx-target="#profile-pane-preferences"
+    hx-swap="innerHTML"
+    hx-disabled-elt="find button[type='submit']"
+    id="profile-preferences-form"
+    data-testid="profile-preferences-form"
+  >
+    <div class="profile-two-col-fields">
+      <div class="field-group">
+        <label for="profile-theme-select">{{ t("profile.field_theme") }}</label>
+        <select
+          id="profile-theme-select"
+          name="theme_preference"
+          style="min-block-size: var(--touch-min);"
+        >
+          <option value="" {% if not selected_theme %}selected{% endif %}>
+            {{ t("profile.theme_workshop_default", theme=kiosk_cfg.kiosk_default_theme) }}
+          </option>
+          <option value="system" {% if selected_theme == "system" %}selected{% endif %}>
+            {{ t("profile.theme_system") }}
+          </option>
+          <option value="light" {% if selected_theme == "light" %}selected{% endif %}>
+            {{ t("profile.theme_light") }}
+          </option>
+          <option value="dark" {% if selected_theme == "dark" %}selected{% endif %}>
+            {{ t("profile.theme_dark") }}
+          </option>
+          {% if custom_themes %}
+            <optgroup label="{{ t('nav.theme_custom_group') }}">
+              {% for ct in custom_themes %}
+                <option value="{{ ct.id }}" {% if selected_theme == ct.id %}selected{% endif %}>
+                  {{ ct.name }}
+                </option>
+              {% endfor %}
+            </optgroup>
+          {% endif %}
+        </select>
+        <p class="profile-field-hint">{{ t("profile.field_theme_hint") }}</p>
+      </div>
+
+      <div class="field-group">
+        <label for="profile-locale-select">{{ t("profile.field_locale") }}</label>
+        <select
+          id="profile-locale-select"
+          name="locale_preference"
+          style="min-block-size: var(--touch-min);"
+        >
+          <option value="" {% if not selected_locale %}selected{% endif %}>
+            {{ t("profile.locale_system_default", default_lang=(kiosk_cfg.kiosk_default_locale or settings.default_locale) | upper) }}
+          </option>
+          <option value="en" {% if selected_locale == "en" %}selected{% endif %}>
+            {{ t("profile.locale_en") }}
+          </option>
+          <option value="de" {% if selected_locale == "de" %}selected{% endif %}>
+            {{ t("profile.locale_de") }}
+          </option>
+        </select>
+        <p class="profile-field-hint">{{ t("profile.field_locale_hint") }}</p>
+      </div>
+    </div>
+
+    <div class="profile-form-actions">
+      <button
+        type="submit"
+        class="btn btn-primary"
+        id="profile-save-preferences-btn"
+        data-testid="profile-save-preferences-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("check", size=15) }}
+        <span>{{ t("profile.save_preferences_btn") }}</span>
+      </button>
+    </div>
+  </form>
+
+  {% if applied_theme_js %}
+    <script>
+      (function () {
+        var nextMode = {{ applied_theme_js | tojson }};
+        var explicitUserPref = {{ (profile_user.theme_preference or "") | tojson }};
+        try {
+          if (explicitUserPref) {
+            localStorage.setItem("beaker_theme", explicitUserPref);
+            localStorage.setItem("beaker_theme_user", {{ profile_user.username | tojson }});
+          } else {
+            localStorage.removeItem("beaker_theme");
+            localStorage.removeItem("beaker_theme_user");
+          }
+        } catch (_err) {}
+        if (typeof window.setBeakerTheme === "function") {
+          window.setBeakerTheme(nextMode, { persist: Boolean(explicitUserPref) });
+        }
+      })();
+    </script>
+  {% endif %}
+</section>

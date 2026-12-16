@@ -1,0 +1,11 @@
+{
+  "widgets": {
+    "electronics_stock_pulse": {
+      "name": "Electronics Stock Pulse",
+      "description": "Package diversity and low-stock electronics components",
+      "parts_label": "Components",
+      "packages_label": "Packages",
+      "low_label": "Low Stock"
+    }
+  }
+}

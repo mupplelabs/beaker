@@ -1,10 +1,30 @@
 from app.services.ai_job_service import AiCaptureJob, AiJobService
 from app.services.auth_service import (
+    ALL_PERMISSIONS,
+    AuthError,
+    AuthRedirectException,
     AuthService,
     CurrentUserContext,
+    FLASH_COOKIE_NAME,
+    InvalidCredentialsError,
+    PINRateLimitError,
+    SESSION_COOKIE_NAME,
+    SetupAlreadyCompletedError,
+    enforce_plugin_write_access,
     get_current_user,
+    normalize_plugin_domain,
     require_any_permission,
     require_permission,
+)
+from app.services.avatar_service import (
+    AVATAR_ACCENT_SWATCHES,
+    AVATAR_PRESETS,
+    MAX_AVATAR_BYTES,
+    MAX_AVATAR_SVG_BYTES,
+    AvatarColorSwatch,
+    AvatarPreset,
+    AvatarService,
+    AvatarValidationError,
 )
 from app.services.backup_service import BackupService
 from app.services.category_resolver_service import (
@@ -28,17 +48,34 @@ from app.services.inventory_service import (
     ParsedSearchQuery,
 )
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
-from app.services.partlens_sync_service import PartLensSyncService
+from app.services.partlens_sync_service import PartLensConnectionTestOutcome, PartLensSyncService
 from app.services.plugin_service import (
     PluginAttributeDef,
     PluginLoaderService,
     PluginManifest,
     get_plugin_loader_service,
 )
-from app.services.project_service import ProjectService
+from app.services.hardware_service import (
+    EffectiveHardwareConfig,
+    HardwareError,
+    HardwareTarget,
+    HardwareTriggerResult,
+    LocationHardwareService,
+)
+from app.services.project_service import (
+    BomLineView,
+    CheckoutResult,
+    ProjectAvailability,
+    ProjectService,
+)
 from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
-from app.services.settings_service import SECRET_MASK, ImmutableSettingError, SettingsService
+from app.services.settings_service import (
+    SECRET_MASK,
+    EffectivePartLensConfig,
+    ImmutableSettingError,
+    SettingsService,
+)
 from app.services.theme_service import (
     ParsedThemeHeader,
     ThemeBranding,
@@ -57,17 +94,68 @@ from app.services.tool_loader_service import (
     ToolPermissionError,
     get_tool_loader_service,
 )
+from app.services.dashboard_widget_service import (
+    CORE_WIDGET_SPECS,
+    DASHBOARD_DEFAULT_LAYOUT_KEY,
+    DashboardWidgetBundle,
+    DashboardWidgetLoaderService,
+    ResolvedDashboardWidget,
+    WidgetError,
+    WidgetNotFoundError,
+    WidgetPermissionError,
+    WidgetProviderContext,
+    get_dashboard_widget_loader_service,
+)
+from app.services.wiki_service import (
+    SYSTEM_WIKI_CATEGORIES,
+    VALID_WIKI_ACCESS_LEVELS,
+    VALID_WIKI_PAGE_TYPES,
+    VALID_WIKI_VISIBILITIES,
+    ParsedWikiCollaboratorRef,
+    ParsedWikiDocument,
+    ParsedWikiLinkRef,
+    RenderedEntityCards,
+    WikiAccessService,
+    WikiCollaboratorView,
+    WikiIndexService,
+    WikiSearchHit,
+    get_wiki_page,
+    normalize_page_type,
+    normalize_wiki_access_level,
+    normalize_wiki_visibility,
+    search_wiki,
+    slugify_wiki_category,
+    slugify_wiki_id,
+)
 
 __all__ = [
+    "ALL_PERMISSIONS",
+    "AVATAR_ACCENT_SWATCHES",
+    "AVATAR_PRESETS",
     "AiCaptureJob",
     "AiJobService",
+    "AuthError",
+    "AuthRedirectException",
     "AuthService",
+    "AvatarColorSwatch",
+    "AvatarPreset",
+    "AvatarService",
+    "AvatarValidationError",
     "BackupService",
+    "MAX_AVATAR_BYTES",
+    "MAX_AVATAR_SVG_BYTES",
     "CategoryResolution",
     "CategoryResolverService",
     "CategoryStatView",
     "E_SERIES_MANTISSAS",
     "ESeriesStockService",
+    "EffectivePartLensConfig",
+    "FLASH_COOKIE_NAME",
+    "InvalidCredentialsError",
+    "PINRateLimitError",
+    "PartLensConnectionTestOutcome",
+    "SESSION_COOKIE_NAME",
+    "SetupAlreadyCompletedError",
     "SeedCategoryDef",
     "CurrentUserContext",
     "FootprintService",
@@ -86,6 +174,14 @@ __all__ = [
     "PluginManifest",
     "ProcessedCaptureImage",
     "ProjectService",
+    "ProjectAvailability",
+    "BomLineView",
+    "CheckoutResult",
+    "EffectiveHardwareConfig",
+    "HardwareError",
+    "HardwareTarget",
+    "HardwareTriggerResult",
+    "LocationHardwareService",
     "ProviderModelsOutcome",
     "QrService",
     "RestockService",
@@ -102,16 +198,28 @@ __all__ = [
     "ToolLoaderService",
     "ToolNotFoundError",
     "ToolPermissionError",
+    "VALID_WIKI_ACCESS_LEVELS",
+    "VALID_WIKI_VISIBILITIES",
+    "WikiAccessService",
+    "WikiCollaboratorView",
+    "WikiIndexService",
+    "WikiSearchHit",
     "build_svg_sprite",
+    "enforce_plugin_write_access",
     "get_current_user",
     "get_footprint_service",
     "get_i18n_service",
     "get_plugin_loader_service",
     "get_theme_loader_service",
     "get_tool_loader_service",
+    "get_wiki_page",
+    "normalize_plugin_domain",
+    "normalize_wiki_access_level",
+    "normalize_wiki_visibility",
     "parse_theme_header",
     "render_icon",
     "require_any_permission",
     "require_permission",
     "resolve_icon_name",
+    "search_wiki",
 ]

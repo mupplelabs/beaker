@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     # Auth & Kiosk (disabled | local | oidc)
     auth_mode: Literal["disabled", "local", "oidc"] = Field(default="disabled", alias="AUTH_MODE")
     secret_key: str = Field(default="beaker-dev-secret-change-me", alias="SECRET_KEY")
-    admin_initial_user: str = Field(default="admin", alias="ADMIN_INITIAL_USER")
-    admin_initial_password: str = Field(default="changeme", alias="ADMIN_INITIAL_PASSWORD")
+    admin_initial_user: str = Field(default="", alias="ADMIN_INITIAL_USER")
+    admin_initial_password: str = Field(default="", alias="ADMIN_INITIAL_PASSWORD")
     kiosk_auto_logout_seconds: int = Field(default=60, alias="KIOSK_AUTO_LOGOUT_SECONDS")
 
     # Dual-Mode AI Inference (openai_compatible | gemini | anthropic)
@@ -62,6 +62,10 @@ class Settings(BaseSettings):
         return self.data_dir / "uploads"
 
     @property
+    def avatars_dir(self) -> Path:
+        return self.data_dir / "avatars"
+
+    @property
     def backups_dir(self) -> Path:
         return self.data_dir / "backups"
 
@@ -80,6 +84,18 @@ class Settings(BaseSettings):
     @property
     def custom_tools_dir(self) -> Path:
         return self.data_dir / "custom_tools"
+
+    @property
+    def custom_widgets_dir(self) -> Path:
+        return self.data_dir / "custom_widgets"
+
+    @property
+    def wiki_dir(self) -> Path:
+        return self.data_dir / "wiki"
+
+    @property
+    def docs_dir(self) -> Path:
+        return self.repo_root / "docs"
 
     @property
     def branding_dir(self) -> Path:

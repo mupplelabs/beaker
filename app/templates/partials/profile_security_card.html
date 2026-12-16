@@ -1,0 +1,218 @@
+<!-- 1. Change Password Card (Argon2id) -->
+{% if password_saved %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-password-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ password_saved }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if password_error %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-password-error">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ password_error }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<section class="settings-card" id="profile-password-card" aria-labelledby="profile-password-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="profile-password-heading" class="settings-card-title">
+        {{ icon("lock", size=17) }}
+        <span>{{ t("profile.password_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("profile.password_subheading") }}</p>
+    </div>
+  </div>
+
+  <form
+    action="/profile/password"
+    method="POST"
+    hx-post="/profile/password"
+    hx-target="#profile-pane-security"
+    hx-swap="innerHTML"
+    hx-disabled-elt="find button[type='submit']"
+    id="profile-password-form"
+    data-testid="profile-password-form"
+  >
+    <div class="field-group">
+      <label for="profile-current-password">{{ t("profile.field_current_password") }} *</label>
+      <input
+        type="password"
+        id="profile-current-password"
+        name="current_password"
+        autocomplete="current-password"
+        required
+        style="min-block-size: var(--touch-min); max-inline-size: 440px;"
+      >
+    </div>
+
+    <div class="profile-two-col-fields" style="margin-top: 10px;">
+      <div class="field-group">
+        <label for="profile-new-password">{{ t("profile.field_new_password") }} *</label>
+        <input
+          type="password"
+          id="profile-new-password"
+          name="new_password"
+          autocomplete="new-password"
+          minlength="6"
+          required
+          style="min-block-size: var(--touch-min);"
+        >
+      </div>
+
+      <div class="field-group">
+        <label for="profile-confirm-password">{{ t("profile.field_confirm_password") }} *</label>
+        <input
+          type="password"
+          id="profile-confirm-password"
+          name="confirm_password"
+          autocomplete="new-password"
+          minlength="6"
+          required
+          style="min-block-size: var(--touch-min);"
+        >
+      </div>
+    </div>
+    <p class="profile-field-hint">{{ t("profile.password_hint") }}</p>
+
+    <div class="profile-form-actions">
+      <button
+        type="submit"
+        class="btn btn-primary"
+        id="profile-save-password-btn"
+        data-testid="profile-save-password-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("check", size=15) }}
+        <span>{{ t("profile.save_password_btn") }}</span>
+      </button>
+    </div>
+  </form>
+</section>
+
+<!-- 2. Kiosk PIN & RFID Badge Status Card -->
+{% if pin_saved %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-pin-saved" style="margin-top: 16px;">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ pin_saved }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if pin_error %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-pin-error" style="margin-top: 16px;">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ pin_error }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<section class="settings-card" id="profile-pin-card" aria-labelledby="profile-pin-heading" style="margin-top: 16px;">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="profile-pin-heading" class="settings-card-title">
+        {{ icon("key", size=17) }}
+        <span>{{ t("profile.pin_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("profile.pin_subheading") }}</p>
+    </div>
+    <div>
+      {% if profile_user.kiosk_pin_hash %}
+        <span class="badge badge-ok mono" data-testid="profile-pin-status-badge">
+          {{ icon("check", size=13) }}
+          <span>{{ t("profile.pin_status_enrolled") }}</span>
+        </span>
+      {% else %}
+        <span class="badge mono" data-testid="profile-pin-status-badge">
+          <span>{{ t("profile.pin_status_none") }}</span>
+        </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div style="display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap;">
+    <form
+      action="/profile/pin"
+      method="POST"
+      hx-post="/profile/pin"
+      hx-target="#profile-pane-security"
+      hx-swap="innerHTML"
+      hx-disabled-elt="find button[type='submit']"
+      id="profile-pin-form"
+      data-testid="profile-pin-form"
+      style="margin: 0; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; flex: 1 1 300px;"
+    >
+      <div class="field-group" style="margin: 0; flex: 1 1 200px; max-inline-size: 280px;">
+        <label for="profile-kiosk-pin">{{ t("profile.field_kiosk_pin") }}</label>
+        <input
+          type="password"
+          inputmode="numeric"
+          pattern="[0-9]{4,6}"
+          minlength="4"
+          maxlength="6"
+          id="profile-kiosk-pin"
+          name="kiosk_pin"
+          class="mono"
+          autocomplete="new-password"
+          placeholder="{{ t('profile.field_kiosk_pin_placeholder') }}"
+          required
+          style="min-block-size: var(--touch-min);"
+        >
+      </div>
+      <button
+        type="submit"
+        class="btn btn-primary"
+        id="profile-save-pin-btn"
+        data-testid="profile-save-pin-btn"
+        style="min-block-size: var(--touch-min);"
+      >
+        {{ icon("key", size=15) }}
+        <span>{{ t("profile.save_pin_btn") }}</span>
+      </button>
+    </form>
+
+    {% if profile_user.kiosk_pin_hash %}
+      <form
+        action="/profile/pin/delete"
+        method="POST"
+        hx-post="/profile/pin/delete"
+        hx-target="#profile-pane-security"
+        hx-swap="innerHTML"
+        hx-disabled-elt="find button"
+        id="profile-delete-pin-form"
+        style="margin: 0;"
+      >
+        <button
+          type="submit"
+          class="btn btn-danger-outline"
+          id="profile-delete-pin-btn"
+          data-testid="profile-delete-pin-btn"
+          style="min-block-size: var(--touch-min);"
+        >
+          {{ icon("trash", size=15) }}
+          <span>{{ t("profile.delete_pin_btn") }}</span>
+        </button>
+      </form>
+    {% endif %}
+  </div>
+  <p class="profile-field-hint">{{ t("profile.pin_hint") }}</p>
+
+  <hr class="profile-section-divider">
+
+  <!-- Read-only RFID UID Enrollment Status -->
+  <div class="profile-rfid-readonly-row" data-testid="profile-rfid-row">
+    <div>
+      <strong style="display: block; font-size: 0.85rem; color: var(--text-bright);">{{ t("profile.rfid_label") }}</strong>
+      <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ t("profile.rfid_readonly_hint") }}</span>
+    </div>
+    {% if profile_user.rfid_uid %}
+      <span class="badge badge-ok mono" data-testid="profile-rfid-status">{{ profile_user.rfid_uid }}</span>
+    {% else %}
+      <span class="badge mono" data-testid="profile-rfid-status">{{ t("profile.rfid_not_enrolled") }}</span>
+    {% endif %}
+  </div>
+</section>

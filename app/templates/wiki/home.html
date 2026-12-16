@@ -1,0 +1,115 @@
+{% from "macros/avatar.html" import user_avatar %}
+<!-- Calm LMWiki Start View: Compact "Recently Edited" (when notes exist) + Direct BEAKER User Guide Reader -->
+<div class="wiki-home-stage wiki-reader-column" data-testid="wiki-home-stage">
+  {% if recent_wiki_pages %}
+    <!-- 1. Compact Recently Edited ("Zuletzt bearbeitet") -->
+    <section class="wiki-home-section wiki-home-recent-compact" aria-labelledby="wiki-home-recent-title" data-testid="wiki-home-recent">
+      <div class="wiki-home-section-header">
+        <h2 id="wiki-home-recent-title" class="wiki-home-heading">
+          {{ icon("book-open", size=15) }}
+          <span>{{ t("wiki.recent_heading") }}</span>
+          <span class="badge mono">{{ all_wiki_pages_count }}</span>
+        </h2>
+      </div>
+
+      <div class="wiki-recent-grid">
+        {% for pg in recent_wiki_pages %}
+          <a href="/wiki/{{ pg.slug }}" class="wiki-recent-card" data-recent-slug="{{ pg.slug }}">
+            <div class="wiki-recent-card-meta">
+              <span style="display: inline-flex; align-items: center; gap: 5px;">
+                <span class="badge badge-info mono wiki-type-pill">{{ wiki_cat_label(pg.page_type) }}</span>
+                {% set pg_vis = (pg.visibility or "public") | lower %}
+                {% if pg_vis == "shared" %}
+                  <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="shared" title="{{ t('wiki.visibility_shared') }}">{{ icon("users", size=11) }} <span>{{ t("wiki.visibility_shared") }}</span></span>
+                {% elif pg_vis == "private" %}
+                  <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="private" title="{{ t('wiki.visibility_private') }}">{{ icon("lock", size=11) }} <span>{{ t("wiki.visibility_private") }}</span></span>
+                {% endif %}
+              </span>
+              {% set pg_owner = (wiki_owners_by_id.get(pg.owner_user_id) if (wiki_owners_by_id is defined and pg.owner_user_id) else none) %}
+              <span style="display: inline-flex; align-items: center; gap: 6px;">
+                {% if pg_owner and pg_owner.username != "guest" %}
+                  <span class="wiki-recent-author" title="{{ pg_owner.display_name or pg_owner.username }}">
+                    {{ user_avatar(pg_owner, size="sm") }}
+                  </span>
+                {% endif %}
+                {% if pg.updated_at %}
+                  <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
+                    {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}
+                  </time>
+                {% endif %}
+              </span>
+            </div>
+
+            <h3 class="wiki-recent-card-title">{{ pg.title }}</h3>
+
+            {% set ns = namespace(part_names=[]) %}
+            {% for iid in (pg.linked_item_ids or []) %}
+              {% if wiki_linked_items_by_id and iid in wiki_linked_items_by_id %}
+                {% set _ = ns.part_names.append(wiki_linked_items_by_id[iid].name) %}
+              {% endif %}
+            {% endfor %}
+
+            {% if ns.part_names %}
+              <div class="wiki-recent-parts" data-testid="wiki-recent-linked-parts">
+                {% for pname in ns.part_names[:3] %}
+                  <span class="wiki-linked-part-pill">
+                    {{ icon("package", size=12) }}
+                    <span>{{ pname }}</span>
+                  </span>
+                {% endfor %}
+                {% if (ns.part_names | length) > 3 %}
+                  <span class="wiki-linked-part-more mono">+{{ (ns.part_names | length) - 3 }}</span>
+                {% endif %}
+              </div>
+            {% elif pg.tags %}
+              <div class="wiki-tag-row">
+                {% for tg in pg.tags[:3] %}
+                  <span class="wiki-tag-chip mono">#{{ tg }}</span>
+                {% endfor %}
+              </div>
+            {% else %}
+              <div class="wiki-recent-slug mono">{{ pg.slug }}.md</div>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+
+  <!-- 2. Directly Readable BEAKER User Guide (Active Start Content) -->
+  <section class="wiki-home-section wiki-home-guide-reader" aria-labelledby="wiki-home-guide-title" data-testid="wiki-home-user-guide">
+    <header class="wiki-reader-header wiki-home-guide-header">
+      <div style="min-inline-size: 0; flex: 1;">
+        <div class="wiki-reader-badges">
+          <span class="badge badge-info mono">{{ t("wiki.app_guides_heading") }}</span>
+          <span class="badge mono">{{ t("wiki.source_guide_badge") }}</span>
+          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ wiki_guide_slug }}.md</span>
+        </div>
+        <h2 id="wiki-home-guide-title" class="wiki-reader-title">
+          {{ home_guide_doc.title if home_guide_doc else t("wiki.open_user_guide") }}
+        </h2>
+      </div>
+    </header>
+
+    {% if wiki_guide_sections %}
+      <nav class="wiki-guide-toc" aria-label="{{ t('wiki.toc_heading') }}" data-testid="wiki-guide-toc">
+        <div class="wiki-guide-toc-label mono">{{ t("wiki.toc_heading") }}</div>
+        <div class="wiki-guide-toc-links">
+          {% for sec in wiki_guide_sections %}
+            <a href="#{{ sec.anchor }}" class="wiki-guide-chapter-pill">
+              <span>{{ sec.title }}</span>
+            </a>
+          {% endfor %}
+        </div>
+      </nav>
+    {% endif %}
+
+    {% if home_guide_html %}
+      <div class="wiki-rendered-stage" data-testid="wiki-rendered-stage">
+        <div class="wiki-prose">
+          {{ home_guide_html | safe }}
+        </div>
+      </div>
+    {% endif %}
+  </section>
+</div>

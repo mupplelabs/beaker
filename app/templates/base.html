@@ -1,4 +1,5 @@
 {% from "macros/icons.html" import icon %}
+{% from "macros/avatar.html" import user_avatar %}
 <!DOCTYPE html>
 <html
   lang="{{ locale }}"
@@ -18,7 +19,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=68">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=74">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -27,6 +28,8 @@
 
   <script>
     window.BEAKER_DEFAULT_THEME = {{ theme_ctx.default_theme_mode | tojson }};
+    window.BEAKER_USER_THEME = {{ user_theme_preference | default(none) | tojson }};
+    window.BEAKER_CURRENT_USER = {{ (current_user.username if (current_user and current_user.is_authenticated and current_user.username != 'guest') else '') | tojson }};
     window.BEAKER_ERROR_BANNER_STYLE = {{ theme_ctx.global_error_banner_style | tojson }};
     window.BEAKER_THEMES = {{ theme_registry_json | safe }};
     (function () {
@@ -35,6 +38,13 @@
         var fallbackMode = window.BEAKER_DEFAULT_THEME || "system";
         var rawSaved = null;
         try {
+          if (window.BEAKER_USER_THEME && window.BEAKER_CURRENT_USER) {
+            var lastThemeUser = localStorage.getItem("beaker_theme_user");
+            if (lastThemeUser !== window.BEAKER_CURRENT_USER) {
+              localStorage.setItem("beaker_theme", window.BEAKER_USER_THEME);
+              localStorage.setItem("beaker_theme_user", window.BEAKER_CURRENT_USER);
+            }
+          }
           rawSaved = localStorage.getItem("beaker_theme");
         } catch (_storageErr) {}
         var mode = String(rawSaved || fallbackMode).trim().toLowerCase();
@@ -92,20 +102,24 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
-  <script src="/static/js/beaker.js?v=56" defer></script>
+  <script src="/static/js/beaker.js?v=66" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
+{% set kiosk_countdown_active = (settings.auth_mode != 'disabled' and current_user.username != 'guest' and current_user.kiosk_session) %}
 <body
   class="{{ 'kiosk-mode' if force_kiosk_mode else '' }}"
+  data-auth-mode="{{ settings.auth_mode }}"
+  data-current-user="{{ current_user.username if current_user else '' }}"
+  data-kiosk-idle-active="{{ 'true' if kiosk_countdown_active else 'false' }}"
+  data-kiosk-auto-logout-seconds="{{ kiosk_cfg.kiosk_auto_logout_seconds }}"
   x-data="appShell({{ 'true' if ai_job_running else 'false' }}, '{{ active_ai_job.job_id if active_ai_job else '' }}', {{ 'true' if force_kiosk_mode else 'false' }})"
   @keydown.window="onGlobalKeydown($event)"
 >
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
 
   {% set initial_has_error_banner = (
-    (capture_error is defined and capture_error)
-    or (
+    (
       outcome is defined
       and outcome
       and outcome.used_fallback
@@ -115,9 +129,8 @@
         and saved_inspector_state.get("errorBannerDismissed")
       )
     )
-    or (error_msg is defined and error_msg)
-    or (loc_error is defined and loc_error)
     or (test_outcome is defined and test_outcome and not test_outcome.ok)
+    or (system_error is defined and system_error)
   ) %}
   <!-- =======================================================================
        Full-Width Top Amiga Guru Meditation Bar (Pushes App-Shell Down)
@@ -255,15 +268,17 @@
         {{ icon("search", size=18) }}
       </button>
 
-      <a
-        href="/items/capture"
-        id="topbar-capture-btn"
-        class="btn btn-primary btn-icon-compact topbar-icon-btn hide-on-mobile"
-        aria-label="{{ t('nav.capture_tooltip') }}"
-        title="{{ t('nav.capture_tooltip') }}"
-      >
-        {{ icon("camera", size=18) }}
-      </a>
+      {% if can('item:create') %}
+        <a
+          href="/items/capture"
+          id="topbar-capture-btn"
+          class="btn btn-primary btn-icon-compact topbar-icon-btn hide-on-mobile"
+          aria-label="{{ t('nav.capture_tooltip') }}"
+          title="{{ t('nav.capture_tooltip') }}"
+        >
+          {{ icon("camera", size=18) }}
+        </a>
+      {% endif %}
 
       <button
         type="button"
@@ -287,21 +302,46 @@
         {{ icon("calculator", size=18) }}
       </button>
 
+      {% if settings.auth_mode != "disabled" %}
+        <button
+          type="button"
+          id="topbar-pin-switch-btn"
+          class="btn btn-icon-compact topbar-icon-btn topbar-kiosk-pin-btn"
+          data-kiosk-active="{{ 'true' if force_kiosk_mode else 'false' }}"
+          @click="$dispatch('open-pin-modal')"
+          aria-label="{{ t('auth.topbar_pin_btn') }}"
+          title="{{ t('auth.topbar_pin_btn') }}"
+        >
+          {{ icon("key", size=18) }}
+        </button>
+      {% endif %}
+
       <!-- User / Account Avatar Icon -> Quick-Dropdown (Theme Switcher, Custom Theme, EN/DE) -->
       <div class="user-menu-anchor" @click.outside="userMenuOpen = false">
         <button
           type="button"
           id="topbar-user-menu-btn"
-          class="btn btn-icon-compact topbar-icon-btn"
+          class="btn btn-icon-compact topbar-icon-btn{% if kiosk_countdown_active %} topbar-user-kiosk-pill{% endif %}{% if kiosk_countdown_active and kiosk_cfg.kiosk_auto_logout_seconds < 15 %} is-idle-warning{% endif %}"
           :class="userMenuOpen ? 'is-active' : ''"
           :aria-expanded="userMenuOpen.toString()"
           aria-haspopup="true"
           aria-controls="topbar-user-dropdown"
           @click="userMenuOpen = !userMenuOpen"
           aria-label="{{ t('nav.account_menu') }}"
-          title="{{ t('nav.account_menu') }}"
+          title="{{ t('auth.idle_lock_title') if kiosk_countdown_active else t('nav.account_menu') }}"
         >
-          {{ icon("user", size=18) }}
+          <span id="topbar-user-avatar-slot" class="topbar-user-avatar-slot" data-icon="user">
+            {{ user_avatar(current_user, size="sm") }}
+          </span>
+          {% if kiosk_countdown_active %}
+            <span class="topbar-user-kiosk-name">{{ current_user.display_name or current_user.username }}</span>
+            <span class="topbar-user-kiosk-sep" aria-hidden="true">·</span>
+            <span
+              id="topbar-idle-countdown"
+              class="topbar-user-idle-timer mono{% if kiosk_cfg.kiosk_auto_logout_seconds < 15 %} is-warning{% endif %}"
+              data-testid="kiosk-idle-countdown"
+            >{{ kiosk_cfg.kiosk_auto_logout_seconds }}s</span>
+          {% endif %}
         </button>
 
         <div
@@ -312,16 +352,40 @@
           x-transition.opacity.duration.120ms
         >
           <div class="user-dropdown-header">
-            <span class="user-dropdown-identity">
-              {{ icon("user", size=15) }}
-              <strong class="mono">{{ current_user.username }}</strong>
+            <span id="dropdown-user-identity-slot" class="user-dropdown-identity">
+              {{ user_avatar(current_user, size="sm") }}
+              <span style="display: flex; flex-direction: column; min-inline-size: 0; line-height: 1.2;">
+                {% if settings.auth_mode != "disabled" and not kiosk_cfg.auth_allow_guest and not current_user.is_authenticated %}
+                  <strong class="mono">{{ t("auth.unauthenticated_label") }}</strong>
+                {% elif current_user.username == "guest" %}
+                  <strong class="mono">{{ current_user.username }}</strong>
+                {% else %}
+                  <strong style="font-size: 0.82rem; color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ current_user.display_name or current_user.username }}</strong>
+                  <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">@{{ current_user.username }}</span>
+                {% endif %}
+              </span>
             </span>
             {% if settings.auth_mode == "disabled" %}
               <span class="brand-badge">{{ t("app.auth_disabled_badge") }}</span>
-            {% else %}
+            {% elif kiosk_cfg.auth_allow_guest or current_user.is_authenticated %}
               <span class="badge badge-info mono">{{ current_user.role.name }}</span>
             {% endif %}
           </div>
+
+          {% if settings.auth_mode != "disabled" and current_user.is_authenticated and current_user.username != "guest" %}
+            <div class="user-dropdown-section">
+              <a
+                href="/profile"
+                id="dropdown-profile-link"
+                data-testid="dropdown-profile-link"
+                class="btn user-dropdown-profile-link"
+                style="width: 100%; justify-content: flex-start;"
+              >
+                {{ icon("user", size=15) }}
+                <span>{{ t("nav.profile_settings") }}</span>
+              </a>
+            </div>
+          {% endif %}
 
           <div class="user-dropdown-section">
             <div class="user-dropdown-label">{{ t("nav.theme_label") }}</div>
@@ -400,6 +464,29 @@
               >DE</a>
             </div>
           </div>
+
+          {% if settings.auth_mode != "disabled" %}
+            <div class="user-dropdown-section" style="display: flex; flex-direction: column; gap: 6px;">
+              {% if current_user.username == "guest" %}
+                <a
+                  href="/login{% if request.url.path not in ('/login', '/setup') %}?next={{ request.url.path | urlencode }}{% endif %}"
+                  id="dropdown-login-link"
+                  class="btn btn-primary"
+                  style="width: 100%; justify-content: flex-start;"
+                >
+                  {{ icon("log-in", size=15) }}
+                  <span>{{ t("auth.dropdown_login_link") }}</span>
+                </a>
+              {% else %}
+                <form id="dropdown-logout-form" action="/auth/logout" method="POST" style="margin: 0;">
+                  <button type="submit" id="dropdown-logout-btn" class="btn btn-danger" style="width: 100%; justify-content: flex-start;">
+                    {{ icon("log-out", size=15) }}
+                    <span>{{ t("auth.dropdown_logout_btn") }}</span>
+                  </button>
+                </form>
+              {% endif %}
+            </div>
+          {% endif %}
         </div>
       </div>
     </div>
@@ -421,11 +508,12 @@
       {{ icon("archive", size=18) }}
       <span>{{ t("nav.locations") }}</span>
     </a>
-    <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
-      {{ icon("clipboard-list", size=18) }}
-      <span>{{ t("nav.projects") }}</span>
-      <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
-    </a>
+    {% if can('project:use') or can('project:read') or can('project:read_public') %}
+      <a href="/projects" class="btn {% if active_nav == 'projects' %}btn-primary{% endif %}">
+        {{ icon("clipboard-list", size=18) }}
+        <span>{{ t("nav.projects") }}</span>
+      </a>
+    {% endif %}
     <a href="/restock" class="btn {% if active_nav == 'restock' %}btn-primary{% endif %}">
       {{ icon("shopping-cart", size=18) }}
       <span>{{ t("nav.restock") }}</span>
@@ -433,6 +521,33 @@
         <span class="nav-count-pill">{{ restock_count }}</span>
       {% endif %}
     </a>
+    <a
+      href="/wiki"
+      id="kiosk-nav-wiki"
+      data-wiki-main-nav="true"
+      class="btn {% if active_nav == 'wiki' %}btn-primary{% endif %}"
+    >
+      {{ icon("book-open", size=18) }}
+      <span>{{ t("nav.wiki") }}</span>
+    </a>
+    {% if settings.auth_mode != "disabled" %}
+      <button
+        type="button"
+        class="btn"
+        @click="$dispatch('open-pin-modal')"
+      >
+        {{ icon("key", size=18) }}
+        <span>{{ t("auth.topbar_pin_btn") }}</span>
+      </button>
+      {% if current_user.username != "guest" %}
+        <form action="/auth/logout" method="POST" style="display: inline; margin: 0;">
+          <button type="submit" class="btn btn-danger">
+            {{ icon("log-out", size=18) }}
+            <span>{{ t("auth.topbar_logout_btn") if kiosk_cfg.auth_allow_guest else t("auth.dropdown_logout_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+    {% endif %}
     <button
       type="button"
       class="btn"
@@ -499,16 +614,18 @@
             </div>
 
             <div class="sidebar-submenu" x-show="inventoryMenuOpen">
-              <a
-                href="/inventory?domain=electronics"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("cpu", size=15) }}
-                  <span>{{ t("nav.domain_electronics") }}</span>
-                </span>
-                <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
-              </a>
+              {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+                <a
+                  href="/inventory?domain=electronics"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
+                >
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("cpu", size=15) }}
+                    <span>{{ t("nav.domain_electronics") }}</span>
+                  </span>
+                  <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
+                </a>
+              {% endif %}
               <a
                 href="/inventory?domain=filament"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
@@ -519,16 +636,18 @@
                 </span>
                 <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
               </a>
-              <a
-                href="/inventory?domain=fasteners"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("wrench", size=15) }}
-                  <span>{{ t("nav.domain_fasteners") }}</span>
-                </span>
-                <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
-              </a>
+              {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+                <a
+                  href="/inventory?domain=fasteners"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
+                >
+                  <span style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("wrench", size=15) }}
+                    <span>{{ t("nav.domain_fasteners") }}</span>
+                  </span>
+                  <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
+                </a>
+              {% endif %}
               <a
                 href="/inventory?domain=literature"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
@@ -556,32 +675,35 @@
             <span class="badge mono sidebar-badge">{{ global_bin_count | default(0) }}</span>
           </a>
 
-          <!-- Capture & AI Review -->
-          <a
-            href="/items/capture"
-            class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
-            {% if active_nav == "capture" %}aria-current="page"{% endif %}
-            title="{{ t('nav.capture_full') }}"
-          >
-            <span class="sidebar-link-main">
-              {{ icon("sparkles", size=18) }}
-              <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
-            </span>
-          </a>
+          {% if can('item:create') %}
+            <!-- Capture & AI Review -->
+            <a
+              href="/items/capture"
+              class="sidebar-link {% if active_nav == 'capture' %}is-active{% endif %}"
+              {% if active_nav == "capture" %}aria-current="page"{% endif %}
+              title="{{ t('nav.capture_full') }}"
+            >
+              <span class="sidebar-link-main">
+                {{ icon("sparkles", size=18) }}
+                <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
+              </span>
+            </a>
+          {% endif %}
 
-          <!-- Projects & BOMs (Phase 2 Teaser) -->
-          <a
-            href="/projects"
-            class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
-            {% if active_nav == "projects" %}aria-current="page"{% endif %}
-            title="{{ t('nav.projects') }}"
-          >
-            <span class="sidebar-link-main">
-              {{ icon("clipboard-list", size=18) }}
-              <span class="sidebar-text">{{ t("nav.projects") }}</span>
-            </span>
-            <span class="phase-pill sidebar-badge">{{ t("nav.phase2_badge") }}</span>
-          </a>
+          {% if can('project:use') or can('project:read') or can('project:read_public') %}
+            <!-- Projects & BOMs -->
+            <a
+              href="/projects"
+              class="sidebar-link {% if active_nav == 'projects' %}is-active{% endif %}"
+              {% if active_nav == "projects" %}aria-current="page"{% endif %}
+              title="{{ t('nav.projects') }}"
+            >
+              <span class="sidebar-link-main">
+                {{ icon("clipboard-list", size=18) }}
+                <span class="sidebar-text">{{ t("nav.projects") }}</span>
+              </span>
+            </a>
+          {% endif %}
 
           <!-- Restock List (with Live Alert Counter) -->
           <a
@@ -596,6 +718,24 @@
             </span>
             {% if restock_count > 0 %}
               <span class="nav-count-pill sidebar-badge">{{ restock_count }}</span>
+            {% endif %}
+          </a>
+
+          <!-- LMWiki & Workshop Notes -->
+          <a
+            href="/wiki"
+            id="sidebar-nav-wiki"
+            data-wiki-main-nav="true"
+            class="sidebar-link {% if active_nav == 'wiki' %}is-active{% endif %}"
+            {% if active_nav == "wiki" %}aria-current="page"{% endif %}
+            title="{{ t('nav.wiki') }}"
+          >
+            <span class="sidebar-link-main">
+              {{ icon("book-open", size=18) }}
+              <span class="sidebar-text">{{ t("nav.wiki") }}</span>
+            </span>
+            {% if (wiki_page_count | default(0)) > 0 %}
+              <span class="badge mono sidebar-badge">{{ wiki_page_count }}</span>
             {% endif %}
           </a>
         </div>
@@ -626,7 +766,7 @@
 
     <!-- Full-Width Main Workspace -->
     <main id="main-content" class="app-main">
-      {% if active_ai_job and active_nav != "capture" %}
+      {% if can('item:create') and active_ai_job and active_nav != "capture" %}
         <div class="ai-job-global-bar no-print" role="status" aria-live="polite">
           <div class="global-bar-title">
             <span class="spinner" aria-hidden="true"></span>
@@ -651,7 +791,7 @@
             </button>
           </form>
         </div>
-      {% elif pending_review_job and active_nav != "capture" %}
+      {% elif can('item:create') and pending_review_job and active_nav != "capture" %}
         <div id="review-resume-global-bar" class="review-resume-global-bar no-print" role="status" aria-live="polite">
           <div class="global-bar-title">
             <span class="badge badge-ok mono global-bar-icon" aria-hidden="true">{{ icon("rotate-ccw", size=14) }}</span>
@@ -743,6 +883,112 @@
       </div>
     </dialog>
   </div>
+
+  {% if settings.auth_mode != "disabled" %}
+    <!-- =====================================================================
+         Global Touch Kiosk PIN Pad Modal (<dialog>, 'open-pin-modal' event)
+         ===================================================================== -->
+    <div x-data="kioskPinModal()" class="no-print">
+      <dialog
+        x-ref="pinDialog"
+        id="kiosk-pin-dialog"
+        class="kiosk-dialog"
+        aria-labelledby="kiosk-pin-modal-title"
+        @close="resetPinState()"
+      >
+        <div class="dialog-header">
+          <div>
+            <h2 id="kiosk-pin-modal-title" style="margin: 0; font-size: 1.12rem; color: var(--text-bright);">
+              {{ t("auth.pin_modal_title") }}
+            </h2>
+            <p style="margin: 2px 0 0; font-size: 0.8rem; color: var(--text-secondary);">
+              {{ t("auth.pin_modal_subtitle", seconds=kiosk_cfg.kiosk_auto_logout_seconds) }}
+            </p>
+          </div>
+          <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
+        </div>
+
+        <div class="dialog-body">
+          <div
+            class="alert-banner alert-banner-amber"
+            role="alert"
+            x-show="errorText"
+            x-cloak
+            style="margin-block-end: 12px;"
+            data-testid="modal-pin-error"
+          >
+            <strong style="display: inline-flex; align-items: center; gap: 6px;">
+              {{ icon("alert-triangle", size=16) }}
+              <span x-text="errorText"></span>
+            </strong>
+          </div>
+
+          <form @submit.prevent="submitPin()">
+            <div class="field-group" style="margin-block-end: 12px;">
+              <label for="modal-kiosk-pin-input">{{ t("auth.pin_input_label") }}</label>
+              <input
+                type="password"
+                id="modal-kiosk-pin-input"
+                x-ref="pinInput"
+                class="mono pin-display-input"
+                x-model="pin"
+                inputmode="numeric"
+                pattern="[0-9]{4,6}"
+                maxlength="6"
+                autocomplete="one-time-code"
+                placeholder="••••"
+                :disabled="submitting || cooldown > 0"
+              >
+            </div>
+
+            <div class="kiosk-pin-grid" role="group" aria-label="{{ t('auth.pin_input_label') }}">
+              {% for d in ["1", "2", "3", "4", "5", "6", "7", "8", "9"] %}
+                <button
+                  type="button"
+                  class="btn kiosk-pin-key mono"
+                  @click="appendDigit('{{ d }}')"
+                  :disabled="submitting || cooldown > 0 || pin.length >= 6"
+                >{{ d }}</button>
+              {% endfor %}
+              <button
+                type="button"
+                class="btn kiosk-pin-key"
+                @click="clearPin()"
+                :disabled="submitting || cooldown > 0 || !pin.length"
+              >{{ t("auth.pin_clear_btn") }}</button>
+              <button
+                type="button"
+                class="btn kiosk-pin-key mono"
+                @click="appendDigit('0')"
+                :disabled="submitting || cooldown > 0 || pin.length >= 6"
+              >0</button>
+              <button
+                type="button"
+                class="btn kiosk-pin-key"
+                @click="backspace()"
+                :disabled="submitting || cooldown > 0 || !pin.length"
+                aria-label="{{ t('auth.pin_backspace_btn') }}"
+              >⌫</button>
+            </div>
+
+            <div style="display: flex; gap: 10px; margin-block-start: 14px;">
+              <button
+                type="submit"
+                id="modal-pin-submit-btn"
+                class="btn btn-primary auth-primary-cta"
+                style="flex: 1;"
+                :disabled="submitting || cooldown > 0 || pin.length < 4"
+              >
+                <span class="spinner" x-show="submitting" x-cloak aria-hidden="true"></span>
+                {{ icon("check", size=17) }}
+                <span x-text="submitting ? '{{ t('auth.pin_submitting') }}' : '{{ t('auth.pin_submit_btn') }}'">{{ t("auth.pin_submit_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </div>
+  {% endif %}
 
   <!-- =======================================================================
        Right Slide-Over Drawers: Workbench Tools & Item Detail
@@ -849,5 +1095,37 @@
       <span class="mobile-tab-label">{{ t("nav.restock_short") }}</span>
     </a>
   </nav>
+
+  <!-- Global 403 Forbidden / RBAC Error Toast Region -->
+  <div
+    id="beaker-toast-region"
+    data-testid="beaker-toast-region"
+    class="beaker-toast-region no-print"
+    aria-live="assertive"
+    aria-atomic="false"
+  >{% if auth_flash_message %}
+    <div
+      class="beaker-error-toast"
+      role="alert"
+      data-testid="beaker-error-toast"
+      data-flash-toast="true"
+      data-status="403"
+      x-data="{ open: true }"
+      x-init="setTimeout(() => { open = false }, 7000)"
+      x-show="open"
+    >
+      <span class="beaker-error-toast-icon" aria-hidden="true">{{ icon("alert-triangle", size=18) }}</span>
+      <div class="beaker-error-toast-body">{{ auth_flash_message }}</div>
+      <button
+        type="button"
+        class="btn btn-icon-compact beaker-error-toast-close"
+        @click="open = false"
+        aria-label="{{ t('common.close') }}"
+        title="{{ t('common.close') }}"
+      >
+        {{ icon("x", size=15) }}
+      </button>
+    </div>
+  {% endif %}</div>
 </body>
 </html>

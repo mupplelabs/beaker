@@ -1,13 +1,15 @@
+{% set has_plugin_cols = (plugin_table_columns is defined and plugin_table_columns) %}
 {% set spec_col_label = (
-  t("inventory.col_specs_filament") if selected_domain == "filament"
+  (plugin_table_columns | map(attribute="label") | join(" · ")) if has_plugin_cols
+  else (t("inventory.col_specs_filament") if selected_domain == "filament"
   else (t("inventory.col_specs_fasteners") if selected_domain == "fasteners"
   else (t("inventory.col_specs_literature") if selected_domain == "literature"
-  else t("inventory.col_specs")))
+  else t("inventory.col_specs"))))
 ) %}
 
 {% if items %}
   <div class="data-table-wrap">
-    <table class="data-table data-table-cards">
+    <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
       <thead>
         <tr>
           <th scope="col">{{ t("inventory.col_component") }}</th>
@@ -31,12 +33,11 @@
     <p>{{ t("dashboard.empty_no_results_body") }}</p>
     <a href="/inventory?domain={{ selected_domain }}" class="btn">{{ t("dashboard.clear_filters") }}</a>
   </div>
-{% elif selected_domain != "electronics" %}
-  {% set phase_lbl = t("nav.phase2_badge") if selected_domain == "fasteners" else t("nav.phase3_badge") %}
+{% elif selected_domain not in ("electronics", "fasteners") %}
+  {% set phase_lbl = t("nav.phase3_badge") %}
   {% set dom_lbl = (
     t("nav.domain_filaments") if selected_domain == "filament"
-    else (t("nav.domain_fasteners") if selected_domain == "fasteners"
-    else t("nav.domain_literature"))
+    else t("nav.domain_literature")
   ) %}
   <div class="empty-state">
     <h2>{{ dom_lbl }} · {{ phase_lbl }}</h2>
@@ -47,9 +48,15 @@
   <div class="empty-state">
     <h2>{{ t("dashboard.empty_first_title") }}</h2>
     <p>{{ t("dashboard.empty_first_body") }}</p>
-    <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
-      <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
-      <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
-    </div>
+    {% if can('location:manage') or can('item:create') %}
+      <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+        {% if can('location:manage') %}
+          <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+        {% endif %}
+        {% if can('item:create') %}
+          <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+        {% endif %}
+      </div>
+    {% endif %}
   </div>
 {% endif %}

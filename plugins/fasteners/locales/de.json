@@ -1,0 +1,56 @@
+{
+  "plugins": {
+    "fasteners": {
+      "display_name": "Eisenwaren & Schrauben",
+      "description": "Schrauben, Muttern, Unterlegscheiben, Abstandsbolzen und Einschmelzmuttern mit 1-Tipp-Füllstandserfassung.",
+      "attributes": {
+        "thread": "Gewinde",
+        "length": "Länge",
+        "head_type": "Kopfform",
+        "drive": "Antrieb",
+        "standard": "Norm (DIN / ISO)",
+        "material": "Material"
+      }
+    }
+  },
+  "fill_level": {
+    "label": "Fach-Füllstand",
+    "FULL": "Voll",
+    "FULL_short": "VOLL",
+    "MEDIUM": "Mittel",
+    "MEDIUM_short": "MITTEL",
+    "LOW": "Niedrig",
+    "LOW_short": "WENIG",
+    "EMPTY": "Leer",
+    "EMPTY_short": "LEER",
+    "unset": "Nicht gesetzt"
+  },
+  "collections": {
+    "type_label": "Lagerort-Typ",
+    "type_standard": "Standard-Fach / Regal",
+    "type_collection": "Annotiertes Sortiments-Tray (Multi-Part BBox)",
+    "badge_collection": "Sortiments-Tray",
+    "stage_title": "Interaktive Sortiments-Übersicht",
+    "stage_hint": "Fahre über ein markiertes Fach oder tippe es an, um das Bauteil-Drawer zu öffnen.",
+    "draw_mode_btn": "Fächer markieren",
+    "done_mode_btn": "Markierung beenden",
+    "draw_instruction": "Ziehe ein Rechteck auf dem Tray-Foto auf, wähle das Bauteil und klicke auf ‚Box verknüpfen‘.",
+    "select_item_placeholder": "Bauteil zum Verknüpfen wählen…",
+    "link_box_btn": "Box verknüpfen",
+    "remove_box_label": "Markierung löschen",
+    "no_boxes_yet": "Noch keine Fächer markiert — klicke auf ‚Fächer markieren‘, um Bounding-Boxen auf dem Foto anzulegen.",
+    "upload_tray_photo_hint": "Lade unten ein Draufsicht-Foto dieses Sortimentskastens / IC-Schaumträgers hoch, um Fächer zu markieren."
+  },
+  "preview_mode": {
+    "label": "Vorschaubild-Modus",
+    "FOOTPRINT": "Symbol / Footprint",
+    "CROP": "Auto-Crop",
+    "UPLOAD": "Originalfoto"
+  },
+  "tools": {
+    "metric_thread_chart": {
+      "name": "Metrische ISO-Gewinde & Kernloch",
+      "description": "M1.6–M12 Steigung, Kernlochbohrer, Durchgangsloch, Inbus (DIN 912 / ISO 7380) und Schlüsselweiten"
+    }
+  }
+}

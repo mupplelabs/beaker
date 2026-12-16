@@ -1,0 +1,431 @@
+{% extends "base.html" %}
+{% block title %}{{ t("wiki.editor_new_title") if is_new_page else t("wiki.editor_edit_title", title=form_title) }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div
+  class="wiki-editor-root"
+  data-draft-slug="{{ original_slug or form_slug or 'new' }}"
+  data-original-slug="{{ original_slug }}"
+  data-return-to="{{ return_to | default('') }}"
+  x-data="wikiEditor()"
+>
+  <form
+    action="{{ '/wiki/new' if is_new_page else '/wiki/save' }}"
+    method="POST"
+    id="wiki-editor-form"
+    @submit="onEditorSubmit($event)"
+    @input="onEditorFormInput($event)"
+    @input.debounce.300ms="persistDraft()"
+    @change="onEditorFormInput($event); persistDraft()"
+  >
+    <input type="hidden" name="original_slug" value="{{ original_slug }}">
+    <input type="hidden" name="return_to" value="{{ return_to | default('') }}">
+    <input type="hidden" name="visibility" id="wiki-visibility-input" :value="visibility" value="{{ form_visibility | default('public') }}">
+    <input type="hidden" name="collaborators_json" id="wiki-collaborators-input" :value="JSON.stringify(collaborators)" value='{{ (wiki_collaborators_list | default([])) | tojson }}'>
+    <input type="hidden" x-ref="linkedItemsInput" name="linked_item_ids" value="{{ form_item_ids }}">
+    <input type="hidden" x-ref="linkedProjectsInput" name="linked_project_ids" value="{{ form_project_ids }}">
+    <input type="hidden" x-ref="linkedLocationsInput" name="linked_location_ids" value="{{ form_location_ids }}">
+    <script type="application/json" id="wiki-editor-access-data">{{ {
+      "visibility": form_visibility | default("public"),
+      "collaborators": wiki_collaborators_list | default([]),
+      "candidates": wiki_collaborator_candidates | default([]),
+      "projects": wiki_projects_access_map | default({})
+    } | tojson }}</script>
+
+    <!-- Top Editor Action Bar -->
+    <div class="page-header wiki-editor-header">
+      <div>
+        <a
+          href="/wiki?overview=1"
+          class="project-breadcrumb"
+          data-testid="wiki-back-to-overview"
+          data-wiki-overview-link="true"
+        >
+          <span>{{ t("wiki.back_to_overview") }}</span>
+        </a>
+        <h1>{{ t("wiki.editor_new_title") if is_new_page else t("wiki.editor_edit_title", title=form_title) }}</h1>
+      </div>
+
+      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <!-- View Mode Switcher: Split / Editor Only / Live Preview -->
+        <div class="wiki-mode-switcher" role="group" aria-label="{{ t('wiki.editor_mode_label') }}">
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'split' ? 'is-active' : ''"
+            @click="setViewMode('split')"
+            data-testid="wiki-mode-split"
+          >
+            {{ icon("columns", size=14) }}
+            <span>{{ t("wiki.mode_split") }}</span>
+          </button>
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'editor' ? 'is-active' : ''"
+            @click="setViewMode('editor')"
+            data-testid="wiki-mode-editor"
+          >
+            {{ icon("edit", size=14) }}
+            <span>{{ t("wiki.mode_editor") }}</span>
+          </button>
+          <button
+            type="button"
+            class="wiki-mode-btn"
+            :class="viewMode === 'preview' ? 'is-active' : ''"
+            @click="setViewMode('preview')"
+            data-testid="wiki-mode-preview"
+          >
+            {{ icon("eye", size=14) }}
+            <span>{{ t("wiki.mode_preview") }}</span>
+          </button>
+        </div>
+
+        <a
+          href="{{ '/wiki/' ~ original_slug if original_slug else ('/wiki/' ~ return_to if return_to else '/wiki?overview=1') }}"
+          class="btn"
+          id="wiki-cancel-btn"
+          data-testid="wiki-cancel-btn"
+          @click="onCancelEdit($event)"
+        >
+          {{ t("common.cancel") }}
+        </a>
+        <button type="submit" id="wiki-save-btn" class="btn btn-primary">
+          {{ icon("check", size=16) }}
+          <span>{{ t("wiki.save_btn") }}</span>
+        </button>
+      </div>
+    </div>
+
+    {% if wiki_error %}
+      <div class="alert-banner alert-banner-amber" role="alert">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ t("wiki.error_" ~ wiki_error) }}</span></strong>
+      </div>
+    {% endif %}
+
+    <!-- Restored LocalStorage Auto-Draft Banner -->
+    <div
+      class="wiki-draft-restored-bar"
+      role="status"
+      data-testid="wiki-draft-restored-banner"
+      x-show="draftRestored"
+      x-cloak
+    >
+      <span class="wiki-draft-restored-text">
+        {{ icon("edit", size=15) }}
+        <span>{{ t("wiki.draft_restored_msg") }}</span>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          class="wiki-draft-discard-link"
+          data-testid="wiki-discard-draft-btn"
+          @click="discardDraft()"
+        >{{ t("wiki.draft_discard_btn") }}</button>
+      </span>
+    </div>
+
+    <!-- OKF YAML Frontmatter Metadata Card -->
+    <section class="panel wiki-frontmatter-card" aria-label="{{ t('wiki.frontmatter_heading') }}">
+      <div class="wiki-frontmatter-grid">
+        <div class="wiki-fm-field wiki-fm-title wiki-fm-col-6">
+          <label for="wiki-title-input">{{ t("wiki.field_title") }} *</label>
+          <input
+            type="text"
+            id="wiki-title-input"
+            name="title"
+            value="{{ form_title }}"
+            placeholder="{{ t('wiki.field_title_placeholder') }}"
+            required
+          >
+        </div>
+
+        <div class="wiki-fm-field wiki-fm-category wiki-fm-col-3" @keydown.escape.stop="categoryModalOpen = false">
+          <label for="wiki-type-select">{{ t("wiki.field_category") }}</label>
+          <div class="wiki-category-select-row">
+            <select
+              id="wiki-type-select"
+              name="page_type"
+              x-ref="categorySelect"
+              data-testid="wiki-category-select"
+              data-err-empty="{{ t('wiki.category_error_empty') }}"
+              data-err-failed="{{ t('wiki.category_error_failed') }}"
+            >
+              {% for cat in wiki_categories %}
+                <option value="{{ cat.slug }}" {% if form_type == cat.slug %}selected{% endif %}>
+                  {{ cat.display_name(locale) }}
+                </option>
+              {% endfor %}
+            </select>
+            {% if can_manage_wiki_categories %}
+              <button
+                type="button"
+                id="wiki-add-category-btn"
+                data-testid="wiki-add-category-btn"
+                class="btn wiki-add-category-btn"
+                @click="openCategoryModal()"
+                title="{{ t('wiki.add_category_btn') }}"
+                aria-label="{{ t('wiki.add_category_btn') }}"
+                :aria-expanded="categoryModalOpen.toString()"
+              >
+                {{ icon("plus", size=16) }}
+              </button>
+            {% endif %}
+          </div>
+
+          {% if can_manage_wiki_categories %}
+            <div
+              class="wiki-category-popover"
+              role="dialog"
+              aria-labelledby="wiki-new-cat-heading"
+              data-testid="wiki-category-modal"
+              x-show="categoryModalOpen"
+              x-cloak
+              @click.outside="categoryModalOpen = false"
+            >
+              <div class="wiki-category-popover-header">
+                <strong id="wiki-new-cat-heading" style="font-size: 0.88rem; color: var(--text-bright);">
+                  {{ t("wiki.new_category_heading") }}
+                </strong>
+                <button
+                  type="button"
+                  class="btn btn-icon-compact"
+                  style="min-inline-size: 34px; min-block-size: 34px;"
+                  @click="categoryModalOpen = false"
+                  aria-label="{{ t('common.cancel') }}"
+                >
+                  {{ icon("x", size=14) }}
+                </button>
+              </div>
+
+              <div class="wiki-category-popover-fields">
+                <div>
+                  <label for="wiki-new-cat-de">{{ t("wiki.category_name_de_label") }}</label>
+                  <input
+                    type="text"
+                    id="wiki-new-cat-de"
+                    x-ref="newCatDeInput"
+                    x-model="newCatNameDe"
+                    @keydown.enter.prevent="submitNewCategory()"
+                    placeholder="{{ t('wiki.category_name_de_placeholder') }}"
+                    maxlength="120"
+                  >
+                </div>
+                <div>
+                  <label for="wiki-new-cat-en">{{ t("wiki.category_name_en_label") }}</label>
+                  <input
+                    type="text"
+                    id="wiki-new-cat-en"
+                    x-model="newCatNameEn"
+                    @keydown.enter.prevent="submitNewCategory()"
+                    placeholder="{{ t('wiki.category_name_en_placeholder') }}"
+                    maxlength="120"
+                  >
+                </div>
+              </div>
+
+              <p class="wiki-category-popover-hint">{{ t("wiki.new_category_hint") }}</p>
+
+              <div
+                x-show="newCatError"
+                x-cloak
+                role="alert"
+                class="wiki-cat-inline-error"
+                data-testid="wiki-category-modal-error"
+                x-text="newCatError"
+              ></div>
+
+              <div class="wiki-category-popover-actions">
+                <button type="button" class="btn" @click="categoryModalOpen = false">
+                  {{ t("common.cancel") }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  data-testid="wiki-create-category-submit"
+                  :disabled="newCatSaving"
+                  @click="submitNewCategory()"
+                >
+                  {{ icon("plus", size=14) }}
+                  <span x-text="newCatSaving ? '{{ t('wiki.category_creating') }}' : '{{ t('wiki.category_create_submit') }}'">
+                    {{ t("wiki.category_create_submit") }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          {% endif %}
+        </div>
+
+        <div class="wiki-fm-field wiki-fm-visibility wiki-fm-col-3">
+          <label for="wiki-visibility-btn" id="wiki-visibility-label">{{ t("wiki.field_visibility") }}</label>
+          {% set vis_dropdown_btn_id = "wiki-visibility-btn" %}
+          {% include "wiki/visibility_dropdown.html" %}
+        </div>
+
+        <div class="wiki-fm-field wiki-fm-col-4">
+          <label for="wiki-slug-input">{{ t("wiki.field_slug") }} (<span class="mono">id</span>)</label>
+          <input
+            type="text"
+            id="wiki-slug-input"
+            name="slug"
+            class="mono"
+            value="{{ form_slug }}"
+            placeholder="{{ t('wiki.field_slug_placeholder') }}"
+          >
+        </div>
+
+        <div class="wiki-fm-field wiki-fm-col-4">
+          <label for="wiki-tags-input">{{ t("wiki.field_tags") }}</label>
+          <input
+            type="text"
+            id="wiki-tags-input"
+            name="tags"
+            value="{{ form_tags }}"
+            placeholder="{{ t('wiki.field_tags_placeholder') }}"
+          >
+        </div>
+
+        <div class="wiki-fm-field wiki-fm-col-4">
+          <label for="wiki-sources-input">{{ t("wiki.field_sources") }}</label>
+          <input
+            type="text"
+            id="wiki-sources-input"
+            name="sources"
+            value="{{ form_sources }}"
+            placeholder="{{ t('wiki.field_sources_placeholder') }}"
+          >
+        </div>
+
+        {% set collab_id_prefix = "wiki-collab" %}
+        {% include "wiki/collaborators_panel.html" %}
+      </div>
+    </section>
+
+    <!-- Semi-WYSIWYG Formatting Toolbar + Entity Quick-Inserter -->
+    <div class="wiki-toolbar-wrap">
+      <div class="wiki-toolbar" role="toolbar" aria-label="{{ t('wiki.toolbar_label') }}">
+        <button type="button" class="btn wiki-tool-btn mono" @click="insertBlock('## ')" title="Heading 2">H2</button>
+        <button type="button" class="btn wiki-tool-btn mono" @click="insertBlock('### ')" title="Heading 3">H3</button>
+        <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('**', '**', 'bold')" title="{{ t('wiki.tool_bold') }}"><strong>B</strong></button>
+        <button type="button" class="btn wiki-tool-btn" @click="wrapSelection('*', '*', 'italic')" title="{{ t('wiki.tool_italic') }}"><em>I</em></button>
+        <button type="button" class="btn wiki-tool-btn mono" @click="wrapSelection('`', '`', 'code')" title="{{ t('wiki.tool_inline_code') }}">`code`</button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertCodeBlock()" title="{{ t('wiki.tool_code_block') }}">
+          {{ icon("code", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('- ')" title="{{ t('wiki.tool_list') }}">
+          {{ icon("list", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('- [ ] ')" title="{{ t('wiki.tool_checklist') }}">
+          {{ icon("check-square", size=14) }}
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="insertBlock('| Pin | Signal | Notes |\n| --- | --- | --- |\n| 1 | VCC | +5V |\n')" title="{{ t('wiki.tool_table') }}">
+          {{ icon("table", size=14) }}
+        </button>
+
+        <span class="wiki-toolbar-sep" aria-hidden="true"></span>
+
+        <!-- Entity & Wikilink Quick-Inserters -->
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('wiki')" data-testid="insert-wikilink-btn">
+          {{ icon("book-open", size=14) }}
+          <span>[[slug]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('item')" data-testid="insert-item-link-btn">
+          {{ icon("package", size=14) }}
+          <span>[[item]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('project')" data-testid="insert-project-link-btn">
+          {{ icon("clipboard-list", size=14) }}
+          <span>[[project]]</span>
+        </button>
+        <button type="button" class="btn wiki-tool-btn" @click="openInserter('location')" data-testid="insert-loc-link-btn">
+          {{ icon("archive", size=14) }}
+          <span>[[loc]]</span>
+        </button>
+      </div>
+
+      <!-- Autocomplete Popover for [[slug]], [[item:<id>]], [[project:<id>]], [[loc:<id>]] -->
+      <div
+        class="wiki-inserter-popover"
+        x-show="inserterOpen"
+        x-cloak
+        @click.outside="inserterOpen = false"
+        data-testid="wiki-entity-inserter"
+      >
+        <div class="wiki-inserter-header">
+          <div class="wiki-inserter-tabs">
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'wiki' ? 'is-active' : ''" @click="inserterKind = 'wiki'; fetchEntities()">{{ t("wiki.insert_tab_wiki") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'item' ? 'is-active' : ''" @click="inserterKind = 'item'; fetchEntities()">{{ t("wiki.insert_tab_item") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'project' ? 'is-active' : ''" @click="inserterKind = 'project'; fetchEntities()">{{ t("wiki.insert_tab_project") }}</button>
+            <button type="button" class="wiki-filter-pill" :class="inserterKind === 'location' ? 'is-active' : ''" @click="inserterKind = 'location'; fetchEntities()">{{ t("wiki.insert_tab_location") }}</button>
+          </div>
+          <button type="button" class="btn btn-icon-compact" @click="inserterOpen = false" aria-label="{{ t('common.cancel') }}">
+            {{ icon("x", size=14) }}
+          </button>
+        </div>
+
+        <input
+          x-ref="entitySearchInput"
+          type="search"
+          x-model="inserterQuery"
+          @input.debounce.160ms="fetchEntities()"
+          placeholder="{{ t('wiki.inserter_search_placeholder') }}"
+          style="margin-bottom: 8px;"
+        >
+
+        <div class="wiki-inserter-results">
+          <template x-for="entry in inserterResults" :key="entry.token">
+            <button
+              type="button"
+              class="wiki-inserter-hit"
+              @click="insertToken(entry.token)"
+            >
+              <strong x-text="entry.label"></strong>
+              <span class="mono" x-text="entry.token"></span>
+            </button>
+          </template>
+          <div x-show="!inserterLoading && inserterResults.length === 0" style="padding: 10px; font-size: 0.82rem; color: var(--text-secondary);">
+            {{ t("wiki.inserter_empty") }}
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Spacious Split / Editor-Only / Live-Preview Workspace -->
+    <div
+      class="wiki-split-stage"
+      :class="{
+        'is-split': viewMode === 'split',
+        'is-editor-only': viewMode === 'editor',
+        'is-preview-only': viewMode === 'preview'
+      }"
+    >
+      <div class="panel wiki-editor-pane" x-show="viewMode !== 'preview'">
+        <label for="wiki-markdown-textarea" class="visually-hidden">{{ t("wiki.markdown_body_label") }}</label>
+        <textarea
+          x-ref="mdTextarea"
+          id="wiki-markdown-textarea"
+          name="body"
+          class="wiki-markdown-textarea mono"
+          placeholder="{{ t('wiki.markdown_placeholder') }}"
+          @keydown="onTextareaKeydown($event)"
+          @input="onTextareaInput($event)"
+        >{{ form_body }}</textarea>
+      </div>
+
+      <div class="panel wiki-preview-pane" x-show="viewMode !== 'editor'">
+        <div class="wiki-preview-pane-header">
+          <span class="mono">{{ t("wiki.live_preview_label") }}</span>
+        </div>
+        <div
+          x-ref="previewTarget"
+          id="wiki-live-preview-body"
+          @click="onPreviewClick($event)"
+        >
+          {% include "partials/wiki_rendered_content.html" %}
+        </div>
+      </div>
+    </div>
+  </form>
+
+  {% include "partials/wiki_missing_link_dialog.html" %}
+</div>
+{% endblock %}

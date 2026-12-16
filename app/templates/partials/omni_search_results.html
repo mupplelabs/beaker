@@ -1,6 +1,6 @@
 {% if not q %}
   {# Empty query -> quick pills remain visible in parent panel #}
-{% elif not matched_locations and not matched_items %}
+{% elif not matched_locations and not matched_items and not (matched_wiki | default([])) %}
   <div style="padding: 14px 16px; font-size: 0.86rem; color: var(--text-secondary);">
     {{ t("nav.omni_empty", q=q) }}
   </div>
@@ -8,15 +8,24 @@
   {% if matched_locations %}
     <div class="omni-group-title">{{ t("nav.omni_bins_heading") }}</div>
     {% for loc in matched_locations %}
+      {% set _ml_spot = loc_spotlights.get(loc.id) if (loc_spotlights is defined and loc_spotlights) else None %}
       <a href="/locations/{{ loc.id }}" class="omni-hit" @click="closeOmni()">
-        <div style="min-width: 0;">
-          <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
-            {{ icon("archive", size=15) }}
-            <span>{{ loc_crumbs.get(loc.id, loc.name) }}</span>
-          </div>
-          {% if loc.description %}
-            <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ loc.description }}</div>
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+          {% if _ml_spot %}
+            {% set _spot = _ml_spot %}
+            {% set _spot_compact = true %}
+            {% set _spot_uid = "omni-loc-" ~ loc.id %}
+            {% include "partials/location_spotlight.html" %}
           {% endif %}
+          <div style="min-width: 0;">
+            <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
+              {{ icon("archive", size=15) }}
+              <span>{{ loc_crumbs.get(loc.id, loc.name) }}</span>
+            </div>
+            {% if loc.description %}
+              <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ loc.description }}</div>
+            {% endif %}
+          </div>
         </div>
         <span class="badge mono" style="flex-shrink: 0;">{{ loc.code }}</span>
       </a>
@@ -27,28 +36,56 @@
     <div class="omni-group-title">{{ t("nav.omni_items_heading") }}</div>
     {% for s in matched_items %}
       {% set attrs = s.item.attributes or {} %}
+      {% set _it_spot = item_spotlights.get(s.item.id) if (item_spotlights is defined and item_spotlights) else None %}
       <a
         href="/items/{{ s.item.id }}"
         class="omni-hit"
         @click.prevent="openItemDrawer({{ s.item.id }}); closeOmni()"
       >
-        <div style="min-width: 0;">
-          <div style="font-weight: 700; color: var(--text-bright);">
-            {{ s.item.name }}
-            {% if attrs.get("value") %}
-              <span class="tech-chip" style="margin-inline-start: 6px;">{{ attrs.get("value") }}</span>
-            {% endif %}
-          </div>
-          <div style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px;">
-            <span class="mono">{{ s.item.code }}</span>
-            · <span class="mono">{{ s.item.plugin_type }}</span>
-            {% if attrs.get("mpn") %} · <span class="mono">{{ attrs.get("mpn") }}</span>{% endif %}
-            {% if s.stocks %} · {{ s.stocks[0][2] }}{% endif %}
+        <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+          {% if _it_spot %}
+            {% set _spot = _it_spot %}
+            {% set _spot_compact = true %}
+            {% set _spot_uid = "omni-it-" ~ s.item.id %}
+            {% include "partials/location_spotlight.html" %}
+          {% endif %}
+          <div style="min-width: 0;">
+            <div style="font-weight: 700; color: var(--text-bright);">
+              {{ s.item.name }}
+              {% if attrs.get("value") %}
+                <span class="tech-chip" style="margin-inline-start: 6px;">{{ attrs.get("value") }}</span>
+              {% endif %}
+            </div>
+            <div style="font-size: 0.76rem; color: var(--text-secondary); margin-top: 2px;">
+              <span class="mono">{{ s.item.code }}</span>
+              · <span class="mono">{{ s.item.plugin_type }}</span>
+              {% if attrs.get("mpn") %} · <span class="mono">{{ attrs.get("mpn") }}</span>{% endif %}
+              {% if s.stocks %} · {{ s.stocks[0][2] }}{% endif %}
+            </div>
           </div>
         </div>
         <span class="badge {{ 'badge-warn' if s.is_low_stock else 'badge-ok' }} mono" style="flex-shrink: 0;">
           {{ s.total_quantity | qty }} {{ s.item.unit }}
         </span>
+      </a>
+    {% endfor %}
+  {% endif %}
+
+  {% if matched_wiki is defined and matched_wiki %}
+    <div class="omni-group-title">{{ t("nav.omni_wiki_heading") }}</div>
+    {% for wh in matched_wiki %}
+      {% set wh_href = ('/wiki/guide/' ~ wh.slug) if wh.source_type == 'user_guide' else ('/wiki/' ~ wh.slug) %}
+      <a href="{{ wh_href }}" class="omni-hit" @click="closeOmni()">
+        <div style="min-width: 0;">
+          <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
+            {{ icon("book-open", size=15) }}
+            <span>{{ wh.title }}</span>
+          </div>
+          {% if wh.snippet_html %}
+            <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">{{ wh.snippet_html | safe }}</div>
+          {% endif %}
+        </div>
+        <span class="badge mono" style="flex-shrink: 0;">{{ t("wiki.source_guide_badge") if wh.source_type == "user_guide" else wiki_cat_label(wh.page_type) }}</span>
       </a>
     {% endfor %}
   {% endif %}

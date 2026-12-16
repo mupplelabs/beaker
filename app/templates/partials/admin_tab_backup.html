@@ -11,7 +11,7 @@
 {% endif %}
 
 {% if error_msg %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
+  <div class="alert-banner alert-banner-amber" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ error_msg }}</span></strong>
   </div>
 {% endif %}
@@ -93,6 +93,24 @@
       <a href="/api/export/inventory.json" class="btn" style="padding: 7px 12px; min-block-size: 38px;">
         {{ icon("download", size=15) }}
         <span>{{ t("data.export_json_btn") }}</span>
+      </a>
+    </div>
+  </div>
+
+  <!-- Row 1b: Standardized Component Interchange Export (CSV / JSON) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("interop.partdb_export_title") }}</span>
+      <p class="settings-row-desc">{{ t("interop.partdb_export_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <a href="/api/export/interchange.csv" class="btn" style="padding: 7px 12px; min-block-size: 38px;">
+        {{ icon("download", size=15) }}
+        <span>{{ t("interop.partdb_csv_btn") }}</span>
+      </a>
+      <a href="/api/export/interchange.json" class="btn" style="padding: 7px 12px; min-block-size: 38px;">
+        {{ icon("download", size=15) }}
+        <span>{{ t("interop.partdb_json_btn") }}</span>
       </a>
     </div>
   </div>

@@ -1,0 +1,17 @@
+{% if partlens_test_outcome %}
+  {% if partlens_test_outcome.ok %}
+    <div class="alert-banner alert-banner-emerald" role="status" data-testid="partlens-test-ok" style="margin: 0;">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("check-circle", size=16) }}
+        <span>{{ t("admin.test_ok_badge") }}: {{ partlens_test_outcome.message }}</span>
+      </strong>
+    </div>
+  {% else %}
+    <div class="alert-banner alert-banner-amber" role="alert" data-testid="partlens-test-fail" style="margin: 0;">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("alert-triangle", size=16) }}
+        <span>{{ t("admin.test_fail_badge") }}: {{ partlens_test_outcome.message }}</span>
+      </strong>
+    </div>
+  {% endif %}
+{% endif %}

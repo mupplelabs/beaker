@@ -151,6 +151,34 @@ class PluginLoaderService:
     def get_plugin(self, domain: str) -> PluginManifest | None:
         return self._plugins.get((domain or "").strip().lower())
 
+    def get_table_columns(
+        self,
+        domain: str,
+        t: Any = None,
+    ) -> list[dict[str, Any]]:
+        """Return manifest-driven attributes flagged show_in_table=True for dynamic inventory rendering."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return []
+        translator = t if callable(t) else (lambda k, **_kw: k)
+        cols: list[dict[str, Any]] = []
+        for attr in plugin.attributes:
+            if not attr.show_in_table:
+                continue
+            lbl = translator(attr.label_key) if attr.label_key else attr.key
+            if not lbl or lbl == attr.label_key:
+                lbl = attr.key.replace("_", " ").title()
+            cols.append(
+                {
+                    "key": attr.key,
+                    "label": lbl,
+                    "type": attr.attr_type,
+                    "is_footprint": attr.attr_type == "footprint"
+                    or attr.key in ("package", "footprint"),
+                }
+            )
+        return cols
+
     def load_prompt_template(self, domain: str = "electronics") -> str | None:
         plugin = self.get_plugin(domain)
         if plugin and plugin.prompt_path.exists():

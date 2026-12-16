@@ -1,0 +1,31 @@
+{# Inline Pick-by-Light feedback (HTMX swap target). Expects `hw_results`: list[HardwareTriggerResult]. #}
+{% set _ok = hw_results | selectattr("ok") | list %}
+{% set _failed = hw_results | rejectattr("ok") | list %}
+<span class="hw-trigger-result" role="status" aria-live="polite" style="display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.8rem;">
+  {% if _ok %}
+    <span class="badge badge-ok">
+      {{ icon("check", size=13) }}
+      <span>
+        {% if _ok[0].action == "off" %}
+          {{ t("hardware.result_off", count=_ok | length) }}
+        {% else %}
+          {{ t("hardware.result_on", count=_ok | length) }}
+        {% endif %}
+      </span>
+    </span>
+  {% endif %}
+  {% for r in _failed %}
+    <span class="badge {{ 'badge-warn' if r.message in ('not_configured', 'not_found') else 'badge-danger' }}" title="{{ r.endpoint }}">
+      {{ icon("alert-triangle", size=13) }}
+      <span>
+        {% if r.message == "not_configured" %}
+          {{ t("hardware.result_not_configured") }}
+        {% elif r.message == "not_found" %}
+          {{ t("hardware.result_not_found") }}
+        {% else %}
+          {{ t("hardware.result_failed", reason=r.message) }}
+        {% endif %}
+      </span>
+    </span>
+  {% endfor %}
+</span>

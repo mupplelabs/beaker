@@ -1,0 +1,128 @@
+<div class="wiki-rendered-stage" data-testid="wiki-rendered-stage">
+  {% if rendered_html %}
+    <div class="wiki-prose">
+      {{ rendered_html | safe }}
+    </div>
+  {% else %}
+    <p class="wiki-empty-prose">{{ t("wiki.preview_empty") }}</p>
+  {% endif %}
+
+  {% if entity_cards and (entity_cards.items or entity_cards.locations or entity_cards.projects) %}
+    <section class="wiki-entities-panel" aria-label="{{ t('wiki.referenced_entities_heading') }}" data-testid="wiki-entity-cards">
+      <div class="wiki-section-heading">
+        {{ icon("link", size=15) }}
+        <span>{{ t("wiki.referenced_entities_heading") }}</span>
+      </div>
+
+      <div class="wiki-entity-cards-grid">
+        {% for summ in entity_cards.items %}
+          {% set it = summ.item %}
+          {% set it_attrs = it.attributes or {} %}
+          <div class="wiki-entity-card" data-entity-card="item" data-item-id="{{ it.id }}">
+            <div class="wiki-entity-card-top">
+              <div style="min-inline-size: 0; flex: 1;">
+                <div class="wiki-entity-card-kicker mono">
+                  {{ icon("package", size=13) }}
+                  <span>{{ it.code or ("ITEM #" ~ it.id) }}</span>
+                  {% if it_attrs.get("mpn") %}· <span>{{ it_attrs.get("mpn") }}</span>{% endif %}
+                </div>
+                <a
+                  href="/items/{{ it.id }}"
+                  class="wiki-entity-card-title"
+                  @click.prevent="openItemDrawer({{ it.id }})"
+                >{{ it.name }}</a>
+                {% if summ.stocks %}
+                  <div class="wiki-entity-card-sub">
+                    {{ icon("archive", size=12) }}
+                    <a href="/locations/{{ summ.stocks[0][1].id }}">{{ summ.stocks[0][2] }}</a>
+                  </div>
+                {% endif %}
+              </div>
+              <span class="badge {{ 'badge-warn' if summ.is_low_stock else 'badge-ok' }} mono">
+                {{ summ.total_quantity | qty }} {{ it.unit }}
+              </span>
+            </div>
+
+            <div class="wiki-entity-card-actions">
+              <button
+                type="button"
+                class="btn"
+                style="padding: 6px 10px; font-size: 0.78rem; min-block-size: var(--touch-min);"
+                @click="openItemDrawer({{ it.id }})"
+              >
+                {{ icon("eye", size=14) }}
+                <span>{{ t("wiki.open_part_drawer") }}</span>
+              </button>
+
+              {% if summ.stocks %}
+                {% set _pbl_loc = summ.stocks[0][1] %}
+                {% set _pbl_scope = "wiki-item-" ~ it.id %}
+                {% set _pbl_compact = true %}
+                {% include "partials/pick_by_light_button.html" %}
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+
+        {% for loc, crumb, _hw_ok in entity_cards.locations %}
+          <div class="wiki-entity-card" data-entity-card="location" data-location-id="{{ loc.id }}">
+            <div class="wiki-entity-card-top">
+              <div style="min-inline-size: 0; flex: 1;">
+                <div class="wiki-entity-card-kicker mono">
+                  {{ icon("archive", size=13) }}
+                  <span>{{ loc.code or ("BIN #" ~ loc.id) }}</span>
+                </div>
+                <a href="/locations/{{ loc.id }}" class="wiki-entity-card-title">{{ crumb }}</a>
+                {% if loc.description %}
+                  <div class="wiki-entity-card-sub">{{ loc.description }}</div>
+                {% endif %}
+              </div>
+            </div>
+            <div class="wiki-entity-card-actions">
+              <a
+                href="/locations/{{ loc.id }}"
+                class="btn"
+                style="padding: 6px 10px; font-size: 0.78rem; min-block-size: var(--touch-min);"
+              >
+                {{ icon("arrow-up-right", size=14) }}
+                <span>{{ t("wiki.open_bin_btn") }}</span>
+              </a>
+              {% set _pbl_loc = loc %}
+              {% set _pbl_scope = "wiki-loc-" ~ loc.id %}
+              {% set _pbl_compact = true %}
+              {% include "partials/pick_by_light_button.html" %}
+            </div>
+          </div>
+        {% endfor %}
+
+        {% for proj in entity_cards.projects %}
+          <div class="wiki-entity-card" data-entity-card="project" data-project-id="{{ proj.id }}">
+            <div class="wiki-entity-card-top">
+              <div style="min-inline-size: 0; flex: 1;">
+                <div class="wiki-entity-card-kicker mono">
+                  {{ icon("clipboard-list", size=13) }}
+                  <span>PROJECT #{{ proj.id }}</span>
+                </div>
+                <a href="/projects/{{ proj.id }}" class="wiki-entity-card-title">{{ proj.name }}</a>
+                {% if proj.description %}
+                  <div class="wiki-entity-card-sub">{{ proj.description }}</div>
+                {% endif %}
+              </div>
+              <span class="badge badge-info mono">{{ t("projects.status_" ~ proj.status.value) }}</span>
+            </div>
+            <div class="wiki-entity-card-actions">
+              <a
+                href="/projects/{{ proj.id }}"
+                class="btn"
+                style="padding: 6px 10px; font-size: 0.78rem; min-block-size: var(--touch-min);"
+              >
+                {{ icon("arrow-up-right", size=14) }}
+                <span>{{ t("wiki.open_project_btn") }}</span>
+              </a>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+</div>

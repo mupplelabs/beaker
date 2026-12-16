@@ -13,7 +13,7 @@
 </div>
 
 <div
-  x-data='adminTabs({{ active_tab | tojson }}, {{ allowed_tabs | tojson }})'
+  x-data='adminTabs({{ active_tab | tojson }}, {{ allowed_tabs | tojson }}, {{ active_users_subtab | tojson }}, {{ allowed_users_subtabs | tojson }})'
   @open-theme-studio.window="openThemeStudio()"
   @keydown.escape.window="if (document.getElementById('beaker-swatch-popover')?.dataset.open === '1') { $dispatch('close-beaker-swatch'); } else if (themeStudioOpen) { closeThemeStudio(); }"
 >
@@ -127,6 +127,86 @@
           <span>{{ t("admin.tab_backup") }}</span>
         </button>
       {% endif %}
+
+      {% if "hardware" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-hardware"
+          aria-controls="admin-tabpanel-hardware"
+          data-tab-key="hardware"
+          class="admin-nav-item"
+          :class="activeTab === 'hardware' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'hardware' else 'false' }}"
+          :aria-selected="activeTab === 'hardware' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'hardware' else '-1' }}"
+          :tabindex="activeTab === 'hardware' ? '0' : '-1'"
+          @click.prevent="selectTab('hardware', false)"
+        >
+          {{ icon("lightbulb", size=16) }}
+          <span>{{ t("admin.tab_hardware") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "partlens" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-partlens"
+          aria-controls="admin-tabpanel-partlens"
+          data-tab-key="partlens"
+          class="admin-nav-item"
+          :class="activeTab === 'partlens' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'partlens' else 'false' }}"
+          :aria-selected="activeTab === 'partlens' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'partlens' else '-1' }}"
+          :tabindex="activeTab === 'partlens' ? '0' : '-1'"
+          @click.prevent="selectTab('partlens', false)"
+        >
+          {{ icon("database", size=16) }}
+          <span>{{ t("admin.tab_partlens") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "users" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-users"
+          aria-controls="admin-tabpanel-users"
+          data-tab-key="users"
+          class="admin-nav-item"
+          :class="activeTab === 'users' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'users' else 'false' }}"
+          :aria-selected="activeTab === 'users' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'users' else '-1' }}"
+          :tabindex="activeTab === 'users' ? '0' : '-1'"
+          @click.prevent="selectTab('users', false)"
+        >
+          {{ icon("users", size=16) }}
+          <span>{{ t("admin.tab_users") }}</span>
+        </button>
+      {% endif %}
+
+      {% if "plugins" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-plugins"
+          aria-controls="admin-tabpanel-plugins"
+          data-tab-key="plugins"
+          class="admin-nav-item"
+          :class="activeTab === 'plugins' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'plugins' else 'false' }}"
+          :aria-selected="activeTab === 'plugins' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'plugins' else '-1' }}"
+          :tabindex="activeTab === 'plugins' ? '0' : '-1'"
+          @click.prevent="selectTab('plugins', false)"
+        >
+          {{ icon("plug", size=16) }}
+          <span>{{ t("admin.tab_plugins") }}</span>
+        </button>
+      {% endif %}
     </aside>
 
     <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
@@ -137,6 +217,10 @@
       {% set full_translated = translated_count %}
       {% set full_backup = backup_created %}
       {% set full_imported = imported_count %}
+      {% set full_open_create_user = open_create_user_modal %}
+      {% set full_open_create_role = open_create_role_modal %}
+      {% set full_edit_user_id = edit_user_id %}
+      {% set full_open_role_id = open_role_id %}
 
       {% if "kiosk" in allowed_tabs %}
         <div
@@ -222,6 +306,161 @@
             {% set backup_created = full_backup if active_tab == "backup" else "" %}
             {% set imported_count = full_imported if active_tab == "backup" else none %}
             {% include "partials/admin_tab_backup.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "hardware" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-hardware"
+          role="tabpanel"
+          aria-labelledby="admin-tab-hardware"
+          data-tab-key="hardware"
+          x-show="activeTab === 'hardware'"
+          {% if active_tab != "hardware" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-hardware">
+            {% set saved = full_saved if active_tab == "hardware" else "" %}
+            {% set error_msg = full_error if active_tab == "hardware" else "" %}
+            {% include "partials/admin_tab_hardware.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "partlens" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-partlens"
+          role="tabpanel"
+          aria-labelledby="admin-tab-partlens"
+          data-tab-key="partlens"
+          x-show="activeTab === 'partlens'"
+          {% if active_tab != "partlens" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-partlens">
+            {% set saved = full_saved if active_tab == "partlens" else "" %}
+            {% set error_msg = full_error if active_tab == "partlens" else "" %}
+            {% include "partials/admin_tab_partlens.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "users" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-users"
+          role="tabpanel"
+          aria-labelledby="admin-tab-users"
+          data-tab-key="users"
+          x-show="activeTab === 'users'"
+          {% if active_tab != "users" %}x-cloak{% endif %}
+        >
+          <!-- Horizontal RBAC-Filtered Sub-Tabs: Users & Kiosk PINs | Roles & Permissions -->
+          <div
+            id="admin-users-subtablist"
+            data-testid="admin-users-subtablist"
+            role="tablist"
+            aria-label="{{ t('admin.tab_users') }}"
+            class="admin-tablist"
+            style="margin-block-end: 16px;"
+            @keydown="onUsersSubTabKeydown($event)"
+          >
+            {% if "users" in allowed_users_subtabs %}
+              <button
+                type="button"
+                role="tab"
+                id="admin-subtab-users"
+                data-testid="admin-subtab-users"
+                data-subtab-key="users"
+                aria-controls="admin-subpanel-users"
+                class="admin-tab-btn"
+                :class="usersSubTab === 'users' ? 'is-active' : ''"
+                aria-selected="{{ 'true' if active_users_subtab == 'users' else 'false' }}"
+                :aria-selected="usersSubTab === 'users' ? 'true' : 'false'"
+                tabindex="{{ '0' if active_users_subtab == 'users' else '-1' }}"
+                :tabindex="usersSubTab === 'users' ? '0' : '-1'"
+                @click.prevent="selectUsersSubTab('users', false)"
+              >
+                {{ icon("users", size=16) }}
+                <span>{{ t("admin.subtab_users") }}</span>
+                <span id="admin-subtab-users-count" class="project-tab-counter mono">{{ admin_users | length }}</span>
+              </button>
+            {% endif %}
+
+            {% if "roles" in allowed_users_subtabs %}
+              <button
+                type="button"
+                role="tab"
+                id="admin-subtab-roles"
+                data-testid="admin-subtab-roles"
+                data-subtab-key="roles"
+                aria-controls="admin-subpanel-roles"
+                class="admin-tab-btn"
+                :class="usersSubTab === 'roles' ? 'is-active' : ''"
+                aria-selected="{{ 'true' if active_users_subtab == 'roles' else 'false' }}"
+                :aria-selected="usersSubTab === 'roles' ? 'true' : 'false'"
+                tabindex="{{ '0' if active_users_subtab == 'roles' else '-1' }}"
+                :tabindex="usersSubTab === 'roles' ? '0' : '-1'"
+                @click.prevent="selectUsersSubTab('roles', false)"
+              >
+                {{ icon("shield", size=16) }}
+                <span>{{ t("admin.subtab_roles") }}</span>
+                <span id="admin-subtab-roles-count" class="project-tab-counter mono">{{ admin_roles | length }}</span>
+              </button>
+            {% endif %}
+          </div>
+
+          {% if "users" in allowed_users_subtabs %}
+            <div
+              id="admin-subpanel-users"
+              role="tabpanel"
+              aria-labelledby="admin-subtab-users"
+              data-subtab-key="users"
+              x-show="usersSubTab === 'users'"
+              {% if active_users_subtab != "users" %}x-cloak{% endif %}
+            >
+              <div id="admin-pane-users">
+                {% set saved = full_saved if (active_tab == "users" and active_users_subtab == "users") else "" %}
+                {% set error_msg = full_error if (active_tab == "users" and active_users_subtab == "users") else "" %}
+                {% set open_create_user_modal = full_open_create_user if (active_tab == "users" and active_users_subtab == "users") else false %}
+                {% set edit_user_id = full_edit_user_id if (active_tab == "users" and active_users_subtab == "users") else none %}
+                {% include "partials/admin_tab_users.html" %}
+              </div>
+            </div>
+          {% endif %}
+
+          {% if "roles" in allowed_users_subtabs %}
+            <div
+              id="admin-subpanel-roles"
+              role="tabpanel"
+              aria-labelledby="admin-subtab-roles"
+              data-subtab-key="roles"
+              x-show="usersSubTab === 'roles'"
+              {% if active_users_subtab != "roles" %}x-cloak{% endif %}
+            >
+              <div id="admin-pane-roles">
+                {% set saved = full_saved if (active_tab == "users" and active_users_subtab == "roles") else "" %}
+                {% set error_msg = full_error if (active_tab == "users" and active_users_subtab == "roles") else "" %}
+                {% set open_create_role_modal = full_open_create_role if (active_tab == "users" and active_users_subtab == "roles") else false %}
+                {% set open_role_id = full_open_role_id if (active_tab == "users" and active_users_subtab == "roles") else none %}
+                {% include "partials/admin_tab_roles.html" %}
+              </div>
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      {% if "plugins" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-plugins"
+          role="tabpanel"
+          aria-labelledby="admin-tab-plugins"
+          data-tab-key="plugins"
+          x-show="activeTab === 'plugins'"
+          {% if active_tab != "plugins" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-plugins">
+            {% set saved = full_saved if active_tab == "plugins" else "" %}
+            {% set error_msg = full_error if active_tab == "plugins" else "" %}
+            {% include "partials/admin_tab_plugins.html" %}
           </div>
         </div>
       {% endif %}

@@ -17,6 +17,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
+import jinja2
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
@@ -24,31 +25,59 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import Category, Item, ItemStock, RestockStatus, StorageLocation, TransactionReason
+from app.models import (
+    AiUsageLog,
+    Category,
+    FillLevel,
+    Item,
+    ItemPreviewMode,
+    ItemStock,
+    LocationHierarchyType,
+    LocationType,
+    RestockStatus,
+    StorageLocation,
+    TransactionReason,
+    WikiPage,
+    WikiTargetType,
+)
 from app.schemas.llm import CropAnalyzeRequest, DetectedBox, LLMCaptureResult
 from app.services.llm_service import CaptureInferenceOutcome
 from app.services import (
+    ALL_PERMISSIONS,
     AiJobService,
+    AuthError,
+    AuthService,
+    AvatarService,
     BackupService,
     CurrentUserContext,
+    FLASH_COOKIE_NAME,
     ImageService,
+    InvalidCredentialsError,
     InventoryService,
     LLMService,
+    LocationHardwareService,
     LocationHasStockError,
+    PINRateLimitError,
     PartLensSyncService,
     ProcessedCaptureImage,
     QrService,
     RestockService,
+    SetupAlreadyCompletedError,
     SettingsService,
+    enforce_plugin_write_access,
     get_current_user,
+    get_dashboard_widget_loader_service,
     get_footprint_service,
     get_i18n_service,
     get_plugin_loader_service,
     get_theme_loader_service,
     get_tool_loader_service,
+    normalize_plugin_domain,
     render_icon,
     require_any_permission,
     require_permission,
+    WikiAccessService,
+    WikiIndexService,
 )
 from app.services.backup_service import IMPORTABLE_FIELDS
 from app.services.i18n_service import LOCALE_COOKIE_NAME
@@ -73,10 +102,33 @@ def _new_guru_code() -> str:
     return f"{h[:8]}.{h[8:16]}"
 
 
+@jinja2.pass_context
+def _jinja_can(ctx: Any, permission: str) -> bool:
+    cu = ctx.get("current_user")
+    if cu is None:
+        return False
+    if hasattr(cu, "has_permission"):
+        return bool(cu.has_permission(permission))
+    role = getattr(cu, "role", None)
+    perms = set((getattr(role, "permissions", None) or []) if role is not None else [])
+    return "system:admin" in perms or permission in perms
+
+
+def _jinja_user_avatar(*args: Any, **kwargs: Any) -> Any:
+    return templates.env.get_template("macros/avatar.html").module.user_avatar(*args, **kwargs)
+
+
 templates.env.filters["qty"] = _format_qty
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
 templates.env.globals["new_guru_code"] = _new_guru_code
+templates.env.globals["can"] = _jinja_can
+templates.env.globals["avatar_user_info"] = AvatarService.extract_user_info
+templates.env.globals["avatar_preset_svg"] = AvatarService.render_preset_svg
+templates.env.globals["avatar_uploaded_svg"] = AvatarService.render_uploaded_svg
+templates.env.globals["avatar_presets"] = AvatarService.list_presets
+templates.env.globals["avatar_color_swatches"] = AvatarService.list_color_swatches
+templates.env.globals["user_avatar"] = _jinja_user_avatar
 
 
 async def _resolve_view_locale(
@@ -102,6 +154,9 @@ async def _base_context(
     settings = get_settings()
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
     llm_cfg = await SettingsService.get_effective_llm_config(session)
+    partlens_cfg = await SettingsService.get_effective_partlens_config(session)
+    plugin_states = await SettingsService.get_plugin_states(session)
+    disabled_domains = {k for k, v in plugin_states.items() if not v}
     i18n = get_i18n_service()
     locale = i18n.resolve_locale(
         request=request,
@@ -129,6 +184,29 @@ async def _base_context(
         domain_counts[norm_k] = domain_counts.get(norm_k, 0) + int(d_cnt or 0)
 
     total_bins_q = (await session.execute(select(func.count(StorageLocation.id)))).scalar_one()
+    if WikiAccessService._is_unrestricted(current_user):
+        total_wiki_q = (await session.execute(select(func.count(WikiPage.slug)))).scalar_one()
+    else:
+        all_wiki_rows = list((await session.execute(select(WikiPage))).scalars().all())
+        total_wiki_q = len(
+            await WikiAccessService.filter_readable_pages(session, all_wiki_rows, current_user)
+        )
+    wiki_categories_list = await WikiIndexService.list_categories(session)
+    wiki_category_labels: dict[str, str] = {
+        c.slug: c.display_name(locale) for c in wiki_categories_list
+    }
+
+    def _wiki_cat_label(raw_slug: str | None) -> str:
+        key = (raw_slug or "").strip().lower()
+        if key in wiki_category_labels:
+            return wiki_category_labels[key]
+        return wiki_category_labels.get("general") or t_fn("wiki.type_general")
+
+    can_manage_wiki_categories = current_user.role.name != "guest" and current_user.has_any_permission(
+        "wiki:manage_categories",
+        "wiki:write",
+        "system:admin",
+    )
     fp_srv = get_footprint_service()
     active_ai_job = AiJobService.get_running_job_for_user(current_user.id)
     pending_review_job = None
@@ -147,9 +225,19 @@ async def _base_context(
         "system:admin",
         "location:manage",
         "ai:approve_category",
+        "hardware:configure",
+        "user:manage",
+        "role:manage",
+        "dataset:contribute",
     )
     can_manage_locations = current_user.has_permission("location:manage")
     can_update_items = current_user.has_any_permission("item:update", "location:manage")
+    can_create_items = current_user.has_permission("item:create")
+    can_adjust_stock = current_user.has_permission("stock:adjust")
+    can_trigger_hardware = current_user.has_permission("hardware:trigger")
+    can_configure_hardware = current_user.has_permission("hardware:configure")
+    can_use_projects = current_user.has_permission("project:use")
+    can_view_projects = current_user.has_any_permission("project:read", "project:use", "project:read_public")
     kiosk_qp = request.query_params.get("kiosk", "").strip().lower()
     if kiosk_qp in ("1", "true", "yes", "on"):
         force_kiosk_mode = True
@@ -159,14 +247,38 @@ async def _base_context(
         force_kiosk_mode = kiosk_cfg.kiosk_force_touch_mode
 
     theme_loader = get_theme_loader_service()
+    raw_user_theme = (
+        (current_user.user.theme_preference or "").strip().lower()
+        if (current_user.is_authenticated and current_user.username != "guest")
+        else ""
+    )
+    resolved_user_theme = (
+        raw_user_theme
+        if (raw_user_theme and theme_loader.is_valid_theme_choice(raw_user_theme))
+        else None
+    )
     theme_ctx = theme_loader.resolve_theme_context(
-        kiosk_cfg.kiosk_default_theme,
+        resolved_user_theme or kiosk_cfg.kiosk_default_theme,
         global_error_style=kiosk_cfg.error_banner_style,
     )
+
+    auth_flash_message = ""
+    raw_flash = request.cookies.get(FLASH_COOKIE_NAME)
+    if raw_flash:
+        request.state.beaker_clear_flash_cookie = True
+        flash_data = AuthService.decode_flash_cookie(raw_flash)
+        if flash_data and flash_data.get("type") == "forbidden":
+            blocked_path = str(flash_data.get("path") or "").strip()
+            auth_flash_message = (
+                t_fn("auth.forbidden_redirect_toast", path=blocked_path)
+                if blocked_path
+                else t_fn("auth.forbidden_redirect_toast_generic")
+            )
 
     ctx: dict[str, Any] = {
         "request": request,
         "current_user": current_user,
+        "auth_flash_message": auth_flash_message,
         "locale": locale,
         "t": t_fn,
         "t_en": i18n.make_translator("en"),
@@ -174,6 +286,7 @@ async def _base_context(
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
         "theme_ctx": theme_ctx,
+        "user_theme_preference": resolved_user_theme,
         "theme_registry_json": json.dumps(theme_ctx["theme_registry"], ensure_ascii=False),
         "custom_themes": theme_ctx["custom_themes"],
         "builtin_themes": theme_ctx["builtin_themes"],
@@ -182,9 +295,20 @@ async def _base_context(
         "llm_initial_models": LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model),
         "auto_llm_on_empty_prescan": llm_cfg.auto_llm_on_empty_prescan,
         "force_kiosk_mode": force_kiosk_mode,
+        "can": current_user.has_permission,
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
         "can_update_items": can_update_items,
+        "can_create_items": can_create_items,
+        "can_adjust_stock": can_adjust_stock,
+        "can_trigger_hardware": can_trigger_hardware,
+        "can_configure_hardware": can_configure_hardware,
+        "can_use_projects": can_use_projects,
+        "can_view_projects": can_view_projects,
+        "can_manage_wiki_categories": can_manage_wiki_categories,
+        "wiki_categories": wiki_categories_list,
+        "wiki_category_labels": wiki_category_labels,
+        "wiki_cat_label": _wiki_cat_label,
         "active_nav": active_nav,
         "active_ai_job": active_ai_job,
         "ai_job_running": active_ai_job is not None,
@@ -195,17 +319,103 @@ async def _base_context(
         "electronics_item_count": domain_counts["electronics"],
         "domain_counts": domain_counts,
         "global_bin_count": int(total_bins_q or 0),
+        "wiki_page_count": int(total_wiki_q or 0),
         "footprint_total": fp_srv.total_count,
         "footprint_images": fp_srv.image_count,
-        "loaded_plugins": get_plugin_loader_service().list_plugins(),
+        "partlens_enabled": partlens_cfg.enabled,
+        "plugin_states": plugin_states,
+        "can_write_plugin": (
+            lambda dom: plugin_states.get(normalize_plugin_domain(dom), True)
+            and current_user.can_access_plugin(dom)
+        ),
+        "loaded_plugins": [
+            p
+            for p in get_plugin_loader_service().list_plugins()
+            if plugin_states.get(p.name, True)
+        ],
         "workbench_tools": get_tool_loader_service().build_drawer_tools_context(
             user=current_user,
             t=t_fn,
             locale=locale,
+            disabled_domains=disabled_domains,
         ),
     }
     ctx.update(extra)
     return ctx
+
+
+async def _render_forbidden_view(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    required_permission: str | None = None,
+    detail: str | None = None,
+    active_nav: str = "dashboard",
+) -> HTMLResponse:
+    eff_detail = detail or (
+        f"Missing required permission: {required_permission}"
+        if required_permission
+        else "Forbidden"
+    )
+    accept = (request.headers.get("accept") or "").lower()
+    if request.headers.get("HX-Request") == "true" or "application/json" in accept:
+        raise HTTPException(status_code=403, detail=eff_detail)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav=active_nav,
+        required_permission=required_permission,
+        forbidden_detail=eff_detail,
+    )
+    return templates.TemplateResponse(
+        request,
+        "forbidden.html",
+        ctx,
+        status_code=403,
+        headers={"X-Error-Detail": eff_detail},
+    )
+
+
+def _safe_next_url(raw_next: str | None, fallback: str = "/") -> str:
+    cand = (raw_next or "").strip()
+    if not cand or not cand.startswith("/") or cand.startswith("//"):
+        return fallback
+    parsed = urlsplit(cand)
+    if parsed.scheme or parsed.netloc:
+        return fallback
+    return cand
+
+
+def _safe_auth_next_url(raw_next: str | None, fallback: str = "/") -> str:
+    safe_next = _safe_next_url(raw_next, fallback=fallback)
+    if urlsplit(safe_next).path in ("/login", "/setup"):
+        return fallback
+    return safe_next
+
+
+async def _enforce_view_item_write(
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    item_id: int,
+) -> Item:
+    item = await session.get(Item, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+    return item
+
+
+def _location_filter_group(loc: StorageLocation) -> str:
+    ht = InventoryService.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+    if ht == LocationHierarchyType.ROOM:
+        return "room"
+    if ht == LocationHierarchyType.COLLECTION or loc.location_type == LocationType.COLLECTION:
+        return "collection"
+    if ht in (LocationHierarchyType.CABINET, LocationHierarchyType.SHELF):
+        return "cabinet"
+    return "bin"
 
 
 async def _build_location_master_detail_data(
@@ -236,35 +446,115 @@ async def _build_location_master_detail_data(
     for bucket in children_map.values():
         bucket.sort(key=lambda x: x.name.lower())
 
+    descendant_ids_by_loc: dict[int, list[int]] = {}
+    aggregate_counts_by_loc: dict[int, int] = {}
+    memo_guard: set[int] = set()
+
+    def _collect_subtree(loc_id: int) -> tuple[list[int], int]:
+        if loc_id in descendant_ids_by_loc:
+            return descendant_ids_by_loc[loc_id], aggregate_counts_by_loc[loc_id]
+        if loc_id in memo_guard:
+            return [], counts_by_loc.get(loc_id, 0)
+        memo_guard.add(loc_id)
+        desc: list[int] = []
+        agg = counts_by_loc.get(loc_id, 0)
+        for ch in children_map.get(loc_id, []):
+            if ch.id is None:
+                continue
+            desc.append(ch.id)
+            sub_desc, sub_agg = _collect_subtree(ch.id)
+            desc.extend(sub_desc)
+            agg += sub_agg
+        descendant_ids_by_loc[loc_id] = desc
+        aggregate_counts_by_loc[loc_id] = agg
+        return desc, agg
+
+    for lid in by_id:
+        _collect_subtree(lid)
+
     tree_nodes: list[dict[str, Any]] = []
+    tree_nodes_client: list[dict[str, Any]] = []
     visited: set[int] = set()
 
-    def _walk(parent_id: int | None, depth: int) -> None:
+    def _walk(parent_id: int | None, depth: int, ancestors: list[int]) -> None:
         for node in children_map.get(parent_id, []):
             if node.id is None or node.id in visited:
                 continue
             visited.add(node.id)
             kids = children_map.get(node.id, [])
+            ht = InventoryService.coerce_hierarchy_type(node.hierarchy_type) or LocationHierarchyType.CABINET
+            fgroup = _location_filter_group(node)
+            crumb_str = loc_crumbs.get(node.id, node.name)
+            search_hay = f"{node.name} {node.code or ''} {node.description or ''} {crumb_str}".lower()
+            desc_ids = descendant_ids_by_loc.get(node.id, [])
+            agg_cnt = aggregate_counts_by_loc.get(node.id, counts_by_loc.get(node.id, 0))
             tree_nodes.append(
                 {
                     "loc": node,
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "ancestor_ids": list(ancestors),
+                    "descendant_ids": desc_ids,
                     "depth": depth,
                     "has_children": bool(kids),
-                    "item_count": counts_by_loc.get(node.id, 0),
+                    "child_count": len(kids),
+                    "direct_item_count": counts_by_loc.get(node.id, 0),
+                    "item_count": agg_cnt,
+                    "hierarchy_type": ht.value,
+                    "filter_group": fgroup,
+                    "breadcrumb": crumb_str,
+                    "search_text": search_hay,
                 }
             )
-            _walk(node.id, depth + 1)
+            tree_nodes_client.append(
+                {
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "ancestors": list(ancestors),
+                    "descendants": desc_ids,
+                    "group": fgroup,
+                    "htype": ht.value,
+                    "q": search_hay,
+                }
+            )
+            _walk(node.id, depth + 1, [*ancestors, node.id])
 
-    _walk(None, 0)
+    _walk(None, 0, [])
     # Include any orphaned nodes defensively
     for loc in locations:
         if loc.id is not None and loc.id not in visited:
+            ht = InventoryService.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+            fgroup = _location_filter_group(loc)
+            crumb_str = loc_crumbs.get(loc.id, loc.name)
+            search_hay = f"{loc.name} {loc.code or ''} {loc.description or ''} {crumb_str}".lower()
+            agg_cnt = aggregate_counts_by_loc.get(loc.id, counts_by_loc.get(loc.id, 0))
             tree_nodes.append(
                 {
                     "loc": loc,
+                    "id": loc.id,
+                    "parent_id": None,
+                    "ancestor_ids": [],
+                    "descendant_ids": [],
                     "depth": 0,
                     "has_children": False,
-                    "item_count": counts_by_loc.get(loc.id, 0),
+                    "child_count": 0,
+                    "direct_item_count": counts_by_loc.get(loc.id, 0),
+                    "item_count": agg_cnt,
+                    "hierarchy_type": ht.value,
+                    "filter_group": fgroup,
+                    "breadcrumb": crumb_str,
+                    "search_text": search_hay,
+                }
+            )
+            tree_nodes_client.append(
+                {
+                    "id": loc.id,
+                    "parent_id": None,
+                    "ancestors": [],
+                    "descendants": [],
+                    "group": fgroup,
+                    "htype": ht.value,
+                    "q": search_hay,
                 }
             )
 
@@ -276,35 +566,158 @@ async def _build_location_master_detail_data(
     if selected_loc is None and tree_nodes and not require_selected:
         selected_loc = tree_nodes[0]["loc"]
 
+    selected_ancestor_ids: list[int] = []
+    if selected_loc is not None and selected_loc.id is not None:
+        curr_p = selected_loc.parent_id
+        seen_anc: set[int] = set()
+        while curr_p is not None and curr_p in by_id and curr_p not in seen_anc:
+            seen_anc.add(curr_p)
+            selected_ancestor_ids.append(curr_p)
+            curr_p = by_id[curr_p].parent_id
+        selected_ancestor_ids.reverse()
+
     child_locs: list[StorageLocation] = []
     stock_rows: list[Any] = []
+    direct_stock_rows: list[Any] = []
     qr_svg = ""
     recent_tx: list[Any] = []
     breadcrumb = ""
     excluded_parent_ids: set[int] = set()
     total_stock_qty = 0.0
+    direct_stock_qty = 0.0
+    selected_ht = "cabinet"
+    is_container = False
+    can_generate_grid = False
+    selected_spotlight: dict[str, Any] | None = None
+    cabinet_child_boxes: list[dict[str, Any]] = []
+    child_qr_previews: dict[int, str] = {}
+    valid_parent_candidates: list[StorageLocation] = []
+    parent_allows_root = True
+
     if selected_loc is not None and selected_loc.id is not None:
         sid = selected_loc.id
+        sel_ht_enum = InventoryService.coerce_hierarchy_type(selected_loc.hierarchy_type) or LocationHierarchyType.CABINET
+        selected_ht = sel_ht_enum.value
         breadcrumb = loc_crumbs.get(sid, selected_loc.name)
         child_locs = children_map.get(sid, [])
-        stock_rows = await InventoryService.get_location_stocks(session, sid, locale=locale)
+        is_container = (
+            sel_ht_enum
+            in (
+                LocationHierarchyType.ROOM,
+                LocationHierarchyType.CABINET,
+                LocationHierarchyType.SHELF,
+                LocationHierarchyType.COLLECTION,
+            )
+            or selected_loc.location_type == LocationType.COLLECTION
+            or bool(child_locs)
+        )
+        can_generate_grid = sel_ht_enum in (
+            LocationHierarchyType.CABINET,
+            LocationHierarchyType.SHELF,
+            LocationHierarchyType.COLLECTION,
+        ) or selected_loc.location_type == LocationType.COLLECTION
+
+        stock_rows = await InventoryService.get_location_stocks(
+            session,
+            sid,
+            locale=locale,
+            include_descendants=True,
+        )
+        direct_stock_rows = [r for r in stock_rows if r.location.id == sid]
         total_stock_qty = sum(float(r.stock.quantity or 0.0) for r in stock_rows)
+        direct_stock_qty = sum(float(r.stock.quantity or 0.0) for r in direct_stock_rows)
         qr_svg = QrService.generate_svg(selected_loc.code or f"BKR:LOC:{sid}", box_size=6, border=2)
         recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
-        excluded_parent_ids = {sid} | await InventoryService.get_descendant_location_ids(session, sid)
+        excluded_parent_ids = {sid} | set(descendant_ids_by_loc.get(sid, []))
+        selected_spotlight = InventoryService.resolve_location_spotlight(by_id, selected_loc)
+
+        for ch in child_locs:
+            if ch.id is None:
+                continue
+            ch_ht = InventoryService.coerce_hierarchy_type(ch.hierarchy_type) or LocationHierarchyType.BIN
+            ch_hw = ch.hardware_config or {}
+            cabinet_child_boxes.append(
+                {
+                    "id": ch.id,
+                    "name": ch.name,
+                    "code": ch.code or f"BKR:LOC:{ch.id}",
+                    "hierarchy_type": ch_ht.value,
+                    "visual_bbox": ch.visual_bbox,
+                    "item_count": aggregate_counts_by_loc.get(ch.id, counts_by_loc.get(ch.id, 0)),
+                    "pbl_mapped": bool(ch_hw.get("box") or ch_hw.get("leds")),
+                    "led_color": ch_hw.get("color") or "#00e5ff",
+                }
+            )
+            if len(child_qr_previews) < 32:
+                child_qr_previews[ch.id] = QrService.generate_svg(
+                    ch.code or f"BKR:LOC:{ch.id}",
+                    box_size=3,
+                    border=1,
+                )
+
+        for cand in locations:
+            if cand.id is None or cand.id in excluded_parent_ids:
+                continue
+            try:
+                InventoryService._validate_single_parent_pair(sel_ht_enum, cand)
+                if child_locs:
+                    temp_self = StorageLocation(
+                        id=sid,
+                        name=selected_loc.name,
+                        parent_id=cand.id,
+                        hierarchy_type=sel_ht_enum,
+                    )
+                    for sub_ch in child_locs:
+                        sub_ht = InventoryService.coerce_hierarchy_type(sub_ch.hierarchy_type) or LocationHierarchyType.BIN
+                        InventoryService._validate_single_parent_pair(
+                            sub_ht,
+                            temp_self,
+                            parent_effective_parent_id=cand.id,
+                        )
+                valid_parent_candidates.append(cand)
+            except ValueError:
+                continue
+
+    linkable_items: list[dict[str, Any]] = []
+    if selected_loc is not None and (
+        selected_loc.location_type == LocationType.COLLECTION
+        or selected_ht == LocationHierarchyType.COLLECTION.value
+    ):
+        all_it_rows = (
+            await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))
+        ).all()
+        linkable_items = [
+            {"id": int(r[0]), "code": r[1] or f"ITM-{r[0]}", "name": r[2]}
+            for r in all_it_rows
+            if r[0] is not None
+        ]
 
     return {
         "locations": locations,
         "loc_crumbs": loc_crumbs,
         "counts_by_loc": counts_by_loc,
+        "aggregate_counts_by_loc": aggregate_counts_by_loc,
         "tree_nodes": tree_nodes,
+        "tree_nodes_client": tree_nodes_client,
+        "selected_ancestor_ids": selected_ancestor_ids,
         "location": selected_loc,
         "selected_location_id": selected_loc.id if selected_loc else None,
+        "selected_hierarchy_type": selected_ht,
+        "is_container_location": is_container,
+        "can_generate_grid": can_generate_grid,
         "excluded_parent_ids": excluded_parent_ids,
+        "valid_parent_candidates": valid_parent_candidates,
+        "parent_allows_root": parent_allows_root,
         "total_stock_qty": total_stock_qty,
+        "direct_stock_qty": direct_stock_qty,
+        "direct_stock_rows": direct_stock_rows,
         "breadcrumb": breadcrumb,
         "child_locations": child_locs,
+        "cabinet_child_boxes": cabinet_child_boxes,
+        "child_qr_previews": child_qr_previews,
+        "selected_spotlight": selected_spotlight,
         "stock_rows": stock_rows,
+        "linkable_items": linkable_items,
         "qr_svg": qr_svg,
         "recent_transactions": recent_tx,
     }
@@ -331,16 +744,19 @@ async def _save_upload(upload: UploadFile | None, prefix: str = "img") -> str | 
 async def switch_language_redirect(
     locale: str,
     next_url: str = Query(default="/", alias="next"),
-    _current_user: CurrentUserContext = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
 ) -> RedirectResponse:
     i18n = get_i18n_service()
     normalized = i18n.normalize_locale(locale) or "en"
-    target = next_url if next_url.startswith("/") else "/"
+    await AuthService.persist_user_locale(session, current_user, normalized)
+    target = next_url if next_url.startswith("/") and not next_url.startswith("//") else "/"
     resp = RedirectResponse(url=target, status_code=303)
     resp.set_cookie(
         key=LOCALE_COOKIE_NAME,
         value=normalized,
         max_age=60 * 60 * 24 * 365,
+        path="/",
         httponly=False,
         samesite="lax",
     )
@@ -358,6 +774,8 @@ async def omni_search_htmx(
     matched_locations: list[StorageLocation] = []
     matched_items: list[Any] = []
     loc_crumbs: dict[int, str] = {}
+    loc_spotlights: dict[int, dict[str, Any]] = {}
+    item_spotlights: dict[int, dict[str, Any]] = {}
     parsed_q = InventoryService.parse_search_query(clean_q)
     target_domain = (
         parsed_q.type_filters[0]
@@ -367,6 +785,7 @@ async def omni_search_htmx(
 
     if clean_q:
         all_locs = await InventoryService.list_locations(session)
+        by_loc_id = {loc.id: loc for loc in all_locs if loc.id is not None}
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         ql = clean_q.lower()
         for loc in all_locs:
@@ -386,8 +805,31 @@ async def omni_search_htmx(
             if len(matched_locations) >= 6:
                 break
         matched_locations = matched_locations[:6]
+        for mloc in matched_locations:
+            if mloc.id is not None:
+                sp = InventoryService.resolve_location_spotlight(by_loc_id, mloc)
+                if sp is not None:
+                    loc_spotlights[mloc.id] = sp
         locale = await _resolve_view_locale(request, session, current_user)
         matched_items = (await InventoryService.search_items(session, query=clean_q, locale=locale))[:8]
+        for s_it in matched_items:
+            if s_it.item.id is not None and s_it.stocks:
+                p_loc_obj = by_loc_id.get(s_it.stocks[0][1].id or 0) or s_it.stocks[0][1]
+                sp_it = InventoryService.resolve_location_spotlight(
+                    by_loc_id,
+                    p_loc_obj,
+                    item_id=s_it.item.id,
+                )
+                if sp_it is not None:
+                    item_spotlights[s_it.item.id] = sp_it
+        matched_wiki = await WikiIndexService.search_knowledge(
+            session,
+            clean_q,
+            limit=5,
+            current_user=current_user,
+        )
+    else:
+        matched_wiki = []
 
     ctx = await _base_context(
         request,
@@ -397,7 +839,10 @@ async def omni_search_htmx(
         target_domain=target_domain,
         matched_locations=matched_locations,
         matched_items=matched_items,
+        matched_wiki=matched_wiki,
         loc_crumbs=loc_crumbs,
+        loc_spotlights=loc_spotlights,
+        item_spotlights=item_spotlights,
     )
     return templates.TemplateResponse(request, "partials/omni_search_results.html", ctx)
 
@@ -409,6 +854,9 @@ async def kiosk_dashboard(
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     batch_created: int | None = Query(default=None),
+    customize: str = Query(default=""),
+    layout_saved: int = Query(default=0),
+    layout_reset: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
@@ -424,6 +872,7 @@ async def kiosk_dashboard(
             return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
 
     locale = await _resolve_view_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
     items = await InventoryService.search_items(
         session,
         query=q,
@@ -432,8 +881,8 @@ async def kiosk_dashboard(
         locale=locale,
     )
     if not q.strip() and cat_int is None and loc_int is None:
-        recent_quota = max(6, int(batch_created or 0))
-        max_rows = max(12, recent_quota)
+        recent_quota = min(5, max(3, int(batch_created or 0)))
+        max_rows = 5
         recent_slice = items[:recent_quota]
         seen_ids = {s.item.id for s in recent_slice if s.item.id is not None}
         low_stock_rest = [
@@ -443,11 +892,52 @@ async def kiosk_dashboard(
         other_rest = [s for s in items if s.item.id not in seen_ids]
         dashboard_items = (recent_slice + low_stock_rest + other_rest)[:max_rows]
     else:
-        dashboard_items = items
+        dashboard_items = items[:5]
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    restock_entries = await RestockService.list_restock_items(session, locale=locale)
+    ai_total_tokens_raw = (
+        await session.execute(select(func.coalesce(func.sum(AiUsageLog.total_tokens), 0)))
+    ).scalar_one()
+
+    plugin_states = await SettingsService.get_plugin_states(session)
+    disabled_domains = {k for k, v in plugin_states.items() if not v}
+    widget_loader = get_dashboard_widget_loader_service()
+    eff_layout, active_widgets, catalog_widgets = await widget_loader.resolve_dashboard_widgets(
+        session,
+        user=current_user,
+        locale=locale,
+        t=t_fn,
+        disabled_domains=disabled_domains,
+    )
+    pinned_ids = set(eff_layout.get("pinned_tool_ids") or [])
+    all_drawer_tools = get_tool_loader_service().build_drawer_tools_context(
+        user=current_user,
+        t=t_fn,
+        locale=locale,
+        disabled_domains=disabled_domains,
+    )
+    pinned_workbench_tools = [dt for dt in all_drawer_tools if dt["id"] in pinned_ids]
+    can_customize_dash = current_user.role.name != "guest" and current_user.has_permission("item:read")
+    customize_open = can_customize_dash and customize.strip().lower() in ("1", "true", "yes", "on")
+
+    catalog_json = json.dumps(
+        [
+            {
+                "id": cw.id,
+                "kind": cw.kind,
+                "domain": cw.domain,
+                "name": cw.name,
+                "description": cw.description,
+                "visible": cw.visible,
+                "span": cw.span,
+            }
+            for cw in catalog_widgets
+        ],
+        ensure_ascii=False,
+    )
 
     ctx = await _base_context(
         request,
@@ -465,6 +955,18 @@ async def kiosk_dashboard(
         batch_created=batch_created,
         total_items_count=len(items),
         total_locations_count=len(locations),
+        dashboard_layout=eff_layout,
+        active_dashboard_widgets=active_widgets,
+        active_widget_ids={w.id for w in active_widgets},
+        dashboard_catalog_widgets=catalog_widgets,
+        dashboard_catalog_json=catalog_json,
+        dashboard_restock_entries=restock_entries,
+        ai_total_tokens=int(ai_total_tokens_raw or 0),
+        pinned_workbench_tools=pinned_workbench_tools,
+        can_customize_dashboard=can_customize_dash,
+        customize_open=customize_open,
+        layout_saved=bool(layout_saved),
+        layout_reset=bool(layout_reset),
     )
 
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-results":
@@ -539,6 +1041,11 @@ async def inventory_master_view(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    t_domain = get_i18n_service().make_translator(locale)
+    plugin_table_columns = get_plugin_loader_service().get_table_columns(
+        clean_domain,
+        t_domain,
+    )
 
     ctx = await _base_context(
         request,
@@ -547,6 +1054,7 @@ async def inventory_master_view(
         active_nav="inventory",
         selected_domain=clean_domain,
         selected_class=clean_class,
+        plugin_table_columns=plugin_table_columns,
         items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -561,26 +1069,13 @@ async def inventory_master_view(
     return templates.TemplateResponse(request, "inventory.html", ctx)
 
 
-@router.get("/projects", response_class=HTMLResponse)
-async def projects_teaser_view(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
-) -> HTMLResponse:
-    ctx = await _base_context(
-        request,
-        session,
-        current_user,
-        active_nav="projects",
-    )
-    return templates.TemplateResponse(request, "projects_teaser.html", ctx)
-
-
 @router.get("/locations", response_class=HTMLResponse)
 async def locations_index(
     request: Request,
     selected: int | None = Query(default=None),
     deleted: str = Query(default=""),
+    error: str = Query(default=""),
+    tab: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -597,6 +1092,8 @@ async def locations_index(
         current_user,
         active_nav="locations",
         loc_deleted=bool(deleted),
+        loc_error=error,
+        loc_initial_tab=tab if tab in ("overview", "items", "labels") else "",
         **md_data,
     )
     return templates.TemplateResponse(request, "locations.html", ctx)
@@ -607,19 +1104,35 @@ async def create_location_form(
     name: str = Form(...),
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
+    location_type: str = Form(default="STANDARD"),
+    hierarchy_type: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
+    from urllib.parse import quote
+
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix="loc")
-    loc = await InventoryService.create_location(
-        session,
-        name=name,
-        parent_id=p_id,
-        description=description,
-        image_path=img_path,
-    )
+    raw_lt = location_type.strip().upper()
+    raw_ht = hierarchy_type.strip().lower()
+    if raw_ht == "collection" or raw_lt == "COLLECTION":
+        loc_type = LocationType.COLLECTION
+    else:
+        loc_type = LocationType.STANDARD
+    try:
+        loc = await InventoryService.create_location(
+            session,
+            name=name,
+            parent_id=p_id,
+            description=description,
+            image_path=img_path,
+            location_type=loc_type,
+            hierarchy_type=raw_ht or None,
+        )
+    except ValueError as exc:
+        target = f"/locations/{p_id}?error={quote(str(exc))}" if p_id else f"/locations?error={quote(str(exc))}"
+        return RedirectResponse(url=target, status_code=303)
     return RedirectResponse(url=f"/locations/{loc.id}", status_code=303)
 
 
@@ -630,6 +1143,8 @@ async def location_dashboard(
     saved: str = Query(default=""),
     error: str = Query(default=""),
     delete_blocked: str = Query(default=""),
+    tab: str = Query(default=""),
+    grid_created: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -648,6 +1163,8 @@ async def location_dashboard(
         loc_saved=saved,
         loc_error=error,
         loc_delete_blocked=bool(delete_blocked),
+        loc_initial_tab=tab if tab in ("overview", "items", "labels") else "",
+        loc_grid_created=grid_created,
         **md_data,
     )
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "location-detail-pane":
@@ -661,7 +1178,10 @@ async def update_location_form(
     name: str = Form(...),
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
+    location_type: str = Form(default=""),
+    hierarchy_type: str = Form(default=""),
     clear_photo: str = Form(default=""),
+    clear_visual_bbox: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
@@ -671,6 +1191,11 @@ async def update_location_form(
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix=f"loc{location_id}")
     should_clear = clear_photo.lower() in ("true", "1", "on", "yes")
+    should_clear_bbox = clear_visual_bbox.lower() in ("true", "1", "on", "yes")
+    loc_type: LocationType | None = None
+    if location_type.strip().upper() in ("STANDARD", "COLLECTION"):
+        loc_type = LocationType(location_type.strip().upper())
+    raw_ht = hierarchy_type.strip().lower() or None
     try:
         await InventoryService.update_location(
             session,
@@ -680,6 +1205,9 @@ async def update_location_form(
             description=description,
             image_path=img_path,
             clear_image=should_clear,
+            location_type=loc_type,
+            hierarchy_type=raw_ht,
+            clear_visual_bbox=should_clear_bbox,
         )
     except ValueError as exc:
         if "not found" in str(exc).lower() and str(location_id) in str(exc):
@@ -691,14 +1219,87 @@ async def update_location_form(
     return RedirectResponse(url=f"/locations/{location_id}?saved=updated", status_code=303)
 
 
+@router.post("/locations/{location_id}/reparent")
+async def reparent_location_form(
+    location_id: int,
+    parent_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    loc = await InventoryService.get_location(session, location_id)
+    if loc is None:
+        raise HTTPException(status_code=404, detail="Storage location not found")
+    p_id = int(parent_id) if parent_id.strip().isdigit() else None
+    try:
+        await InventoryService.update_location(
+            session,
+            location_id,
+            name=loc.name,
+            parent_id=p_id,
+            description=loc.description,
+        )
+    except ValueError as exc:
+        return RedirectResponse(
+            url=f"/locations/{location_id}?error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/locations/{location_id}?saved=updated", status_code=303)
+
+
+@router.post("/locations/{location_id}/generate-grid")
+async def generate_location_grid_form(
+    location_id: int,
+    request: Request,
+    rows: int = Form(...),
+    cols: int = Form(...),
+    naming_style: str = Form(default="alpha"),
+    prefix: str = Form(default=""),
+    child_hierarchy_type: str = Form(default="bin"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    try:
+        created = await InventoryService.generate_location_grid(
+            session,
+            location_id,
+            rows=rows,
+            cols=cols,
+            naming_style=naming_style,
+            prefix=prefix,
+            child_hierarchy_type=child_hierarchy_type.strip().lower() or None,
+            locale=locale,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower() and str(location_id) in str(exc):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return RedirectResponse(
+            url=f"/locations/{location_id}?error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url=f"/locations/{location_id}?saved=grid&grid_created={len(created)}",
+        status_code=303,
+    )
+
+
 @router.post("/locations/{location_id}/delete")
 async def delete_location_form(
     location_id: int,
     confirm_remove_stock: str = Form(default=""),
+    confirm_safe_delete: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
-    force_delete = confirm_remove_stock.lower() in ("true", "1", "on", "yes")
+    truthy = ("true", "1", "on", "yes")
+    force_delete = (
+        confirm_remove_stock.lower() in truthy
+        or confirm_safe_delete.lower() in truthy
+    )
     try:
         await InventoryService.delete_location(session, location_id, force=force_delete)
     except LocationHasStockError:
@@ -712,6 +1313,7 @@ async def delete_location_form(
 async def update_location_photo(
     location_id: int,
     photo: UploadFile = File(...),
+    return_tab: str = Form(default="labels"),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
@@ -722,19 +1324,30 @@ async def update_location_photo(
     if img_path:
         loc.image_path = img_path
         await session.commit()
-    return RedirectResponse(url=f"/locations/{location_id}", status_code=303)
+    eff_tab = return_tab if return_tab in ("overview", "items", "labels") else "labels"
+    return RedirectResponse(url=f"/locations/{location_id}?tab={eff_tab}&saved=photo", status_code=303)
 
 
 @router.get("/items/capture", response_class=HTMLResponse)
 async def capture_item_view(
     request: Request,
     location_id: int | None = Query(default=None),
+    domain: str = Query(default=""),
+    plugin_type: str = Query(default=""),
     prefill_value: str = Query(default=""),
     job_id: str = Query(default=""),
     error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    if not current_user.has_permission("item:create"):
+        return await _render_forbidden_view(
+            request,
+            session,
+            current_user,
+            required_permission="item:create",
+            active_nav="capture",
+        )
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     fp_service = get_footprint_service()
@@ -755,8 +1368,44 @@ async def capture_item_view(
         else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
     )
 
+    req_dom = (domain or plugin_type or "").strip().lower()
+    if req_dom:
+        capture_domain = _normalize_capture_domain(req_dom)
+        if not await SettingsService.is_plugin_enabled(session, capture_domain):
+            return await _render_forbidden_view(
+                request,
+                session,
+                current_user,
+                detail=f"Domain plugin '{capture_domain}' is disabled",
+                active_nav="capture",
+            )
+        if not current_user.can_access_plugin(capture_domain):
+            return await _render_forbidden_view(
+                request,
+                session,
+                current_user,
+                required_permission=f"plugin:{capture_domain}",
+                active_nav="capture",
+            )
+    else:
+        plugin_states_map = await SettingsService.get_plugin_states(session)
+        candidates = [
+            d
+            for d in ("electronics", "fasteners", "filament", "literature")
+            if plugin_states_map.get(d, True) and current_user.can_access_plugin(d)
+        ]
+        if not candidates:
+            return await _render_forbidden_view(
+                request,
+                session,
+                current_user,
+                required_permission="plugin:electronics",
+                active_nav="capture",
+            )
+        capture_domain = candidates[0]
     extra_review_ctx: dict[str, Any] = {
         "explicit_location_id": explicit_location_id,
+        "capture_domain": capture_domain,
     }
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
@@ -766,12 +1415,17 @@ async def capture_item_view(
     if job is not None:
         if location_id is None and job.storage_location_id is not None:
             location_id = job.storage_location_id
+        if not req_dom and getattr(job, "plugin_type", None):
+            extra_review_ctx["capture_domain"] = job.plugin_type
         extra_review_ctx["capture_job"] = job
         extra_review_ctx["prompt_text"] = job.prompt_text
         extra_review_ctx["staged_image_url"] = job.staged_image_url
         extra_review_ctx["image_meta"] = job.image_meta
         if job.status == "running":
-            placeholder = _build_analyzing_placeholder_draft(t_fn)
+            placeholder = _build_analyzing_placeholder_draft(
+                t_fn,
+                plugin_type=getattr(job, "plugin_type", "electronics"),
+            )
             extra_review_ctx["ai_job_running"] = True
             extra_review_ctx["active_ai_job"] = job
             extra_review_ctx["draft"] = placeholder
@@ -1029,8 +1683,66 @@ def _build_prescan_resistor_outcome(
     )
 
 
-def _build_analyzing_placeholder_draft(t_fn: Any) -> LLMCaptureResult:
+def _normalize_capture_domain(raw_domain: str | None) -> str:
+    clean = (raw_domain or "electronics").strip().lower()
+    if clean in ("electronics", "fasteners", "filament", "literature"):
+        return clean
+    return "electronics"
+
+
+def _resolve_saved_item_plugin(
+    explicit_plugin: str | None,
+    category_slug: str | None,
+    category_parts: list[str],
+    fastener_attrs: dict[str, str],
+) -> str:
+    clean_p = (explicit_plugin or "").strip().lower()
+    slug_low = (category_slug or "").strip().lower()
+    root_low = category_parts[0].lower() if category_parts else ""
+    if clean_p == "fasteners" or slug_low.startswith("fasteners"):
+        return "fasteners"
+    if any(tok in root_low for tok in ("fastener", "eisenwaren", "schraub", "verbindungselement")):
+        return "fasteners"
+    if clean_p in ("filament", "literature"):
+        return clean_p
+    if any(bool(v) for v in fastener_attrs.values()):
+        return "fasteners"
+    return "electronics"
+
+
+def _parse_fill_level_opt(raw_val: str | None, *, default_for_fasteners: bool = False) -> FillLevel | None:
+    clean = (raw_val or "").strip().upper()
+    if clean in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+        return FillLevel(clean)
+    if default_for_fasteners:
+        return FillLevel.FULL
+    return None
+
+
+def _build_analyzing_placeholder_draft(
+    t_fn: Any,
+    plugin_type: str = "electronics",
+) -> LLMCaptureResult:
+    eff_plugin = _normalize_capture_domain(plugin_type)
+    if eff_plugin == "fasteners":
+        return LLMCaptureResult(
+            plugin_type="fasteners",
+            ocr_text=None,
+            suggested_name=t_fn("capture.analyzing_status"),
+            description="",
+            category_slug="fasteners.screws_bolts",
+            category_path=[t_fn("plugins.fasteners.display_name")],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            fill_level="FULL",
+            attributes={},
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
     return LLMCaptureResult(
+        plugin_type=eff_plugin,
         ocr_text=None,
         suggested_name=t_fn("capture.analyzing_status"),
         description="",
@@ -1050,25 +1762,48 @@ def _build_analyzing_placeholder_draft(t_fn: Any) -> LLMCaptureResult:
     )
 
 
-def _build_empty_offline_inspector_outcome(t_fn: Any) -> CaptureInferenceOutcome:
-    starter = LLMCaptureResult(
-        ocr_text=None,
-        suggested_name=t_fn("capture.manual_part_default_name", num=1),
-        description="",
-        category_path=["Electronics"],
-        is_new_category=False,
-        suggested_unit="pcs",
-        detected_quantity=1,
-        attributes={
-            "component_class": "other",
-            "value": "",
-            "package": "",
-            "footprint": "",
-        },
-        bbox=None,
-        boxes=[],
-        confidence=0.0,
-    )
+def _build_empty_offline_inspector_outcome(
+    t_fn: Any,
+    plugin_type: str = "electronics",
+) -> CaptureInferenceOutcome:
+    eff_plugin = _normalize_capture_domain(plugin_type)
+    if eff_plugin == "fasteners":
+        starter = LLMCaptureResult(
+            plugin_type="fasteners",
+            ocr_text=None,
+            suggested_name=t_fn("capture.manual_part_default_name", num=1),
+            description="",
+            category_slug="fasteners.screws_bolts",
+            category_path=[t_fn("plugins.fasteners.display_name")],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            fill_level="FULL",
+            attributes={},
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
+    else:
+        starter = LLMCaptureResult(
+            plugin_type=eff_plugin,
+            ocr_text=None,
+            suggested_name=t_fn("capture.manual_part_default_name", num=1),
+            description="",
+            category_path=["Electronics"],
+            is_new_category=False,
+            suggested_unit="pcs",
+            detected_quantity=1,
+            attributes={
+                "component_class": "other",
+                "value": "",
+                "package": "",
+                "footprint": "",
+            },
+            bbox=None,
+            boxes=[],
+            confidence=0.0,
+        )
     return CaptureInferenceOutcome(
         result=starter,
         provider_used="client-offline-prescan",
@@ -1179,6 +1914,7 @@ async def toggle_capture_auto_llm_setting_route(
 async def start_capture_job_route(
     request: Request,
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
@@ -1202,9 +1938,13 @@ async def start_capture_job_route(
     loc_err_qs = f"&location_id={loc_int}" if loc_int is not None else ""
     is_htmx = request.headers.get("HX-Request") == "true"
 
+    eff_plugin = await enforce_plugin_write_access(
+        session, current_user, _normalize_capture_domain(plugin_type)
+    )
     # If a job is already running for this user, only attach to it when no instant client pre-scan hits exist
     has_client_prescan_hits = (
-        bool(prescan_resistors_json.strip())
+        eff_plugin == "electronics"
+        and bool(prescan_resistors_json.strip())
         and _build_prescan_resistor_outcome(prescan_resistors_json) is not None
     )
     existing_running = AiJobService.get_running_job_for_user(current_user.id)
@@ -1333,14 +2073,18 @@ async def start_capture_job_route(
         if need_offline_inspector
         else None
     )
-    prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
+    prescan_outcome = (
+        _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths_prescan)
+        if eff_plugin == "electronics"
+        else None
+    )
     direct_inspector_outcome: CaptureInferenceOutcome | None = None
     if prescan_outcome is not None:
         # As soon as >= 1 component is detected by the offline resistor scan, ALWAYS open the Inspector so the user decides!
         direct_inspector_outcome = prescan_outcome
     elif staged_image_url and not eff_auto_llm_empty:
         # 0 offline hits + automatic LLM disabled -> load photo directly into Inspector without calling the LLM!
-        direct_inspector_outcome = _build_empty_offline_inspector_outcome(t_fn)
+        direct_inspector_outcome = _build_empty_offline_inspector_outcome(t_fn, plugin_type=eff_plugin)
 
     if direct_inspector_outcome is not None:
         fp_srv = get_footprint_service()
@@ -1358,6 +2102,7 @@ async def start_capture_job_route(
             session,
             user_id=current_user.id,
             prompt_text=prompt_text,
+            plugin_type=eff_plugin,
             storage_location_id=loc_int,
             target_language=target_lang,  # type: ignore[arg-type]
             staged_image_url=staged_image_url,
@@ -1374,6 +2119,7 @@ async def start_capture_job_route(
                 session,
                 current_user,
                 active_nav="capture",
+                capture_domain=fast_job.plugin_type,
                 capture_job=fast_job,
                 prompt_text=prompt_text,
                 outcome=direct_inspector_outcome,
@@ -1400,6 +2146,7 @@ async def start_capture_job_route(
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=prompt_text,
+        plugin_type=eff_plugin,
         storage_location_id=loc_int,
         target_language=target_lang,  # type: ignore[arg-type]
         staged_image_url=staged_image_url,
@@ -1411,12 +2158,13 @@ async def start_capture_job_route(
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         cat_paths = cat_paths_prescan or await InventoryService.build_category_paths(session, locale=locale)
-        placeholder = _build_analyzing_placeholder_draft(t_fn)
+        placeholder = _build_analyzing_placeholder_draft(t_fn, plugin_type=eff_plugin)
         ctx = await _base_context(
             request,
             session,
             current_user,
             active_nav="capture",
+            capture_domain=eff_plugin,
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
@@ -1444,7 +2192,7 @@ async def poll_capture_job_htmx(
     job_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> HTMLResponse:
     job = await AiJobService.get_or_restore_job(session, job_id, current_user.id)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
@@ -1515,6 +2263,7 @@ async def poll_capture_job_htmx(
         session,
         current_user,
         active_nav="capture",
+        capture_domain=(outcome.result.plugin_type if outcome and outcome.result else (job.plugin_type if job else "electronics")),
         capture_job=job,
         saved_inspector_state=job.inspector_state if job else None,
         prompt_text=job.prompt_text if job else "",
@@ -1620,7 +2369,7 @@ async def save_capture_inspector_state_route(
     job_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> dict[str, Any]:
     raw_body = await request.body()
     if not raw_body:
@@ -1677,6 +2426,7 @@ async def reanalyze_capture_with_ai_route(
     job_id: str = Form(default=""),
     staged_image_url: str = Form(default=""),
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     provider_override: str = Form(default=""),
     model_override: str = Form(default=""),
@@ -1800,10 +2550,14 @@ async def reanalyze_capture_with_ai_route(
         else None
     )
     clean_model_override = model_override.strip() or None
+    eff_plugin = _normalize_capture_domain(
+        plugin_type.strip() or (prev_job.plugin_type if prev_job else "electronics")
+    )
 
     job = AiJobService.start_job(
         user_id=current_user.id,
         prompt_text=eff_prompt,
+        plugin_type=eff_plugin,
         storage_location_id=loc_int,
         target_language=target_lang,  # type: ignore[arg-type]
         staged_image_url=eff_staged_url or None,
@@ -1817,12 +2571,13 @@ async def reanalyze_capture_with_ai_route(
         locations = await InventoryService.list_locations(session)
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         cat_paths = await InventoryService.build_category_paths(session, locale=locale)
-        placeholder = _build_analyzing_placeholder_draft(t_fn)
+        placeholder = _build_analyzing_placeholder_draft(t_fn, plugin_type=eff_plugin)
         ctx = await _base_context(
             request,
             session,
             current_user,
             active_nav="capture",
+            capture_domain=eff_plugin,
             capture_job=job,
             active_ai_job=job,
             ai_job_running=True,
@@ -1850,7 +2605,7 @@ async def dismiss_capture_review_route(
     request: Request,
     return_to: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> Response:
     await AiJobService.consume_for_user(session, current_user.id)
     if request.headers.get("HX-Request") == "true":
@@ -1884,6 +2639,7 @@ async def dismiss_capture_review_route(
 async def analyze_capture_htmx(
     request: Request,
     prompt_text: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
     storage_location_id: str = Form(default=""),
     prescan_resistors_json: str = Form(default=""),
     prescan_only: str = Form(default=""),
@@ -1945,20 +2701,29 @@ async def analyze_capture_htmx(
     fp_resolved = None
     fp_map: dict[int, dict[str, Any] | None] = {}
 
+    eff_plugin = await enforce_plugin_write_access(
+        session, current_user, _normalize_capture_domain(plugin_type)
+    )
     if not capture_error or prompt_text.strip():
         eff_auto_llm_sync = await _resolve_auto_llm_on_empty(session, auto_llm_on_empty)
-        prescan_outcome = _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
+        prescan_outcome = (
+            _build_prescan_resistor_outcome(prescan_resistors_json, cat_paths)
+            if eff_plugin == "electronics"
+            else None
+        )
         if prescan_outcome is not None:
             outcome = prescan_outcome
         elif staged_image_url and not eff_auto_llm_sync:
-            outcome = _build_empty_offline_inspector_outcome(t_fn)
+            outcome = _build_empty_offline_inspector_outcome(t_fn, plugin_type=eff_plugin)
         else:
+            plugin_kw = {"plugin_type": eff_plugin} if eff_plugin != "electronics" else {}
             llm_outcome = await LLMService.capture_multimodal(
                 session=session,
                 prompt_text=prompt_text,
                 image_bytes=processed_img.jpeg_bytes if processed_img else None,
                 mime_type="image/jpeg",
                 target_language=target_lang,  # type: ignore[arg-type]
+                **plugin_kw,
             )
             outcome = llm_outcome
         draft = outcome.result
@@ -1976,6 +2741,7 @@ async def analyze_capture_htmx(
             session,
             user_id=current_user.id,
             prompt_text=prompt_text,
+            plugin_type=draft.plugin_type or eff_plugin,
             storage_location_id=loc_int,
             target_language=target_lang,  # type: ignore[arg-type]
             staged_image_url=staged_image_url,
@@ -1992,6 +2758,7 @@ async def analyze_capture_htmx(
         session,
         current_user,
         active_nav="capture",
+        capture_domain=(draft.plugin_type if draft and draft.plugin_type else eff_plugin),
         capture_job=sync_job,
         prompt_text=prompt_text,
         outcome=outcome,
@@ -2046,6 +2813,10 @@ async def capture_analyze_crop_endpoint(
         raise HTTPException(status_code=400, detail=f"Failed to crop region: {exc}") from exc
 
     hint = payload.prompt_hint.strip()
+    eff_crop_plugin = await enforce_plugin_write_access(
+        session, current_user, _normalize_capture_domain(payload.plugin_type)
+    )
+    crop_plugin_kw = {"plugin_type": eff_crop_plugin} if eff_crop_plugin != "electronics" else {}
     outcome = await LLMService.capture_multimodal(
         session=session,
         prompt_text=hint,
@@ -2054,15 +2825,20 @@ async def capture_analyze_crop_endpoint(
         target_language=target_lang,  # type: ignore[arg-type]
         record_usage=True,
         is_crop=True,
+        **crop_plugin_kw,
     )
     draft = outcome.result
+    resolved_plugin = draft.plugin_type or eff_crop_plugin
     fp_srv = get_footprint_service()
-    fp_resolved = fp_srv.resolve_one(
-        draft.attributes.get("footprint") or draft.attributes.get("package")
+    fp_resolved = (
+        fp_srv.resolve_one(draft.attributes.get("footprint") or draft.attributes.get("package"))
+        if resolved_plugin == "electronics"
+        else None
     )
     resolved_fp_id = (
-        (fp_resolved.get("id") if fp_resolved else "")
-        or str(draft.attributes.get("footprint") or "")
+        ((fp_resolved.get("id") if fp_resolved else "") or str(draft.attributes.get("footprint") or ""))
+        if resolved_plugin == "electronics"
+        else ""
     )
     attrs = dict(draft.attributes or {})
     if resolved_fp_id and not attrs.get("footprint"):
@@ -2082,6 +2858,8 @@ async def capture_analyze_crop_endpoint(
         "suggested_unit": draft.suggested_unit,
         "attributes": attrs,
         "confidence": draft.confidence,
+        "plugin_type": resolved_plugin,
+        "fill_level": draft.fill_level or attrs.get("fill_level") or ("FULL" if resolved_plugin == "fasteners" else None),
         "footprint_resolved": {
             "id": resolved_fp_id,
             "image_url": fp_resolved.get("image_url", "") if fp_resolved else "",
@@ -2103,6 +2881,7 @@ async def capture_analyze_crop_endpoint(
 async def create_item_form(
     background_tasks: BackgroundTasks,
     name: str = Form(...),
+    plugin_type: str = Form(default="electronics"),
     description: str = Form(default=""),
     category_id: str = Form(default=""),
     category_slug: str = Form(default=""),
@@ -2114,6 +2893,7 @@ async def create_item_form(
     min_quantity: float = Form(default=0.0),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
+    fill_level: str = Form(default=""),
     attr_component_class: str = Form(default=""),
     attr_value: str = Form(default=""),
     attr_footprint: str = Form(default=""),
@@ -2122,6 +2902,12 @@ async def create_item_form(
     attr_manufacturer: str = Form(default=""),
     attr_voltage: str = Form(default=""),
     attr_datasheet_url: str = Form(default=""),
+    attr_thread: str = Form(default=""),
+    attr_length: str = Form(default=""),
+    attr_standard: str = Form(default=""),
+    attr_material: str = Form(default=""),
+    attr_head_type: str = Form(default=""),
+    attr_drive: str = Form(default=""),
     staged_image_url: str = Form(default=""),
     ocr_text: str = Form(default=""),
     bbox_json: str = Form(default=""),
@@ -2156,22 +2942,65 @@ async def create_item_form(
     except Exception:
         img_path = ImageService.finalize_item_image(staged_url=staged_image_url.strip() or None)
 
-    attrs = {
-        "component_class": attr_component_class.strip(),
-        "value": attr_value.strip(),
-        "footprint": attr_footprint.strip(),
-        "package": attr_package.strip(),
-        "mpn": attr_mpn.strip(),
-        "manufacturer": attr_manufacturer.strip(),
-        "voltage": attr_voltage.strip(),
-        "datasheet_url": attr_datasheet_url.strip(),
+    fastener_attrs = {
+        "thread": attr_thread.strip(),
+        "length": attr_length.strip(),
+        "standard": attr_standard.strip(),
+        "material": attr_material.strip(),
+        "head_type": attr_head_type.strip(),
+        "drive": attr_drive.strip(),
     }
+    eff_plugin = _resolve_saved_item_plugin(
+        plugin_type,
+        category_slug,
+        cat_parts,
+        fastener_attrs,
+    )
+    await enforce_plugin_write_access(session, current_user, eff_plugin)
+    if eff_plugin == "fasteners":
+        attrs = {k: v for k, v in fastener_attrs.items() if v}
+    else:
+        attrs = {
+            "component_class": attr_component_class.strip(),
+            "value": attr_value.strip(),
+            "footprint": attr_footprint.strip(),
+            "package": attr_package.strip(),
+            "mpn": attr_mpn.strip(),
+            "manufacturer": attr_manufacturer.strip(),
+            "voltage": attr_voltage.strip(),
+            "datasheet_url": attr_datasheet_url.strip(),
+        }
+    parsed_fill = _parse_fill_level_opt(
+        fill_level,
+        default_for_fasteners=(eff_plugin == "fasteners"),
+    )
 
+    crop_url: str | None = None
+    if img_path and bbox_json.strip():
+        try:
+            raw_b = json.loads(bbox_json)
+            if isinstance(raw_b, list) and len(raw_b) == 4:
+                ymin, xmin, ymax, xmax = [float(x) for x in raw_b]
+                crop_url = ImageService.save_cropped_preview(
+                    img_path,
+                    x=xmin,
+                    y=ymin,
+                    w=max(0.02, xmax - xmin),
+                    h=max(0.02, ymax - ymin),
+                )
+        except Exception:
+            crop_url = None
+
+    eff_preview_mode = (
+        (ItemPreviewMode.CROP if crop_url else (ItemPreviewMode.UPLOAD if img_path else ItemPreviewMode.FOOTPRINT))
+        if eff_plugin != "electronics"
+        else ItemPreviewMode.FOOTPRINT
+    )
     item = await InventoryService.create_item(
         session,
         name=name,
         user_id=current_user.id,
-        plugin_type="electronics",
+        plugin_type=eff_plugin,
         description=description,
         category_id=cat_int,
         category_slug=category_slug.strip() or None,
@@ -2183,15 +3012,18 @@ async def create_item_form(
         min_quantity=min_quantity,
         storage_location_id=loc_int,
         initial_quantity=initial_quantity,
+        fill_level=parsed_fill,
         attributes=attrs,
         image_path=img_path,
+        crop_image_path=crop_url,
+        preview_mode=eff_preview_mode,
     )
     await AiJobService.consume_for_user(session, current_user.id)
 
-    settings = get_settings()
+    eff_partlens = await SettingsService.get_effective_partlens_config(session)
     should_contribute = contribute_to_partlens.lower() in ("true", "1", "on", "yes")
     if (
-        settings.partlens_enabled
+        eff_partlens.enabled
         and current_user.has_permission("dataset:contribute")
         and should_contribute
         and item.image_path
@@ -2264,62 +3096,180 @@ async def create_items_batch_form(
 
     settings = get_settings()
     created_ids: list[int] = []
+    default_plugin = _normalize_capture_domain(str(form.get("plugin_type") or "electronics"))
+    save_as_collection = str(form.get("save_as_collection") or "").strip().lower() in (
+        "true",
+        "1",
+        "on",
+        "yes",
+    )
+    collection_name_raw = str(form.get("collection_name") or "").strip()
+    collection_parent_raw = str(form.get("collection_parent_location_id") or "").strip()
+    collection_parent_id = int(collection_parent_raw) if collection_parent_raw.isdigit() else None
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
+    collection_loc: StorageLocation | None = None
+    collection_anns: list[dict[str, Any]] = []
+    compartment_seq = 0
+
+    if save_as_collection:
+        eff_collection_name = collection_name_raw or t_fn("capture.collection_default_name")
+        collection_loc = await InventoryService.create_location(
+            session,
+            name=eff_collection_name,
+            parent_id=collection_parent_id,
+            image_path=shared_img_path,
+            location_type=LocationType.COLLECTION,
+        )
+
+    def _fget(base: str, index: int, default: str = "") -> str:
+        val = form.get(f"{base}__{index}")
+        if val is None and index == 0 and item_count <= 1:
+            val = form.get(base)
+        return str(val if val is not None else default)
 
     for idx in range(item_count):
-        inc = str(form.get(f"include__{idx}") or "").lower()
+        inc = _fget("include", idx, "true" if (idx == 0 and item_count == 1 and form.get("include__0") is None) else "").lower()
         if inc not in ("true", "1", "on", "yes"):
             continue
-        name = str(form.get(f"name__{idx}") or "").strip()
+        name = _fget("name", idx).strip()
         if not name:
             continue
 
-        description = str(form.get(f"description__{idx}") or "").strip()
-        cat_slug = str(form.get(f"category_slug__{idx}") or "").strip() or None
-        sugg_cat_en = str(form.get(f"suggested_category_en__{idx}") or "").strip() or None
-        sugg_cat_de = str(form.get(f"suggested_category_de__{idx}") or "").strip() or None
-        cat_str = str(form.get(f"category_path_str__{idx}") or "")
+        description = _fget("description", idx).strip()
+        cat_slug = _fget("category_slug", idx).strip() or None
+        sugg_cat_en = _fget("suggested_category_en", idx).strip() or None
+        sugg_cat_de = _fget("suggested_category_de", idx).strip() or None
+        cat_str = _fget("category_path_str", idx)
         cat_parts = [
             p.strip()
             for p in cat_str.replace("›", ">").replace("/", ">").split(">")
             if p.strip()
         ]
-        approve_raw = str(form.get(f"approve_new_category__{idx}") or "true")
+        approve_raw = _fget("approve_new_category", idx, "true")
         can_approve = (
             approve_raw.lower() in ("true", "1", "on", "yes")
             and current_user.has_permission("ai:approve_category")
         )
 
-        loc_str = str(form.get(f"storage_location_id__{idx}") or "").strip()
+        loc_str = _fget("storage_location_id", idx).strip()
         loc_int = int(loc_str) if loc_str.isdigit() else None
 
         try:
-            init_qty = max(0.0, float(str(form.get(f"initial_quantity__{idx}") or "1")))
+            init_qty = max(0.0, float(_fget("initial_quantity", idx, "1") or "1"))
         except ValueError:
             init_qty = 1.0
         try:
-            min_qty = max(0.0, float(str(form.get(f"min_quantity__{idx}") or "0")))
+            min_qty = max(0.0, float(_fget("min_quantity", idx, "0") or "0"))
         except ValueError:
             min_qty = 0.0
 
-        unit = str(form.get(f"unit__{idx}") or "pcs").strip() or "pcs"
-        attrs = {
-            "component_class": str(form.get(f"attr_component_class__{idx}") or "").strip(),
-            "value": str(form.get(f"attr_value__{idx}") or "").strip(),
-            "footprint": str(form.get(f"attr_footprint__{idx}") or "").strip(),
-            "package": str(form.get(f"attr_package__{idx}") or "").strip(),
-            "mpn": str(form.get(f"attr_mpn__{idx}") or "").strip(),
-            "manufacturer": str(form.get(f"attr_manufacturer__{idx}") or "").strip(),
-            "voltage": str(form.get(f"attr_voltage__{idx}") or "").strip(),
-            "datasheet_url": str(form.get(f"attr_datasheet_url__{idx}") or "").strip(),
+        unit = _fget("unit", idx, "pcs").strip() or "pcs"
+        fastener_attrs = {
+            "thread": _fget("attr_thread", idx).strip(),
+            "length": _fget("attr_length", idx).strip(),
+            "standard": _fget("attr_standard", idx).strip(),
+            "material": _fget("attr_material", idx).strip(),
+            "head_type": _fget("attr_head_type", idx).strip(),
+            "drive": _fget("attr_drive", idx).strip(),
         }
-        ocr_val = str(form.get(f"ocr_text__{idx}") or "").strip()
-        bbox_raw_str = str(form.get(f"bbox_json__{idx}") or "").strip()
+        item_plugin = _resolve_saved_item_plugin(
+            _fget("plugin_type", idx, default_plugin),
+            cat_slug,
+            cat_parts,
+            fastener_attrs,
+        )
+        await enforce_plugin_write_access(session, current_user, item_plugin)
+        if item_plugin == "fasteners":
+            attrs = {k: v for k, v in fastener_attrs.items() if v}
+        else:
+            attrs = {
+                "component_class": _fget("attr_component_class", idx).strip(),
+                "value": _fget("attr_value", idx).strip(),
+                "footprint": _fget("attr_footprint", idx).strip(),
+                "package": _fget("attr_package", idx).strip(),
+                "mpn": _fget("attr_mpn", idx).strip(),
+                "manufacturer": _fget("attr_manufacturer", idx).strip(),
+                "voltage": _fget("attr_voltage", idx).strip(),
+                "datasheet_url": _fget("attr_datasheet_url", idx).strip(),
+            }
+        parsed_fill = _parse_fill_level_opt(
+            _fget("fill_level", idx),
+            default_for_fasteners=(item_plugin == "fasteners"),
+        )
+        ocr_val = _fget("ocr_text", idx).strip()
+        bbox_raw_str = _fget("bbox_json", idx).strip()
+        batch_crop_url: str | None = None
+        parsed_coords: tuple[float, float, float, float] | None = None
+        if bbox_raw_str:
+            try:
+                raw_b = json.loads(bbox_raw_str)
+                if isinstance(raw_b, list) and len(raw_b) == 4:
+                    ymin, xmin, ymax, xmax = [max(0.0, min(1.0, float(x))) for x in raw_b]
+                    parsed_coords = (ymin, xmin, ymax, xmax)
+                    if shared_img_path:
+                        batch_crop_url = ImageService.save_cropped_preview(
+                            shared_img_path,
+                            x=xmin,
+                            y=ymin,
+                            w=max(0.02, xmax - xmin),
+                            h=max(0.02, ymax - ymin),
+                        )
+            except Exception:
+                batch_crop_url = None
 
+        eff_target_loc_id = loc_int
+        child_bin_id: int | None = None
+        if collection_loc is not None and collection_loc.id is not None:
+            compartment_seq += 1
+            if parsed_coords is not None:
+                c_ymin, c_xmin, c_ymax, c_xmax = parsed_coords
+                bx = round(max(0.0, min(0.99, c_xmin)), 4)
+                by = round(max(0.0, min(0.99, c_ymin)), 4)
+                bw = round(max(0.01, min(1.0 - bx, c_xmax - c_xmin)), 4)
+                bh = round(max(0.01, min(1.0 - by, c_ymax - c_ymin)), 4)
+            else:
+                bx, by, bw, bh = 0.05, 0.05, 0.25, 0.25
+                c_ymin, c_xmin, c_ymax, c_xmax = by, bx, round(by + bh, 4), round(bx + bw, 4)
+
+            bin_prefix = t_fn("capture.collection_compartment_prefix", num=compartment_seq)
+            child_bin_name = f"{bin_prefix} — {name}"[:120]
+            child_bin = await InventoryService.create_location(
+                session,
+                name=child_bin_name,
+                parent_id=collection_loc.id,
+                description="bin",
+                image_path=batch_crop_url or shared_img_path,
+                location_type=LocationType.STANDARD,
+                visual_bbox={
+                    "x": bx,
+                    "y": by,
+                    "w": bw,
+                    "h": bh,
+                    "ymin": round(c_ymin, 4),
+                    "xmin": round(c_xmin, 4),
+                    "ymax": round(c_ymax, 4),
+                    "xmax": round(c_xmax, 4),
+                },
+            )
+            child_bin_id = child_bin.id
+            eff_target_loc_id = child_bin.id
+
+        eff_preview_mode = (
+            (
+                ItemPreviewMode.CROP
+                if batch_crop_url
+                else (ItemPreviewMode.UPLOAD if shared_img_path else ItemPreviewMode.FOOTPRINT)
+            )
+            if item_plugin != "electronics"
+            else ItemPreviewMode.FOOTPRINT
+        )
         item = await InventoryService.create_item(
             session,
             name=name,
             user_id=current_user.id,
-            plugin_type="electronics",
+            plugin_type=item_plugin,
             description=description,
             category_slug=cat_slug,
             category_path=cat_parts or None,
@@ -2328,16 +3278,43 @@ async def create_items_batch_form(
             allow_create_category=can_approve,
             unit=unit,
             min_quantity=min_qty,
-            storage_location_id=loc_int,
+            storage_location_id=eff_target_loc_id,
             initial_quantity=init_qty,
+            fill_level=parsed_fill,
             attributes=attrs,
             image_path=shared_img_path,
+            crop_image_path=batch_crop_url,
+            preview_mode=eff_preview_mode,
         )
         if item.id is not None:
             created_ids.append(item.id)
+            if collection_loc is not None and collection_loc.id is not None:
+                if parsed_coords is not None:
+                    a_ymin, a_xmin, a_ymax, a_xmax = parsed_coords
+                    ax = round(max(0.0, min(0.99, a_xmin)), 4)
+                    ay = round(max(0.0, min(0.99, a_ymin)), 4)
+                    aw = round(max(0.01, min(1.0 - ax, a_xmax - a_xmin)), 4)
+                    ah = round(max(0.01, min(1.0 - ay, a_ymax - a_ymin)), 4)
+                else:
+                    ax, ay, aw, ah = 0.05, 0.05, 0.25, 0.25
+                collection_anns.append(
+                    {
+                        "id": uuid.uuid4().hex[:12],
+                        "x": ax,
+                        "y": ay,
+                        "w": aw,
+                        "h": ah,
+                        "item_id": item.id,
+                        "bin_location_id": child_bin_id,
+                        "fill_level": parsed_fill.value if parsed_fill else None,
+                        "label": item.name,
+                        "code": item.code or f"ITM-{item.id}",
+                    }
+                )
 
+        eff_partlens = await SettingsService.get_effective_partlens_config(session)
         if (
-            settings.partlens_enabled
+            eff_partlens.enabled
             and current_user.has_permission("dataset:contribute")
             and should_contribute
             and item.image_path
@@ -2373,7 +3350,15 @@ async def create_items_batch_form(
                 payload=payload,
             )
 
+    if collection_loc is not None and collection_loc.id is not None:
+        refreshed_col = await session.get(StorageLocation, collection_loc.id)
+        if refreshed_col is not None:
+            refreshed_col.collection_annotations = collection_anns
+            await session.commit()
+
     await AiJobService.consume_for_user(session, current_user.id)
+    if collection_loc is not None and collection_loc.id is not None:
+        return RedirectResponse(url=f"/locations/{collection_loc.id}", status_code=303)
     if len(created_ids) == 1:
         return RedirectResponse(url=f"/items/{created_ids[0]}", status_code=303)
     if len(created_ids) > 1:
@@ -2415,6 +3400,35 @@ async def _render_item_drawer_response(
         t=get_i18n_service().make_translator(locale),
     )
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    all_locs = await InventoryService.list_locations(session)
+    by_loc_id = {loc.id: loc for loc in all_locs if loc.id is not None}
+    stock_spotlights: dict[int, dict[str, Any]] = {}
+    for _st, loc_used, _crumb in summary.stocks:
+        if loc_used.id is not None:
+            resolved_loc = by_loc_id.get(loc_used.id) or loc_used
+            sp = InventoryService.resolve_location_spotlight(
+                by_loc_id,
+                resolved_loc,
+                item_id=item_id,
+            )
+            if sp is not None:
+                stock_spotlights[loc_used.id] = sp
+    primary_spotlight = (
+        stock_spotlights.get(summary.stocks[0][1].id or 0)
+        if summary.stocks
+        else None
+    )
+    await WikiIndexService.sync_all(session)
+    linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
+        session,
+        WikiTargetType.ITEM.value,
+        item_id,
+        current_user=current_user,
+    )
+    can_write_wiki = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
+    )
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
     is_on_item_detail_page = current_path == f"/items/{item_id}"
@@ -2432,6 +3446,10 @@ async def _render_item_drawer_response(
         item_saved=item_saved,
         is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
+        linked_wiki_pages=linked_wiki_pages,
+        can_write_wiki=can_write_wiki,
+        stock_spotlights=stock_spotlights,
+        primary_spotlight=primary_spotlight,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
 
@@ -2468,12 +3486,15 @@ async def update_item_form(
     attr_manufacturer: str = Form(default=""),
     attr_voltage: str = Form(default=""),
     attr_datasheet_url: str = Form(default=""),
+    preview_mode: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("item:update", "location:manage")
     ),
 ) -> Response:
+    await _enforce_view_item_write(session, current_user, item_id)
+    form_data = await request.form()
     cat_parts = [
         p.strip()
         for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
@@ -2484,7 +3505,7 @@ async def update_item_form(
         and current_user.has_permission("ai:approve_category")
     )
     img_path = await _save_upload(photo, prefix=f"item{item_id}")
-    attrs = {
+    attrs: dict[str, Any] = {
         "value": attr_value.strip(),
         "footprint": attr_footprint.strip(),
         "package": attr_package.strip(),
@@ -2493,6 +3514,16 @@ async def update_item_form(
         "voltage": attr_voltage.strip(),
         "datasheet_url": attr_datasheet_url.strip(),
     }
+    for k, v in form_data.items():
+        if k.startswith("attr_") and isinstance(v, str):
+            sub_key = k.removeprefix("attr_")
+            if sub_key not in attrs or v.strip():
+                attrs[sub_key] = v.strip()
+
+    parsed_pm: ItemPreviewMode | None = None
+    if preview_mode.strip().upper() in ("FOOTPRINT", "CROP", "UPLOAD"):
+        parsed_pm = ItemPreviewMode(preview_mode.strip().upper())
+
     try:
         await InventoryService.update_item(
             session,
@@ -2505,6 +3536,7 @@ async def update_item_form(
             min_quantity=min_quantity,
             attributes=attrs,
             image_path=img_path,
+            preview_mode=parsed_pm,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -2559,10 +3591,38 @@ async def item_detail_view(
     )
     qr_svg = QrService.generate_svg(summary.item.code or f"BKR:ITEM:{item_id}", box_size=6, border=2)
     recent_tx = await InventoryService.list_recent_transactions(session, limit=10, item_id=item_id)
+    await WikiIndexService.sync_all(session)
+    linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
+        session,
+        WikiTargetType.ITEM.value,
+        item_id,
+        current_user=current_user,
+    )
+    can_write_wiki = (
+        current_user.role.name != "guest"
+        and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
+    )
     can_edit = current_user.has_any_permission("item:update", "location:manage")
     is_edit = (
         bool(edit and str(edit).strip().lower() not in ("0", "false", "no", "off"))
         and can_edit
+    )
+    by_loc_id = {loc.id: loc for loc in locations if loc.id is not None}
+    stock_spotlights: dict[int, dict[str, Any]] = {}
+    for _st, loc_used, _crumb in summary.stocks:
+        if loc_used.id is not None:
+            resolved_loc = by_loc_id.get(loc_used.id) or loc_used
+            sp = InventoryService.resolve_location_spotlight(
+                by_loc_id,
+                resolved_loc,
+                item_id=item_id,
+            )
+            if sp is not None:
+                stock_spotlights[loc_used.id] = sp
+    primary_spotlight = (
+        stock_spotlights.get(summary.stocks[0][1].id or 0)
+        if summary.stocks
+        else None
     )
 
     ctx = await _base_context(
@@ -2582,8 +3642,47 @@ async def item_detail_view(
         recent_transactions=recent_tx,
         edit_mode=is_edit,
         item_saved=bool(saved),
+        linked_wiki_pages=linked_wiki_pages,
+        can_write_wiki=can_write_wiki,
+        stock_spotlights=stock_spotlights,
+        primary_spotlight=primary_spotlight,
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
+
+
+@router.post("/items/{item_id}/preview-mode", response_class=HTMLResponse)
+async def update_item_preview_mode_htmx(
+    item_id: int,
+    request: Request,
+    preview_mode: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:update", "location:manage")
+    ),
+) -> Response:
+    await _enforce_view_item_write(session, current_user, item_id)
+    pm_clean = (preview_mode or "FOOTPRINT").strip().upper()
+    try:
+        mode = ItemPreviewMode(pm_clean)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid preview_mode '{pm_clean}'") from exc
+
+    try:
+        await InventoryService.set_item_preview_mode(session, item_id, mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if request.headers.get("HX-Request") == "true":
+        resp = await _render_item_drawer_response(
+            request,
+            session,
+            current_user,
+            item_id,
+            item_saved=True,
+        )
+        resp.headers["HX-Trigger"] = "beakerItemUpdated"
+        return resp
+    return RedirectResponse(url=f"/items/{item_id}?saved=1", status_code=303)
 
 
 @router.post("/stocks/adjust", response_class=HTMLResponse)
@@ -2592,12 +3691,18 @@ async def adjust_stock_htmx(
     item_id: int = Form(...),
     storage_location_id: str = Form(default=""),
     delta: float = Form(default=0.0),
+    fill_level: str = Form(default=""),
     view_mode: str = Form(default="location_row"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
 ) -> Response:
+    await _enforce_view_item_write(session, current_user, item_id)
     loc_raw = storage_location_id.strip()
     loc_int = int(loc_raw) if loc_raw.isdigit() else None
+    parsed_fill: FillLevel | None = None
+    if fill_level.strip().upper() in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+        parsed_fill = FillLevel(fill_level.strip().upper())
+
     if loc_int is not None:
         await InventoryService.adjust_stock(
             session,
@@ -2605,6 +3710,7 @@ async def adjust_stock_htmx(
             storage_location_id=loc_int,
             user_id=current_user.id,
             delta=delta,
+            fill_level=parsed_fill,
             reason=TransactionReason.USAGE if delta < 0 else TransactionReason.INVENTORY,
         )
     else:
@@ -2627,7 +3733,19 @@ async def adjust_stock_htmx(
             ctx = await _base_context(request, session, current_user, s=summary)
             return templates.TemplateResponse(request, "partials/dashboard_item_row.html", ctx)
         if view_mode == "inventory_row":
-            ctx = await _base_context(request, session, current_user, s=summary)
+            row_domain = (summary.item.plugin_type or "electronics").strip().lower()
+            plugin_cols = get_plugin_loader_service().get_table_columns(
+                row_domain,
+                get_i18n_service().make_translator(locale),
+            )
+            ctx = await _base_context(
+                request,
+                session,
+                current_user,
+                s=summary,
+                selected_domain=row_domain,
+                plugin_table_columns=plugin_cols,
+            )
             return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
         if view_mode == "item_drawer":
             return await _render_item_drawer_response(
@@ -2734,8 +3852,9 @@ async def update_restock_status_form(
     restock_status: str = Form(...),
     restock_note: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
+    current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
 ) -> RedirectResponse:
+    await _enforce_view_item_write(session, current_user, item_id)
     status_enum = RestockStatus(restock_status)
     await RestockService.update_status(
         session,
@@ -2755,6 +3874,7 @@ async def receive_restock_form(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("restock:manage")),
 ) -> RedirectResponse:
+    await _enforce_view_item_write(session, current_user, item_id)
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
     await RestockService.receive_stock(
         session,
@@ -2767,12 +3887,89 @@ async def receive_restock_form(
     return RedirectResponse(url="/restock", status_code=303)
 
 
+def _build_admin_permission_groups(
+    all_permissions: tuple[str, ...] | list[str],
+) -> list[dict[str, Any]]:
+    inv_order = (
+        "item:read",
+        "item:create",
+        "item:update",
+        "item:lend",
+        "stock:adjust",
+        "restock:manage",
+    )
+    loc_hw_order = ("location:manage", "hardware:trigger", "hardware:configure")
+    proj_ai_order = (
+        "project:read_public",
+        "project:read",
+        "project:use",
+        "wiki:read",
+        "wiki:write",
+        "wiki:manage_categories",
+        "ai:approve_category",
+        "dataset:contribute",
+    )
+    sys_order = ("user:manage", "role:manage", "system:admin")
+
+    perm_set = set(all_permissions)
+    assigned: set[str] = set()
+
+    def _collect(preferred: tuple[str, ...], prefixes: tuple[str, ...]) -> list[str]:
+        items: list[str] = []
+        for p in preferred:
+            if p in perm_set and p not in assigned:
+                items.append(p)
+                assigned.add(p)
+        for p in all_permissions:
+            if p not in assigned and p.startswith(prefixes):
+                items.append(p)
+                assigned.add(p)
+        return items
+
+    inv_perms = _collect(inv_order, ("item:", "stock:", "restock:"))
+    loc_hw_perms = _collect(loc_hw_order, ("location:", "hardware:"))
+    proj_ai_perms = _collect(proj_ai_order, ("project:", "ai:", "dataset:", "wiki:"))
+    sys_perms = _collect(sys_order, ("user:", "role:", "system:"))
+    for p in all_permissions:
+        if p not in assigned:
+            sys_perms.append(p)
+            assigned.add(p)
+
+    return [
+        {
+            "key": "inventory",
+            "label_key": "admin.perm_group_inventory",
+            "icon": "package",
+            "permissions": inv_perms,
+        },
+        {
+            "key": "locations_hw",
+            "label_key": "admin.perm_group_locations_hw",
+            "icon": "lightbulb",
+            "permissions": loc_hw_perms,
+        },
+        {
+            "key": "projects_ai",
+            "label_key": "admin.perm_group_projects_ai",
+            "icon": "sparkles",
+            "permissions": proj_ai_perms,
+        },
+        {
+            "key": "users_system",
+            "label_key": "admin.perm_group_users_system",
+            "icon": "shield",
+            "permissions": sys_perms,
+        },
+    ]
+
+
 async def _admin_context(
     request: Request,
     session: AsyncSession,
     current_user: CurrentUserContext,
     *,
     tab: str = "",
+    sub: str = "",
     saved: str = "",
     error: str = "",
     merged: int | None = None,
@@ -2782,6 +3979,13 @@ async def _admin_context(
     backup_created: str = "",
     saved_theme_name: str = "",
     deleted_theme_name: str = "",
+    hardware_results: list[Any] | None = None,
+    partlens_retry_stats: dict[str, int] | None = None,
+    partlens_test_outcome: Any = None,
+    open_create_user_modal: bool = False,
+    open_create_role_modal: bool = False,
+    edit_user_id: int | None = None,
+    open_role_id: int | None = None,
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -2789,6 +3993,9 @@ async def _admin_context(
         "ai:approve_category",
         "system:admin",
     )
+    can_manage_users = current_user.has_any_permission("user:manage", "system:admin")
+    can_manage_roles = current_user.has_any_permission("role:manage", "system:admin")
+    can_view_partlens = current_user.has_any_permission("dataset:contribute", "system:admin")
 
     allowed_tabs: list[str] = []
     if is_sys_admin:
@@ -2797,6 +4004,20 @@ async def _admin_context(
         allowed_tabs.append("categories")
     if is_sys_admin:
         allowed_tabs.append("backup")
+    if current_user.has_permission("hardware:configure"):
+        allowed_tabs.append("hardware")
+    if can_view_partlens:
+        allowed_tabs.append("partlens")
+    if can_manage_users or can_manage_roles or is_sys_admin:
+        allowed_tabs.append("users")
+    if is_sys_admin:
+        allowed_tabs.append("plugins")
+
+    allowed_users_subtabs: list[str] = []
+    if can_manage_users:
+        allowed_users_subtabs.append("users")
+    if can_manage_roles:
+        allowed_users_subtabs.append("roles")
 
     tab_aliases = {
         "general": "kiosk",
@@ -2804,36 +4025,136 @@ async def _admin_context(
         "ai": "llm",
         "catalogs": "categories",
         "data": "backup",
+        "pick-by-light": "hardware",
+        "export-queue": "partlens",
+        "dataset": "partlens",
+        "rbac": "users",
+        "roles": "users",
+        "permissions": "users",
+        "module": "plugins",
+        "modules": "plugins",
+        "domain-plugins": "plugins",
     }
-    norm_tab = tab_aliases.get((tab or "").strip().lower(), (tab or "").strip().lower())
+    raw_tab = (tab or "").strip().lower()
+    norm_tab = tab_aliases.get(raw_tab, raw_tab)
     active_tab = norm_tab if norm_tab in allowed_tabs else allowed_tabs[0]
+
+    raw_sub = (sub or "").strip().lower()
+    if not raw_sub and raw_tab in ("roles", "rbac", "permissions"):
+        raw_sub = "roles"
+    if allowed_users_subtabs:
+        active_users_subtab = (
+            raw_sub if raw_sub in allowed_users_subtabs else allowed_users_subtabs[0]
+        )
+    else:
+        active_users_subtab = "users"
 
     llm_cfg = await SettingsService.get_effective_llm_config(session)
     llm_profiles = await SettingsService.get_all_llm_profiles_public(session)
     llm_initial_models = LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model)
     ai_telemetry = await LLMService.get_usage_telemetry(session) if is_sys_admin else None
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
-    locale = get_i18n_service().resolve_locale(
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(
         request=request,
         user=current_user.user,
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
+    t_fn = i18n.make_translator(locale)
     readonly_env = SettingsService.get_readonly_env_info()
     category_stats = await InventoryService.list_categories_with_stats(session, locale=locale)
     missing_translation_count = sum(1 for v in category_stats if v.missing_translation)
+    wiki_category_stats = await WikiIndexService.list_categories_with_counts(session)
     backups = BackupService.list_backups() if is_sys_admin else []
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    hardware_cfg = await LocationHardwareService.get_effective_config(session)
+    hardware_mapped_count = sum(
+        1 for loc in locations if LocationHardwareService.resolve_target(loc, hardware_cfg) is not None
+    )
+
+    admin_users = (
+        await AuthService.list_users_with_roles(session)
+        if (can_manage_users or is_sys_admin)
+        else []
+    )
+    admin_roles = (
+        await AuthService.list_roles_with_counts(session)
+        if (can_manage_users or can_manage_roles or is_sys_admin)
+        else []
+    )
+
+    plugin_states = await SettingsService.get_plugin_states(session)
+    all_plugins = get_plugin_loader_service().list_plugins()
+    admin_plugins: list[dict[str, Any]] = []
+    if is_sys_admin or can_manage_roles:
+        item_counts_raw = (
+            await session.execute(
+                select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
+                    func.lower(Item.plugin_type)
+                )
+            )
+        ).all()
+        p_counts = {str(k or "").lower(): int(v or 0) for k, v in item_counts_raw}
+        for p in all_plugins:
+            disp = (
+                t_fn(p.display_name_key)
+                if p.display_name_key and t_fn(p.display_name_key) != p.display_name_key
+                else p.display_name
+            )
+            desc = (
+                t_fn(p.description_key)
+                if p.description_key and t_fn(p.description_key) != p.description_key
+                else p.description
+            )
+            admin_plugins.append(
+                {
+                    "name": p.name,
+                    "version": p.version,
+                    "display_name": disp,
+                    "description": desc,
+                    "icon": p.icon,
+                    "default_unit": p.default_unit,
+                    "attributes_count": len(p.attributes),
+                    "tools_count": len(p.tools),
+                    "items_count": p_counts.get(p.name, 0),
+                    "enabled": plugin_states.get(p.name, True),
+                }
+            )
+
+    partlens_cfg = await SettingsService.get_effective_partlens_config(session)
+    partlens_queue = (
+        await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
+        if can_view_partlens
+        else {"scope": "own", "counts": {"pending": 0, "sent": 0, "failed": 0, "total": 0}, "retryable_count": 0, "entries": []}
+    )
 
     return await _base_context(
         request,
         session,
         current_user,
         active_nav="admin",
+        hardware_cfg=hardware_cfg,
+        hardware_mapped_count=hardware_mapped_count,
+        hardware_results=hardware_results,
         allowed_tabs=allowed_tabs,
         active_tab=active_tab,
+        allowed_users_subtabs=allowed_users_subtabs,
+        active_users_subtab=active_users_subtab,
         is_sys_admin=is_sys_admin,
         can_manage_cats=can_manage_cats,
+        can_manage_users=can_manage_users,
+        can_manage_roles=can_manage_roles,
+        can_view_partlens=can_view_partlens,
+        admin_users=admin_users,
+        admin_roles=admin_roles,
+        all_permissions=ALL_PERMISSIONS,
+        permission_groups=_build_admin_permission_groups(ALL_PERMISSIONS),
+        admin_plugins=admin_plugins,
+        partlens_cfg=partlens_cfg,
+        partlens_queue=partlens_queue,
+        partlens_retry_stats=partlens_retry_stats,
+        partlens_test_outcome=partlens_test_outcome,
         llm_cfg=llm_cfg,
         llm_profiles=llm_profiles,
         llm_initial_models=llm_initial_models,
@@ -2842,6 +4163,7 @@ async def _admin_context(
         readonly_env=readonly_env,
         category_stats=category_stats,
         missing_translation_count=missing_translation_count,
+        wiki_category_stats=wiki_category_stats,
         backups=backups,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -2854,6 +4176,10 @@ async def _admin_context(
         backup_created=backup_created,
         saved_theme_name=saved_theme_name,
         deleted_theme_name=deleted_theme_name,
+        open_create_user_modal=open_create_user_modal,
+        open_create_role_modal=open_create_role_modal,
+        edit_user_id=edit_user_id,
+        open_role_id=open_role_id,
     )
 
 
@@ -2861,8 +4187,10 @@ async def _admin_context(
 async def admin_dialog_view(
     request: Request,
     tab: str = Query(default=""),
+    sub: str = Query(default=""),
     saved: str = Query(default=""),
     error: str = Query(default=""),
+    create_modal: str = Query(default=""),
     merged: int | None = Query(default=None),
     translated: int | None = Query(default=None),
     imported: int | None = Query(default=None),
@@ -2870,7 +4198,15 @@ async def admin_dialog_view(
     backup_created: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
-        require_any_permission("system:admin", "location:manage", "ai:approve_category")
+        require_any_permission(
+            "system:admin",
+            "location:manage",
+            "ai:approve_category",
+            "hardware:configure",
+            "user:manage",
+            "role:manage",
+            "dataset:contribute",
+        )
     ),
 ) -> HTMLResponse:
     ctx = await _admin_context(
@@ -2878,6 +4214,7 @@ async def admin_dialog_view(
         session,
         current_user,
         tab=tab,
+        sub=sub,
         saved=saved,
         error=error,
         merged=merged,
@@ -2885,6 +4222,8 @@ async def admin_dialog_view(
         imported=imported,
         skipped=skipped,
         backup_created=backup_created,
+        open_create_user_modal=(create_modal == "user"),
+        open_create_role_modal=(create_modal == "role"),
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
 
@@ -2979,6 +4318,9 @@ async def save_kiosk_settings_form(
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
+    auth_allow_guest_present: str = Form(default=""),
+    auth_allow_guest: str | None = Form(default=None),
+    wiki_sync_interval_seconds: int | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -2989,6 +4331,22 @@ async def save_kiosk_settings_form(
         "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
         "kiosk.force_touch_mode": force_touch_bool,
     }
+    if wiki_sync_interval_seconds is not None:
+        updates["wiki_sync_interval_seconds"] = max(0, min(86400, int(wiki_sync_interval_seconds)))
+    if auth_allow_guest_present.strip().lower() in ("true", "1", "yes", "on"):
+        updates["auth.allow_guest"] = (auth_allow_guest or "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+    elif auth_allow_guest is not None and auth_allow_guest.strip():
+        updates["auth.allow_guest"] = auth_allow_guest.strip().lower() not in (
+            "false",
+            "0",
+            "no",
+            "off",
+        )
     if kiosk_default_theme is not None and kiosk_default_theme.strip():
         updates["kiosk.default_theme"] = get_theme_loader_service().normalize_theme_choice(
             kiosk_default_theme,
@@ -3213,6 +4571,7 @@ async def create_category_admin_form(
         if p.strip()
     ]
     if parts:
+        await enforce_plugin_write_access(session, current_user, "electronics")
         clean_de = name_de.strip() or None
         sugg_en = parts[-1] if clean_de else None
         await InventoryService.ensure_category_path(
@@ -3248,6 +4607,9 @@ async def rename_category_admin_form(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> Response:
+    existing_cat = await session.get(Category, category_id)
+    if existing_cat is not None:
+        await enforce_plugin_write_access(session, current_user, existing_cat.plugin_type)
     try:
         await InventoryService.rename_category(
             session,
@@ -3282,6 +4644,138 @@ async def rename_category_admin_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
     return RedirectResponse(url="/admin?tab=categories&saved=category_renamed", status_code=303)
+
+
+@router.post("/admin/wiki-categories/create")
+async def create_wiki_category_admin_form(
+    request: Request,
+    name_de: str = Form(default=""),
+    name_en: str = Form(default=""),
+    slug: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.create_category(
+            session,
+            name_de=name_de,
+            name_en=name_en,
+            slug=slug.strip() or None,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_created",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_created", status_code=303)
+
+
+@router.post("/admin/wiki-categories/{slug}/rename")
+async def rename_wiki_category_admin_form(
+    request: Request,
+    slug: str,
+    name_de: str = Form(default=""),
+    name_en: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.rename_category(
+            session,
+            slug=slug,
+            name_de=name_de,
+            name_en=name_en,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_renamed",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_renamed", status_code=303)
+
+
+@router.post("/admin/wiki-categories/{slug}/delete")
+async def delete_wiki_category_admin_form(
+    request: Request,
+    slug: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("location:manage", "ai:approve_category", "system:admin")
+    ),
+) -> Response:
+    try:
+        await WikiIndexService.delete_category(session, slug=slug)
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="categories",
+                error=str(exc),
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+        from urllib.parse import quote
+
+        return RedirectResponse(
+            url=f"/admin?tab=catalogs&error={quote(str(exc))}",
+            status_code=303,
+        )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="categories",
+            saved="wiki_category_deleted",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_categories.html", ctx)
+    return RedirectResponse(url="/admin?tab=catalogs&saved=wiki_category_deleted", status_code=303)
 
 
 @router.post("/admin/categories/auto-translate")
@@ -3328,6 +4822,9 @@ async def move_category_admin_form(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> Response:
+    target_cat = await session.get(Category, category_id)
+    if target_cat is not None:
+        await enforce_plugin_write_access(session, current_user, target_cat.plugin_type)
     parent_val: int | None = int(new_parent_id) if new_parent_id.strip() else None
     try:
         await InventoryService.move_category(
@@ -3373,6 +4870,9 @@ async def merge_categories_admin_form(
         require_any_permission("location:manage", "ai:approve_category", "system:admin")
     ),
 ) -> Response:
+    src_cat = await session.get(Category, source_category_id)
+    if src_cat is not None:
+        await enforce_plugin_write_access(session, current_user, src_cat.plugin_type)
     try:
         stats = await InventoryService.merge_categories(
             session,
@@ -3505,3 +5005,677 @@ async def confirm_csv_form(
         url=f"/admin?tab=backup&imported={stats['imported']}&skipped={stats['skipped']}",
         status_code=303,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: First-Run Setup Wizard, Web Login/Logout, Kiosk PIN Pad & Admin Tabs
+# ---------------------------------------------------------------------------
+
+
+@router.get("/setup", response_class=HTMLResponse)
+async def first_run_setup_view(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    if get_settings().auth_mode != "local" or not await AuthService.needs_initial_setup(session):
+        return RedirectResponse(url="/", status_code=303)
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="setup",
+        form_username="admin",
+        form_display_name="",
+        form_email="",
+        setup_error="",
+    )
+    return templates.TemplateResponse(request, "setup.html", ctx)
+
+
+@router.post("/setup")
+@router.post("/auth/setup", include_in_schema=False)
+async def complete_first_run_setup_form(
+    request: Request,
+    username: str = Form(...),
+    display_name: str = Form(default=""),
+    email: str = Form(default=""),
+    password: str = Form(...),
+    kiosk_pin: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    if get_settings().auth_mode != "local" or not await AuthService.needs_initial_setup(session):
+        raise HTTPException(
+            status_code=403,
+            detail="Initial administrator setup has already been completed.",
+        )
+    try:
+        created_ctx = await AuthService.complete_initial_setup(
+            session,
+            username=username,
+            display_name=display_name or username,
+            password=password,
+            kiosk_pin=kiosk_pin.strip() or None,
+            email=email.strip() or None,
+            locale=None,
+        )
+    except AuthError as exc:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="setup",
+            form_username=username,
+            form_display_name=display_name,
+            form_email=email,
+            setup_error=str(exc),
+        )
+        return templates.TemplateResponse(request, "setup.html", ctx, status_code=400)
+
+    redirect = RedirectResponse(url="/", status_code=303)
+    AuthService.set_session_cookie(redirect, username=created_ctx.username, auth_method="password")
+    return redirect
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def login_view(
+    request: Request,
+    next_url: str = Query(default="/", alias="next"),
+    mode: str = Query(default="password"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    if get_settings().auth_mode == "disabled":
+        return RedirectResponse(url="/", status_code=303)
+    if await AuthService.needs_initial_setup(session):
+        return RedirectResponse(url="/setup", status_code=303)
+
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
+    auth_tab = "pin" if mode.strip().lower() == "pin" else "password"
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="login",
+        next_url=safe_next,
+        auth_tab=auth_tab,
+        form_username="",
+        login_error="",
+        pin_error="",
+    )
+    return templates.TemplateResponse(request, "login.html", ctx)
+
+
+@router.post("/auth/login")
+@router.post("/login", include_in_schema=False)
+async def login_password_form(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    next_url: str = Form(default="/", alias="next"),
+    kiosk_session: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
+    if get_settings().auth_mode == "disabled":
+        return RedirectResponse(url=safe_next, status_code=303)
+
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    is_kiosk = (
+        kiosk_session.strip().lower() in ("1", "true", "yes", "on")
+        or kiosk_cfg.kiosk_force_touch_mode
+        or request.query_params.get("kiosk", "").strip().lower() in ("1", "true")
+    )
+    try:
+        auth_ctx = await AuthService.authenticate_password(
+            session,
+            username=username,
+            password=password,
+            kiosk_session=is_kiosk,
+        )
+    except InvalidCredentialsError as exc:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="password",
+            form_username=username,
+            login_error=str(exc),
+            pin_error="",
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    redirect = RedirectResponse(url=safe_next, status_code=303)
+    AuthService.set_session_cookie(
+        redirect,
+        username=auth_ctx.username,
+        auth_method="password",
+        kiosk_session=is_kiosk,
+    )
+    return redirect
+
+
+@router.post("/auth/pin")
+async def login_kiosk_pin_form(
+    request: Request,
+    pin: str = Form(default=""),
+    username: str = Form(default=""),
+    next_url: str = Form(default="/", alias="next"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
+    wants_json = (
+        request.headers.get("HX-Request") == "true"
+        or "application/json" in (request.headers.get("accept") or "").lower()
+    )
+    client_key = AuthService.resolve_client_key(request)
+    try:
+        auth_ctx = await AuthService.authenticate_kiosk_pin(
+            session,
+            pin=pin,
+            client_key=client_key,
+            username=username.strip() or None,
+        )
+    except PINRateLimitError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+                content={
+                    "detail": str(exc),
+                    "retry_after_seconds": exc.retry_after_seconds,
+                },
+            )
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="pin",
+            form_username=username,
+            login_error="",
+            pin_error=str(exc),
+        )
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            ctx,
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except InvalidCredentialsError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": str(exc),
+                    "attempts_remaining": exc.attempts_remaining,
+                },
+            )
+        err_text = str(exc)
+        if exc.attempts_remaining is not None:
+            err_text = f"{err_text} ({exc.attempts_remaining} attempt(s) remaining)"
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="pin",
+            form_username=username,
+            login_error="",
+            pin_error=err_text,
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    if request.headers.get("HX-Request") == "true":
+        resp = Response(status_code=204, headers={"HX-Redirect": safe_next})
+        AuthService.set_session_cookie(
+            resp,
+            username=auth_ctx.username,
+            auth_method="pin",
+            kiosk_session=True,
+        )
+        return resp
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        resp_json = JSONResponse(
+            content={
+                "ok": True,
+                "username": auth_ctx.username,
+                "display_name": auth_ctx.display_name,
+                "role": auth_ctx.role.name,
+                "redirect": safe_next,
+            }
+        )
+        AuthService.set_session_cookie(
+            resp_json,
+            username=auth_ctx.username,
+            auth_method="pin",
+            kiosk_session=True,
+        )
+        return resp_json
+
+    redirect = RedirectResponse(url=safe_next, status_code=303)
+    AuthService.set_session_cookie(
+        redirect,
+        username=auth_ctx.username,
+        auth_method="pin",
+        kiosk_session=True,
+    )
+    return redirect
+
+
+@router.post("/auth/logout")
+@router.get("/auth/logout", include_in_schema=False)
+@router.post("/logout", include_in_schema=False)
+@router.get("/logout", include_in_schema=False)
+async def logout_form(
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    allow_guest = get_settings().auth_mode == "disabled" or kiosk_cfg.auth_allow_guest
+    target_url = "/" if allow_guest else "/login"
+    redirect = RedirectResponse(url=target_url, status_code=303)
+    AuthService.clear_session_cookies(redirect)
+    return redirect
+
+
+# --- /admin Tab: Users, Roles & Domain Plugins ---
+
+
+@router.post("/admin/users/create")
+async def create_admin_user_form(
+    request: Request,
+    username: str = Form(...),
+    display_name: str = Form(default=""),
+    email: str = Form(default=""),
+    role_id: int = Form(...),
+    password: str = Form(default=""),
+    kiosk_pin: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    try:
+        await AuthService.create_user(
+            session,
+            username=username,
+            display_name=display_name or username,
+            role_id=role_id,
+            password=password if password else None,
+            kiosk_pin=kiosk_pin.strip() or None,
+            email=email.strip() or None,
+            is_active=True,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                open_create_user_modal=True,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        return RedirectResponse(
+            url=f"/admin?tab=users&create_modal=user&error={quote(str(exc))}",
+            status_code=303,
+        )
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="users", sub="users", saved="user_created")
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users":
+            users_html += (
+                f'\n<span id="admin-subtab-users-count" class="project-tab-counter mono" hx-swap-oob="outerHTML">'
+                f'{len(ctx["admin_users"])}</span>'
+            )
+            if ctx.get("can_manage_roles"):
+                roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+                roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+                users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
+    return RedirectResponse(url="/admin?tab=users&saved=user_created", status_code=303)
+
+
+@router.post("/admin/users/{user_id}/update")
+async def update_admin_user_form(
+    user_id: int,
+    request: Request,
+    display_name: str | None = Form(default=None),
+    email: str | None = Form(default=None),
+    role_id: int | None = Form(default=None),
+    password: str = Form(default=""),
+    kiosk_pin: str = Form(default=""),
+    clear_kiosk_pin: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    try:
+        await AuthService.update_user(
+            session,
+            user_id,
+            actor_user_id=current_user.id,
+            display_name=display_name,
+            email=email,
+            role_id=role_id,
+            new_password=password if password else None,
+            new_kiosk_pin=kiosk_pin.strip() or None,
+            clear_kiosk_pin=clear_kiosk_pin.strip().lower() in ("1", "true", "on", "yes"),
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                error=str(exc),
+                edit_user_id=user_id,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="users", saved="user_updated")
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users" and ctx.get("can_manage_roles"):
+            roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+            roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+            users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
+    return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
+
+
+@router.post("/admin/users/{user_id}/toggle-active")
+async def toggle_admin_user_active_form(
+    user_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("user:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+    from app.models import User
+
+    target = await session.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    try:
+        await AuthService.update_user(
+            session,
+            user_id,
+            actor_user_id=current_user.id,
+            is_active=not target.is_active,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="users", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_users.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=users&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="users", saved="user_updated")
+        users_html = templates.env.get_template("partials/admin_tab_users.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-users" and ctx.get("can_manage_roles"):
+            roles_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_role_modal": False}
+            roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(roles_ctx)
+            users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
+        return HTMLResponse(users_html)
+    return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
+
+
+@router.post("/admin/roles/create")
+async def create_admin_role_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("role:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    form = await request.form()
+    name = str(form.get("name") or "").strip()
+    description = str(form.get("description") or "").strip()
+    perms = [str(p) for p in form.getlist("permissions") if str(p).strip()]
+    plugins = [str(p) for p in form.getlist("allowed_plugin_types") if str(p).strip()]
+
+    try:
+        await AuthService.create_role(
+            session,
+            name=name,
+            description=description,
+            permissions=perms,
+            allowed_plugin_types=plugins or None,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                sub="roles",
+                error=str(exc),
+                open_create_role_modal=True,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+        return RedirectResponse(
+            url=f"/admin?tab=users&sub=roles&create_modal=role&error={quote(str(exc))}",
+            status_code=303,
+        )
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="users", sub="roles", saved="role_saved")
+        roles_html = templates.env.get_template("partials/admin_tab_roles.html").render(ctx)
+        if request.headers.get("HX-Target") == "admin-pane-roles":
+            roles_html += (
+                f'\n<span id="admin-subtab-roles-count" class="project-tab-counter mono" hx-swap-oob="outerHTML">'
+                f'{len(ctx["admin_roles"])}</span>'
+            )
+            if ctx.get("can_manage_users"):
+                users_ctx = {**ctx, "saved": "", "error_msg": "", "open_create_user_modal": False}
+                users_html = templates.env.get_template("partials/admin_tab_users.html").render(users_ctx)
+                roles_html += f'\n<div id="admin-pane-users" hx-swap-oob="innerHTML">{users_html}</div>'
+        return HTMLResponse(roles_html)
+    return RedirectResponse(url="/admin?tab=users&sub=roles&saved=role_saved", status_code=303)
+
+
+@router.post("/admin/roles/{role_id}/update")
+async def update_admin_role_form(
+    role_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("role:manage", "system:admin")
+    ),
+) -> Response:
+    from urllib.parse import quote
+
+    form = await request.form()
+    description = str(form.get("description") or "").strip()
+    perms = [str(p) for p in form.getlist("permissions") if str(p).strip()]
+    plugins = [str(p) for p in form.getlist("allowed_plugin_types") if str(p).strip()]
+
+    try:
+        await AuthService.update_role(
+            session,
+            role_id,
+            description=description,
+            permissions=perms,
+            allowed_plugin_types=plugins or None,
+            update_allowed_plugins=True,
+        )
+    except AuthError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request,
+                session,
+                current_user,
+                tab="users",
+                sub="roles",
+                error=str(exc),
+                open_role_id=role_id,
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=users&sub=roles&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="users", sub="roles", saved="role_saved")
+        return templates.TemplateResponse(request, "partials/admin_tab_roles.html", ctx)
+    return RedirectResponse(url="/admin?tab=users&sub=roles&saved=role_saved", status_code=303)
+
+
+# --- /admin Tab: Domain Plugins ---
+
+
+@router.post("/admin/plugins/{domain}/toggle")
+async def toggle_admin_plugin_form(
+    domain: str,
+    request: Request,
+    enabled: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+
+    is_enabled = enabled.strip().lower() in ("1", "true", "on", "yes")
+    try:
+        await SettingsService.set_plugin_enabled(
+            session,
+            domain=domain,
+            enabled=is_enabled,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="plugins", saved="plugin_toggled")
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_toggled", status_code=303)
+
+
+@router.post("/admin/plugins/reload")
+async def reload_admin_plugins_form(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    get_plugin_loader_service().reload_plugins()
+    get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
+    get_footprint_service().reload()
+    get_i18n_service().reload()
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="plugins",
+            saved="plugins_reloaded",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugins_reloaded", status_code=303)
+
+
+# --- /admin Tab: PartLens Sync & Export Queue ---
+
+
+@router.post("/admin/settings/partlens")
+async def save_partlens_settings_form(
+    request: Request,
+    partlens_enabled: str = Form(default=""),
+    partlens_api_url: str = Form(default="http://partlens:8000"),
+    partlens_api_key: str = Form(default=""),
+    clear_api_key: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    enabled_bool = partlens_enabled.strip().lower() in ("1", "true", "on", "yes")
+    await SettingsService.save_partlens_settings(
+        session,
+        enabled=enabled_bool,
+        api_url=partlens_api_url,
+        api_key=partlens_api_key,
+        clear_api_key=clear_api_key.strip().lower() in ("1", "true", "on", "yes"),
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(request, session, current_user, tab="partlens", saved="partlens")
+        return templates.TemplateResponse(request, "partials/admin_tab_partlens.html", ctx)
+    return RedirectResponse(url="/admin?tab=partlens&saved=partlens", status_code=303)
+
+
+@router.post("/admin/partlens/test", response_class=HTMLResponse)
+async def test_partlens_connection_htmx(
+    request: Request,
+    partlens_api_url: str = Form(default=""),
+    partlens_api_key: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("dataset:contribute", "system:admin")
+    ),
+) -> HTMLResponse:
+    outcome = await PartLensSyncService.test_connection(
+        session,
+        api_url=partlens_api_url or None,
+        api_key=partlens_api_key or None,
+    )
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="admin",
+        partlens_test_outcome=outcome,
+    )
+    return templates.TemplateResponse(request, "partials/partlens_test_result.html", ctx)
+
+
+@router.post("/admin/partlens/retry")
+async def retry_partlens_exports_form(
+    request: Request,
+    entry_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("dataset:contribute", "system:admin")
+    ),
+) -> Response:
+    parsed_entry_id = int(entry_id) if entry_id.strip().isdigit() else None
+    stats = await PartLensSyncService.retry_exports(
+        session,
+        current_user=current_user,
+        entry_id=parsed_entry_id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="partlens",
+            saved="partlens_retried",
+            partlens_retry_stats=stats,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_partlens.html", ctx)
+    return RedirectResponse(url="/admin?tab=partlens&saved=partlens_retried", status_code=303)

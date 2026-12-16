@@ -1,0 +1,116 @@
+{# Compact Visibility Dropdown (Public · Shared · Private) for Full & Inline Wiki Editors #}
+{% set vis_btn_id = vis_dropdown_btn_id | default("wiki-visibility-btn") %}
+{% set cur_vis = ((form_visibility if form_visibility is defined else (active_page.visibility if active_page is defined and active_page else "public")) or "public") | lower %}
+{% set allow_manage_wiki_access = can_manage_wiki_access if can_manage_wiki_access is defined else true %}
+{% if allow_manage_wiki_access %}
+  <div
+    class="wiki-vis-dropdown-wrap"
+    data-testid="wiki-visibility-switcher"
+    @keydown.escape.stop="visibilityMenuOpen = false"
+  >
+    <button
+      type="button"
+      id="{{ vis_btn_id }}"
+      x-ref="visibilityDropdownBtn"
+      class="wiki-vis-dropdown-btn"
+      data-testid="wiki-visibility-dropdown-btn"
+      aria-haspopup="menu"
+      :aria-expanded="visibilityMenuOpen.toString()"
+      aria-label="{{ t('wiki.field_visibility') }}"
+      @click="visibilityMenuOpen = !visibilityMenuOpen"
+    >
+      <span class="wiki-vis-opt-inline" x-show="visibility === 'public'" {% if cur_vis != "public" %}x-cloak{% endif %}>
+        {{ icon("globe", size=14) }}
+        <span>{{ t("wiki.visibility_public") }}</span>
+      </span>
+      <span class="wiki-vis-opt-inline" x-show="visibility === 'shared'" {% if cur_vis != "shared" %}x-cloak{% endif %}>
+        {{ icon("users", size=14) }}
+        <span>{{ t("wiki.visibility_shared") }}</span>
+      </span>
+      <span class="wiki-vis-opt-inline" x-show="visibility === 'private'" {% if cur_vis != "private" %}x-cloak{% endif %}>
+        {{ icon("lock", size=14) }}
+        <span>{{ t("wiki.visibility_private") }}</span>
+      </span>
+      <span class="wiki-vis-dropdown-caret" aria-hidden="true">
+        {{ icon("chevron-down", size=14) }}
+      </span>
+    </button>
+
+    <div
+      class="wiki-vis-dropdown-menu"
+      role="menu"
+      aria-label="{{ t('wiki.field_visibility') }}"
+      x-show="visibilityMenuOpen"
+      x-cloak
+      @click.outside="visibilityMenuOpen = false"
+    >
+      <button
+        type="button"
+        role="menuitemradio"
+        class="wiki-vis-dropdown-item"
+        :class="visibility === 'public' ? 'is-active' : ''"
+        :aria-checked="(visibility === 'public').toString()"
+        data-testid="wiki-visibility-public"
+        data-visibility="public"
+        @click="setVisibility('public'); visibilityMenuOpen = false"
+      >
+        <span class="wiki-vis-opt-inline">
+          {{ icon("globe", size=14) }}
+          <span>{{ t("wiki.visibility_public") }}</span>
+        </span>
+        <span class="wiki-vis-dropdown-check" x-show="visibility === 'public'" aria-hidden="true">{{ icon("check", size=13) }}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitemradio"
+        class="wiki-vis-dropdown-item"
+        :class="visibility === 'shared' ? 'is-active' : ''"
+        :aria-checked="(visibility === 'shared').toString()"
+        data-testid="wiki-visibility-shared"
+        data-visibility="shared"
+        @click="setVisibility('shared'); visibilityMenuOpen = false"
+      >
+        <span class="wiki-vis-opt-inline">
+          {{ icon("users", size=14) }}
+          <span>{{ t("wiki.visibility_shared") }}</span>
+        </span>
+        <span class="wiki-vis-dropdown-check" x-show="visibility === 'shared'" aria-hidden="true">{{ icon("check", size=13) }}</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitemradio"
+        class="wiki-vis-dropdown-item"
+        :class="visibility === 'private' ? 'is-active' : ''"
+        :aria-checked="(visibility === 'private').toString()"
+        data-testid="wiki-visibility-private"
+        data-visibility="private"
+        @click="setVisibility('private'); visibilityMenuOpen = false"
+      >
+        <span class="wiki-vis-opt-inline">
+          {{ icon("lock", size=14) }}
+          <span>{{ t("wiki.visibility_private") }}</span>
+        </span>
+        <span class="wiki-vis-dropdown-check" x-show="visibility === 'private'" aria-hidden="true">{{ icon("check", size=13) }}</span>
+      </button>
+    </div>
+  </div>
+{% else %}
+  <div
+    class="wiki-vis-readonly-field"
+    data-testid="wiki-visibility-readonly"
+    title="{{ t('wiki.access_readonly_hint') }}"
+  >
+    <span class="wiki-vis-opt-inline" data-wiki-visibility="{{ cur_vis }}">
+      {% if cur_vis == "private" %}
+        {{ icon("lock", size=14) }} <span>{{ t("wiki.visibility_private") }}</span>
+      {% elif cur_vis == "shared" %}
+        {{ icon("users", size=14) }} <span>{{ t("wiki.visibility_shared") }}</span>
+      {% else %}
+        {{ icon("globe", size=14) }} <span>{{ t("wiki.visibility_public") }}</span>
+      {% endif %}
+    </span>
+    <span class="visually-hidden">{{ t("wiki.access_readonly_hint") }}</span>
+  </div>
+{% endif %}

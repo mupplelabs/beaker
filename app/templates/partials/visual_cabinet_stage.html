@@ -1,0 +1,239 @@
+{# Interactive Visual Cabinet, Shelf & Organizer Compartment Editor (Sprint 2E).
+   Supports drawing, moving, 8-handle scaling, linking visual_bbox -> child compartment ID,
+   and 1-click Pick-by-Light LED testing. #}
+{% set _cab_children = cabinet_child_boxes if cabinet_child_boxes is defined else [] %}
+{% set _default_child_ht = "drawer" if (selected_hierarchy_type | default("cabinet")) == "cabinet" else "bin" %}
+<section
+  class="collection-stage-card cabinet-editor-card"
+  aria-labelledby="cabinet-stage-heading-{{ location.id }}"
+  data-testid="visual-cabinet-stage"
+  x-data="visualCabinetStage({{ location.id }}, {{ _cab_children | tojson | forceescape }}, {{ 'true' if can('location:manage') else 'false' }}, {{ 'true' if can_trigger_hardware else 'false' }}, '{{ _default_child_ht }}')"
+>
+  <div class="collection-stage-header">
+    <div>
+      <h3 id="cabinet-stage-heading-{{ location.id }}" class="collection-stage-title">
+        {{ icon("maximize", size=16) }}
+        <span>{{ t("locations.cabinet_stage_title") }}</span>
+        <span class="badge mono" x-text="mappedChildren.length + ' / ' + children.length"></span>
+      </h3>
+      <p
+        class="collection-stage-subtitle"
+        data-hint-idle="{{ t('locations.cabinet_stage_hint') }}"
+        data-hint-edit="{{ t('locations.cabinet_stage_edit_hint') }}"
+        x-text="editMode ? $el.dataset.hintEdit : $el.dataset.hintIdle"
+      >{{ t("locations.cabinet_stage_hint") }}</p>
+    </div>
+
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <template x-if="selectedChild">
+        <button
+          type="button"
+          class="btn wb-touch-btn"
+          @click="triggerLedTest(selectedChild)"
+          :title="selectedChild.name + ' — Pick-by-Light'"
+          data-testid="cabinet-pbl-test-btn"
+        >
+          {{ icon("lightbulb", size=15) }}
+          <span>{{ t("locations.cabinet_pbl_test_btn") }}: <strong x-text="selectedChild.name"></strong></span>
+        </button>
+      </template>
+
+      {% if can('location:manage') and location.image_path %}
+        <button
+          type="button"
+          class="btn wb-touch-btn"
+          :class="{ 'btn-primary': editMode }"
+          @click="toggleEditMode()"
+          data-testid="cabinet-edit-toggle-btn"
+        >
+          {{ icon("edit", size=15) }}
+          <span
+            data-lbl-idle="{{ t('locations.cabinet_edit_btn') }}"
+            data-lbl-edit="{{ t('locations.cabinet_done_btn') }}"
+            x-text="editMode ? $el.dataset.lblEdit : $el.dataset.lblIdle"
+          >{{ t("locations.cabinet_edit_btn") }}</span>
+        </button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if location.image_path %}
+    <div
+      class="collection-photo-viewport cabinet-photo-viewport"
+      :class="{ 'is-drawing': editMode }"
+      x-ref="viewport"
+      @pointerdown="onViewportPointerDown($event)"
+      @pointermove="onViewportPointerMove($event)"
+      @pointerup="onViewportPointerUp($event)"
+      @pointercancel="onViewportPointerUp($event)"
+    >
+      <img
+        src="{{ location.image_path }}"
+        alt="{{ location.name }}"
+        class="collection-photo-img"
+        draggable="false"
+      >
+
+      <svg
+        class="collection-bbox-svg"
+        viewBox="0 0 1000 1000"
+        preserveAspectRatio="none"
+        aria-label="{{ t('locations.cabinet_stage_title') }}"
+      >
+        <rect
+          class="collection-bbox-draft"
+          x-show="Boolean(draftBox)"
+          :x="draftBox ? draftBox.x * 1000 : 0"
+          :y="draftBox ? draftBox.y * 1000 : 0"
+          :width="draftBox ? draftBox.w * 1000 : 0"
+          :height="draftBox ? draftBox.h * 1000 : 0"
+          rx="6"
+        ></rect>
+      </svg>
+
+      <template x-for="child in mappedChildren" :key="'cab-box-' + child.id">
+        <div
+          class="cabinet-region-box"
+          :class="{
+            'is-hovered': hoveredChildId === child.id,
+            'is-selected': String(selectedChildId) === String(child.id),
+            'is-editing': editMode,
+            'is-led-lit': isLit(child.id)
+          }"
+          role="button"
+          tabindex="0"
+          :aria-label="child.name + ' (' + (child.code || '') + ')'"
+          :style="`left: ${child.visual_bbox.x * 100}%; top: ${child.visual_bbox.y * 100}%; width: ${child.visual_bbox.w * 100}%; height: ${child.visual_bbox.h * 100}%; --box-led-color: ${child.led_color || '#00e5ff'};`"
+          @mouseenter="setHovered(child.id)"
+          @mouseleave="clearHovered()"
+          @focus="setHovered(child.id)"
+          @blur="clearHovered()"
+          @pointerdown="startMove($event, child)"
+          @click.stop="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
+          @keydown.enter.prevent="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
+          @keydown.space.prevent="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
+        >
+          <div class="cabinet-box-toolbar">
+            <button
+              type="button"
+              class="collection-box-label cabinet-box-pill mono"
+              @click.stop="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
+              :title="child.name + ' (' + child.code + ')'"
+            >
+              <span x-text="child.name"></span>
+              <span class="cabinet-box-cnt" x-show="child.item_count > 0" x-text="'· ' + child.item_count"></span>
+            </button>
+
+            <button
+              type="button"
+              class="cabinet-box-pbl-btn"
+              @click.stop="triggerLedTest(child)"
+              :title="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
+              :aria-label="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
+            >{{ icon("lightbulb", size=14) }}</button>
+
+            {% if can('location:manage') %}
+              <button
+                type="button"
+                x-show="editMode"
+                x-cloak
+                class="collection-box-delete cabinet-box-unlink-btn"
+                @click.stop="unlinkBox(child.id)"
+                aria-label="{{ t('locations.cabinet_unlink_title') }}"
+                title="{{ t('locations.cabinet_unlink_title') }}"
+              >&times;</button>
+            {% endif %}
+          </div>
+
+          {% if can('location:manage') %}
+            <template x-if="editMode">
+              <div>
+                <template x-for="h in handles" :key="'hdl-' + child.id + '-' + h">
+                  <span
+                    class="cabinet-resize-handle"
+                    :class="'handle-' + h"
+                    @pointerdown="startResize($event, child, h)"
+                  ></span>
+                </template>
+              </div>
+            </template>
+          {% endif %}
+        </div>
+      </template>
+    </div>
+
+    {% if can('location:manage') %}
+      <div class="collection-link-bar" x-show="editMode" x-cloak>
+        <select
+          class="form-input mono"
+          x-model="selectedChildId"
+          style="flex: 1 1 210px; min-inline-size: 180px;"
+          aria-label="{{ t('locations.cabinet_select_child') }}"
+        >
+          <option value="">{{ t("locations.cabinet_select_child") }}</option>
+          <template x-for="ch in children" :key="'opt-' + ch.id">
+            <option :value="String(ch.id)" x-text="ch.name + ' (' + ch.code + ')' + (ch.visual_bbox ? ' ✓' : '')"></option>
+          </template>
+        </select>
+
+        <input
+          type="text"
+          class="form-input"
+          x-model="newChildName"
+          placeholder="{{ t('locations.cabinet_new_child_placeholder') }}"
+          style="flex: 1 1 180px; max-inline-size: 240px;"
+        >
+
+        <select
+          class="form-input"
+          x-model="newChildType"
+          x-show="newChildName.trim().length > 0"
+          style="max-inline-size: 155px;"
+          aria-label="{{ t('locations.grid_child_type_label') }}"
+        >
+          {% if (selected_hierarchy_type | default("cabinet")) == "room" %}
+            <option value="cabinet">{{ t("locations.badge_cabinet") }}</option>
+            <option value="shelf">{{ t("locations.badge_shelf") }}</option>
+            <option value="collection">{{ t("locations.badge_collection") }}</option>
+          {% elif (selected_hierarchy_type | default("cabinet")) in ["cabinet", "shelf"] %}
+            <option value="drawer">{{ t("locations.badge_drawer") }}</option>
+            <option value="bin">{{ t("locations.badge_bin") }}</option>
+            <option value="collection">{{ t("locations.badge_collection") }}</option>
+          {% else %}
+            <option value="bin">{{ t("locations.badge_bin") }}</option>
+          {% endif %}
+        </select>
+
+        <button
+          type="button"
+          class="btn btn-primary wb-touch-btn"
+          :disabled="!draftBox || (!selectedChildId && !newChildName.trim()) || saving"
+          @click="linkDraftBox()"
+          data-testid="cabinet-link-box-btn"
+        >
+          {{ icon("link", size=15) }}
+          <span>{{ t("locations.cabinet_link_btn") }}</span>
+        </button>
+      </div>
+    {% endif %}
+
+    <template x-if="errorMsg">
+      <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 8px;">
+        <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+      </div>
+    </template>
+  {% else %}
+    <div class="wb-empty-state" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+      <span style="display: inline-flex; align-items: center; gap: 8px;">
+        {{ icon("camera", size=16) }}
+        <span>{{ t("locations.cabinet_no_photo_cta") }}</span>
+      </span>
+      {% if can('location:manage') %}
+        <button type="button" class="btn wb-touch-btn" @click="locTab = 'labels'">
+          {{ icon("upload", size=15) }}
+          <span>{{ t("locations.cabinet_go_photo_tab") }}</span>
+        </button>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>

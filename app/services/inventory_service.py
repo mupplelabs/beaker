@@ -11,7 +11,10 @@ from app.models import (
     Category,
     FillLevel,
     Item,
+    ItemPreviewMode,
     ItemStock,
+    LocationHierarchyType,
+    LocationType,
     PartLensExportQueue,
     ProjectBomItem,
     RestockStatus,
@@ -27,7 +30,7 @@ from app.services.qr_service import QrService
 
 
 class LocationHasStockError(ValueError):
-    """Raised when attempting to delete a StorageLocation that still holds ItemStock entries."""
+    """Raised when attempting to delete a StorageLocation that still holds ItemStock entries or sub-locations."""
 
     def __init__(
         self,
@@ -36,15 +39,22 @@ class LocationHasStockError(ValueError):
         stock_count: int,
         total_quantity: float,
         child_count: int = 0,
+        descendant_stock_count: int = 0,
     ) -> None:
         self.location_id = location_id
         self.location_name = location_name
         self.stock_count = stock_count
         self.total_quantity = total_quantity
         self.child_count = child_count
+        self.descendant_stock_count = descendant_stock_count
+        reasons: list[str] = []
+        if stock_count > 0:
+            reasons.append(f"{stock_count} item stock record(s) ({total_quantity:g} total units)")
+        if child_count > 0:
+            reasons.append(f"{child_count} sub-location(s)")
+        detail_str = " and ".join(reasons) if reasons else "active dependencies"
         super().__init__(
-            f"Location '{location_name}' still holds {stock_count} item stock record(s) "
-            f"({total_quantity:g} total units). Confirm deletion to remove stock links."
+            f"Location '{location_name}' still holds {detail_str}. Confirm deletion to proceed safely."
         )
 
 
@@ -182,6 +192,49 @@ class ItemSummaryView:
     is_low_stock: bool
     unassigned_quantity: float = 0.0
 
+    @property
+    def primary_fill_level(self) -> FillLevel | None:
+        if self.stocks:
+            for st, _, _ in self.stocks:
+                if st.fill_level is not None:
+                    return st.fill_level
+            return self.stocks[0][0].fill_level
+        raw_attr_fill = str((self.item.attributes or {}).get("fill_level") or "").strip().upper()
+        if raw_attr_fill in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+            return FillLevel(raw_attr_fill)
+        return None
+
+    @property
+    def footprint_image_url(self) -> str | None:
+        from app.services.footprint_service import get_footprint_service
+
+        attrs = self.item.attributes or {}
+        fp_query = attrs.get("footprint") or attrs.get("package")
+        if not fp_query:
+            return None
+        resolved = get_footprint_service().resolve_one(str(fp_query))
+        return str(resolved["image_url"]) if (resolved and resolved.get("image_url")) else None
+
+    @property
+    def effective_thumb_url(self) -> str | None:
+        mode = self.item.preview_mode or ItemPreviewMode.FOOTPRINT
+        fp_url = self.footprint_image_url
+        crop_url = self.item.crop_image_path
+        full_url = self.item.image_path
+
+        if mode == ItemPreviewMode.CROP:
+            return crop_url or full_url or fp_url
+        if mode == ItemPreviewMode.UPLOAD:
+            return full_url or crop_url or fp_url
+        return fp_url or crop_url or full_url
+
+    @property
+    def thumb_is_footprint(self) -> bool:
+        chosen = (self.effective_thumb_url or "").strip().lower()
+        if not chosen:
+            return False
+        return chosen.endswith(".svg") or "/api/footprints/image" in chosen
+
 
 @dataclass
 class CategoryStatView:
@@ -233,6 +286,234 @@ class InventoryService:
         return crumbs
 
     @classmethod
+    def resolve_location_spotlight(
+        cls,
+        by_id: dict[int, StorageLocation],
+        loc: StorageLocation | None,
+        *,
+        item_id: int | None = None,
+    ) -> dict[str, Any] | None:
+        if loc is None or loc.id is None:
+            return None
+
+        if loc.visual_bbox and loc.parent_id is not None:
+            parent = by_id.get(loc.parent_id)
+            if parent is not None and parent.image_path:
+                try:
+                    bbox = cls.normalize_visual_bbox(loc.visual_bbox)
+                except ValueError:
+                    bbox = None
+                if bbox is not None:
+                    hw = loc.hardware_config or {}
+                    p_hw = parent.hardware_config or {}
+                    return {
+                        "location_id": loc.id,
+                        "location_name": loc.name,
+                        "location_code": loc.code or f"BKR:LOC:{loc.id}",
+                        "parent_id": parent.id,
+                        "parent_name": parent.name,
+                        "parent_code": parent.code or f"BKR:LOC:{parent.id}",
+                        "image_path": parent.image_path,
+                        "bbox": bbox,
+                        "led_color": hw.get("color") or p_hw.get("color") or "#00e5ff",
+                        "pbl_mapped": bool(hw.get("box") or hw.get("leds")),
+                    }
+
+        if item_id is not None and loc.image_path and loc.collection_annotations:
+            for ann in loc.collection_annotations:
+                if int(ann.get("item_id") or 0) == int(item_id):
+                    try:
+                        bbox = cls.normalize_visual_bbox(ann)
+                    except ValueError:
+                        bbox = None
+                    if bbox is not None:
+                        hw = loc.hardware_config or {}
+                        return {
+                            "location_id": loc.id,
+                            "location_name": str(ann.get("label") or loc.name),
+                            "location_code": loc.code or f"BKR:LOC:{loc.id}",
+                            "parent_id": loc.id,
+                            "parent_name": loc.name,
+                            "parent_code": loc.code or f"BKR:LOC:{loc.id}",
+                            "image_path": loc.image_path,
+                            "bbox": bbox,
+                            "led_color": hw.get("color") or "#00e5ff",
+                            "pbl_mapped": bool(hw.get("box") or hw.get("leds")),
+                        }
+        return None
+
+    @staticmethod
+    def normalize_visual_bbox(raw_bbox: dict[str, Any] | Any | None) -> dict[str, float] | None:
+        if raw_bbox is None:
+            return None
+        if hasattr(raw_bbox, "model_dump"):
+            data = raw_bbox.model_dump()
+        elif isinstance(raw_bbox, dict):
+            data = raw_bbox
+        else:
+            raise ValueError("visual_bbox must be a JSON object with x, y, w, h.")
+
+        try:
+            x = float(data["x"])
+            y = float(data["y"])
+            w = float(data["w"])
+            h = float(data["h"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("visual_bbox requires numeric x, y, w, h coordinates.") from exc
+
+        if not (0.0 <= x < 1.0 and 0.0 <= y < 1.0):
+            raise ValueError("visual_bbox x and y must be between 0.0 and < 1.0.")
+        if not (0.0 < w <= 1.0 and 0.0 < h <= 1.0):
+            raise ValueError("visual_bbox w and h must be within (0.0, 1.0].")
+
+        clamped_w = min(w, 1.0 - x)
+        clamped_h = min(h, 1.0 - y)
+        if clamped_w < 0.01 or clamped_h < 0.01:
+            raise ValueError("visual_bbox region is too small (minimum 1% width and height).")
+
+        return {
+            "x": round(x, 4),
+            "y": round(y, 4),
+            "w": round(clamped_w, 4),
+            "h": round(clamped_h, 4),
+        }
+
+    @staticmethod
+    def coerce_hierarchy_type(value: LocationHierarchyType | str | None) -> LocationHierarchyType | None:
+        if value is None:
+            return None
+        if isinstance(value, LocationHierarchyType):
+            return value
+        clean = str(value).strip().lower()
+        if not clean:
+            return None
+        try:
+            return LocationHierarchyType(clean)
+        except ValueError as exc:
+            valid = ", ".join(m.value for m in LocationHierarchyType)
+            raise ValueError(f"Invalid hierarchy_type '{value}'. Expected one of: {valid}.") from exc
+
+    @classmethod
+    def _infer_hierarchy_type(
+        cls,
+        name: str,
+        parent: StorageLocation | None,
+        location_type: LocationType | None,
+    ) -> LocationHierarchyType:
+        if location_type == LocationType.COLLECTION:
+            return LocationHierarchyType.COLLECTION
+
+        low = (name or "").strip().lower()
+        words = set(re.findall(r"[a-z0-9äöüß]+", low))
+        room_kw = {"room", "raum", "werkstatt", "workshop", "labor", "lab", "keller", "basement", "garage", "office", "büro"}
+        shelf_kw = {"shelf", "rack", "regal", "ebene", "boden"}
+        drawer_kw = {"drawer", "schublade", "auszug"}
+        coll_kw = {"collection", "sortiment", "sortimentskasten", "organizer", "assortment"}
+
+        if parent is None:
+            if words & room_kw:
+                return LocationHierarchyType.ROOM
+            if words & coll_kw:
+                return LocationHierarchyType.COLLECTION
+            if words & shelf_kw:
+                return LocationHierarchyType.SHELF
+            return LocationHierarchyType.CABINET
+
+        p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
+        if p_ht == LocationHierarchyType.ROOM:
+            if words & coll_kw:
+                return LocationHierarchyType.COLLECTION
+            if words & shelf_kw:
+                return LocationHierarchyType.SHELF
+            return LocationHierarchyType.CABINET
+
+        if p_ht == LocationHierarchyType.CABINET:
+            if parent.parent_id is None and (words & shelf_kw):
+                return LocationHierarchyType.SHELF
+            if words & coll_kw:
+                return LocationHierarchyType.COLLECTION
+            if words & drawer_kw:
+                return LocationHierarchyType.DRAWER
+            return LocationHierarchyType.BIN
+
+        if p_ht == LocationHierarchyType.SHELF:
+            if words & coll_kw:
+                return LocationHierarchyType.COLLECTION
+            if words & drawer_kw:
+                return LocationHierarchyType.DRAWER
+            return LocationHierarchyType.BIN
+
+        if p_ht == LocationHierarchyType.COLLECTION:
+            return LocationHierarchyType.BIN
+
+        raise ValueError(
+            f"Cannot create a sub-location under {p_ht.value} '{parent.name}' (strict 3-tier hierarchy)."
+        )
+
+    @classmethod
+    def _validate_single_parent_pair(
+        cls,
+        child_ht: LocationHierarchyType,
+        parent: StorageLocation | None,
+        *,
+        parent_effective_parent_id: int | None = None,
+    ) -> None:
+        if parent is None:
+            return
+
+        p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
+        p_parent_id = parent.parent_id if parent_effective_parent_id is None else parent_effective_parent_id
+        if p_parent_id == -1:
+            p_parent_id = None
+
+        if p_ht in (LocationHierarchyType.DRAWER, LocationHierarchyType.BIN):
+            raise ValueError(
+                f"Cannot place '{child_ht.value}' inside '{p_ht.value}' ('{parent.name}'): drawers and bins are leaf compartments."
+            )
+
+        if child_ht == LocationHierarchyType.ROOM:
+            raise ValueError("A room must be a top-level location and cannot have a parent.")
+
+        if child_ht == LocationHierarchyType.CABINET:
+            if p_ht != LocationHierarchyType.ROOM:
+                raise ValueError("A cabinet can only be placed at top level or inside a room.")
+            return
+
+        if child_ht == LocationHierarchyType.SHELF:
+            if p_ht == LocationHierarchyType.ROOM:
+                return
+            if p_ht == LocationHierarchyType.CABINET and p_parent_id is None:
+                return
+            raise ValueError("A shelf can only be placed at top level, inside a room, or inside a top-level cabinet.")
+
+        if child_ht == LocationHierarchyType.COLLECTION:
+            if p_ht not in (
+                LocationHierarchyType.ROOM,
+                LocationHierarchyType.CABINET,
+                LocationHierarchyType.SHELF,
+            ):
+                raise ValueError(
+                    "An organizer / assortment box can only be placed at top level or under a room, cabinet, or shelf."
+                )
+            return
+
+        if child_ht == LocationHierarchyType.DRAWER:
+            if p_ht not in (LocationHierarchyType.CABINET, LocationHierarchyType.SHELF):
+                raise ValueError("A drawer must be placed inside a cabinet or shelf (or at top level).")
+            return
+
+        if child_ht == LocationHierarchyType.BIN:
+            if p_ht not in (
+                LocationHierarchyType.CABINET,
+                LocationHierarchyType.SHELF,
+                LocationHierarchyType.COLLECTION,
+            ):
+                raise ValueError(
+                    "A bin / compartment must be placed inside a cabinet, shelf, or assortment box (or at top level)."
+                )
+            return
+
+    @classmethod
     async def create_location(
         cls,
         session: AsyncSession,
@@ -240,13 +521,47 @@ class InventoryService:
         parent_id: int | None = None,
         description: str | None = None,
         image_path: str | None = None,
+        location_type: LocationType = LocationType.STANDARD,
+        hierarchy_type: LocationHierarchyType | str | None = None,
+        visual_bbox: dict[str, Any] | Any | None = None,
     ) -> StorageLocation:
-        clean_name = name.strip()
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise ValueError("Location name must not be empty.")
+
+        eff_parent_id = parent_id or None
+        parent_obj: StorageLocation | None = None
+        if eff_parent_id is not None:
+            parent_obj = await session.get(StorageLocation, eff_parent_id)
+            if parent_obj is None:
+                raise ValueError(f"Parent location {eff_parent_id} not found.")
+
+        explicit_ht = cls.coerce_hierarchy_type(hierarchy_type)
+        eff_loc_type = location_type or LocationType.STANDARD
+        if explicit_ht is not None:
+            resolved_ht = explicit_ht
+        else:
+            resolved_ht = cls._infer_hierarchy_type(clean_name, parent_obj, eff_loc_type)
+
+        cls._validate_single_parent_pair(resolved_ht, parent_obj)
+
+        if resolved_ht == LocationHierarchyType.COLLECTION:
+            eff_loc_type = LocationType.COLLECTION
+        elif eff_loc_type == LocationType.COLLECTION and explicit_ht is None:
+            resolved_ht = LocationHierarchyType.COLLECTION
+
+        norm_bbox = cls.normalize_visual_bbox(visual_bbox)
+        if norm_bbox is not None and eff_parent_id is None:
+            raise ValueError("visual_bbox requires a parent container location.")
+
         loc = StorageLocation(
             name=clean_name,
-            parent_id=parent_id or None,
-            description=description.strip() if description else None,
+            parent_id=eff_parent_id,
+            description=description.strip() if description and description.strip() else None,
             image_path=image_path,
+            location_type=eff_loc_type,
+            hierarchy_type=resolved_ht,
+            visual_bbox=norm_bbox,
         )
         session.add(loc)
         await session.flush()
@@ -283,6 +598,10 @@ class InventoryService:
         description: str | None = None,
         image_path: str | None = None,
         clear_image: bool = False,
+        location_type: LocationType | None = None,
+        hierarchy_type: LocationHierarchyType | str | None = None,
+        visual_bbox: dict[str, Any] | Any | None = None,
+        clear_visual_bbox: bool = False,
     ) -> StorageLocation:
         loc = await session.get(StorageLocation, location_id)
         if loc is None:
@@ -292,6 +611,7 @@ class InventoryService:
             raise ValueError("Location name must not be empty.")
 
         eff_parent = parent_id or None
+        parent_obj: StorageLocation | None = None
         if eff_parent is not None:
             if eff_parent == location_id:
                 raise ValueError("A storage location cannot be its own parent.")
@@ -302,9 +622,69 @@ class InventoryService:
             if eff_parent in descendants:
                 raise ValueError("Cannot move a storage location inside one of its own sub-locations.")
 
+        explicit_ht = cls.coerce_hierarchy_type(hierarchy_type)
+        cur_ht = cls.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+        if explicit_ht is not None:
+            resolved_ht = explicit_ht
+        elif location_type == LocationType.COLLECTION:
+            resolved_ht = LocationHierarchyType.COLLECTION
+        elif location_type == LocationType.STANDARD and cur_ht == LocationHierarchyType.COLLECTION:
+            resolved_ht = cls._infer_hierarchy_type(clean_name, parent_obj, LocationType.STANDARD)
+        else:
+            resolved_ht = cur_ht
+
+        cls._validate_single_parent_pair(resolved_ht, parent_obj)
+
+        # Ensure existing direct children remain valid after type change or re-parenting
+        direct_children = list(
+            (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.parent_id == location_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if direct_children:
+            if resolved_ht in (LocationHierarchyType.DRAWER, LocationHierarchyType.BIN):
+                raise ValueError(
+                    f"Cannot change '{clean_name}' to '{resolved_ht.value}' while it still contains sub-locations."
+                )
+            temp_self = StorageLocation(
+                id=loc.id,
+                name=clean_name,
+                parent_id=eff_parent,
+                hierarchy_type=resolved_ht,
+            )
+            for ch in direct_children:
+                ch_ht = cls.coerce_hierarchy_type(ch.hierarchy_type) or LocationHierarchyType.BIN
+                cls._validate_single_parent_pair(
+                    ch_ht,
+                    temp_self,
+                    parent_effective_parent_id=-1 if eff_parent is None else eff_parent,
+                )
+
+        old_parent_id = loc.parent_id
         loc.name = clean_name
         loc.parent_id = eff_parent
         loc.description = description.strip() if description and description.strip() else None
+        loc.hierarchy_type = resolved_ht
+
+        if resolved_ht == LocationHierarchyType.COLLECTION:
+            loc.location_type = LocationType.COLLECTION
+        elif explicit_ht is not None and explicit_ht != LocationHierarchyType.COLLECTION:
+            loc.location_type = LocationType.STANDARD
+        elif location_type is not None:
+            loc.location_type = location_type
+
+        if clear_visual_bbox or eff_parent is None:
+            loc.visual_bbox = None
+        elif visual_bbox is not None:
+            loc.visual_bbox = cls.normalize_visual_bbox(visual_bbox)
+        elif old_parent_id != eff_parent:
+            # Parent container changed -> clear stale bounding box referencing the previous parent's photo
+            loc.visual_bbox = None
+
         if clear_image:
             loc.image_path = None
         elif image_path:
@@ -313,6 +693,203 @@ class InventoryService:
         await session.commit()
         await session.refresh(loc)
         return loc
+
+    @classmethod
+    async def update_location_visual_bbox(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        visual_bbox: dict[str, Any] | Any | None,
+    ) -> StorageLocation:
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        if visual_bbox is None:
+            loc.visual_bbox = None
+        else:
+            if loc.parent_id is None:
+                raise ValueError("Cannot assign visual_bbox to a top-level location without a parent photo.")
+            loc.visual_bbox = cls.normalize_visual_bbox(visual_bbox)
+        await session.commit()
+        await session.refresh(loc)
+        return loc
+
+    @classmethod
+    async def generate_location_grid(
+        cls,
+        session: AsyncSession,
+        parent_id: int,
+        *,
+        rows: int,
+        cols: int,
+        naming_style: str = "alpha",
+        prefix: str | None = None,
+        child_hierarchy_type: LocationHierarchyType | str | None = None,
+        gap: float = 0.015,
+        locale: str = "en",
+    ) -> list[StorageLocation]:
+        parent = await session.get(StorageLocation, parent_id)
+        if parent is None:
+            raise ValueError(f"StorageLocation {parent_id} not found.")
+        if rows < 1 or rows > 12 or cols < 1 or cols > 16:
+            raise ValueError("Grid dimensions must be between 1×1 and 12×16.")
+
+        p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
+        if p_ht not in (
+            LocationHierarchyType.CABINET,
+            LocationHierarchyType.SHELF,
+            LocationHierarchyType.COLLECTION,
+        ):
+            raise ValueError(
+                "Grid generator is supported on cabinets, shelves, and organizers / assortment boxes."
+            )
+
+        explicit_child_ht = cls.coerce_hierarchy_type(child_hierarchy_type)
+        if explicit_child_ht is not None:
+            resolved_child_ht = explicit_child_ht
+        elif p_ht == LocationHierarchyType.COLLECTION:
+            resolved_child_ht = LocationHierarchyType.BIN
+        else:
+            resolved_child_ht = LocationHierarchyType.BIN
+
+        cls._validate_single_parent_pair(resolved_child_ht, parent)
+
+        clean_prefix = (prefix or "").strip()
+        default_word = "Fach" if (locale or "en").lower().startswith("de") else "Bin"
+        style = (naming_style or "alpha").strip().lower()
+
+        margin = min(0.02, 0.14 / max(rows, cols))
+        gap_x = min(max(0.0, float(gap)), 0.36 / max(1, cols - 1)) if cols > 1 else 0.0
+        gap_y = min(max(0.0, float(gap)), 0.36 / max(1, rows - 1)) if rows > 1 else 0.0
+        cell_w = (1.0 - 2.0 * margin - (cols - 1) * gap_x) / cols
+        cell_h = (1.0 - 2.0 * margin - (rows - 1) * gap_y) / rows
+
+        created: list[StorageLocation] = []
+        seq = 0
+        for r in range(rows):
+            row_letter = chr(ord("A") + r) if r < 26 else f"R{r + 1}"
+            for c in range(cols):
+                seq += 1
+                if style == "numeric":
+                    base_label = f"{clean_prefix or default_word} {seq}"
+                elif style == "grid":
+                    coord = f"R{r + 1}-C{c + 1}"
+                    base_label = f"{clean_prefix} {coord}".strip() if clean_prefix else coord
+                else:
+                    coord = f"{row_letter}{c + 1}"
+                    base_label = f"{clean_prefix} {coord}".strip() if clean_prefix else f"{default_word} {coord}"
+
+                bbox = cls.normalize_visual_bbox(
+                    {
+                        "x": margin + c * (cell_w + gap_x),
+                        "y": margin + r * (cell_h + gap_y),
+                        "w": cell_w,
+                        "h": cell_h,
+                    }
+                )
+                child = StorageLocation(
+                    name=base_label[:120],
+                    parent_id=parent_id,
+                    location_type=LocationType.STANDARD,
+                    hierarchy_type=resolved_child_ht,
+                    visual_bbox=bbox,
+                )
+                session.add(child)
+                await session.flush()
+                assert child.id is not None
+                child.code = QrService.format_location_code(child.id)
+                created.append(child)
+
+        await session.commit()
+        for ch in created:
+            await session.refresh(ch)
+        return created
+
+    @classmethod
+    async def add_collection_annotation(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        item_id: int,
+        label: str | None = None,
+    ) -> dict[str, Any]:
+        import uuid as _uuid
+        from app.services.image_service import ImageService
+
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+
+        loc.location_type = LocationType.COLLECTION
+
+        st_stmt = select(ItemStock).where(
+            ItemStock.item_id == item_id,
+            ItemStock.storage_location_id == location_id,
+        )
+        existing_stock = (await session.execute(st_stmt)).scalar_one_or_none()
+        if existing_stock is None:
+            session.add(
+                ItemStock(
+                    item_id=item_id,
+                    storage_location_id=location_id,
+                    quantity=max(1.0, float(item.unassigned_quantity or 1.0)),
+                )
+            )
+            if (item.unassigned_quantity or 0.0) > 0.0:
+                item.unassigned_quantity = 0.0
+
+        if loc.image_path:
+            cropped_url = ImageService.save_cropped_preview(
+                loc.image_path,
+                x=x,
+                y=y,
+                w=w,
+                h=h,
+            )
+            if cropped_url:
+                item.crop_image_path = cropped_url
+
+        ann = {
+            "id": _uuid.uuid4().hex[:12],
+            "x": round(max(0.0, min(0.99, float(x))), 4),
+            "y": round(max(0.0, min(0.99, float(y))), 4),
+            "w": round(max(0.01, min(1.0, float(w))), 4),
+            "h": round(max(0.01, min(1.0, float(h))), 4),
+            "item_id": item_id,
+            "label": (label or "").strip() or item.name,
+            "code": item.code or f"ITM-{item_id}",
+        }
+        updated_list = list(loc.collection_annotations or [])
+        updated_list.append(ann)
+        loc.collection_annotations = updated_list
+        await session.commit()
+        await session.refresh(loc)
+        return ann
+
+    @classmethod
+    async def remove_collection_annotation(
+        cls,
+        session: AsyncSession,
+        location_id: int,
+        annotation_id: str,
+    ) -> list[dict[str, Any]]:
+        loc = await session.get(StorageLocation, location_id)
+        if loc is None:
+            raise ValueError(f"StorageLocation {location_id} not found.")
+        before = list(loc.collection_annotations or [])
+        after = [a for a in before if str(a.get("id")) != str(annotation_id)]
+        loc.collection_annotations = after
+        await session.commit()
+        await session.refresh(loc)
+        return after
 
     @classmethod
     async def delete_location(
@@ -347,19 +924,33 @@ class InventoryService:
         active_stocks = [s for s in stocks if (s.quantity or 0.0) > 0.0]
         total_qty = sum(float(s.quantity or 0.0) for s in stocks)
 
-        if (active_stocks or stocks) and not force:
+        descendant_ids = await cls.get_descendant_location_ids(session, location_id)
+        descendant_stock_count = 0
+        if descendant_ids:
+            desc_cnt_row = (
+                await session.execute(
+                    select(func.count(ItemStock.id)).where(
+                        ItemStock.storage_location_id.in_(descendant_ids)
+                    )
+                )
+            ).scalar_one_or_none()
+            descendant_stock_count = int(desc_cnt_row or 0)
+
+        if (active_stocks or stocks or children) and not force:
             raise LocationHasStockError(
                 location_id=location_id,
                 location_name=loc.name,
                 stock_count=len(stocks),
                 total_quantity=total_qty,
                 child_count=len(children),
+                descendant_stock_count=descendant_stock_count,
             )
 
         affected_item_ids = {s.item_id for s in stocks}
         # Reparent direct child locations so sub-bins are preserved rather than orphaned
         for child in children:
             child.parent_id = loc.parent_id
+            child.visual_bbox = None
 
         await session.execute(
             delete(StockTransaction).where(StockTransaction.storage_location_id == location_id)
@@ -410,7 +1001,9 @@ class InventoryService:
             )
             found = (await session.execute(stmt)).scalar_one_or_none()
             if found is None:
-                found = StorageLocation(name=part, parent_id=parent_id)
+                parent_obj = await session.get(StorageLocation, parent_id) if parent_id is not None else None
+                inferred_ht = cls._infer_hierarchy_type(part, parent_obj, LocationType.STANDARD)
+                found = StorageLocation(name=part, parent_id=parent_id, hierarchy_type=inferred_ht)
                 session.add(found)
                 await session.flush()
                 assert found.id is not None
@@ -960,6 +1553,8 @@ class InventoryService:
         fill_level: FillLevel | None = None,
         attributes: dict[str, Any] | None = None,
         image_path: str | None = None,
+        crop_image_path: str | None = None,
+        preview_mode: ItemPreviewMode = ItemPreviewMode.FOOTPRINT,
     ) -> Item:
         resolved_cat_id = category_id
         if resolved_cat_id is None and (category_path or category_slug):
@@ -988,6 +1583,8 @@ class InventoryService:
                 clean_attrs = ElectronicsAttributes.model_validate(attributes).to_clean_dict()
             else:
                 clean_attrs = {k: v for k, v in attributes.items() if v not in (None, "")}
+        if fill_level is not None and storage_location_id is None:
+            clean_attrs["fill_level"] = fill_level.value
 
         qty = max(0.0, float(initial_quantity or 0.0))
         item = Item(
@@ -1000,6 +1597,8 @@ class InventoryService:
             unassigned_quantity=qty if storage_location_id is None else 0.0,
             attributes=clean_attrs,
             image_path=image_path,
+            crop_image_path=crop_image_path,
+            preview_mode=preview_mode or ItemPreviewMode.FOOTPRINT,
             created_by_user_id=user_id if user_id > 0 else None,
         )
         session.add(item)
@@ -1050,6 +1649,8 @@ class InventoryService:
         min_quantity: float = 0.0,
         attributes: dict[str, Any] | None = None,
         image_path: str | None = None,
+        crop_image_path: str | None = None,
+        preview_mode: ItemPreviewMode | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
         if item is None:
@@ -1102,10 +1703,30 @@ class InventoryService:
 
         if image_path:
             item.image_path = image_path
+        if crop_image_path:
+            item.crop_image_path = crop_image_path
+        if preview_mode is not None:
+            item.preview_mode = preview_mode
         item.updated_at = utcnow()
 
         await session.flush()
         await cls.recalculate_restock_flag(session, item)
+        await session.commit()
+        await session.refresh(item)
+        return item
+
+    @classmethod
+    async def set_item_preview_mode(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        preview_mode: ItemPreviewMode,
+    ) -> Item:
+        item = await session.get(Item, item_id)
+        if item is None:
+            raise ValueError(f"Item {item_id} not found.")
+        item.preview_mode = preview_mode
+        item.updated_at = utcnow()
         await session.commit()
         await session.refresh(item)
         return item
@@ -1230,7 +1851,10 @@ class InventoryService:
         stocks = list((await session.execute(stmt)).scalars().all())
         unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
         total_qty = sum(s.quantity for s in stocks) + unassigned_qty
-        has_low_fill = any(s.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for s in stocks)
+        attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
+        has_low_fill = any(s.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for s in stocks) or (
+            not stocks and attr_fill in ("LOW", "EMPTY")
+        )
         below_min = item.min_quantity > 0 and total_qty <= item.min_quantity
         zero_with_stock_row = bool(stocks) and total_qty <= 0 and item.min_quantity >= 0
 
@@ -1267,7 +1891,10 @@ class InventoryService:
         ]
         unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
         total_qty = sum(st.quantity for st, _, _ in stocks) + unassigned_qty
-        has_low_fill = any(st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in stocks)
+        attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
+        has_low_fill = any(st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in stocks) or (
+            not stocks and attr_fill in ("LOW", "EMPTY")
+        )
         is_low = (
             item.restock_status in (RestockStatus.NEEDED, RestockStatus.ORDERED)
             or (item.min_quantity > 0 and total_qty <= item.min_quantity)
@@ -1447,9 +2074,10 @@ class InventoryService:
 
             unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
             total_qty = sum(st.quantity for st, _, _ in item_stocks) + unassigned_qty
+            attr_fill = str((item.attributes or {}).get("fill_level") or "").strip().upper()
             has_low_fill = any(
                 st.fill_level in (FillLevel.LOW, FillLevel.EMPTY) for st, _, _ in item_stocks
-            )
+            ) or (not item_stocks and attr_fill in ("LOW", "EMPTY"))
             is_low = (
                 item.restock_status in (RestockStatus.NEEDED, RestockStatus.ORDERED)
                 or (item.min_quantity > 0 and total_qty <= item.min_quantity)
@@ -1474,15 +2102,31 @@ class InventoryService:
         location_id: int,
         *,
         locale: str = "en",
+        include_descendants: bool = False,
     ) -> list[StockRowView]:
         loc_crumbs = await cls.build_location_breadcrumbs(session)
         cat_paths = await cls.build_category_paths(session, locale=locale)
+        target_loc = await session.get(StorageLocation, location_id)
+        target_loc_ids = [location_id]
+        if include_descendants:
+            desc_ids = await cls.get_descendant_location_ids(session, location_id)
+            if desc_ids:
+                target_loc_ids.extend(sorted(desc_ids))
+        elif target_loc is not None and (
+            target_loc.location_type == LocationType.COLLECTION
+            or target_loc.hierarchy_type == LocationHierarchyType.COLLECTION
+        ):
+            child_ids_stmt = select(StorageLocation.id).where(StorageLocation.parent_id == location_id)
+            child_ids = [int(cid) for cid in (await session.execute(child_ids_stmt)).scalars().all() if cid is not None]
+            if child_ids:
+                target_loc_ids.extend(child_ids)
+
         stmt = (
             select(ItemStock, Item, StorageLocation)
             .join(Item, ItemStock.item_id == Item.id)
             .join(StorageLocation, ItemStock.storage_location_id == StorageLocation.id)
-            .where(ItemStock.storage_location_id == location_id)
-            .order_by(Item.name)
+            .where(ItemStock.storage_location_id.in_(target_loc_ids))
+            .order_by(StorageLocation.id, Item.name)
         )
         rows = (await session.execute(stmt)).all()
 

@@ -1,0 +1,40 @@
+<section class="panel dash-widget-card" data-plugin-widget="electronics_stock_pulse">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("cpu", size=17) }}
+        <span>{{ widget_name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
+    </div>
+    <a href="/inventory?domain=electronics" class="btn btn-icon-compact" title="{{ t('nav.domain_electronics') }}">
+      {{ icon("arrow-up-right", size=17) }}
+    </a>
+  </div>
+
+  <div class="dash-mini-metrics">
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">{{ t("widgets.electronics_stock_pulse.parts_label") }}</span>
+      <strong class="mono">{{ electronics_total }}</strong>
+    </div>
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">{{ t("widgets.electronics_stock_pulse.packages_label") }}</span>
+      <strong class="mono">{{ distinct_packages }}</strong>
+    </div>
+    <div class="dash-mini-stat">
+      <span class="dash-mini-label">{{ t("widgets.electronics_stock_pulse.low_label") }}</span>
+      <strong class="mono" style="{{ 'color: var(--amber);' if electronics_low_count > 0 else '' }}">{{ electronics_low_count }}</strong>
+    </div>
+  </div>
+
+  {% if electronics_low_samples %}
+    <div class="dash-compact-list" style="margin-top: 10px;">
+      {% for s in electronics_low_samples %}
+        <a href="/items/{{ s.item.id }}" class="dash-compact-row">
+          <span style="font-weight: 600; color: var(--text-bright);">{{ s.item.name }}</span>
+          <span class="badge badge-warn mono">{{ s.total_quantity | int if s.total_quantity == (s.total_quantity | int) else s.total_quantity }} {{ s.item.unit }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>

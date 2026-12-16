@@ -92,6 +92,20 @@ window.generateGuruMeditationCode = function generateGuruMeditationCode() {
   return `${hex.slice(0, 8)}.${hex.slice(8, 16)}`;
 };
 
+window.BEAKER_GURU_SYSTEM_BANNER_TYPES = new Set([
+  "capture-fallback",
+  "llm-test-error",
+  "system-error",
+]);
+
+window.isBeakerGuruSystemBanner = function isBeakerGuruSystemBanner(el) {
+  if (!el || typeof el.getAttribute !== "function") return false;
+  const kind = String(el.getAttribute("data-error-banner") || "")
+    .trim()
+    .toLowerCase();
+  return window.BEAKER_GURU_SYSTEM_BANNER_TYPES.has(kind);
+};
+
 window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
   if (typeof document === "undefined") return false;
   const root = document.documentElement;
@@ -103,10 +117,14 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
 
   const allBanners =
     typeof document.querySelectorAll === "function"
-      ? Array.from(document.querySelectorAll("[data-error-banner]"))
+      ? Array.from(document.querySelectorAll("[data-error-banner]")).filter((el) =>
+          window.isBeakerGuruSystemBanner(el)
+        )
       : [];
 
-  if (allBanners.length === 0) {
+  const runtimeErrSig = String(window.__beakerRuntimeGuruErrorId || "").trim();
+
+  if (allBanners.length === 0 && !runtimeErrSig) {
     window.__beakerLastGuruErrorSig = "";
   }
 
@@ -123,18 +141,21 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
     return true;
   });
 
-  const eventSig = activeBanners
-    .map((el) => {
-      if (typeof el.getAttribute === "function") {
-        return el.getAttribute("data-error-event-id") || el.getAttribute("data-error-banner") || "err";
-      }
-      return el.id || "err";
-    })
-    .join("|");
+  const sigParts = activeBanners.map((el) => {
+    if (typeof el.getAttribute === "function") {
+      return el.getAttribute("data-error-event-id") || el.getAttribute("data-error-banner") || "err";
+    }
+    return el.id || "err";
+  });
+  if (runtimeErrSig) {
+    sigParts.push(`runtime:${runtimeErrSig}`);
+  }
+  const eventSig = sigParts.join("|");
 
+  const hasActiveSystemError = activeBanners.length > 0 || Boolean(runtimeErrSig);
   const prevSig = window.__beakerLastGuruErrorSig || "";
-  const isNewErrorEvent = Boolean(activeBanners.length > 0 && eventSig !== prevSig);
-  if (activeBanners.length > 0) {
+  const isNewErrorEvent = Boolean(hasActiveSystemError && eventSig !== prevSig);
+  if (hasActiveSystemError) {
     window.__beakerLastGuruErrorSig = eventSig;
   }
 
@@ -143,9 +164,9 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
       ? document.getElementById("guru-meditation-bar")
       : null;
 
-  const shouldShow = norm === "guru" && activeBanners.length > 0;
+  const shouldShow = norm === "guru" && hasActiveSystemError;
   if (guruBar) {
-    if (activeBanners.length > 0 && (isNewErrorEvent || options.refreshCode === true)) {
+    if (hasActiveSystemError && (isNewErrorEvent || options.refreshCode === true)) {
       const fresh = window.generateGuruMeditationCode();
       const codeEl =
         (typeof document.getElementById === "function" &&
@@ -169,6 +190,16 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
     }
   }
   return shouldShow;
+};
+
+window.triggerBeakerSystemError = function triggerBeakerSystemError(_detail = {}) {
+  window.__beakerRuntimeGuruErrorId = window.generateGuruMeditationCode();
+  return window.syncGuruMeditationBar({ refreshCode: true });
+};
+
+window.clearBeakerSystemError = function clearBeakerSystemError() {
+  window.__beakerRuntimeGuruErrorId = "";
+  return window.syncGuruMeditationBar();
 };
 
 window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, options = {}) {
@@ -207,6 +238,9 @@ window.dismissBeakerAlertBanner = function dismissBeakerAlertBanner(bannerEl) {
   bannerEl.hidden = true;
   if (bannerEl.style) {
     bannerEl.style.display = "none";
+  }
+  if (bannerEl.hasAttribute && bannerEl.hasAttribute("data-error-banner")) {
+    window.__beakerRuntimeGuruErrorId = "";
   }
   if (typeof window.syncGuruMeditationBar === "function") {
     window.syncGuruMeditationBar();
@@ -251,6 +285,469 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
   document.addEventListener("htmx:afterSwap", _runBannerEnhance);
   document.addEventListener("htmx:afterSettle", _runBannerEnhance);
 }
+
+/* =========================================================================
+   Global 403 Forbidden Toast & Loading-State Reset (HTMX + Native fetch)
+   ========================================================================= */
+window.extractBeakerPermissionFromDetail = function extractBeakerPermissionFromDetail(detail) {
+  const raw = String(detail || "").trim();
+  if (!raw) return "";
+  const oneOfMatch = raw.match(/Missing required permission\s*\(one of:\s*([^)]+)\)/i);
+  if (oneOfMatch && oneOfMatch[1]) {
+    return oneOfMatch[1].trim();
+  }
+  const singleMatch = raw.match(/Missing required permission:\s*(.+)$/i);
+  if (singleMatch && singleMatch[1]) {
+    return singleMatch[1].trim();
+  }
+  return "";
+};
+
+window.formatBeakerForbiddenMessage = function formatBeakerForbiddenMessage(detail) {
+  const perm = window.extractBeakerPermissionFromDetail(detail);
+  if (perm) {
+    const tr = window.beakerT("rbac.toast_missing_permission", { permission: perm });
+    if (tr && tr !== "rbac.toast_missing_permission") return tr;
+    return `Missing permission: ${perm} (read-only access active)`;
+  }
+  const cleanDetail = String(detail || "").trim();
+  if (cleanDetail && cleanDetail.toLowerCase() !== "forbidden") {
+    const tr = window.beakerT("rbac.toast_forbidden_detail", { detail: cleanDetail });
+    if (tr && tr !== "rbac.toast_forbidden_detail") return tr;
+    return `Access denied (403): ${cleanDetail}`;
+  }
+  const trGen = window.beakerT("rbac.toast_forbidden_generic");
+  if (trGen && trGen !== "rbac.toast_forbidden_generic") return trGen;
+  return "Access denied (403): read-only access active";
+};
+
+window.resetBeakerLoadingStates = function resetBeakerLoadingStates() {
+  if (typeof document !== "undefined") {
+    if (document.body && typeof document.body.dispatchEvent === "function") {
+      document.body.dispatchEvent(
+        new CustomEvent("beakerAiJobState", {
+          detail: { running: false, jobId: "" },
+          bubbles: true,
+        })
+      );
+    }
+    if (typeof document.querySelectorAll === "function") {
+      document.querySelectorAll(".htmx-request").forEach((el) => {
+        if (el && el.classList) el.classList.remove("htmx-request");
+      });
+      document.querySelectorAll(".capture-dropzone.is-submitting").forEach((el) => {
+        if (el && el.classList) el.classList.remove("is-submitting");
+      });
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent("beaker:forbidden"));
+  }
+};
+
+window.showBeakerErrorToast = function showBeakerErrorToast(message, options = {}) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const text = String(message || "").trim();
+  if (!text) return null;
+
+  const now = Date.now();
+  if (
+    window.__beakerLastToastMsg === text &&
+    typeof window.__beakerLastToastAt === "number" &&
+    now - window.__beakerLastToastAt < 450
+  ) {
+    return null;
+  }
+  window.__beakerLastToastMsg = text;
+  window.__beakerLastToastAt = now;
+
+  let region =
+    typeof document.getElementById === "function"
+      ? document.getElementById("beaker-toast-region")
+      : null;
+  if (!region && document.body) {
+    region = document.createElement("div");
+    region.id = "beaker-toast-region";
+    region.setAttribute("data-testid", "beaker-toast-region");
+    region.className = "beaker-toast-region no-print";
+    region.setAttribute("aria-live", "assertive");
+    region.setAttribute("aria-atomic", "false");
+    document.body.appendChild(region);
+  }
+  if (!region) return null;
+
+  const toast = document.createElement("div");
+  toast.className = "beaker-error-toast";
+  toast.setAttribute("role", "alert");
+  toast.setAttribute("data-testid", "beaker-error-toast");
+  toast.setAttribute("data-status", String(options.status || 403));
+  if (options.permission) {
+    toast.setAttribute("data-permission", String(options.permission));
+  }
+
+  const iconWrap = document.createElement("span");
+  iconWrap.className = "beaker-error-toast-icon";
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.innerHTML =
+    '<svg class="beaker-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>';
+
+  const body = document.createElement("div");
+  body.className = "beaker-error-toast-body";
+  body.textContent = text;
+
+  const closeLabel =
+    (typeof window.beakerT === "function" && window.beakerT("common.close")) || "Close";
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "btn btn-icon-compact beaker-error-toast-close";
+  closeBtn.setAttribute("aria-label", closeLabel);
+  closeBtn.setAttribute("title", closeLabel);
+  closeBtn.innerHTML =
+    '<svg class="beaker-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+
+  const removeToast = () => {
+    if (toast.parentNode) {
+      toast.parentNode.removeChild(toast);
+    }
+  };
+  closeBtn.addEventListener("click", removeToast);
+
+  toast.appendChild(iconWrap);
+  toast.appendChild(body);
+  toast.appendChild(closeBtn);
+  region.appendChild(toast);
+
+  const durationMs = typeof options.durationMs === "number" ? options.durationMs : 7000;
+  if (durationMs > 0) {
+    setTimeout(removeToast, durationMs);
+  }
+  return toast;
+};
+
+window.handleBeakerForbiddenResponse = function handleBeakerForbiddenResponse(rawDetail, options = {}) {
+  window.resetBeakerLoadingStates();
+  const permission = window.extractBeakerPermissionFromDetail(rawDetail);
+  const message = window.formatBeakerForbiddenMessage(rawDetail);
+  return window.showBeakerErrorToast(message, {
+    ...options,
+    status: 403,
+    detail: rawDetail || "",
+    permission,
+  });
+};
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("htmx:responseError", (ev) => {
+    const xhr = ev && ev.detail && ev.detail.xhr;
+    if (!xhr) return;
+    const status = Number(xhr.status || 0);
+    if (status >= 500) {
+      if (typeof window.triggerBeakerSystemError === "function") {
+        window.triggerBeakerSystemError({ source: "htmx", status });
+      }
+      return;
+    }
+    if (status !== 403) return;
+    let detail = "";
+    const rawText = typeof xhr.responseText === "string" ? xhr.responseText.trim() : "";
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (parsed && typeof parsed.detail === "string") {
+          detail = parsed.detail;
+        }
+      } catch (_jsonErr) {
+        if (!rawText.startsWith("<")) {
+          detail = rawText;
+        }
+      }
+    }
+    if (!detail && typeof xhr.getResponseHeader === "function") {
+      detail = xhr.getResponseHeader("X-Error-Detail") || "";
+    }
+    window.handleBeakerForbiddenResponse(detail, { source: "htmx" });
+  });
+
+  document.addEventListener("htmx:sendError", () => {
+    if (typeof window.triggerBeakerSystemError === "function") {
+      window.triggerBeakerSystemError({ source: "htmx", reason: "network-error" });
+    }
+  });
+
+  const _onExplicitSystemError = (ev) => {
+    if (typeof window.triggerBeakerSystemError === "function") {
+      window.triggerBeakerSystemError((ev && ev.detail) || { source: "system-error" });
+    }
+  };
+  document.addEventListener("system-error", _onExplicitSystemError);
+  document.addEventListener("beaker:system-error", _onExplicitSystemError);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("system-error", _onExplicitSystemError);
+    window.addEventListener("beaker:system-error", _onExplicitSystemError);
+  }
+}
+
+if (
+  typeof window !== "undefined" &&
+  typeof window.fetch === "function" &&
+  !window.__beakerFetchWrapped
+) {
+  const _nativeFetch = window.fetch.bind(window);
+  window.__beakerFetchWrapped = true;
+  window.fetch = async function beakerFetchInterceptor(input, init) {
+    let resp;
+    try {
+      resp = await _nativeFetch(input, init);
+    } catch (err) {
+      if (!err || err.name !== "AbortError") {
+        if (typeof window.triggerBeakerSystemError === "function") {
+          window.triggerBeakerSystemError({ source: "fetch", reason: "network-error" });
+        }
+      }
+      throw err;
+    }
+    if (resp && Number(resp.status) >= 500) {
+      if (typeof window.triggerBeakerSystemError === "function") {
+        window.triggerBeakerSystemError({ source: "fetch", status: Number(resp.status) });
+      }
+    }
+    if (resp && Number(resp.status) === 403) {
+      window.resetBeakerLoadingStates();
+      let detail = "";
+      try {
+        if (typeof resp.clone === "function") {
+          const cloned = resp.clone();
+          const ct =
+            (cloned.headers && typeof cloned.headers.get === "function" && cloned.headers.get("content-type")) ||
+            "";
+          if (ct.toLowerCase().includes("application/json")) {
+            const data = await cloned.json();
+            if (data && typeof data.detail === "string") {
+              detail = data.detail;
+            }
+          } else {
+            const txt = (await cloned.text()).trim();
+            if (txt.startsWith("{")) {
+              const data = JSON.parse(txt);
+              if (data && typeof data.detail === "string") {
+                detail = data.detail;
+              }
+            }
+          }
+        }
+      } catch (_err) {}
+      if (!detail && resp.headers && typeof resp.headers.get === "function") {
+        detail = resp.headers.get("X-Error-Detail") || "";
+      }
+      window.handleBeakerForbiddenResponse(detail, { source: "fetch" });
+    }
+    return resp;
+  };
+}
+
+window.BEAKER_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+window.BEAKER_MAX_AVATAR_SVG_BYTES = 256 * 1024;
+window.BEAKER_ALLOWED_AVATAR_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/pjpeg",
+  "image/webp",
+  "image/svg+xml",
+]);
+window.BEAKER_ALLOWED_AVATAR_EXTS = new Set(["png", "jpg", "jpeg", "webp", "svg"]);
+
+window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messages = {}) {
+  const resolveMsg = (overrideText, i18nKey, fallbackText) => {
+    if (overrideText && String(overrideText).trim()) return String(overrideText).trim();
+    if (typeof window.beakerT === "function") {
+      const tr = window.beakerT(i18nKey);
+      if (tr && tr !== i18nKey) return tr;
+    }
+    return fallbackText;
+  };
+
+  if (!file || Number(file.size) <= 0) {
+    return {
+      ok: false,
+      code: "avatar_empty",
+      message: resolveMsg(
+        messages.empty,
+        "profile.error_avatar_empty",
+        "Please choose an image or SVG file (PNG, JPEG, WebP, or SVG)."
+      ),
+    };
+  }
+
+  const mime = String(file.type || "")
+    .trim()
+    .toLowerCase();
+  const name = String(file.name || "").trim();
+  const dotIdx = name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? name.slice(dotIdx + 1).toLowerCase() : "";
+
+  const genericBinaryMime =
+    mime === "application/octet-stream" || mime === "binary/octet-stream";
+  const svgXmlFallbackMime =
+    ext === "svg" && (mime === "text/xml" || mime === "application/xml" || mime === "text/plain");
+  const mimeRejected =
+    Boolean(mime) &&
+    !genericBinaryMime &&
+    !svgXmlFallbackMime &&
+    !window.BEAKER_ALLOWED_AVATAR_MIMES.has(mime);
+  const extRejected = Boolean(ext) && !window.BEAKER_ALLOWED_AVATAR_EXTS.has(ext);
+  const missingBoth = (!mime || genericBinaryMime) && !ext;
+
+  if (mimeRejected || extRejected || missingBoth) {
+    return {
+      ok: false,
+      code: "avatar_invalid_format",
+      message: resolveMsg(
+        messages.invalidFormat,
+        "profile.error_avatar_invalid_format",
+        "Unsupported image format. Allowed formats: PNG, JPEG, WebP (max. 2 MB) or SVG (max. 256 KB)."
+      ),
+    };
+  }
+
+  const isSvgFile = ext === "svg" || mime === "image/svg+xml";
+  if (isSvgFile && Number(file.size) > window.BEAKER_MAX_AVATAR_SVG_BYTES) {
+    return {
+      ok: false,
+      code: "avatar_svg_too_large",
+      message: resolveMsg(
+        messages.svgTooLarge,
+        "profile.error_avatar_svg_too_large",
+        "SVG icon is too large (max. 256 KB). Please upload an SVG file up to 256 KB."
+      ),
+    };
+  }
+
+  if (!isSvgFile && Number(file.size) > window.BEAKER_MAX_AVATAR_BYTES) {
+    return {
+      ok: false,
+      code: "avatar_too_large",
+      message: resolveMsg(
+        messages.tooLarge,
+        "profile.error_avatar_too_large",
+        "Image file is too large (max. 2 MB). Please upload a PNG, JPEG, or WebP file up to 2 MB."
+      ),
+    };
+  }
+
+  return { ok: true, code: "", message: "" };
+};
+
+window.renderProfileAvatarValidationAlert = function renderProfileAvatarValidationAlert(
+  scopeEl,
+  message
+) {
+  const root = scopeEl || (typeof document !== "undefined" ? document : null);
+  if (!root || typeof root.querySelector !== "function") return null;
+
+  const savedEl = root.querySelector('[data-testid="profile-identity-saved"]');
+  if (savedEl) {
+    savedEl.hidden = true;
+    if (savedEl.style) savedEl.style.display = "none";
+  }
+
+  let errEl = root.querySelector('[data-testid="profile-identity-error"]');
+  if (!errEl && typeof document !== "undefined" && typeof document.createElement === "function") {
+    errEl = document.createElement("div");
+    errEl.className = "alert-banner alert-banner-amber";
+    errEl.setAttribute("role", "alert");
+    errEl.setAttribute("data-testid", "profile-identity-error");
+    const strong = document.createElement("strong");
+    strong.style.cssText = "display: inline-flex; align-items: center; gap: 6px;";
+    strong.innerHTML =
+      '<svg class="beaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span data-profile-error-text></span>';
+    errEl.appendChild(strong);
+    const cardEl = root.querySelector("#profile-identity-card");
+    if (cardEl && cardEl.parentNode) {
+      cardEl.parentNode.insertBefore(errEl, cardEl);
+    } else if (typeof root.prepend === "function") {
+      root.prepend(errEl);
+    }
+  }
+
+  if (errEl) {
+    if (typeof errEl.removeAttribute === "function") {
+      errEl.removeAttribute("hidden");
+      errEl.removeAttribute("data-error-banner");
+    }
+    errEl.hidden = false;
+    if (errEl.style) errEl.style.display = "";
+    const txtNode =
+      typeof errEl.querySelector === "function"
+        ? errEl.querySelector("[data-profile-error-text]") || errEl.querySelector("span:last-child")
+        : null;
+    if (txtNode) {
+      txtNode.textContent = String(message || "");
+    }
+    if (typeof window.enhanceBeakerAlertBanners === "function") {
+      window.enhanceBeakerAlertBanners(root);
+    }
+  }
+  return errEl;
+};
+
+window.handleProfileAvatarFileChange = function handleProfileAvatarFileChange(
+  inputEl,
+  onPreviewChange
+) {
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if (!f) return false;
+
+  const ds = (inputEl && inputEl.dataset) || {};
+  const check = window.validateBeakerAvatarFile(f, {
+    empty: ds.msgEmpty,
+    tooLarge: ds.msgTooLarge,
+    svgTooLarge: ds.msgSvgTooLarge,
+    invalidFormat: ds.msgInvalidFormat,
+  });
+
+  const pane =
+    (inputEl &&
+      typeof inputEl.closest === "function" &&
+      (inputEl.closest("#profile-pane-identity") || inputEl.closest("#profile-identity-card")?.parentElement)) ||
+    (typeof document !== "undefined" ? document : null);
+
+  if (!check.ok) {
+    inputEl.value = "";
+    if (typeof onPreviewChange === "function") {
+      onPreviewChange("");
+    }
+    window.renderProfileAvatarValidationAlert(pane, check.message);
+    return false;
+  }
+
+  if (pane && typeof pane.querySelector === "function") {
+    const prevErr = pane.querySelector('[data-testid="profile-identity-error"]');
+    if (prevErr) {
+      prevErr.hidden = true;
+      if (prevErr.style) prevErr.style.display = "none";
+    }
+  }
+
+  if (typeof FileReader === "function" && typeof onPreviewChange === "function") {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      onPreviewChange(String((ev && ev.target && ev.target.result) || ""));
+    };
+    reader.readAsDataURL(f);
+  }
+
+  if (inputEl.form) {
+    if (typeof inputEl.form.requestSubmit === "function") {
+      inputEl.form.requestSubmit();
+    } else if (typeof inputEl.form.submit === "function") {
+      inputEl.form.submit();
+    }
+  }
+  return true;
+};
 
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
   const segBtns = document.querySelectorAll("[data-theme-option]");
@@ -449,8 +946,7 @@ window.setBeakerTheme = function setBeakerTheme(nextMode, options = {}) {
         customTheme: state.customTheme,
         errorStyle: state.errorStyle,
       },
-    })
-  );
+    }));
   return state;
 };
 
@@ -626,6 +1122,60 @@ window.beakerComputeBoxTransform = function beakerComputeBoxTransform(
   return { x: rx, y: ry, w: rw, h: rh };
 };
 
+/* ------------------------------------------------------------------------
+ * Pick-by-Light auto-off (Module D)
+ * Tracks bins lit via HX-Trigger `beakerBinLit` and sends `?b=0` (through
+ * POST /hardware/locations/<id>/off) when the originating detail view closes:
+ *   - "drawer": Item Detail Drawer closes
+ *   - "page":   location detail pane is swapped or the page is left
+ * ---------------------------------------------------------------------- */
+(function () {
+  "use strict";
+  if (typeof window === "undefined" || typeof document === "undefined" || !document.addEventListener) return;
+  const scopes = { drawer: new Set(), page: new Set() };
+
+  function release(scope) {
+    const targets = scope ? [scope] : Object.keys(scopes);
+    targets.forEach((key) => {
+      const bucket = scopes[key];
+      if (!bucket || !bucket.size) return;
+      const ids = Array.from(bucket);
+      bucket.clear();
+      ids.forEach((id) => {
+        try {
+          fetch(`/hardware/locations/${encodeURIComponent(id)}/off`, {
+            method: "POST",
+            keepalive: true,
+            credentials: "same-origin",
+          }).catch(() => {});
+        } catch (_err) {}
+      });
+      try {
+        document.dispatchEvent(new CustomEvent("beakerBinOff", { detail: { locationIds: ids } }));
+      } catch (_err) {}
+    });
+  }
+
+  document.addEventListener("beakerBinLit", (ev) => {
+    const ids = (ev && ev.detail && ev.detail.locationIds) || [];
+    const origin = ev && ev.target && ev.target.closest ? ev.target : null;
+    const inDrawer = Boolean(origin && origin.closest("#item-detail-drawer-body"));
+    const bucket = inDrawer ? scopes.drawer : scopes.page;
+    ids.forEach((id) => bucket.add(String(id)));
+  });
+
+  document.addEventListener("htmx:beforeRequest", (ev) => {
+    const tgt = ev && ev.detail && ev.detail.target;
+    if (tgt && tgt.id === "location-detail-pane") release("page");
+  });
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pagehide", () => release());
+  }
+
+  window.BeakerPickByLight = { release, scopes };
+})();
+
 document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Adaptive App-Shell Controller (Sidebar, Touch-Kiosk, Omni-Search, Drawers)
@@ -677,6 +1227,13 @@ document.addEventListener("alpine:init", () => {
 
       this.applyKioskBodyClass();
 
+      // Pick-by-Light: turn off LEDs lit from the Item Detail Drawer whenever it closes (?b=0)
+      if (typeof this.$watch === "function") {
+        this.$watch("itemDrawerOpen", (isOpen) => {
+          if (!isOpen && window.BeakerPickByLight) window.BeakerPickByLight.release("drawer");
+        });
+      }
+
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;
         this.itemDrawerOpen = false;
@@ -696,6 +1253,12 @@ document.addEventListener("alpine:init", () => {
           this.aiJobRunning = Boolean(ev.detail.running);
           this.aiJobId = ev.detail.jobId || "";
         }
+      });
+
+      window.addEventListener("beaker:forbidden", () => {
+        this.aiJobRunning = false;
+        this.aiJobId = "";
+        this.itemDrawerLoading = false;
       });
     },
 
@@ -735,6 +1298,14 @@ document.addEventListener("alpine:init", () => {
 
     applyKioskBodyClass() {
       document.body.classList.toggle("kiosk-mode", Boolean(this.kioskMode));
+      const pinBtn =
+        typeof document.getElementById === "function"
+          ? document.getElementById("topbar-pin-switch-btn")
+          : null;
+      if (pinBtn) {
+        const isCompact = typeof window !== "undefined" && Number(window.innerWidth) < 1024;
+        pinBtn.setAttribute("data-kiosk-active", this.kioskMode || isCompact ? "true" : "false");
+      }
     },
 
     toggleSidebar() {
@@ -1976,6 +2547,155 @@ document.addEventListener("alpine:init", () => {
     categoryDropdownIdx: null,
     categoryFilterActive: false,
     categoryActiveOptionIdx: -1,
+    activeDomain: "electronics",
+    saveAsCollection: false,
+    collectionName: "",
+    collectionParentLocationId: "",
+    fastenersQtyOpenMap: {},
+
+    inferPluginTypeFromCategory(catPath, catSlug) {
+      const slug = String(catSlug || "").trim().toLowerCase();
+      if (slug.startsWith("fasteners")) return "fasteners";
+      if (slug.startsWith("electronics")) return "electronics";
+      if (slug.startsWith("filament")) return "filament";
+      if (slug.startsWith("literature")) return "literature";
+      const rawPath = String(catPath || "").trim();
+      if (!rawPath) return "";
+      const root = rawPath.replace(/›/g, ">").split(">")[0].trim().toLowerCase();
+      if (
+        root.includes("fastener") ||
+        root.includes("eisenwaren") ||
+        root.includes("schraub") ||
+        root.includes("verbindungselement") ||
+        root.includes("normteil")
+      ) {
+        return "fasteners";
+      }
+      if (root.includes("electronic") || root.includes("elektronik")) return "electronics";
+      if (root.includes("filament")) return "filament";
+      if (root.includes("literatur") || root.includes("book")) return "literature";
+      return "";
+    },
+
+    effectivePluginType(idx = this.currentIndex) {
+      const it = this.items[idx];
+      if (!it) return this.activeDomain || "electronics";
+      const fromCat = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+      if (fromCat === "fasteners") return "fasteners";
+      const explicit = String(it.pluginType || "").trim().toLowerCase();
+      if (explicit === "fasteners" || explicit === "filament" || explicit === "literature" || explicit === "electronics") {
+        return explicit;
+      }
+      if (fromCat) return fromCat;
+      return this.activeDomain || "electronics";
+    },
+
+    isFastenersItem(idx = this.currentIndex) {
+      return this.effectivePluginType(idx) === "fasteners";
+    },
+
+    hasAnyFastenersItem() {
+      if (this.activeDomain === "fasteners") return true;
+      return this.items.some((_, i) => this.isIncluded(i) && this.isFastenersItem(i));
+    },
+
+    canOfferCollectionSave() {
+      return this.hasAnyFastenersItem() && (this.totalItems > 1 || Boolean(this.stagedImageUrl) || this.saveAsCollection);
+    },
+
+    suggestCollectionName() {
+      const threads = [];
+      this.items.forEach((it, idx) => {
+        if (!this.isIncluded(idx) || !this.isFastenersItem(idx)) return;
+        const t = String(it.thread || "").trim().toUpperCase();
+        if (t && !threads.includes(t)) threads.push(t);
+      });
+      const baseLabel = window.beakerT("capture.collection_default_name") || "Sortimentskasten";
+      if (threads.length === 1) {
+        return `${threads[0]} ${baseLabel}`;
+      }
+      return "";
+    },
+
+    onToggleSaveAsCollection() {
+      if (this.saveAsCollection) {
+        if (!String(this.collectionName || "").trim()) {
+          const sugg = this.suggestCollectionName();
+          if (sugg) this.collectionName = sugg;
+        }
+        if (!String(this.collectionParentLocationId || "").trim() && this.preselectedLocationId) {
+          this.collectionParentLocationId = String(this.preselectedLocationId);
+        }
+      }
+      this.scheduleSaveState(true);
+    },
+
+    defaultCategoryRootForDomain(dom) {
+      if (dom === "fasteners") {
+        const match = (this.existingCategories || []).find((c) => this.inferPluginTypeFromCategory(c, "") === "fasteners");
+        if (match) return match.split(">")[0].trim();
+        const tr = window.beakerT("plugins.fasteners.display_name");
+        return tr && tr !== "plugins.fasteners.display_name" ? tr : "Fasteners & Hardware";
+      }
+      if (dom === "filament") return "Filaments";
+      if (dom === "literature") return "Literature";
+      const matchEl = (this.existingCategories || []).find((c) => this.inferPluginTypeFromCategory(c, "") === "electronics");
+      return matchEl ? matchEl.split(">")[0].trim() : "Electronics";
+    },
+
+    setInspectorDomain(dom) {
+      const nextDom = ["electronics", "fasteners", "filament", "literature"].includes(dom)
+        ? dom
+        : "electronics";
+      const prevDom = this.activeDomain || "electronics";
+      this.activeDomain = nextDom;
+      this.items.forEach((it, idx) => {
+        const curType = this.effectivePluginType(idx);
+        if (idx === this.currentIndex || curType === prevDom) {
+          it.pluginType = nextDom;
+          const catDom = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+          if (!catDom || catDom !== nextDom) {
+            it.categoryPath = this.defaultCategoryRootForDomain(nextDom);
+            it.categorySlug = nextDom === "fasteners" ? "fasteners.screws_bolts" : "";
+            it.isNewCategory = false;
+          }
+          if (nextDom === "fasteners") {
+            if (!it.fillLevel) it.fillLevel = "FULL";
+            if (it.minQuantity === 2) it.minQuantity = 0;
+          }
+        }
+      });
+      if (nextDom !== "fasteners") {
+        this.saveAsCollection = false;
+      }
+      this.scheduleSaveState(true);
+    },
+
+    itemFillLevel(idx) {
+      const it = this.items[idx];
+      const raw = String((it && it.fillLevel) || "").trim().toUpperCase();
+      return ["FULL", "MEDIUM", "LOW", "EMPTY"].includes(raw) ? raw : "FULL";
+    },
+
+    setItemFillLevel(idx, level) {
+      const it = this.items[idx];
+      if (!it) return;
+      const clean = String(level || "FULL").trim().toUpperCase();
+      if (!["FULL", "MEDIUM", "LOW", "EMPTY"].includes(clean)) return;
+      it.fillLevel = clean;
+      this.scheduleSaveState(false);
+    },
+
+    isFastenersQtyOpen(idx) {
+      return Boolean(this.fastenersQtyOpenMap && this.fastenersQtyOpenMap[idx]);
+    },
+
+    toggleFastenersQtyOpen(idx) {
+      this.fastenersQtyOpenMap = {
+        ...(this.fastenersQtyOpenMap || {}),
+        [idx]: !this.isFastenersQtyOpen(idx),
+      };
+    },
 
     buildInitialResistorAnalyzer(it) {
       const S = window.BeakerResistorScanner;
@@ -2094,6 +2814,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     isResistorItem(idx = this.currentIndex) {
+      if (this.effectivePluginType(idx) !== "electronics") return false;
       const it = this.items[idx];
       if (!it || it.mergedIntoUid) return false;
       const cat = String(it.categoryPath || "").trim();
@@ -2279,6 +3000,17 @@ document.addEventListener("alpine:init", () => {
     onCategoryPathEdited(idx) {
       const it = this.items[idx];
       if (!it) return;
+      const inferredDomain = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
+      if (inferredDomain) {
+        it.pluginType = inferredDomain;
+        if (inferredDomain === "fasteners") {
+          if (!it.fillLevel) it.fillLevel = "FULL";
+          if (it.minQuantity === 2) it.minQuantity = 0;
+        }
+        if (idx === this.currentIndex) {
+          this.activeDomain = inferredDomain;
+        }
+      }
       if (Array.isArray(this.existingCategories) && this.existingCategories.length > 0) {
         const trimmed = String(it.categoryPath || "").trim();
         it.isNewCategory = Boolean(trimmed) && !this.isExistingCategoryPath(trimmed);
@@ -2866,6 +3598,10 @@ document.addEventListener("alpine:init", () => {
         jobId: this.jobId,
         userId: this.userId,
         updatedAt: Date.now(),
+        activeDomain: this.activeDomain || "electronics",
+        saveAsCollection: Boolean(this.saveAsCollection),
+        collectionName: this.collectionName || "",
+        collectionParentLocationId: String(this.collectionParentLocationId ?? ""),
         currentIndex: this.currentIndex,
         stageViewMode: this.stageViewMode,
         drawBoxMode: Boolean(this.drawBoxMode),
@@ -2897,6 +3633,17 @@ document.addEventListener("alpine:init", () => {
           cropError: it.cropError || "",
           cropTelemetry: it.cropTelemetry || "",
           accordionOpen: Boolean(it.accordionOpen),
+          pluginType: it.pluginType || this.activeDomain || "electronics",
+          fillLevel: it.fillLevel || "FULL",
+          thread: it.thread || "",
+          length: it.length || "",
+          standard: it.standard || "",
+          material: it.material || "",
+          headType: it.headType || "",
+          drive: it.drive || "",
+          categorySlug: it.categorySlug || "",
+          suggestedCategoryEn: it.suggestedCategoryEn || "",
+          suggestedCategoryDe: it.suggestedCategoryDe || "",
           name: it.name || "",
           mpn: it.mpn || "",
           quantity:
@@ -3244,6 +3991,21 @@ document.addEventListener("alpine:init", () => {
             cropError: it.cropError || "",
             cropTelemetry: it.cropTelemetry || "",
             accordionOpen: Boolean(it.accordionOpen),
+            pluginType:
+              it.pluginType ||
+              this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug) ||
+              snap.activeDomain ||
+              "electronics",
+            fillLevel: it.fillLevel || "FULL",
+            thread: it.thread ?? "",
+            length: it.length ?? "",
+            standard: it.standard ?? "",
+            material: it.material ?? "",
+            headType: it.headType ?? "",
+            drive: it.drive ?? "",
+            categorySlug: it.categorySlug ?? "",
+            suggestedCategoryEn: it.suggestedCategoryEn ?? "",
+            suggestedCategoryDe: it.suggestedCategoryDe ?? "",
             name: it.name ?? "",
             mpn: it.mpn ?? "",
             quantity: Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 1,
@@ -3290,6 +4052,20 @@ document.addEventListener("alpine:init", () => {
       const maxIdx = Math.max(0, this.items.length - 1);
       this.currentIndex = Math.max(0, Math.min(maxIdx, Number(snap.currentIndex) || 0));
       this.activeGroup = this.currentIndex + 1;
+      if (typeof snap.activeDomain === "string" && snap.activeDomain) {
+        this.activeDomain = snap.activeDomain;
+      } else if (this.items[this.currentIndex]) {
+        this.activeDomain = this.effectivePluginType(this.currentIndex);
+      }
+      if (typeof snap.saveAsCollection === "boolean") {
+        this.saveAsCollection = snap.saveAsCollection;
+      }
+      if (typeof snap.collectionName === "string") {
+        this.collectionName = snap.collectionName;
+      }
+      if (snap.collectionParentLocationId !== undefined) {
+        this.collectionParentLocationId = String(snap.collectionParentLocationId ?? "");
+      }
       this.stageViewMode = snap.stageViewMode === "loupe" ? "loupe" : "overview";
       this.drawBoxMode = Boolean(snap.drawBoxMode) && this.stageViewMode === "overview";
       this.macroRotation = (((Number(snap.macroRotation) || 0) % 360) + 360) % 360;
@@ -3335,7 +4111,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     fieldName(base, idx) {
-      return this.totalItems > 1 ? `${base}__${idx}` : base;
+      return (this.totalItems > 1 || this.saveAsCollection) ? `${base}__${idx}` : base;
     },
 
     itemField(idx, key) {
@@ -3530,9 +4306,13 @@ document.addEventListener("alpine:init", () => {
       const it = this.items[idx];
       const clean = String(tokenValue || "").trim();
       if (!it || !clean) return;
-      it.mpn = clean;
-      if (this.ocrApplyTarget !== "mpn") {
+      if (this.isFastenersItem(idx)) {
         it.name = clean;
+      } else {
+        it.mpn = clean;
+        if (this.ocrApplyTarget !== "mpn") {
+          it.name = clean;
+        }
       }
       if (typeof this.scheduleSaveState === "function") {
         this.scheduleSaveState(false);
@@ -3543,6 +4323,9 @@ document.addEventListener("alpine:init", () => {
       const it = this.items[idx];
       const clean = String(tokenValue || "").trim();
       if (!it || !clean) return false;
+      if (this.isFastenersItem(idx)) {
+        return String(it.name || "").trim() === clean;
+      }
       if (this.ocrApplyTarget === "mpn") {
         return String(it.mpn || "").trim() === clean;
       }
@@ -3599,6 +4382,7 @@ document.addEventListener("alpine:init", () => {
       this.fullImageSelected = false;
       this.currentIndex = clamped;
       this.activeGroup = clamped + 1;
+      this.activeDomain = this.effectivePluginType(clamped);
       if (changed) {
         this.closeCategoryDropdown();
         this.macroRotation = 0;
@@ -3910,6 +4694,9 @@ document.addEventListener("alpine:init", () => {
 
     saveSelectedLabel() {
       const count = this.selectedBatchCount;
+      if (this.saveAsCollection) {
+        return window.beakerT("capture.save_collection_btn", { count });
+      }
       if (count === 1) {
         return window.beakerT("capture.save_one_part_btn");
       }
@@ -4401,6 +5188,7 @@ document.addEventListener("alpine:init", () => {
         color_bands_locked: false,
       };
 
+      const curDom = this.activeDomain || (refItem ? this.effectivePluginType(this.currentIndex) : "electronics");
       const newItem = {
         uid,
         included: true,
@@ -4409,11 +5197,24 @@ document.addEventListener("alpine:init", () => {
         analyzingCrop: false,
         cropError: "",
         cropTelemetry: "",
+        pluginType: curDom,
+        fillLevel: "FULL",
+        thread: refItem ? refItem.thread || "" : "",
+        length: "",
+        standard: refItem ? refItem.standard || "" : "",
+        material: refItem ? refItem.material || "" : "",
+        headType: refItem ? refItem.headType || "" : "",
+        drive: refItem ? refItem.drive || "" : "",
+        categorySlug: curDom === "fasteners" ? "fasteners.screws_bolts" : "",
+        suggestedCategoryEn: "",
+        suggestedCategoryDe: "",
         name: window.beakerT("capture.manual_part_default_name", { num: nextNum }),
         mpn: "",
         quantity: 1,
         quantityManualOverride: false,
-        categoryPath: refItem ? refItem.categoryPath || "Electronics" : "Electronics",
+        categoryPath: refItem
+          ? refItem.categoryPath || this.defaultCategoryRootForDomain(curDom)
+          : this.defaultCategoryRootForDomain(curDom),
         isNewCategory: false,
         approveNewCategory: true,
         storageLocationId:
@@ -4426,7 +5227,7 @@ document.addEventListener("alpine:init", () => {
         package: "",
         manufacturer: "",
         voltage: "",
-        minQuantity: 2,
+        minQuantity: curDom === "fasteners" ? 0 : 2,
         unit: refItem ? refItem.unit || "pcs" : "pcs",
         datasheetUrl: "",
         componentClass: refItem && this.isResistorItem(this.currentIndex) ? "resistor" : "",
@@ -4486,6 +5287,17 @@ document.addEventListener("alpine:init", () => {
         analyzingCrop: false,
         cropError: "",
         cropTelemetry: "",
+        pluginType: src.pluginType || this.effectivePluginType(idx),
+        fillLevel: src.fillLevel || "FULL",
+        thread: src.thread || "",
+        length: src.length || "",
+        standard: src.standard || "",
+        material: src.material || "",
+        headType: src.headType || "",
+        drive: src.drive || "",
+        categorySlug: src.categorySlug || "",
+        suggestedCategoryEn: src.suggestedCategoryEn || "",
+        suggestedCategoryDe: src.suggestedCategoryDe || "",
         name: src.name || window.beakerT("capture.manual_part_default_name", { num: idx + 2 }),
         mpn: src.mpn || "",
         quantity: 1,
@@ -4615,6 +5427,7 @@ document.addEventListener("alpine:init", () => {
             padding: 0.14,
             rotation_deg: this.macroRotation || 0,
             prompt_hint: "",
+            plugin_type: this.effectivePluginType(targetIdx),
           }),
         });
         if (!resp.ok) {
@@ -4651,6 +5464,21 @@ document.addEventListener("alpine:init", () => {
           it.detected_ocr = data.ocr_text;
           if (b) b.ocr = data.ocr_text;
         }
+        if (typeof data.plugin_type === "string" && data.plugin_type) {
+          it.pluginType = data.plugin_type;
+          if (targetIdx === this.currentIndex) {
+            this.activeDomain = data.plugin_type;
+          }
+        }
+        if (typeof data.fill_level === "string" && data.fill_level) {
+          it.fillLevel = data.fill_level.toUpperCase();
+        }
+        if (typeof attrs.thread === "string") it.thread = attrs.thread;
+        if (typeof attrs.length === "string") it.length = attrs.length;
+        if (typeof attrs.standard === "string") it.standard = attrs.standard;
+        if (typeof attrs.material === "string") it.material = attrs.material;
+        if (typeof attrs.head_type === "string") it.headType = attrs.head_type;
+        if (typeof attrs.drive === "string") it.drive = attrs.drive;
         if (typeof attrs.mpn === "string") it.mpn = attrs.mpn;
         if (typeof attrs.package === "string") it.package = attrs.package;
         if (typeof attrs.value === "string") it.value = attrs.value;
@@ -4699,7 +5527,12 @@ document.addEventListener("alpine:init", () => {
       if (!Number.isNaN(rawConf) && rawConf >= 0) {
         this.defaultConfidence = rawConf;
       }
+      const initDom = (this.$el.dataset.captureDomain || "electronics").trim().toLowerCase();
+      this.activeDomain = ["electronics", "fasteners", "filament", "literature"].includes(initDom)
+        ? initDom
+        : "electronics";
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
+      this.collectionParentLocationId = this.preselectedLocationId;
       this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
       this.aiNoteOpen = Boolean(this.aiPromptHint);
       this.reanalyzeProvider = (this.$el.dataset.llmProvider || "openai_compatible").trim() || "openai_compatible";
@@ -4715,6 +5548,12 @@ document.addEventListener("alpine:init", () => {
       } catch (_mErr) {}
       if (!this.reanalyzeModels.length && this.reanalyzeModel) {
         this.reanalyzeModels = [this.reanalyzeModel];
+      }
+      if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+        window.addEventListener("beaker:forbidden", () => {
+          this.isSubmitting = false;
+          this.reanalyzeModelsLoading = false;
+        });
       }
       try {
         const rawCats = this.$el.dataset.existingCategories;
@@ -4773,6 +5612,11 @@ document.addEventListener("alpine:init", () => {
               const baseQty = Number.isFinite(parsedQty) && parsedQty >= 0 ? parsedQty : 1;
               const defaultQty =
                 normBoxes.length > 1 ? Math.max(normBoxes.length, baseQty) : baseQty;
+              const itemPlugin =
+                it.pluginType ||
+                this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug) ||
+                this.activeDomain ||
+                "electronics";
               return {
                 uid: it.uid || `item-${idx}`,
                 included: it.included !== false,
@@ -4782,6 +5626,17 @@ document.addEventListener("alpine:init", () => {
                 cropError: "",
                 cropTelemetry: "",
                 accordionOpen: false,
+                pluginType: itemPlugin,
+                fillLevel: it.fillLevel || "FULL",
+                thread: it.thread || "",
+                length: it.length || "",
+                standard: it.standard || "",
+                material: it.material || "",
+                headType: it.headType || "",
+                drive: it.drive || "",
+                categorySlug: it.categorySlug || "",
+                suggestedCategoryEn: it.suggestedCategoryEn || "",
+                suggestedCategoryDe: it.suggestedCategoryDe || "",
                 name: it.name || "",
                 mpn: it.mpn || "",
                 quantity: defaultQty,
@@ -4801,7 +5656,12 @@ document.addEventListener("alpine:init", () => {
                 package: it.package || "",
                 manufacturer: it.manufacturer || "",
                 voltage: it.voltage || "",
-                minQuantity: typeof it.minQuantity === "number" ? it.minQuantity : 2,
+                minQuantity:
+                  typeof it.minQuantity === "number"
+                    ? it.minQuantity
+                    : itemPlugin === "fasteners"
+                      ? 0
+                      : 2,
                 unit: it.unit || "pcs",
                 datasheetUrl: it.datasheetUrl || "",
                 componentClass: it.componentClass || "",
@@ -4824,6 +5684,12 @@ document.addEventListener("alpine:init", () => {
               this.footprintValue = map[0].id || this.footprintValue;
               this.previewImageUrl = map[0].imageUrl || this.previewImageUrl;
               this.previewLibrary = map[0].library || this.previewLibrary;
+              this.activeDomain = this.effectivePluginType(0);
+              if (this.activeDomain === "fasteners" && parsed.length > 1 && this.stagedImageUrl) {
+                this.saveAsCollection = true;
+                const suggCol = this.suggestCollectionName();
+                if (suggCol) this.collectionName = suggCol;
+              }
             }
           }
         }
@@ -5698,6 +6564,7 @@ document.addEventListener("alpine:init", () => {
   // Multimodal Component Capture Controller (Camera, Upload & Live Webcam)
   // -----------------------------------------------------------------------
   Alpine.data("multimodalCapture", () => ({
+    captureDomain: "electronics",
     inputMode: "photo",
     autoSubmitPhoto: false,
     autoLlmOnEmpty: true,
@@ -5732,6 +6599,10 @@ document.addEventListener("alpine:init", () => {
       if (ds.clearInspectorOnInit !== "false") {
         window.beakerClearCaptureInspectorState(uid);
       }
+      const initDom = String(ds.captureDomain || "electronics").trim().toLowerCase();
+      if (["electronics", "fasteners", "filament", "literature"].includes(initDom)) {
+        this.captureDomain = initDom;
+      }
       this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
       if (ds.autoLlmEmpty === "false") {
         this.autoLlmOnEmpty = false;
@@ -5759,6 +6630,7 @@ document.addEventListener("alpine:init", () => {
       }
       if (window && typeof window.addEventListener === "function") {
         window.addEventListener("pageshow", resetBusy);
+        window.addEventListener("beaker:forbidden", resetBusy);
       }
     },
 
@@ -5766,6 +6638,16 @@ document.addEventListener("alpine:init", () => {
       const ds = (this.$el && this.$el.dataset) || {};
       const uid = ds.userId || "1";
       window.beakerClearCaptureInspectorState(uid);
+    },
+
+    setCaptureDomain(dom) {
+      if (!["electronics", "fasteners", "filament", "literature"].includes(dom)) return;
+      this.captureDomain = dom;
+      if (dom !== "electronics") {
+        this.preScanResistors = [];
+        this.preScanJson = "";
+        this.preScanOnlyFlag = "";
+      }
     },
 
     setInputMode(mode) {
@@ -5903,6 +6785,9 @@ document.addEventListener("alpine:init", () => {
         this.preScanResistors = [];
         this.preScanJson = "";
         this.preScanOnlyFlag = "";
+      }
+      if (this.captureDomain !== "electronics") {
+        return [];
       }
 
       const scanner = await this.ensureResistorScanner();
@@ -6459,80 +7344,255 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Accessible Reactive 2-Column Admin Settings Controller + Theme Studio Drawer
   // -----------------------------------------------------------------------
+  Alpine.data("adminUsersModal", (initialOpen = false, initialEditUserId = null) => ({
+    createUserOpen: Boolean(initialOpen),
+    editingUserId: initialEditUserId ? Number(initialEditUserId) : null,
+    showPw: false,
+
+    openCreateUserModal() {
+      this.createUserOpen = true;
+      this.$nextTick(() => {
+        if (this.$refs.newUserUsername) this.$refs.newUserUsername.focus();
+      });
+    },
+
+    closeCreateUserModal() {
+      this.createUserOpen = false;
+      if (this.$refs.userModalBackdrop) {
+        this.$refs.userModalBackdrop.style.display = "none";
+      }
+    },
+
+    toggleEditUser(userId) {
+      const uid = Number(userId);
+      if (this.editingUserId === uid) {
+        this.closeEditUser(uid);
+        return;
+      }
+      this.editingUserId = uid;
+      this.$nextTick(() => {
+        const sel = document.getElementById(`user-role-${uid}`);
+        if (sel) sel.focus();
+      });
+    },
+
+    closeEditUser(userId) {
+      const uid = Number(userId);
+      const form = document.getElementById(`admin-user-edit-form-${uid}`);
+      if (form && typeof form.reset === "function") {
+        form.reset();
+      }
+      if (this.editingUserId === uid) {
+        this.editingUserId = null;
+      }
+    },
+  }));
+
+  Alpine.data("adminRolesModal", (initialOpen = false, initialOpenRoleId = null) => ({
+    createRoleOpen: Boolean(initialOpen),
+    openRoles: initialOpenRoleId ? { [Number(initialOpenRoleId)]: true } : {},
+
+    openCreateRoleModal() {
+      this.createRoleOpen = true;
+      this.$nextTick(() => {
+        if (this.$refs.newRoleName) this.$refs.newRoleName.focus();
+      });
+    },
+
+    closeCreateRoleModal() {
+      this.createRoleOpen = false;
+      if (this.$refs.roleModalBackdrop) {
+        this.$refs.roleModalBackdrop.style.display = "none";
+      }
+    },
+
+    isRoleOpen(roleId) {
+      return Boolean(this.openRoles[Number(roleId)]);
+    },
+
+    toggleRole(roleId) {
+      const rid = Number(roleId);
+      this.openRoles = { ...this.openRoles, [rid]: !this.openRoles[rid] };
+    },
+  }));
+
   const ADMIN_TAB_ALIASES = {
     general: "kiosk",
     appearance: "themes",
     ai: "llm",
     catalogs: "categories",
     data: "backup",
+    "pick-by-light": "hardware",
+    "export-queue": "partlens",
+    dataset: "partlens",
+    rbac: "users",
+    roles: "users",
+    permissions: "users",
+    module: "plugins",
+    modules: "plugins",
+    "domain-plugins": "plugins",
   };
 
-  Alpine.data("adminTabs", (initialTab = "kiosk", allowedTabs = []) => ({
-    activeTab: initialTab,
-    themeStudioOpen: false,
-    allowed: Array.isArray(allowedTabs) && allowedTabs.length
-      ? allowedTabs
-      : ["kiosk", "themes", "llm", "categories", "backup"],
+  Alpine.data(
+    "adminTabs",
+    (
+      initialTab = "kiosk",
+      allowedTabs = [],
+      initialUsersSubTab = "users",
+      allowedUsersSubTabs = ["users", "roles"]
+    ) => ({
+      activeTab: initialTab,
+      usersSubTab: initialUsersSubTab,
+      themeStudioOpen: false,
+      allowed:
+        Array.isArray(allowedTabs) && allowedTabs.length
+          ? allowedTabs
+          : ["kiosk", "themes", "llm", "categories", "backup"],
+      allowedUsersSub:
+        Array.isArray(allowedUsersSubTabs) && allowedUsersSubTabs.length
+          ? allowedUsersSubTabs
+          : ["users", "roles"],
 
-    init() {
-      this.syncFromUrl();
-      window.addEventListener("popstate", () => this.syncFromUrl());
-      window.addEventListener("hashchange", () => this.syncFromUrl());
-    },
+      init() {
+        if (!this.allowedUsersSub.includes(this.usersSubTab)) {
+          this.usersSubTab = this.allowedUsersSub[0] || "users";
+        }
+        this.syncFromUrl();
+        window.addEventListener("popstate", () => this.syncFromUrl());
+        window.addEventListener("hashchange", () => this.syncFromUrl());
+      },
 
-    normalizeTabKey(raw) {
-      const clean = String(raw || "").trim().toLowerCase();
-      return ADMIN_TAB_ALIASES[clean] || clean;
-    },
+      normalizeTabKey(raw) {
+        const clean = String(raw || "").trim().toLowerCase();
+        return ADMIN_TAB_ALIASES[clean] || clean;
+      },
 
-    syncFromUrl() {
-      try {
-        const url = new URL(window.location.href);
-        const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
-        const queryRaw = (url.searchParams.get("tab") || "").trim();
-        if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
-          if (this.allowed.includes("themes")) {
-            this.activeTab = "themes";
-            this.themeStudioOpen = true;
-            return;
+      syncFromUrl() {
+        try {
+          const url = new URL(window.location.href);
+          const hashRaw = (url.hash || "").replace(/^#(?:tab=)?/, "").trim();
+          const queryRaw = (url.searchParams.get("tab") || "").trim();
+          const subRaw = (url.searchParams.get("sub") || "").trim().toLowerCase();
+          if (hashRaw === "theme-studio" || url.searchParams.get("studio") === "1") {
+            if (this.allowed.includes("themes")) {
+              this.activeTab = "themes";
+              this.themeStudioOpen = true;
+              return;
+            }
+          }
+          const rawKey = (queryRaw || hashRaw).toLowerCase();
+          const candidate = this.normalizeTabKey(rawKey);
+          if (candidate && this.allowed.includes(candidate)) {
+            this.activeTab = candidate;
+          }
+          if (this.activeTab === "users") {
+            let desiredSub = subRaw;
+            if (!desiredSub && ["roles", "rbac", "permissions"].includes(rawKey)) {
+              desiredSub = "roles";
+            }
+            if (desiredSub && this.allowedUsersSub.includes(desiredSub)) {
+              this.usersSubTab = desiredSub;
+            } else if (!this.allowedUsersSub.includes(this.usersSubTab)) {
+              this.usersSubTab = this.allowedUsersSub[0] || "users";
+            }
+          }
+        } catch (_err) {}
+      },
+
+      selectTab(tabKey, focusTab = false) {
+        const rawKey = String(tabKey || "").trim().toLowerCase();
+        const resolved = this.normalizeTabKey(rawKey);
+        if (!this.allowed.includes(resolved)) return;
+        this.activeTab = resolved;
+        if (resolved === "users" && ["roles", "rbac", "permissions"].includes(rawKey)) {
+          if (this.allowedUsersSub.includes("roles")) {
+            this.usersSubTab = "roles";
           }
         }
-        const candidate = this.normalizeTabKey(queryRaw || hashRaw);
-        if (candidate && this.allowed.includes(candidate)) {
-          this.activeTab = candidate;
+        if (resolved !== "themes") {
+          this.themeStudioOpen = false;
         }
-      } catch (_err) {}
-    },
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", resolved);
+          if (resolved === "users" && this.usersSubTab === "roles" && this.allowedUsersSub.includes("users")) {
+            url.searchParams.set("sub", "roles");
+          } else {
+            url.searchParams.delete("sub");
+          }
+          url.searchParams.delete("studio");
+          url.searchParams.delete("saved");
+          url.searchParams.delete("error");
+          url.searchParams.delete("merged");
+          url.searchParams.delete("backup_created");
+          url.searchParams.delete("imported");
+          url.searchParams.delete("skipped");
+          url.searchParams.delete("create_modal");
+          url.hash = "";
+          window.history.replaceState({ tab: resolved, sub: this.usersSubTab }, "", url.toString());
+        } catch (_err) {}
 
-    selectTab(tabKey, focusTab = false) {
-      const resolved = this.normalizeTabKey(tabKey);
-      if (!this.allowed.includes(resolved)) return;
-      this.activeTab = resolved;
-      if (resolved !== "themes") {
-        this.themeStudioOpen = false;
-      }
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("tab", resolved);
-        url.searchParams.delete("studio");
-        url.searchParams.delete("saved");
-        url.searchParams.delete("error");
-        url.searchParams.delete("merged");
-        url.searchParams.delete("backup_created");
-        url.searchParams.delete("imported");
-        url.searchParams.delete("skipped");
-        url.hash = "";
-        window.history.replaceState({ tab: resolved }, "", url.toString());
-      } catch (_err) {}
+        this.$nextTick(() => {
+          const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
+          if (btn) {
+            btn.scrollIntoView({ block: "nearest", inline: "nearest" });
+            if (focusTab) btn.focus();
+          }
+        });
+      },
 
-      this.$nextTick(() => {
-        const btn = this.$el.querySelector(`[role="tab"][data-tab-key="${resolved}"]`);
-        if (btn) {
-          btn.scrollIntoView({ block: "nearest", inline: "nearest" });
-          if (focusTab) btn.focus();
+      selectUsersSubTab(subKey, focusSubTab = false) {
+        const clean = String(subKey || "").trim().toLowerCase();
+        if (!this.allowedUsersSub.includes(clean)) return;
+        this.activeTab = "users";
+        this.usersSubTab = clean;
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("tab", "users");
+          if (clean === "roles") {
+            url.searchParams.set("sub", "roles");
+          } else {
+            url.searchParams.delete("sub");
+          }
+          url.searchParams.delete("saved");
+          url.searchParams.delete("error");
+          url.searchParams.delete("create_modal");
+          url.hash = "";
+          window.history.replaceState({ tab: "users", sub: clean }, "", url.toString());
+        } catch (_err) {}
+
+        if (focusSubTab) {
+          this.$nextTick(() => {
+            const btn = this.$el.querySelector(`[role="tab"][data-subtab-key="${clean}"]`);
+            if (btn) btn.focus();
+          });
         }
-      });
-    },
+      },
+
+      onUsersSubTabKeydown(event) {
+        const subtabs = Array.from(
+          event.currentTarget.querySelectorAll('[role="tab"][data-subtab-key]')
+        );
+        if (!subtabs.length) return;
+        const currentIdx = subtabs.findIndex(
+          (b) => b.getAttribute("data-subtab-key") === this.usersSubTab
+        );
+        let nextIdx = -1;
+        if (event.key === "ArrowRight") {
+          nextIdx = (currentIdx + 1) % subtabs.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIdx = (currentIdx - 1 + subtabs.length) % subtabs.length;
+        } else if (event.key === "Home") {
+          nextIdx = 0;
+        } else if (event.key === "End") {
+          nextIdx = subtabs.length - 1;
+        }
+        if (nextIdx >= 0) {
+          event.preventDefault();
+          const key = subtabs[nextIdx].getAttribute("data-subtab-key");
+          if (key) this.selectUsersSubTab(key, true);
+        }
+      },
 
     openThemeStudio() {
       if (!this.allowed.includes("themes")) return;
@@ -6555,7 +7615,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     onTabKeydown(event) {
-      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"]'));
+      const tabs = Array.from(this.$el.querySelectorAll('[role="tab"][data-tab-key]'));
       if (!tabs.length) return;
       const currentIdx = tabs.findIndex(
         (b) => b.getAttribute("data-tab-key") === this.activeTab
@@ -7253,4 +8313,3088 @@ document.addEventListener("alpine:init", () => {
       );
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (#13): Interactive Collection Tray Bounding-Box Stage
+  // -----------------------------------------------------------------------
+  Alpine.data("collectionTrayStage", (locationId, initialAnnotations = [], canManage = false) => ({
+    locationId,
+    annotations: Array.isArray(initialAnnotations) ? initialAnnotations : [],
+    canManage: Boolean(canManage),
+    drawMode: false,
+    dragging: false,
+    startPt: null,
+    draftBox: null,
+    hoveredId: null,
+    selectedItemId: "",
+    customLabel: "",
+    saving: false,
+    errorMsg: "",
+
+    toggleDrawMode() {
+      this.drawMode = !this.drawMode;
+      this.dragging = false;
+      this.draftBox = null;
+      this.errorMsg = "";
+    },
+
+    setHovered(ann) {
+      this.hoveredId = ann ? ann.id : null;
+      if (ann && ann.item_id) {
+        const row = document.getElementById(`loc-stock-row-${ann.item_id}`);
+        if (row) row.classList.add("is-tray-highlighted");
+      }
+    },
+
+    clearHovered() {
+      this.hoveredId = null;
+      document
+        .querySelectorAll(".loc-stock-card-row.is-tray-highlighted")
+        .forEach((el) => el.classList.remove("is-tray-highlighted"));
+    },
+
+    _normPoint(evt) {
+      const vp = this.$refs.viewport;
+      if (!vp) return { x: 0, y: 0 };
+      const rect = vp.getBoundingClientRect();
+      const x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+      const y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
+      return { x, y };
+    },
+
+    onPointerDown(evt) {
+      if (!this.drawMode || !this.canManage) return;
+      if (evt.target && evt.target.closest("button")) return;
+      evt.preventDefault();
+      const pt = this._normPoint(evt);
+      this.dragging = true;
+      this.startPt = pt;
+      this.draftBox = { x: pt.x, y: pt.y, w: 0.01, h: 0.01 };
+    },
+
+    onPointerMove(evt) {
+      if (!this.dragging || !this.startPt) return;
+      const pt = this._normPoint(evt);
+      const x0 = Math.min(this.startPt.x, pt.x);
+      const y0 = Math.min(this.startPt.y, pt.y);
+      const w = Math.max(0.015, Math.abs(pt.x - this.startPt.x));
+      const h = Math.max(0.015, Math.abs(pt.y - this.startPt.y));
+      this.draftBox = { x: x0, y: y0, w, h };
+    },
+
+    onPointerUp() {
+      if (!this.dragging) return;
+      this.dragging = false;
+      if (this.draftBox && (this.draftBox.w < 0.02 || this.draftBox.h < 0.02)) {
+        this.draftBox = null;
+      }
+    },
+
+    async saveAnnotation() {
+      if (!this.draftBox || !this.selectedItemId) return;
+      this.saving = true;
+      this.errorMsg = "";
+      try {
+        const resp = await fetch(`/api/locations/${encodeURIComponent(this.locationId)}/annotations`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            x: this.draftBox.x,
+            y: this.draftBox.y,
+            w: this.draftBox.w,
+            h: this.draftBox.h,
+            item_id: Number(this.selectedItemId),
+            label: (this.customLabel || "").trim() || null,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+          this.errorMsg = data.detail || "Could not save annotation.";
+          return;
+        }
+        this.annotations = Array.isArray(data.collection_annotations)
+          ? data.collection_annotations
+          : [...this.annotations, data.annotation];
+        this.draftBox = null;
+        this.customLabel = "";
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      } finally {
+        this.saving = false;
+      }
+    },
+
+    async removeAnnotation(annId) {
+      if (!annId || !this.canManage) return;
+      try {
+        const resp = await fetch(
+          `/api/locations/${encodeURIComponent(this.locationId)}/annotations/${encodeURIComponent(annId)}`,
+          { method: "DELETE" }
+        );
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          this.annotations = data.collection_annotations || [];
+        }
+      } catch (err) {
+        this.errorMsg = String(err.message || err);
+      }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Collapsible 3-Tier Workshop Hierarchy Tree
+  // -----------------------------------------------------------------------
+  Alpine.data(
+    "locationHierarchyTree",
+    (nodes = [], initialSelectedId = null, initialExpandedIds = [], initialShowCreate = false) => ({
+      nodes: Array.isArray(nodes) ? nodes : [],
+      nodeById: {},
+      showCreateForm: Boolean(initialShowCreate),
+      activeLocId: initialSelectedId !== null && initialSelectedId !== undefined ? Number(initialSelectedId) : null,
+      expandedIds: Array.isArray(initialExpandedIds) ? initialExpandedIds.map((x) => Number(x)) : [],
+      treeSearch: "",
+      typeFilter: "all",
+
+      init() {
+        const map = {};
+        for (const n of this.nodes) {
+          if (n && n.id !== undefined && n.id !== null) {
+            map[Number(n.id)] = n;
+          }
+        }
+        this.nodeById = map;
+        this._onExternalSelect = (ev) => {
+          const lid = ev && ev.detail && ev.detail.locationId;
+          if (lid) this.selectLocation(Number(lid));
+        };
+        document.addEventListener("beakerLocationSelected", this._onExternalSelect);
+      },
+
+      destroy() {
+        if (this._onExternalSelect) {
+          document.removeEventListener("beakerLocationSelected", this._onExternalSelect);
+        }
+      },
+
+      isExpanded(id) {
+        const num = Number(id);
+        if (this.hasActiveFilter()) return true;
+        return this.expandedIds.includes(num);
+      },
+
+      toggleExpand(id) {
+        const num = Number(id);
+        if (this.expandedIds.includes(num)) {
+          this.expandedIds = this.expandedIds.filter((x) => x !== num);
+        } else {
+          this.expandedIds = [...this.expandedIds, num];
+        }
+      },
+
+      expandAll() {
+        this.expandedIds = this.nodes
+          .filter((n) => Array.isArray(n.descendants) && n.descendants.length > 0)
+          .map((n) => Number(n.id));
+      },
+
+      collapseAll() {
+        this.expandedIds = [];
+      },
+
+      expandPathTo(id) {
+        const node = this.nodeById[Number(id)];
+        if (!node || !Array.isArray(node.ancestors)) return;
+        const merged = new Set(this.expandedIds);
+        node.ancestors.forEach((aid) => merged.add(Number(aid)));
+        this.expandedIds = Array.from(merged);
+      },
+
+      selectLocation(id) {
+        const num = Number(id);
+        this.activeLocId = num;
+        this.expandPathTo(num);
+      },
+
+      hasActiveFilter() {
+        return this.treeSearch.trim() !== "" || this.typeFilter !== "all";
+      },
+
+      matchesSelf(node) {
+        if (!node) return false;
+        const q = this.treeSearch.trim().toLowerCase();
+        const qOk = !q || String(node.q || "").includes(q);
+        const tOk = this.typeFilter === "all" || node.group === this.typeFilter;
+        return qOk && tOk;
+      },
+
+      isNodeVisible(id) {
+        const node = this.nodeById[Number(id)];
+        if (!node) return true;
+        if (this.hasActiveFilter()) {
+          if (this.matchesSelf(node)) return true;
+          const desc = Array.isArray(node.descendants) ? node.descendants : [];
+          return desc.some((did) => this.matchesSelf(this.nodeById[Number(did)]));
+        }
+        const anc = Array.isArray(node.ancestors) ? node.ancestors : [];
+        return anc.every((aid) => this.expandedIds.includes(Number(aid)));
+      },
+
+      visibleCount() {
+        return this.nodes.filter((n) => this.isNodeVisible(n.id)).length;
+      },
+    })
+  );
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Visual Cabinet & Organizer Compartment Editor
+  // -----------------------------------------------------------------------
+  Alpine.data(
+    "visualCabinetStage",
+    (parentLocationId, initialChildren = [], canManage = false, canTriggerHardware = false, defaultChildType = "bin") => ({
+      parentLocationId: Number(parentLocationId),
+      children: (Array.isArray(initialChildren) ? initialChildren : []).map((c) => ({
+        ...c,
+        visual_bbox: c.visual_bbox ? { ...c.visual_bbox } : null,
+      })),
+      canManage: Boolean(canManage),
+      canTriggerHardware: Boolean(canTriggerHardware),
+      editMode: false,
+      selectedChildId: "",
+      hoveredChildId: null,
+      litChildIds: [],
+      draftBox: null,
+      interaction: null,
+      newChildName: "",
+      newChildType: defaultChildType || "bin",
+      saving: false,
+      errorMsg: "",
+      handles: ["nw", "n", "ne", "e", "se", "s", "sw", "w"],
+
+      init() {
+        this._onLit = (ev) => {
+          const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+          if (!ids.length) return;
+          const merged = new Set([...this.litChildIds, ...ids]);
+          this.litChildIds = Array.from(merged);
+        };
+        this._onOff = (ev) => {
+          const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+          if (!ids.length) return;
+          this.litChildIds = this.litChildIds.filter((x) => !ids.includes(Number(x)));
+        };
+        document.addEventListener("beakerBinLit", this._onLit);
+        document.addEventListener("beakerBinOff", this._onOff);
+      },
+
+      destroy() {
+        if (this._onLit) document.removeEventListener("beakerBinLit", this._onLit);
+        if (this._onOff) document.removeEventListener("beakerBinOff", this._onOff);
+      },
+
+      get mappedChildren() {
+        return this.children.filter(
+          (c) => c.visual_bbox && typeof c.visual_bbox.x === "number" && typeof c.visual_bbox.w === "number"
+        );
+      },
+
+      get selectedChild() {
+        if (!this.selectedChildId) return null;
+        return this.children.find((c) => String(c.id) === String(this.selectedChildId)) || null;
+      },
+
+      isLit(childId) {
+        return this.litChildIds.includes(Number(childId));
+      },
+
+      toggleEditMode() {
+        this.editMode = !this.editMode;
+        this.interaction = null;
+        this.draftBox = null;
+        this.errorMsg = "";
+      },
+
+      setHovered(childId) {
+        this.hoveredChildId = childId ? Number(childId) : null;
+        document
+          .querySelectorAll(".subloc-card-row.is-stage-highlighted")
+          .forEach((el) => el.classList.remove("is-stage-highlighted"));
+        if (childId) {
+          const row = document.getElementById(`subloc-row-${childId}`);
+          if (row) row.classList.add("is-stage-highlighted");
+        }
+      },
+
+      clearHovered() {
+        this.hoveredChildId = null;
+        document
+          .querySelectorAll(".subloc-card-row.is-stage-highlighted")
+          .forEach((el) => el.classList.remove("is-stage-highlighted"));
+      },
+
+      _normPoint(evt) {
+        const vp = this.$refs.viewport;
+        if (!vp) return { x: 0, y: 0 };
+        const rect = vp.getBoundingClientRect();
+        const x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+        const y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
+        return { x, y };
+      },
+
+      _applyResize(orig, handle, dx, dy) {
+        const minS = 0.025;
+        let x1 = orig.x;
+        let y1 = orig.y;
+        let x2 = orig.x + orig.w;
+        let y2 = orig.y + orig.h;
+
+        if (handle.includes("w")) x1 = Math.max(0, Math.min(x2 - minS, orig.x + dx));
+        if (handle.includes("e")) x2 = Math.min(1, Math.max(x1 + minS, orig.x + orig.w + dx));
+        if (handle.includes("n")) y1 = Math.max(0, Math.min(y2 - minS, orig.y + dy));
+        if (handle.includes("s")) y2 = Math.min(1, Math.max(y1 + minS, orig.y + orig.h + dy));
+
+        return {
+          x: Number(x1.toFixed(4)),
+          y: Number(y1.toFixed(4)),
+          w: Number(Math.max(minS, x2 - x1).toFixed(4)),
+          h: Number(Math.max(minS, y2 - y1).toFixed(4)),
+        };
+      },
+
+      onViewportPointerDown(evt) {
+        if (!this.editMode || !this.canManage) return;
+        if (evt.target && evt.target.closest(".cabinet-region-box, button")) return;
+        evt.preventDefault();
+        if (evt.currentTarget && evt.currentTarget.setPointerCapture && evt.pointerId !== undefined) {
+          try {
+            evt.currentTarget.setPointerCapture(evt.pointerId);
+          } catch (_e) {}
+        }
+        const pt = this._normPoint(evt);
+        this.draftBox = { x: pt.x, y: pt.y, w: 0.01, h: 0.01 };
+        this.interaction = { mode: "draw", startPt: pt };
+        const firstUnmapped = this.children.find((c) => !c.visual_bbox);
+        if (firstUnmapped && !this.selectedChildId) {
+          this.selectedChildId = String(firstUnmapped.id);
+        }
+      },
+
+      startMove(evt, child) {
+        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
+        if (evt.target && evt.target.closest("button, .cabinet-resize-handle")) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        this.selectedChildId = String(child.id);
+        const pt = this._normPoint(evt);
+        this.interaction = {
+          mode: "move",
+          targetId: Number(child.id),
+          startPt: pt,
+          origBox: { ...child.visual_bbox },
+          dirty: false,
+        };
+      },
+
+      startResize(evt, child, handle) {
+        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        this.selectedChildId = String(child.id);
+        const pt = this._normPoint(evt);
+        this.interaction = {
+          mode: "resize",
+          handle,
+          targetId: Number(child.id),
+          startPt: pt,
+          origBox: { ...child.visual_bbox },
+          dirty: false,
+        };
+      },
+
+      onViewportPointerMove(evt) {
+        if (!this.interaction) return;
+        const pt = this._normPoint(evt);
+        const act = this.interaction;
+        if (act.mode === "draw") {
+          const x0 = Math.min(act.startPt.x, pt.x);
+          const y0 = Math.min(act.startPt.y, pt.y);
+          const w = Math.max(0.015, Math.min(1 - x0, Math.abs(pt.x - act.startPt.x)));
+          const h = Math.max(0.015, Math.min(1 - y0, Math.abs(pt.y - act.startPt.y)));
+          this.draftBox = {
+            x: Number(x0.toFixed(4)),
+            y: Number(y0.toFixed(4)),
+            w: Number(w.toFixed(4)),
+            h: Number(h.toFixed(4)),
+          };
+          return;
+        }
+
+        const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
+        if (!target || !act.origBox) return;
+        const dx = pt.x - act.startPt.x;
+        const dy = pt.y - act.startPt.y;
+        if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) act.dirty = true;
+
+        if (act.mode === "move") {
+          const nx = Math.max(0, Math.min(1 - act.origBox.w, act.origBox.x + dx));
+          const ny = Math.max(0, Math.min(1 - act.origBox.h, act.origBox.y + dy));
+          target.visual_bbox = {
+            x: Number(nx.toFixed(4)),
+            y: Number(ny.toFixed(4)),
+            w: act.origBox.w,
+            h: act.origBox.h,
+          };
+        } else if (act.mode === "resize") {
+          target.visual_bbox = this._applyResize(act.origBox, act.handle, dx, dy);
+        }
+      },
+
+      async onViewportPointerUp() {
+        if (!this.interaction) return;
+        const act = this.interaction;
+        this.interaction = null;
+        if (act.mode === "draw") {
+          if (this.draftBox && (this.draftBox.w < 0.025 || this.draftBox.h < 0.025)) {
+            this.draftBox = null;
+          }
+          return;
+        }
+        if ((act.mode === "move" || act.mode === "resize") && act.dirty && act.targetId) {
+          const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
+          if (target && target.visual_bbox) {
+            await this.persistChildBBox(target.id, target.visual_bbox);
+          }
+        }
+      },
+
+      async persistChildBBox(childId, bbox) {
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bbox),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            this.errorMsg = data.detail || "Could not save visual bounding box.";
+            return false;
+          }
+          const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
+          if (idx >= 0 && data.location) {
+            this.children[idx].visual_bbox = data.location.visual_bbox;
+          }
+          return true;
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+          return false;
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      async linkDraftBox() {
+        if (!this.draftBox || !this.canManage) return;
+        const cleanNewName = (this.newChildName || "").trim();
+        if (!this.selectedChildId && !cleanNewName) return;
+
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          if (cleanNewName) {
+            const resp = await fetch("/api/locations", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: cleanNewName,
+                parent_id: this.parentLocationId,
+                hierarchy_type: this.newChildType || "bin",
+                visual_bbox: this.draftBox,
+              }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+              this.errorMsg = data.detail || "Could not create compartment.";
+              return;
+            }
+            this.children.push({
+              id: data.id,
+              name: data.name,
+              code: data.code,
+              hierarchy_type: data.hierarchy_type,
+              visual_bbox: data.visual_bbox,
+              item_count: 0,
+              pbl_mapped: false,
+              led_color: "#00e5ff",
+            });
+            this.selectedChildId = String(data.id);
+            this.newChildName = "";
+            this.draftBox = null;
+          } else {
+            const ok = await this.persistChildBBox(this.selectedChildId, this.draftBox);
+            if (ok) this.draftBox = null;
+          }
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      async unlinkBox(childId) {
+        if (!childId || !this.canManage) return;
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
+            method: "DELETE",
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
+            if (idx >= 0) this.children[idx].visual_bbox = null;
+          } else {
+            this.errorMsg = data.detail || "Could not remove bounding box.";
+          }
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      openCompartment(child) {
+        if (!child || !child.id || this.editMode) return;
+        const url = `/locations/${encodeURIComponent(child.id)}`;
+        document.dispatchEvent(
+          new CustomEvent("beakerLocationSelected", { detail: { locationId: Number(child.id) } })
+        );
+        if (window.htmx && document.getElementById("location-detail-pane")) {
+          window.htmx.ajax("GET", url, { target: "#location-detail-pane", swap: "innerHTML" });
+          if (window.history && typeof window.history.pushState === "function") {
+            window.history.pushState({}, "", url);
+          }
+        } else {
+          window.location.href = url;
+        }
+      },
+
+      async triggerLedTest(child) {
+        if (!child || !child.id) return;
+        const cid = Number(child.id);
+        if (!this.litChildIds.includes(cid)) {
+          this.litChildIds = [...this.litChildIds, cid];
+        }
+        if (this.canTriggerHardware && child.pbl_mapped) {
+          try {
+            await fetch(`/hardware/locations/${encodeURIComponent(cid)}/illuminate`, {
+              method: "POST",
+              credentials: "same-origin",
+            });
+            document.dispatchEvent(
+              new CustomEvent("beakerBinLit", { detail: { locationIds: [cid] } })
+            );
+          } catch (_err) {}
+        }
+        setTimeout(() => {
+          if (!child.pbl_mapped) {
+            this.litChildIds = this.litChildIds.filter((x) => x !== cid);
+          }
+        }, 2600);
+      },
+    })
+  );
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Cabinet Spotlight Overlay synced with Pick-by-Light
+  // -----------------------------------------------------------------------
+  Alpine.data("locationSpotlight", (locationId) => ({
+    locationId: Number(locationId),
+    isLit: false,
+
+    init() {
+      const drawerScope = window.BeakerPickByLight && window.BeakerPickByLight.scopes;
+      if (drawerScope) {
+        const key = String(this.locationId);
+        if ((drawerScope.drawer && drawerScope.drawer.has(key)) || (drawerScope.page && drawerScope.page.has(key))) {
+          this.isLit = true;
+        }
+      }
+      this._onLit = (ev) => {
+        const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+        if (ids.includes(this.locationId)) {
+          this.isLit = true;
+        }
+      };
+      this._onOff = (ev) => {
+        const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+        if (ids.includes(this.locationId)) {
+          this.isLit = false;
+        }
+      };
+      document.addEventListener("beakerBinLit", this._onLit);
+      document.addEventListener("beakerBinOff", this._onOff);
+    },
+
+    destroy() {
+      if (this._onLit) document.removeEventListener("beakerBinLit", this._onLit);
+      if (this._onOff) document.removeEventListener("beakerBinOff", this._onOff);
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2: Touch-Optimized Kiosk PIN Pad (Modal & Inline) + Idle Auto-Logout
+  // -----------------------------------------------------------------------
+  function createKioskPinController(extraProps = {}) {
+    return {
+      pin: "",
+      errorText: "",
+      submitting: false,
+      cooldown: 0,
+      _cooldownTimer: null,
+      ...extraProps,
+
+      appendDigit(digit) {
+        if (this.submitting || this.cooldown > 0) return;
+        const clean = String(digit || "").replace(/\D+/g, "");
+        if (!clean || this.pin.length >= 6) return;
+        this.pin = (this.pin + clean).slice(0, 6);
+        this.errorText = "";
+      },
+
+      backspace() {
+        if (this.submitting || this.cooldown > 0 || !this.pin.length) return;
+        this.pin = this.pin.slice(0, -1);
+      },
+
+      clearPin() {
+        if (this.submitting) return;
+        this.pin = "";
+        if (this.cooldown <= 0) this.errorText = "";
+      },
+
+      startCooldown(seconds) {
+        if (this._cooldownTimer && typeof clearInterval === "function") {
+          clearInterval(this._cooldownTimer);
+        }
+        this.cooldown = Math.max(1, Number(seconds) || 60);
+        const updateRateMsg = () => {
+          const tpl =
+            (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.pin_rate_limited) ||
+            "Too many failed attempts. Locked for {seconds}s.";
+          this.errorText = tpl.replace("{seconds}", String(this.cooldown));
+        };
+        updateRateMsg();
+        if (typeof setInterval === "function") {
+          this._cooldownTimer = setInterval(() => {
+            this.cooldown = Math.max(0, this.cooldown - 1);
+            if (this.cooldown <= 0) {
+              if (typeof clearInterval === "function") clearInterval(this._cooldownTimer);
+              this._cooldownTimer = null;
+              this.errorText = "";
+            } else {
+              updateRateMsg();
+            }
+          }, 1000);
+        }
+      },
+
+      async submitPin() {
+        const cleanPin = String(this.pin || "").replace(/\D+/g, "");
+        if (this.submitting || this.cooldown > 0 || cleanPin.length < 4 || cleanPin.length > 6) {
+          return;
+        }
+        this.submitting = true;
+        this.errorText = "";
+        try {
+          const resp = await fetch("/api/auth/pin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ pin: cleanPin }),
+          });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_jsonErr) {}
+
+          if (resp.status === 429) {
+            this.pin = "";
+            this.startCooldown(data.retry_after_seconds || 60);
+            return;
+          }
+          if (!resp.ok || !data.ok) {
+            this.pin = "";
+            if (typeof data.attempts_remaining === "number") {
+              const tpl =
+                (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.pin_attempts_left) ||
+                "Invalid PIN ({count} attempt(s) left).";
+              this.errorText = tpl.replace("{count}", String(data.attempts_remaining));
+            } else {
+              this.errorText = data.detail || "Invalid kiosk PIN.";
+            }
+            return;
+          }
+
+          const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
+          window.location.assign(dest);
+        } catch (err) {
+          this.errorText = String((err && err.message) || err || "PIN verification failed.");
+        } finally {
+          this.submitting = false;
+        }
+      },
+    };
+  }
+
+  Alpine.data("kioskPinModal", () =>
+    createKioskPinController({
+      nextUrl: "",
+      init() {
+        window.addEventListener("open-pin-modal", () => this.openModal());
+      },
+      openModal() {
+        this.resetPinState();
+        if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.showModal === "function") {
+          this.$refs.pinDialog.showModal();
+          setTimeout(() => {
+            if (this.$refs.pinInput && typeof this.$refs.pinInput.focus === "function") {
+              this.$refs.pinInput.focus();
+            }
+          }, 40);
+        }
+      },
+      closeModal() {
+        if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.close === "function") {
+          this.$refs.pinDialog.close();
+        }
+      },
+      resetPinState() {
+        this.pin = "";
+        if (this.cooldown <= 0) this.errorText = "";
+        this.submitting = false;
+      },
+    }));
+
+  Alpine.data("kioskPinPadInline", (initialMode = "password", initialPinError = "", nextUrl = "/") =>
+    createKioskPinController({
+      mode: initialMode === "pin" ? "pin" : "password",
+      errorText: initialPinError || "",
+      nextUrl: nextUrl || "/",
+    }));
+
+  // =========================================================================
+  // LMWiki Markdown Autocomplete & Live Preview Controllers
+  // =========================================================================
+
+  window.attachBeakerMarkdownInputGuards = function attachBeakerMarkdownInputGuards(ta) {
+    if (!ta || ta.__beakerMdGuardsAttached || typeof ta.addEventListener !== "function") return;
+    ta.__beakerMdGuardsAttached = true;
+
+    ta.addEventListener("keypress", (ev) => {
+      const expected = ta.__beakerSuppressNextChar;
+      if (!expected) return;
+      if (
+        (expected === "\n" && (ev.key === "Enter" || ev.keyCode === 13 || ev.charCode === 13)) ||
+        ev.key === expected
+      ) {
+        ev.preventDefault();
+      }
+    });
+
+    ta.addEventListener("beforeinput", (ev) => {
+      const expected = ta.__beakerSuppressNextChar;
+      if (!expected) return;
+      const isEnterInput =
+        expected === "\n" &&
+        (ev.inputType === "insertLineBreak" ||
+          ev.inputType === "insertParagraph" ||
+          ev.data === "\n" ||
+          ev.data === "\r");
+      if (isEnterInput || ev.data === expected) {
+        ev.preventDefault();
+      }
+      ta.__beakerSuppressNextChar = null;
+    });
+
+    ta.addEventListener("keyup", () => {
+      ta.__beakerSuppressNextChar = null;
+    });
+  };
+
+  window.handleBeakerMarkdownKeydown = function handleBeakerMarkdownKeydown(ev, ta, onMutate) {
+    if (!ev || !ta) return false;
+    window.attachBeakerMarkdownInputGuards(ta);
+    ta.__beakerSuppressNextChar = null;
+    if (ev.isComposing || ev.keyCode === 229) return false;
+    const val = ta.value || "";
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+    const lineStart = start > 0 ? val.lastIndexOf("\n", start - 1) + 1 : 0;
+    const nextNl = val.indexOf("\n", start);
+    const lineEnd = nextNl === -1 ? val.length : nextNl;
+    const currentLine = val.slice(lineStart, lineEnd);
+    const beforeCursor = val.slice(lineStart, start);
+    const afterCursor = val.slice(start, lineEnd);
+
+    // 1. Tab / Shift+Tab 2-space indent & outdent without losing focus
+    if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      ev.preventDefault();
+      const effectiveEnd = end > lineStart && val[end - 1] === "\n" ? end - 1 : end;
+      const endNl = val.indexOf("\n", effectiveEnd);
+      const blockEnd = endNl === -1 ? val.length : endNl;
+      const rawBlock = val.slice(lineStart, blockEnd);
+      const lines = rawBlock.split("\n");
+
+      if (!ev.shiftKey) {
+        const indented = lines.map((l) => "  " + l).join("\n");
+        ta.setRangeText(indented, lineStart, blockEnd, "preserve");
+        if (start === end) {
+          ta.setSelectionRange(start + 2, start + 2);
+        } else {
+          const newStart = start === lineStart ? lineStart : start + 2;
+          const newEnd = end + 2 * lines.length;
+          ta.setSelectionRange(newStart, newEnd);
+        }
+        if (typeof onMutate === "function") onMutate();
+      } else {
+        let firstRemoved = 0;
+        let totalRemoved = 0;
+        const outdented = lines
+          .map((l, idx) => {
+            let rem = 0;
+            if (l.startsWith("  ")) rem = 2;
+            else if (l.startsWith(" ") || l.startsWith("\t")) rem = 1;
+            if (idx === 0) firstRemoved = rem;
+            totalRemoved += rem;
+            return rem > 0 ? l.slice(rem) : l;
+          })
+          .join("\n");
+        if (totalRemoved > 0) {
+          ta.setRangeText(outdented, lineStart, blockEnd, "preserve");
+          const newStart = Math.max(lineStart, start - firstRemoved);
+          const newEnd = Math.max(newStart, end - totalRemoved);
+          ta.setSelectionRange(newStart, newEnd);
+          if (typeof onMutate === "function") onMutate();
+        }
+      }
+      return true;
+    }
+
+    // 2. Enter list & blockquote continuation + smart exit on empty prefix
+    if (
+      ev.key === "Enter" &&
+      !ev.shiftKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      start === end
+    ) {
+      // 2a. Task checklist: ^(\s*[-*+]\s+\[[ xX]\]\s+)
+      if (/^\s*[-*+]\s+\[[ xX]\]\s*$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const taskMatch = beforeCursor.match(/^(\s*)([-*+])\s+\[[ xX]\]\s+/);
+      if (taskMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + taskMatch[1] + taskMatch[2] + " [ ] ";
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2b. Unordered list: ^(\s*[-*+]\s+)
+      if (/^\s*[-*+]\s+$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const ulMatch = beforeCursor.match(/^(\s*[-*+]\s+)/);
+      if (ulMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + ulMatch[1];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2c. Ordered list: ^(\s*)(\d+)(\.\s+)
+      if (/^\s*\d+\.\s+$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const olMatch = beforeCursor.match(/^(\s*)(\d+)(\.\s+)/);
+      if (olMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const nextNum = parseInt(olMatch[2], 10) + 1;
+        const insertText = "\n" + olMatch[1] + String(nextNum) + olMatch[3];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+
+      // 2d. Blockquote: ^(\s*>\s+)
+      if (/^\s*>\s*$/.test(currentLine)) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        ta.setRangeText("", lineStart, lineEnd, "end");
+        ta.setSelectionRange(lineStart, lineStart);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+      const bqMatch = beforeCursor.match(/^(\s*>\s+)/);
+      if (bqMatch) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "\n";
+        const insertText = "\n" + bqMatch[1];
+        ta.setRangeText(insertText, start, end, "end");
+        const pos = start + insertText.length;
+        ta.setSelectionRange(pos, pos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+    }
+
+    // 3. Auto-pairing for fenced code blocks (typing 3rd backtick at line start)
+    if (ev.key === "`" && !ev.ctrlKey && !ev.metaKey && start === end) {
+      const fenceMatch = beforeCursor.match(/^(\s*)``$/);
+      if (fenceMatch && /^\s*$/.test(afterCursor)) {
+        const existingFences = (val.match(/^\s*```/gm) || []).length;
+        if (existingFences % 2 === 0) {
+          ev.preventDefault();
+          ta.__beakerSuppressNextChar = "`";
+          const indent = fenceMatch[1] || "";
+          const insertion = "`\n" + indent + "\n" + indent + "```";
+          ta.setRangeText(insertion, start, end, "end");
+          const cursorPos = start + 2 + indent.length;
+          ta.setSelectionRange(cursorPos, cursorPos);
+          if (typeof onMutate === "function") onMutate();
+          return true;
+        }
+      }
+    }
+
+    // 4. Auto-pairing for wikilinks (typing second '[' -> [[|]] when not followed by ']]')
+    if (ev.key === "[" && !ev.ctrlKey && !ev.metaKey && start === end) {
+      const prevIsSingleBracket =
+        start >= 1 && val[start - 1] === "[" && (start < 2 || val[start - 2] !== "[");
+      const followedByClosing = val.slice(start, start + 2) === "]]";
+      if (prevIsSingleBracket && !followedByClosing) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "[";
+        ta.setRangeText("[]]", start, end, "end");
+        const cursorPos = start + 1;
+        ta.setSelectionRange(cursorPos, cursorPos);
+        if (typeof onMutate === "function") onMutate();
+        return true;
+      }
+    }
+
+    // 5. Overtype auto-paired closing ']]' when user types ']' inside an open '[['
+    if (ev.key === "]" && !ev.ctrlKey && !ev.metaKey && start === end && val[start] === "]") {
+      const lastOpen = beforeCursor.lastIndexOf("[[");
+      const lastClose = beforeCursor.lastIndexOf("]]");
+      if (lastOpen !== -1 && lastOpen > lastClose) {
+        ev.preventDefault();
+        ta.__beakerSuppressNextChar = "]";
+        ta.setSelectionRange(start + 1, start + 1);
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  window.handleBeakerMarkdownInput = function handleBeakerMarkdownInput(ev, ta) {
+    if (!ev || !ta || typeof ev.inputType !== "string" || !ev.inputType.startsWith("insert")) {
+      return false;
+    }
+    const start = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+    const end = typeof ta.selectionEnd === "number" ? ta.selectionEnd : start;
+    if (start !== end) return false;
+
+    const val = ta.value || "";
+    const lineStart = start > 0 ? val.lastIndexOf("\n", start - 1) + 1 : 0;
+    const nextNl = val.indexOf("\n", start);
+    const lineEnd = nextNl === -1 ? val.length : nextNl;
+    const beforeCursor = val.slice(lineStart, start);
+    const afterCursor = val.slice(start, lineEnd);
+
+    // Dead-key fallback (e.g. macOS QWERTZ backtick composition) for ``` code fences
+    const fenceMatch = beforeCursor.match(/^(\s*)```$/);
+    if (fenceMatch && /^\s*$/.test(afterCursor)) {
+      const totalFences = (val.match(/^\s*```/gm) || []).length;
+      if (totalFences % 2 === 1) {
+        const indent = fenceMatch[1] || "";
+        const suffix = "\n" + indent + "\n" + indent + "```";
+        ta.setRangeText(suffix, start, start, "end");
+        const cursorPos = start + 1 + indent.length;
+        ta.setSelectionRange(cursorPos, cursorPos);
+        return true;
+      }
+    }
+
+    // Input-level fallback for [[ wikilink pairing when keyboard layout bypasses keydown '['
+    if (
+      start >= 2 &&
+      val.slice(start - 2, start) === "[[" &&
+      (start < 3 || val[start - 3] !== "[") &&
+      val.slice(start, start + 2) !== "]]" &&
+      ev.data === "["
+    ) {
+      ta.setRangeText("]]", start, start, "end");
+      ta.setSelectionRange(start, start);
+      return true;
+    }
+
+    return false;
+  };
+
+  function getBeakerStorage() {
+    try {
+      if (window && window.localStorage) return window.localStorage;
+      if (typeof localStorage !== "undefined" && localStorage) return localStorage;
+    } catch (_e) {}
+    return null;
+  }
+
+  function getBeakerFetch() {
+    if (window && typeof window.fetch === "function") return window.fetch.bind(window);
+    if (typeof fetch === "function") return fetch;
+    return null;
+  }
+
+  function encodeBeakerFormPairs(pairs) {
+    return pairs
+      .map(([k, v]) => encodeURIComponent(String(k)) + "=" + encodeURIComponent(String(v == null ? "" : v)))
+      .join("&");
+  }
+
+  function stripBeakerFlashQueryParams(rawSearch, omitSet) {
+    const clean = String(rawSearch || "").replace(/^\?/, "");
+    if (!clean) return "";
+    const kept = [];
+    for (const part of clean.split("&")) {
+      if (!part) continue;
+      const eqIdx = part.indexOf("=");
+      const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+      let decodedKey = rawKey;
+      try {
+        decodedKey = decodeURIComponent(rawKey.replace(/\+/g, " "));
+      } catch (_e) {}
+      if (omitSet.has(decodedKey)) continue;
+      kept.push(part);
+    }
+    return kept.join("&");
+  }
+
+  function getBeakerQueryFlag(rawSearch, keyName) {
+    const clean = String(rawSearch || "").replace(/^\?/, "");
+    if (!clean) return "";
+    for (const part of clean.split("&")) {
+      if (!part) continue;
+      const eqIdx = part.indexOf("=");
+      const rawKey = eqIdx >= 0 ? part.slice(0, eqIdx) : part;
+      const rawVal = eqIdx >= 0 ? part.slice(eqIdx + 1) : "";
+      let k = rawKey;
+      let v = rawVal;
+      try {
+        k = decodeURIComponent(rawKey.replace(/\+/g, " "));
+        v = decodeURIComponent(rawVal.replace(/\+/g, " "));
+      } catch (_e) {}
+      if (k === keyName) return v;
+    }
+    return "";
+  }
+
+  const RESERVED_WIKI_SUBPATHS = new Set([
+    "/wiki/save",
+    "/wiki/preview",
+    "/wiki/import",
+    "/wiki/sync",
+    "/wiki/categories",
+  ]);
+  const TRANSIENT_WIKI_QUERY_KEYS = new Set([
+    "saved",
+    "imported",
+    "deleted",
+    "synced",
+    "overview",
+    "error",
+  ]);
+
+  window.getBeakerWikiLastRouteKey = function () {
+    const body = document && document.body;
+    const authMode =
+      body && typeof body.getAttribute === "function"
+        ? String(body.getAttribute("data-auth-mode") || "").trim().toLowerCase()
+        : "";
+    const username =
+      body && typeof body.getAttribute === "function"
+        ? String(body.getAttribute("data-current-user") || "").trim()
+        : "";
+    if (authMode === "local" && username) {
+      return "beaker:wiki:last_route:" + username;
+    }
+    return "beaker:wiki:last_route";
+  };
+
+  window.isValidBeakerWikiSubroute = function (route) {
+    if (!route || typeof route !== "string") return false;
+    const trimmed = route.trim();
+    if (!trimmed.startsWith("/wiki/") || trimmed.startsWith("//")) return false;
+    if (trimmed.includes("..") || trimmed.includes("\\") || trimmed.includes("://")) return false;
+    if (/[\r\n\t]/.test(trimmed)) return false;
+    const pathOnly = trimmed.split("?")[0].split("#")[0];
+    if (RESERVED_WIKI_SUBPATHS.has(pathOnly.toLowerCase())) return false;
+    if (pathOnly === "/wiki/new") return true;
+    if (/^\/wiki\/guide\/[a-z0-9][a-z0-9_-]*$/i.test(pathOnly)) return true;
+    if (/^\/wiki\/[a-z0-9][a-z0-9_-]*(?:\/edit)?$/i.test(pathOnly)) return true;
+    return false;
+  };
+
+  window.normalizeBeakerWikiSubroute = function (pathname, search) {
+    const cleanPath = String(pathname || "").trim();
+    if (!window.isValidBeakerWikiSubroute(cleanPath)) return "";
+    const filteredQs = stripBeakerFlashQueryParams(search, TRANSIENT_WIKI_QUERY_KEYS);
+    return filteredQs ? cleanPath + "?" + filteredQs : cleanPath;
+  };
+
+  window.saveBeakerWikiLastRoute = function (route) {
+    if (!window.isValidBeakerWikiSubroute(route)) return false;
+    const store = getBeakerStorage();
+    if (!store) return false;
+    try {
+      store.setItem(window.getBeakerWikiLastRouteKey(), route.trim());
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  window.resetBeakerWikiLastRoute = function () {
+    const store = getBeakerStorage();
+    if (!store) return false;
+    try {
+      store.setItem(window.getBeakerWikiLastRouteKey(), "/wiki");
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  };
+
+  window.getBeakerWikiLastRoute = function () {
+    const store = getBeakerStorage();
+    if (!store) return "";
+    try {
+      const val = store.getItem(window.getBeakerWikiLastRouteKey());
+      return val ? String(val).trim() : "";
+    } catch (_e) {
+      return "";
+    }
+  };
+
+  window.syncBeakerWikiCurrentLocation = function () {
+    const loc = window && window.location;
+    if (!loc) return;
+    const pathname = String(loc.pathname || "");
+    const search = String(loc.search || "");
+    if (pathname === "/wiki") {
+      const resetEl =
+        document &&
+        typeof document.querySelector === "function" &&
+        document.querySelector('[data-wiki-overview-reset="true"]');
+      if (
+        resetEl ||
+        getBeakerQueryFlag(search, "overview") === "1" ||
+        getBeakerQueryFlag(search, "deleted") === "1"
+      ) {
+        window.resetBeakerWikiLastRoute();
+      }
+      return;
+    }
+    const normalized = window.normalizeBeakerWikiSubroute(pathname, search);
+    if (normalized) {
+      window.saveBeakerWikiLastRoute(normalized);
+    }
+  };
+
+  window.handleBeakerWikiOverviewLinkClick = function (_ev) {
+    window.resetBeakerWikiLastRoute();
+  };
+
+  window.handleBeakerWikiMainNavClick = function (ev) {
+    if (!ev || ev.defaultPrevented) return false;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return false;
+    if (typeof ev.button === "number" && ev.button !== 0) return false;
+    const saved = window.getBeakerWikiLastRoute();
+    if (!window.isValidBeakerWikiSubroute(saved)) return false;
+    const loc = (window && window.location) || {};
+    const curPath = String(loc.pathname || "");
+    const curSearch = String(loc.search || "");
+    const currentNorm = window.normalizeBeakerWikiSubroute(curPath, curSearch) || (curPath + curSearch);
+    if (currentNorm === saved || curPath === saved) {
+      return false;
+    }
+    ev.preventDefault();
+    if (window.location) {
+      if (typeof window.location.assign === "function") {
+        window.location.assign(saved);
+      } else {
+        window.location.href = saved;
+      }
+    }
+    return true;
+  };
+
+  window.buildBeakerMissingWikiNewUrl = function (slug, label, returnToSlug) {
+    const pairs = [["slug", String(slug || "").trim()]];
+    const cleanLabel = String(label || "").trim();
+    const cleanReturn = String(returnToSlug || "").trim();
+    if (cleanLabel) pairs.push(["title", cleanLabel]);
+    if (cleanReturn && /^[a-z0-9](?:[a-z0-9_-]{0,138}[a-z0-9])?$/i.test(cleanReturn)) {
+      pairs.push(["return_to", cleanReturn.toLowerCase()]);
+    }
+    return "/wiki/new?" + encodeBeakerFormPairs(pairs);
+  };
+
+  if (document && typeof document.addEventListener === "function") {
+    document.addEventListener("click", (ev) => {
+      if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+      const overviewLink = ev.target.closest("[data-wiki-overview-link]");
+      if (overviewLink) {
+        window.handleBeakerWikiOverviewLinkClick(ev);
+        return;
+      }
+      const mainNavLink = ev.target.closest("[data-wiki-main-nav], #sidebar-nav-wiki, #kiosk-nav-wiki");
+      if (mainNavLink) {
+        window.handleBeakerWikiMainNavClick(ev);
+      }
+    });
+  }
+
+  window.syncBeakerWikiCurrentLocation();
+
+  async function postBeakerWikiPreview(paramsObj, signal) {
+    const fetchFn = getBeakerFetch();
+    if (!fetchFn) return null;
+    const bodyEncoded = encodeBeakerFormPairs([
+      ["body", paramsObj.body || ""],
+      ["linked_item_ids", paramsObj.linkedItemIds || ""],
+      ["linked_project_ids", paramsObj.linkedProjectIds || ""],
+      ["linked_location_ids", paramsObj.linkedLocationIds || ""],
+    ]);
+    return fetchFn("/wiki/preview", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      },
+      body: bodyEncoded,
+      signal: signal || undefined,
+    });
+  }
+
+  Alpine.data("wikiEditor", () => ({
+    viewMode: "split",
+    inserterOpen: false,
+    inserterKind: "item",
+    inserterQuery: "",
+    inserterResults: [],
+    inserterLoading: false,
+    categoryModalOpen: false,
+    newCatNameDe: "",
+    newCatNameEn: "",
+    newCatSaving: false,
+    newCatError: "",
+    previewTimer: null,
+    previewAbort: null,
+    previewSeq: 0,
+    isDirty: false,
+    draftRestored: false,
+    allowUnload: false,
+    initialState: null,
+    draftKey: "",
+    originalSlug: "",
+    returnTo: "",
+    missingLinkDialogOpen: false,
+    pendingMissingSlug: "",
+    pendingMissingLabel: "",
+    missingLinkSaving: false,
+    missingLinkSaveError: "",
+    visibilityMenuOpen: false,
+    visibility: "public",
+    collaborators: [],
+    collaboratorCandidates: [],
+    projectsAccessMap: {},
+    selectedCandidateUsername: "",
+    selectedCandidateLevel: "editor",
+    linkedProjectTokensVersion: 0,
+    _hasAccessDom: false,
+    _beforeUnloadHandler: null,
+
+    getRootEl() {
+      return (
+        this.$root ||
+        (document && typeof document.querySelector === "function"
+          ? document.querySelector(".wiki-editor-root")
+          : null)
+      );
+    },
+
+    getFormEl() {
+      const root = this.getRootEl();
+      if (root && typeof root.querySelector === "function") {
+        const found = root.querySelector("#wiki-editor-form");
+        if (found) return found;
+      }
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-editor-form")
+        : null;
+    },
+
+    getTitleInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-title-input")
+        : null;
+    },
+
+    getCategorySelect() {
+      return (
+        (this.$refs && this.$refs.categorySelect) ||
+        (document && typeof document.getElementById === "function"
+          ? document.getElementById("wiki-type-select")
+          : null)
+      );
+    },
+
+    getSlugInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-slug-input")
+        : null;
+    },
+
+    getTagsInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-tags-input")
+        : null;
+    },
+
+    getSourcesInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-sources-input")
+        : null;
+    },
+
+    getVisibilityInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-visibility-input")
+        : null;
+    },
+
+    getCollaboratorsInput() {
+      return document && typeof document.getElementById === "function"
+        ? document.getElementById("wiki-collaborators-input")
+        : null;
+    },
+
+    setVisibility(mode) {
+      const norm = mode === "shared" || mode === "private" ? mode : "public";
+      this.visibility = norm;
+      this.visibilityMenuOpen = false;
+      const visEl = this.getVisibilityInput();
+      if (visEl) visEl.value = norm;
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    availableCandidates() {
+      const existing = new Set(
+        (this.collaborators || []).map((c) => String(c.username || c.user || "").toLowerCase())
+      );
+      return (this.collaboratorCandidates || []).filter(
+        (u) => u && u.username && !existing.has(String(u.username).toLowerCase())
+      );
+    },
+
+    syncSelectedCandidate() {
+      const avail = this.availableCandidates();
+      if (!avail.length) {
+        this.selectedCandidateUsername = "";
+        return;
+      }
+      const curLow = String(this.selectedCandidateUsername || "").toLowerCase();
+      if (!curLow || !avail.some((u) => String(u.username).toLowerCase() === curLow)) {
+        this.selectedCandidateUsername = avail[0].username;
+      }
+    },
+
+    syncCollaboratorsHiddenInput() {
+      const colEl = this.getCollaboratorsInput();
+      if (colEl) {
+        colEl.value = JSON.stringify(this.collaborators || []);
+      }
+    },
+
+    addCollaborator() {
+      const uname = String(this.selectedCandidateUsername || "").trim();
+      if (!uname) return;
+      const cand = (this.collaboratorCandidates || []).find(
+        (u) => String(u.username || "").toLowerCase() === uname.toLowerCase()
+      );
+      if (!cand) return;
+      if (
+        (this.collaborators || []).some(
+          (c) => String(c.username || c.user || "").toLowerCase() === uname.toLowerCase()
+        )
+      ) {
+        return;
+      }
+      const lvl = this.selectedCandidateLevel === "viewer" ? "viewer" : "editor";
+      this.collaborators.push({
+        user_id: cand.user_id,
+        username: cand.username,
+        display_name: cand.display_name || cand.username,
+        access_level: lvl,
+      });
+      this.syncCollaboratorsHiddenInput();
+      this.syncSelectedCandidate();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    updateCollaboratorLevel(username, rawLevel) {
+      const norm = rawLevel === "viewer" ? "viewer" : "editor";
+      const low = String(username || "").toLowerCase();
+      this.collaborators = (this.collaborators || []).map((c) =>
+        String(c.username || c.user || "").toLowerCase() === low
+          ? Object.assign({}, c, { access_level: norm })
+          : c
+      );
+      this.syncCollaboratorsHiddenInput();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    removeCollaborator(username) {
+      const low = String(username || "").toLowerCase();
+      this.collaborators = (this.collaborators || []).filter(
+        (c) => String(c.username || c.user || "").toLowerCase() !== low
+      );
+      this.syncCollaboratorsHiddenInput();
+      this.syncSelectedCandidate();
+      this.updateDirtyState();
+      this.persistDraft();
+    },
+
+    linkedProjectsWithAccess() {
+      void this.linkedProjectTokensVersion;
+      const ids = [];
+      const seen = new Set();
+      const pushId = (raw) => {
+        const s = String(raw || "").trim();
+        if (/^\d+$/.test(s)) {
+          const n = String(parseInt(s, 10));
+          if (!seen.has(n)) {
+            seen.add(n);
+            ids.push(n);
+          }
+        }
+      };
+
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        (document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
+      if (linkedProjectsEl && linkedProjectsEl.value) {
+        String(linkedProjectsEl.value)
+          .split(",")
+          .forEach((p) => pushId(p));
+      }
+
+      const ta = this.getTextarea();
+      const bodyText = ta && typeof ta.value === "string" ? ta.value : "";
+      if (bodyText) {
+        const re = /\[\[\s*(?:project|proj)\s*:\s*(\d+)(?:\s*\|[^\]]*)?\]\]/gi;
+        let m = null;
+        while ((m = re.exec(bodyText)) !== null) {
+          pushId(m[1]);
+        }
+      }
+
+      const out = [];
+      for (const pid of ids) {
+        const entry = this.projectsAccessMap && this.projectsAccessMap[pid];
+        if (entry) {
+          out.push(entry);
+        } else {
+          out.push({ id: parseInt(pid, 10), name: "Project #" + pid, members: [] });
+        }
+      }
+      return out;
+    },
+
+    readCurrentFields() {
+      const titleEl = this.getTitleInput();
+      const catEl = this.getCategorySelect();
+      const slugEl = this.getSlugInput();
+      const tagsEl = this.getTagsInput();
+      const sourcesEl = this.getSourcesInput();
+      const bodyEl = this.getTextarea();
+      const out = {
+        title: titleEl ? String(titleEl.value || "") : "",
+        category: catEl ? String(catEl.value || "") : "",
+        slug: slugEl ? String(slugEl.value || "") : "",
+        tags: tagsEl ? String(tagsEl.value || "") : "",
+        sources: sourcesEl ? String(sourcesEl.value || "") : "",
+        content: bodyEl ? String(bodyEl.value || "") : "",
+      };
+      if (this._hasAccessDom) {
+        out.visibility = this.visibility || "public";
+        out.collaboratorsJson = JSON.stringify(this.collaborators || []);
+      }
+      return out;
+    },
+
+    applyFields(state) {
+      if (!state || typeof state !== "object") return;
+      const titleEl = this.getTitleInput();
+      const catEl = this.getCategorySelect();
+      const slugEl = this.getSlugInput();
+      const tagsEl = this.getTagsInput();
+      const sourcesEl = this.getSourcesInput();
+      const bodyEl = this.getTextarea();
+
+      if (titleEl && typeof state.title === "string") titleEl.value = state.title;
+      if (catEl && typeof state.category === "string" && state.category) {
+        if (!catEl.options || Array.from(catEl.options).some((o) => o.value === state.category)) {
+          catEl.value = state.category;
+        }
+      }
+      if (slugEl && typeof state.slug === "string") slugEl.value = state.slug;
+      if (tagsEl && typeof state.tags === "string") tagsEl.value = state.tags;
+      if (sourcesEl && typeof state.sources === "string") sourcesEl.value = state.sources;
+      if (bodyEl && typeof state.content === "string") bodyEl.value = state.content;
+      if (this._hasAccessDom) {
+        if (typeof state.visibility === "string" && state.visibility) {
+          this.visibility =
+            state.visibility === "shared" || state.visibility === "private"
+              ? state.visibility
+              : "public";
+          const visEl = this.getVisibilityInput();
+          if (visEl) visEl.value = this.visibility;
+        }
+        if (typeof state.collaboratorsJson === "string") {
+          try {
+            const parsedCollabs = JSON.parse(state.collaboratorsJson);
+            if (Array.isArray(parsedCollabs)) {
+              this.collaborators = parsedCollabs;
+              this.syncCollaboratorsHiddenInput();
+              this.syncSelectedCandidate();
+            }
+          } catch (_e) {}
+        }
+      }
+    },
+
+    fieldsDifferFromInitial(candidate) {
+      const base = this.initialState;
+      if (!base || !candidate) return false;
+      const coreDiff =
+        candidate.title !== base.title ||
+        candidate.category !== base.category ||
+        candidate.slug !== base.slug ||
+        candidate.tags !== base.tags ||
+        candidate.sources !== base.sources ||
+        candidate.content !== base.content;
+      if (coreDiff) return true;
+      if (this._hasAccessDom) {
+        return (
+          candidate.visibility !== base.visibility ||
+          candidate.collaboratorsJson !== base.collaboratorsJson
+        );
+      }
+      return false;
+    },
+
+    updateDirtyState() {
+      if (!this.initialState) {
+        this.initialState = this.readCurrentFields();
+      }
+      const cur = this.readCurrentFields();
+      this.isDirty = this.fieldsDifferFromInitial(cur);
+      return this.isDirty;
+    },
+
+    onEditorFormInput(_ev) {
+      this.linkedProjectTokensVersion += 1;
+      this.updateDirtyState();
+    },
+
+    persistDraft() {
+      const dirty = this.updateDirtyState();
+      if (!this.draftKey) return false;
+      const store = getBeakerStorage();
+      if (!store) return false;
+      if (!dirty) {
+        if (!this.draftRestored) {
+          try {
+            store.removeItem(this.draftKey);
+          } catch (_e) {}
+        }
+        return false;
+      }
+      const cur = this.readCurrentFields();
+      const payload = {
+        title: cur.title,
+        category: cur.category,
+        slug: cur.slug,
+        tags: cur.tags,
+        sources: cur.sources,
+        content: cur.content,
+        savedAt: new Date().toISOString(),
+      };
+      if (this._hasAccessDom) {
+        payload.visibility = cur.visibility;
+        payload.collaboratorsJson = cur.collaboratorsJson;
+      }
+      try {
+        store.setItem(this.draftKey, JSON.stringify(payload));
+        return true;
+      } catch (_e) {
+        return false;
+      }
+    },
+
+    clearDraft() {
+      if (!this.draftKey) return;
+      const store = getBeakerStorage();
+      if (!store) return;
+      try {
+        store.removeItem(this.draftKey);
+      } catch (_e) {}
+    },
+
+    restoreDraftIfPresent() {
+      if (!this.draftKey) return false;
+      const store = getBeakerStorage();
+      if (!store) return false;
+      let raw = null;
+      try {
+        raw = store.getItem(this.draftKey);
+      } catch (_e) {
+        return false;
+      }
+      if (!raw) return false;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (_e) {
+        return false;
+      }
+      if (!parsed || typeof parsed !== "object") return false;
+      const base = this.initialState || this.readCurrentFields();
+      const merged = {
+        title: typeof parsed.title === "string" ? parsed.title : base.title,
+        category: typeof parsed.category === "string" && parsed.category ? parsed.category : base.category,
+        slug: typeof parsed.slug === "string" ? parsed.slug : base.slug,
+        tags: typeof parsed.tags === "string" ? parsed.tags : base.tags,
+        sources: typeof parsed.sources === "string" ? parsed.sources : base.sources,
+        content: typeof parsed.content === "string" ? parsed.content : base.content,
+      };
+      if (this._hasAccessDom) {
+        merged.visibility =
+          typeof parsed.visibility === "string" && parsed.visibility
+            ? parsed.visibility
+            : base.visibility;
+        merged.collaboratorsJson =
+          typeof parsed.collaboratorsJson === "string"
+            ? parsed.collaboratorsJson
+            : base.collaboratorsJson;
+      }
+      if (!this.fieldsDifferFromInitial(merged)) {
+        this.clearDraft();
+        return false;
+      }
+      this.applyFields(merged);
+      this.draftRestored = true;
+      this.isDirty = true;
+      return true;
+    },
+
+    discardDraft() {
+      this.clearDraft();
+      if (this.initialState) {
+        this.applyFields(this.initialState);
+      }
+      this.draftRestored = false;
+      this.isDirty = false;
+      this.refreshPreview();
+    },
+
+    onCancelEdit(_ev) {
+      this.allowUnload = true;
+      this.clearDraft();
+      this.draftRestored = false;
+      this.isDirty = false;
+    },
+
+    onEditorSubmit(_ev) {
+      this.allowUnload = true;
+      const cur = this.readCurrentFields();
+      if (cur.title.trim().length > 0) {
+        this.clearDraft();
+        this.draftRestored = false;
+        this.isDirty = false;
+      }
+    },
+
+    openCategoryModal() {
+      this.categoryModalOpen = !this.categoryModalOpen;
+      this.newCatError = "";
+      if (this.categoryModalOpen) {
+        this.$nextTick(() => {
+          if (this.$refs && this.$refs.newCatDeInput) {
+            this.$refs.newCatDeInput.focus();
+          }
+        });
+      }
+    },
+
+    async submitNewCategory() {
+      if (this.newCatSaving) return;
+      const de = (this.newCatNameDe || "").trim();
+      const en = (this.newCatNameEn || "").trim();
+      const selectEl = this.getCategorySelect();
+      const emptyMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
+        "Please enter at least one category name (DE or EN).";
+      const failMsg =
+        (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
+        "Could not create wiki category.";
+
+      if (!de && !en) {
+        this.newCatError = emptyMsg;
+        return;
+      }
+
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
+
+      this.newCatSaving = true;
+      this.newCatError = "";
+      try {
+        const resp = await fetchFn("/wiki/categories", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ name_de: de, name_en: en }),
+        });
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_parseErr) {}
+
+        if (!resp.ok || !data || !data.category) {
+          this.newCatError = (data && data.detail) || failMsg;
+          return;
+        }
+
+        const cat = data.category;
+        if (selectEl) {
+          let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
+          if (!opt) {
+            opt = document.createElement("option");
+            opt.value = cat.slug;
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+            selectEl.appendChild(opt);
+          } else {
+            opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+          }
+          selectEl.value = cat.slug;
+          if (typeof Event === "function" && typeof selectEl.dispatchEvent === "function") {
+            selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+        this.updateDirtyState();
+        this.persistDraft();
+        this.newCatNameDe = "";
+        this.newCatNameEn = "";
+        this.categoryModalOpen = false;
+        if (selectEl && typeof selectEl.focus === "function") {
+          selectEl.focus();
+        }
+      } catch (_err) {
+        this.newCatError = failMsg;
+      } finally {
+        this.newCatSaving = false;
+      }
+    },
+
+    init() {
+      const root = this.getRootEl();
+      const origAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-original-slug") || "").trim()
+          : "";
+      const draftAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-draft-slug") || "").trim()
+          : "";
+      const returnAttr =
+        root && typeof root.getAttribute === "function"
+          ? String(root.getAttribute("data-return-to") || "").trim()
+          : "";
+
+      const origInput =
+        document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="original_slug"]')
+          : null;
+      const returnInput =
+        document && typeof document.querySelector === "function"
+          ? document.querySelector('#wiki-editor-form input[name="return_to"]')
+          : null;
+
+      this.originalSlug = origAttr || (origInput ? String(origInput.value || "").trim() : "");
+      this.returnTo = returnAttr || (returnInput ? String(returnInput.value || "").trim() : "");
+      const resolvedDraftSlug = draftAttr || this.originalSlug || "new";
+      this.draftKey = "beaker:wiki:draft:" + resolvedDraftSlug;
+
+      const accessDataEl =
+        document && typeof document.getElementById === "function"
+          ? document.getElementById("wiki-editor-access-data")
+          : null;
+      if (accessDataEl && typeof accessDataEl.textContent === "string") {
+        this._hasAccessDom = true;
+        try {
+          const accessPayload = JSON.parse(accessDataEl.textContent);
+          if (accessPayload && typeof accessPayload === "object") {
+            const v = String(accessPayload.visibility || "public").toLowerCase();
+            this.visibility = v === "shared" || v === "private" ? v : "public";
+            this.collaborators = Array.isArray(accessPayload.collaborators)
+              ? accessPayload.collaborators
+              : [];
+            this.collaboratorCandidates = Array.isArray(accessPayload.candidates)
+              ? accessPayload.candidates
+              : [];
+            this.projectsAccessMap =
+              accessPayload.projects && typeof accessPayload.projects === "object"
+                ? accessPayload.projects
+                : {};
+            this.syncCollaboratorsHiddenInput();
+            this.syncSelectedCandidate();
+          }
+        } catch (_e) {}
+      }
+
+      this.initialState = this.readCurrentFields();
+      const restored = this.restoreDraftIfPresent();
+
+      this._beforeUnloadHandler = (ev) => {
+        if (this.isDirty && !this.allowUnload) {
+          this.persistDraft();
+          if (ev && typeof ev.preventDefault === "function") {
+            ev.preventDefault();
+          }
+          if (ev) {
+            ev.returnValue = "";
+          }
+          return "";
+        }
+      };
+      if (window && typeof window.addEventListener === "function") {
+        window.addEventListener("beforeunload", this._beforeUnloadHandler);
+      }
+
+      const runPostInit = () => {
+        const ta = this.getTextarea();
+        if (ta) {
+          window.attachBeakerMarkdownInputGuards(ta);
+          if (restored || (ta.value && ta.value.trim().length > 0)) {
+            this.refreshPreview();
+          }
+        }
+      };
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(runPostInit);
+      } else {
+        runPostInit();
+      }
+    },
+
+    getTextarea() {
+      return (this.$refs && this.$refs.mdTextarea) || document.getElementById("wiki-markdown-textarea");
+    },
+
+    getPreviewTarget() {
+      return (this.$refs && this.$refs.previewTarget) || document.getElementById("wiki-live-preview-body");
+    },
+
+    setViewMode(mode) {
+      this.viewMode = mode;
+      if (mode !== "editor") {
+        if (this.previewTimer) {
+          clearTimeout(this.previewTimer);
+          this.previewTimer = null;
+        }
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            this.refreshPreview();
+          });
+        } else {
+          this.refreshPreview();
+        }
+      }
+    },
+
+    onTextareaKeydown(ev) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      window.handleBeakerMarkdownKeydown(ev, ta, () => {
+        this.updateDirtyState();
+        this.persistDraft();
+        this.schedulePreview(120);
+      });
+    },
+
+    onTextareaInput(ev) {
+      const ta = this.getTextarea();
+      if (ta) {
+        window.handleBeakerMarkdownInput(ev, ta);
+      }
+      this.updateDirtyState();
+      this.schedulePreview(150);
+    },
+
+    formatMissingSaveLabel() {
+      const dlg = this.$refs && this.$refs.missingLinkDialog;
+      const tpl =
+        (dlg && dlg.dataset && dlg.dataset.saveCreateTpl) ||
+        (typeof window.beakerT === "function"
+          ? window.beakerT("wiki.missing_link_save_and_create")
+          : "") ||
+        'Speichern & „{label}“ anlegen';
+      const lbl = this.pendingMissingLabel || this.pendingMissingSlug || "";
+      if (tpl === "wiki.missing_link_save_and_create") {
+        return `Speichern & „${lbl}“ anlegen`;
+      }
+      return tpl.replace("{label}", lbl);
+    },
+
+    onPreviewClick(ev) {
+      if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+      const link = ev.target.closest("a[data-missing-slug]");
+      if (!link) return;
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      if (typeof ev.button === "number" && ev.button !== 0) return;
+
+      const missingSlug = String(link.getAttribute("data-missing-slug") || "").trim();
+      if (!missingSlug) return;
+      const fallbackText = String(link.textContent || "").replace(/\s*\+\s*$/, "").trim();
+      const missingLabel = String(
+        link.getAttribute("data-missing-label") || fallbackText || missingSlug
+      ).trim();
+
+      ev.preventDefault();
+      this.updateDirtyState();
+
+      if (!this.isDirty) {
+        const retSlug = this.originalSlug || this.returnTo || "";
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(missingSlug, missingLabel, retSlug);
+        this.allowUnload = true;
+        if (window && window.location) {
+          if (typeof window.location.assign === "function") {
+            window.location.assign(targetUrl);
+          } else {
+            window.location.href = targetUrl;
+          }
+        }
+        return;
+      }
+
+      this.pendingMissingSlug = missingSlug;
+      this.pendingMissingLabel = missingLabel;
+      this.missingLinkSaveError = "";
+      this.missingLinkDialogOpen = true;
+    },
+
+    async saveAndCreateMissingLink() {
+      if (this.missingLinkSaving || !this.pendingMissingSlug) return;
+      const dlg = this.$refs && this.$refs.missingLinkDialog;
+      const emptyTitleMsg =
+        (dlg && dlg.dataset && dlg.dataset.errEmptyTitle) ||
+        "Bitte gib einen Titel für die Notiz ein.";
+      const saveFailedMsg =
+        (dlg && dlg.dataset && dlg.dataset.errSaveFailed) ||
+        "Notiz konnte nicht gespeichert werden.";
+
+      const cur = this.readCurrentFields();
+      if (!cur.title.trim()) {
+        this.missingLinkSaveError = emptyTitleMsg;
+        return;
+      }
+
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
+
+      const linkedItemsEl =
+        (this.$refs && this.$refs.linkedItemsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_item_ids"]')
+          : null);
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
+      const linkedLocationsEl =
+        (this.$refs && this.$refs.linkedLocationsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_location_ids"]')
+          : null);
+
+      const formEl = this.getFormEl();
+      const actionUrl =
+        (formEl && typeof formEl.getAttribute === "function" && formEl.getAttribute("action")) ||
+        (this.originalSlug ? "/wiki/save" : "/wiki/new");
+
+      const formPairs = [
+        ["original_slug", this.originalSlug || ""],
+        ["title", cur.title],
+        ["page_type", cur.category || "general"],
+        ["slug", cur.slug],
+        ["tags", cur.tags],
+        ["sources", cur.sources],
+        ["linked_item_ids", linkedItemsEl ? linkedItemsEl.value || "" : ""],
+        ["linked_project_ids", linkedProjectsEl ? linkedProjectsEl.value || "" : ""],
+        ["linked_location_ids", linkedLocationsEl ? linkedLocationsEl.value || "" : ""],
+        ["body", cur.content],
+      ];
+      if (this._hasAccessDom) {
+        formPairs.push(["visibility", cur.visibility || "public"]);
+        formPairs.push(["collaborators_json", cur.collaboratorsJson || "[]"]);
+      }
+      const encodedBody = encodeBeakerFormPairs(formPairs);
+
+      this.missingLinkSaving = true;
+      this.missingLinkSaveError = "";
+      try {
+        const resp = await fetchFn(actionUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            Accept: "application/json",
+          },
+          body: encodedBody,
+        });
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch (_e) {}
+
+        if (!resp || !resp.ok || !data || !data.ok || !data.slug) {
+          this.missingLinkSaveError =
+            data && data.error === "empty_title" ? emptyTitleMsg : saveFailedMsg;
+          return;
+        }
+
+        const savedSlug = String(data.slug).trim();
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(
+          this.pendingMissingSlug,
+          this.pendingMissingLabel,
+          savedSlug
+        );
+        this.clearDraft();
+        this.draftRestored = false;
+        this.isDirty = false;
+        this.allowUnload = true;
+        this.missingLinkDialogOpen = false;
+
+        if (window && window.location) {
+          if (typeof window.location.assign === "function") {
+            window.location.assign(targetUrl);
+          } else {
+            window.location.href = targetUrl;
+          }
+        }
+      } catch (_err) {
+        this.missingLinkSaveError = saveFailedMsg;
+      } finally {
+        this.missingLinkSaving = false;
+      }
+    },
+
+    openMissingLinkInNewTab() {
+      if (!this.pendingMissingSlug) return;
+      const targetUrl = window.buildBeakerMissingWikiNewUrl(
+        this.pendingMissingSlug,
+        this.pendingMissingLabel,
+        ""
+      );
+      if (window && typeof window.open === "function") {
+        window.open(targetUrl, "_blank", "noopener");
+      }
+      this.missingLinkDialogOpen = false;
+      this.missingLinkSaveError = "";
+    },
+
+    closeMissingLinkDialog() {
+      if (this.missingLinkSaving) return;
+      this.missingLinkDialogOpen = false;
+      this.missingLinkSaveError = "";
+    },
+
+    async fetchEntities() {
+      const fetchFn = getBeakerFetch();
+      if (!fetchFn) return;
+      this.inserterLoading = true;
+      try {
+        const resp = await fetchFn(
+          "/api/wiki/entities?kind=" +
+            encodeURIComponent(this.inserterKind) +
+            "&q=" +
+            encodeURIComponent(this.inserterQuery)
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          this.inserterResults = data.results || [];
+        }
+      } catch (_e) {
+        this.inserterResults = [];
+      } finally {
+        this.inserterLoading = false;
+      }
+    },
+
+    openInserter(kind) {
+      this.inserterKind = kind;
+      this.inserterOpen = true;
+      this.inserterQuery = "";
+      this.fetchEntities();
+      if (typeof this.$nextTick === "function") {
+        this.$nextTick(() => {
+          if (this.$refs && this.$refs.entitySearchInput) {
+            this.$refs.entitySearchInput.focus();
+          }
+        });
+      }
+    },
+
+    wrapSelection(before, after, placeholder) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      const selected = ta.value.substring(start, end) || placeholder || "";
+      const replacement = before + selected + after;
+      ta.setRangeText(replacement, start, end, "select");
+      if (typeof ta.focus === "function") ta.focus();
+      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+      this.updateDirtyState();
+      this.persistDraft();
+      this.refreshPreview();
+    },
+
+    insertBlock(snippet) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      const end = ta.selectionEnd || pos;
+      const prefix = pos > 0 && ta.value[pos - 1] !== "\n" ? "\n" : "";
+      const text = prefix + snippet;
+      ta.setRangeText(text, pos, end, "end");
+      if (typeof ta.focus === "function") ta.focus();
+      this.updateDirtyState();
+      this.persistDraft();
+      this.refreshPreview();
+    },
+
+    insertCodeBlock() {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || start;
+      const selected = ta.value.substring(start, end);
+      const prefix = start > 0 && ta.value[start - 1] !== "\n" ? "\n" : "";
+      const suffix = end < ta.value.length && ta.value[end] !== "\n" ? "\n" : "";
+      const openFence = prefix + "```\n";
+      const closeFence = "\n```" + suffix;
+      ta.setRangeText(openFence + selected + closeFence, start, end, "end");
+      if (typeof ta.focus === "function") ta.focus();
+      const innerStart = start + openFence.length;
+      ta.setSelectionRange(innerStart, innerStart + selected.length);
+      this.updateDirtyState();
+      this.persistDraft();
+      this.refreshPreview();
+    },
+
+    insertToken(token) {
+      const ta = this.getTextarea();
+      if (!ta) return;
+      const pos = ta.selectionStart || 0;
+      const end = ta.selectionEnd || pos;
+      ta.setRangeText(token, pos, end, "end");
+      this.inserterOpen = false;
+      if (typeof ta.focus === "function") ta.focus();
+      this.updateDirtyState();
+      this.persistDraft();
+      this.refreshPreview();
+    },
+
+    schedulePreview(delayMs = 150) {
+      if (this.previewTimer) clearTimeout(this.previewTimer);
+      this.previewTimer = setTimeout(() => {
+        this.previewTimer = null;
+        this.refreshPreview();
+      }, delayMs);
+    },
+
+    async refreshPreview() {
+      const ta = this.getTextarea();
+      const target = this.getPreviewTarget();
+      if (!ta || !target) return;
+
+      if (this.previewTimer) {
+        clearTimeout(this.previewTimer);
+        this.previewTimer = null;
+      }
+      if (this.previewAbort) {
+        try {
+          this.previewAbort.abort();
+        } catch (_e) {}
+      }
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      this.previewAbort = controller;
+      const seq = ++this.previewSeq;
+
+      const linkedItemsEl =
+        (this.$refs && this.$refs.linkedItemsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_item_ids"]')
+          : null);
+      const linkedProjectsEl =
+        (this.$refs && this.$refs.linkedProjectsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_project_ids"]')
+          : null);
+      const linkedLocationsEl =
+        (this.$refs && this.$refs.linkedLocationsInput) ||
+        (document && document.querySelector
+          ? document.querySelector('#wiki-editor-form input[name="linked_location_ids"]')
+          : null);
+
+      try {
+        const resp = await postBeakerWikiPreview(
+          {
+            body: ta.value,
+            linkedItemIds: linkedItemsEl ? linkedItemsEl.value : "",
+            linkedProjectIds: linkedProjectsEl ? linkedProjectsEl.value : "",
+            linkedLocationIds: linkedLocationsEl ? linkedLocationsEl.value : "",
+          },
+          controller ? controller.signal : undefined
+        );
+        if (!resp || !resp.ok || seq !== this.previewSeq) return;
+        const html = await resp.text();
+        if (seq !== this.previewSeq) return;
+        target.innerHTML = html;
+        if (window.htmx) window.htmx.process(target);
+      } catch (_err) {}
+    },
+  }));
+
+  Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "", pageSlug = "") => ({
+      readerMode: "read",
+      inlineViewMode: "editor",
+      actionsMenuOpen: false,
+      visibilityMenuOpen: false,
+      categoryModalOpen: false,
+      newCatNameDe: "",
+      newCatNameEn: "",
+      newCatSaving: false,
+      newCatError: "",
+      inlinePreviewTimer: null,
+      inlinePreviewAbort: null,
+      inlinePreviewSeq: 0,
+      linkedItemIds: String(linkedItemIds || ""),
+      linkedProjectIds: String(linkedProjectIds || ""),
+      linkedLocationIds: String(linkedLocationIds || ""),
+      pageSlug: String(pageSlug || ""),
+      isDirty: false,
+      allowUnload: false,
+      inlineInitialState: null,
+      missingLinkDialogOpen: false,
+      pendingMissingSlug: "",
+      pendingMissingLabel: "",
+      missingLinkSaving: false,
+      missingLinkSaveError: "",
+      visibility: "public",
+      collaborators: [],
+      collaboratorCandidates: [],
+      projectsAccessMap: {},
+      selectedCandidateUsername: "",
+      selectedCandidateLevel: "editor",
+      linkedProjectTokensVersion: 0,
+      _hasInlineAccessDom: false,
+
+      getInlineForm() {
+        return (
+          (this.$refs && this.$refs.inlineEditForm) ||
+          (document && document.querySelector
+            ? document.querySelector('[data-testid="wiki-inline-edit-form"]')
+            : null)
+        );
+      },
+
+      getInlineVisibilityInput() {
+        const form = this.getInlineForm();
+        return (
+          (this.$refs && this.$refs.inlineVisibilityInput) ||
+          (form && form.querySelector ? form.querySelector('input[name="visibility"]') : null)
+        );
+      },
+
+      getInlineCollaboratorsInput() {
+        const form = this.getInlineForm();
+        return (
+          (this.$refs && this.$refs.inlineCollaboratorsInput) ||
+          (form && form.querySelector
+            ? form.querySelector('input[name="collaborators_json"]')
+            : null)
+        );
+      },
+
+      setVisibility(mode) {
+        const norm = mode === "shared" || mode === "private" ? mode : "public";
+        this.visibility = norm;
+        this.visibilityMenuOpen = false;
+        const visEl = this.getInlineVisibilityInput();
+        if (visEl) visEl.value = norm;
+        this.updateInlineDirtyState();
+      },
+
+      availableCandidates() {
+        const existing = new Set(
+          (this.collaborators || []).map((c) => String(c.username || c.user || "").toLowerCase())
+        );
+        return (this.collaboratorCandidates || []).filter(
+          (u) => u && u.username && !existing.has(String(u.username).toLowerCase())
+        );
+      },
+
+      syncSelectedCandidate() {
+        const avail = this.availableCandidates();
+        if (!avail.length) {
+          this.selectedCandidateUsername = "";
+          return;
+        }
+        const curLow = String(this.selectedCandidateUsername || "").toLowerCase();
+        if (!curLow || !avail.some((u) => String(u.username).toLowerCase() === curLow)) {
+          this.selectedCandidateUsername = avail[0].username;
+        }
+      },
+
+      syncCollaboratorsHiddenInput() {
+        const colEl = this.getInlineCollaboratorsInput();
+        if (colEl) {
+          colEl.value = JSON.stringify(this.collaborators || []);
+        }
+      },
+
+      addCollaborator() {
+        const uname = String(this.selectedCandidateUsername || "").trim();
+        if (!uname) return;
+        const cand = (this.collaboratorCandidates || []).find(
+          (u) => String(u.username || "").toLowerCase() === uname.toLowerCase()
+        );
+        if (!cand) return;
+        if (
+          (this.collaborators || []).some(
+            (c) => String(c.username || c.user || "").toLowerCase() === uname.toLowerCase()
+          )
+        ) {
+          return;
+        }
+        const lvl = this.selectedCandidateLevel === "viewer" ? "viewer" : "editor";
+        this.collaborators.push({
+          user_id: cand.user_id,
+          username: cand.username,
+          display_name: cand.display_name || cand.username,
+          access_level: lvl,
+        });
+        this.syncCollaboratorsHiddenInput();
+        this.syncSelectedCandidate();
+        this.updateInlineDirtyState();
+      },
+
+      updateCollaboratorLevel(username, rawLevel) {
+        const norm = rawLevel === "viewer" ? "viewer" : "editor";
+        const low = String(username || "").toLowerCase();
+        this.collaborators = (this.collaborators || []).map((c) =>
+          String(c.username || c.user || "").toLowerCase() === low
+            ? Object.assign({}, c, { access_level: norm })
+            : c
+        );
+        this.syncCollaboratorsHiddenInput();
+        this.updateInlineDirtyState();
+      },
+
+      removeCollaborator(username) {
+        const low = String(username || "").toLowerCase();
+        this.collaborators = (this.collaborators || []).filter(
+          (c) => String(c.username || c.user || "").toLowerCase() !== low
+        );
+        this.syncCollaboratorsHiddenInput();
+        this.syncSelectedCandidate();
+        this.updateInlineDirtyState();
+      },
+
+      linkedProjectsWithAccess() {
+        void this.linkedProjectTokensVersion;
+        const ids = [];
+        const seen = new Set();
+        const pushId = (raw) => {
+          const s = String(raw || "").trim();
+          if (/^\d+$/.test(s)) {
+            const n = String(parseInt(s, 10));
+            if (!seen.has(n)) {
+              seen.add(n);
+              ids.push(n);
+            }
+          }
+        };
+        if (this.linkedProjectIds) {
+          String(this.linkedProjectIds)
+            .split(",")
+            .forEach((p) => pushId(p));
+        }
+        const ta = this.getInlineTextarea();
+        const bodyText = ta && typeof ta.value === "string" ? ta.value : "";
+        if (bodyText) {
+          const re = /\[\[\s*(?:project|proj)\s*:\s*(\d+)(?:\s*\|[^\]]*)?\]\]/gi;
+          let m = null;
+          while ((m = re.exec(bodyText)) !== null) {
+            pushId(m[1]);
+          }
+        }
+        const out = [];
+        for (const pid of ids) {
+          const entry = this.projectsAccessMap && this.projectsAccessMap[pid];
+          if (entry) {
+            out.push(entry);
+          } else {
+            out.push({ id: parseInt(pid, 10), name: "Project #" + pid, members: [] });
+          }
+        }
+        return out;
+      },
+
+      openVisibilityAndCollaborators() {
+        this.actionsMenuOpen = false;
+        this.readerMode = "edit";
+        const alreadyShared = this.visibility === "shared";
+        this.visibilityMenuOpen = !alreadyShared;
+        const focusControl = () => {
+          if (
+            alreadyShared &&
+            this.$refs &&
+            this.$refs.collabUserSelect &&
+            !this.$refs.collabUserSelect.disabled &&
+            typeof this.$refs.collabUserSelect.focus === "function"
+          ) {
+            this.$refs.collabUserSelect.focus();
+          } else if (
+            this.$refs &&
+            this.$refs.visibilityDropdownBtn &&
+            typeof this.$refs.visibilityDropdownBtn.focus === "function"
+          ) {
+            this.$refs.visibilityDropdownBtn.focus();
+          }
+        };
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(focusControl);
+        } else {
+          focusControl();
+        }
+      },
+
+      onOpenFullEditor(_ev) {
+        this.allowUnload = true;
+        if (!this.pageSlug) return;
+        const dirty = this.updateInlineDirtyState();
+        if (!dirty) return;
+        const store = getBeakerStorage();
+        if (!store) return;
+        const cur = this.readInlineFields();
+        const payload = {
+          title: cur.title,
+          category: cur.category,
+          slug: this.pageSlug,
+          tags: cur.tags,
+          sources: cur.sources,
+          content: cur.content,
+          visibility: cur.visibility || "public",
+          savedAt: new Date().toISOString(),
+        };
+        if (this._hasInlineAccessDom) {
+          payload.collaboratorsJson = cur.collaboratorsJson;
+        }
+        try {
+          store.setItem("beaker:wiki:draft:" + this.pageSlug, JSON.stringify(payload));
+        } catch (_e) {}
+      },
+
+      readInlineFields() {
+        const form = this.getInlineForm();
+        const ta = this.getInlineTextarea();
+        const titleEl = form && form.querySelector ? form.querySelector('input[name="title"]') : null;
+        const catEl =
+          (this.$refs && this.$refs.inlineCategorySelect) ||
+          (form && form.querySelector ? form.querySelector('select[name="page_type"]') : null);
+        const tagsEl = form && form.querySelector ? form.querySelector('input[name="tags"]') : null;
+        const sourcesEl =
+          form && form.querySelector ? form.querySelector('input[name="sources"]') : null;
+        const visEl = this.getInlineVisibilityInput();
+        const visVal = this._hasInlineAccessDom
+          ? this.visibility || "public"
+          : visEl && visEl.value
+            ? String(visEl.value)
+            : "public";
+        return {
+          title: titleEl ? String(titleEl.value || "") : "",
+          category: catEl ? String(catEl.value || "") : "",
+          tags: tagsEl ? String(tagsEl.value || "") : "",
+          sources: sourcesEl ? String(sourcesEl.value || "") : "",
+          content: ta ? String(ta.value || "") : "",
+          visibility: visVal,
+          collaboratorsJson: JSON.stringify(this.collaborators || []),
+        };
+      },
+
+      updateInlineDirtyState() {
+        if (!this.inlineInitialState) {
+          this.inlineInitialState = this.readInlineFields();
+        }
+        const cur = this.readInlineFields();
+        const base = this.inlineInitialState;
+        this.isDirty =
+          cur.title !== base.title ||
+          cur.category !== base.category ||
+          cur.tags !== base.tags ||
+          cur.sources !== base.sources ||
+          cur.content !== base.content ||
+          cur.visibility !== base.visibility ||
+          cur.collaboratorsJson !== base.collaboratorsJson;
+        return this.isDirty;
+      },
+
+      onInlineFormInput() {
+        this.linkedProjectTokensVersion += 1;
+        this.updateInlineDirtyState();
+      },
+
+      onInlineFormSubmit() {
+        this.allowUnload = true;
+        this.isDirty = false;
+      },
+
+      cancelInlineEdit() {
+        const base = this.inlineInitialState;
+        const form = this.getInlineForm();
+        const ta = this.getInlineTextarea();
+        if (base && form && form.querySelector) {
+          const titleEl = form.querySelector('input[name="title"]');
+          const catEl =
+            (this.$refs && this.$refs.inlineCategorySelect) ||
+            form.querySelector('select[name="page_type"]');
+          const tagsEl = form.querySelector('input[name="tags"]');
+          if (titleEl) titleEl.value = base.title;
+          if (catEl) catEl.value = base.category;
+          if (tagsEl) tagsEl.value = base.tags;
+          if (ta) ta.value = base.content;
+          this.visibility =
+            base.visibility === "shared" || base.visibility === "private"
+              ? base.visibility
+              : "public";
+          const visEl = this.getInlineVisibilityInput();
+          if (visEl) visEl.value = this.visibility;
+          if (typeof base.collaboratorsJson === "string") {
+            try {
+              const parsed = JSON.parse(base.collaboratorsJson);
+              if (Array.isArray(parsed)) {
+                this.collaborators = parsed;
+                this.syncCollaboratorsHiddenInput();
+                this.syncSelectedCandidate();
+              }
+            } catch (_e) {}
+          }
+        }
+        this.visibilityMenuOpen = false;
+        this.isDirty = false;
+        this.readerMode = "read";
+      },
+
+      formatMissingSaveLabel() {
+        const dlg = this.$refs && this.$refs.missingLinkDialog;
+        const tpl =
+          (dlg && dlg.dataset && dlg.dataset.saveCreateTpl) ||
+          'Speichern & „{label}“ anlegen';
+        return tpl.replace("{label}", this.pendingMissingLabel || this.pendingMissingSlug || "");
+      },
+
+      onInlinePreviewClick(ev) {
+        if (!ev || !ev.target || typeof ev.target.closest !== "function") return;
+        const link = ev.target.closest("a[data-missing-slug]");
+        if (!link) return;
+        if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        if (typeof ev.button === "number" && ev.button !== 0) return;
+
+        const missingSlug = String(link.getAttribute("data-missing-slug") || "").trim();
+        if (!missingSlug) return;
+        const fallbackText = String(link.textContent || "").replace(/\s*\+\s*$/, "").trim();
+        const missingLabel = String(
+          link.getAttribute("data-missing-label") || fallbackText || missingSlug
+        ).trim();
+
+        ev.preventDefault();
+        this.updateInlineDirtyState();
+
+        if (!this.isDirty) {
+          const targetUrl = window.buildBeakerMissingWikiNewUrl(
+            missingSlug,
+            missingLabel,
+            this.pageSlug
+          );
+          this.allowUnload = true;
+          if (window && window.location) {
+            if (typeof window.location.assign === "function") {
+              window.location.assign(targetUrl);
+            } else {
+              window.location.href = targetUrl;
+            }
+          }
+          return;
+        }
+
+        this.pendingMissingSlug = missingSlug;
+        this.pendingMissingLabel = missingLabel;
+        this.missingLinkSaveError = "";
+        this.missingLinkDialogOpen = true;
+      },
+
+      async saveAndCreateMissingLink() {
+        if (this.missingLinkSaving || !this.pendingMissingSlug) return;
+        const dlg = this.$refs && this.$refs.missingLinkDialog;
+        const emptyTitleMsg =
+          (dlg && dlg.dataset && dlg.dataset.errEmptyTitle) ||
+          "Bitte gib einen Titel für die Notiz ein.";
+        const saveFailedMsg =
+          (dlg && dlg.dataset && dlg.dataset.errSaveFailed) ||
+          "Notiz konnte nicht gespeichert werden.";
+
+        const cur = this.readInlineFields();
+        if (!cur.title.trim()) {
+          this.missingLinkSaveError = emptyTitleMsg;
+          return;
+        }
+        const fetchFn = getBeakerFetch();
+        if (!fetchFn) return;
+
+        const pairs = [
+          ["original_slug", this.pageSlug],
+          ["slug", this.pageSlug],
+          ["title", cur.title],
+          ["page_type", cur.category || "general"],
+          ["visibility", cur.visibility || "public"],
+          ["tags", cur.tags],
+          ["sources", cur.sources],
+          ["linked_item_ids", this.linkedItemIds],
+          ["linked_project_ids", this.linkedProjectIds],
+          ["linked_location_ids", this.linkedLocationIds],
+          ["body", cur.content],
+        ];
+        if (this._hasInlineAccessDom) {
+          pairs.push(["collaborators_json", cur.collaboratorsJson || "[]"]);
+        }
+        const encodedBody = encodeBeakerFormPairs(pairs);
+
+        this.missingLinkSaving = true;
+        this.missingLinkSaveError = "";
+        try {
+          const resp = await fetchFn("/wiki/save", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+              Accept: "application/json",
+            },
+            body: encodedBody,
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_e) {}
+          if (!resp || !resp.ok || !data || !data.ok || !data.slug) {
+            this.missingLinkSaveError = saveFailedMsg;
+            return;
+          }
+          this.isDirty = false;
+          this.allowUnload = true;
+          this.missingLinkDialogOpen = false;
+          const targetUrl = window.buildBeakerMissingWikiNewUrl(
+            this.pendingMissingSlug,
+            this.pendingMissingLabel,
+            String(data.slug).trim()
+          );
+          if (window && window.location) {
+            if (typeof window.location.assign === "function") {
+              window.location.assign(targetUrl);
+            } else {
+              window.location.href = targetUrl;
+            }
+          }
+        } catch (_err) {
+          this.missingLinkSaveError = saveFailedMsg;
+        } finally {
+          this.missingLinkSaving = false;
+        }
+      },
+
+      openMissingLinkInNewTab() {
+        if (!this.pendingMissingSlug) return;
+        const targetUrl = window.buildBeakerMissingWikiNewUrl(
+          this.pendingMissingSlug,
+          this.pendingMissingLabel,
+          ""
+        );
+        if (window && typeof window.open === "function") {
+          window.open(targetUrl, "_blank", "noopener");
+        }
+        this.missingLinkDialogOpen = false;
+        this.missingLinkSaveError = "";
+      },
+
+      closeMissingLinkDialog() {
+        if (this.missingLinkSaving) return;
+        this.missingLinkDialogOpen = false;
+        this.missingLinkSaveError = "";
+      },
+
+      openCategoryModal() {
+        this.categoryModalOpen = !this.categoryModalOpen;
+        this.newCatError = "";
+        if (this.categoryModalOpen && typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            if (this.$refs && this.$refs.inlineNewCatDeInput) {
+              this.$refs.inlineNewCatDeInput.focus();
+            }
+          });
+        }
+      },
+
+      async submitNewCategory() {
+        if (this.newCatSaving) return;
+        const de = (this.newCatNameDe || "").trim();
+        const en = (this.newCatNameEn || "").trim();
+        const selectEl = this.$refs && this.$refs.inlineCategorySelect;
+        const emptyMsg =
+          (selectEl && selectEl.dataset && selectEl.dataset.errEmpty) ||
+          "Please enter at least one category name (DE or EN).";
+        const failMsg =
+          (selectEl && selectEl.dataset && selectEl.dataset.errFailed) ||
+          "Could not create wiki category.";
+        if (!de && !en) {
+          this.newCatError = emptyMsg;
+          return;
+        }
+        const fetchFn = getBeakerFetch();
+        if (!fetchFn) return;
+        this.newCatSaving = true;
+        this.newCatError = "";
+        try {
+          const resp = await fetchFn("/wiki/categories", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ name_de: de, name_en: en }),
+          });
+          let data = null;
+          try {
+            data = await resp.json();
+          } catch (_e) {}
+          if (!resp.ok || !data || !data.category) {
+            this.newCatError = (data && data.detail) || failMsg;
+            return;
+          }
+          const cat = data.category;
+          if (selectEl) {
+            let opt = Array.from(selectEl.options || []).find((o) => o.value === cat.slug);
+            if (!opt) {
+              opt = document.createElement("option");
+              opt.value = cat.slug;
+              opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+              selectEl.appendChild(opt);
+            } else {
+              opt.textContent = cat.display_name || cat.name_de || cat.name_en || cat.slug;
+            }
+            selectEl.value = cat.slug;
+          }
+          this.updateInlineDirtyState();
+          this.newCatNameDe = "";
+          this.newCatNameEn = "";
+          this.categoryModalOpen = false;
+        } catch (_err) {
+          this.newCatError = failMsg;
+        } finally {
+          this.newCatSaving = false;
+        }
+      },
+
+      init() {
+        const form = this.getInlineForm();
+        const accessEl =
+          (this.$refs && this.$refs.inlineAccessData) ||
+          (form && form.querySelector ? form.querySelector(".wiki-reader-access-data") : null);
+        if (accessEl && typeof accessEl.textContent === "string") {
+          this._hasInlineAccessDom = true;
+          try {
+            const payload = JSON.parse(accessEl.textContent);
+            if (payload && typeof payload === "object") {
+              const v = String(payload.visibility || "public").toLowerCase();
+              this.visibility = v === "shared" || v === "private" ? v : "public";
+              const visEl = this.getInlineVisibilityInput();
+              if (visEl) visEl.value = this.visibility;
+              this.collaborators = Array.isArray(payload.collaborators)
+                ? payload.collaborators
+                : [];
+              this.collaboratorCandidates = Array.isArray(payload.candidates)
+                ? payload.candidates
+                : [];
+              this.projectsAccessMap =
+                payload.projects && typeof payload.projects === "object"
+                  ? payload.projects
+                  : {};
+              this.syncCollaboratorsHiddenInput();
+              this.syncSelectedCandidate();
+            }
+          } catch (_e) {}
+        }
+        this.inlineInitialState = this.readInlineFields();
+        if (window && typeof window.addEventListener === "function") {
+          window.addEventListener("beforeunload", (ev) => {
+            if (this.readerMode !== "read" && this.isDirty && !this.allowUnload) {
+              if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+              if (ev) ev.returnValue = "";
+              return "";
+            }
+          });
+        }
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            const ta = this.getInlineTextarea();
+            if (ta) {
+              window.attachBeakerMarkdownInputGuards(ta);
+            }
+          });
+        }
+      },
+
+      getInlineTextarea() {
+        return (
+          (this.$refs && this.$refs.inlineMdTextarea) ||
+          (document && document.getElementById
+            ? document.getElementById("wiki-inline-md-textarea")
+            : null)
+        );
+      },
+
+      getInlinePreviewTarget() {
+        return (
+          (this.$refs && this.$refs.inlinePreviewTarget) ||
+          (document && document.getElementById
+            ? document.getElementById("wiki-inline-preview-body")
+            : null)
+        );
+      },
+
+      triggerInlinePreviewRefresh() {
+        if (this.inlinePreviewTimer) {
+          clearTimeout(this.inlinePreviewTimer);
+          this.inlinePreviewTimer = null;
+        }
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
+            this.refreshInlinePreview();
+          });
+        } else {
+          this.refreshInlinePreview();
+        }
+      },
+
+      setInlineViewMode(subMode) {
+        const norm = subMode === "split" || subMode === "preview" ? subMode : "editor";
+        this.inlineViewMode = norm;
+        if (norm !== "editor") {
+          this.triggerInlinePreviewRefresh();
+        }
+      },
+
+      setReaderMode(mode) {
+        this.visibilityMenuOpen = false;
+        if (mode === "split") {
+          this.readerMode = "edit";
+          this.setInlineViewMode("split");
+          return;
+        }
+        this.readerMode = mode === "edit" ? "edit" : "read";
+        if (this.readerMode === "edit" && this.inlineViewMode !== "editor") {
+          this.triggerInlinePreviewRefresh();
+        }
+      },
+
+      onInlineKeydown(ev) {
+        const ta = this.getInlineTextarea();
+        if (!ta) return;
+        window.handleBeakerMarkdownKeydown(ev, ta, () => {
+          this.updateInlineDirtyState();
+          this.scheduleInlinePreview(120);
+        });
+      },
+
+      onInlineInput(ev) {
+        const ta = this.getInlineTextarea();
+        if (ta) {
+          window.handleBeakerMarkdownInput(ev, ta);
+        }
+        this.updateInlineDirtyState();
+        this.scheduleInlinePreview(150);
+      },
+
+      scheduleInlinePreview(delayMs = 150) {
+        if (this.inlinePreviewTimer) clearTimeout(this.inlinePreviewTimer);
+        this.inlinePreviewTimer = setTimeout(() => {
+          this.inlinePreviewTimer = null;
+          this.refreshInlinePreview();
+        }, delayMs);
+      },
+
+      async refreshInlinePreview() {
+        const ta = this.getInlineTextarea();
+        const target = this.getInlinePreviewTarget();
+        if (!ta || !target) return;
+
+        if (this.inlinePreviewTimer) {
+          clearTimeout(this.inlinePreviewTimer);
+          this.inlinePreviewTimer = null;
+        }
+        if (this.inlinePreviewAbort) {
+          try {
+            this.inlinePreviewAbort.abort();
+          } catch (_e) {}
+        }
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        this.inlinePreviewAbort = controller;
+        const seq = ++this.inlinePreviewSeq;
+
+        try {
+          const resp = await postBeakerWikiPreview(
+            {
+              body: ta.value,
+              linkedItemIds: this.linkedItemIds,
+              linkedProjectIds: this.linkedProjectIds,
+              linkedLocationIds: this.linkedLocationIds,
+            },
+            controller ? controller.signal : undefined
+          );
+          if (!resp || !resp.ok || seq !== this.inlinePreviewSeq) return;
+          const html = await resp.text();
+          if (seq !== this.inlinePreviewSeq) return;
+          target.innerHTML = html;
+          if (window.htmx) window.htmx.process(target);
+        } catch (_err) {}
+      },
+    }));
+
+  // Automatic Kiosk Idle Revert to 'guest' after KIOSK_AUTO_LOGOUT_SECONDS
+  (function initKioskIdleWatcher() {
+    if (!document || !document.body || !document.body.getAttribute) return;
+    const isActive = document.body.getAttribute("data-kiosk-idle-active") === "true";
+    if (!isActive) return;
+    const rawSec = Number(document.body.getAttribute("data-kiosk-auto-logout-seconds") || 60);
+    const timeoutSec = Math.max(10, Number.isFinite(rawSec) ? rawSec : 60);
+    let remaining = timeoutSec;
+    let loggingOut = false;
+
+    const renderBadge = () => {
+      const badge = document.getElementById("topbar-idle-countdown");
+      const userBtn = document.getElementById("topbar-user-menu-btn");
+      const warn = remaining < 15;
+      if (badge) {
+        badge.textContent = `${remaining}s`;
+        if (badge.classList) badge.classList.toggle("is-warning", warn);
+      }
+      if (userBtn && userBtn.classList) {
+        userBtn.classList.toggle("is-idle-warning", warn);
+      }
+    };
+    const resetIdle = () => {
+      if (!loggingOut) {
+        remaining = timeoutSec;
+        renderBadge();
+      }
+    };
+    renderBadge();
+    ["pointerdown", "keydown", "touchstart"].forEach((ev) => {
+      window.addEventListener(ev, resetIdle, { passive: true });
+    });
+    document.addEventListener("htmx:beforeRequest", resetIdle);
+
+    if (typeof setInterval === "function") {
+      setInterval(() => {
+        if (loggingOut) return;
+        remaining -= 1;
+        renderBadge();
+        if (remaining <= 0) {
+          loggingOut = true;
+          let redirectTarget = "/";
+          fetch("/api/auth/logout", { method: "POST" })
+            .then((r) => (r && typeof r.json === "function" ? r.json() : null))
+            .then((data) => {
+              if (data && typeof data.redirect === "string" && data.redirect) {
+                redirectTarget = data.redirect;
+              }
+            })
+            .catch(() => null)
+            .finally(() => {
+              if (window.location) {
+                if (typeof window.location.assign === "function") {
+                  window.location.assign(redirectTarget);
+                } else {
+                  window.location.href = redirectTarget;
+                }
+              }
+            });
+        }
+      }, 1000);
+    }
+  })();
 });

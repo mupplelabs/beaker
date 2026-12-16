@@ -1,14 +1,21 @@
 {% set attrs = s.item.attributes or {} %}
+{% set active_cols = plugin_table_columns if (plugin_table_columns is defined and plugin_table_columns) else [
+  {"key": "value", "is_footprint": false},
+  {"key": "package", "is_footprint": true},
+  {"key": "voltage", "is_footprint": false}
+] %}
+{% set thumb_url = s.effective_thumb_url %}
 <tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
   <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-      {% if s.item.image_path %}
-        <img
-          src="{{ s.item.image_path }}"
-          alt="{{ s.item.name }}"
-          loading="lazy"
-          style="width: 42px; height: 42px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
-        >
+      {% if thumb_url %}
+        <div class="item-thumb-box {{ 'item-thumb-footprint' if s.thumb_is_footprint else '' }}">
+          <img
+            src="{{ thumb_url }}"
+            alt="{{ s.item.name }}"
+            loading="lazy"
+          >
+        </div>
       {% endif %}
       <div style="min-width: 0;">
         <a
@@ -23,13 +30,13 @@
           {% if attrs.get("mpn") %} · MPN: {{ attrs.get("mpn") }}{% endif %}
           {% if attrs.get("manufacturer") %} · {{ attrs.get("manufacturer") }}{% endif %}
         </div>
-        {% if attrs.get("value") or attrs.get("package") or attrs.get("voltage") %}
-          <div class="mobile-inline-specs">
-            {% if attrs.get("value") %}<span class="tech-chip">{{ attrs.get("value") }}</span>{% endif %}
-            {% if attrs.get("package") %}<span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>{% endif %}
-            {% if attrs.get("voltage") %}<span class="tech-chip">{{ attrs.get("voltage") }}</span>{% endif %}
-          </div>
-        {% endif %}
+        <div class="mobile-inline-specs">
+          {% for col in active_cols %}
+            {% if attrs.get(col.key) %}
+              <span class="tech-chip {{ 'tech-chip-footprint' if col.is_footprint else '' }}" data-attr-key="{{ col.key }}">{{ attrs.get(col.key) }}</span>
+            {% endif %}
+          {% endfor %}
+        </div>
       </div>
     </div>
   </td>
@@ -40,16 +47,14 @@
 
   <td class="td-card-specs">
     <div class="tech-chips">
-      {% if attrs.get("value") %}
-        <span class="tech-chip">{{ attrs.get("value") }}</span>
-      {% endif %}
-      {% if attrs.get("package") %}
-        <span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>
-      {% endif %}
-      {% if attrs.get("voltage") %}
-        <span class="tech-chip">{{ attrs.get("voltage") }}</span>
-      {% endif %}
-      {% if not attrs.get("value") and not attrs.get("package") and not attrs.get("voltage") %}
+      {% set ns = namespace(rendered=0) %}
+      {% for col in active_cols %}
+        {% if attrs.get(col.key) %}
+          {% set ns.rendered = ns.rendered + 1 %}
+          <span class="tech-chip {{ 'tech-chip-footprint' if col.is_footprint else '' }}" data-attr-key="{{ col.key }}">{{ attrs.get(col.key) }}</span>
+        {% endif %}
+      {% endfor %}
+      {% if ns.rendered == 0 %}
         <span style="color: var(--muted);">—</span>
       {% endif %}
     </div>
@@ -85,7 +90,16 @@
 
   <td class="td-card-actions">
     <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
-      {% if s.stocks or s.unassigned_quantity > 0 %}
+      {% if (s.item.plugin_type == "fasteners" or s.primary_fill_level) and s.stocks %}
+        {% set _fill_item_id = s.item.id %}
+        {% set _fill_loc_id = s.stocks[0][1].id %}
+        {% set _fill_val = s.primary_fill_level %}
+        {% set _fill_view_mode = "inventory_row" %}
+        {% set _fill_hx_target = "#inv-item-row-" ~ s.item.id %}
+        {% include "partials/fill_level_buttons.html" %}
+      {% endif %}
+
+      {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
         {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
         <form
           method="POST"
@@ -116,13 +130,28 @@
         </form>
       {% endif %}
 
-      <button
-        type="button"
-        class="btn btn-icon-compact hide-on-mobile"
-        disabled
-        title="{{ t('inventory.locate_phase2_hint') }}"
-        aria-label="{{ t('inventory.locate_phase2_hint') }}"
-      >{{ icon("lightbulb", size=16) }}</button>
+      {% set _row_loc = s.stocks[0][1] if s.stocks else none %}
+      {% set _row_hw = _row_loc.hardware_config if (_row_loc and _row_loc.hardware_config) else {} %}
+      {% if can_trigger_hardware and (_row_hw.get("box") or _row_hw.get("leds")) %}
+        <button
+          type="button"
+          class="btn btn-icon-compact hide-on-mobile"
+          hx-post="/hardware/locations/{{ _row_loc.id }}/illuminate"
+          hx-target="#inv-pbl-result-{{ s.item.id }}"
+          hx-swap="innerHTML"
+          title="{{ t('hardware.illuminate_title', name=_row_loc.name) }}"
+          aria-label="{{ t('hardware.illuminate_title', name=_row_loc.name) }}"
+        >{{ icon("lightbulb", size=16) }}</button>
+        <span id="inv-pbl-result-{{ s.item.id }}" class="hide-on-mobile"></span>
+      {% else %}
+        <button
+          type="button"
+          class="btn btn-icon-compact hide-on-mobile"
+          disabled
+          title="{{ t('inventory.locate_phase2_hint') }}"
+          aria-label="{{ t('inventory.locate_phase2_hint') }}"
+        >{{ icon("lightbulb", size=16) }}</button>
+      {% endif %}
 
       <a
         href="/items/{{ s.item.id }}"

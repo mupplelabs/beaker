@@ -33,8 +33,10 @@
 
     {% if capture_error is defined and capture_error %}
       <div
-        data-error-banner="capture-step1-error"
-        data-error-event-id="{{ new_guru_code() }}"
+        {% if capture_system_error is defined and capture_system_error %}
+          data-error-banner="system-error"
+          data-error-event-id="{{ new_guru_code() }}"
+        {% endif %}
         data-has-close="true"
         class="alert-banner alert-banner-amber"
         role="alert"
@@ -128,11 +130,20 @@
     {% set raw_det_qty = ditem.detected_quantity if ditem.detected_quantity else 1 %}
     {% set eff_qty = (item_ns.boxes | length) if (item_ns.boxes | length) > raw_det_qty else raw_det_qty %}
     {% set ns.total_boxes = ns.total_boxes + (item_ns.boxes | length) %}
+    {% set eff_init_domain = (ditem.plugin_type if (ditem.plugin_type is defined and ditem.plugin_type) else (capture_domain if (capture_domain is defined and capture_domain) else "electronics")) %}
     {% set ns.fp_init = ns.fp_init + [{
       "uid": "item-" ~ idx,
       "included": true,
       "isManualBox": false,
       "isSplitChild": false,
+      "pluginType": eff_init_domain,
+      "fillLevel": ((ditem.fill_level if (ditem.fill_level is defined and ditem.fill_level) else none) or dattrs.get("fill_level", "") or "FULL"),
+      "thread": dattrs.get("thread", ""),
+      "length": dattrs.get("length", ""),
+      "standard": dattrs.get("standard", ""),
+      "material": dattrs.get("material", ""),
+      "headType": dattrs.get("head_type", ""),
+      "drive": dattrs.get("drive", ""),
       "name": ditem.suggested_name,
       "mpn": dattrs.get("mpn", ""),
       "quantity": eff_qty,
@@ -152,7 +163,7 @@
       "package": dattrs.get("package", ""),
       "manufacturer": dattrs.get("manufacturer", ""),
       "voltage": dattrs.get("voltage", ""),
-      "minQuantity": 2,
+      "minQuantity": (0 if eff_init_domain == "fasteners" else 2),
       "unit": (ditem.suggested_unit or "pcs"),
       "datasheetUrl": dattrs.get("datasheet_url", ""),
       "componentClass": dattrs.get("component_class", ""),
@@ -185,6 +196,7 @@
     x-data="footprintPicker('{{ first_fp | e }}', '{{ first_img | e }}', {{ items_list | length }})"
     data-job-id="{{ eff_job_id }}"
     data-user-id="{{ current_user.id }}"
+    data-capture-domain="{{ (draft.plugin_type if (draft and draft.plugin_type is defined and draft.plugin_type) else (capture_domain | default('electronics'))) }}"
     data-existing-categories="{{ sorted_cat_paths | tojson | forceescape }}"
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
     data-detections="{{ ns.det_init | tojson | forceescape }}"
@@ -235,6 +247,13 @@
       name="model_override"
       value="{{ llm_model_label | default('') }}"
       :value="reanalyzeModel"
+    >
+    <input
+      type="hidden"
+      id="inspector-ai-plugin-hidden"
+      name="plugin_type"
+      value="{{ (draft.plugin_type if (draft and draft.plugin_type is defined and draft.plugin_type) else (capture_domain | default('electronics'))) }}"
+      :value="activeDomain"
     >
     <!-- Zone A: Compact Top Navigation Strip (Input Form Collapsed Away) -->
     <div
@@ -297,6 +316,36 @@
         >
           {{ icon("chevron-right", size=16) }}
         </button>
+      </div>
+
+      <!-- Domain / Type Switcher in Capture Header: [ Elektronik | Eisenwaren / Schrauben | Filament | Literatur ] -->
+      <div
+        class="capture-domain-switcher capture-inspector-domain-switcher"
+        data-testid="capture-inspector-domain-switcher"
+        role="radiogroup"
+        aria-label="{{ t('capture.domain_switcher_label') }}"
+      >
+        {% set init_header_dom = (draft.plugin_type if (draft and draft.plugin_type is defined and draft.plugin_type) else (capture_domain | default('electronics'))) %}
+        {% for dom_key, dom_icon, dom_label in [
+          ("electronics", "cpu", t("nav.domain_electronics")),
+          ("fasteners", "wrench", t("capture.domain_fasteners_short")),
+          ("filament", "spool", t("nav.domain_filaments")),
+          ("literature", "book-open", t("nav.domain_literature"))
+        ] %}
+          <button
+            type="button"
+            role="radio"
+            data-testid="inspector-domain-btn-{{ dom_key }}"
+            class="capture-domain-pill {{ 'is-active' if init_header_dom == dom_key else '' }}"
+            :class="{ 'is-active': activeDomain === '{{ dom_key }}' }"
+            :aria-checked="(activeDomain === '{{ dom_key }}').toString()"
+            :disabled="aiJobRunning"
+            @click="setInspectorDomain('{{ dom_key }}')"
+          >
+            {{ icon(dom_icon, size=14) }}
+            <span>{{ dom_label }}</span>
+          </button>
+        {% endfor %}
       </div>
 
       <div class="capture-review-topbar-badges hide-on-mobile" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -369,7 +418,7 @@
               @click="onFallbackRetryClick($event)"
               hx-post="/items/capture/jobs/reanalyze-ai"
               hx-vals='{{ {"job_id": eff_job_id, "staged_image_url": eff_staged_url} | tojson }}'
-              hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden, #inspector-ai-provider-override, #inspector-ai-model-override"
+              hx-include="#inspector-ai-prompt-hidden, #inspector-ai-loc-hidden, #inspector-ai-provider-override, #inspector-ai-model-override, #inspector-ai-plugin-hidden"
               hx-target="#capture-review-stage"
               hx-swap="innerHTML"
               title="{{ t('capture.fallback_retry_btn') }}"
@@ -412,12 +461,43 @@
       {% endfor %}
     </datalist>
 
+    <datalist id="fasteners-threads-list">
+      {% for opt_v in ["M1.6", "M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+    <datalist id="fasteners-lengths-list">
+      {% for opt_v in ["4 mm", "6 mm", "8 mm", "10 mm", "12 mm", "16 mm", "20 mm", "25 mm", "30 mm", "40 mm"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+    <datalist id="fasteners-standards-list">
+      {% for opt_v in ["DIN 912", "ISO 4762", "ISO 7380", "DIN 965", "DIN 7991", "DIN 7985", "DIN 933", "DIN 934", "DIN 985", "DIN 125", "DIN 9021", "DIN 913"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+    <datalist id="fasteners-materials-list">
+      {% for opt_v in ["Edelstahl A2", "Edelstahl A4", "Stahl verzinkt", "Stahl 8.8", "Stahl 12.9", "Messing", "Nylon"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+    <datalist id="fasteners-heads-list">
+      {% for opt_v in ["Zylinderkopf", "Senkkopf", "Linsenkopf", "Sechskant", "Madenschraube", "Mutter", "Unterlegscheibe"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+    <datalist id="fasteners-drives-list">
+      {% for opt_v in ["Innensechskant", "Torx", "Kreuzschlitz PH/PZ", "Schlitz", "Außensechskant", "Ohne"] %}
+        <option value="{{ opt_v }}"></option>
+      {% endfor %}
+    </datalist>
+
     <!-- Zone B + C: Unified Review Form (45% Visual Stage | 55% Single-Item Inspector + Sticky Bottom Bar) -->
     <form
       id="{{ 'review-batch-form' if is_multi else 'review-single-form' }}"
       class="capture-review-form"
       action="{{ '/items/create-batch' if is_multi else '/items/create' }}"
-      :action="items.length > 1 ? '/items/create-batch' : '/items/create'"
+      :action="(items.length > 1 || saveAsCollection) ? '/items/create-batch' : '/items/create'"
       method="POST"
       enctype="multipart/form-data"
       @input="scheduleSaveState()"
@@ -434,6 +514,9 @@
       >
         <input type="hidden" name="staged_image_url" value="{{ eff_staged_url }}">
         <input type="hidden" name="item_count" value="{{ items_list | length }}" :value="items.length">
+        <input type="hidden" name="save_as_collection" :value="saveAsCollection ? 'true' : 'false'" value="false">
+        <input type="hidden" name="collection_name" :value="collectionName" value="">
+        <input type="hidden" name="collection_parent_location_id" :value="collectionParentLocationId" value="">
 
         <!-- Mobile (< 768px) 2-Tab Switcher: Details (default) | Image & Boxes -->
         <div
@@ -1160,6 +1243,8 @@
                   x-show="currentIndex === {{ idx }}"
                 >
                   <input type="hidden" name="include{{ sfx }}" :name="fieldName('include', {{ idx }})" :value="isIncluded({{ idx }}) ? 'true' : ''" value="true">
+                  <input type="hidden" name="plugin_type{{ sfx }}" :name="fieldName('plugin_type', {{ idx }})" :value="effectivePluginType({{ idx }})" value="{{ ns.fp_init[idx].pluginType }}">
+                  <input type="hidden" name="fill_level{{ sfx }}" :name="fieldName('fill_level', {{ idx }})" :value="isFastenersItem({{ idx }}) ? itemFillLevel({{ idx }}) : ''" value="{{ ns.fp_init[idx].fillLevel if ns.fp_init[idx].pluginType == 'fasteners' else '' }}">
                   <input type="hidden" name="attr_component_class{{ sfx }}" :name="fieldName('attr_component_class', {{ idx }})" :value="itemField({{ idx }}, 'componentClass')" value="{{ dattrs.get('component_class', '') }}">
                   <input type="hidden" name="ocr_text{{ sfx }}" :name="fieldName('ocr_text', {{ idx }})" :value="effectiveOcrFor({{ idx }})" value="{{ ditem.ocr_text or '' }}">
                   <input type="hidden" name="bbox_json{{ sfx }}" :name="fieldName('bbox_json', {{ idx }})" :value="itemBboxJson({{ idx }})" value="{{ (ditem.bbox | tojson) if ditem.bbox else '' }}">
@@ -1208,8 +1293,13 @@
                       >
                     </div>
 
-                    <!-- Core Fields 2 & 3: MPN & Quantity -->
-                    <div class="inspector-core-grid-row1">
+                    <!-- Core Fields 2 & 3 (Electronics / Default): MPN & Piece Quantity -->
+                    <div
+                      class="inspector-core-grid-row1"
+                      data-testid="inspector-electronics-mpn-row-{{ idx }}"
+                      x-show="!isFastenersItem({{ idx }})"
+                      {% if ns.fp_init[idx].pluginType == 'fasteners' %}x-cloak{% endif %}
+                    >
                       <div class="field-group">
                         <label for="inspector-mpn-{{ idx }}">{{ t("capture.field_mpn_short") }}</label>
                         <input
@@ -1217,6 +1307,7 @@
                           id="inspector-mpn-{{ idx }}"
                           name="attr_mpn{{ sfx }}"
                           :name="fieldName('attr_mpn', {{ idx }})"
+                          :disabled="isFastenersItem({{ idx }})"
                           class="mono"
                           value="{{ dattrs.get('mpn', '') }}"
                           x-model="items[{{ idx }}].mpn"
@@ -1244,6 +1335,7 @@
                             id="inspector-qty-{{ idx }}"
                             name="initial_quantity{{ sfx }}"
                             :name="fieldName('initial_quantity', {{ idx }})"
+                            :disabled="isFastenersItem({{ idx }})"
                             class="mono"
                             value="{{ ns.fp_init[idx].quantity }}"
                             x-model.number="items[{{ idx }}].quantity"
@@ -1257,6 +1349,168 @@
                             aria-label="{{ t('capture.qty_increase') }}"
                             title="{{ t('capture.qty_increase') }}"
                           >+</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Domain-Specific Fasteners Mask (Issue #24): Fill-Level Quick Buttons + 2-Column Hardware Grid -->
+                    <div
+                      class="inspector-fasteners-mask"
+                      data-testid="inspector-fasteners-mask-{{ idx }}"
+                      x-show="isFastenersItem({{ idx }})"
+                      {% if ns.fp_init[idx].pluginType != 'fasteners' %}x-cloak{% endif %}
+                    >
+                      <div class="field-group fasteners-fill-group">
+                        <span class="fasteners-fill-group-label">{{ t("capture.fasteners_fill_label") }}</span>
+                        <div
+                          class="fill-level-bar inspector-fill-level-grid"
+                          role="radiogroup"
+                          aria-label="{{ t('capture.fasteners_fill_label') }}"
+                          data-testid="inspector-fill-level-bar-{{ idx }}"
+                        >
+                          {% for lvl_key, lvl_cls, lvl_tr in [
+                            ("FULL", "fill-btn-full", t("capture.fasteners_fill_full")),
+                            ("MEDIUM", "fill-btn-medium", t("capture.fasteners_fill_medium")),
+                            ("LOW", "fill-btn-low", t("capture.fasteners_fill_low")),
+                            ("EMPTY", "fill-btn-empty", t("capture.fasteners_fill_empty"))
+                          ] %}
+                            <button
+                              type="button"
+                              role="radio"
+                              data-testid="inspector-fill-btn-{{ idx }}-{{ lvl_key }}"
+                              class="btn fill-level-btn inspector-fill-btn {{ lvl_cls }}"
+                              :class="{ 'is-active': itemFillLevel({{ idx }}) === '{{ lvl_key }}' }"
+                              :aria-checked="(itemFillLevel({{ idx }}) === '{{ lvl_key }}').toString()"
+                              @click="setItemFillLevel({{ idx }}, '{{ lvl_key }}')"
+                            >
+                              <span class="fill-level-meter" data-level="{{ lvl_key }}" aria-hidden="true"></span>
+                              <span>{{ lvl_tr }}</span>
+                            </button>
+                          {% endfor %}
+                        </div>
+
+                        <div class="fasteners-approx-qty-wrap">
+                          <button
+                            type="button"
+                            class="fasteners-approx-qty-toggle"
+                            data-testid="fasteners-approx-qty-toggle-{{ idx }}"
+                            :aria-expanded="isFastenersQtyOpen({{ idx }}).toString()"
+                            @click="toggleFastenersQtyOpen({{ idx }})"
+                          >
+                            <span class="mono" x-text="isFastenersQtyOpen({{ idx }}) ? '▾' : '▸'">▸</span>
+                            <span>{{ t("capture.fasteners_approx_qty_toggle") }}</span>
+                          </button>
+                          <div
+                            class="fasteners-approx-qty-body"
+                            x-show="isFastenersQtyOpen({{ idx }})"
+                            x-cloak
+                          >
+                            <label for="inspector-fastener-qty-{{ idx }}">{{ t("capture.fasteners_approx_qty_label") }}</label>
+                            <input
+                              type="number"
+                              inputmode="numeric"
+                              step="any"
+                              min="0"
+                              id="inspector-fastener-qty-{{ idx }}"
+                              name="initial_quantity{{ sfx }}"
+                              :name="fieldName('initial_quantity', {{ idx }})"
+                              :disabled="!isFastenersItem({{ idx }})"
+                              class="mono"
+                              value="{{ ns.fp_init[idx].quantity }}"
+                              x-model.number="items[{{ idx }}].quantity"
+                              @input="markQuantityManual({{ idx }})"
+                              @change="markQuantityManual({{ idx }})"
+                            >
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="fasteners-spec-grid">
+                        <div class="field-group">
+                          <label for="inspector-thread-{{ idx }}">{{ t("capture.fasteners_field_thread") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-thread-{{ idx }}"
+                            name="attr_thread{{ sfx }}"
+                            :name="fieldName('attr_thread', {{ idx }})"
+                            list="fasteners-threads-list"
+                            class="mono"
+                            value="{{ dattrs.get('thread', '') }}"
+                            x-model="items[{{ idx }}].thread"
+                            placeholder="M3, M4, M5..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label for="inspector-length-{{ idx }}">{{ t("capture.fasteners_field_length") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-length-{{ idx }}"
+                            name="attr_length{{ sfx }}"
+                            :name="fieldName('attr_length', {{ idx }})"
+                            list="fasteners-lengths-list"
+                            class="mono"
+                            value="{{ dattrs.get('length', '') }}"
+                            x-model="items[{{ idx }}].length"
+                            placeholder="10 mm, 16 mm..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label for="inspector-standard-{{ idx }}">{{ t("capture.fasteners_field_standard") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-standard-{{ idx }}"
+                            name="attr_standard{{ sfx }}"
+                            :name="fieldName('attr_standard', {{ idx }})"
+                            list="fasteners-standards-list"
+                            class="mono"
+                            value="{{ dattrs.get('standard', '') }}"
+                            x-model="items[{{ idx }}].standard"
+                            placeholder="DIN 912, DIN 934..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label for="inspector-material-{{ idx }}">{{ t("capture.fasteners_field_material") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-material-{{ idx }}"
+                            name="attr_material{{ sfx }}"
+                            :name="fieldName('attr_material', {{ idx }})"
+                            list="fasteners-materials-list"
+                            value="{{ dattrs.get('material', '') }}"
+                            x-model="items[{{ idx }}].material"
+                            placeholder="Edelstahl A2, Messing..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label for="inspector-head-{{ idx }}">{{ t("capture.fasteners_field_head_type") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-head-{{ idx }}"
+                            name="attr_head_type{{ sfx }}"
+                            :name="fieldName('attr_head_type', {{ idx }})"
+                            list="fasteners-heads-list"
+                            value="{{ dattrs.get('head_type', '') }}"
+                            x-model="items[{{ idx }}].headType"
+                            placeholder="Zylinderkopf, Senkkopf..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label for="inspector-drive-{{ idx }}">{{ t("capture.fasteners_field_drive") }}</label>
+                          <input
+                            type="text"
+                            id="inspector-drive-{{ idx }}"
+                            name="attr_drive{{ sfx }}"
+                            :name="fieldName('attr_drive', {{ idx }})"
+                            list="fasteners-drives-list"
+                            value="{{ dattrs.get('drive', '') }}"
+                            x-model="items[{{ idx }}].drive"
+                            placeholder="Innensechskant, Torx..."
+                          >
                         </div>
                       </div>
                     </div>
@@ -1287,6 +1541,7 @@
                         <button
                           type="button"
                           class="ocr-apply-target-toggle mono"
+                          x-show="!isFastenersItem({{ idx }})"
                           :class="ocrApplyTarget === 'mpn' ? 'is-mpn-only' : 'is-both'"
                           @click="toggleOcrApplyTarget()"
                           title="{{ t('capture.ocr_target_toggle_title') }}"
@@ -1442,6 +1697,7 @@
                           name="storage_location_id{{ sfx }}"
                           :name="fieldName('storage_location_id', {{ idx }})"
                           x-model="items[{{ idx }}].storageLocationId"
+                          x-show="!saveAsCollection"
                         >
                           <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
                           {% for loc in locations %}
@@ -1450,6 +1706,14 @@
                             </option>
                           {% endfor %}
                         </select>
+                        <div
+                          class="collection-bin-target-note"
+                          x-show="saveAsCollection"
+                          x-cloak
+                        >
+                          {{ icon("square-dashed", size=14) }}
+                          <span>{{ t("capture.collection_compartment_hint", num=idx + 1) }}</span>
+                        </div>
                       </div>
                     </div>
 
@@ -1457,10 +1721,12 @@
                       {% include "partials/capture_resistor_widget.html" %}
                     </template>
 
-                    <!-- Core Field 4: Footprint Preview on High-Contrast Light Box + Picker (Collapsible on < 768px) -->
+                    <!-- Core Field 4: Footprint Preview on High-Contrast Light Box + Picker (Hidden for Fasteners) -->
                     <button
                       type="button"
                       class="mobile-footprint-disclosure show-on-mobile-only"
+                      x-show="!isFastenersItem({{ idx }})"
+                      {% if ns.fp_init[idx].pluginType == 'fasteners' %}x-cloak{% endif %}
                       :aria-expanded="mobileFootprintExpanded.toString()"
                       @click="mobileFootprintExpanded = !mobileFootprintExpanded"
                     >
@@ -1475,7 +1741,13 @@
                       </span>
                       <span class="mono" x-text="mobileFootprintExpanded ? '▾' : '▸'">▸</span>
                     </button>
-                    <div class="footprint-light-card" :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''">
+                    <div
+                      class="footprint-light-card"
+                      data-testid="inspector-footprint-card-{{ idx }}"
+                      x-show="!isFastenersItem({{ idx }})"
+                      {% if ns.fp_init[idx].pluginType == 'fasteners' %}x-cloak{% endif %}
+                      :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''"
+                    >
                       <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
                         <img
                           x-show="fpImgFor({{ idx }})"
@@ -1539,7 +1811,7 @@
                           >
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem({{ idx }})">
                           <label for="inspector-val-{{ idx }}">{{ t("capture.field_value") }}</label>
                           <input
                             type="text"
@@ -1554,7 +1826,7 @@
                           >
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem({{ idx }})">
                           <label for="inspector-pkg-{{ idx }}">{{ t("capture.field_package") }}</label>
                           <input
                             type="text"
@@ -1580,7 +1852,7 @@
                           >
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem({{ idx }})">
                           <label for="inspector-volt-{{ idx }}">{{ t("capture.field_voltage") }}</label>
                           <input
                             type="text"
@@ -1646,7 +1918,7 @@
                             <input type="file" id="inspector-photo-override" name="photo" accept="image/*" capture="environment">
                           </div>
 
-                          {% if settings.partlens_enabled and current_user.has_permission("dataset:contribute") %}
+                          {% if (partlens_enabled if partlens_enabled is defined else settings.partlens_enabled) and current_user.has_permission("dataset:contribute") %}
                             <div style="grid-column: 1 / -1; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); display: flex; align-items: center; gap: 10px;">
                               <input
                                 type="checkbox"
@@ -1679,6 +1951,8 @@
                   x-show="currentIndex === (initialServerCount + dOff)"
                 >
                   <input type="hidden" :name="fieldName('include', initialServerCount + dOff)" :value="isIncluded(initialServerCount + dOff) ? 'true' : ''">
+                  <input type="hidden" :name="fieldName('plugin_type', initialServerCount + dOff)" :value="effectivePluginType(initialServerCount + dOff)">
+                  <input type="hidden" :name="fieldName('fill_level', initialServerCount + dOff)" :value="isFastenersItem(initialServerCount + dOff) ? itemFillLevel(initialServerCount + dOff) : ''">
                   <input type="hidden" :name="fieldName('attr_component_class', initialServerCount + dOff)" :value="dynIt.componentClass || ''">
                   <input type="hidden" :name="fieldName('ocr_text', initialServerCount + dOff)" :value="effectiveOcrFor(initialServerCount + dOff)">
                   <input type="hidden" :name="fieldName('bbox_json', initialServerCount + dOff)" :value="itemBboxJson(initialServerCount + dOff)">
@@ -1719,13 +1993,14 @@
                       >
                     </div>
 
-                    <div class="inspector-core-grid-row1">
+                    <div class="inspector-core-grid-row1" x-show="!isFastenersItem(initialServerCount + dOff)">
                       <div class="field-group">
                         <label :for="'inspector-mpn-' + (initialServerCount + dOff)">{{ t("capture.field_mpn_short") }}</label>
                         <input
                           type="text"
                           :id="'inspector-mpn-' + (initialServerCount + dOff)"
                           :name="fieldName('attr_mpn', initialServerCount + dOff)"
+                          :disabled="isFastenersItem(initialServerCount + dOff)"
                           class="mono"
                           x-model="dynIt.mpn"
                           placeholder="TL072CP, ESP32..."
@@ -1751,6 +2026,7 @@
                             min="0"
                             :id="'inspector-qty-' + (initialServerCount + dOff)"
                             :name="fieldName('initial_quantity', initialServerCount + dOff)"
+                            :disabled="isFastenersItem(initialServerCount + dOff)"
                             class="mono"
                             x-model.number="dynIt.quantity"
                             @input="markQuantityManual(initialServerCount + dOff)"
@@ -1763,6 +2039,149 @@
                             aria-label="{{ t('capture.qty_increase') }}"
                             title="{{ t('capture.qty_increase') }}"
                           >+</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      class="inspector-fasteners-mask"
+                      x-show="isFastenersItem(initialServerCount + dOff)"
+                    >
+                      <div class="field-group fasteners-fill-group">
+                        <span class="fasteners-fill-group-label">{{ t("capture.fasteners_fill_label") }}</span>
+                        <div
+                          class="fill-level-bar inspector-fill-level-grid"
+                          role="radiogroup"
+                          aria-label="{{ t('capture.fasteners_fill_label') }}"
+                          :data-testid="'inspector-fill-level-bar-' + (initialServerCount + dOff)"
+                        >
+                          {% for lvl_key, lvl_cls, lvl_tr in [
+                            ("FULL", "fill-btn-full", t("capture.fasteners_fill_full")),
+                            ("MEDIUM", "fill-btn-medium", t("capture.fasteners_fill_medium")),
+                            ("LOW", "fill-btn-low", t("capture.fasteners_fill_low")),
+                            ("EMPTY", "fill-btn-empty", t("capture.fasteners_fill_empty"))
+                          ] %}
+                            <button
+                              type="button"
+                              role="radio"
+                              :data-testid="'inspector-fill-btn-' + (initialServerCount + dOff) + '-{{ lvl_key }}'"
+                              class="btn fill-level-btn inspector-fill-btn {{ lvl_cls }}"
+                              :class="{ 'is-active': itemFillLevel(initialServerCount + dOff) === '{{ lvl_key }}' }"
+                              :aria-checked="(itemFillLevel(initialServerCount + dOff) === '{{ lvl_key }}').toString()"
+                              @click="setItemFillLevel(initialServerCount + dOff, '{{ lvl_key }}')"
+                            >
+                              <span class="fill-level-meter" data-level="{{ lvl_key }}" aria-hidden="true"></span>
+                              <span>{{ lvl_tr }}</span>
+                            </button>
+                          {% endfor %}
+                        </div>
+
+                        <div class="fasteners-approx-qty-wrap">
+                          <button
+                            type="button"
+                            class="fasteners-approx-qty-toggle"
+                            :aria-expanded="isFastenersQtyOpen(initialServerCount + dOff).toString()"
+                            @click="toggleFastenersQtyOpen(initialServerCount + dOff)"
+                          >
+                            <span class="mono" x-text="isFastenersQtyOpen(initialServerCount + dOff) ? '▾' : '▸'">▸</span>
+                            <span>{{ t("capture.fasteners_approx_qty_toggle") }}</span>
+                          </button>
+                          <div
+                            class="fasteners-approx-qty-body"
+                            x-show="isFastenersQtyOpen(initialServerCount + dOff)"
+                          >
+                            <label :for="'inspector-fastener-qty-' + (initialServerCount + dOff)">{{ t("capture.fasteners_approx_qty_label") }}</label>
+                            <input
+                              type="number"
+                              inputmode="numeric"
+                              step="any"
+                              min="0"
+                              :id="'inspector-fastener-qty-' + (initialServerCount + dOff)"
+                              :name="fieldName('initial_quantity', initialServerCount + dOff)"
+                              :disabled="!isFastenersItem(initialServerCount + dOff)"
+                              class="mono"
+                              x-model.number="dynIt.quantity"
+                              @input="markQuantityManual(initialServerCount + dOff)"
+                              @change="markQuantityManual(initialServerCount + dOff)"
+                            >
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="fasteners-spec-grid">
+                        <div class="field-group">
+                          <label :for="'inspector-thread-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_thread") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-thread-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_thread', initialServerCount + dOff)"
+                            list="fasteners-threads-list"
+                            class="mono"
+                            x-model="dynIt.thread"
+                            placeholder="M3, M4, M5..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label :for="'inspector-length-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_length") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-length-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_length', initialServerCount + dOff)"
+                            list="fasteners-lengths-list"
+                            class="mono"
+                            x-model="dynIt.length"
+                            placeholder="10 mm, 16 mm..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label :for="'inspector-standard-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_standard") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-standard-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_standard', initialServerCount + dOff)"
+                            list="fasteners-standards-list"
+                            class="mono"
+                            x-model="dynIt.standard"
+                            placeholder="DIN 912, DIN 934..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label :for="'inspector-material-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_material") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-material-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_material', initialServerCount + dOff)"
+                            list="fasteners-materials-list"
+                            x-model="dynIt.material"
+                            placeholder="Edelstahl A2, Messing..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label :for="'inspector-head-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_head_type") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-head-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_head_type', initialServerCount + dOff)"
+                            list="fasteners-heads-list"
+                            x-model="dynIt.headType"
+                            placeholder="Zylinderkopf, Senkkopf..."
+                          >
+                        </div>
+
+                        <div class="field-group">
+                          <label :for="'inspector-drive-' + (initialServerCount + dOff)">{{ t("capture.fasteners_field_drive") }}</label>
+                          <input
+                            type="text"
+                            :id="'inspector-drive-' + (initialServerCount + dOff)"
+                            :name="fieldName('attr_drive', initialServerCount + dOff)"
+                            list="fasteners-drives-list"
+                            x-model="dynIt.drive"
+                            placeholder="Innensechskant, Torx..."
+                          >
                         </div>
                       </div>
                     </div>
@@ -1792,6 +2211,7 @@
                         <button
                           type="button"
                           class="ocr-apply-target-toggle mono"
+                          x-show="!isFastenersItem(initialServerCount + dOff)"
                           :class="ocrApplyTarget === 'mpn' ? 'is-mpn-only' : 'is-both'"
                           @click="toggleOcrApplyTarget()"
                           title="{{ t('capture.ocr_target_toggle_title') }}"
@@ -1927,12 +2347,21 @@
                           :id="'inspector-loc-' + (initialServerCount + dOff)"
                           :name="fieldName('storage_location_id', initialServerCount + dOff)"
                           x-model="dynIt.storageLocationId"
+                          x-show="!saveAsCollection"
                         >
                           <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
                           {% for loc in locations %}
                             <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
                           {% endfor %}
                         </select>
+                        <div
+                          class="collection-bin-target-note"
+                          x-show="saveAsCollection"
+                          x-cloak
+                        >
+                          {{ icon("square-dashed", size=14) }}
+                          <span x-text="beakerT('capture.collection_compartment_hint', { num: initialServerCount + dOff + 1 })"></span>
+                        </div>
                       </div>
                     </div>
 
@@ -1943,6 +2372,7 @@
                     <button
                       type="button"
                       class="mobile-footprint-disclosure show-on-mobile-only"
+                      x-show="!isFastenersItem(initialServerCount + dOff)"
                       :aria-expanded="mobileFootprintExpanded.toString()"
                       @click="mobileFootprintExpanded = !mobileFootprintExpanded"
                     >
@@ -1957,7 +2387,11 @@
                       </span>
                       <span class="mono" x-text="mobileFootprintExpanded ? '▾' : '▸'">▸</span>
                     </button>
-                    <div class="footprint-light-card" :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''">
+                    <div
+                      class="footprint-light-card"
+                      x-show="!isFastenersItem(initialServerCount + dOff)"
+                      :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''"
+                    >
                       <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
                         <img
                           x-show="fpImgFor(initialServerCount + dOff)"
@@ -2011,12 +2445,12 @@
                           <input type="text" :id="'inspector-desc-' + (initialServerCount + dOff)" :name="fieldName('description', initialServerCount + dOff)" x-model="dynIt.description">
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem(initialServerCount + dOff)">
                           <label :for="'inspector-val-' + (initialServerCount + dOff)">{{ t("capture.field_value") }}</label>
                           <input type="text" :id="'inspector-val-' + (initialServerCount + dOff)" :name="fieldName('attr_value', initialServerCount + dOff)" class="mono" x-model="dynIt.value" placeholder="4.7kΩ, 100nF, 3.3V...">
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem(initialServerCount + dOff)">
                           <label :for="'inspector-pkg-' + (initialServerCount + dOff)">{{ t("capture.field_package") }}</label>
                           <input type="text" :id="'inspector-pkg-' + (initialServerCount + dOff)" :name="fieldName('attr_package', initialServerCount + dOff)" class="mono" x-model="dynIt.package" placeholder="0805, DIP-8, SOT-23...">
                         </div>
@@ -2026,7 +2460,7 @@
                           <input type="text" :id="'inspector-mfg-' + (initialServerCount + dOff)" :name="fieldName('attr_manufacturer', initialServerCount + dOff)" x-model="dynIt.manufacturer">
                         </div>
 
-                        <div class="field-group">
+                        <div class="field-group" x-show="!isFastenersItem(initialServerCount + dOff)">
                           <label :for="'inspector-volt-' + (initialServerCount + dOff)">{{ t("capture.field_voltage") }}</label>
                           <input type="text" :id="'inspector-volt-' + (initialServerCount + dOff)" :name="fieldName('attr_voltage', initialServerCount + dOff)" class="mono" x-model="dynIt.voltage">
                         </div>
@@ -2055,6 +2489,63 @@
                   </div>
                 </div>
               </template>
+
+              <!-- Assortment Box / Collection Tray Save Option (LocationType.COLLECTION, Issue #13 & #24) -->
+              <div
+                class="inspector-collection-save-card"
+                data-testid="inspector-collection-save-card"
+                x-show="canOfferCollectionSave()"
+                {% if not ((draft.plugin_type == 'fasteners' or (capture_domain | default('electronics')) == 'fasteners') and (is_multi or eff_staged_url)) %}x-cloak{% endif %}
+              >
+                <label class="inspector-collection-toggle-row" for="inspector-save-as-collection">
+                  <input
+                    type="checkbox"
+                    id="inspector-save-as-collection"
+                    data-testid="inspector-save-as-collection-cb"
+                    x-model="saveAsCollection"
+                    @change="onToggleSaveAsCollection()"
+                  >
+                  <span class="inspector-collection-toggle-title">
+                    {{ icon("square-dashed", size=15) }}
+                    <span>{{ t("capture.save_as_collection_label") }}</span>
+                  </span>
+                </label>
+
+                <div
+                  class="inspector-collection-fields"
+                  data-testid="inspector-collection-fields"
+                  x-show="saveAsCollection"
+                  x-cloak
+                >
+                  <div class="field-group">
+                    <label for="inspector-collection-name">{{ t("capture.collection_name_label") }} *</label>
+                    <input
+                      type="text"
+                      id="inspector-collection-name"
+                      data-testid="inspector-collection-name-input"
+                      :required="saveAsCollection"
+                      x-model="collectionName"
+                      placeholder="{{ t('capture.collection_name_placeholder') }}"
+                    >
+                  </div>
+
+                  <div class="field-group">
+                    <label for="inspector-collection-parent">{{ t("capture.collection_parent_label") }}</label>
+                    <select
+                      id="inspector-collection-parent"
+                      data-testid="inspector-collection-parent-select"
+                      x-model="collectionParentLocationId"
+                    >
+                      <option value="">— {{ t("capture.collection_root_option") }} —</option>
+                      {% for loc in locations %}
+                        <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
+                          {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                        </option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+              </div>
 
               <!-- PartLens-Style Stepper Navigation & OBJECTS IN IMAGE List Directly Below Fields -->
               <div class="inspector-objects-section" data-testid="inspector-objects-section">

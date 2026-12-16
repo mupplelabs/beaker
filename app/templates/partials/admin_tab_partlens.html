@@ -1,0 +1,333 @@
+{% if saved == "partlens" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_partlens") }}</span>
+    </strong>
+  </div>
+{% elif saved == "partlens_retried" and partlens_retry_stats is defined and partlens_retry_stats %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="partlens-retry-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("refresh-cw", size=16) }}
+      <span>
+        {{ t("admin.saved_partlens_retried", attempted=partlens_retry_stats.attempted, sent=partlens_retry_stats.sent, failed=partlens_retry_stats.failed) }}
+      </span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+{% if is_sys_admin %}
+  <form
+    class="settings-card"
+    id="partlens-settings-form"
+    action="/admin/settings/partlens"
+    method="POST"
+    hx-post="/admin/settings/partlens"
+    hx-target="#admin-pane-partlens"
+    hx-swap="innerHTML"
+    hx-indicator="#partlens-save-spinner"
+  >
+    <div class="settings-card-header">
+      <div>
+        <h2 class="settings-card-title">
+          {{ icon("database", size=17) }}
+          <span>{{ t("admin.partlens_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.partlens_subheading") }}</p>
+      </div>
+      <span class="badge {{ 'badge-ok' if partlens_cfg.enabled else 'mono' }}">
+        {{ icon("check", size=13) if partlens_cfg.enabled else icon("x", size=13) }}
+        <span>{{ t("nav.partlens_enabled") if partlens_cfg.enabled else t("nav.partlens_disabled") }}</span>
+      </span>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="partlens-enabled-toggle" class="settings-row-title">{{ t("admin.partlens_enable_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.partlens_enable_desc") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <label class="settings-switch" for="partlens-enabled-toggle" aria-label="{{ t('admin.partlens_enable_label') }}">
+          <input
+            type="checkbox"
+            id="partlens-enabled-toggle"
+            name="partlens_enabled"
+            value="true"
+            {% if partlens_cfg.enabled %}checked{% endif %}
+          >
+          <span class="settings-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="partlens-api-url" class="settings-row-title mono">{{ t("admin.partlens_url_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.partlens_url_desc") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <input
+          type="url"
+          id="partlens-api-url"
+          name="partlens_api_url"
+          class="mono"
+          value="{{ partlens_cfg.api_url }}"
+          placeholder="http://partlens:8000"
+          autocomplete="off"
+          style="min-inline-size: 260px;"
+        >
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="partlens-api-key" class="settings-row-title mono">{{ t("admin.partlens_key_label") }}</label>
+        <p class="settings-row-desc">{{ t("admin.partlens_key_desc") }}</p>
+      </div>
+      <div class="settings-row-control" style="flex-direction: column; align-items: flex-end; gap: 6px;">
+        <input
+          type="password"
+          id="partlens-api-key"
+          name="partlens_api_key"
+          class="mono"
+          value="{{ partlens_cfg.masked_api_key }}"
+          placeholder="pl-••••••••"
+          autocomplete="new-password"
+          style="min-inline-size: 260px;"
+        >
+        {% if partlens_cfg.has_secret_key %}
+          <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;">
+            <input type="checkbox" name="clear_api_key" value="true">
+            <span>{{ t("admin.clear_api_key") }}</span>
+          </label>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="settings-card-footer" style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between;">
+      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <button
+          type="button"
+          id="test-partlens-connection-btn"
+          class="btn"
+          hx-post="/admin/partlens/test"
+          hx-include="#partlens-settings-form"
+          hx-target="#partlens-test-result"
+          hx-swap="innerHTML"
+          hx-indicator="#partlens-test-spinner"
+          hx-disabled-elt="this"
+        >
+          <span id="partlens-test-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("zap", size=15) }}
+          <span>{{ t("admin.partlens_test_btn") }}</span>
+        </button>
+        <div id="partlens-test-result">
+          {% include "partials/partlens_test_result.html" %}
+        </div>
+      </div>
+
+      <button type="submit" id="save-partlens-settings-btn" class="btn btn-primary">
+        <span id="partlens-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("check", size=16) }}
+        <span>{{ t("admin.partlens_save_btn") }}</span>
+      </button>
+    </div>
+  </form>
+{% else %}
+  <!-- Maintainer Read-Only PartLens Status Header + Connection Check -->
+  <section class="settings-card" aria-labelledby="partlens-ro-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="partlens-ro-heading" class="settings-card-title">
+          {{ icon("database", size=17) }}
+          <span>{{ t("admin.partlens_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.partlens_subheading") }}</p>
+      </div>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <span class="badge {{ 'badge-ok' if partlens_cfg.enabled else 'mono' }}">
+          {{ icon("check", size=13) if partlens_cfg.enabled else icon("x", size=13) }}
+          <span>{{ t("nav.partlens_enabled") if partlens_cfg.enabled else t("nav.partlens_disabled") }}</span>
+        </span>
+        <span class="badge mono">{{ partlens_cfg.api_url }}</span>
+      </div>
+    </div>
+    <div class="settings-row">
+      <div class="settings-row-control" style="justify-content: flex-start; gap: 10px; flex-wrap: wrap;">
+        <button
+          type="button"
+          class="btn"
+          hx-post="/admin/partlens/test"
+          hx-target="#partlens-test-result"
+          hx-swap="innerHTML"
+          hx-indicator="#partlens-ro-test-spinner"
+          hx-disabled-elt="this"
+        >
+          <span id="partlens-ro-test-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("zap", size=15) }}
+          <span>{{ t("admin.partlens_test_btn") }}</span>
+        </button>
+        <div id="partlens-test-result">
+          {% include "partials/partlens_test_result.html" %}
+        </div>
+      </div>
+    </div>
+  </section>
+{% endif %}
+
+<!-- Live PartLensExportQueue Monitor & Retry Worker -->
+<section class="settings-card" id="partlens-export-queue-card" aria-labelledby="partlens-queue-heading">
+  <div class="settings-card-header">
+    <div>
+      <h2 id="partlens-queue-heading" class="settings-card-title">
+        {{ icon("upload", size=17) }}
+        <span>{{ t("admin.partlens_queue_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">
+        {{ t("admin.partlens_queue_sub_all") if partlens_queue.scope == "all" else t("admin.partlens_queue_sub_own") }}
+      </p>
+    </div>
+
+    <form
+      action="/admin/partlens/retry"
+      method="POST"
+      hx-post="/admin/partlens/retry"
+      hx-target="#admin-pane-partlens"
+      hx-swap="innerHTML"
+      hx-indicator="#partlens-retry-spinner"
+    >
+      <button
+        type="submit"
+        id="retry-partlens-exports-btn"
+        class="btn btn-primary"
+        {% if partlens_queue.retryable_count == 0 %}disabled{% endif %}
+        hx-disabled-elt="this"
+      >
+        <span id="partlens-retry-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("refresh-cw", size=15) }}
+        <span>{{ t("admin.partlens_retry_btn") }}</span>
+        {% if partlens_queue.retryable_count > 0 %}
+          <span class="badge mono">{{ partlens_queue.retryable_count }}</span>
+        {% endif %}
+      </button>
+    </form>
+  </div>
+
+  <!-- Ranked KPI Counters (Pending, Failed, Sent, Total) -->
+  <div class="partlens-kpi-grid" data-testid="partlens-queue-kpis">
+    <div class="partlens-kpi-tile {% if partlens_queue.counts.failed > 0 %}is-failed{% endif %}">
+      <span class="partlens-kpi-label">
+        {{ icon("alert-triangle", size=14) }}
+        <span>{{ t("admin.partlens_kpi_failed") }}</span>
+      </span>
+      <strong class="partlens-kpi-value mono" data-testid="partlens-count-failed">{{ partlens_queue.counts.failed }}</strong>
+    </div>
+    <div class="partlens-kpi-tile {% if partlens_queue.counts.pending > 0 %}is-pending{% endif %}">
+      <span class="partlens-kpi-label">
+        {{ icon("loader", size=14) }}
+        <span>{{ t("admin.partlens_kpi_pending") }}</span>
+      </span>
+      <strong class="partlens-kpi-value mono" data-testid="partlens-count-pending">{{ partlens_queue.counts.pending }}</strong>
+    </div>
+    <div class="partlens-kpi-tile">
+      <span class="partlens-kpi-label">
+        {{ icon("check", size=14) }}
+        <span>{{ t("admin.partlens_kpi_sent") }}</span>
+      </span>
+      <strong class="partlens-kpi-value mono" data-testid="partlens-count-sent">{{ partlens_queue.counts.sent }}</strong>
+    </div>
+    <div class="partlens-kpi-tile">
+      <span class="partlens-kpi-label">
+        {{ icon("database", size=14) }}
+        <span>{{ t("admin.partlens_kpi_total") }}</span>
+      </span>
+      <strong class="partlens-kpi-value mono" data-testid="partlens-count-total">{{ partlens_queue.counts.total }}</strong>
+    </div>
+  </div>
+
+  {% if partlens_queue.entries %}
+    <div style="overflow-x: auto;">
+      <table class="data-table" data-testid="partlens-queue-table">
+        <thead>
+          <tr>
+            <th>{{ t("admin.partlens_col_item") }}</th>
+            <th>{{ t("admin.partlens_col_user") }}</th>
+            <th>{{ t("admin.partlens_col_status") }}</th>
+            <th style="text-align: right;">{{ t("admin.partlens_col_retries") }}</th>
+            <th>{{ t("admin.partlens_col_created") }}</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in partlens_queue.entries %}
+            <tr data-queue-id="{{ entry.id }}" data-queue-status="{{ entry.status }}">
+              <td>
+                <div style="font-weight: 600;">
+                  <a href="/items/{{ entry.item_id }}" style="color: var(--text-bright); text-decoration: none;">
+                    {{ entry.item_name }}
+                  </a>
+                </div>
+                <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">
+                  {{ entry.plugin_type }}{% if entry.category_path %} · {{ entry.category_path }}{% endif %}
+                </div>
+              </td>
+              <td>
+                <span class="badge mono">{{ entry.verified_by_user }}</span>
+              </td>
+              <td>
+                {% if entry.status == "sent" %}
+                  <span class="badge badge-ok">
+                    {{ icon("check", size=12) }}
+                    <span>{{ t("admin.partlens_kpi_sent") }}</span>
+                  </span>
+                {% elif entry.status == "failed" %}
+                  <span class="badge badge-warn">
+                    {{ icon("alert-triangle", size=12) }}
+                    <span>{{ t("admin.partlens_kpi_failed") }}</span>
+                  </span>
+                {% else %}
+                  <span class="badge badge-info">
+                    {{ icon("loader", size=12) }}
+                    <span>{{ t("admin.partlens_kpi_pending") }}</span>
+                  </span>
+                {% endif %}
+              </td>
+              <td class="mono" style="text-align: right;">{{ entry.retry_count }}</td>
+              <td class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">{{ entry.created_at }}</td>
+              <td style="text-align: right;">
+                {% if entry.status != "sent" %}
+                  <form
+                    action="/admin/partlens/retry"
+                    method="POST"
+                    hx-post="/admin/partlens/retry"
+                    hx-target="#admin-pane-partlens"
+                    hx-swap="innerHTML"
+                    style="display: inline;"
+                  >
+                    <input type="hidden" name="entry_id" value="{{ entry.id }}">
+                    <button type="submit" class="btn" style="padding: 4px 10px; font-size: 0.78rem;" hx-disabled-elt="this">
+                      {{ icon("refresh-cw", size=13) }}
+                      <span>{{ t("admin.partlens_retry_row_btn") }}</span>
+                    </button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div style="padding: 24px 18px; text-align: center; color: var(--text-secondary); font-size: 0.88rem;" data-testid="partlens-queue-empty">
+      {{ t("admin.partlens_queue_empty") }}
+    </div>
+  {% endif %}
+</section>

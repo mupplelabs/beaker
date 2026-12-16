@@ -80,6 +80,31 @@ DEFAULT_CROP_VISION_PROMPT = (
     "Identify package, pin count, KiCad footprint, manufacturer, and electrical value accurately."
 )
 
+FASTENERS_FILL_LEVELS: list[str] = ["FULL", "MEDIUM", "LOW", "EMPTY"]
+
+FASTENERS_VISION_PROMPT = (
+    "Identify the workshop fasteners / hardware item(s) or assortment box compartments in this photo (`plugin_type = 'fasteners'`). "
+    "CRITICAL RULE 1 (NO PIECE COUNTING): NEVER count individual screws, nuts, or washers inside a compartment or pile "
+    "(`quantity` = 1 unless a printed package label explicitly specifies a pack count). "
+    "CRITICAL RULE 2 (ASSORTMENT BOX COMPARTMENTS): If the photo shows a multi-compartment assortment box / organizer tray (`Sortimentskasten`), "
+    "NEVER return the entire box as 1 single item! Instead, detect EVERY individual compartment (`Fach`) as its own separate entry in `components` "
+    "with a tight bounding box (`ymin`, `xmin`, `ymax`, `xmax` in [0.0 - 1.0]) framing that single compartment. "
+    "STEP 1: Transcribe any visible compartment/lid/bag label into `ocr_text` first (use '' if unlabeled). "
+    "STEP 2: For each compartment or fastener pack, determine hardware type (`Schraube`/`Screw`, `Mutter`/`Nut`, `Unterlegscheibe`/`Washer`, "
+    "`Abstandsbolzen`/`Standoff`, `Einschmelzmutter`/`Heat-Set Insert`), estimate `fill_level` (`FULL`, `MEDIUM`, `LOW`, or `EMPTY`), "
+    "and extract `thread` (e.g. M3, M4), `length` (e.g. 10 mm, 16 mm, or '' for nuts/washers), `standard` (e.g. DIN 912, DIN 934, DIN 125), "
+    "`material` (e.g. Edelstahl A2, Stahl verzinkt, Messing, Nylon), `head_type`, and `drive`."
+)
+
+FASTENERS_CROP_VISION_PROMPT = (
+    "Single cropped fastener compartment, screw/nut/washer sample, or hardware package label (`plugin_type = 'fasteners'`). "
+    "NEVER count individual screws/nuts/washers in the compartment. "
+    "STEP 1: Transcribe any printed label or lid chart text in this crop into `ocr_text` first (use '' if unlabeled). "
+    "STEP 2: Identify the fastener type (`Schraube`/`Screw`, `Mutter`/`Nut`, `Unterlegscheibe`/`Washer`, `Abstandsbolzen`/`Standoff`, `Einschmelzmutter`/`Heat-Set Insert`), "
+    "estimate visual compartment `fill_level` (`FULL`, `MEDIUM`, `LOW`, or `EMPTY`), and extract `attributes` "
+    "(`thread`, `length`, `standard`, `material`, `head_type`, `drive`)."
+)
+
 FALLBACK_MODELS_BY_PROVIDER: dict[str, list[str]] = {
     "openai_compatible": [
         "qwen2.5-vl-7b-instruct",
@@ -659,6 +684,239 @@ def _build_openai_crop_schema() -> dict[str, Any]:
     }
 
 
+def _build_fasteners_gemini_multi_schema() -> dict[str, Any]:
+    """Strictly typed Gemini OpenAPI schema for Fasteners & Assortment Box compartment capture."""
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "components": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "ocr_text": {
+                            "type": "STRING",
+                            "description": "Printed compartment/lid/package label transcription, or empty string if unlabeled",
+                        },
+                        "suggested_name": {
+                            "type": "STRING",
+                            "description": "Concise fastener designation (e.g. 'Zylinderschraube DIN 912 M4x16 Edelstahl A2' or 'M4x16 Socket Cap Screw DIN 912 A2')",
+                        },
+                        "description": {
+                            "type": "STRING",
+                            "description": "Short hardware summary without counting loose pieces",
+                        },
+                        "category_slug": {
+                            "type": "STRING",
+                            "description": "Fasteners category slug (e.g. 'fasteners.screws_bolts.machine', 'fasteners.nuts', 'fasteners.washers')",
+                        },
+                        "category_path": {
+                            "type": "ARRAY",
+                            "items": {"type": "STRING"},
+                        },
+                        "suggested_category_en": {"type": "STRING"},
+                        "suggested_category_de": {"type": "STRING"},
+                        "fill_level": {
+                            "type": "STRING",
+                            "enum": FASTENERS_FILL_LEVELS,
+                            "description": "Visual compartment fill level: FULL, MEDIUM, LOW, or EMPTY",
+                        },
+                        "thread": {"type": "STRING", "description": "Thread size, e.g. M3, M4, M5"},
+                        "length": {"type": "STRING", "description": "Nominal length in mm, e.g. 10 mm, 16 mm (empty for nuts/washers)"},
+                        "standard": {"type": "STRING", "description": "Norm / standard, e.g. DIN 912, DIN 934, DIN 125, ISO 7380"},
+                        "material": {"type": "STRING", "description": "Material / finish, e.g. Edelstahl A2, Stahl verzinkt, Messing, Nylon"},
+                        "head_type": {"type": "STRING", "description": "Head / part form, e.g. Zylinderkopf, Senkkopf, Linsenkopf, Sechskant, Mutter, Unterlegscheibe"},
+                        "drive": {"type": "STRING", "description": "Drive type, e.g. Innensechskant, Torx, Kreuzschlitz PH/PZ, Schlitz, Ohne"},
+                        "quantity": {
+                            "type": "INTEGER",
+                            "description": "Keep 1 for compartment fill-level tracking (never count individual screws)",
+                        },
+                        "ymin": {"type": "NUMBER"},
+                        "xmin": {"type": "NUMBER"},
+                        "ymax": {"type": "NUMBER"},
+                        "xmax": {"type": "NUMBER"},
+                        "confidence": {"type": "NUMBER"},
+                    },
+                    "required": [
+                        "ocr_text",
+                        "suggested_name",
+                        "category_path",
+                        "fill_level",
+                        "ymin",
+                        "xmin",
+                        "ymax",
+                        "xmax",
+                        "confidence",
+                    ],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
+def _build_fasteners_gemini_crop_schema() -> dict[str, Any]:
+    """Strictly typed Gemini OpenAPI schema for single cropped fastener compartment or label."""
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "ocr_text": {"type": "STRING"},
+            "suggested_name": {"type": "STRING"},
+            "description": {"type": "STRING"},
+            "category_path": {"type": "ARRAY", "items": {"type": "STRING"}},
+            "fill_level": {"type": "STRING", "enum": FASTENERS_FILL_LEVELS},
+            "attributes": {
+                "type": "OBJECT",
+                "properties": {
+                    "thread": {"type": "STRING"},
+                    "length": {"type": "STRING"},
+                    "standard": {"type": "STRING"},
+                    "material": {"type": "STRING"},
+                    "head_type": {"type": "STRING"},
+                    "drive": {"type": "STRING"},
+                },
+                "required": ["thread", "head_type", "drive"],
+            },
+            "category_slug": {"type": "STRING"},
+            "suggested_category_en": {"type": "STRING"},
+            "suggested_category_de": {"type": "STRING"},
+            "confidence": {"type": "NUMBER"},
+        },
+        "required": [
+            "ocr_text",
+            "suggested_name",
+            "description",
+            "category_path",
+            "fill_level",
+            "attributes",
+            "confidence",
+        ],
+    }
+
+
+def _build_fasteners_openai_multi_schema() -> dict[str, Any]:
+    """Strictly typed JSON Schema for OpenAI-compatible servers in Fasteners / Assortment Box mode."""
+    return {
+        "type": "object",
+        "properties": {
+            "components": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "ocr_text": {"type": ["string", "null"]},
+                        "suggested_name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "category_slug": {"type": ["string", "null"]},
+                        "category_path": {"type": "array", "items": {"type": "string"}},
+                        "suggested_category_en": {"type": ["string", "null"]},
+                        "suggested_category_de": {"type": ["string", "null"]},
+                        "fill_level": {"type": "string", "enum": FASTENERS_FILL_LEVELS},
+                        "thread": {"type": ["string", "null"]},
+                        "length": {"type": ["string", "null"]},
+                        "standard": {"type": ["string", "null"]},
+                        "material": {"type": ["string", "null"]},
+                        "head_type": {"type": ["string", "null"]},
+                        "drive": {"type": ["string", "null"]},
+                        "quantity": {"type": "integer"},
+                        "ymin": {"type": "number"},
+                        "xmin": {"type": "number"},
+                        "ymax": {"type": "number"},
+                        "xmax": {"type": "number"},
+                        "confidence": {"type": "number"},
+                    },
+                    "required": [
+                        "ocr_text",
+                        "suggested_name",
+                        "category_path",
+                        "fill_level",
+                        "ymin",
+                        "xmin",
+                        "ymax",
+                        "xmax",
+                    ],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
+def _build_fasteners_openai_crop_schema() -> dict[str, Any]:
+    """Strictly typed JSON Schema for OpenAI-compatible single fastener compartment/label crop."""
+    return {
+        "type": "object",
+        "properties": {
+            "ocr_text": {"type": "string"},
+            "suggested_name": {"type": "string"},
+            "description": {"type": "string"},
+            "category_path": {"type": "array", "items": {"type": "string"}},
+            "fill_level": {"type": "string", "enum": FASTENERS_FILL_LEVELS},
+            "attributes": {
+                "type": "object",
+                "properties": {
+                    "thread": {"type": ["string", "null"]},
+                    "length": {"type": ["string", "null"]},
+                    "standard": {"type": ["string", "null"]},
+                    "material": {"type": ["string", "null"]},
+                    "head_type": {"type": ["string", "null"]},
+                    "drive": {"type": ["string", "null"]},
+                },
+                "required": ["thread", "head_type", "drive"],
+            },
+            "category_slug": {"type": ["string", "null"]},
+            "suggested_category_en": {"type": ["string", "null"]},
+            "suggested_category_de": {"type": ["string", "null"]},
+            "confidence": {"type": "number"},
+        },
+        "required": [
+            "ocr_text",
+            "suggested_name",
+            "description",
+            "category_path",
+            "fill_level",
+            "attributes",
+            "confidence",
+        ],
+    }
+
+
+def _normalize_fill_level(raw_val: Any, default: str | None = None) -> str | None:
+    s = str(raw_val or "").strip().upper()
+    if s in ("FULL", "VOLL", "100%"):
+        return "FULL"
+    if s in ("MEDIUM", "MED", "HALF", "HALB", "MITTEL", "50%"):
+        return "MEDIUM"
+    if s in ("LOW", "NIEDRIG", "WENIG", "SPARSE"):
+        return "LOW"
+    if s in ("EMPTY", "LEER", "NONE", "0%"):
+        return "EMPTY"
+    return default
+
+
+_FASTENER_HINT_RE = re.compile(
+    r"\b(?:DIN\s*\d{2,5}|ISO\s*\d{3,5}|M(?:1\.6|2|2\.5|3|4|5|6|8|10|12)\s*[x×*]\s*\d+|"
+    r"schraub\w*|zylinderkopf\w*|senkkopf\w*|linsenkopf\w*|madenschraub\w*|sechskantmutter\w*|"
+    r"unterlegscheib\w*|einschmelzmutter\w*|sortimentskasten|edelstahl\s*a[24]|innensechskant|"
+    r"inbus|torx\s*t\d+|socket\s*cap|countersunk|hex\s*nut|heat[-\s]*set\s*insert|fastener\w*)\b",
+    re.IGNORECASE,
+)
+_ELECTRONICS_HINT_RE = re.compile(
+    r"\b(?:dip-\d+|soic-\d+|sot-\d+|qfp-\d+|qfn-\d+|0402|0603|0805|1206|kohm|mohm|µf|uf|nf|pf|"
+    r"esp32|stm32|atmega|ne555|tl0[678]\d|lm\d{3}|mosfet|op-?amp|resistor|widerstand|capacitor|kondensator)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_fasteners_text(text: str) -> bool:
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    if _ELECTRONICS_HINT_RE.search(clean):
+        return False
+    return bool(_FASTENER_HINT_RE.search(clean))
+
+
 def _parse_normalized_box(raw_comp: dict[str, Any]) -> tuple[float, float, float, float] | None:
     b2d = raw_comp.get("box_2d") or raw_comp.get("bbox") or raw_comp.get("box")
     try:
@@ -710,14 +968,18 @@ class LLMService:
         *,
         is_crop: bool = False,
         category_index_lines: list[str] | None = None,
+        plugin_type: str = "electronics",
     ) -> str:
         from app.services.plugin_service import get_plugin_loader_service
 
-        plugin_prompt = get_plugin_loader_service().load_prompt_template("electronics")
+        eff_domain = (plugin_type or "electronics").strip().lower() or "electronics"
+        plugin_prompt = get_plugin_loader_service().load_prompt_template(eff_domain)
+        if not plugin_prompt and eff_domain != "electronics":
+            plugin_prompt = get_plugin_loader_service().load_prompt_template("electronics")
         template = (
             plugin_prompt
             if plugin_prompt
-            else "Extract structured electronics metadata as JSON in {language_label}."
+            else f"Extract structured {eff_domain} metadata as JSON in {{language_label}}."
         )
         language_label = "German (Deutsch)" if target_language == "de" else "English"
         if category_index_lines:
@@ -727,6 +989,128 @@ class LLMService:
                 "\n".join(f"- {' > '.join(p)}" for p in existing_paths)
                 if existing_paths
                 else "- (None yet)"
+            )
+        if eff_domain == "fasteners":
+            if is_crop:
+                fastener_crop_example = {
+                    "ocr_text": "DIN 912 M4x16 A2",
+                    "suggested_name": (
+                        "Zylinderschraube DIN 912 M4x16 Edelstahl A2"
+                        if target_language == "de"
+                        else "M4x16 Socket Cap Screw DIN 912 A2"
+                    ),
+                    "description": (
+                        "Zylinderschraube mit Innensechskant, Edelstahl A2"
+                        if target_language == "de"
+                        else "Hex socket head cap screw, A2 stainless steel"
+                    ),
+                    "category_path": (
+                        ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen", "Maschinenschrauben"]
+                        if target_language == "de"
+                        else ["Fasteners & Hardware", "Screws & Bolts", "Machine Screws"]
+                    ),
+                    "fill_level": "MEDIUM",
+                    "attributes": {
+                        "thread": "M4",
+                        "length": "16 mm",
+                        "standard": "DIN 912",
+                        "material": "Edelstahl A2" if target_language == "de" else "A2 Stainless",
+                        "head_type": "Zylinderkopf" if target_language == "de" else "Socket Cap",
+                        "drive": "Innensechskant" if target_language == "de" else "Hex / Allen",
+                    },
+                    "category_slug": "fasteners.screws_bolts.machine",
+                    "suggested_category_en": "Machine Screws",
+                    "suggested_category_de": "Maschinenschrauben",
+                    "confidence": 0.94,
+                }
+                return (
+                    template.format(
+                        target_language=target_language,
+                        language_label=language_label,
+                        existing_categories=formatted_paths,
+                    )
+                    + "\n\nSingle-Crop Fastener Compartment Mode: Output strictly one JSON object for the cropped compartment/fastener (NEVER count individual screws; estimate `fill_level`):\n"
+                    + json.dumps(fastener_crop_example, ensure_ascii=False, indent=2)
+                )
+
+            fastener_multi_example = [
+                {
+                    "ocr_text": "M4x10",
+                    "suggested_name": (
+                        "Zylinderschraube DIN 912 M4x10 Edelstahl A2"
+                        if target_language == "de"
+                        else "M4x10 Socket Cap Screw DIN 912 A2"
+                    ),
+                    "description": (
+                        "Fach mit M4x10 Innensechskant-Zylinderschrauben"
+                        if target_language == "de"
+                        else "Compartment with M4x10 hex socket cap screws"
+                    ),
+                    "category_slug": "fasteners.screws_bolts.machine",
+                    "category_path": (
+                        ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen", "Maschinenschrauben"]
+                        if target_language == "de"
+                        else ["Fasteners & Hardware", "Screws & Bolts", "Machine Screws"]
+                    ),
+                    "suggested_category_en": "Machine Screws",
+                    "suggested_category_de": "Maschinenschrauben",
+                    "fill_level": "FULL",
+                    "thread": "M4",
+                    "length": "10 mm",
+                    "standard": "DIN 912",
+                    "material": "Edelstahl A2" if target_language == "de" else "A2 Stainless",
+                    "head_type": "Zylinderkopf" if target_language == "de" else "Socket Cap",
+                    "drive": "Innensechskant" if target_language == "de" else "Hex / Allen",
+                    "quantity": 1,
+                    "ymin": 0.08,
+                    "xmin": 0.05,
+                    "ymax": 0.48,
+                    "xmax": 0.34,
+                    "confidence": 0.93,
+                },
+                {
+                    "ocr_text": "M4",
+                    "suggested_name": (
+                        "Sechskantmutter DIN 934 M4 Edelstahl A2"
+                        if target_language == "de"
+                        else "M4 Hex Nut DIN 934 A2"
+                    ),
+                    "description": (
+                        "Fach mit M4 Sechskantmuttern"
+                        if target_language == "de"
+                        else "Compartment with M4 hex nuts"
+                    ),
+                    "category_slug": "fasteners.nuts",
+                    "category_path": (
+                        ["Eisenwaren & Verbindungselemente", "Muttern"]
+                        if target_language == "de"
+                        else ["Fasteners & Hardware", "Nuts"]
+                    ),
+                    "suggested_category_en": "Nuts",
+                    "suggested_category_de": "Muttern",
+                    "fill_level": "MEDIUM",
+                    "thread": "M4",
+                    "length": "",
+                    "standard": "DIN 934",
+                    "material": "Edelstahl A2" if target_language == "de" else "A2 Stainless",
+                    "head_type": "Mutter" if target_language == "de" else "Nut",
+                    "drive": "Außensechskant" if target_language == "de" else "External Hex",
+                    "quantity": 1,
+                    "ymin": 0.52,
+                    "xmin": 0.05,
+                    "ymax": 0.92,
+                    "xmax": 0.34,
+                    "confidence": 0.92,
+                },
+            ]
+            return (
+                template.format(
+                    target_language=target_language,
+                    language_label=language_label,
+                    existing_categories=formatted_paths,
+                )
+                + "\n\nExample JSON format (one entry per compartment bounding box, NEVER 1 box for the whole tray and NEVER count loose screws):\n"
+                + json.dumps({"components": fastener_multi_example}, ensure_ascii=False, indent=2)
             )
         if is_crop:
             crop_example = {
@@ -839,6 +1223,7 @@ class LLMService:
         is_crop: bool = False,
         provider_override: str | None = None,
         model_override: str | None = None,
+        plugin_type: str = "electronics",
     ) -> CaptureInferenceOutcome:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         clean_prov_override = (provider_override or "").strip()
@@ -861,23 +1246,37 @@ class LLMService:
                 timeout_seconds=llm_cfg.timeout_seconds,
                 auto_llm_on_empty_prescan=llm_cfg.auto_llm_on_empty_prescan,
             )
-        all_categories = await InventoryService.list_categories(session, plugin_type="electronics")
+
+        clean_prompt = (prompt_text or "").strip()
+        req_plugin = (plugin_type or "electronics").strip().lower() or "electronics"
+        if req_plugin == "electronics" and _looks_like_fasteners_text(clean_prompt):
+            eff_plugin = "fasteners"
+        elif req_plugin in ("electronics", "fasteners", "filament", "literature"):
+            eff_plugin = req_plugin
+        else:
+            eff_plugin = "electronics"
+
+        all_categories = await InventoryService.list_categories(session)
+        domain_categories = await InventoryService.list_categories(session, plugin_type=eff_plugin)
         cat_paths_map = await InventoryService.build_category_paths(session, locale=target_language)
         existing_paths = sorted(cat_paths_map.values(), key=lambda p: " > ".join(p))
         prompt_index_lines = await CategoryResolverService.build_prompt_index(
             session,
             locale=target_language,
-            plugin_type="electronics",
+            plugin_type=eff_plugin,
         )
         system_prompt = cls._build_system_prompt(
             target_language,
             existing_paths,
             is_crop=is_crop,
             category_index_lines=prompt_index_lines,
+            plugin_type=eff_plugin,
         )
 
-        clean_prompt = (prompt_text or "").strip()
-        base_vision_prompt = DEFAULT_CROP_VISION_PROMPT if is_crop else DEFAULT_VISION_PROMPT
+        if eff_plugin == "fasteners":
+            base_vision_prompt = FASTENERS_CROP_VISION_PROMPT if is_crop else FASTENERS_VISION_PROMPT
+        else:
+            base_vision_prompt = DEFAULT_CROP_VISION_PROMPT if is_crop else DEFAULT_VISION_PROMPT
         if image_bytes and clean_prompt:
             effective_user_text = f"{base_vision_prompt}\nAdditional user hint: {clean_prompt}"
         elif image_bytes:
@@ -893,6 +1292,28 @@ class LLMService:
         used_fallback = False
         _provider_token_usage.set(None)
         crop_ctx_token = _crop_inference_mode.set(bool(is_crop))
+        override_tok = None
+        if eff_plugin == "fasteners":
+            override_tok = _custom_schema_override.set(
+                {
+                    "name": "BeakerFastenersCropCapture" if is_crop else "BeakerFastenersCapture",
+                    "openai": (
+                        _build_fasteners_openai_crop_schema()
+                        if is_crop
+                        else _build_fasteners_openai_multi_schema()
+                    ),
+                    "gemini": (
+                        _build_fasteners_gemini_crop_schema()
+                        if is_crop
+                        else _build_fasteners_gemini_multi_schema()
+                    ),
+                    "tail_instruction": (
+                        "Output strictly valid raw JSON with a single root object for this cropped fastener compartment (include 'fill_level' and 'attributes'; NEVER count individual screws)."
+                        if is_crop
+                        else "Output strictly valid raw JSON with a single root object containing 'components' (one separate bounding-box entry per assortment compartment; NEVER 1 box for the whole tray and NEVER count individual screws)."
+                    ),
+                }
+            )
         t0 = time.perf_counter()
 
         try:
@@ -924,8 +1345,11 @@ class LLMService:
                 clean_prompt,
                 target_language,
                 has_image=bool(image_bytes),
+                plugin_type=eff_plugin,
             )
         finally:
+            if override_tok is not None:
+                _custom_schema_override.reset(override_tok)
             _crop_inference_mode.reset(crop_ctx_token)
 
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
@@ -966,7 +1390,8 @@ class LLMService:
             target_language,
             existing_paths,
             has_image=bool(image_bytes),
-            categories=all_categories,
+            categories=all_categories or domain_categories,
+            plugin_type=eff_plugin,
         )
         return CaptureInferenceOutcome(
             result=items[0],
@@ -1617,10 +2042,22 @@ class LLMService:
         *,
         has_image: bool = False,
         categories: list[Category] | None = None,
+        plugin_type: str = "electronics",
     ) -> tuple[list[LLMCaptureResult], list[DetectedBox]]:
+        from plugins.fasteners.schema import (
+            extract_fastener_attributes_from_text,
+            infer_fastener_category_slug,
+        )
+
+        eff_default_plugin = (plugin_type or "electronics").strip().lower() or "electronics"
         raw_list = cls._normalize_raw_components(raw)
         if not raw_list:
-            fallback_obj = cls._heuristic_fallback(prompt_text, target_language, has_image=has_image)
+            fallback_obj = cls._heuristic_fallback(
+                prompt_text,
+                target_language,
+                has_image=has_image,
+                plugin_type=eff_default_plugin,
+            )
             raw_list = cls._normalize_raw_components(fallback_obj)
 
         existing_tuples = {tuple(p.lower() for p in path) for path in existing_paths}
@@ -1631,6 +2068,137 @@ class LLMService:
 
         for idx, c in enumerate(raw_list):
             nested_attrs = c.get("attributes") if isinstance(c.get("attributes"), dict) else {}
+            raw_slug_hint = str(c.get("category_slug") or "").strip()
+            raw_cat_path_hint = c.get("category_path")
+            cat_root_hint = (
+                str(raw_cat_path_hint[0]).strip().lower()
+                if isinstance(raw_cat_path_hint, list) and raw_cat_path_hint
+                else str(raw_cat_path_hint or "").strip().lower()
+            )
+            has_fastener_fields = any(
+                bool(str(c.get(k) or nested_attrs.get(k) or "").strip())
+                for k in ("thread", "head_type", "drive", "standard")
+            )
+            item_plugin = str(c.get("plugin_type") or eff_default_plugin).strip().lower() or "electronics"
+            if (
+                raw_slug_hint.startswith("fasteners")
+                or any(tok in cat_root_hint for tok in ("fastener", "eisenwaren", "schraub", "verbindungselement"))
+                or has_fastener_fields
+            ):
+                item_plugin = "fasteners"
+
+            if item_plugin == "fasteners":
+                ocr_raw = str(c.get("ocr_text") or c.get("part_marking") or "").strip() or None
+                raw_sugg_name = str(c.get("suggested_name") or "").strip()
+                raw_desc = str(c.get("description") or "").strip()
+                parsed_hint = extract_fastener_attributes_from_text(
+                    " ".join(x for x in (raw_sugg_name, ocr_raw or "", raw_desc, prompt_text) if x)
+                )
+                fastener_attrs: dict[str, Any] = {}
+                for f_key in ("thread", "length", "standard", "material", "head_type", "drive"):
+                    explicit_val = str(c.get(f_key) or nested_attrs.get(f_key) or "").strip()
+                    val_out = explicit_val or str(parsed_hint.get(f_key) or "").strip()
+                    if val_out:
+                        fastener_attrs[f_key] = val_out
+                fill_lvl = _normalize_fill_level(
+                    c.get("fill_level") or nested_attrs.get("fill_level"),
+                    default="FULL",
+                )
+                sugg_name = raw_sugg_name
+                if not sugg_name:
+                    parts_lbl = [
+                        fastener_attrs.get("head_type", ""),
+                        fastener_attrs.get("standard", ""),
+                        fastener_attrs.get("thread", ""),
+                        fastener_attrs.get("length", ""),
+                        fastener_attrs.get("material", ""),
+                    ]
+                    sugg_name = " ".join(p for p in parts_lbl if p).strip() or (
+                        "Normteil / Schraube" if target_language == "de" else "Fastener"
+                    )
+                raw_qty = c.get("quantity") or c.get("detected_quantity") or 1
+                try:
+                    qty_int = max(1, int(raw_qty))
+                except (TypeError, ValueError):
+                    qty_int = 1
+                if has_image:
+                    # Never count loose screws inside an assortment compartment photo
+                    qty_int = 1
+
+                conf_raw = c.get("confidence", 0.9)
+                try:
+                    conf = max(0.0, min(1.0, float(conf_raw)))
+                except (TypeError, ValueError):
+                    conf = 0.9
+
+                box_coords = _parse_normalized_box(c) if has_image else None
+                # Keep every compartment bounding box separate in assortment box photos!
+                group_key = (f"__fasteners_compartment_{idx}", sugg_name.lower(), fill_lvl or "FULL")
+                default_fastener_cat = (
+                    ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen"]
+                    if target_language == "de"
+                    else ["Fasteners & Hardware", "Screws & Bolts"]
+                )
+                cat_path_raw = c.get("category_path") or default_fastener_cat
+                raw_slug = raw_slug_hint or infer_fastener_category_slug(
+                    " ".join(x for x in (sugg_name, raw_desc, ocr_raw or "") if x)
+                )
+                raw_sugg_en = str(c.get("suggested_category_en") or "").strip() or None
+                raw_sugg_de = str(c.get("suggested_category_de") or "").strip() or None
+                norm_model = LLMCaptureResult(
+                    plugin_type="fasteners",
+                    suggested_name=sugg_name,
+                    description=raw_desc,
+                    category_slug=raw_slug,
+                    category_path=cat_path_raw,
+                    suggested_category_en=raw_sugg_en,
+                    suggested_category_de=raw_sugg_de,
+                    suggested_unit=str(c.get("suggested_unit") or "pcs").strip() or "pcs",
+                    detected_quantity=qty_int,
+                    fill_level=fill_lvl,
+                    attributes=fastener_attrs,
+                    ocr_text=ocr_raw,
+                    confidence=conf,
+                )
+                if categories is not None and len(categories) > 0:
+                    fastener_cats = [
+                        cat for cat in categories if (cat.plugin_type or "electronics") == "fasteners"
+                    ] or categories
+                    resolved = CategoryResolverService.resolve_llm_category(
+                        fastener_cats,
+                        category_slug=raw_slug,
+                        category_path=norm_model.category_path,
+                        suggested_category_en=raw_sugg_en,
+                        suggested_category_de=raw_sugg_de,
+                        target_language=target_language,
+                        plugin_type="fasteners",
+                    )
+                    norm_model.category_slug = resolved.category_slug
+                    norm_model.category_path = resolved.category_path
+                    norm_model.suggested_category_en = resolved.suggested_category_en
+                    norm_model.suggested_category_de = resolved.suggested_category_de
+                    norm_model.is_new_category = resolved.is_new_category
+                else:
+                    target_tuple = tuple(p.lower() for p in norm_model.category_path)
+                    norm_model.is_new_category = target_tuple not in existing_tuples
+
+                groups[group_key] = {
+                    "item": norm_model,
+                    "raw_boxes": [
+                        {
+                            "coords": box_coords,
+                            "label": sugg_name,
+                            "ocr_text": ocr_raw,
+                            "package": fastener_attrs.get("thread") or None,
+                            "confidence": conf,
+                        }
+                    ]
+                    if box_coords
+                    else [],
+                }
+                ordered_keys.append(group_key)
+                continue
+
             merged_attrs = {
                 "component_class": c.get("component_class") or nested_attrs.get("component_class"),
                 "footprint": c.get("footprint") or nested_attrs.get("footprint"),
@@ -2213,10 +2781,92 @@ class LLMService:
         target_language: Literal["en", "de"],
         *,
         has_image: bool = False,
+        plugin_type: str = "electronics",
     ) -> dict[str, Any]:
         """Offline rule-based parser used when no local/cloud LLM endpoint is reachable."""
+        from plugins.fasteners.schema import (
+            extract_fastener_attributes_from_text,
+            infer_fastener_category_slug,
+        )
+
         clean = (text or "").strip()
         de = target_language == "de"
+        eff_plugin = (plugin_type or "electronics").strip().lower() or "electronics"
+        if eff_plugin == "electronics" and _looks_like_fasteners_text(clean):
+            eff_plugin = "fasteners"
+
+        if eff_plugin == "fasteners":
+            if not clean and has_image:
+                return {
+                    "components": [
+                        {
+                            "plugin_type": "fasteners",
+                            "ocr_text": "",
+                            "suggested_name": "Erfasstes Normteil / Fach" if de else "Captured Fastener / Compartment",
+                            "description": (
+                                "Aus Foto erfasst (Offline-Entwurf — bitte Gewinde & Füllstand wählen)"
+                                if de
+                                else "Captured from photo (offline draft — select thread & fill level)"
+                            ),
+                            "category_slug": "fasteners.screws_bolts",
+                            "category_path": (
+                                ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen"]
+                                if de
+                                else ["Fasteners & Hardware", "Screws & Bolts"]
+                            ),
+                            "fill_level": "FULL",
+                            "quantity": 1,
+                            "confidence": 0.55,
+                        }
+                    ]
+                }
+            segments = [s.strip() for s in re.split(r"[\n;]+", clean) if s.strip()] or [clean]
+            fastener_entries: list[dict[str, Any]] = []
+            for seg in segments:
+                qty_match = re.match(r"^\s*(\d+)\s*(?:[xX×]|pcs|stk\.?)\s+(.+)$", seg, re.IGNORECASE)
+                qty = int(qty_match.group(1)) if (qty_match and not has_image) else 1
+                seg_body = qty_match.group(2).strip() if qty_match else seg
+                f_attrs = extract_fastener_attributes_from_text(seg_body)
+                cat_slug = infer_fastener_category_slug(seg_body)
+                fill_lvl = "FULL"
+                for tok_f, lvl_f in (
+                    ("leer", "EMPTY"),
+                    ("empty", "EMPTY"),
+                    ("niedrig", "LOW"),
+                    ("wenig", "LOW"),
+                    ("low", "LOW"),
+                    ("halb", "MEDIUM"),
+                    ("mittel", "MEDIUM"),
+                    ("half", "MEDIUM"),
+                    ("medium", "MEDIUM"),
+                ):
+                    if re.search(rf"\b{tok_f}\b", seg_body, re.IGNORECASE):
+                        fill_lvl = lvl_f
+                        break
+                fastener_entries.append(
+                    {
+                        "plugin_type": "fasteners",
+                        "ocr_text": seg_body[:120],
+                        "suggested_name": seg_body[:80] or ("Normteil" if de else "Fastener"),
+                        "description": (
+                            "Normteil / Verbindungselement (Offline-Entwurf)"
+                            if de
+                            else "Fastener / workshop hardware (offline draft)"
+                        ),
+                        "category_slug": cat_slug,
+                        "category_path": (
+                            ["Eisenwaren & Verbindungselemente", "Schrauben & Bolzen"]
+                            if de
+                            else ["Fasteners & Hardware", "Screws & Bolts"]
+                        ),
+                        "fill_level": fill_lvl,
+                        "quantity": qty,
+                        "attributes": f_attrs,
+                        **f_attrs,
+                        "confidence": 0.7,
+                    }
+                )
+            return {"components": fastener_entries}
 
         if not clean and has_image:
             return {

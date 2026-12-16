@@ -33,6 +33,8 @@ class KioskSettingsUpdateRequest(BaseModel):
     kiosk_default_locale: Literal["en", "de"] = "en"
     kiosk_auto_logout_seconds: int = Field(default=60, ge=10, le=86400)
     kiosk_force_touch_mode: bool = False
+    auth_allow_guest: bool | None = None
+    wiki_sync_interval_seconds: int | None = Field(default=None, ge=0, le=86400)
 
 
 class AppearanceSettingsUpdateRequest(BaseModel):
@@ -70,3 +72,113 @@ class CategoryMergeRequest(BaseModel):
 class CategoryMoveRequest(BaseModel):
     category_id: int
     new_parent_id: int | None = None
+
+
+class SystemSettingItemSchema(BaseModel):
+    key: str
+    value: Any
+    is_secret: bool = False
+    updated_at: str | None = None
+
+
+class DomainInventoryStatSchema(BaseModel):
+    domain: str
+    display_name: str
+    items_count: int = 0
+    stock_units: float = 0.0
+    low_stock_count: int = 0
+
+
+class WorkshopStatisticsResponse(BaseModel):
+    app: str = "BEAKER"
+    version: str
+    total_items: int
+    total_stock_units: float
+    unassigned_units: float
+    total_locations: int
+    total_categories: int
+    low_stock_items: int
+    restock_needed_items: int
+    footprints_indexed: int
+    footprints_with_graphics: int
+    custom_footprints_count: int
+    plugins_loaded: int
+    tools_loaded: int
+    ai_requests_total: int = 0
+    ai_tokens_total: int = 0
+    by_domain: list[DomainInventoryStatSchema] = Field(default_factory=list)
+
+
+class AuthSetupRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64)
+    display_name: str = Field(default="", max_length=120)
+    password: str = Field(..., min_length=6, max_length=256)
+    kiosk_pin: str | None = Field(default=None, max_length=16)
+    email: str | None = Field(default=None, max_length=255)
+    locale: Literal["en", "de"] | None = None
+
+
+class AuthLoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+    kiosk_session: bool = False
+
+
+class AuthKioskPinRequest(BaseModel):
+    pin: str = Field(..., min_length=1, max_length=16)
+    username: str | None = Field(default=None, max_length=64)
+
+
+class AdminUserCreateRequest(BaseModel):
+    username: str = Field(..., min_length=2, max_length=64)
+    display_name: str = Field(default="", max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    locale: Literal["en", "de"] | None = None
+    role_id: int
+    password: str | None = Field(default=None, max_length=256)
+    kiosk_pin: str | None = Field(default=None, max_length=16)
+    is_active: bool = True
+
+
+class AdminUserUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=255)
+    locale: str | None = Field(default=None, max_length=8)
+    role_id: int | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, max_length=256)
+    kiosk_pin: str | None = Field(default=None, max_length=16)
+    clear_kiosk_pin: bool = False
+
+
+class AdminRoleCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=64)
+    description: str = Field(default="", max_length=255)
+    permissions: list[str] = Field(default_factory=list)
+    allowed_plugin_types: list[str] | None = None
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    description: str | None = Field(default=None, max_length=255)
+    permissions: list[str] | None = None
+    allowed_plugin_types: list[str] | None = None
+
+
+class PluginToggleRequest(BaseModel):
+    enabled: bool
+
+
+class PartLensSettingsUpdateRequest(BaseModel):
+    enabled: bool = False
+    api_url: str = Field(default="http://partlens:8000", max_length=512)
+    api_key: str | None = Field(default=None, max_length=512)
+    clear_api_key: bool = False
+
+
+class PartLensConnectionTestRequest(BaseModel):
+    api_url: str | None = None
+    api_key: str | None = None
+
+
+class PartLensRetryRequest(BaseModel):
+    entry_id: int | None = None

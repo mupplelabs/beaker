@@ -1,0 +1,80 @@
+<div
+  class="project-modal-backdrop"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="wiki-missing-link-dialog-title"
+  data-testid="wiki-missing-link-dialog"
+  data-save-create-tpl="{{ t('wiki.missing_link_save_and_create') }}"
+  data-err-empty-title="{{ t('wiki.error_empty_title') }}"
+  data-err-save-failed="{{ t('wiki.missing_link_save_failed') }}"
+  x-ref="missingLinkDialog"
+  x-show="missingLinkDialogOpen"
+  x-cloak
+  @keydown.escape.window="if (missingLinkDialogOpen) closeMissingLinkDialog()"
+  @click.self="closeMissingLinkDialog()"
+>
+  <div class="project-modal-dialog wiki-missing-link-modal">
+    <div class="project-modal-header">
+      <h2 id="wiki-missing-link-dialog-title" class="project-modal-title">
+        {{ icon("book-open", size=17) }}
+        <span>{{ t("wiki.missing_link_dialog_title") }}</span>
+      </h2>
+      <button
+        type="button"
+        class="btn btn-icon-compact"
+        @click="closeMissingLinkDialog()"
+        aria-label="{{ t('common.cancel') }}"
+      >
+        {{ icon("x", size=15) }}
+      </button>
+    </div>
+
+    <div class="wiki-missing-link-modal-body">
+      <p style="margin: 0; color: var(--text-secondary); font-size: 0.9rem;">
+        {{ t("wiki.missing_link_dialog_body") }}
+      </p>
+      <div
+        x-show="missingLinkSaveError"
+        x-cloak
+        role="alert"
+        class="wiki-cat-inline-error"
+        data-testid="wiki-missing-link-error"
+        x-text="missingLinkSaveError"
+      ></div>
+    </div>
+
+    <div class="wiki-missing-link-modal-actions">
+      <button
+        type="button"
+        class="btn btn-primary"
+        data-testid="wiki-missing-save-and-create-btn"
+        :disabled="missingLinkSaving"
+        @click="saveAndCreateMissingLink()"
+      >
+        {{ icon("check", size=15) }}
+        <span x-text="formatMissingSaveLabel()"></span>
+      </button>
+
+      <button
+        type="button"
+        class="btn"
+        data-testid="wiki-missing-open-new-tab-btn"
+        :disabled="missingLinkSaving"
+        @click="openMissingLinkInNewTab()"
+      >
+        {{ icon("arrow-up-right", size=15) }}
+        <span>{{ t("wiki.missing_link_open_new_tab") }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="btn"
+        data-testid="wiki-missing-cancel-btn"
+        :disabled="missingLinkSaving"
+        @click="closeMissingLinkDialog()"
+      >
+        {{ t("common.cancel") }}
+      </button>
+    </div>
+  </div>
+</div>

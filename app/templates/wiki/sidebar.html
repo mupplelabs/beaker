@@ -1,0 +1,133 @@
+<!-- Obsidian-Inspired Left Search & Navigation Sidebar -->
+<aside
+  class="panel wiki-sidebar-panel"
+  aria-label="{{ t('wiki.index_heading') }}"
+  :class="importDragging ? 'is-dragging' : ''"
+  @dragover.prevent="if (canWriteWiki) importDragging = true"
+  @dragleave.prevent="if ($event.currentTarget && !$event.currentTarget.contains($event.relatedTarget)) importDragging = false"
+  @drop.prevent="if (canWriteWiki) handleDrop($event)"
+  data-testid="wiki-sidebar"
+>
+  {% if can_write_wiki %}
+    <div class="wiki-sidebar-drop-banner" x-show="importDragging" x-cloak aria-live="polite">
+      {{ icon("upload", size=15) }}
+      <span>{{ t("wiki.drop_overlay_hint") }}</span>
+    </div>
+
+    <form
+      x-ref="mdImportForm"
+      action="/wiki/import"
+      method="POST"
+      enctype="multipart/form-data"
+      class="visually-hidden"
+      data-testid="wiki-md-import-form"
+    >
+      <input
+        x-ref="mdUploadInput"
+        type="file"
+        id="wiki-md-file-input"
+        name="files"
+        accept=".md,.markdown,text/markdown,text/plain"
+        multiple
+        @change="$refs.mdImportForm.submit()"
+      >
+    </form>
+  {% endif %}
+
+  <!-- 1. Search Input + Compact Icon-Only Sync (↻) & Import (↑) Actions -->
+  <div class="wiki-sidebar-top-row">
+    <form
+      action="/wiki"
+      method="GET"
+      hx-get="/wiki"
+      hx-target="#wiki-index-results"
+      hx-trigger="submit, input changed delay:200ms from:#wiki-fts-search-input"
+      class="wiki-search-form"
+    >
+      <input type="hidden" name="type" value="{{ selected_type }}">
+      <input type="hidden" name="tag" value="{{ selected_tag }}">
+      <label for="wiki-fts-search-input" class="visually-hidden">{{ t("wiki.search_placeholder") }}</label>
+      <div class="wiki-search-input-wrap">
+        <span class="wiki-search-leading-icon" aria-hidden="true">{{ icon("search", size=14) }}</span>
+        <input
+          type="search"
+          id="wiki-fts-search-input"
+          name="q"
+          value="{{ wiki_q }}"
+          placeholder="{{ t('wiki.search_placeholder') }}"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+    </form>
+
+    <div class="wiki-sidebar-icon-actions">
+      <form action="/wiki/sync" method="POST" style="margin: 0;">
+        {% if active_page %}
+          <input type="hidden" name="next_url" value="/wiki/{{ active_page.slug }}">
+        {% elif is_static_guide and active_doc %}
+          <input type="hidden" name="next_url" value="/wiki/guide/{{ active_doc.slug }}">
+        {% endif %}
+        <button
+          type="submit"
+          class="btn btn-icon-compact wiki-sidebar-icon-btn"
+          id="wiki-sidebar-sync-btn"
+          data-testid="wiki-sidebar-sync-btn"
+          title="{{ t('wiki.sync_now_title') }}"
+          aria-label="{{ t('wiki.sync_now_title') }}"
+        >
+          {{ icon("refresh-cw", size=15) }}
+        </button>
+      </form>
+
+      {% if can_write_wiki %}
+        <button
+          type="button"
+          class="btn btn-icon-compact wiki-sidebar-icon-btn"
+          id="wiki-sidebar-import-btn"
+          data-testid="wiki-sidebar-import-btn"
+          title="{{ t('wiki.import_btn_title') }}"
+          aria-label="{{ t('wiki.import_btn_title') }}"
+          @click="$refs.mdUploadInput && $refs.mdUploadInput.click()"
+        >
+          {{ icon("upload", size=15) }}
+        </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 2. Horizontal Dynamic Category Filter Pills -->
+  <div class="wiki-filter-pills" role="group" aria-label="{{ t('wiki.filter_category_label') }}" data-testid="wiki-category-filter-pills">
+    <a
+      href="/wiki{% if wiki_q %}?q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}{{ '&' if wiki_q else '?' }}tag={{ selected_tag | urlencode }}{% endif %}"
+      class="wiki-filter-pill {% if not selected_type %}is-active{% endif %}"
+      data-category-pill="all"
+    >{{ t("wiki.type_all") }}</a>
+    {% for cat in wiki_categories %}
+      <a
+        href="/wiki?type={{ cat.slug | urlencode }}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}{% if selected_tag %}&tag={{ selected_tag | urlencode }}{% endif %}"
+        class="wiki-filter-pill {% if selected_type == cat.slug %}is-active{% endif %}"
+        data-category-pill="{{ cat.slug }}"
+      >{{ cat.display_name(locale) }}</a>
+    {% endfor %}
+  </div>
+
+  {% if selected_tag %}
+    <div class="wiki-active-tag-bar">
+      <a
+        href="/wiki{% if selected_type %}?type={{ selected_type | urlencode }}{% if wiki_q %}&q={{ wiki_q | urlencode }}{% endif %}{% elif wiki_q %}?q={{ wiki_q | urlencode }}{% endif %}"
+        class="wiki-tag-chip is-active mono"
+        title="{{ t('wiki.clear_filters_btn') }}"
+      >
+        <span>#{{ selected_tag }}</span>
+        <span aria-hidden="true" style="margin-inline-start: 4px;">×</span>
+      </a>
+    </div>
+  {% endif %}
+
+  <!-- 3. Structured Notes & User Guide Sections / Contextual Search Results -->
+  <div id="wiki-index-results">
+    {% include "partials/wiki_index_list.html" %}
+  </div>
+</aside>

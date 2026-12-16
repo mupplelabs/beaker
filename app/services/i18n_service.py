@@ -24,6 +24,7 @@ class I18nService:
         self.reload()
 
     def reload(self) -> None:
+        from app.services.dashboard_widget_service import get_dashboard_widget_loader_service
         from app.services.plugin_service import get_plugin_loader_service
         from app.services.tool_loader_service import get_tool_loader_service
 
@@ -37,6 +38,8 @@ class I18nService:
                 for frag in get_plugin_loader_service().collect_locale_fragments(code):
                     merged = self._deep_merge(merged, frag)
                 for frag in get_tool_loader_service().collect_locale_fragments(code):
+                    merged = self._deep_merge(merged, frag)
+                for frag in get_dashboard_widget_loader_service().collect_locale_fragments(code):
                     merged = self._deep_merge(merged, frag)
             except Exception:
                 pass
@@ -75,7 +78,7 @@ class I18nService:
             if override_val:
                 return override_val
 
-        return self.normalize_locale(self.settings.default_locale) or "en"
+        return self.normalize_locale(get_settings().default_locale) or "en"
 
     def _lookup(self, catalog: dict[str, Any], dotted_key: str) -> str | None:
         node: Any = catalog

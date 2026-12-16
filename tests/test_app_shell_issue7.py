@@ -117,7 +117,7 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     assert create_item.status_code == 303
     item_id = int(create_item.headers["location"].rsplit("/", 1)[-1])
 
-    # 1. Verify Root Dashboard 4 KPI cards & 50/50 split workspace
+    # 1. Verify Root Dashboard 4 KPI cards & modular Workshop-Daily / Intake-Kiosk workspace
     dash = await client.get("/")
     assert dash.status_code == 200
     dhtml = dash.text
@@ -125,10 +125,18 @@ async def test_dashboard_four_kpis_omni_search_and_master_detail_drawers(client:
     assert "Storage Bins" in dhtml
     assert "Restock Alerts" in dhtml
     assert "Offline Footprints" in dhtml
-    assert "Component Capture" in dhtml
-    assert 'class="capture-step1-card"' in dhtml
     assert "Recent &amp; Low Stock Items" in dhtml or "Recent & Low Stock Items" in dhtml
     assert "LM358 Dual Op-Amp" in dhtml
+
+    preset_resp = await client.post(
+        "/dashboard/layout/preset",
+        data={"preset": "intake_kiosk"},
+        follow_redirects=False,
+    )
+    assert preset_resp.status_code == 303
+    dhtml_intake = (await client.get("/")).text
+    assert "Component Capture" in dhtml_intake
+    assert 'class="capture-step1-card"' in dhtml_intake
 
     # Direct HTMX -1 / +1 booking on Dashboard row
     adj_dash = await client.post(

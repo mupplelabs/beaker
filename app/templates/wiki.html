@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}{% if active_doc %}{{ active_doc.title }} | {% endif %}{{ t("wiki.heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div
+  class="wiki-workspace-root"
+  data-wiki-overview-reset="{{ 'true' if wiki_overview_reset else 'false' }}"
+  x-data="{
+    canWriteWiki: {{ 'true' if can_write_wiki else 'false' }},
+    importDragging: false,
+    deleteConfirmOpen: false,
+    handleDrop(ev) {
+      this.importDragging = false;
+      const files = ev.dataTransfer && ev.dataTransfer.files;
+      if (!files || !files.length || !this.$refs.mdUploadInput) return;
+      this.$refs.mdUploadInput.files = files;
+      this.$refs.mdImportForm.submit();
+    }
+  }"
+>
+  <div class="page-header wiki-slim-header">
+    <div>
+      <h1>{{ t("wiki.heading") }}</h1>
+      <p class="page-subtitle hide-on-mobile">{{ t("wiki.subheading") }}</p>
+    </div>
+
+    {% if can_write_wiki %}
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <a href="/wiki/new" id="wiki-new-note-btn" class="btn btn-primary">
+          {{ icon("plus", size=16) }}
+          <span>{{ t("wiki.new_note_btn") }}</span>
+        </a>
+      </div>
+    {% endif %}
+  </div>
+
+  {% if wiki_saved %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("wiki.saved_msg") }}</span></strong>
+    </div>
+  {% endif %}
+  {% if wiki_imported %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("wiki.imported_msg", count=wiki_imported) }}</span></strong>
+    </div>
+  {% endif %}
+  {% if wiki_deleted %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("wiki.deleted_msg") }}</span></strong>
+    </div>
+  {% endif %}
+  {% if wiki_synced %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("wiki.synced_msg") }}</span></strong>
+    </div>
+  {% endif %}
+  {% if wiki_error %}
+    <div class="alert-banner alert-banner-amber" role="alert">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("alert-triangle", size=16) }} <span>{{ t("wiki.error_" ~ wiki_error) }}</span></strong>
+    </div>
+  {% endif %}
+
+  <div class="wiki-master-detail">
+    {% include "wiki/sidebar.html" %}
+
+    <article class="panel wiki-reader-panel" aria-live="polite">
+      {% if active_doc %}
+        {% include "wiki/reader.html" %}
+      {% else %}
+        {% include "wiki/home.html" %}
+      {% endif %}
+    </article>
+  </div>
+</div>
+
+<script>
+  window.beakerToggleWikiTask = async function (checkboxEl) {
+    if (!checkboxEl) return;
+    const slug = checkboxEl.dataset.wikiSlug;
+    const idx = parseInt(checkboxEl.dataset.taskIndex || "0", 10);
+    const checked = !!checkboxEl.checked;
+    const li = checkboxEl.closest(".wiki-task-item");
+    if (li) {
+      li.classList.toggle("is-checked", checked);
+    }
+    if (!slug || Number.isNaN(idx)) return;
+    try {
+      const resp = await fetch("/wiki/" + encodeURIComponent(slug) + "/toggle-task", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_index: idx, checked: checked }),
+      });
+      if (!resp.ok && li) {
+        checkboxEl.checked = !checked;
+        li.classList.toggle("is-checked", !checked);
+      }
+    } catch (_err) {
+      if (li) {
+        checkboxEl.checked = !checked;
+        li.classList.toggle("is-checked", !checked);
+      }
+    }
+  };
+</script>
+{% endblock %}

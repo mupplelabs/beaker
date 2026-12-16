@@ -1,0 +1,40 @@
+{# LED color field: preset LED swatches + hex input (no native color input, matches BEAKER swatch conventions).
+   Expects: `_led_field_id`, `_led_field_name`, `_led_field_value`, `_led_field_label`. #}
+{% set _led_presets = [
+  ("#00e5ff", "Cyan"), ("#00ff66", "Green"), ("#ff2d2d", "Red"), ("#2d6bff", "Blue"),
+  ("#ffd400", "Yellow"), ("#ff00ff", "Magenta"), ("#ffffff", "White")
+] %}
+<div
+  class="led-color-field"
+  x-data="{ color: {{ (_led_field_value or '#00e5ff') | tojson | forceescape }} }"
+  style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;"
+  role="group"
+  aria-label="{{ _led_field_label }}"
+>
+  <input type="hidden" name="{{ _led_field_name }}" :value="color" value="{{ _led_field_value or '#00e5ff' }}">
+  {% for hex, label in _led_presets %}
+    <button
+      type="button"
+      class="led-swatch"
+      @click="color = '{{ hex }}'"
+      :aria-pressed="color.toLowerCase() === '{{ hex }}' ? 'true' : 'false'"
+      aria-pressed="{{ 'true' if (_led_field_value or '#00e5ff') | lower == hex else 'false' }}"
+      title="{{ label }} ({{ hex }})"
+      aria-label="{{ label }} ({{ hex }})"
+      style="inline-size: var(--touch-min, 40px); block-size: var(--touch-min, 40px); border-radius: 50%; background: {{ hex }}; border: 2px solid var(--border-hover); cursor: pointer; padding: 0;"
+      :style="color.toLowerCase() === '{{ hex }}' ? 'outline: 3px solid var(--accent); outline-offset: 2px;' : ''"
+    ></button>
+  {% endfor %}
+  <label for="{{ _led_field_id }}" class="visually-hidden">{{ _led_field_label }} (hex)</label>
+  <input
+    type="text"
+    id="{{ _led_field_id }}"
+    class="mono"
+    x-model="color"
+    value="{{ _led_field_value or '#00e5ff' }}"
+    maxlength="7"
+    pattern="#?[0-9a-fA-F]{6}"
+    autocomplete="off"
+    style="inline-size: 96px;"
+  >
+</div>

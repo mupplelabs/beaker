@@ -72,6 +72,12 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
     item_id = item_resp.json()["id"]
 
     # 1. Global Header cleanup + Mobile Bottom Tab Bar + Fullscreen Search Trigger + viewport-fit=cover
+    preset_resp = await client.post(
+        "/dashboard/layout/preset",
+        data={"preset": "intake_kiosk"},
+        follow_redirects=False,
+    )
+    assert preset_resp.status_code == 303
     dash = await client.get("/")
     assert dash.status_code == 200
     html = dash.text

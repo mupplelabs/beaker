@@ -1,0 +1,4 @@
+# Place custom offline footprint drawings (.svg, .png, .webp) here.
+# Supported layouts:
+#   custom/<FootprintName>.svg            -> Custom:<FootprintName>
+#   custom/<Library>/<FootprintName>.svg  -> <Library>:<FootprintName>

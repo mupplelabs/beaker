@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import Column, JSON, Text, UniqueConstraint
+from sqlalchemy import Column, Enum as SAEnum, JSON, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
+
+from app.models.user import User
 
 
 def utcnow() -> datetime:
@@ -44,6 +46,41 @@ class ExportStatus(str, Enum):
     FAILED = "failed"
 
 
+class LocationType(str, Enum):
+    STANDARD = "STANDARD"
+    COLLECTION = "COLLECTION"
+
+
+class LocationHierarchyType(str, Enum):
+    ROOM = "room"
+    CABINET = "cabinet"
+    SHELF = "shelf"
+    DRAWER = "drawer"
+    BIN = "bin"
+    COLLECTION = "collection"
+
+
+class ItemPreviewMode(str, Enum):
+    FOOTPRINT = "FOOTPRINT"
+    CROP = "CROP"
+    UPLOAD = "UPLOAD"
+
+
+class WikiPageType(str, Enum):
+    GENERAL = "general"
+    CIRCUIT_NOTE = "circuit_note"
+    REPAIR_LOG = "repair_log"
+    GUIDE = "guide"
+    REFERENCE = "reference"
+
+
+class WikiTargetType(str, Enum):
+    WIKI = "wiki"
+    ITEM = "item"
+    PROJECT = "project"
+    LOCATION = "location"
+
+
 class Role(SQLModel, table=True):
     __tablename__ = "roles"
 
@@ -57,22 +94,6 @@ class Role(SQLModel, table=True):
     )
 
 
-class User(SQLModel, table=True):
-    __tablename__ = "users"
-
-    id: int | None = Field(default=None, primary_key=True)
-    username: str = Field(index=True, unique=True, max_length=64)
-    display_name: str = Field(max_length=120)
-    email: str | None = Field(default=None, max_length=255)
-    locale: str | None = Field(default=None, max_length=8)
-    password_hash: str | None = Field(default=None, max_length=255)
-    kiosk_pin_hash: str | None = Field(default=None, max_length=255)
-    rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
-    role_id: int = Field(foreign_key="roles.id", index=True)
-    is_active: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=utcnow)
-
-
 class StorageLocation(SQLModel, table=True):
     __tablename__ = "storage_locations"
 
@@ -82,6 +103,29 @@ class StorageLocation(SQLModel, table=True):
     code: str | None = Field(default=None, unique=True, index=True, max_length=64)
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     image_path: str | None = Field(default=None, max_length=512)
+    location_type: LocationType = Field(default=LocationType.STANDARD, index=True)
+    hierarchy_type: LocationHierarchyType = Field(
+        default=LocationHierarchyType.CABINET,
+        sa_column=Column(
+            SAEnum(
+                LocationHierarchyType,
+                values_callable=lambda enum_cls: [member.value for member in enum_cls],
+                native_enum=False,
+                length=24,
+            ),
+            nullable=False,
+            index=True,
+            default=LocationHierarchyType.CABINET,
+        ),
+    )
+    collection_annotations: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    visual_bbox: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     hardware_config: dict[str, Any] | None = Field(
         default=None,
         sa_column=Column(JSON, nullable=True),
@@ -137,6 +181,8 @@ class Item(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     image_path: str | None = Field(default=None, max_length=512)
+    crop_image_path: str | None = Field(default=None, max_length=512)
+    preview_mode: ItemPreviewMode = Field(default=ItemPreviewMode.FOOTPRINT)
     attachments: list[str] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),
@@ -181,8 +227,26 @@ class Project(SQLModel, table=True):
     name: str = Field(index=True, max_length=160)
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     owner_user_id: int = Field(foreign_key="users.id", index=True)
+    visibility: str = Field(default="private", max_length=16, index=True)
     status: ProjectStatus = Field(default=ProjectStatus.PLANNING)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class ProjectCollaborator(SQLModel, table=True):
+    __tablename__ = "project_collaborators"
+    __table_args__ = (
+        UniqueConstraint("project_id", "user_id", name="uq_project_collaborator"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    role: str = Field(default="editor", max_length=32)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def access_level(self) -> Literal["editor", "viewer"]:
+        return "viewer" if (self.role or "").strip().lower() == "viewer" else "editor"
 
 
 class ProjectBomItem(SQLModel, table=True):
@@ -232,3 +296,80 @@ class AiUsageLog(SQLModel, table=True):
     total_tokens: int = Field(default=0)
     duration_ms: int = Field(default=0)
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class WikiCategory(SQLModel, table=True):
+    __tablename__ = "wiki_categories"
+
+    slug: str = Field(primary_key=True, max_length=64)
+    name_de: str = Field(max_length=120)
+    name_en: str = Field(max_length=120)
+    is_system: bool = Field(default=False)
+    sort_order: int = Field(default=100, index=True)
+    created_by_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+
+    def display_name(self, locale: str = "en") -> str:
+        norm = (locale or "en").strip().lower()
+        de = (self.name_de or "").strip()
+        en = (self.name_en or "").strip()
+        if norm.startswith("de"):
+            return de or en or self.slug
+        return en or de or self.slug
+
+
+class WikiPage(SQLModel, table=True):
+    __tablename__ = "wiki_pages"
+
+    slug: str = Field(primary_key=True, max_length=160)
+    title: str = Field(index=True, max_length=240)
+    page_type: str = Field(default=WikiPageType.GENERAL.value, index=True, max_length=64)
+    owner_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    visibility: str = Field(default="public", max_length=16, index=True)
+    tags: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_item_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_project_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    linked_location_ids: list[int] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    sources: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    file_mtime_ns: int = Field(default=0)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class WikiCollaborator(SQLModel, table=True):
+    __tablename__ = "wiki_collaborators"
+    __table_args__ = (
+        UniqueConstraint("wiki_page_id", "user_id", name="uq_wiki_collaborator"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    wiki_page_id: str = Field(foreign_key="wiki_pages.slug", index=True, max_length=160)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    access_level: str = Field(default="editor", max_length=16)
+    created_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def normalized_access_level(self) -> Literal["editor", "viewer"]:
+        return "viewer" if (self.access_level or "").strip().lower() == "viewer" else "editor"
+
+
+class WikiLink(SQLModel, table=True):
+    __tablename__ = "wiki_links"
+
+    id: int | None = Field(default=None, primary_key=True)
+    source_slug: str = Field(foreign_key="wiki_pages.slug", index=True, max_length=160)
+    target_type: str = Field(index=True, max_length=24)
+    target_id: str = Field(index=True, max_length=160)

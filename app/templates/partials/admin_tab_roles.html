@@ -1,0 +1,356 @@
+{% if saved == "role_saved" %}
+  <div class="alert-banner alert-banner-emerald" role="status">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_role_saved") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg and not open_create_role_modal %}
+  <div class="alert-banner alert-banner-amber" role="alert">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+{% if can_manage_roles %}
+  <div
+    x-data="adminRolesModal({{ 'true' if open_create_role_modal else 'false' }}, {{ open_role_id if open_role_id else 'null' }})"
+    @keydown.escape.window="if (createRoleOpen) { closeCreateRoleModal(); }"
+  >
+    <!-- RBAC Roles, Granular Permissions & allowed_plugin_types -->
+    <section class="settings-card" id="admin-roles-card" aria-labelledby="admin-roles-heading">
+      <div class="settings-card-header">
+        <div>
+          <h2 id="admin-roles-heading" class="settings-card-title">
+            {{ icon("shield", size=17) }}
+            <span>{{ t("admin.roles_heading") }}</span>
+          </h2>
+          <p class="settings-card-subtitle">{{ t("admin.roles_subheading") }}</p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px; margin-inline-start: auto;">
+          <button
+            type="button"
+            id="open-create-role-modal-btn"
+            data-testid="open-create-role-modal-btn"
+            class="btn btn-primary"
+            style="min-block-size: var(--touch-min);"
+            @click="openCreateRoleModal()"
+          >
+            {{ icon("plus", size=16) }}
+            <span>{{ t("admin.new_role_btn") }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="admin-role-accordion-list" data-testid="admin-roles-accordion-list">
+        {% for role_obj, role_user_cnt in admin_roles %}
+          {% set is_initial_open = (open_role_id == role_obj.id) %}
+          {% set raw_perms = role_obj.permissions or [] %}
+          {% set locked_admin_perms = ["item:read", "user:manage", "role:manage", "system:admin"] if role_obj.name == "admin" else [] %}
+          {% set ns = namespace(perm_cnt=0) %}
+          {% for p in all_permissions %}
+            {% if p in raw_perms or p in locked_admin_perms %}
+              {% set ns.perm_cnt = ns.perm_cnt + 1 %}
+            {% endif %}
+          {% endfor %}
+
+          <div
+            class="admin-role-accordion"
+            :class="isRoleOpen({{ role_obj.id }}) ? 'is-open' : ''"
+            data-testid="admin-role-card-{{ role_obj.name }}"
+            data-role-name="{{ role_obj.name }}"
+          >
+            <button
+              type="button"
+              class="admin-role-accordion-trigger"
+              data-testid="role-accordion-trigger-{{ role_obj.name }}"
+              aria-expanded="{{ 'true' if is_initial_open else 'false' }}"
+              :aria-expanded="isRoleOpen({{ role_obj.id }}) ? 'true' : 'false'"
+              aria-controls="admin-role-panel-{{ role_obj.id }}"
+              @click="toggleRole({{ role_obj.id }})"
+            >
+              <div class="admin-role-summary-main">
+                <strong class="admin-role-title mono">{{ role_obj.name }}</strong>
+                <span class="admin-role-summary-desc">{{ role_obj.description or t("admin.role_no_desc") }}</span>
+              </div>
+
+              <div class="admin-role-summary-meta">
+                <span class="badge mono" data-testid="role-perm-count-{{ role_obj.name }}">
+                  {{ t("admin.role_permissions_count", count=ns.perm_cnt) }}
+                </span>
+                {% if not role_obj.allowed_plugin_types %}
+                  <span class="badge badge-ok">{{ t("admin.role_all_domains_badge") }}</span>
+                {% else %}
+                  {% for dom in role_obj.allowed_plugin_types %}
+                    <span class="badge badge-info mono">{{ dom }}</span>
+                  {% endfor %}
+                {% endif %}
+                <span class="badge admin-badge-muted mono">{{ t("admin.role_users_count", count=role_user_cnt) }}</span>
+                <span class="admin-role-chevron" :class="isRoleOpen({{ role_obj.id }}) ? 'is-open' : ''" aria-hidden="true">
+                  {{ icon("chevron-down", size=16) }}
+                </span>
+              </div>
+            </button>
+
+            <div
+              id="admin-role-panel-{{ role_obj.id }}"
+              data-testid="admin-role-panel-{{ role_obj.name }}"
+              class="admin-role-accordion-body"
+              x-show="isRoleOpen({{ role_obj.id }})"
+              {% if not is_initial_open %}style="display: none;" x-cloak{% endif %}
+            >
+              <form
+                action="/admin/roles/{{ role_obj.id }}/update"
+                method="POST"
+                hx-post="/admin/roles/{{ role_obj.id }}/update"
+                hx-target="#admin-pane-roles"
+                hx-swap="innerHTML"
+                class="admin-role-editor-form"
+              >
+                <div class="field-group" style="margin-block-end: 14px;">
+                  <label for="role-desc-{{ role_obj.id }}">{{ t("admin.role_desc_label") }}</label>
+                  <input type="text" id="role-desc-{{ role_obj.id }}" name="description" value="{{ role_obj.description }}" maxlength="255">
+                </div>
+
+                <div style="margin-block-end: 14px;">
+                  <div class="admin-role-section-label">
+                    {{ t("admin.role_permissions_label") }}
+                  </div>
+                  <div class="admin-perm-groups-grid" data-testid="role-perm-groups-{{ role_obj.name }}">
+                    {% for grp in permission_groups %}
+                      {% set gns = namespace(active=0) %}
+                      {% for p in grp.permissions %}
+                        {% if p in raw_perms or p in locked_admin_perms %}
+                          {% set gns.active = gns.active + 1 %}
+                        {% endif %}
+                      {% endfor %}
+                      <div class="admin-perm-group-card" data-perm-group="{{ grp.key }}">
+                        <div class="admin-perm-group-header">
+                          <span class="admin-perm-group-title">
+                            {{ icon(grp.icon, size=14) }}
+                            <span>{{ t(grp.label_key) }}</span>
+                          </span>
+                          <span class="admin-perm-group-counter mono">{{ gns.active }}/{{ grp.permissions | length }}</span>
+                        </div>
+                        <div class="admin-perm-chip-grid">
+                          {% for perm in grp.permissions %}
+                            {% set is_locked_admin_perm = (perm in locked_admin_perms) %}
+                            <label class="admin-perm-chip mono">
+                              <input
+                                type="checkbox"
+                                name="permissions"
+                                value="{{ perm }}"
+                                {% if perm in raw_perms or is_locked_admin_perm %}checked{% endif %}
+                                {% if is_locked_admin_perm %}disabled{% endif %}
+                              >
+                              {% if is_locked_admin_perm %}
+                                <input type="hidden" name="permissions" value="{{ perm }}">
+                              {% endif %}
+                              <span>{{ perm }}</span>
+                            </label>
+                          {% endfor %}
+                        </div>
+                      </div>
+                    {% endfor %}
+                  </div>
+                  {% if role_obj.name == "admin" %}
+                    <p class="field-hint" style="margin-block-start: 8px;">{{ t("admin.role_admin_lock_hint") }}</p>
+                  {% endif %}
+                </div>
+
+                {% if role_obj.name != "admin" %}
+                  <div style="margin-block-end: 14px;">
+                    <div class="admin-role-section-label">
+                      {{ t("admin.role_allowed_plugins_label") }}
+                    </div>
+                    <div class="admin-perm-chip-grid">
+                      {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                        <label class="admin-perm-chip mono">
+                          <input
+                            type="checkbox"
+                            name="allowed_plugin_types"
+                            value="{{ dom }}"
+                            {% if role_obj.allowed_plugin_types and dom in role_obj.allowed_plugin_types %}checked{% endif %}
+                          >
+                          <span>{{ dom }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                  </div>
+                {% endif %}
+
+                <div class="admin-inline-edit-actions">
+                  <button
+                    type="button"
+                    class="btn admin-user-action-btn"
+                    @click="toggleRole({{ role_obj.id }})"
+                  >
+                    <span>{{ t("common.cancel") }}</span>
+                  </button>
+                  <button
+                    type="submit"
+                    class="btn btn-primary admin-user-action-btn"
+                    data-testid="save-role-btn-{{ role_obj.name }}"
+                    hx-disabled-elt="this"
+                  >
+                    {{ icon("check", size=14) }}
+                    <span>{{ t("admin.role_save_btn") }}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- On-Demand Create Role Modal -->
+    <div
+      class="project-modal-backdrop"
+      id="admin-create-role-modal"
+      data-testid="admin-create-role-modal"
+      x-ref="roleModalBackdrop"
+      x-show="createRoleOpen"
+      {% if not open_create_role_modal %}style="display: none;" x-cloak{% endif %}
+      @click.self="closeCreateRoleModal()"
+    >
+      <div
+        class="project-modal-dialog admin-create-role-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="admin-create-role-modal-title"
+      >
+        <div class="project-modal-header">
+          <h2 id="admin-create-role-modal-title" class="project-modal-title">
+            {{ icon("plus", size=16) }}
+            <span>{{ t("admin.role_create_heading") }}</span>
+          </h2>
+          <button
+            type="button"
+            class="btn btn-icon-compact project-modal-close"
+            id="close-create-role-modal-btn"
+            aria-label="{{ t('common.close') }}"
+            @click="closeCreateRoleModal()"
+          >
+            {{ icon("x", size=18) }}
+          </button>
+        </div>
+
+        <form
+          action="/admin/roles/create"
+          method="POST"
+          hx-post="/admin/roles/create"
+          hx-target="#admin-pane-roles"
+          hx-swap="innerHTML"
+          hx-indicator="#create-role-spinner"
+          id="admin-create-role-form"
+          class="admin-modal-form"
+        >
+          <div class="admin-modal-scroll-body">
+            {% if error_msg and open_create_role_modal %}
+              <div class="alert-banner alert-banner-amber" role="alert" style="margin-block-end: 14px;">
+                <strong style="display: inline-flex; align-items: center; gap: 6px;">
+                  {{ icon("alert-triangle", size=16) }}
+                  <span>{{ error_msg }}</span>
+                </strong>
+              </div>
+            {% endif %}
+
+            <div class="admin-modal-form-grid" style="margin-block-end: 14px;">
+              <div class="field-group">
+                <label for="new-role-name">{{ t("admin.role_name_label") }}</label>
+                <input
+                  type="text"
+                  id="new-role-name"
+                  x-ref="newRoleName"
+                  name="name"
+                  class="mono"
+                  required
+                  minlength="2"
+                  maxlength="64"
+                  placeholder="fasteners_lead"
+                >
+              </div>
+              <div class="field-group">
+                <label for="new-role-desc">{{ t("admin.role_desc_label") }}</label>
+                <input
+                  type="text"
+                  id="new-role-desc"
+                  name="description"
+                  maxlength="255"
+                  placeholder="Hardware & Fasteners Lead"
+                >
+              </div>
+            </div>
+
+            <div style="margin-block-end: 14px;">
+              <span class="admin-role-section-label">
+                {{ t("admin.role_permissions_label") }}
+              </span>
+              <div class="admin-perm-groups-grid">
+                {% for grp in permission_groups %}
+                  <div class="admin-perm-group-card" data-perm-group="{{ grp.key }}">
+                    <div class="admin-perm-group-header">
+                      <span class="admin-perm-group-title">
+                        {{ icon(grp.icon, size=14) }}
+                        <span>{{ t(grp.label_key) }}</span>
+                      </span>
+                    </div>
+                    <div class="admin-perm-chip-grid">
+                      {% for perm in grp.permissions %}
+                        <label class="admin-perm-chip mono">
+                          <input type="checkbox" name="permissions" value="{{ perm }}" {% if perm == "item:read" %}checked{% endif %}>
+                          <span>{{ perm }}</span>
+                        </label>
+                      {% endfor %}
+                    </div>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
+
+            <div>
+              <span style="display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-block-end: 6px;">
+                {{ t("admin.role_allowed_plugins_label") }}
+              </span>
+              <div class="admin-perm-chip-grid">
+                {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                  <label class="admin-perm-chip mono">
+                    <input type="checkbox" name="allowed_plugin_types" value="{{ dom }}">
+                    <span>{{ dom }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+
+          <div class="project-modal-footer admin-modal-pinned-footer">
+            <button
+              type="button"
+              class="btn"
+              id="cancel-create-role-btn"
+              style="min-block-size: var(--touch-min);"
+              @click="closeCreateRoleModal()"
+            >
+              {{ t("common.cancel") }}
+            </button>
+            <button
+              type="submit"
+              id="admin-create-role-btn"
+              class="btn btn-primary"
+              style="min-block-size: var(--touch-min);"
+              hx-disabled-elt="this"
+            >
+              <span id="create-role-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+              {{ icon("plus", size=15) }}
+              <span>{{ t("admin.role_create_btn") }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+{% endif %}

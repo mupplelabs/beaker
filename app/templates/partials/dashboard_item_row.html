@@ -1,79 +1,45 @@
-{% set attrs = s.item.attributes or {} %}
-<tr id="dash-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
-  <td class="td-card-main">
-    <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
-      {% if s.item.image_path %}
-        <img
-          src="{{ s.item.image_path }}"
-          alt="{{ s.item.name }}"
-          loading="lazy"
-          style="width: 38px; height: 38px; border-radius: var(--radius-sm); object-fit: cover; background: var(--bg-editor); border: 1px solid var(--border); flex-shrink: 0;"
-        >
+<div
+  id="dash-item-row-{{ s.item.id }}"
+  class="dash-calm-row clickable-row"
+  @click="if (!$event.target.closest('button, form, a')) openItemDrawer({{ s.item.id }})"
+>
+  <div class="dash-row-main">
+    <a
+      href="/items/{{ s.item.id }}"
+      class="dash-row-title"
+      @click.prevent="openItemDrawer({{ s.item.id }})"
+    >{{ s.item.name }}</a>
+    <div class="dash-row-meta mono">
+      {% if s.stocks %}
+        <a href="/locations/{{ s.stocks[0][1].id }}" title="{{ s.stocks[0][2] }}">{{ s.stocks[0][1].name }}</a>{% if (s.stocks | length) > 1 %} (+{{ (s.stocks | length) - 1 }}){% endif %}
+      {% else %}
+        <span>{{ t("dashboard.unassigned_bin") }}</span>
       {% endif %}
-      <div style="min-width: 0;">
-        <a
-          href="/items/{{ s.item.id }}"
-          @click.prevent="openItemDrawer({{ s.item.id }})"
-          style="font-weight: 700; color: var(--text-bright); text-decoration: none; display: block; word-break: break-word;"
-        >
-          {{ s.item.name }}
-        </a>
-        <div style="display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 3px; font-size: 0.75rem; color: var(--text-secondary);">
-          <span class="mono">{{ s.item.code }}</span>
-          {% if attrs.get("value") %}
-            <span class="tech-chip">{{ attrs.get("value") }}</span>
-          {% endif %}
-          {% if attrs.get("package") %}
-            <span class="tech-chip tech-chip-footprint">{{ attrs.get("package") }}</span>
-          {% endif %}
-        </div>
-      </div>
+      · <span>{{ s.item.code }}</span>
     </div>
-  </td>
+  </div>
 
-  <td class="td-card-bin">
-    {% if s.stocks %}
-      <a
-        href="/locations/{{ s.stocks[0][1].id }}"
-        class="bin-chip badge mono"
-        style="text-decoration: none; color: var(--cyan);"
-        title="{{ s.stocks[0][2] }}"
-      >
-        {{ s.stocks[0][1].name }}
-      </a>
-      {% if (s.stocks | length) > 1 %}
-        <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">+{{ (s.stocks | length) - 1 }}</span>
-      {% endif %}
-    {% else %}
-      <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
-    {% endif %}
-  </td>
+  <div class="dash-row-aside">
+    <span class="dash-row-qty mono {% if s.is_low_stock %}is-low{% endif %}">
+      {{ s.total_quantity | qty }} {{ s.item.unit }}
+    </span>
 
-  <td class="num-col td-card-stock">
-    <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
-    {% if s.item.restock_status.value == "ORDERED" %}
-      <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
-    {% elif s.is_low_stock %}
-      <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
-    {% endif %}
-  </td>
-
-  <td class="td-card-actions">
-    {% if s.stocks or s.unassigned_quantity > 0 %}
+    {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
       {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
-      <div style="display: flex; justify-content: flex-end; gap: 8px;">
+      <div class="dash-row-steppers">
         <form
           method="POST"
           action="/stocks/adjust"
           hx-post="/stocks/adjust"
           hx-target="#dash-item-row-{{ s.item.id }}"
           hx-swap="outerHTML"
+          style="margin: 0;"
         >
           <input type="hidden" name="item_id" value="{{ s.item.id }}">
           <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
           <input type="hidden" name="delta" value="-1">
           <input type="hidden" name="view_mode" value="dashboard_row">
-          <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-1 {{ s.item.name }}">−1</button>
+          <button type="submit" class="btn dash-row-stepper-btn" aria-label="-1 {{ s.item.name }}">−1</button>
         </form>
 
         <form
@@ -82,24 +48,23 @@
           hx-post="/stocks/adjust"
           hx-target="#dash-item-row-{{ s.item.id }}"
           hx-swap="outerHTML"
+          style="margin: 0;"
         >
           <input type="hidden" name="item_id" value="{{ s.item.id }}">
           <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
           <input type="hidden" name="delta" value="1">
           <input type="hidden" name="view_mode" value="dashboard_row">
-          <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+1 {{ s.item.name }}">+1</button>
+          <button type="submit" class="btn dash-row-stepper-btn" aria-label="+1 {{ s.item.name }}">+1</button>
         </form>
       </div>
     {% else %}
-      <div style="display: flex; justify-content: flex-end;">
-        <a
-          href="/items/{{ s.item.id }}"
-          class="btn btn-icon-compact"
-          title="{{ t('inventory.inspect_btn') }}"
-          aria-label="{{ t('inventory.inspect_btn') }}"
-          @click.prevent="openItemDrawer({{ s.item.id }})"
-        >{{ icon("arrow-right", size=16) }}</a>
-      </div>
+      <a
+        href="/items/{{ s.item.id }}"
+        class="btn dash-row-stepper-btn"
+        title="{{ t('inventory.inspect_btn') }}"
+        aria-label="{{ t('inventory.inspect_btn') }}"
+        @click.prevent="openItemDrawer({{ s.item.id }})"
+      >{{ icon("arrow-right", size=15) }}</a>
     {% endif %}
-  </td>
-</tr>
+  </div>
+</div>

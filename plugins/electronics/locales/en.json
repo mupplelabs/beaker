@@ -92,9 +92,26 @@
       "col_rc": "R / C Pair",
       "col_fc": "Actual fc & Error"
     },
+    "pcb_inspector": {
+      "name": "PCB Inspector",
+      "description": "Decompose development boards & PCBs into onboard ICs, regulators, and passives with stock availability check",
+      "query_label": "Board Model or Onboard Markings",
+      "photo_btn": "Attach PCB Photo (Optional)",
+      "inspect_btn": "Inspect Sub-Components",
+      "board_label": "Inspected Assembly",
+      "spare_coverage": "Spares in Stock",
+      "not_in_stock": "0 in stock",
+      "empty_hint": "Enter IC markings (e.g. AMS1117-3.3 CH340G 100nF) or pick a board preset."
+    },
     "smd_marking_lookup": {
       "name": "SMD Marking Codes",
       "description": "3-digit, 4-digit, R-decimal, EIA-96 (1%) resistor and MLCC capacitor code reference"
     }
+  },
+  "interop": {
+    "partdb_export_title": "Standard Interchange Export (CSV / JSON)",
+    "partdb_export_desc": "Export electronics & workshop inventory in standardized component interchange schema (Name, Footprint, Storage location, Instock, MPN).",
+    "partdb_csv_btn": "Interchange CSV",
+    "partdb_json_btn": "Interchange JSON"
   }
 }

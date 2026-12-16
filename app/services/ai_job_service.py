@@ -25,6 +25,7 @@ class AiCaptureJob:
     stage: Literal["preparing", "calling_llm", "matching_footprints", "completed", "cancelled", "failed"] = "preparing"
     progress_pct: int = 15
     prompt_text: str = ""
+    plugin_type: str = "electronics"
     storage_location_id: int | None = None
     target_language: Literal["en", "de"] = "en"
     staged_image_url: str | None = None
@@ -68,6 +69,7 @@ class AiCaptureJob:
             "elapsed_ms": self.elapsed_ms,
             "elapsed_seconds": self.elapsed_seconds,
             "prompt_text": self.prompt_text,
+            "plugin_type": self.plugin_type,
             "storage_location_id": self.storage_location_id,
             "staged_image_url": self.staged_image_url,
             "error_message": self.error_message,
@@ -90,6 +92,7 @@ class AiCaptureJob:
             "stage": self.stage,
             "progress_pct": self.progress_pct,
             "prompt_text": self.prompt_text,
+            "plugin_type": self.plugin_type,
             "storage_location_id": self.storage_location_id,
             "target_language": self.target_language,
             "staged_image_url": self.staged_image_url,
@@ -209,6 +212,7 @@ class AiCaptureJob:
                 stage=stage_lit,
                 progress_pct=int(data.get("progress_pct") or 100),
                 prompt_text=str(data.get("prompt_text") or ""),
+                plugin_type=str(data.get("plugin_type") or (outcome.result.plugin_type if outcome else "electronics") or "electronics"),
                 storage_location_id=(
                     int(data["storage_location_id"])
                     if data.get("storage_location_id") is not None
@@ -361,6 +365,7 @@ class AiJobService:
         *,
         user_id: int,
         prompt_text: str = "",
+        plugin_type: str = "electronics",
         storage_location_id: int | None = None,
         target_language: Literal["en", "de"] = "en",
         staged_image_url: str | None = None,
@@ -372,6 +377,7 @@ class AiJobService:
         cls.mark_consumed_for_user(user_id)
         now_m = time.monotonic()
         job_id = outcome.job_id or uuid.uuid4().hex[:12]
+        eff_plugin = (outcome.result.plugin_type if outcome and outcome.result else plugin_type) or "electronics"
         job = AiCaptureJob(
             job_id=job_id,
             user_id=user_id,
@@ -379,6 +385,7 @@ class AiJobService:
             stage="completed",
             progress_pct=100,
             prompt_text=prompt_text,
+            plugin_type=eff_plugin,
             storage_location_id=storage_location_id,
             target_language=target_language,
             staged_image_url=staged_image_url,
@@ -425,6 +432,7 @@ class AiJobService:
         *,
         user_id: int,
         prompt_text: str = "",
+        plugin_type: str = "electronics",
         storage_location_id: int | None = None,
         target_language: Literal["en", "de"] = "en",
         staged_image_url: str | None = None,
@@ -453,6 +461,7 @@ class AiJobService:
             stage="calling_llm",
             progress_pct=35,
             prompt_text=prompt_text,
+            plugin_type=(plugin_type or "electronics").strip().lower() or "electronics",
             storage_location_id=storage_location_id,
             target_language=target_language,
             staged_image_url=staged_image_url,
@@ -489,6 +498,8 @@ class AiJobService:
                 override_kwargs["provider_override"] = provider_override
             if model_override:
                 override_kwargs["model_override"] = model_override
+            if job.plugin_type and job.plugin_type != "electronics":
+                override_kwargs["plugin_type"] = job.plugin_type
             async with session_factory() as bg_session:
                 outcome = await LLMService.capture_multimodal(
                     session=bg_session,
@@ -503,6 +514,8 @@ class AiJobService:
 
             job.stage = "matching_footprints"
             job.progress_pct = 88
+            if outcome.result and outcome.result.plugin_type:
+                job.plugin_type = outcome.result.plugin_type
             fp_srv = get_footprint_service()
             fp_resolved = fp_srv.resolve_one(
                 outcome.result.attributes.get("footprint")

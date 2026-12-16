@@ -1,0 +1,43 @@
+<!-- 6. Optional Core Widget: Pinned Workbench Tools (pinned_tools) -->
+<section class="panel dash-widget-card" aria-label="{{ w.name }}">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("calculator", size=18) }}
+        <span>{{ w.name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ w.description }}</p>
+    </div>
+    <button
+      type="button"
+      class="btn btn-icon-compact"
+      @click="openToolsDrawer()"
+      title="{{ t('nav.tools_drawer') }}"
+    >
+      {{ icon("arrow-up-right", size=18) }}
+    </button>
+  </div>
+
+  {% if pinned_workbench_tools %}
+    <div class="dash-pinned-tools-grid">
+      {% for ptool in pinned_workbench_tools %}
+        <button
+          type="button"
+          class="btn dash-pinned-tool-btn"
+          @click="openToolsDrawer('{{ ptool.id }}')"
+          data-pinned-tool="{{ ptool.id }}"
+        >
+          {{ icon(ptool.icon, size=17) }}
+          <div style="text-align: start; min-inline-size: 0;">
+            <strong style="display: block; font-size: 0.86rem; color: var(--text-bright);">{{ ptool.name }}</strong>
+            <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">{{ ptool.domain_label }}</span>
+          </div>
+        </button>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="dash-empty-state">
+      <span>{{ t("dashboard.pinned_tools_empty") }}</span>
+    </div>
+  {% endif %}
+</section>

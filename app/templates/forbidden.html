@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ t("rbac.forbidden_heading") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<section
+  class="panel"
+  data-testid="rbac-forbidden-view"
+  data-error-detail="{{ forbidden_detail }}"
+  style="max-inline-size: 640px; margin: 28px auto; text-align: center; padding: 32px 24px;"
+>
+  <div style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: rgba(244, 63, 94, 0.14); color: var(--rose); margin-bottom: 14px;">
+    {{ icon("alert-triangle", size=24) }}
+  </div>
+
+  <h1 style="margin: 0 0 8px; font-size: 1.3rem; color: var(--text-bright);">
+    {{ t("rbac.forbidden_heading") }}
+  </h1>
+
+  <p style="margin: 0 0 14px; font-size: 0.92rem; color: var(--text-secondary);">
+    {% if required_permission %}
+      {{ t("rbac.toast_missing_permission", permission=required_permission) }}
+    {% else %}
+      {{ t("rbac.forbidden_body") }}
+    {% endif %}
+  </p>
+
+  {% if forbidden_detail %}
+    <div style="margin-bottom: 18px;">
+      <span class="badge badge-danger mono">{{ forbidden_detail }}</span>
+    </div>
+  {% endif %}
+
+  <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+    <a href="/" class="btn btn-primary">
+      {{ icon("layout-dashboard", size=16) }}
+      <span>{{ t("rbac.back_to_dashboard") }}</span>
+    </a>
+    <a href="/inventory?domain=electronics" class="btn">
+      {{ icon("package", size=16) }}
+      <span>{{ t("nav.inventory") }}</span>
+    </a>
+  </div>
+</section>
+{% endblock %}

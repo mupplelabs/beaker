@@ -1,3 +1,4 @@
+{% if can('item:create') %}
 {% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
 {% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
 {% set eff_locs = locations if (locations is defined and locations) else [] %}
@@ -20,6 +21,7 @@
   {% if ai_job_running %}x-cloak{% endif %}
   {% endif %}
   data-user-id="{{ current_user.id if current_user is defined else 1 }}"
+  data-capture-domain="{{ capture_domain | default('electronics') }}"
   data-auto-submit-photo="true"
   data-auto-llm-empty="{{ 'true' if eff_auto_llm_empty else 'false' }}"
   data-initial-mode="{{ eff_initial_mode }}"
@@ -86,6 +88,35 @@
     </div>
   </div>
 
+  <!-- Domain / Plugin Switcher: [ Elektronik | Eisenwaren / Schrauben | Filament | Literatur ] -->
+  <div
+    class="capture-domain-switcher"
+    data-testid="capture-step1-domain-switcher"
+    role="radiogroup"
+    aria-label="{{ t('capture.domain_switcher_label') }}"
+  >
+    {% for dom_key, dom_icon, dom_label in [
+      ("electronics", "cpu", t("nav.domain_electronics")),
+      ("fasteners", "wrench", t("capture.domain_fasteners_short")),
+      ("filament", "spool", t("nav.domain_filaments")),
+      ("literature", "book-open", t("nav.domain_literature"))
+    ] %}
+      <button
+        type="button"
+        role="radio"
+        data-testid="capture-step1-domain-{{ dom_key }}"
+        class="capture-domain-pill {{ 'is-active' if (capture_domain | default('electronics')) == dom_key else '' }}"
+        :class="{ 'is-active': captureDomain === '{{ dom_key }}' }"
+        :aria-checked="(captureDomain === '{{ dom_key }}').toString()"
+        :disabled="aiJobRunning"
+        @click="setCaptureDomain('{{ dom_key }}')"
+      >
+        {{ icon(dom_icon, size=15) }}
+        <span>{{ dom_label }}</span>
+      </button>
+    {% endfor %}
+  </div>
+
   {% if not in_capture_stage %}
     <div
       class="alert-banner alert-banner-resume"
@@ -124,6 +155,7 @@
     x-show="inputMode !== 'manual'"
   >
     <fieldset class="capture-locked-fieldset" :disabled="aiJobRunning" {% if ai_job_running %}disabled{% endif %}>
+      <input type="hidden" name="plugin_type" value="{{ capture_domain | default('electronics') }}" :value="captureDomain">
       <input type="hidden" name="webcam_image_base64" :value="inputMode === 'photo' ? webcamDataUrl : ''">
       <input type="hidden" name="prescan_resistors_json" :value="inputMode === 'photo' ? preScanJson : ''">
       <input type="hidden" name="prescan_only" :value="inputMode === 'photo' ? preScanOnlyFlag : ''">
@@ -328,6 +360,7 @@
       enctype="multipart/form-data"
     >
       <input type="hidden" name="approve_new_category" value="true">
+      <input type="hidden" name="plugin_type" value="{{ capture_domain | default('electronics') }}" :value="captureDomain">
 
       <div class="field-group" style="margin-block-end: 12px;">
         <label for="manual-item-name">{{ t("capture.field_name") }} *</label>
@@ -352,7 +385,7 @@
         >
       </div>
 
-      <div class="footprint-light-card" style="margin-block-end: 12px;">
+      <div class="footprint-light-card" x-show="captureDomain !== 'fasteners'" style="margin-block-end: 12px;">
         <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
           <img
             x-show="manualFpImg"
@@ -450,3 +483,4 @@
     </form>
   </div>
 </section>
+{% endif %}
