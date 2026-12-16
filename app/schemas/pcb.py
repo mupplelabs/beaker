@@ -48,6 +48,35 @@ def normalize_silkscreen_kind(raw: Any, label: str = "") -> SilkscreenMarkerKind
     return "label"
 
 
+DiagnosticStatus = Literal["untested", "ok", "warning", "fault"]
+VALID_DIAGNOSTIC_STATUSES: tuple[str, ...] = ("untested", "ok", "warning", "fault")
+
+BoxAnnotationKind = Literal["component", "test_point", "marker"]
+VALID_BOX_KINDS: tuple[str, ...] = ("component", "test_point", "marker")
+
+
+def normalize_diagnostic_status(raw: Any) -> DiagnosticStatus:
+    norm = str(raw or "").strip().lower()
+    if norm == "warn":
+        return "warning"
+    if norm in VALID_DIAGNOSTIC_STATUSES:
+        return norm  # type: ignore[return-value]
+    return "untested"
+
+
+def normalize_box_kind(raw: Any, designator: str = "") -> BoxAnnotationKind:
+    norm = str(raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if norm in ("testpoint", "test_point", "tp", "probe"):
+        return "test_point"
+    if norm in ("marker", "manual", "note"):
+        return "marker"
+    if norm in VALID_BOX_KINDS:
+        return norm  # type: ignore[return-value]
+    if (designator or "").strip().upper().startswith("TP"):
+        return "test_point"
+    return "component"
+
+
 class PcbNormalizedBox(BaseModel):
     """Normalized [0.0..1.0] bounding box on the PCB photo."""
 
@@ -61,16 +90,16 @@ class PcbNormalizedBox(BaseModel):
     def normalized_dict(self) -> dict[str, float]:
         x0 = _clamp01(self.xmin, 0.1)
         y0 = _clamp01(self.ymin, 0.1)
-        x1 = _clamp01(self.xmax, min(1.0, x0 + 0.12))
-        y1 = _clamp01(self.ymax, min(1.0, y0 + 0.12))
-        if x1 <= x0 + 0.01:
-            x1 = min(1.0, x0 + 0.08)
-            if x1 <= x0 + 0.01:
-                x0 = max(0.0, x1 - 0.08)
-        if y1 <= y0 + 0.01:
-            y1 = min(1.0, y0 + 0.08)
-            if y1 <= y0 + 0.01:
-                y0 = max(0.0, y1 - 0.08)
+        x1 = _clamp01(self.xmax, min(1.0, x0 + 0.06))
+        y1 = _clamp01(self.ymax, min(1.0, y0 + 0.06))
+        if x1 <= x0 + 0.003:
+            x1 = min(1.0, x0 + 0.025)
+            if x1 <= x0 + 0.003:
+                x0 = max(0.0, x1 - 0.025)
+        if y1 <= y0 + 0.003:
+            y1 = min(1.0, y0 + 0.025)
+            if y1 <= y0 + 0.003:
+                y0 = max(0.0, y1 - 0.025)
         return {
             "xmin": round(x0, 4),
             "ymin": round(y0, 4),
@@ -162,6 +191,52 @@ class PcbAnalysisSaveRequest(BaseModel):
     trace_overlays: list[PcbTraceOverlay] = Field(default_factory=list)
     notes_md: str | None = Field(default=None, max_length=20000)
     analysis_source: str = Field(default="vision_llm", max_length=32)
+    viewport_state: dict[str, Any] | None = None
+
+
+class PcbRoiRect(BaseModel):
+    """Normalized [0.0..1.0] viewport region-of-interest on the full PCB image."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    x: float = Field(default=0.0, ge=0.0, le=1.0)
+    y: float = Field(default=0.0, ge=0.0, le=1.0)
+    w: float = Field(default=1.0, gt=0.0, le=1.0)
+    h: float = Field(default=1.0, gt=0.0, le=1.0)
+
+    def normalized_roi(self) -> dict[str, float]:
+        rx = _clamp01(self.x, 0.0)
+        ry = _clamp01(self.y, 0.0)
+        rx = min(rx, 0.96)
+        ry = min(ry, 0.96)
+        rw = max(0.04, min(1.0 - rx, _clamp01(self.w, 0.5)))
+        rh = max(0.04, min(1.0 - ry, _clamp01(self.h, 0.5)))
+        return {
+            "x": round(rx, 4),
+            "y": round(ry, 4),
+            "w": round(rw, 4),
+            "h": round(rh, 4),
+        }
+
+
+class PcbRegionAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    analysis_id: int | None = None
+    image_path: str | None = Field(default=None, max_length=512)
+    image_data_url: str | None = None
+    crop_data_url: str | None = None
+    roi: PcbRoiRect = Field(default_factory=PcbRoiRect)
+    board_query: str = Field(default="", max_length=500)
+    existing_components: list[dict[str, Any]] | None = None
+    existing_silkscreen_markers: list[dict[str, Any]] | None = None
+
+
+class PcbSessionViewportRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    analysis_id: int | None = None
+    viewport_state: dict[str, Any] = Field(default_factory=dict)
 
 
 class PcbAddToInventoryRequest(BaseModel):

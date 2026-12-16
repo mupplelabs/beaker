@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import uuid
 from typing import Any
 
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +20,7 @@ from app.models import (
     PcbAnalysis,
     Project,
     StorageLocation,
+    SystemSetting,
     TransactionReason,
     utcnow,
 )
@@ -26,8 +29,11 @@ from app.schemas.pcb import (
     PcbAddToInventoryRequest,
     PcbAnalysisSaveRequest,
     PcbNormalizedBox,
+    PcbRegionAnalyzeRequest,
     PcbTraceOverlay,
     PcbVisionAnalysisSchema,
+    normalize_box_kind,
+    normalize_diagnostic_status,
     normalize_silkscreen_kind,
 )
 from app.services.auth_service import CurrentUserContext
@@ -54,6 +60,66 @@ PCB_VISION_SYSTEM_PROMPT = (
     "(such as 'BOOT', 'EN', 'RST', '3V3', '5V', 'GND', 'TX0', 'RX0', 'SDA', 'SCL', 'TP1', 'JP1', 'Rev 1.2') with `kind` "
     "('pin' | 'power' | 'test_point' | 'revision' | 'jumper' | 'label') and normalized [0.0..1.0] bounding box (`ymin`, `xmin`, `ymax`, `xmax`)."
 )
+
+
+PCB_ROI_VISION_SYSTEM_PROMPT = (
+    "You are BEAKER PCB Inspector Zoom-Region (ROI) Micro-Analyzer. "
+    "The provided image is a high-resolution zoomed-in crop of a specific region on a PCB. "
+    "Focus exclusively on missed micro-details inside this cropped region:\n"
+    "1. Test points & probe pads (`TP1`, `TP_VCC`, gold test pads, jumper pads).\n"
+    "2. Small SMD components (`0402`/`0603`/`0805` resistors, decoupling capacitors, SOT-23 transistors/diodes, crystal oscillators, ICs).\n"
+    "3. Fine silkscreen labels, pin numbers, rail markings (`3V3`, `5V`, `GND`, `SDA`, `SCL`, `TX`, `RX`, `RST`, `BOOT`).\n"
+    "Return normalized [0.0..1.0] bounding boxes (`ymin`, `xmin`, `ymax`, `xmax`) RELATIVE TO THIS CROPPED IMAGE."
+)
+
+
+def _bbox_iou(a: dict[str, float], b: dict[str, float]) -> float:
+    ix0 = max(float(a.get("xmin", 0.0)), float(b.get("xmin", 0.0)))
+    iy0 = max(float(a.get("ymin", 0.0)), float(b.get("ymin", 0.0)))
+    ix1 = min(float(a.get("xmax", 0.0)), float(b.get("xmax", 0.0)))
+    iy1 = min(float(a.get("ymax", 0.0)), float(b.get("ymax", 0.0)))
+    iw = max(0.0, ix1 - ix0)
+    ih = max(0.0, iy1 - iy0)
+    inter = iw * ih
+    if inter <= 0.0:
+        return 0.0
+    area_a = max(
+        1e-6,
+        (float(a.get("xmax", 0.0)) - float(a.get("xmin", 0.0)))
+        * (float(a.get("ymax", 0.0)) - float(a.get("ymin", 0.0))),
+    )
+    area_b = max(
+        1e-6,
+        (float(b.get("xmax", 0.0)) - float(b.get("xmin", 0.0)))
+        * (float(b.get("ymax", 0.0)) - float(b.get("ymin", 0.0))),
+    )
+    return inter / max(1e-6, area_a + area_b - inter)
+
+
+def _bbox_center_dist(a: dict[str, float], b: dict[str, float]) -> float:
+    acx = (float(a.get("xmin", 0.0)) + float(a.get("xmax", 0.0))) * 0.5
+    acy = (float(a.get("ymin", 0.0)) + float(a.get("ymax", 0.0))) * 0.5
+    bcx = (float(b.get("xmin", 0.0)) + float(b.get("xmax", 0.0))) * 0.5
+    bcy = (float(b.get("ymin", 0.0)) + float(b.get("ymax", 0.0))) * 0.5
+    return math.hypot(acx - bcx, acy - bcy)
+
+
+def transform_roi_bbox_to_board(local_box: dict[str, Any], roi: dict[str, float]) -> dict[str, float]:
+    """Project an ROI-local [0..1] bounding box back onto full-board [0..1] coordinates."""
+    rx = float(roi.get("x", 0.0))
+    ry = float(roi.get("y", 0.0))
+    rw = float(roi.get("w", 1.0))
+    rh = float(roi.get("h", 1.0))
+    lx0 = max(0.0, min(1.0, float(local_box.get("xmin", 0.1))))
+    ly0 = max(0.0, min(1.0, float(local_box.get("ymin", 0.1))))
+    lx1 = max(lx0 + 0.01, min(1.0, float(local_box.get("xmax", min(1.0, lx0 + 0.12)))))
+    ly1 = max(ly0 + 0.01, min(1.0, float(local_box.get("ymax", min(1.0, ly0 + 0.12)))))
+    return PcbNormalizedBox(
+        xmin=rx + lx0 * rw,
+        ymin=ry + ly0 * rh,
+        xmax=rx + lx1 * rw,
+        ymax=ry + ly1 * rh,
+    ).normalized_dict()
 
 
 def _build_pcb_openai_schema() -> dict[str, Any]:
@@ -551,9 +617,17 @@ def _normalize_component_dict(raw: dict[str, Any], idx: int) -> dict[str, Any]:
     value = str(raw.get("value") or "").strip()[:80] or None
     role = str(raw.get("role") or "Onboard Component").strip()[:240]
     ocr_text = str(raw.get("ocr_text") or "").strip()[:400]
-    notes = str(raw.get("notes") or "").strip()[:2000]
+    notes = str(raw.get("notes") or raw.get("note") or "").strip()[:2000]
     datasheet_url = str(raw.get("datasheet_url") or "").strip()[:500] or None
     query = str(raw.get("query") or mpn or value or part_name).strip()[:120]
+    box_kind = normalize_box_kind(
+        raw.get("box_kind") or raw.get("component_class"),
+        designator=designator,
+    )
+    measured_voltage = str(raw.get("measured_voltage") or raw.get("voltage") or "").strip()[:64]
+    measured_resistance = str(raw.get("measured_resistance") or raw.get("resistance") or "").strip()[:64]
+    signal_note = str(raw.get("signal_note") or raw.get("signal") or "").strip()[:120]
+    status = normalize_diagnostic_status(raw.get("status") or raw.get("diag"))
 
     p_kind = str(raw.get("passive_kind") or "").strip().lower()
     if p_kind not in ("resistor", "capacitor"):
@@ -608,9 +682,14 @@ def _normalize_component_dict(raw: dict[str, Any], idx: int) -> dict[str, Any]:
         "role": role,
         "ocr_text": ocr_text,
         "passive_kind": p_kind,
+        "box_kind": box_kind,
         "query": query,
         "confidence": conf,
         "bbox": box,
+        "measured_voltage": measured_voltage,
+        "measured_resistance": measured_resistance,
+        "signal_note": signal_note,
+        "status": status,
         "notes": notes,
         "datasheet_url": datasheet_url,
         "matched_item_id": matched_item_id,
@@ -765,6 +844,401 @@ def extract_offline_pcb_analysis(board_query: str) -> tuple[str, str | None, str
 
 class PcbInspectorService:
     """PCB Inspector v2: Vision-LLM board analysis, silkscreen jump-marks, manual trace overlays & stock sync."""
+
+    @staticmethod
+    def _active_session_key(user_id: int) -> str:
+        eff_uid = user_id if user_id > 0 else 1
+        return f"pcb_inspector.active_session.{eff_uid}"
+
+    @classmethod
+    async def set_active_session(
+        cls,
+        session: AsyncSession,
+        user_id: int,
+        analysis_id: int | None,
+        viewport_state: dict[str, Any] | None = None,
+    ) -> None:
+        if user_id < 0:
+            return
+        eff_uid = user_id if user_id > 0 else 1
+        key = cls._active_session_key(eff_uid)
+        existing = await session.get(SystemSetting, key)
+        if analysis_id is None:
+            if existing is not None:
+                await session.delete(existing)
+                await session.commit()
+            return
+
+        keep_vp: dict[str, Any] | None = viewport_state
+        if (
+            keep_vp is None
+            and existing is not None
+            and isinstance(existing.value_json, dict)
+            and existing.value_json.get("analysis_id") == analysis_id
+        ):
+            prev_vp = existing.value_json.get("viewport_state")
+            if isinstance(prev_vp, dict):
+                keep_vp = prev_vp
+
+        payload: dict[str, Any] = {
+            "analysis_id": int(analysis_id),
+            "viewport_state": keep_vp or {},
+            "updated_at": utcnow().isoformat(),
+        }
+        if existing is None:
+            session.add(
+                SystemSetting(
+                    key=key,
+                    value_json=payload,
+                    is_secret=False,
+                    updated_by_user_id=eff_uid,
+                )
+            )
+        else:
+            existing.value_json = payload
+            existing.updated_by_user_id = eff_uid
+            existing.updated_at = utcnow()
+            session.add(existing)
+        await session.commit()
+
+    @classmethod
+    async def clear_active_session(cls, session: AsyncSession, user_id: int) -> None:
+        await cls.set_active_session(session, user_id, None)
+
+    @classmethod
+    async def get_active_session_state(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> tuple[PcbAnalysis | None, dict[str, Any]]:
+        if current_user.role.name == "guest":
+            return None, {}
+        eff_uid = current_user.id if current_user.id > 0 else 1
+        key = cls._active_session_key(eff_uid)
+        row = await session.get(SystemSetting, key)
+        if row is None or not isinstance(row.value_json, dict):
+            return None, {}
+        raw_aid = row.value_json.get("analysis_id")
+        if not isinstance(raw_aid, int):
+            return None, {}
+        rec = await session.get(PcbAnalysis, raw_aid)
+        if rec is None or not await cls.can_view_analysis(session, rec, current_user):
+            await session.delete(row)
+            await session.commit()
+            return None, {}
+        vp = row.value_json.get("viewport_state")
+        return rec, (vp if isinstance(vp, dict) else {})
+
+    @staticmethod
+    def _crop_board_roi_jpeg(full_image_bytes: bytes, roi: dict[str, float]) -> bytes:
+        with Image.open(io.BytesIO(full_image_bytes)) as raw_img:
+            transposed = ImageOps.exif_transpose(raw_img)
+            rgb = transposed.convert("RGB")
+            iw, ih = rgb.size
+            left = max(0, min(iw - 2, int(round(roi["x"] * iw))))
+            top = max(0, min(ih - 2, int(round(roi["y"] * ih))))
+            right = max(left + 2, min(iw, int(round((roi["x"] + roi["w"]) * iw))))
+            bottom = max(top + 2, min(ih, int(round((roi["y"] + roi["h"]) * ih))))
+            cropped = rgb.crop((left, top, right, bottom))
+            cw, ch = cropped.size
+            max_edge = max(cw, ch)
+            if max_edge > ImageService.MAX_EDGE_PX:
+                scale = ImageService.MAX_EDGE_PX / float(max_edge)
+                cropped = cropped.resize(
+                    (max(1, int(round(cw * scale))), max(1, int(round(ch * scale)))),
+                    Image.Resampling.LANCZOS,
+                )
+            out = io.BytesIO()
+            cropped.save(out, format="JPEG", quality=92, optimize=True)
+            return out.getvalue()
+
+    @classmethod
+    async def _try_vision_llm_roi_analysis(
+        cls,
+        session: AsyncSession,
+        *,
+        board_query: str,
+        crop_bytes: bytes | None,
+        roi: dict[str, float],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+        if not crop_bytes:
+            return None
+        try:
+            llm_cfg = await SettingsService.get_effective_llm_config(session)
+            if (
+                llm_cfg.provider == "openai_compatible"
+                and "localhost:1234" in (llm_cfg.base_url or "")
+                and (llm_cfg.api_key in ("", "not-needed"))
+            ):
+                return None
+
+            compressed = ImageService.normalize_and_compress(
+                crop_bytes,
+                max_edge=ImageService.MAX_EDGE_PX,
+                quality=92,
+            )
+            user_prompt = (
+                f"Zoomed-in PCB region ROI (x={roi['x']:.3f}, y={roi['y']:.3f}, w={roi['w']:.3f}, h={roi['h']:.3f}). "
+                f"Board context: {board_query or 'High-resolution PCB micro-inspection'}.\n"
+                "Identify missed test points (TP*), small SMD passives/ICs, and silkscreen markings inside this crop. "
+                "Return [0.0..1.0] bounding boxes relative to this cropped image."
+            )
+            raw_json = await LLMService.call_structured_json(
+                session,
+                system_prompt=PCB_ROI_VISION_SYSTEM_PROMPT,
+                user_text=user_prompt,
+                openai_schema=_build_pcb_openai_schema(),
+                gemini_schema=_build_pcb_gemini_schema(),
+                schema_name="BeakerPcbRoiInspection",
+                tail_instruction=(
+                    "Output strictly valid raw JSON with keys `board_title`, `board_revision`, `board_summary`, "
+                    "`components`, and `silkscreen_markers` (coordinates normalized [0..1] to this cropped image)."
+                ),
+                image_bytes=compressed.jpeg_bytes,
+                mime_type=compressed.mime_type,
+                job_id=f"pcb-roi-{uuid.uuid4().hex[:10]}",
+            )
+            parsed = PcbVisionAnalysisSchema.model_validate(raw_json)
+            if not parsed.components and not parsed.silkscreen_markers:
+                return None
+            return (
+                [c.model_dump() for c in parsed.components],
+                [s.model_dump() for s in parsed.silkscreen_markers],
+            )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _extract_offline_roi_candidates(
+        existing_comps: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        tp_num = 1
+        used_des = {str(c.get("designator") or "").strip().upper() for c in existing_comps}
+        while f"TP{tp_num}" in used_des:
+            tp_num += 1
+        c_num = 10
+        while f"C{c_num}" in used_des:
+            c_num += 1
+        local_comps = [
+            {
+                "ocr_text": f"TP{tp_num}",
+                "designator": f"TP{tp_num}",
+                "part_name": f"Probe Testpad TP{tp_num}",
+                "mpn": None,
+                "package": "SMD-PAD",
+                "value": None,
+                "role": "Diagnostic Test Point",
+                "component_class": "test_point",
+                "box_kind": "test_point",
+                "xmin": 0.22,
+                "ymin": 0.26,
+                "xmax": 0.36,
+                "ymax": 0.40,
+                "confidence": 0.94,
+            },
+            {
+                "ocr_text": "104",
+                "designator": f"C{c_num}",
+                "part_name": "100nF Decoupling MLCC",
+                "mpn": "100nF",
+                "package": "0603",
+                "value": "100nF",
+                "role": "Local Rail Decoupling Capacitor",
+                "component_class": "capacitor",
+                "xmin": 0.56,
+                "ymin": 0.48,
+                "xmax": 0.74,
+                "ymax": 0.62,
+                "confidence": 0.91,
+            },
+        ]
+        local_silks = [
+            {
+                "label": f"TP{tp_num}",
+                "kind": "test_point",
+                "xmin": 0.20,
+                "ymin": 0.18,
+                "xmax": 0.38,
+                "ymax": 0.26,
+            }
+        ]
+        return local_comps, local_silks
+
+    @classmethod
+    async def analyze_region(
+        cls,
+        session: AsyncSession,
+        *,
+        current_user: CurrentUserContext,
+        req: PcbRegionAnalyzeRequest,
+    ) -> dict[str, Any]:
+        roi = req.roi.normalized_roi()
+        rec: PcbAnalysis | None = None
+        can_edit_rec = current_user.role.name != "guest"
+
+        if req.analysis_id is not None:
+            rec = await session.get(PcbAnalysis, req.analysis_id)
+            if rec is None:
+                raise LookupError(f"PCB analysis {req.analysis_id} not found")
+            if not await cls.can_view_analysis(session, rec, current_user):
+                raise PermissionError("Insufficient permissions to view this PCB analysis.")
+            can_edit_rec = await cls.can_edit_analysis(session, rec, current_user)
+
+        raw_existing_comps = (
+            req.existing_components
+            if req.existing_components is not None
+            else (list(rec.components_json or []) if rec is not None else [])
+        )
+        raw_existing_silks = (
+            req.existing_silkscreen_markers
+            if req.existing_silkscreen_markers is not None
+            else (list(rec.silkscreen_markers_json or []) if rec is not None else [])
+        )
+
+        existing_comps = [
+            _normalize_component_dict(c, idx)
+            for idx, c in enumerate(raw_existing_comps, start=1)
+            if isinstance(c, dict)
+        ]
+        existing_silks = [
+            _normalize_silkscreen_dict(s, idx)
+            for idx, s in enumerate(raw_existing_silks, start=1)
+            if isinstance(s, dict)
+        ]
+
+        full_bytes: bytes | None = None
+        eff_img_path = (req.image_path or "").strip() or (rec.image_path if rec and rec.image_path else "")
+        if eff_img_path:
+            local_file = ImageService.resolve_upload_url(eff_img_path)
+            if local_file is not None and local_file.is_file():
+                full_bytes = local_file.read_bytes()
+        if full_bytes is None and req.image_data_url:
+            full_bytes = ImageService.decode_data_url(req.image_data_url)
+
+        crop_bytes: bytes | None = None
+        if full_bytes is not None:
+            crop_bytes = cls._crop_board_roi_jpeg(full_bytes, roi)
+        elif req.crop_data_url:
+            crop_bytes = ImageService.decode_data_url(req.crop_data_url)
+
+        board_hint = (req.board_query or (rec.title if rec else "") or "").strip()
+        if crop_bytes is None and not board_hint:
+            raise ValueError("Provide a PCB photo or ROI crop to analyze the zoomed region.")
+
+        source = "offline_roi"
+        vision_roi = await cls._try_vision_llm_roi_analysis(
+            session,
+            board_query=board_hint,
+            crop_bytes=crop_bytes,
+            roi=roi,
+        )
+        if vision_roi is not None:
+            local_raw_comps, local_raw_silks = vision_roi
+            source = "vision_llm_roi"
+        else:
+            local_raw_comps, local_raw_silks = cls._extract_offline_roi_candidates(existing_comps)
+
+        added_comps: list[dict[str, Any]] = []
+        merged_comps = list(existing_comps)
+
+        for raw_c in local_raw_comps:
+            if not isinstance(raw_c, dict):
+                continue
+            local_bbox = raw_c.get("bbox") if isinstance(raw_c.get("bbox"), dict) else raw_c
+            global_bbox = transform_roi_bbox_to_board(local_bbox, roi)
+            cand_raw = {
+                **raw_c,
+                "id": f"comp-roi-{uuid.uuid4().hex[:8]}",
+                "bbox": global_bbox,
+            }
+            norm_cand = _normalize_component_dict(cand_raw, len(merged_comps) + 1)
+
+            cand_des = norm_cand["designator"].strip().upper()
+            cand_ocr = norm_cand["ocr_text"].strip().upper()
+            is_dup = False
+            for ex in merged_comps:
+                ex_box = ex.get("bbox") or {}
+                if _bbox_iou(norm_cand["bbox"], ex_box) >= 0.50:
+                    is_dup = True
+                    break
+                dist = _bbox_center_dist(norm_cand["bbox"], ex_box)
+                ex_des = str(ex.get("designator") or "").strip().upper()
+                ex_ocr = str(ex.get("ocr_text") or "").strip().upper()
+                if cand_des and not cand_des.startswith("#") and cand_des == ex_des and dist < 0.05:
+                    is_dup = True
+                    break
+                if cand_ocr and cand_ocr == ex_ocr and dist < 0.035:
+                    is_dup = True
+                    break
+            if not is_dup:
+                merged_comps.append(norm_cand)
+                added_comps.append(norm_cand)
+
+        added_silks: list[dict[str, Any]] = []
+        merged_silks = list(existing_silks)
+
+        for raw_s in local_raw_silks:
+            if not isinstance(raw_s, dict):
+                continue
+            global_s_box = transform_roi_bbox_to_board(raw_s, roi)
+            cand_s_raw = {
+                **raw_s,
+                "id": f"silk-roi-{uuid.uuid4().hex[:8]}",
+                **global_s_box,
+            }
+            norm_s = _normalize_silkscreen_dict(cand_s_raw, len(merged_silks) + 1)
+            cand_lbl = norm_s["label"].strip().upper()
+            s_box = {
+                "xmin": norm_s["xmin"],
+                "ymin": norm_s["ymin"],
+                "xmax": norm_s["xmax"],
+                "ymax": norm_s["ymax"],
+            }
+            is_s_dup = False
+            for ex_s in merged_silks:
+                ex_s_box = {
+                    "xmin": ex_s.get("xmin", 0.0),
+                    "ymin": ex_s.get("ymin", 0.0),
+                    "xmax": ex_s.get("xmax", 0.1),
+                    "ymax": ex_s.get("ymax", 0.1),
+                }
+                if _bbox_iou(s_box, ex_s_box) >= 0.50:
+                    is_s_dup = True
+                    break
+                if cand_lbl == str(ex_s.get("label") or "").strip().upper() and _bbox_center_dist(s_box, ex_s_box) < 0.05:
+                    is_s_dup = True
+                    break
+            if not is_s_dup:
+                merged_silks.append(norm_s)
+                added_silks.append(norm_s)
+
+        enriched_merged, in_stock_count = await cls.enrich_components_with_inventory(session, merged_comps)
+        added_ids = {c["id"] for c in added_comps}
+        enriched_added = [c for c in enriched_merged if c.get("id") in added_ids]
+
+        if rec is not None and can_edit_rec and current_user.role.name != "guest":
+            rec.components_json = [
+                _normalize_component_dict(c, idx)
+                for idx, c in enumerate(enriched_merged, start=1)
+            ]
+            rec.silkscreen_markers_json = merged_silks
+            rec.updated_at = utcnow()
+            session.add(rec)
+            await session.commit()
+            await session.refresh(rec)
+
+        return {
+            "analysis_id": rec.id if rec is not None else req.analysis_id,
+            "roi": roi,
+            "analysis_source": source,
+            "added_components": enriched_added,
+            "added_silkscreen_markers": added_silks,
+            "added_count": len(enriched_added) + len(added_silks),
+            "components": enriched_merged,
+            "silkscreen_markers": merged_silks,
+            "in_stock_count": in_stock_count,
+            "missing_count": max(0, len(enriched_merged) - in_stock_count),
+        }
 
     @staticmethod
     async def can_view_analysis(
@@ -1005,7 +1479,7 @@ class PcbInspectorService:
         existing_image_path: str | None = None,
         project_id: int | None = None,
         item_id: int | None = None,
-        auto_save: bool = False,
+        auto_save: bool = True,
     ) -> dict[str, Any]:
         saved_image_path = existing_image_path
         eff_bytes = image_bytes
@@ -1229,6 +1703,13 @@ class PcbInspectorService:
 
         await session.commit()
         await session.refresh(record)
+        if record.id is not None:
+            await cls.set_active_session(
+                session,
+                current_user.id,
+                record.id,
+                viewport_state=payload.viewport_state,
+            )
         return record
 
     @classmethod
@@ -1243,8 +1724,11 @@ class PcbInspectorService:
             raise LookupError(f"PCB analysis {analysis_id} not found")
         if not await cls.can_edit_analysis(session, record, current_user):
             raise PermissionError("Insufficient permissions to delete this PCB analysis.")
+        active_rec, _ = await cls.get_active_session_state(session, current_user)
         await session.delete(record)
         await session.commit()
+        if active_rec is not None and active_rec.id == analysis_id:
+            await cls.clear_active_session(session, current_user.id)
 
     @classmethod
     async def add_component_to_inventory(
@@ -1398,6 +1882,10 @@ class PcbInspectorService:
                 "Package",
                 "Value",
                 "Role",
+                "Status",
+                "Measured Voltage",
+                "Measured Resistance",
+                "Signal Note",
                 "In Stock",
                 "Inventory Code",
                 "Available Qty",
@@ -1417,6 +1905,10 @@ class PcbInspectorService:
                     comp.get("package") or "",
                     comp.get("value") or "",
                     comp.get("role") or "",
+                    comp.get("status") or "untested",
+                    comp.get("measured_voltage") or "",
+                    comp.get("measured_resistance") or "",
+                    comp.get("signal_note") or "",
                     "Yes" if comp.get("in_stock") else "No",
                     stock.get("code") or "",
                     stock.get("total_quantity") if stock else 0,

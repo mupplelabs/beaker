@@ -20,6 +20,8 @@ from app.schemas.pcb import (
     PcbAddToInventoryRequest,
     PcbAnalysisSaveRequest,
     PcbCsvExportRequest,
+    PcbRegionAnalyzeRequest,
+    PcbSessionViewportRequest,
 )
 from app.services import (
     CurrentUserContext,
@@ -54,6 +56,7 @@ async def pcb_inspector_workspace(
     project_id: int | None = Query(default=None),
     item_id: int | None = Query(default=None),
     preset: str = Query(default=""),
+    new: int | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -72,9 +75,12 @@ async def pcb_inspector_workspace(
         )
 
     initial_analysis: dict[str, Any] | None = None
+    initial_viewport_state: dict[str, Any] = {}
     can_edit_current = current_user.role.name != "guest"
 
-    if analysis_id is not None:
+    if new == 1:
+        await PcbInspectorService.clear_active_session(session, current_user.id)
+    elif analysis_id is not None:
         rec = await session.get(PcbAnalysis, analysis_id)
         if rec is None:
             raise HTTPException(status_code=404, detail=f"PCB analysis {analysis_id} not found")
@@ -87,8 +93,24 @@ async def pcb_inspector_workspace(
                 detail="Insufficient permissions to view this PCB analysis",
                 active_nav="pcb_inspector",
             )
+        active_rec, active_vp = await PcbInspectorService.get_active_session_state(session, current_user)
+        if active_rec is not None and active_rec.id == rec.id:
+            initial_viewport_state = active_vp
         initial_analysis = await PcbInspectorService.serialize_analysis(session, rec)
         can_edit_current = await PcbInspectorService.can_edit_analysis(session, rec, current_user)
+        if current_user.role.name != "guest":
+            await PcbInspectorService.set_active_session(
+                session,
+                current_user.id,
+                rec.id,
+                viewport_state=initial_viewport_state or None,
+            )
+    elif item_id is None and not preset.strip():
+        active_rec, active_vp = await PcbInspectorService.get_active_session_state(session, current_user)
+        if active_rec is not None:
+            initial_analysis = await PcbInspectorService.serialize_analysis(session, active_rec)
+            can_edit_current = await PcbInspectorService.can_edit_analysis(session, active_rec, current_user)
+            initial_viewport_state = active_vp
 
     prefill_item: dict[str, Any] | None = None
     if item_id is not None:
@@ -134,6 +156,7 @@ async def pcb_inspector_workspace(
         current_user,
         active_nav="pcb_inspector",
         initial_analysis=initial_analysis,
+        initial_viewport_state=initial_viewport_state,
         can_edit_analysis=can_edit_current,
         can_save_analysis=current_user.role.name != "guest",
         can_create_item=current_user.has_permission("item:create"),
@@ -161,7 +184,7 @@ async def api_analyze_pcb(
     existing_image_path: str | None = None
     project_id: int | None = None
     item_id: int | None = None
-    auto_save = False
+    auto_save = True
 
     if "application/json" in content_type:
         body = await request.json()
@@ -181,7 +204,8 @@ async def api_analyze_pcb(
         raw_iid = body.get("item_id")
         if raw_iid not in (None, ""):
             item_id = int(raw_iid)
-        auto_save = bool(body.get("auto_save"))
+        if "auto_save" in body:
+            auto_save = bool(body.get("auto_save"))
     else:
         form = await request.form()
         board_query = str(form.get("board_query") or "").strip()
@@ -204,7 +228,11 @@ async def api_analyze_pcb(
         raw_iid_str = str(form.get("item_id") or "").strip()
         if raw_iid_str.isdigit():
             item_id = int(raw_iid_str)
-        auto_save = str(form.get("auto_save") or "").strip().lower() in ("1", "true", "yes", "on")
+        raw_auto_str = str(form.get("auto_save") or "").strip().lower()
+        if raw_auto_str in ("0", "false", "no", "off"):
+            auto_save = False
+        elif raw_auto_str in ("1", "true", "yes", "on"):
+            auto_save = True
 
     try:
         result = await PcbInspectorService.analyze_board(
@@ -223,6 +251,60 @@ async def api_analyze_pcb(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return JSONResponse({"ok": True, "analysis": result})
+
+
+@router.post("/tools/pcb-inspector/analyze-region")
+@router.post("/api/pcb-inspector/analyze-region")
+async def api_analyze_pcb_region(
+    payload: PcbRegionAnalyzeRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    await _ensure_pcb_plugin_access(session, current_user)
+    try:
+        result = await PcbInspectorService.analyze_region(
+            session,
+            current_user=current_user,
+            req=payload,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return JSONResponse({"ok": True, **result})
+
+
+@router.post("/tools/pcb-inspector/session/dismiss")
+@router.post("/api/pcb-inspector/session/dismiss")
+async def api_dismiss_pcb_active_session(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    await _ensure_pcb_plugin_access(session, current_user)
+    await PcbInspectorService.clear_active_session(session, current_user.id)
+    return JSONResponse({"ok": True})
+
+
+@router.post("/api/pcb-inspector/session/viewport")
+async def api_save_pcb_session_viewport(
+    payload: PcbSessionViewportRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    await _ensure_pcb_plugin_access(session, current_user)
+    if current_user.role.name != "guest" and payload.analysis_id is not None:
+        rec = await session.get(PcbAnalysis, payload.analysis_id)
+        if rec is not None and await PcbInspectorService.can_view_analysis(session, rec, current_user):
+            await PcbInspectorService.set_active_session(
+                session,
+                current_user.id,
+                rec.id,
+                viewport_state=payload.viewport_state,
+            )
+    return JSONResponse({"ok": True})
 
 
 @router.get("/api/pcb-inspector/analyses")
@@ -262,6 +344,7 @@ async def api_list_pcb_analyses(
 @router.get("/api/pcb-inspector/analyses/{analysis_id}")
 async def api_get_pcb_analysis(
     analysis_id: int,
+    activate: bool = Query(default=False),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
@@ -273,6 +356,8 @@ async def api_get_pcb_analysis(
         raise HTTPException(status_code=403, detail="Insufficient permissions to view this PCB analysis.")
     serialized = await PcbInspectorService.serialize_analysis(session, rec)
     serialized["can_edit"] = await PcbInspectorService.can_edit_analysis(session, rec, current_user)
+    if activate and current_user.role.name != "guest":
+        await PcbInspectorService.set_active_session(session, current_user.id, rec.id)
     return JSONResponse({"ok": True, "analysis": serialized})
 
 
