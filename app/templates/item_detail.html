@@ -431,6 +431,15 @@
         <div class="panel" style="margin-bottom: 20px;">
           <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
 
+          {% if primary_spotlight is defined and primary_spotlight %}
+            <div style="margin-bottom: 14px;">
+              {% set _spot = primary_spotlight %}
+              {% set _spot_compact = false %}
+              {% set _spot_uid = "item-page-" ~ item.id %}
+              {% include "partials/location_spotlight.html" %}
+            </div>
+          {% endif %}
+
           {% if summary.stocks %}
             <div class="data-table-wrap" style="margin-bottom: 14px;">
               <table class="data-table data-table-cards">

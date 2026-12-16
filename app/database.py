@@ -120,6 +120,20 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE storage_locations ADD COLUMN visual_bbox JSON")
             )
+        if "hierarchy_type" not in loc_cols:
+            sync_conn.execute(
+                text(
+                    "ALTER TABLE storage_locations ADD COLUMN hierarchy_type VARCHAR(24) NOT NULL DEFAULT 'cabinet'"
+                )
+            )
+            sync_conn.execute(
+                text(
+                    "UPDATE storage_locations SET hierarchy_type = CASE "
+                    "WHEN UPPER(COALESCE(location_type, '')) = 'COLLECTION' THEN 'collection' "
+                    "WHEN parent_id IS NULL THEN 'cabinet' "
+                    "ELSE 'bin' END"
+                )
+            )
     if inspector.has_table("categories"):
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:

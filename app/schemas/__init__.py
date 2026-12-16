@@ -31,10 +31,12 @@ from app.schemas.inventory import (
     ItemCreateRequest,
     ItemUpdateRequest,
     LocationCreate,
+    LocationGridGenerateRequest,
     LocationUpdate,
     RestockReceiveRequest,
     RestockUpdateRequest,
     StockAdjustRequest,
+    VisualBBoxPayload,
 )
 from app.schemas.llm import (
     CropAnalyzeRequest,
@@ -79,6 +81,7 @@ __all__ = [
     "LLMMultiCaptureSchema",
     "LLMSettingsUpdateRequest",
     "LocationCreate",
+    "LocationGridGenerateRequest",
     "LocationUpdate",
     "PartLensConnectionTestRequest",
     "PartLensRetryRequest",
@@ -89,5 +92,6 @@ __all__ = [
     "StockAdjustRequest",
     "SystemSettingItemSchema",
     "TextCaptureRequest",
+    "VisualBBoxPayload",
     "WorkshopStatisticsResponse",
 ]

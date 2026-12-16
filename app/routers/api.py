@@ -25,6 +25,7 @@ from app.models import (
     Category,
     Item,
     ItemPreviewMode,
+    LocationHierarchyType,
     LocationType,
     RestockStatus,
     StorageLocation,
@@ -54,6 +55,7 @@ from app.schemas import (
     LLMModelsQueryRequest,
     LLMSettingsUpdateRequest,
     LocationCreate,
+    LocationGridGenerateRequest,
     LocationUpdate,
     PartLensConnectionTestRequest,
     PartLensRetryRequest,
@@ -64,6 +66,7 @@ from app.schemas import (
     StockAdjustRequest,
     SystemSettingItemSchema,
     TextCaptureRequest,
+    VisualBBoxPayload,
     WorkshopStatisticsResponse,
 )
 from app.services import (
@@ -425,6 +428,26 @@ async def cancel_ai_capture_job_api(
     return job.to_public_dict()
 
 
+def _serialize_location(loc: StorageLocation, crumbs: dict[int, str]) -> dict[str, object]:
+    ht = InventoryService.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+    hw = loc.hardware_config or {}
+    return {
+        "id": loc.id,
+        "code": loc.code,
+        "name": loc.name,
+        "parent_id": loc.parent_id,
+        "breadcrumb": crumbs.get(loc.id or 0, loc.name),
+        "description": loc.description,
+        "image_path": loc.image_path,
+        "location_type": (loc.location_type or LocationType.STANDARD).value,
+        "hierarchy_type": ht.value,
+        "visual_bbox": loc.visual_bbox,
+        "pbl_mapped": bool(hw.get("box") or hw.get("leds")),
+        "led_color": hw.get("color") or "#00e5ff",
+        "collection_annotations": list(loc.collection_annotations or []),
+    }
+
+
 @router.get("/locations")
 async def list_locations_api(
     session: AsyncSession = Depends(get_session),
@@ -432,20 +455,7 @@ async def list_locations_api(
 ) -> list[dict[str, object]]:
     locs = await InventoryService.list_locations(session)
     crumbs = await InventoryService.build_location_breadcrumbs(session)
-    return [
-        {
-            "id": loc.id,
-            "code": loc.code,
-            "name": loc.name,
-            "parent_id": loc.parent_id,
-            "breadcrumb": crumbs.get(loc.id or 0, loc.name),
-            "description": loc.description,
-            "image_path": loc.image_path,
-            "location_type": (loc.location_type or LocationType.STANDARD).value,
-            "collection_annotations": list(loc.collection_annotations or []),
-        }
-        for loc in locs
-    ]
+    return [_serialize_location(loc, crumbs) for loc in locs]
 
 
 @router.post("/locations", status_code=status.HTTP_201_CREATED)
@@ -454,23 +464,21 @@ async def create_location_api(
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> dict[str, object]:
-    loc = await InventoryService.create_location(
-        session,
-        name=body.name,
-        parent_id=body.parent_id,
-        description=body.description,
-        location_type=body.location_type,
-    )
+    try:
+        loc = await InventoryService.create_location(
+            session,
+            name=body.name,
+            parent_id=body.parent_id,
+            description=body.description,
+            location_type=body.location_type,
+            hierarchy_type=body.hierarchy_type,
+            visual_bbox=body.visual_bbox,
+        )
+    except ValueError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
     crumbs = await InventoryService.build_location_breadcrumbs(session)
-    return {
-        "id": loc.id,
-        "code": loc.code,
-        "name": loc.name,
-        "parent_id": loc.parent_id,
-        "location_type": (loc.location_type or LocationType.STANDARD).value,
-        "collection_annotations": list(loc.collection_annotations or []),
-        "breadcrumb": crumbs.get(loc.id or 0, loc.name),
-    }
+    return _serialize_location(loc, crumbs)
 
 
 @router.put("/locations/{location_id}")
@@ -488,20 +496,78 @@ async def update_location_api(
             parent_id=body.parent_id,
             description=body.description,
             location_type=body.location_type,
+            hierarchy_type=body.hierarchy_type,
+            visual_bbox=body.visual_bbox,
+            clear_visual_bbox=body.clear_visual_bbox,
+        )
+    except ValueError as exc:
+        code = 404 if ("not found" in str(exc).lower() and str(location_id) in str(exc)) else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    return _serialize_location(loc, crumbs)
+
+
+@router.put("/locations/{location_id}/bbox")
+async def update_location_bbox_api(
+    location_id: int,
+    body: VisualBBoxPayload,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    try:
+        loc = await InventoryService.update_location_visual_bbox(session, location_id, body)
+    except ValueError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    return {"ok": True, "location": _serialize_location(loc, crumbs)}
+
+
+@router.delete("/locations/{location_id}/bbox")
+async def clear_location_bbox_api(
+    location_id: int,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    try:
+        loc = await InventoryService.update_location_visual_bbox(session, location_id, None)
+    except ValueError as exc:
+        code = 404 if "not found" in str(exc).lower() else 400
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    return {"ok": True, "location": _serialize_location(loc, crumbs)}
+
+
+@router.post("/locations/{location_id}/generate-grid", status_code=status.HTTP_201_CREATED)
+async def generate_location_grid_api(
+    location_id: int,
+    body: LocationGridGenerateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    i18n = get_i18n_service()
+    locale = i18n.resolve_locale(request=request, user=current_user.user)
+    try:
+        created = await InventoryService.generate_location_grid(
+            session,
+            location_id,
+            rows=body.rows,
+            cols=body.cols,
+            naming_style=body.naming_style,
+            prefix=body.prefix,
+            child_hierarchy_type=body.child_hierarchy_type,
+            gap=body.gap,
+            locale=locale,
         )
     except ValueError as exc:
         code = 404 if "not found" in str(exc).lower() else 400
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     crumbs = await InventoryService.build_location_breadcrumbs(session)
     return {
-        "id": loc.id,
-        "code": loc.code,
-        "name": loc.name,
-        "parent_id": loc.parent_id,
-        "description": loc.description,
-        "location_type": (loc.location_type or LocationType.STANDARD).value,
-        "collection_annotations": list(loc.collection_annotations or []),
-        "breadcrumb": crumbs.get(loc.id or 0, loc.name),
+        "ok": True,
+        "count": len(created),
+        "created": [_serialize_location(ch, crumbs) for ch in created],
     }
 
 
@@ -574,6 +640,7 @@ async def delete_location_api(
                 "stock_count": exc.stock_count,
                 "total_quantity": exc.total_quantity,
                 "child_count": exc.child_count,
+                "descendant_stock_count": exc.descendant_stock_count,
             },
         ) from exc
     except ValueError as exc:

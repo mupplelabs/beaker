@@ -873,6 +873,9 @@ window.beakerComputeBoxTransform = function beakerComputeBoxTransform(
           }).catch(() => {});
         } catch (_err) {}
       });
+      try {
+        document.dispatchEvent(new CustomEvent("beakerBinOff", { detail: { locationIds: ids } }));
+      } catch (_err) {}
     });
   }
 
@@ -8158,6 +8161,507 @@ document.addEventListener("alpine:init", () => {
       } catch (err) {
         this.errorMsg = String(err.message || err);
       }
+    },
+  }));
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Collapsible 3-Tier Workshop Hierarchy Tree
+  // -----------------------------------------------------------------------
+  Alpine.data(
+    "locationHierarchyTree",
+    (nodes = [], initialSelectedId = null, initialExpandedIds = [], initialShowCreate = false) => ({
+      nodes: Array.isArray(nodes) ? nodes : [],
+      nodeById: {},
+      showCreateForm: Boolean(initialShowCreate),
+      activeLocId: initialSelectedId !== null && initialSelectedId !== undefined ? Number(initialSelectedId) : null,
+      expandedIds: Array.isArray(initialExpandedIds) ? initialExpandedIds.map((x) => Number(x)) : [],
+      treeSearch: "",
+      typeFilter: "all",
+
+      init() {
+        const map = {};
+        for (const n of this.nodes) {
+          if (n && n.id !== undefined && n.id !== null) {
+            map[Number(n.id)] = n;
+          }
+        }
+        this.nodeById = map;
+        this._onExternalSelect = (ev) => {
+          const lid = ev && ev.detail && ev.detail.locationId;
+          if (lid) this.selectLocation(Number(lid));
+        };
+        document.addEventListener("beakerLocationSelected", this._onExternalSelect);
+      },
+
+      destroy() {
+        if (this._onExternalSelect) {
+          document.removeEventListener("beakerLocationSelected", this._onExternalSelect);
+        }
+      },
+
+      isExpanded(id) {
+        const num = Number(id);
+        if (this.hasActiveFilter()) return true;
+        return this.expandedIds.includes(num);
+      },
+
+      toggleExpand(id) {
+        const num = Number(id);
+        if (this.expandedIds.includes(num)) {
+          this.expandedIds = this.expandedIds.filter((x) => x !== num);
+        } else {
+          this.expandedIds = [...this.expandedIds, num];
+        }
+      },
+
+      expandAll() {
+        this.expandedIds = this.nodes
+          .filter((n) => Array.isArray(n.descendants) && n.descendants.length > 0)
+          .map((n) => Number(n.id));
+      },
+
+      collapseAll() {
+        this.expandedIds = [];
+      },
+
+      expandPathTo(id) {
+        const node = this.nodeById[Number(id)];
+        if (!node || !Array.isArray(node.ancestors)) return;
+        const merged = new Set(this.expandedIds);
+        node.ancestors.forEach((aid) => merged.add(Number(aid)));
+        this.expandedIds = Array.from(merged);
+      },
+
+      selectLocation(id) {
+        const num = Number(id);
+        this.activeLocId = num;
+        this.expandPathTo(num);
+      },
+
+      hasActiveFilter() {
+        return this.treeSearch.trim() !== "" || this.typeFilter !== "all";
+      },
+
+      matchesSelf(node) {
+        if (!node) return false;
+        const q = this.treeSearch.trim().toLowerCase();
+        const qOk = !q || String(node.q || "").includes(q);
+        const tOk = this.typeFilter === "all" || node.group === this.typeFilter;
+        return qOk && tOk;
+      },
+
+      isNodeVisible(id) {
+        const node = this.nodeById[Number(id)];
+        if (!node) return true;
+        if (this.hasActiveFilter()) {
+          if (this.matchesSelf(node)) return true;
+          const desc = Array.isArray(node.descendants) ? node.descendants : [];
+          return desc.some((did) => this.matchesSelf(this.nodeById[Number(did)]));
+        }
+        const anc = Array.isArray(node.ancestors) ? node.ancestors : [];
+        return anc.every((aid) => this.expandedIds.includes(Number(aid)));
+      },
+
+      visibleCount() {
+        return this.nodes.filter((n) => this.isNodeVisible(n.id)).length;
+      },
+    })
+  );
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Visual Cabinet & Organizer Compartment Editor
+  // -----------------------------------------------------------------------
+  Alpine.data(
+    "visualCabinetStage",
+    (parentLocationId, initialChildren = [], canManage = false, canTriggerHardware = false, defaultChildType = "bin") => ({
+      parentLocationId: Number(parentLocationId),
+      children: (Array.isArray(initialChildren) ? initialChildren : []).map((c) => ({
+        ...c,
+        visual_bbox: c.visual_bbox ? { ...c.visual_bbox } : null,
+      })),
+      canManage: Boolean(canManage),
+      canTriggerHardware: Boolean(canTriggerHardware),
+      editMode: false,
+      selectedChildId: "",
+      hoveredChildId: null,
+      litChildIds: [],
+      draftBox: null,
+      interaction: null,
+      newChildName: "",
+      newChildType: defaultChildType || "bin",
+      saving: false,
+      errorMsg: "",
+      handles: ["nw", "n", "ne", "e", "se", "s", "sw", "w"],
+
+      init() {
+        this._onLit = (ev) => {
+          const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+          if (!ids.length) return;
+          const merged = new Set([...this.litChildIds, ...ids]);
+          this.litChildIds = Array.from(merged);
+        };
+        this._onOff = (ev) => {
+          const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+          if (!ids.length) return;
+          this.litChildIds = this.litChildIds.filter((x) => !ids.includes(Number(x)));
+        };
+        document.addEventListener("beakerBinLit", this._onLit);
+        document.addEventListener("beakerBinOff", this._onOff);
+      },
+
+      destroy() {
+        if (this._onLit) document.removeEventListener("beakerBinLit", this._onLit);
+        if (this._onOff) document.removeEventListener("beakerBinOff", this._onOff);
+      },
+
+      get mappedChildren() {
+        return this.children.filter(
+          (c) => c.visual_bbox && typeof c.visual_bbox.x === "number" && typeof c.visual_bbox.w === "number"
+        );
+      },
+
+      get selectedChild() {
+        if (!this.selectedChildId) return null;
+        return this.children.find((c) => String(c.id) === String(this.selectedChildId)) || null;
+      },
+
+      isLit(childId) {
+        return this.litChildIds.includes(Number(childId));
+      },
+
+      toggleEditMode() {
+        this.editMode = !this.editMode;
+        this.interaction = null;
+        this.draftBox = null;
+        this.errorMsg = "";
+      },
+
+      setHovered(childId) {
+        this.hoveredChildId = childId ? Number(childId) : null;
+        document
+          .querySelectorAll(".subloc-card-row.is-stage-highlighted")
+          .forEach((el) => el.classList.remove("is-stage-highlighted"));
+        if (childId) {
+          const row = document.getElementById(`subloc-row-${childId}`);
+          if (row) row.classList.add("is-stage-highlighted");
+        }
+      },
+
+      clearHovered() {
+        this.hoveredChildId = null;
+        document
+          .querySelectorAll(".subloc-card-row.is-stage-highlighted")
+          .forEach((el) => el.classList.remove("is-stage-highlighted"));
+      },
+
+      _normPoint(evt) {
+        const vp = this.$refs.viewport;
+        if (!vp) return { x: 0, y: 0 };
+        const rect = vp.getBoundingClientRect();
+        const x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
+        const y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
+        return { x, y };
+      },
+
+      _applyResize(orig, handle, dx, dy) {
+        const minS = 0.025;
+        let x1 = orig.x;
+        let y1 = orig.y;
+        let x2 = orig.x + orig.w;
+        let y2 = orig.y + orig.h;
+
+        if (handle.includes("w")) x1 = Math.max(0, Math.min(x2 - minS, orig.x + dx));
+        if (handle.includes("e")) x2 = Math.min(1, Math.max(x1 + minS, orig.x + orig.w + dx));
+        if (handle.includes("n")) y1 = Math.max(0, Math.min(y2 - minS, orig.y + dy));
+        if (handle.includes("s")) y2 = Math.min(1, Math.max(y1 + minS, orig.y + orig.h + dy));
+
+        return {
+          x: Number(x1.toFixed(4)),
+          y: Number(y1.toFixed(4)),
+          w: Number(Math.max(minS, x2 - x1).toFixed(4)),
+          h: Number(Math.max(minS, y2 - y1).toFixed(4)),
+        };
+      },
+
+      onViewportPointerDown(evt) {
+        if (!this.editMode || !this.canManage) return;
+        if (evt.target && evt.target.closest(".cabinet-region-box, button")) return;
+        evt.preventDefault();
+        if (evt.currentTarget && evt.currentTarget.setPointerCapture && evt.pointerId !== undefined) {
+          try {
+            evt.currentTarget.setPointerCapture(evt.pointerId);
+          } catch (_e) {}
+        }
+        const pt = this._normPoint(evt);
+        this.draftBox = { x: pt.x, y: pt.y, w: 0.01, h: 0.01 };
+        this.interaction = { mode: "draw", startPt: pt };
+        const firstUnmapped = this.children.find((c) => !c.visual_bbox);
+        if (firstUnmapped && !this.selectedChildId) {
+          this.selectedChildId = String(firstUnmapped.id);
+        }
+      },
+
+      startMove(evt, child) {
+        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
+        if (evt.target && evt.target.closest("button, .cabinet-resize-handle")) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        this.selectedChildId = String(child.id);
+        const pt = this._normPoint(evt);
+        this.interaction = {
+          mode: "move",
+          targetId: Number(child.id),
+          startPt: pt,
+          origBox: { ...child.visual_bbox },
+          dirty: false,
+        };
+      },
+
+      startResize(evt, child, handle) {
+        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
+        evt.preventDefault();
+        evt.stopPropagation();
+        this.selectedChildId = String(child.id);
+        const pt = this._normPoint(evt);
+        this.interaction = {
+          mode: "resize",
+          handle,
+          targetId: Number(child.id),
+          startPt: pt,
+          origBox: { ...child.visual_bbox },
+          dirty: false,
+        };
+      },
+
+      onViewportPointerMove(evt) {
+        if (!this.interaction) return;
+        const pt = this._normPoint(evt);
+        const act = this.interaction;
+        if (act.mode === "draw") {
+          const x0 = Math.min(act.startPt.x, pt.x);
+          const y0 = Math.min(act.startPt.y, pt.y);
+          const w = Math.max(0.015, Math.min(1 - x0, Math.abs(pt.x - act.startPt.x)));
+          const h = Math.max(0.015, Math.min(1 - y0, Math.abs(pt.y - act.startPt.y)));
+          this.draftBox = {
+            x: Number(x0.toFixed(4)),
+            y: Number(y0.toFixed(4)),
+            w: Number(w.toFixed(4)),
+            h: Number(h.toFixed(4)),
+          };
+          return;
+        }
+
+        const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
+        if (!target || !act.origBox) return;
+        const dx = pt.x - act.startPt.x;
+        const dy = pt.y - act.startPt.y;
+        if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) act.dirty = true;
+
+        if (act.mode === "move") {
+          const nx = Math.max(0, Math.min(1 - act.origBox.w, act.origBox.x + dx));
+          const ny = Math.max(0, Math.min(1 - act.origBox.h, act.origBox.y + dy));
+          target.visual_bbox = {
+            x: Number(nx.toFixed(4)),
+            y: Number(ny.toFixed(4)),
+            w: act.origBox.w,
+            h: act.origBox.h,
+          };
+        } else if (act.mode === "resize") {
+          target.visual_bbox = this._applyResize(act.origBox, act.handle, dx, dy);
+        }
+      },
+
+      async onViewportPointerUp() {
+        if (!this.interaction) return;
+        const act = this.interaction;
+        this.interaction = null;
+        if (act.mode === "draw") {
+          if (this.draftBox && (this.draftBox.w < 0.025 || this.draftBox.h < 0.025)) {
+            this.draftBox = null;
+          }
+          return;
+        }
+        if ((act.mode === "move" || act.mode === "resize") && act.dirty && act.targetId) {
+          const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
+          if (target && target.visual_bbox) {
+            await this.persistChildBBox(target.id, target.visual_bbox);
+          }
+        }
+      },
+
+      async persistChildBBox(childId, bbox) {
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bbox),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            this.errorMsg = data.detail || "Could not save visual bounding box.";
+            return false;
+          }
+          const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
+          if (idx >= 0 && data.location) {
+            this.children[idx].visual_bbox = data.location.visual_bbox;
+          }
+          return true;
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+          return false;
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      async linkDraftBox() {
+        if (!this.draftBox || !this.canManage) return;
+        const cleanNewName = (this.newChildName || "").trim();
+        if (!this.selectedChildId && !cleanNewName) return;
+
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          if (cleanNewName) {
+            const resp = await fetch("/api/locations", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                name: cleanNewName,
+                parent_id: this.parentLocationId,
+                hierarchy_type: this.newChildType || "bin",
+                visual_bbox: this.draftBox,
+              }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+              this.errorMsg = data.detail || "Could not create compartment.";
+              return;
+            }
+            this.children.push({
+              id: data.id,
+              name: data.name,
+              code: data.code,
+              hierarchy_type: data.hierarchy_type,
+              visual_bbox: data.visual_bbox,
+              item_count: 0,
+              pbl_mapped: false,
+              led_color: "#00e5ff",
+            });
+            this.selectedChildId = String(data.id);
+            this.newChildName = "";
+            this.draftBox = null;
+          } else {
+            const ok = await this.persistChildBBox(this.selectedChildId, this.draftBox);
+            if (ok) this.draftBox = null;
+          }
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      async unlinkBox(childId) {
+        if (!childId || !this.canManage) return;
+        this.saving = true;
+        this.errorMsg = "";
+        try {
+          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
+            method: "DELETE",
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
+            if (idx >= 0) this.children[idx].visual_bbox = null;
+          } else {
+            this.errorMsg = data.detail || "Could not remove bounding box.";
+          }
+        } catch (err) {
+          this.errorMsg = String(err.message || err);
+        } finally {
+          this.saving = false;
+        }
+      },
+
+      openCompartment(child) {
+        if (!child || !child.id || this.editMode) return;
+        const url = `/locations/${encodeURIComponent(child.id)}`;
+        document.dispatchEvent(
+          new CustomEvent("beakerLocationSelected", { detail: { locationId: Number(child.id) } })
+        );
+        if (window.htmx && document.getElementById("location-detail-pane")) {
+          window.htmx.ajax("GET", url, { target: "#location-detail-pane", swap: "innerHTML" });
+          if (window.history && typeof window.history.pushState === "function") {
+            window.history.pushState({}, "", url);
+          }
+        } else {
+          window.location.href = url;
+        }
+      },
+
+      async triggerLedTest(child) {
+        if (!child || !child.id) return;
+        const cid = Number(child.id);
+        if (!this.litChildIds.includes(cid)) {
+          this.litChildIds = [...this.litChildIds, cid];
+        }
+        if (this.canTriggerHardware && child.pbl_mapped) {
+          try {
+            await fetch(`/hardware/locations/${encodeURIComponent(cid)}/illuminate`, {
+              method: "POST",
+              credentials: "same-origin",
+            });
+            document.dispatchEvent(
+              new CustomEvent("beakerBinLit", { detail: { locationIds: [cid] } })
+            );
+          } catch (_err) {}
+        }
+        setTimeout(() => {
+          if (!child.pbl_mapped) {
+            this.litChildIds = this.litChildIds.filter((x) => x !== cid);
+          }
+        }, 2600);
+      },
+    })
+  );
+
+  // -----------------------------------------------------------------------
+  // Phase 2 (Sprint 2E): Cabinet Spotlight Overlay synced with Pick-by-Light
+  // -----------------------------------------------------------------------
+  Alpine.data("locationSpotlight", (locationId) => ({
+    locationId: Number(locationId),
+    isLit: false,
+
+    init() {
+      const drawerScope = window.BeakerPickByLight && window.BeakerPickByLight.scopes;
+      if (drawerScope) {
+        const key = String(this.locationId);
+        if ((drawerScope.drawer && drawerScope.drawer.has(key)) || (drawerScope.page && drawerScope.page.has(key))) {
+          this.isLit = true;
+        }
+      }
+      this._onLit = (ev) => {
+        const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+        if (ids.includes(this.locationId)) {
+          this.isLit = true;
+        }
+      };
+      this._onOff = (ev) => {
+        const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
+        if (ids.includes(this.locationId)) {
+          this.isLit = false;
+        }
+      };
+      document.addEventListener("beakerBinLit", this._onLit);
+      document.addEventListener("beakerBinOff", this._onOff);
+    },
+
+    destroy() {
+      if (this._onLit) document.removeEventListener("beakerBinLit", this._onLit);
+      if (this._onOff) document.removeEventListener("beakerBinOff", this._onOff);
     },
   }));
 

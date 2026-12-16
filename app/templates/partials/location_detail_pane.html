@@ -1,12 +1,32 @@
 {% if location %}
-  {% set stock_cnt = stock_rows | length %}
+  {% set total_stock_cnt = stock_rows | length %}
+  {% set direct_rows = direct_stock_rows if direct_stock_rows is defined else stock_rows %}
+  {% set direct_cnt = direct_rows | length %}
   {% set child_cnt = child_locations | length %}
+  {% set needs_delete_confirm = (direct_cnt > 0 or child_cnt > 0) %}
+  {% set cur_ht = selected_hierarchy_type | default(location.hierarchy_type.value if (location.hierarchy_type and location.hierarchy_type.value is defined) else "cabinet") %}
+  {% set is_container = is_container_location if is_container_location is defined else (cur_ht in ["room", "cabinet", "shelf", "collection"] or child_cnt > 0) %}
+  {% set is_collection = (cur_ht == "collection" or (location.location_type and location.location_type.value == "COLLECTION")) %}
+  {% set allow_grid = can_generate_grid if can_generate_grid is defined else (cur_ht in ["cabinet", "shelf", "collection"] or is_collection) %}
+  {% set default_tab = loc_initial_tab if (loc_initial_tab is defined and loc_initial_tab) else ("overview" if (is_container or selected_spotlight) else "items") %}
+  {% set has_item_anns = (location.collection_annotations and (location.collection_annotations | length > 0)) %}
+  {% set default_col_overlay = "items" if (is_collection and has_item_anns and child_cnt == 0) else "compartments" %}
   <section
     class="panel"
     aria-labelledby="loc-detail-heading"
     x-data="{
+      locTab: '{{ default_tab }}',
+      collectionOverlayMode: '{{ default_col_overlay }}',
       editingLoc: {{ 'true' if (loc_error is defined and loc_error) else 'false' }},
+      showGridForm: false,
+      gridRows: 2,
+      gridCols: 4,
       confirmStockRemoval: false,
+      applyGridPreset(r, c) {
+        this.gridRows = r;
+        this.gridCols = c;
+        this.showGridForm = true;
+      },
       openDeleteDialog() {
         this.confirmStockRemoval = false;
         if (this.$refs.deleteLocDialog && !this.$refs.deleteLocDialog.open) {
@@ -26,6 +46,16 @@
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("locations.saved_updated_msg") }}</span></strong>
       </div>
     {% endif %}
+    {% if loc_saved is defined and loc_saved == "grid" %}
+      <div class="alert-banner alert-banner-emerald" role="status">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("locations.grid_created_msg", count=(loc_grid_created | default(child_cnt))) }}</span></strong>
+      </div>
+    {% endif %}
+    {% if loc_saved is defined and loc_saved == "photo" %}
+      <div class="alert-banner alert-banner-emerald" role="status">
+        <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("locations.photo_saved_msg") }}</span></strong>
+      </div>
+    {% endif %}
     {% if loc_saved is defined and loc_saved == "hardware" %}
       <div class="alert-banner alert-banner-emerald" role="status">
         <strong style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("check", size=16) }} <span>{{ t("hardware.mapping_saved_msg") }}</span></strong>
@@ -37,15 +67,16 @@
       </div>
     {% endif %}
 
-    <!-- Selected Bin Header & Action Toolbar -->
-    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
+    <!-- Selected Location Header & Action Toolbar -->
+    <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
       <div>
-        <div class="mono" style="font-size: 0.78rem; color: var(--cyan); margin-bottom: 3px;">
+        <div class="mono" style="font-size: 0.78rem; color: var(--cyan); margin-bottom: 4px;">
           {{ breadcrumb }} · {{ location.code }}
         </div>
         <h2 id="loc-detail-heading" style="margin: 0; font-size: 1.35rem; color: var(--text-bright); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <span>{{ location.name }}</span>
-          {% if location.location_type and location.location_type.value == "COLLECTION" %}
+          <span class="badge mono" style="font-size: 0.72rem;">{{ t("locations.badge_" ~ cur_ht) }}</span>
+          {% if is_collection %}
             <span class="badge badge-ok" style="font-size: 0.72rem;">{{ icon("square-dashed", size=13) }} <span>{{ t("collections.badge_collection") }}</span></span>
           {% endif %}
         </h2>
@@ -94,60 +125,12 @@
       </div>
     </div>
 
-    {% if can_configure_hardware %}
-      {% set _hwc = location.hardware_config or {} %}
-      <details class="pbl-mapping" style="margin-bottom: 16px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-subtle);">
-        <summary style="cursor: pointer; font-weight: 700; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px; min-block-size: var(--touch-min);">
-          {{ icon("zap", size=15) }}
-          <span>{{ t("hardware.mapping_title") }}</span>
-          {% if _hwc.get("box") or _hwc.get("leds") %}
-            <span class="badge badge-ok mono" style="font-size: 0.7rem;">{{ t("hardware.mapped_badge") }}</span>
-          {% else %}
-            <span class="badge mono" style="font-size: 0.7rem;">{{ t("hardware.not_mapped_short") }}</span>
-          {% endif %}
-        </summary>
-        <p style="margin: 8px 0 12px; font-size: 0.82rem; color: var(--text-secondary);">{{ t("hardware.mapping_desc") }}</p>
-        <form action="/locations/{{ location.id }}/hardware" method="POST">
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="hw-host-{{ location.id }}">{{ t("hardware.field_host") }}</label>
-              <input type="text" id="hw-host-{{ location.id }}" name="host" class="mono" value="{{ _hwc.get('host', '') }}" placeholder="192.168.1.50" autocomplete="off">
-            </div>
-            <div class="field-group">
-              <label for="hw-box-{{ location.id }}">{{ t("hardware.field_box") }}</label>
-              <input type="number" inputmode="numeric" min="1" id="hw-box-{{ location.id }}" name="box" class="mono" value="{{ _hwc.get('box', '') }}" placeholder="14">
-            </div>
-          </div>
-          <div class="field-row-2">
-            <div class="field-group">
-              <label for="hw-leds-{{ location.id }}">{{ t("hardware.field_leds") }}</label>
-              <input type="text" id="hw-leds-{{ location.id }}" name="leds" class="mono" value="{{ (_hwc.get('leds') or []) | join(', ') }}" placeholder="6, 7" autocomplete="off">
-            </div>
-            <div class="field-group">
-              <label for="hw-color-{{ location.id }}">{{ t("hardware.field_color") }}</label>
-              {% set _led_field_id = "hw-color-" ~ location.id %}
-              {% set _led_field_name = "color" %}
-              {% set _led_field_value = _hwc.get("color", "#00e5ff") %}
-              {% set _led_field_label = t("hardware.field_color") %}
-              {% include "partials/led_color_field.html" %}
-            </div>
-          </div>
-          <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
-            <button type="submit" class="btn btn-accent">
-              {{ icon("check", size=16) }}
-              <span>{{ t("hardware.mapping_save_btn") }}</span>
-            </button>
-          </div>
-        </form>
-      </details>
-    {% endif %}
-
     {% if can('location:manage') %}
-      <!-- Collapsible Inline Edit Form for StorageLocation -->
+      <!-- Collapsible Inline Edit & Re-Parenting Form -->
       <div
         x-show="editingLoc"
         {% if not (loc_error is defined and loc_error) %}x-cloak{% endif %}
-        style="margin-bottom: 20px; padding: 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-hover);"
+        style="margin-bottom: 16px; padding: 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-hover);"
       >
         <h3 style="margin: 0 0 12px; font-size: 1rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px;">
           {{ icon("edit", size=16) }}
@@ -167,11 +150,26 @@
             </div>
 
             <div class="field-group">
-              <label for="edit-loc-parent-{{ location.id }}">{{ t("locations.parent_label") }}</label>
+              <label for="edit-loc-htype-{{ location.id }}">{{ t("locations.hierarchy_type_label") }}</label>
+              <select id="edit-loc-htype-{{ location.id }}" name="hierarchy_type">
+                <option value="room" {% if cur_ht == "room" %}selected{% endif %}>{{ t("locations.htype_room") }}</option>
+                <option value="cabinet" {% if cur_ht == "cabinet" %}selected{% endif %}>{{ t("locations.htype_cabinet") }}</option>
+                <option value="shelf" {% if cur_ht == "shelf" %}selected{% endif %}>{{ t("locations.htype_shelf") }}</option>
+                <option value="collection" {% if cur_ht == "collection" %}selected{% endif %}>{{ t("locations.htype_collection") }}</option>
+                <option value="drawer" {% if cur_ht == "drawer" %}selected{% endif %}>{{ t("locations.htype_drawer") }}</option>
+                <option value="bin" {% if cur_ht == "bin" %}selected{% endif %}>{{ t("locations.htype_bin") }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-row-2">
+            <div class="field-group">
+              <label for="edit-loc-parent-{{ location.id }}">{{ t("locations.reparent_label") }}</label>
               <select id="edit-loc-parent-{{ location.id }}" name="parent_id">
                 <option value="">{{ t("locations.parent_none") }}</option>
                 {% set excl = excluded_parent_ids if excluded_parent_ids is defined else [location.id] %}
-                {% for cand in locations %}
+                {% set cand_list = valid_parent_candidates if valid_parent_candidates is defined else locations %}
+                {% for cand in cand_list %}
                   {% if cand.id not in excl %}
                     <option value="{{ cand.id }}" {% if location.parent_id == cand.id %}selected{% endif %}>
                       {{ loc_crumbs.get(cand.id, cand.name) }} ({{ cand.code }})
@@ -180,9 +178,7 @@
                 {% endfor %}
               </select>
             </div>
-          </div>
 
-          <div class="field-row-2">
             <div class="field-group">
               <label for="edit-loc-desc-{{ location.id }}">{{ t("locations.desc_label") }}</label>
               <input
@@ -191,15 +187,6 @@
                 name="description"
                 value="{{ location.description or '' }}"
               >
-            </div>
-
-            {% set cur_lt = (location.location_type.value if (location.location_type and location.location_type.value is defined) else "STANDARD") %}
-            <div class="field-group">
-              <label for="edit-loc-type-{{ location.id }}">{{ t("collections.type_label") }}</label>
-              <select id="edit-loc-type-{{ location.id }}" name="location_type">
-                <option value="STANDARD" {% if cur_lt == "STANDARD" %}selected{% endif %}>{{ t("collections.type_standard") }}</option>
-                <option value="COLLECTION" {% if cur_lt == "COLLECTION" %}selected{% endif %}>{{ t("collections.type_collection") }}</option>
-              </select>
             </div>
           </div>
 
@@ -230,7 +217,7 @@
         </form>
       </div>
 
-      <!-- Native Confirmation Modal (<dialog> Rule 1: no role="dialog"/aria-modal, autofocus on Cancel) -->
+      <!-- Safe-Delete Confirmation Modal (Blocks when direct ItemStock OR sub-compartments exist) -->
       <dialog x-ref="deleteLocDialog" class="kiosk-dialog" aria-labelledby="del-loc-modal-title">
         <div class="dialog-header">
           <h1 id="del-loc-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
@@ -245,19 +232,22 @@
             {{ t("locations.delete_modal_desc", name=location.name, code=location.code) }}
           </p>
 
-          {% if child_cnt > 0 %}
-            <div class="alert-banner" style="margin-bottom: 14px;">
-              <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("info", size=16) }} <span>{{ t("locations.delete_children_note", count=child_cnt) }}</span></span>
-            </div>
-          {% endif %}
-
           <form action="/locations/{{ location.id }}/delete" method="POST">
-            {% if stock_cnt > 0 %}
+            {% if needs_delete_confirm %}
               <div class="alert-banner alert-banner-amber" role="alert" style="flex-direction: column; gap: 10px;">
-                <strong style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("alert-triangle", size=16) }}
-                  <span>{{ t("locations.delete_stock_warning", count=stock_cnt, qty=(total_stock_qty | default(0)) | qty) }}</span>
-                </strong>
+                {% if direct_cnt > 0 %}
+                  <strong style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("alert-triangle", size=16) }}
+                    <span>{{ t("locations.delete_stock_warning", count=direct_cnt, qty=(direct_stock_qty | default(total_stock_qty) | default(0)) | qty) }}</span>
+                  </strong>
+                {% endif %}
+                {% if child_cnt > 0 %}
+                  <strong style="display: inline-flex; align-items: center; gap: 6px;">
+                    {{ icon("alert-triangle", size=16) }}
+                    <span>{{ t("locations.delete_children_warning", count=child_cnt) }}</span>
+                  </strong>
+                {% endif %}
+
                 <label for="confirm-del-stock-{{ location.id }}" style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600;">
                   <input
                     type="checkbox"
@@ -267,7 +257,15 @@
                     x-model="confirmStockRemoval"
                     style="width: 22px; height: 22px; flex-shrink: 0;"
                   >
-                  <span>{{ t("locations.delete_confirm_stock_cb", count=stock_cnt) }}</span>
+                  <span>
+                    {% if direct_cnt > 0 and child_cnt > 0 %}
+                      {{ t("locations.delete_confirm_combined_cb", stocks=direct_cnt, children=child_cnt) }}
+                    {% elif direct_cnt > 0 %}
+                      {{ t("locations.delete_confirm_stock_cb", count=direct_cnt) }}
+                    {% else %}
+                      {{ t("locations.delete_confirm_children_cb", count=child_cnt) }}
+                    {% endif %}
+                  </span>
                 </label>
               </div>
             {% endif %}
@@ -279,7 +277,7 @@
               <button
                 type="submit"
                 class="btn btn-danger"
-                {% if stock_cnt > 0 %}:disabled="!confirmStockRemoval"{% endif %}
+                {% if needs_delete_confirm %}:disabled="!confirmStockRemoval"{% endif %}
               >
                 {{ icon("trash", size=16) }}
                 <span>{{ t("locations.delete_confirm_btn") }}</span>
@@ -290,107 +288,337 @@
       </dialog>
     {% endif %}
 
-    {% if child_locations %}
-      <div style="margin-bottom: 16px;">
-        <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px;">
-          {{ t("locations.sublocations_title") }}
-        </div>
-        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-          {% for child in child_locations %}
-            <a
-              href="/locations/{{ child.id }}"
-              hx-get="/locations/{{ child.id }}"
-              hx-target="#location-detail-pane"
-              hx-swap="innerHTML"
-              hx-push-url="true"
-              @click="activeLocId = {{ child.id }}"
-              class="btn"
-              style="padding: 6px 12px; font-size: 0.84rem;"
-            >
-              <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("box", size=15) }} <span>{{ child.name }}</span></span>
-              <span class="badge mono">{{ child.code }}</span>
-            </a>
-          {% endfor %}
-        </div>
-      </div>
-    {% endif %}
-
-    {% if location.location_type and location.location_type.value == "COLLECTION" %}
-      {% include "partials/collection_bbox_stage.html" %}
-    {% endif %}
-
-    <!-- Side-by-Side Orientation Photo & 62x29mm Thermal Label Preview -->
-    <div class="field-row-2" style="margin-bottom: 20px; align-items: stretch;">
-      <!-- Orientation Photo Card -->
-      <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
-        <div>
-          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px; display: inline-flex; align-items: center; gap: 5px;">
-            {{ icon("camera", size=14) }}
-            <span>{{ t("locations.orientation_photo_title") }}</span>
-          </div>
-          {% if location.image_path %}
-            <img
-              src="{{ location.image_path }}"
-              alt="{{ location.name }}"
-              style="width: 100%; max-height: 170px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border); display: block;"
-            >
-          {% else %}
-            <div style="padding: 24px 12px; text-align: center; border-radius: var(--radius-sm); border: 1px dashed var(--border); color: var(--text-secondary); font-size: 0.84rem;">
-              {{ t("locations.no_photo_yet") }}
-            </div>
-          {% endif %}
-        </div>
-
-        {% if can('location:manage') %}
-          <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <label for="loc-photo-upload-{{ location.id }}" class="visually-hidden">{{ t("locations.update_photo_label") }}</label>
-            <input
-              type="file"
-              id="loc-photo-upload-{{ location.id }}"
-              name="photo"
-              accept="image/*"
-              capture="environment"
-              required
-              style="flex: 1; min-width: 160px; font-size: 0.82rem; padding: 7px 10px;"
-            >
-            <button type="submit" class="btn" style="padding: 8px 12px; font-size: 0.82rem;">
-              {{ t("locations.upload_photo_btn") }}
-            </button>
-          </form>
+    <!-- =======================================================================
+         Clean 3-Tab Right Detail Architecture (No Duplicate Photos/Lists/Stocks)
+         ======================================================================= -->
+    <div class="drawer-tabs-bar loc-detail-tabs-bar" role="tablist" aria-label="{{ location.name }}">
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
+        :class="{ 'is-active': locTab === 'overview' }"
+        :aria-selected="(locTab === 'overview').toString()"
+        @click="locTab = 'overview'"
+        data-testid="loc-tab-overview"
+      >
+        {{ icon("folder-tree", size=15) }}
+        <span>{{ t("locations.tab_overview") }}</span>
+        {% if child_cnt > 0 %}
+          <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ child_cnt }}</span>
         {% endif %}
-      </div>
+      </button>
 
-      <!-- Printable 62x29mm QR Label Preview Card -->
-      <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
-        <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 5px;">
-          {{ icon("tag", size=14) }}
-          <span>{{ t("locations.qr_preview_title") }}</span>
-        </div>
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
+        :class="{ 'is-active': locTab === 'items' }"
+        :aria-selected="(locTab === 'items').toString()"
+        @click="locTab = 'items'"
+        data-testid="loc-tab-items"
+      >
+        {{ icon("package", size=15) }}
+        <span>{{ t("locations.tab_items") }}</span>
+        <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ total_stock_cnt }}</span>
+      </button>
 
-        <div style="display: flex; align-items: center; gap: 14px; background: #ffffff; color: #0f172a; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid #cbd5e1;">
-          <div class="qr-box" style="flex-shrink: 0;">{{ qr_svg | safe }}</div>
-          <div style="min-width: 0;">
-            <div style="font-weight: 800; font-size: 1rem; color: #0f172a; word-break: break-word;">{{ location.name }}</div>
-            <div class="mono" style="font-size: 0.8rem; font-weight: 700; color: #0969da; margin-top: 2px;">{{ location.code }}</div>
-            <div style="font-size: 0.74rem; color: #475569; margin-top: 3px; word-break: break-word;">{{ breadcrumb }}</div>
-          </div>
-        </div>
-
-        <div style="display: flex; justify-content: flex-end;">
-          <a href="/labels/print?type=location&id={{ location.id }}" class="btn" style="padding: 7px 12px; font-size: 0.82rem;">
-            {{ icon("printer", size=16) }}
-          <span>{{ t("locations.print_label_btn") }}</span>
-          </a>
-        </div>
-      </div>
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
+        :class="{ 'is-active': locTab === 'labels' }"
+        :aria-selected="(locTab === 'labels').toString()"
+        @click="locTab = 'labels'"
+        data-testid="loc-tab-labels"
+      >
+        {{ icon("qr-code", size=15) }}
+        <span>{{ t("locations.tab_labels") }}</span>
+      </button>
     </div>
 
-    <!-- Stored Components in Selected Bin -->
-    <div style="margin-bottom: 18px;">
-      <h3 style="margin: 0 0 10px; font-size: 1.02rem; color: var(--text-bright);">
-        {{ t("locations.bin_contents_title") }}
-        <span class="badge mono" style="margin-inline-start: 6px;">{{ stock_cnt }}</span>
-      </h3>
+    <!-- =======================================================================
+         TAB 1: Overview & Compartments (Visual Cabinet Editor, Grid Gen, Sub-Bins)
+         ======================================================================= -->
+    <div x-show="locTab === 'overview'" role="tabpanel">
+      {% if selected_spotlight is defined and selected_spotlight %}
+        <div style="margin-bottom: 16px;">
+          {% set _spot = selected_spotlight %}
+          {% set _spot_uid = "loc-overview-" ~ location.id %}
+          {% include "partials/location_spotlight.html" %}
+        </div>
+      {% endif %}
+
+      {% if is_collection %}
+        {% if location.image_path %}
+          <div style="display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap;">
+            <button
+              type="button"
+              class="loc-filter-pill"
+              :class="{ 'is-active': collectionOverlayMode === 'compartments' }"
+              @click="collectionOverlayMode = 'compartments'"
+            >{{ t("locations.sublocations_title") }} ({{ child_cnt }})</button>
+            <button
+              type="button"
+              class="loc-filter-pill"
+              :class="{ 'is-active': collectionOverlayMode === 'items' }"
+              @click="collectionOverlayMode = 'items'"
+            >{{ t("collections.stage_title") }} ({{ (location.collection_annotations or []) | length }})</button>
+          </div>
+        {% endif %}
+        <div x-show="collectionOverlayMode === 'compartments'">
+          {% include "partials/visual_cabinet_stage.html" %}
+        </div>
+        <div x-show="collectionOverlayMode === 'items'" x-cloak>
+          {% include "partials/collection_bbox_stage.html" %}
+        </div>
+      {% elif cur_ht in ["cabinet", "shelf"] or (cur_ht == "room" and location.image_path) %}
+        {% include "partials/visual_cabinet_stage.html" %}
+      {% endif %}
+
+      {% if can('location:manage') and allow_grid %}
+        <!-- 1-Click Grid Generator (Rows × Columns) -->
+        <div class="grid-generator-card" data-testid="grid-generator-card">
+          <div class="grid-generator-header">
+            <div>
+              <h3 style="margin: 0; font-size: 0.95rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 7px;">
+                {{ icon("table", size=16) }}
+                <span>{{ t("locations.grid_gen_title") }}</span>
+              </h3>
+              <p style="margin: 2px 0 0; font-size: 0.79rem; color: var(--text-secondary);">
+                {{ t("locations.grid_gen_subtitle") }}
+              </p>
+            </div>
+
+            <div class="grid-preset-pills">
+              {% for gr, gc in [(2, 4), (3, 4), (4, 6)] %}
+                <form action="/locations/{{ location.id }}/generate-grid" method="POST" style="display: contents;">
+                  <input type="hidden" name="rows" value="{{ gr }}">
+                  <input type="hidden" name="cols" value="{{ gc }}">
+                  <input type="hidden" name="naming_style" value="alpha">
+                  <input type="hidden" name="child_hierarchy_type" value="{{ 'drawer' if cur_ht == 'cabinet' and not is_collection else 'bin' }}">
+                  <button
+                    type="submit"
+                    class="btn wb-touch-btn mono"
+                    title="{{ t('locations.grid_generate_btn') }} ({{ gr }}×{{ gc }})"
+                    data-testid="grid-preset-{{ gr }}x{{ gc }}"
+                  >+ {{ gr }}×{{ gc }}</button>
+                </form>
+              {% endfor %}
+              <button
+                type="button"
+                class="btn wb-touch-btn"
+                :class="{ 'btn-primary': showGridForm }"
+                @click="showGridForm = !showGridForm"
+              >{{ icon("sliders", size=14) }} <span>Custom</span></button>
+            </div>
+          </div>
+
+          <form
+            action="/locations/{{ location.id }}/generate-grid"
+            method="POST"
+            x-show="showGridForm"
+            x-cloak
+            style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);"
+          >
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="grid-rows-{{ location.id }}">{{ t("locations.grid_rows_label") }} (1–12)</label>
+                <input type="number" id="grid-rows-{{ location.id }}" name="rows" min="1" max="12" x-model="gridRows" required class="mono">
+              </div>
+              <div class="field-group">
+                <label for="grid-cols-{{ location.id }}">{{ t("locations.grid_cols_label") }} (1–16)</label>
+                <input type="number" id="grid-cols-{{ location.id }}" name="cols" min="1" max="16" x-model="gridCols" required class="mono">
+              </div>
+            </div>
+
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="grid-style-{{ location.id }}">{{ t("locations.grid_style_label") }}</label>
+                <select id="grid-style-{{ location.id }}" name="naming_style">
+                  <option value="alpha">{{ t("locations.grid_style_alpha") }}</option>
+                  <option value="grid">{{ t("locations.grid_style_grid") }}</option>
+                  <option value="numeric">{{ t("locations.grid_style_numeric") }}</option>
+                </select>
+              </div>
+
+              <div class="field-group">
+                <label for="grid-prefix-{{ location.id }}">{{ t("locations.grid_prefix_label") }}</label>
+                <input type="text" id="grid-prefix-{{ location.id }}" name="prefix" placeholder="{{ t('locations.grid_prefix_placeholder') }}">
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+              {% if cur_ht in ["cabinet", "shelf"] %}
+                <div style="display: inline-flex; align-items: center; gap: 8px;">
+                  <label for="grid-ctype-{{ location.id }}" style="font-size: 0.82rem; color: var(--text-secondary);">{{ t("locations.grid_child_type_label") }}:</label>
+                  <select id="grid-ctype-{{ location.id }}" name="child_hierarchy_type" style="width: auto;">
+                    <option value="bin">{{ t("locations.badge_bin") }}</option>
+                    <option value="drawer">{{ t("locations.badge_drawer") }}</option>
+                  </select>
+                </div>
+              {% else %}
+                <input type="hidden" name="child_hierarchy_type" value="bin">
+                <span></span>
+              {% endif %}
+
+              <button type="submit" class="btn btn-accent">
+                {{ icon("plus", size=15) }}
+                <span>{{ t("locations.grid_generate_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      {% endif %}
+
+      {% if child_locations %}
+        <!-- Single Non-Duplicated Sub-Compartment List -->
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px;">
+            {{ t("locations.sublocations_title") }} ({{ child_cnt }})
+          </div>
+          <div class="subloc-cards-grid">
+            {% for child in child_locations %}
+              {% set ch_ht = (child.hierarchy_type.value if (child.hierarchy_type and child.hierarchy_type.value is defined) else (child.hierarchy_type or "bin")) %}
+              {% set ch_cnt = (aggregate_counts_by_loc.get(child.id, 0) if aggregate_counts_by_loc is defined else (counts_by_loc.get(child.id, 0) if counts_by_loc is defined else 0)) %}
+              <a
+                id="subloc-row-{{ child.id }}"
+                href="/locations/{{ child.id }}"
+                hx-get="/locations/{{ child.id }}"
+                hx-target="#location-detail-pane"
+                hx-swap="innerHTML"
+                hx-push-url="true"
+                @click="document.dispatchEvent(new CustomEvent('beakerLocationSelected', { detail: { locationId: {{ child.id }} } }))"
+                class="subloc-card-row"
+              >
+                <div style="min-inline-size: 0;">
+                  <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
+                    {{ icon("toolbox", size=15) if ch_ht == "collection" else (icon("archive", size=15) if ch_ht in ["cabinet", "shelf"] else icon("box", size=15)) }}
+                    <span style="word-break: break-word;">{{ child.name }}</span>
+                  </div>
+                  <div class="mono" style="font-size: 0.73rem; color: var(--text-secondary); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <span>{{ child.code }}</span>
+                    <span>· {{ t("locations.badge_" ~ ch_ht) }}</span>
+                    {% if child.visual_bbox %}
+                      <span class="badge badge-ok" style="font-size: 0.65rem; padding: 1px 5px;">{{ t("locations.cabinet_mapped_badge") }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+                <span class="badge mono" style="flex-shrink: 0;">{{ t("locations.items_stored", count=ch_cnt) }}</span>
+              </a>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if can('location:manage') and cur_ht != "room" %}
+        <!-- Quick Re-Parenting Control (Move Organizer/Cabinet/Bin under another Room/Cabinet) -->
+        {% set cand_list_quick = valid_parent_candidates if valid_parent_candidates is defined else [] %}
+        <form
+          action="/locations/{{ location.id }}/reparent"
+          method="POST"
+          class="reparent-quick-bar"
+          data-testid="quick-reparent-form"
+        >
+          <label for="quick-reparent-{{ location.id }}" style="font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); white-space: nowrap;">
+            {{ t("locations.reparent_label") }}:
+          </label>
+          <select id="quick-reparent-{{ location.id }}" name="parent_id" style="flex: 1 1 220px; min-inline-size: 160px;">
+            <option value="">{{ t("locations.parent_none") }}</option>
+            {% for cand in cand_list_quick %}
+              <option value="{{ cand.id }}" {% if location.parent_id == cand.id %}selected{% endif %}>
+                {{ loc_crumbs.get(cand.id, cand.name) }} ({{ cand.code }})
+              </option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="btn wb-touch-btn">
+            {{ icon("arrow-right", size=15) }}
+            <span>{{ t("locations.reparent_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+
+      {% if can_configure_hardware %}
+        {% set _hwc = location.hardware_config or {} %}
+        <details class="pbl-mapping" style="margin-top: 14px; padding: 12px 16px; border-radius: var(--radius-md); background: var(--bg-editor); border: 1px solid var(--border-subtle);">
+          <summary style="cursor: pointer; font-weight: 700; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px; min-block-size: var(--touch-min);">
+            {{ icon("zap", size=15) }}
+            <span>{{ t("hardware.mapping_title") }}</span>
+            {% if _hwc.get("box") or _hwc.get("leds") %}
+              <span class="badge badge-ok mono" style="font-size: 0.7rem;">{{ t("hardware.mapped_badge") }}</span>
+            {% else %}
+              <span class="badge mono" style="font-size: 0.7rem;">{{ t("hardware.not_mapped_short") }}</span>
+            {% endif %}
+          </summary>
+          <p style="margin: 8px 0 12px; font-size: 0.82rem; color: var(--text-secondary);">{{ t("hardware.mapping_desc") }}</p>
+          <form action="/locations/{{ location.id }}/hardware" method="POST">
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="hw-host-{{ location.id }}">{{ t("hardware.field_host") }}</label>
+                <input type="text" id="hw-host-{{ location.id }}" name="host" class="mono" value="{{ _hwc.get('host', '') }}" placeholder="192.168.1.50" autocomplete="off">
+              </div>
+              <div class="field-group">
+                <label for="hw-box-{{ location.id }}">{{ t("hardware.field_box") }}</label>
+                <input type="number" inputmode="numeric" min="1" id="hw-box-{{ location.id }}" name="box" class="mono" value="{{ _hwc.get('box', '') }}" placeholder="14">
+              </div>
+            </div>
+            <div class="field-row-2">
+              <div class="field-group">
+                <label for="hw-leds-{{ location.id }}">{{ t("hardware.field_leds") }}</label>
+                <input type="text" id="hw-leds-{{ location.id }}" name="leds" class="mono" value="{{ (_hwc.get('leds') or []) | join(', ') }}" placeholder="6, 7" autocomplete="off">
+              </div>
+              <div class="field-group">
+                <label for="hw-color-{{ location.id }}">{{ t("hardware.field_color") }}</label>
+                {% set _led_field_id = "hw-color-" ~ location.id %}
+                {% set _led_field_name = "color" %}
+                {% set _led_field_value = _hwc.get("color", "#00e5ff") %}
+                {% set _led_field_label = t("hardware.field_color") %}
+                {% include "partials/led_color_field.html" %}
+              </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap;">
+              <button type="submit" class="btn btn-accent">
+                {{ icon("check", size=16) }}
+                <span>{{ t("hardware.mapping_save_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </details>
+      {% endif %}
+
+      {% if recent_transactions %}
+        <div style="border-top: 1px solid var(--border); padding-top: 14px; margin-top: 16px;">
+          <h3 style="margin: 0 0 8px; font-size: 0.92rem; color: var(--text-secondary);">
+            {{ t("locations.recent_activity") }}
+          </h3>
+          <div style="display: flex; flex-direction: column; gap: 6px;">
+            {% for tx, it, _loc, usr in recent_transactions %}
+              <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.83rem; padding: 6px 0; border-bottom: 1px solid var(--border-subtle);">
+                <div>
+                  <a href="/items/{{ it.id }}" @click.prevent="openItemDrawer({{ it.id }})" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">
+                    {{ it.name }}
+                  </a>
+                  <span style="color: var(--text-secondary);">· {{ tx.reason.value }} · {{ usr.display_name }}</span>
+                </div>
+                <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
+                  {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ it.unit }}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+    </div>
+
+    <!-- =======================================================================
+         TAB 2: All Parts in Container (Single Non-Duplicated Stock Table)
+         ======================================================================= -->
+    <div x-show="locTab === 'items'" x-cloak role="tabpanel">
+      <div style="margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <h3 style="margin: 0; font-size: 1.02rem; color: var(--text-bright);">
+          {{ t("locations.tab_items") if is_container else t("locations.bin_contents_title") }}
+          <span class="badge mono" style="margin-inline-start: 6px;">{{ total_stock_cnt }}</span>
+        </h3>
+      </div>
 
       {% if stock_rows %}
         <div class="data-table-wrap">
@@ -411,8 +639,8 @@
         </div>
       {% else %}
         <div class="empty-state" style="padding: 28px 16px;">
-          <h3>{{ t("locations.bin_empty_title") }}</h3>
-          <p>{{ t("locations.bin_empty_body") }}</p>
+          <h3>{{ t("locations.container_items_empty_title") if is_container else t("locations.bin_empty_title") }}</h3>
+          <p>{{ t("locations.container_items_empty_body") if is_container else t("locations.bin_empty_body") }}</p>
           {% if can('item:create') %}
             <a href="/items/capture?location_id={{ location.id }}" class="btn btn-primary">
               + {{ t("locations.store_here_btn") }}
@@ -422,28 +650,97 @@
       {% endif %}
     </div>
 
-    {% if recent_transactions %}
-      <div style="border-top: 1px solid var(--border); padding-top: 14px;">
-        <h3 style="margin: 0 0 8px; font-size: 0.92rem; color: var(--text-secondary);">
-          {{ t("locations.recent_activity") }}
-        </h3>
-        <div style="display: flex; flex-direction: column; gap: 6px;">
-          {% for tx, it, _loc, usr in recent_transactions %}
-            <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.83rem; padding: 6px 0; border-bottom: 1px solid var(--border-subtle);">
-              <div>
-                <a href="/items/{{ it.id }}" @click.prevent="openItemDrawer({{ it.id }})" style="font-weight: 700; color: var(--text-bright); text-decoration: none;">
-                  {{ it.name }}
-                </a>
-                <span style="color: var(--text-secondary);">· {{ tx.reason.value }} · {{ usr.display_name }}</span>
-              </div>
-              <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
-                {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ it.unit }}
-              </div>
+    <!-- =======================================================================
+         TAB 3: QR Labels & Photo (Single Orientation Photo Upload + QR Preview)
+         ======================================================================= -->
+    <div x-show="locTab === 'labels'" x-cloak role="tabpanel">
+      <div class="field-row-2" style="margin-bottom: 20px; align-items: stretch;">
+        <!-- Orientation Photo Upload & Preview Card -->
+        <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
+          <div>
+            <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px; display: inline-flex; align-items: center; gap: 5px;">
+              {{ icon("camera", size=14) }}
+              <span>{{ t("locations.orientation_photo_title") }}</span>
             </div>
-          {% endfor %}
+            {% if location.image_path %}
+              <img
+                src="{{ location.image_path }}"
+                alt="{{ location.name }}"
+                style="width: 100%; max-height: 200px; object-fit: cover; border-radius: var(--radius-sm); border: 1px solid var(--border); display: block;"
+              >
+            {% else %}
+              <div style="padding: 24px 12px; text-align: center; border-radius: var(--radius-sm); border: 1px dashed var(--border); color: var(--text-secondary); font-size: 0.84rem;">
+                {{ t("locations.no_photo_yet") }}
+              </div>
+            {% endif %}
+          </div>
+
+          {% if can('location:manage') %}
+            <form action="/locations/{{ location.id }}/photo" method="POST" enctype="multipart/form-data" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <input type="hidden" name="return_tab" value="overview">
+              <label for="loc-photo-upload-{{ location.id }}" class="visually-hidden">{{ t("locations.update_photo_label") }}</label>
+              <input
+                type="file"
+                id="loc-photo-upload-{{ location.id }}"
+                name="photo"
+                accept="image/*"
+                capture="environment"
+                required
+                style="flex: 1; min-width: 160px; font-size: 0.82rem; padding: 7px 10px;"
+              >
+              <button type="submit" class="btn" style="padding: 8px 12px; font-size: 0.82rem;">
+                {{ t("locations.upload_photo_btn") }}
+              </button>
+            </form>
+          {% endif %}
+        </div>
+
+        <!-- Printable 62x29mm QR Label Preview Card -->
+        <div style="background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;">
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 5px;">
+            {{ icon("tag", size=14) }}
+            <span>{{ t("locations.qr_preview_title") }}</span>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 14px; background: #ffffff; color: #0f172a; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid #cbd5e1;">
+            <div class="qr-box" style="flex-shrink: 0;">{{ qr_svg | safe }}</div>
+            <div style="min-width: 0;">
+              <div style="font-weight: 800; font-size: 1rem; color: #0f172a; word-break: break-word;">{{ location.name }}</div>
+              <div class="mono" style="font-size: 0.8rem; font-weight: 700; color: #0969da; margin-top: 2px;">{{ location.code }}</div>
+              <div style="font-size: 0.74rem; color: #475569; margin-top: 3px; word-break: break-word;">{{ breadcrumb }}</div>
+            </div>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end;">
+            <a href="/labels/print?type=location&id={{ location.id }}" class="btn" style="padding: 7px 12px; font-size: 0.82rem;">
+              {{ icon("printer", size=16) }}
+              <span>{{ t("locations.print_label_btn") }}</span>
+            </a>
+          </div>
         </div>
       </div>
-    {% endif %}
+
+      {% if child_locations and child_qr_previews is defined and child_qr_previews %}
+        <div>
+          <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); margin-bottom: 8px;">
+            {{ t("locations.child_Qr_list_title") }} ({{ child_locations | length }})
+          </div>
+          <div class="child-qr-cards-grid">
+            {% for child in child_locations %}
+              <a href="/labels/print?type=location&id={{ child.id }}" class="child-qr-mini-card">
+                {% if child_qr_previews.get(child.id) %}
+                  <span class="child-qr-svg-wrap">{{ child_qr_previews.get(child.id) | safe }}</span>
+                {% endif %}
+                <span style="min-inline-size: 0;">
+                  <strong style="display: block; font-size: 0.82rem; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ child.name }}</strong>
+                  <span class="mono" style="font-size: 0.72rem; color: var(--cyan);">{{ child.code }}</span>
+                </span>
+              </a>
+            {% endfor %}
+          </div>
+        </div>
+      {% endif %}
+    </div>
   </section>
 {% else %}
   <div class="empty-state">

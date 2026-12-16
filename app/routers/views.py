@@ -32,6 +32,7 @@ from app.models import (
     Item,
     ItemPreviewMode,
     ItemStock,
+    LocationHierarchyType,
     LocationType,
     RestockStatus,
     StorageLocation,
@@ -384,6 +385,17 @@ async def _enforce_view_item_write(
     return item
 
 
+def _location_filter_group(loc: StorageLocation) -> str:
+    ht = InventoryService.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+    if ht == LocationHierarchyType.ROOM:
+        return "room"
+    if ht == LocationHierarchyType.COLLECTION or loc.location_type == LocationType.COLLECTION:
+        return "collection"
+    if ht in (LocationHierarchyType.CABINET, LocationHierarchyType.SHELF):
+        return "cabinet"
+    return "bin"
+
+
 async def _build_location_master_detail_data(
     session: AsyncSession,
     selected_id: int | None = None,
@@ -412,35 +424,115 @@ async def _build_location_master_detail_data(
     for bucket in children_map.values():
         bucket.sort(key=lambda x: x.name.lower())
 
+    descendant_ids_by_loc: dict[int, list[int]] = {}
+    aggregate_counts_by_loc: dict[int, int] = {}
+    memo_guard: set[int] = set()
+
+    def _collect_subtree(loc_id: int) -> tuple[list[int], int]:
+        if loc_id in descendant_ids_by_loc:
+            return descendant_ids_by_loc[loc_id], aggregate_counts_by_loc[loc_id]
+        if loc_id in memo_guard:
+            return [], counts_by_loc.get(loc_id, 0)
+        memo_guard.add(loc_id)
+        desc: list[int] = []
+        agg = counts_by_loc.get(loc_id, 0)
+        for ch in children_map.get(loc_id, []):
+            if ch.id is None:
+                continue
+            desc.append(ch.id)
+            sub_desc, sub_agg = _collect_subtree(ch.id)
+            desc.extend(sub_desc)
+            agg += sub_agg
+        descendant_ids_by_loc[loc_id] = desc
+        aggregate_counts_by_loc[loc_id] = agg
+        return desc, agg
+
+    for lid in by_id:
+        _collect_subtree(lid)
+
     tree_nodes: list[dict[str, Any]] = []
+    tree_nodes_client: list[dict[str, Any]] = []
     visited: set[int] = set()
 
-    def _walk(parent_id: int | None, depth: int) -> None:
+    def _walk(parent_id: int | None, depth: int, ancestors: list[int]) -> None:
         for node in children_map.get(parent_id, []):
             if node.id is None or node.id in visited:
                 continue
             visited.add(node.id)
             kids = children_map.get(node.id, [])
+            ht = InventoryService.coerce_hierarchy_type(node.hierarchy_type) or LocationHierarchyType.CABINET
+            fgroup = _location_filter_group(node)
+            crumb_str = loc_crumbs.get(node.id, node.name)
+            search_hay = f"{node.name} {node.code or ''} {node.description or ''} {crumb_str}".lower()
+            desc_ids = descendant_ids_by_loc.get(node.id, [])
+            agg_cnt = aggregate_counts_by_loc.get(node.id, counts_by_loc.get(node.id, 0))
             tree_nodes.append(
                 {
                     "loc": node,
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "ancestor_ids": list(ancestors),
+                    "descendant_ids": desc_ids,
                     "depth": depth,
                     "has_children": bool(kids),
-                    "item_count": counts_by_loc.get(node.id, 0),
+                    "child_count": len(kids),
+                    "direct_item_count": counts_by_loc.get(node.id, 0),
+                    "item_count": agg_cnt,
+                    "hierarchy_type": ht.value,
+                    "filter_group": fgroup,
+                    "breadcrumb": crumb_str,
+                    "search_text": search_hay,
                 }
             )
-            _walk(node.id, depth + 1)
+            tree_nodes_client.append(
+                {
+                    "id": node.id,
+                    "parent_id": node.parent_id,
+                    "ancestors": list(ancestors),
+                    "descendants": desc_ids,
+                    "group": fgroup,
+                    "htype": ht.value,
+                    "q": search_hay,
+                }
+            )
+            _walk(node.id, depth + 1, [*ancestors, node.id])
 
-    _walk(None, 0)
+    _walk(None, 0, [])
     # Include any orphaned nodes defensively
     for loc in locations:
         if loc.id is not None and loc.id not in visited:
+            ht = InventoryService.coerce_hierarchy_type(loc.hierarchy_type) or LocationHierarchyType.CABINET
+            fgroup = _location_filter_group(loc)
+            crumb_str = loc_crumbs.get(loc.id, loc.name)
+            search_hay = f"{loc.name} {loc.code or ''} {loc.description or ''} {crumb_str}".lower()
+            agg_cnt = aggregate_counts_by_loc.get(loc.id, counts_by_loc.get(loc.id, 0))
             tree_nodes.append(
                 {
                     "loc": loc,
+                    "id": loc.id,
+                    "parent_id": None,
+                    "ancestor_ids": [],
+                    "descendant_ids": [],
                     "depth": 0,
                     "has_children": False,
-                    "item_count": counts_by_loc.get(loc.id, 0),
+                    "child_count": 0,
+                    "direct_item_count": counts_by_loc.get(loc.id, 0),
+                    "item_count": agg_cnt,
+                    "hierarchy_type": ht.value,
+                    "filter_group": fgroup,
+                    "breadcrumb": crumb_str,
+                    "search_text": search_hay,
+                }
+            )
+            tree_nodes_client.append(
+                {
+                    "id": loc.id,
+                    "parent_id": None,
+                    "ancestors": [],
+                    "descendants": [],
+                    "group": fgroup,
+                    "htype": ht.value,
+                    "q": search_hay,
                 }
             )
 
@@ -452,25 +544,123 @@ async def _build_location_master_detail_data(
     if selected_loc is None and tree_nodes and not require_selected:
         selected_loc = tree_nodes[0]["loc"]
 
+    selected_ancestor_ids: list[int] = []
+    if selected_loc is not None and selected_loc.id is not None:
+        curr_p = selected_loc.parent_id
+        seen_anc: set[int] = set()
+        while curr_p is not None and curr_p in by_id and curr_p not in seen_anc:
+            seen_anc.add(curr_p)
+            selected_ancestor_ids.append(curr_p)
+            curr_p = by_id[curr_p].parent_id
+        selected_ancestor_ids.reverse()
+
     child_locs: list[StorageLocation] = []
     stock_rows: list[Any] = []
+    direct_stock_rows: list[Any] = []
     qr_svg = ""
     recent_tx: list[Any] = []
     breadcrumb = ""
     excluded_parent_ids: set[int] = set()
     total_stock_qty = 0.0
+    direct_stock_qty = 0.0
+    selected_ht = "cabinet"
+    is_container = False
+    can_generate_grid = False
+    selected_spotlight: dict[str, Any] | None = None
+    cabinet_child_boxes: list[dict[str, Any]] = []
+    child_qr_previews: dict[int, str] = {}
+    valid_parent_candidates: list[StorageLocation] = []
+    parent_allows_root = True
+
     if selected_loc is not None and selected_loc.id is not None:
         sid = selected_loc.id
+        sel_ht_enum = InventoryService.coerce_hierarchy_type(selected_loc.hierarchy_type) or LocationHierarchyType.CABINET
+        selected_ht = sel_ht_enum.value
         breadcrumb = loc_crumbs.get(sid, selected_loc.name)
         child_locs = children_map.get(sid, [])
-        stock_rows = await InventoryService.get_location_stocks(session, sid, locale=locale)
+        is_container = (
+            sel_ht_enum
+            in (
+                LocationHierarchyType.ROOM,
+                LocationHierarchyType.CABINET,
+                LocationHierarchyType.SHELF,
+                LocationHierarchyType.COLLECTION,
+            )
+            or selected_loc.location_type == LocationType.COLLECTION
+            or bool(child_locs)
+        )
+        can_generate_grid = sel_ht_enum in (
+            LocationHierarchyType.CABINET,
+            LocationHierarchyType.SHELF,
+            LocationHierarchyType.COLLECTION,
+        ) or selected_loc.location_type == LocationType.COLLECTION
+
+        stock_rows = await InventoryService.get_location_stocks(
+            session,
+            sid,
+            locale=locale,
+            include_descendants=True,
+        )
+        direct_stock_rows = [r for r in stock_rows if r.location.id == sid]
         total_stock_qty = sum(float(r.stock.quantity or 0.0) for r in stock_rows)
+        direct_stock_qty = sum(float(r.stock.quantity or 0.0) for r in direct_stock_rows)
         qr_svg = QrService.generate_svg(selected_loc.code or f"BKR:LOC:{sid}", box_size=6, border=2)
         recent_tx = await InventoryService.list_recent_transactions(session, limit=8, location_id=sid)
-        excluded_parent_ids = {sid} | await InventoryService.get_descendant_location_ids(session, sid)
+        excluded_parent_ids = {sid} | set(descendant_ids_by_loc.get(sid, []))
+        selected_spotlight = InventoryService.resolve_location_spotlight(by_id, selected_loc)
+
+        for ch in child_locs:
+            if ch.id is None:
+                continue
+            ch_ht = InventoryService.coerce_hierarchy_type(ch.hierarchy_type) or LocationHierarchyType.BIN
+            ch_hw = ch.hardware_config or {}
+            cabinet_child_boxes.append(
+                {
+                    "id": ch.id,
+                    "name": ch.name,
+                    "code": ch.code or f"BKR:LOC:{ch.id}",
+                    "hierarchy_type": ch_ht.value,
+                    "visual_bbox": ch.visual_bbox,
+                    "item_count": aggregate_counts_by_loc.get(ch.id, counts_by_loc.get(ch.id, 0)),
+                    "pbl_mapped": bool(ch_hw.get("box") or ch_hw.get("leds")),
+                    "led_color": ch_hw.get("color") or "#00e5ff",
+                }
+            )
+            if len(child_qr_previews) < 32:
+                child_qr_previews[ch.id] = QrService.generate_svg(
+                    ch.code or f"BKR:LOC:{ch.id}",
+                    box_size=3,
+                    border=1,
+                )
+
+        for cand in locations:
+            if cand.id is None or cand.id in excluded_parent_ids:
+                continue
+            try:
+                InventoryService._validate_single_parent_pair(sel_ht_enum, cand)
+                if child_locs:
+                    temp_self = StorageLocation(
+                        id=sid,
+                        name=selected_loc.name,
+                        parent_id=cand.id,
+                        hierarchy_type=sel_ht_enum,
+                    )
+                    for sub_ch in child_locs:
+                        sub_ht = InventoryService.coerce_hierarchy_type(sub_ch.hierarchy_type) or LocationHierarchyType.BIN
+                        InventoryService._validate_single_parent_pair(
+                            sub_ht,
+                            temp_self,
+                            parent_effective_parent_id=cand.id,
+                        )
+                valid_parent_candidates.append(cand)
+            except ValueError:
+                continue
 
     linkable_items: list[dict[str, Any]] = []
-    if selected_loc is not None and (selected_loc.location_type == LocationType.COLLECTION):
+    if selected_loc is not None and (
+        selected_loc.location_type == LocationType.COLLECTION
+        or selected_ht == LocationHierarchyType.COLLECTION.value
+    ):
         all_it_rows = (
             await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))
         ).all()
@@ -484,13 +674,26 @@ async def _build_location_master_detail_data(
         "locations": locations,
         "loc_crumbs": loc_crumbs,
         "counts_by_loc": counts_by_loc,
+        "aggregate_counts_by_loc": aggregate_counts_by_loc,
         "tree_nodes": tree_nodes,
+        "tree_nodes_client": tree_nodes_client,
+        "selected_ancestor_ids": selected_ancestor_ids,
         "location": selected_loc,
         "selected_location_id": selected_loc.id if selected_loc else None,
+        "selected_hierarchy_type": selected_ht,
+        "is_container_location": is_container,
+        "can_generate_grid": can_generate_grid,
         "excluded_parent_ids": excluded_parent_ids,
+        "valid_parent_candidates": valid_parent_candidates,
+        "parent_allows_root": parent_allows_root,
         "total_stock_qty": total_stock_qty,
+        "direct_stock_qty": direct_stock_qty,
+        "direct_stock_rows": direct_stock_rows,
         "breadcrumb": breadcrumb,
         "child_locations": child_locs,
+        "cabinet_child_boxes": cabinet_child_boxes,
+        "child_qr_previews": child_qr_previews,
+        "selected_spotlight": selected_spotlight,
         "stock_rows": stock_rows,
         "linkable_items": linkable_items,
         "qr_svg": qr_svg,
@@ -549,6 +752,8 @@ async def omni_search_htmx(
     matched_locations: list[StorageLocation] = []
     matched_items: list[Any] = []
     loc_crumbs: dict[int, str] = {}
+    loc_spotlights: dict[int, dict[str, Any]] = {}
+    item_spotlights: dict[int, dict[str, Any]] = {}
     parsed_q = InventoryService.parse_search_query(clean_q)
     target_domain = (
         parsed_q.type_filters[0]
@@ -558,6 +763,7 @@ async def omni_search_htmx(
 
     if clean_q:
         all_locs = await InventoryService.list_locations(session)
+        by_loc_id = {loc.id: loc for loc in all_locs if loc.id is not None}
         loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
         ql = clean_q.lower()
         for loc in all_locs:
@@ -577,8 +783,23 @@ async def omni_search_htmx(
             if len(matched_locations) >= 6:
                 break
         matched_locations = matched_locations[:6]
+        for mloc in matched_locations:
+            if mloc.id is not None:
+                sp = InventoryService.resolve_location_spotlight(by_loc_id, mloc)
+                if sp is not None:
+                    loc_spotlights[mloc.id] = sp
         locale = await _resolve_view_locale(request, session, current_user)
         matched_items = (await InventoryService.search_items(session, query=clean_q, locale=locale))[:8]
+        for s_it in matched_items:
+            if s_it.item.id is not None and s_it.stocks:
+                p_loc_obj = by_loc_id.get(s_it.stocks[0][1].id or 0) or s_it.stocks[0][1]
+                sp_it = InventoryService.resolve_location_spotlight(
+                    by_loc_id,
+                    p_loc_obj,
+                    item_id=s_it.item.id,
+                )
+                if sp_it is not None:
+                    item_spotlights[s_it.item.id] = sp_it
         matched_wiki = await WikiIndexService.search_knowledge(
             session,
             clean_q,
@@ -598,6 +819,8 @@ async def omni_search_htmx(
         matched_items=matched_items,
         matched_wiki=matched_wiki,
         loc_crumbs=loc_crumbs,
+        loc_spotlights=loc_spotlights,
+        item_spotlights=item_spotlights,
     )
     return templates.TemplateResponse(request, "partials/omni_search_results.html", ctx)
 
@@ -829,6 +1052,8 @@ async def locations_index(
     request: Request,
     selected: int | None = Query(default=None),
     deleted: str = Query(default=""),
+    error: str = Query(default=""),
+    tab: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -845,6 +1070,8 @@ async def locations_index(
         current_user,
         active_nav="locations",
         loc_deleted=bool(deleted),
+        loc_error=error,
+        loc_initial_tab=tab if tab in ("overview", "items", "labels") else "",
         **md_data,
     )
     return templates.TemplateResponse(request, "locations.html", ctx)
@@ -856,25 +1083,34 @@ async def create_location_form(
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
     location_type: str = Form(default="STANDARD"),
+    hierarchy_type: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
+    from urllib.parse import quote
+
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix="loc")
-    loc_type = (
-        LocationType.COLLECTION
-        if location_type.strip().upper() == "COLLECTION"
-        else LocationType.STANDARD
-    )
-    loc = await InventoryService.create_location(
-        session,
-        name=name,
-        parent_id=p_id,
-        description=description,
-        image_path=img_path,
-        location_type=loc_type,
-    )
+    raw_lt = location_type.strip().upper()
+    raw_ht = hierarchy_type.strip().lower()
+    if raw_ht == "collection" or raw_lt == "COLLECTION":
+        loc_type = LocationType.COLLECTION
+    else:
+        loc_type = LocationType.STANDARD
+    try:
+        loc = await InventoryService.create_location(
+            session,
+            name=name,
+            parent_id=p_id,
+            description=description,
+            image_path=img_path,
+            location_type=loc_type,
+            hierarchy_type=raw_ht or None,
+        )
+    except ValueError as exc:
+        target = f"/locations/{p_id}?error={quote(str(exc))}" if p_id else f"/locations?error={quote(str(exc))}"
+        return RedirectResponse(url=target, status_code=303)
     return RedirectResponse(url=f"/locations/{loc.id}", status_code=303)
 
 
@@ -885,6 +1121,8 @@ async def location_dashboard(
     saved: str = Query(default=""),
     error: str = Query(default=""),
     delete_blocked: str = Query(default=""),
+    tab: str = Query(default=""),
+    grid_created: int = Query(default=0),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
@@ -903,6 +1141,8 @@ async def location_dashboard(
         loc_saved=saved,
         loc_error=error,
         loc_delete_blocked=bool(delete_blocked),
+        loc_initial_tab=tab if tab in ("overview", "items", "labels") else "",
+        loc_grid_created=grid_created,
         **md_data,
     )
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "location-detail-pane":
@@ -917,7 +1157,9 @@ async def update_location_form(
     parent_id: str = Form(default=""),
     description: str = Form(default=""),
     location_type: str = Form(default=""),
+    hierarchy_type: str = Form(default=""),
     clear_photo: str = Form(default=""),
+    clear_visual_bbox: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
@@ -927,9 +1169,11 @@ async def update_location_form(
     p_id = int(parent_id) if parent_id.strip().isdigit() else None
     img_path = await _save_upload(photo, prefix=f"loc{location_id}")
     should_clear = clear_photo.lower() in ("true", "1", "on", "yes")
+    should_clear_bbox = clear_visual_bbox.lower() in ("true", "1", "on", "yes")
     loc_type: LocationType | None = None
     if location_type.strip().upper() in ("STANDARD", "COLLECTION"):
         loc_type = LocationType(location_type.strip().upper())
+    raw_ht = hierarchy_type.strip().lower() or None
     try:
         await InventoryService.update_location(
             session,
@@ -940,6 +1184,8 @@ async def update_location_form(
             image_path=img_path,
             clear_image=should_clear,
             location_type=loc_type,
+            hierarchy_type=raw_ht,
+            clear_visual_bbox=should_clear_bbox,
         )
     except ValueError as exc:
         if "not found" in str(exc).lower() and str(location_id) in str(exc):
@@ -951,14 +1197,87 @@ async def update_location_form(
     return RedirectResponse(url=f"/locations/{location_id}?saved=updated", status_code=303)
 
 
+@router.post("/locations/{location_id}/reparent")
+async def reparent_location_form(
+    location_id: int,
+    parent_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    loc = await InventoryService.get_location(session, location_id)
+    if loc is None:
+        raise HTTPException(status_code=404, detail="Storage location not found")
+    p_id = int(parent_id) if parent_id.strip().isdigit() else None
+    try:
+        await InventoryService.update_location(
+            session,
+            location_id,
+            name=loc.name,
+            parent_id=p_id,
+            description=loc.description,
+        )
+    except ValueError as exc:
+        return RedirectResponse(
+            url=f"/locations/{location_id}?error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(url=f"/locations/{location_id}?saved=updated", status_code=303)
+
+
+@router.post("/locations/{location_id}/generate-grid")
+async def generate_location_grid_form(
+    location_id: int,
+    request: Request,
+    rows: int = Form(...),
+    cols: int = Form(...),
+    naming_style: str = Form(default="alpha"),
+    prefix: str = Form(default=""),
+    child_hierarchy_type: str = Form(default="bin"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> RedirectResponse:
+    from urllib.parse import quote
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    try:
+        created = await InventoryService.generate_location_grid(
+            session,
+            location_id,
+            rows=rows,
+            cols=cols,
+            naming_style=naming_style,
+            prefix=prefix,
+            child_hierarchy_type=child_hierarchy_type.strip().lower() or None,
+            locale=locale,
+        )
+    except ValueError as exc:
+        if "not found" in str(exc).lower() and str(location_id) in str(exc):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return RedirectResponse(
+            url=f"/locations/{location_id}?error={quote(str(exc))}",
+            status_code=303,
+        )
+    return RedirectResponse(
+        url=f"/locations/{location_id}?saved=grid&grid_created={len(created)}",
+        status_code=303,
+    )
+
+
 @router.post("/locations/{location_id}/delete")
 async def delete_location_form(
     location_id: int,
     confirm_remove_stock: str = Form(default=""),
+    confirm_safe_delete: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
-    force_delete = confirm_remove_stock.lower() in ("true", "1", "on", "yes")
+    truthy = ("true", "1", "on", "yes")
+    force_delete = (
+        confirm_remove_stock.lower() in truthy
+        or confirm_safe_delete.lower() in truthy
+    )
     try:
         await InventoryService.delete_location(session, location_id, force=force_delete)
     except LocationHasStockError:
@@ -972,6 +1291,7 @@ async def delete_location_form(
 async def update_location_photo(
     location_id: int,
     photo: UploadFile = File(...),
+    return_tab: str = Form(default="labels"),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
 ) -> RedirectResponse:
@@ -982,7 +1302,8 @@ async def update_location_photo(
     if img_path:
         loc.image_path = img_path
         await session.commit()
-    return RedirectResponse(url=f"/locations/{location_id}", status_code=303)
+    eff_tab = return_tab if return_tab in ("overview", "items", "labels") else "labels"
+    return RedirectResponse(url=f"/locations/{location_id}?tab={eff_tab}&saved=photo", status_code=303)
 
 
 @router.get("/items/capture", response_class=HTMLResponse)
@@ -3057,6 +3378,24 @@ async def _render_item_drawer_response(
         t=get_i18n_service().make_translator(locale),
     )
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    all_locs = await InventoryService.list_locations(session)
+    by_loc_id = {loc.id: loc for loc in all_locs if loc.id is not None}
+    stock_spotlights: dict[int, dict[str, Any]] = {}
+    for _st, loc_used, _crumb in summary.stocks:
+        if loc_used.id is not None:
+            resolved_loc = by_loc_id.get(loc_used.id) or loc_used
+            sp = InventoryService.resolve_location_spotlight(
+                by_loc_id,
+                resolved_loc,
+                item_id=item_id,
+            )
+            if sp is not None:
+                stock_spotlights[loc_used.id] = sp
+    primary_spotlight = (
+        stock_spotlights.get(summary.stocks[0][1].id or 0)
+        if summary.stocks
+        else None
+    )
     await WikiIndexService.sync_all(session)
     linked_wiki_pages = await WikiIndexService.get_pages_for_entity(
         session,
@@ -3087,6 +3426,8 @@ async def _render_item_drawer_response(
         recent_transactions=recent_tx,
         linked_wiki_pages=linked_wiki_pages,
         can_write_wiki=can_write_wiki,
+        stock_spotlights=stock_spotlights,
+        primary_spotlight=primary_spotlight,
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
 
@@ -3244,6 +3585,23 @@ async def item_detail_view(
         bool(edit and str(edit).strip().lower() not in ("0", "false", "no", "off"))
         and can_edit
     )
+    by_loc_id = {loc.id: loc for loc in locations if loc.id is not None}
+    stock_spotlights: dict[int, dict[str, Any]] = {}
+    for _st, loc_used, _crumb in summary.stocks:
+        if loc_used.id is not None:
+            resolved_loc = by_loc_id.get(loc_used.id) or loc_used
+            sp = InventoryService.resolve_location_spotlight(
+                by_loc_id,
+                resolved_loc,
+                item_id=item_id,
+            )
+            if sp is not None:
+                stock_spotlights[loc_used.id] = sp
+    primary_spotlight = (
+        stock_spotlights.get(summary.stocks[0][1].id or 0)
+        if summary.stocks
+        else None
+    )
 
     ctx = await _base_context(
         request,
@@ -3264,6 +3622,8 @@ async def item_detail_view(
         item_saved=bool(saved),
         linked_wiki_pages=linked_wiki_pages,
         can_write_wiki=can_write_wiki,
+        stock_spotlights=stock_spotlights,
+        primary_spotlight=primary_spotlight,
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
 

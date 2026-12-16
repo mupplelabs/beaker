@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
 
-from sqlalchemy import Column, JSON, Text, UniqueConstraint
+from sqlalchemy import Column, Enum as SAEnum, JSON, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -47,6 +47,15 @@ class ExportStatus(str, Enum):
 class LocationType(str, Enum):
     STANDARD = "STANDARD"
     COLLECTION = "COLLECTION"
+
+
+class LocationHierarchyType(str, Enum):
+    ROOM = "room"
+    CABINET = "cabinet"
+    SHELF = "shelf"
+    DRAWER = "drawer"
+    BIN = "bin"
+    COLLECTION = "collection"
 
 
 class ItemPreviewMode(str, Enum):
@@ -113,6 +122,20 @@ class StorageLocation(SQLModel, table=True):
     description: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     image_path: str | None = Field(default=None, max_length=512)
     location_type: LocationType = Field(default=LocationType.STANDARD, index=True)
+    hierarchy_type: LocationHierarchyType = Field(
+        default=LocationHierarchyType.CABINET,
+        sa_column=Column(
+            SAEnum(
+                LocationHierarchyType,
+                values_callable=lambda enum_cls: [member.value for member in enum_cls],
+                native_enum=False,
+                length=24,
+            ),
+            nullable=False,
+            index=True,
+            default=LocationHierarchyType.CABINET,
+        ),
+    )
     collection_annotations: list[dict[str, Any]] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),

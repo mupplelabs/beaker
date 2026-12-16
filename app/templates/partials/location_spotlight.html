@@ -1,0 +1,129 @@
+{# Darkened-background Cabinet / Organizer Spotlight Overlay synced with Pick-by-Light.
+   Expects: `_spot` (dict from InventoryService.resolve_location_spotlight),
+            optional `_spot_compact` (bool, mini thumbnail for omni-search),
+            optional `_spot_uid` (unique suffix for SVG mask id). #}
+{% if _spot and _spot.image_path and _spot.bbox %}
+  {% set _bx = _spot.bbox %}
+  {% set _mask_id = "spot-mask-" ~ (_spot_uid | default(_spot.location_id ~ "-" ~ range(1000, 9999) | random)) %}
+  {% if _spot_compact | default(false) %}
+    <div
+      class="spotlight-mini-thumb"
+      title="{{ t('locations.spotlight_in_parent', parent=_spot.parent_name) }} — {{ _spot.location_name }} ({{ _spot.location_code }})"
+      aria-hidden="true"
+    >
+      <img src="{{ _spot.image_path }}" alt="" loading="lazy">
+      <svg class="spotlight-svg-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+        <defs>
+          <mask id="{{ _mask_id }}">
+            <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+            <rect
+              x="{{ (_bx.x * 1000) | round(1) }}"
+              y="{{ (_bx.y * 1000) | round(1) }}"
+              width="{{ (_bx.w * 1000) | round(1) }}"
+              height="{{ (_bx.h * 1000) | round(1) }}"
+              rx="18"
+              fill="black"
+            ></rect>
+          </mask>
+        </defs>
+        <rect x="0" y="0" width="1000" height="1000" fill="rgba(3, 7, 18, 0.72)" mask="url(#{{ _mask_id }})"></rect>
+        <rect
+          x="{{ (_bx.x * 1000) | round(1) }}"
+          y="{{ (_bx.y * 1000) | round(1) }}"
+          width="{{ (_bx.w * 1000) | round(1) }}"
+          height="{{ (_bx.h * 1000) | round(1) }}"
+          rx="18"
+          fill="none"
+          stroke="#38bdf8"
+          stroke-width="36"
+          vector-effect="non-scaling-stroke"
+        ></rect>
+      </svg>
+    </div>
+  {% else %}
+    <div
+      class="cabinet-spotlight-card"
+      data-spotlight-location-id="{{ _spot.location_id }}"
+      x-data="locationSpotlight({{ _spot.location_id }})"
+      :class="{ 'is-led-lit': isLit }"
+      style="--spot-led-color: {{ _spot.led_color | default('#00e5ff') }};"
+    >
+      <div class="cabinet-spotlight-header">
+        <div class="cabinet-spotlight-caption">
+          {{ icon("eye", size=14) }}
+          <span>{{ t("locations.spotlight_in_parent", parent=_spot.parent_name) }}</span>
+          <span class="mono" style="color: var(--text-secondary);">({{ _spot.parent_code }})</span>
+        </div>
+
+        <div style="display: inline-flex; align-items: center; gap: 6px;">
+          <span
+            class="badge badge-ok mono spotlight-led-pill"
+            x-show="isLit"
+            x-cloak
+          >
+            {{ icon("lightbulb", size=12) }}
+            <span>{{ t("locations.spotlight_led_active") }}</span>
+          </span>
+          <a
+            href="/locations/{{ _spot.parent_id }}"
+            class="mono"
+            style="font-size: 0.74rem; color: var(--cyan); text-decoration: none;"
+          >{{ _spot.location_name }} ↗</a>
+        </div>
+      </div>
+
+      <div class="cabinet-spotlight-viewport">
+        <img
+          src="{{ _spot.image_path }}"
+          alt="{{ _spot.parent_name }} — {{ _spot.location_name }}"
+          class="cabinet-spotlight-img"
+          loading="lazy"
+        >
+        <svg
+          class="spotlight-svg-overlay"
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label="{{ t('locations.spotlight_title') }}: {{ _spot.location_name }}"
+        >
+          <defs>
+            <mask id="{{ _mask_id }}">
+              <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+              <rect
+                x="{{ (_bx.x * 1000) | round(1) }}"
+                y="{{ (_bx.y * 1000) | round(1) }}"
+                width="{{ (_bx.w * 1000) | round(1) }}"
+                height="{{ (_bx.h * 1000) | round(1) }}"
+                rx="10"
+                fill="black"
+              ></rect>
+            </mask>
+          </defs>
+          <rect
+            class="spotlight-backdrop-dim"
+            x="0"
+            y="0"
+            width="1000"
+            height="1000"
+            mask="url(#{{ _mask_id }})"
+          ></rect>
+          <rect
+            class="spotlight-target-frame"
+            x="{{ (_bx.x * 1000) | round(1) }}"
+            y="{{ (_bx.y * 1000) | round(1) }}"
+            width="{{ (_bx.w * 1000) | round(1) }}"
+            height="{{ (_bx.h * 1000) | round(1) }}"
+            rx="10"
+          ></rect>
+        </svg>
+
+        <div
+          class="spotlight-target-tag mono"
+          style="left: {{ (_bx.x * 100) | round(2) }}%; top: {{ ([0, (_bx.y * 100) - 1] | max) | round(2) }}%;"
+        >
+          {{ _spot.location_name }} · {{ _spot.location_code }}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+{% endif %}
