@@ -1201,6 +1201,15 @@ async def wiki_page_detail_view(
     can_write_global = _can_write_wiki(current_user)
     can_edit_page = await WikiAccessService.can_edit(session, page, current_user)
     can_delete_page = await WikiAccessService.can_delete(session, page, current_user)
+    access_ctx = (
+        await _load_wiki_editor_access_context(
+            session,
+            current_user,
+            page=page,
+        )
+        if can_edit_page
+        else {"can_manage_wiki_access": False}
+    )
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
     rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
@@ -1235,6 +1244,7 @@ async def wiki_page_detail_view(
         can_write_wiki=can_write_global,
         can_edit_wiki_page=can_edit_page,
         can_delete_wiki_page=can_delete_page,
+        can_manage_wiki_categories=_can_manage_wiki_categories(current_user),
         active_page=page,
         active_doc=doc,
         is_static_guide=False,
@@ -1247,6 +1257,7 @@ async def wiki_page_detail_view(
         wiki_synced=bool(synced),
         wiki_error="",
         **sidebar_state,
+        **access_ctx,
     )
     return templates.TemplateResponse(request, "wiki.html", ctx)
 

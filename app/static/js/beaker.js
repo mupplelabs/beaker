@@ -8860,6 +8860,7 @@ document.addEventListener("alpine:init", () => {
     pendingMissingLabel: "",
     missingLinkSaving: false,
     missingLinkSaveError: "",
+    visibilityMenuOpen: false,
     visibility: "public",
     collaborators: [],
     collaboratorCandidates: [],
@@ -8938,6 +8939,7 @@ document.addEventListener("alpine:init", () => {
     setVisibility(mode) {
       const norm = mode === "shared" || mode === "private" ? mode : "public";
       this.visibility = norm;
+      this.visibilityMenuOpen = false;
       const visEl = this.getVisibilityInput();
       if (visEl) visEl.value = norm;
       this.updateDirtyState();
@@ -9843,7 +9845,9 @@ document.addEventListener("alpine:init", () => {
 
   Alpine.data("wikiReader", (linkedItemIds = "", linkedProjectIds = "", linkedLocationIds = "", pageSlug = "") => ({
       readerMode: "read",
+      inlineViewMode: "editor",
       actionsMenuOpen: false,
+      visibilityMenuOpen: false,
       categoryModalOpen: false,
       newCatNameDe: "",
       newCatNameEn: "",
@@ -9864,6 +9868,14 @@ document.addEventListener("alpine:init", () => {
       pendingMissingLabel: "",
       missingLinkSaving: false,
       missingLinkSaveError: "",
+      visibility: "public",
+      collaborators: [],
+      collaboratorCandidates: [],
+      projectsAccessMap: {},
+      selectedCandidateUsername: "",
+      selectedCandidateLevel: "editor",
+      linkedProjectTokensVersion: 0,
+      _hasInlineAccessDom: false,
 
       getInlineForm() {
         return (
@@ -9872,6 +9884,204 @@ document.addEventListener("alpine:init", () => {
             ? document.querySelector('[data-testid="wiki-inline-edit-form"]')
             : null)
         );
+      },
+
+      getInlineVisibilityInput() {
+        const form = this.getInlineForm();
+        return (
+          (this.$refs && this.$refs.inlineVisibilityInput) ||
+          (form && form.querySelector ? form.querySelector('input[name="visibility"]') : null)
+        );
+      },
+
+      getInlineCollaboratorsInput() {
+        const form = this.getInlineForm();
+        return (
+          (this.$refs && this.$refs.inlineCollaboratorsInput) ||
+          (form && form.querySelector
+            ? form.querySelector('input[name="collaborators_json"]')
+            : null)
+        );
+      },
+
+      setVisibility(mode) {
+        const norm = mode === "shared" || mode === "private" ? mode : "public";
+        this.visibility = norm;
+        this.visibilityMenuOpen = false;
+        const visEl = this.getInlineVisibilityInput();
+        if (visEl) visEl.value = norm;
+        this.updateInlineDirtyState();
+      },
+
+      availableCandidates() {
+        const existing = new Set(
+          (this.collaborators || []).map((c) => String(c.username || c.user || "").toLowerCase())
+        );
+        return (this.collaboratorCandidates || []).filter(
+          (u) => u && u.username && !existing.has(String(u.username).toLowerCase())
+        );
+      },
+
+      syncSelectedCandidate() {
+        const avail = this.availableCandidates();
+        if (!avail.length) {
+          this.selectedCandidateUsername = "";
+          return;
+        }
+        const curLow = String(this.selectedCandidateUsername || "").toLowerCase();
+        if (!curLow || !avail.some((u) => String(u.username).toLowerCase() === curLow)) {
+          this.selectedCandidateUsername = avail[0].username;
+        }
+      },
+
+      syncCollaboratorsHiddenInput() {
+        const colEl = this.getInlineCollaboratorsInput();
+        if (colEl) {
+          colEl.value = JSON.stringify(this.collaborators || []);
+        }
+      },
+
+      addCollaborator() {
+        const uname = String(this.selectedCandidateUsername || "").trim();
+        if (!uname) return;
+        const cand = (this.collaboratorCandidates || []).find(
+          (u) => String(u.username || "").toLowerCase() === uname.toLowerCase()
+        );
+        if (!cand) return;
+        if (
+          (this.collaborators || []).some(
+            (c) => String(c.username || c.user || "").toLowerCase() === uname.toLowerCase()
+          )
+        ) {
+          return;
+        }
+        const lvl = this.selectedCandidateLevel === "viewer" ? "viewer" : "editor";
+        this.collaborators.push({
+          user_id: cand.user_id,
+          username: cand.username,
+          display_name: cand.display_name || cand.username,
+          access_level: lvl,
+        });
+        this.syncCollaboratorsHiddenInput();
+        this.syncSelectedCandidate();
+        this.updateInlineDirtyState();
+      },
+
+      updateCollaboratorLevel(username, rawLevel) {
+        const norm = rawLevel === "viewer" ? "viewer" : "editor";
+        const low = String(username || "").toLowerCase();
+        this.collaborators = (this.collaborators || []).map((c) =>
+          String(c.username || c.user || "").toLowerCase() === low
+            ? Object.assign({}, c, { access_level: norm })
+            : c
+        );
+        this.syncCollaboratorsHiddenInput();
+        this.updateInlineDirtyState();
+      },
+
+      removeCollaborator(username) {
+        const low = String(username || "").toLowerCase();
+        this.collaborators = (this.collaborators || []).filter(
+          (c) => String(c.username || c.user || "").toLowerCase() !== low
+        );
+        this.syncCollaboratorsHiddenInput();
+        this.syncSelectedCandidate();
+        this.updateInlineDirtyState();
+      },
+
+      linkedProjectsWithAccess() {
+        void this.linkedProjectTokensVersion;
+        const ids = [];
+        const seen = new Set();
+        const pushId = (raw) => {
+          const s = String(raw || "").trim();
+          if (/^\d+$/.test(s)) {
+            const n = String(parseInt(s, 10));
+            if (!seen.has(n)) {
+              seen.add(n);
+              ids.push(n);
+            }
+          }
+        };
+        if (this.linkedProjectIds) {
+          String(this.linkedProjectIds)
+            .split(",")
+            .forEach((p) => pushId(p));
+        }
+        const ta = this.getInlineTextarea();
+        const bodyText = ta && typeof ta.value === "string" ? ta.value : "";
+        if (bodyText) {
+          const re = /\[\[\s*(?:project|proj)\s*:\s*(\d+)(?:\s*\|[^\]]*)?\]\]/gi;
+          let m = null;
+          while ((m = re.exec(bodyText)) !== null) {
+            pushId(m[1]);
+          }
+        }
+        const out = [];
+        for (const pid of ids) {
+          const entry = this.projectsAccessMap && this.projectsAccessMap[pid];
+          if (entry) {
+            out.push(entry);
+          } else {
+            out.push({ id: parseInt(pid, 10), name: "Project #" + pid, members: [] });
+          }
+        }
+        return out;
+      },
+
+      openVisibilityAndCollaborators() {
+        this.actionsMenuOpen = false;
+        this.readerMode = "edit";
+        const alreadyShared = this.visibility === "shared";
+        this.visibilityMenuOpen = !alreadyShared;
+        const focusControl = () => {
+          if (
+            alreadyShared &&
+            this.$refs &&
+            this.$refs.collabUserSelect &&
+            !this.$refs.collabUserSelect.disabled &&
+            typeof this.$refs.collabUserSelect.focus === "function"
+          ) {
+            this.$refs.collabUserSelect.focus();
+          } else if (
+            this.$refs &&
+            this.$refs.visibilityDropdownBtn &&
+            typeof this.$refs.visibilityDropdownBtn.focus === "function"
+          ) {
+            this.$refs.visibilityDropdownBtn.focus();
+          }
+        };
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(focusControl);
+        } else {
+          focusControl();
+        }
+      },
+
+      onOpenFullEditor(_ev) {
+        this.allowUnload = true;
+        if (!this.pageSlug) return;
+        const dirty = this.updateInlineDirtyState();
+        if (!dirty) return;
+        const store = getBeakerStorage();
+        if (!store) return;
+        const cur = this.readInlineFields();
+        const payload = {
+          title: cur.title,
+          category: cur.category,
+          slug: this.pageSlug,
+          tags: cur.tags,
+          sources: cur.sources,
+          content: cur.content,
+          visibility: cur.visibility || "public",
+          savedAt: new Date().toISOString(),
+        };
+        if (this._hasInlineAccessDom) {
+          payload.collaboratorsJson = cur.collaboratorsJson;
+        }
+        try {
+          store.setItem("beaker:wiki:draft:" + this.pageSlug, JSON.stringify(payload));
+        } catch (_e) {}
       },
 
       readInlineFields() {
@@ -9884,12 +10094,20 @@ document.addEventListener("alpine:init", () => {
         const tagsEl = form && form.querySelector ? form.querySelector('input[name="tags"]') : null;
         const sourcesEl =
           form && form.querySelector ? form.querySelector('input[name="sources"]') : null;
+        const visEl = this.getInlineVisibilityInput();
+        const visVal = this._hasInlineAccessDom
+          ? this.visibility || "public"
+          : visEl && visEl.value
+            ? String(visEl.value)
+            : "public";
         return {
           title: titleEl ? String(titleEl.value || "") : "",
           category: catEl ? String(catEl.value || "") : "",
           tags: tagsEl ? String(tagsEl.value || "") : "",
           sources: sourcesEl ? String(sourcesEl.value || "") : "",
           content: ta ? String(ta.value || "") : "",
+          visibility: visVal,
+          collaboratorsJson: JSON.stringify(this.collaborators || []),
         };
       },
 
@@ -9904,11 +10122,14 @@ document.addEventListener("alpine:init", () => {
           cur.category !== base.category ||
           cur.tags !== base.tags ||
           cur.sources !== base.sources ||
-          cur.content !== base.content;
+          cur.content !== base.content ||
+          cur.visibility !== base.visibility ||
+          cur.collaboratorsJson !== base.collaboratorsJson;
         return this.isDirty;
       },
 
       onInlineFormInput() {
+        this.linkedProjectTokensVersion += 1;
         this.updateInlineDirtyState();
       },
 
@@ -9931,7 +10152,24 @@ document.addEventListener("alpine:init", () => {
           if (catEl) catEl.value = base.category;
           if (tagsEl) tagsEl.value = base.tags;
           if (ta) ta.value = base.content;
+          this.visibility =
+            base.visibility === "shared" || base.visibility === "private"
+              ? base.visibility
+              : "public";
+          const visEl = this.getInlineVisibilityInput();
+          if (visEl) visEl.value = this.visibility;
+          if (typeof base.collaboratorsJson === "string") {
+            try {
+              const parsed = JSON.parse(base.collaboratorsJson);
+              if (Array.isArray(parsed)) {
+                this.collaborators = parsed;
+                this.syncCollaboratorsHiddenInput();
+                this.syncSelectedCandidate();
+              }
+            } catch (_e) {}
+          }
         }
+        this.visibilityMenuOpen = false;
         this.isDirty = false;
         this.readerMode = "read";
       },
@@ -10002,18 +10240,23 @@ document.addEventListener("alpine:init", () => {
         const fetchFn = getBeakerFetch();
         if (!fetchFn) return;
 
-        const encodedBody = encodeBeakerFormPairs([
+        const pairs = [
           ["original_slug", this.pageSlug],
           ["slug", this.pageSlug],
           ["title", cur.title],
           ["page_type", cur.category || "general"],
+          ["visibility", cur.visibility || "public"],
           ["tags", cur.tags],
           ["sources", cur.sources],
           ["linked_item_ids", this.linkedItemIds],
           ["linked_project_ids", this.linkedProjectIds],
           ["linked_location_ids", this.linkedLocationIds],
           ["body", cur.content],
-        ]);
+        ];
+        if (this._hasInlineAccessDom) {
+          pairs.push(["collaborators_json", cur.collaboratorsJson || "[]"]);
+        }
+        const encodedBody = encodeBeakerFormPairs(pairs);
 
         this.missingLinkSaving = true;
         this.missingLinkSaveError = "";
@@ -10146,6 +10389,34 @@ document.addEventListener("alpine:init", () => {
       },
 
       init() {
+        const form = this.getInlineForm();
+        const accessEl =
+          (this.$refs && this.$refs.inlineAccessData) ||
+          (form && form.querySelector ? form.querySelector(".wiki-reader-access-data") : null);
+        if (accessEl && typeof accessEl.textContent === "string") {
+          this._hasInlineAccessDom = true;
+          try {
+            const payload = JSON.parse(accessEl.textContent);
+            if (payload && typeof payload === "object") {
+              const v = String(payload.visibility || "public").toLowerCase();
+              this.visibility = v === "shared" || v === "private" ? v : "public";
+              const visEl = this.getInlineVisibilityInput();
+              if (visEl) visEl.value = this.visibility;
+              this.collaborators = Array.isArray(payload.collaborators)
+                ? payload.collaborators
+                : [];
+              this.collaboratorCandidates = Array.isArray(payload.candidates)
+                ? payload.candidates
+                : [];
+              this.projectsAccessMap =
+                payload.projects && typeof payload.projects === "object"
+                  ? payload.projects
+                  : {};
+              this.syncCollaboratorsHiddenInput();
+              this.syncSelectedCandidate();
+            }
+          } catch (_e) {}
+        }
         this.inlineInitialState = this.readInlineFields();
         if (window && typeof window.addEventListener === "function") {
           window.addEventListener("beforeunload", (ev) => {
@@ -10184,20 +10455,38 @@ document.addEventListener("alpine:init", () => {
         );
       },
 
-      setReaderMode(mode) {
-        this.readerMode = mode;
-        if (mode === "split") {
-          if (this.inlinePreviewTimer) {
-            clearTimeout(this.inlinePreviewTimer);
-            this.inlinePreviewTimer = null;
-          }
-          if (typeof this.$nextTick === "function") {
-            this.$nextTick(() => {
-              this.refreshInlinePreview();
-            });
-          } else {
+      triggerInlinePreviewRefresh() {
+        if (this.inlinePreviewTimer) {
+          clearTimeout(this.inlinePreviewTimer);
+          this.inlinePreviewTimer = null;
+        }
+        if (typeof this.$nextTick === "function") {
+          this.$nextTick(() => {
             this.refreshInlinePreview();
-          }
+          });
+        } else {
+          this.refreshInlinePreview();
+        }
+      },
+
+      setInlineViewMode(subMode) {
+        const norm = subMode === "split" || subMode === "preview" ? subMode : "editor";
+        this.inlineViewMode = norm;
+        if (norm !== "editor") {
+          this.triggerInlinePreviewRefresh();
+        }
+      },
+
+      setReaderMode(mode) {
+        this.visibilityMenuOpen = false;
+        if (mode === "split") {
+          this.readerMode = "edit";
+          this.setInlineViewMode("split");
+          return;
+        }
+        this.readerMode = mode === "edit" ? "edit" : "read";
+        if (this.readerMode === "edit" && this.inlineViewMode !== "editor") {
+          this.triggerInlinePreviewRefresh();
         }
       },
 

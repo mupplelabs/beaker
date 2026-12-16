@@ -748,3 +748,150 @@ async def test_wiki_fts5_search_overview_context_tabs_assistant_tools_and_ui_bad
         await charlie_client.aclose()
         await admin_client.aclose()
         await guest_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_wiki_compact_visibility_dropdown_and_clean_read_edit_mode_separation(
+    wiki_acl_env,
+) -> None:
+    """
+    Verify UI/UX cleanup across `/wiki/new`, `/wiki/{slug}/edit`, and `/wiki/{slug}`:
+    1. Compact `Visibility` dropdown (`wiki-visibility-dropdown-btn`) replaces the 3-tile button row
+       inside the metadata row of both the Full Editor and the Inline Editor.
+    2. `/wiki/{slug}` reading header shows only `Read | Edit` (no confusing `Split` button in Read mode)
+       plus `⋯` (`Visibility & Collaborators…`, `Download .md`, `Delete`).
+    3. Switching to `Edit` on `/wiki/{slug}` reveals `Split | Editor | Preview` + subtle `Full Editor`
+       toolbar button (instead of a loose bottom link), and saving visibility (`public`/`shared`/`private`)
+       works cleanly from both the Inline Editor and the Full Editor.
+    """
+    mila_client = await _login_client(wiki_acl_env, "mila_owner")
+    bob_client = await _login_client(wiki_acl_env, "bob_editor")
+    try:
+        # 1. Full Editor (`/wiki/new`): compact dropdown inside frontmatter grid, zero legacy tile buttons
+        new_resp = await mila_client.get("/wiki/new")
+        assert new_resp.status_code == 200
+        assert 'data-testid="wiki-visibility-dropdown-btn"' in new_resp.text
+        assert "wiki-vis-seg-btn" not in new_resp.text
+        assert 'x-show="visibility === \'shared\'"' in new_resp.text
+
+        create_resp = await mila_client.post(
+            "/wiki/new",
+            data={
+                "title": "Oscilloscope Trigger Setup",
+                "slug": "scope-trigger-setup",
+                "page_type": "general",
+                "visibility": "public",
+                "tags": "scope, lab",
+                "body": "Initial trigger threshold notes.",
+            },
+            follow_redirects=False,
+        )
+        assert create_resp.status_code == 303
+
+        # 2. Reader (`/wiki/scope-trigger-setup`):
+        #    - Top-right mode switcher has ONLY `Read` and `Edit` (no `wiki-reader-mode-split`)
+        #    - `⋯` menu contains `Visibility & Collaborators…`, `Download .md`, and `Delete`
+        #    - Inline editor contains `Split | Editor | Preview` toolbar, `Full Editor` button,
+        #      compact `Visibility` dropdown + Collaborators panel, and NO loose bottom `wiki-reset-inline-link`
+        reader_resp = await mila_client.get("/wiki/scope-trigger-setup")
+        assert reader_resp.status_code == 200
+        rhtml = reader_resp.text
+        assert 'data-testid="wiki-reader-mode-read"' in rhtml
+        assert 'data-testid="wiki-reader-mode-edit"' in rhtml
+        assert 'data-testid="wiki-reader-mode-split"' not in rhtml
+        assert 'data-testid="wiki-visibility-collab-menu-btn"' in rhtml
+        assert 'data-testid="wiki-inline-editor-toolbar"' in rhtml
+        assert 'data-testid="wiki-inline-mode-split"' in rhtml
+        assert 'data-testid="wiki-inline-mode-editor"' in rhtml
+        assert 'data-testid="wiki-inline-mode-preview"' in rhtml
+        assert 'data-testid="wiki-full-editor-btn"' in rhtml
+        assert 'id="wiki-inline-visibility-btn"' in rhtml
+        assert "wiki-reset-inline-link" not in rhtml
+        assert "wiki-vis-seg-btn" not in rhtml
+
+        # 3. Inline Editor save: change visibility `public` -> `shared` with collaborator `bob_editor`
+        inline_save_shared = await mila_client.post(
+            "/wiki/save",
+            data={
+                "original_slug": "scope-trigger-setup",
+                "slug": "scope-trigger-setup",
+                "title": "Oscilloscope Trigger Setup",
+                "page_type": "general",
+                "visibility": "shared",
+                "collaborators_json": json.dumps(
+                    [{"username": "bob_editor", "access_level": "editor"}]
+                ),
+                "tags": "scope, lab",
+                "sources": "",
+                "linked_item_ids": "",
+                "linked_project_ids": "",
+                "linked_location_ids": "",
+                "body": "Updated in inline editor with shared visibility.",
+            },
+            follow_redirects=False,
+        )
+        assert inline_save_shared.status_code == 303
+
+        shared_reader = await mila_client.get("/wiki/scope-trigger-setup")
+        assert shared_reader.status_code == 200
+        assert 'data-wiki-visibility="shared"' in shared_reader.text
+
+        # Non-owner editor (`bob_editor`) can open `/wiki/scope-trigger-setup` & `/edit`,
+        # sees readonly visibility field, and does NOT see `Visibility & Collaborators…` in `⋯`
+        bob_reader = await bob_client.get("/wiki/scope-trigger-setup")
+        assert bob_reader.status_code == 200
+        assert 'data-testid="wiki-visibility-collab-menu-btn"' not in bob_reader.text
+        assert 'data-testid="wiki-visibility-readonly"' in bob_reader.text
+
+        # 4. Inline Editor save: change visibility `shared` -> `private`
+        inline_save_private = await mila_client.post(
+            "/wiki/save",
+            data={
+                "original_slug": "scope-trigger-setup",
+                "slug": "scope-trigger-setup",
+                "title": "Oscilloscope Trigger Setup",
+                "page_type": "general",
+                "visibility": "private",
+                "collaborators_json": "[]",
+                "tags": "scope, lab",
+                "body": "Now private from inline editor.",
+            },
+            follow_redirects=False,
+        )
+        assert inline_save_private.status_code == 303
+        assert (await bob_client.get("/wiki/scope-trigger-setup")).status_code == 403
+
+        # 5. Full Editor (`/wiki/scope-trigger-setup/edit`): compact dropdown reflects `private` and saves back to `public`
+        full_edit = await mila_client.get("/wiki/scope-trigger-setup/edit")
+        assert full_edit.status_code == 200
+        assert 'data-testid="wiki-visibility-dropdown-btn"' in full_edit.text
+        assert 'value="private"' in full_edit.text
+        assert "wiki-vis-seg-btn" not in full_edit.text
+
+        full_save_public = await mila_client.post(
+            "/wiki/save",
+            data={
+                "original_slug": "scope-trigger-setup",
+                "slug": "scope-trigger-setup",
+                "title": "Oscilloscope Trigger Setup",
+                "page_type": "general",
+                "visibility": "public",
+                "collaborators_json": "[]",
+                "tags": "scope, lab",
+                "sources": "Rigol DS1054Z Manual",
+                "body": "Back to public from full editor.",
+            },
+            follow_redirects=False,
+        )
+        assert full_save_public.status_code == 303
+        pub_again = await mila_client.get("/wiki/scope-trigger-setup")
+        assert pub_again.status_code == 200
+        assert 'data-testid="wiki-reader-visibility-badge"' not in pub_again.text
+
+        doc_disk = WikiIndexService.read_page_document("scope-trigger-setup")
+        assert doc_disk is not None
+        assert doc_disk.visibility == "public"
+    finally:
+        await mila_client.aclose()
+        await bob_client.aclose()
+

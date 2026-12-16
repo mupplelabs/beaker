@@ -1,0 +1,133 @@
+{# Slim Shared Collaborators Panel (Progressive Disclosure when visibility === 'shared') #}
+{% set cid_prefix = collab_id_prefix | default("wiki-collab") %}
+{% set allow_manage_wiki_access = can_manage_wiki_access if can_manage_wiki_access is defined else true %}
+{% if allow_manage_wiki_access %}
+  <div
+    class="wiki-fm-full-row wiki-shared-collab-panel"
+    x-show="visibility === 'shared'"
+    x-cloak
+    data-testid="wiki-shared-collaborators-panel"
+  >
+    <div>
+      <label for="{{ cid_prefix }}-user-select" style="display: block; font-size: 0.76rem; font-weight: 700; color: var(--text-bright); margin-bottom: 6px;">
+        {{ t("wiki.collab_add_label") }}
+      </label>
+      <div class="wiki-collab-add-row">
+        <select
+          id="{{ cid_prefix }}-user-select"
+          x-ref="collabUserSelect"
+          data-testid="wiki-collab-user-select"
+          aria-label="{{ t('wiki.collab_user_label') }}"
+          x-model="selectedCandidateUsername"
+          :disabled="availableCandidates().length === 0"
+        >
+          <template x-if="availableCandidates().length === 0">
+            <option value="">{{ t("wiki.collab_user_placeholder_empty") }}</option>
+          </template>
+          <template x-for="cand in availableCandidates()" :key="cand.username">
+            <option
+              :value="cand.username"
+              x-text="cand.display_name && cand.display_name !== cand.username ? (cand.username + ' (' + cand.display_name + ')') : cand.username"
+            ></option>
+          </template>
+        </select>
+
+        <select
+          id="{{ cid_prefix }}-role-select"
+          data-testid="wiki-collab-role-select"
+          aria-label="{{ t('wiki.collab_role_label') }}"
+          x-model="selectedCandidateLevel"
+          :disabled="availableCandidates().length === 0"
+        >
+          <option value="editor">{{ t("wiki.collab_role_editor") }}</option>
+          <option value="viewer">{{ t("wiki.collab_role_viewer") }}</option>
+        </select>
+
+        <button
+          type="button"
+          class="btn btn-primary"
+          data-testid="wiki-collab-add-btn"
+          :disabled="availableCandidates().length === 0 || !selectedCandidateUsername"
+          @click="addCollaborator()"
+        >
+          {{ icon("plus", size=14) }}
+          <span>{{ t("wiki.collab_add_btn") }}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="wiki-collab-list" x-show="collaborators.length > 0" data-testid="wiki-collaborator-list">
+      <template x-for="c in collaborators" :key="c.username">
+        <div class="wiki-collab-row" :data-collaborator-username="c.username">
+          <div style="display: inline-flex; align-items: center; gap: 8px; min-inline-size: 0;">
+            <span style="color: var(--text-secondary); flex-shrink: 0;">{{ icon("user", size=14) }}</span>
+            <span style="font-size: 0.83rem; color: var(--text-bright);">
+              <strong class="mono" x-text="c.username"></strong>
+              <span
+                x-show="c.display_name && c.display_name !== c.username"
+                style="color: var(--text-secondary);"
+                x-text="'(' + c.display_name + ')'"
+              ></span>
+            </span>
+          </div>
+
+          <div style="display: inline-flex; align-items: center; gap: 8px;">
+            <select
+              :aria-label="'{{ t('wiki.collab_role_label') }} (' + c.username + ')'"
+              :value="c.access_level"
+              @change="updateCollaboratorLevel(c.username, $event.target.value)"
+              style="inline-size: auto;"
+            >
+              <option value="editor" :selected="c.access_level === 'editor'">{{ t("wiki.collab_role_editor") }}</option>
+              <option value="viewer" :selected="c.access_level === 'viewer'">{{ t("wiki.collab_role_viewer") }}</option>
+            </select>
+            <button
+              type="button"
+              class="btn btn-danger-outline"
+              style="font-size: 0.78rem; padding: 0 10px;"
+              :aria-label="'{{ t('wiki.collab_remove_btn') }}: ' + c.username"
+              @click="removeCollaborator(c.username)"
+            >
+              {{ t("wiki.collab_remove_btn") }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <div class="wiki-project-inherit-hint" data-testid="wiki-linked-projects-access-hint">
+      <span style="color: var(--cyan); flex-shrink: 0; margin-top: 1px;">{{ icon("clipboard-list", size=14) }}</span>
+      <div style="min-inline-size: 0; flex: 1;">
+        <template x-if="linkedProjectsWithAccess().length > 0">
+          <div>
+            <div style="font-weight: 600; color: var(--text-bright); margin-bottom: 4px;">
+              {{ t("wiki.collab_inherited_projects_title") }}
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <template x-for="proj in linkedProjectsWithAccess()" :key="proj.id">
+                <div>
+                  <span class="mono" style="color: var(--text-bright); font-weight: 600;" x-text="'[[project:' + proj.id + '|' + proj.name + ']]'"></span>
+                  <template x-if="proj.members && proj.members.length > 0">
+                    <span>
+                      —
+                      <template x-for="(m, idx) in proj.members" :key="m.username">
+                        <span>
+                          <span x-show="idx > 0">, </span>
+                          <strong class="mono" style="color: var(--text-bright);" x-text="m.username"></strong>
+                          <span class="mono" style="font-size: 0.72rem;" x-text="'(' + m.role + ')'"></span>
+                        </span>
+                      </template>
+                    </span>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </div>
+        </template>
+        <template x-if="linkedProjectsWithAccess().length === 0">
+          <span>{{ t("wiki.collab_inherited_projects_empty_hint") }}</span>
+        </template>
+      </div>
+    </div>
+  </div>
+{% endif %}
