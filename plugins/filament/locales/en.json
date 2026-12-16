@@ -1,0 +1,30 @@
+{
+  "plugins": {
+    "filament": {
+      "display_name": "Filament",
+      "description": "3D-printer filament spools with remaining-weight tracking, EAN lookup and RFID tags.",
+      "attributes": {
+        "material": "Material",
+        "brand": "Brand",
+        "color_name": "Color",
+        "color_hex": "Color Hex",
+        "diameter_mm": "Ø (mm)",
+        "tare_weight_g": "Tare (g)",
+        "gross_weight_g": "Gross (g)",
+        "net_weight_g": "Net (g)",
+        "temp_nozzle": "Nozzle °C",
+        "temp_bed": "Bed °C",
+        "ean": "EAN",
+        "rfid_uid": "RFID UID"
+      },
+      "consume_title": "Quick consume",
+      "weigh_title": "Weigh spool",
+      "weigh_label": "Gross weight on scale (g)",
+      "weigh_btn": "Set net weight",
+      "weigh_hint": "Net = gross − tare ({tare} g)",
+      "tare_missing": "Set a tare weight first.",
+      "ean_lookup": "EAN lookup",
+      "rfid_scan": "Scan RFID / NFC tag"
+    }
+  }
+}

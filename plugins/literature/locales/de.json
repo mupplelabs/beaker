@@ -1,0 +1,24 @@
+{
+  "plugins": {
+    "literature": {
+      "display_name": "Literatur",
+      "description": "Bücher und Dokumente mit ISBN-Lookup und Verleih.",
+      "attributes": {
+        "isbn": "ISBN",
+        "author": "Autor(en)",
+        "publisher": "Verlag",
+        "year": "Jahr",
+        "pages": "Seiten",
+        "language": "Sprache"
+      },
+      "on_shelf": "Im Regal",
+      "lent_to": "Verliehen an {name}",
+      "lend_to_me": "Ausleihen",
+      "lend_to_member": "Verleihen an…",
+      "lend_confirm": "Verleihen",
+      "return_btn": "Zurückgeben",
+      "isbn_lookup": "ISBN-Lookup",
+      "isbn_not_found": "Zu dieser ISBN wurde kein Buch gefunden."
+    }
+  }
+}

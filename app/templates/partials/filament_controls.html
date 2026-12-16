@@ -1,0 +1,33 @@
+{# Filament quick consume + weigh controls. Expects: item, can(), t() #}
+{% set _fa = item.attributes or {} %}
+{% set _net = _fa.get("net_weight_g") %}
+{% set _tare = _fa.get("tare_weight_g") %}
+<div class="filament-controls panel" data-filament-controls="{{ item.id }}" style="margin-bottom: 12px; padding: 10px 12px;">
+  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+    {% if _fa.get("color_hex") %}<span class="color-dot" style="background: {{ _fa.get('color_hex') }};" title="{{ _fa.get('color_hex') }}"></span>{% endif %}
+    <strong class="mono" data-filament-net>{{ (summary.total_quantity | qty) if summary is defined else (_net or 0) }} g</strong>
+    <span style="font-size: 0.78rem; color: var(--text-secondary);">
+      {{ t("plugins.filament.attributes.net_weight_g") }}
+      {% if _tare is not none and _tare != "" %} · {{ t("plugins.filament.attributes.tare_weight_g") }} {{ _tare }} g{% endif %}
+      {% if _fa.get("gross_weight_g") %} · {{ t("plugins.filament.attributes.gross_weight_g") }} {{ _fa.get("gross_weight_g") }} g{% endif %}
+    </span>
+  </div>
+  {% if can('stock:adjust') %}
+    <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; color: var(--cyan); margin-bottom: 4px;">{{ t("plugins.filament.consume_title") }}</div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+      {% for g in (10, 25, 50) %}
+        <form method="POST" action="/items/{{ item.id }}/filament/consume" hx-post="/items/{{ item.id }}/filament/consume" hx-target="#item-detail-drawer-body" hx-swap="innerHTML">
+          <input type="hidden" name="grams" value="{{ g }}">
+          <button type="submit" class="btn btn-stepper kiosk-touch-target" style="min-width: 56px; min-height: 44px;" data-consume-grams="{{ g }}">−{{ g }} g</button>
+        </form>
+      {% endfor %}
+    </div>
+    <form method="POST" action="/items/{{ item.id }}/filament/weigh" hx-post="/items/{{ item.id }}/filament/weigh" hx-target="#item-detail-drawer-body" hx-swap="innerHTML" style="display: flex; gap: 8px; align-items: end; flex-wrap: wrap;">
+      <label style="flex: 1; min-width: 140px; font-size: 0.74rem; color: var(--text-secondary);">
+        {{ t("plugins.filament.weigh_label") }}
+        <input type="number" name="gross_g" min="0" step="0.1" inputmode="decimal" required class="mono" style="width: 100%; min-height: 44px;">
+      </label>
+      <button type="submit" class="btn btn-primary" style="min-height: 44px;" {% if _tare is none or _tare == "" %}disabled title="{{ t('plugins.filament.tare_missing') }}"{% endif %}>{{ t("plugins.filament.weigh_btn") }}</button>
+    </form>
+  {% endif %}
+</div>

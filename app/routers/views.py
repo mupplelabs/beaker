@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
+from app.models import User
 from app.models import (
     AiUsageLog,
     Category,
@@ -393,6 +394,17 @@ def _safe_auth_next_url(raw_next: str | None, fallback: str = "/") -> str:
     if urlsplit(safe_next).path in ("/login", "/setup"):
         return fallback
     return safe_next
+
+
+async def _active_user_names(session: AsyncSession) -> dict[int, str]:
+    rows = (
+        await session.execute(
+            select(User.id, User.display_name)
+            .where(User.is_active == True, User.username != "guest")  # noqa: E712
+            .order_by(User.display_name)
+        )
+    ).all()
+    return {int(uid): name for uid, name in rows}
 
 
 async def _enforce_view_item_write(
@@ -1055,6 +1067,7 @@ async def inventory_master_view(
         selected_domain=clean_domain,
         selected_class=clean_class,
         plugin_table_columns=plugin_table_columns,
+        user_names=(await _active_user_names(session)) if clean_domain == "literature" else {},
         items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -3450,6 +3463,9 @@ async def _render_item_drawer_response(
         can_write_wiki=can_write_wiki,
         stock_spotlights=stock_spotlights,
         primary_spotlight=primary_spotlight,
+        user_names=(
+            await _active_user_names(session) if summary.item.plugin_type == "literature" else {}
+        ),
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
 

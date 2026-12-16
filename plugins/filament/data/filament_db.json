@@ -1,0 +1,8 @@
+{
+  "_comment": "Small offline EAN seed catalog. Extend by adding entries; keys are EAN-13 strings.",
+  "entries": {
+    "4260558180012": {"brand": "Generic", "material": "PLA", "color_name": "White", "color_hex": "#FFFFFF", "diameter_mm": 1.75, "net_weight_g": 1000, "temp_nozzle": "190-220", "temp_bed": "50-60"},
+    "8594207480045": {"brand": "Prusament", "material": "PETG", "color_name": "Jet Black", "color_hex": "#101010", "diameter_mm": 1.75, "net_weight_g": 1000, "tare_weight_g": 201, "temp_nozzle": "230-250", "temp_bed": "80-90"},
+    "8594207480212": {"brand": "Prusament", "material": "PLA", "color_name": "Galaxy Black", "color_hex": "#2B2B2E", "diameter_mm": 1.75, "net_weight_g": 1000, "tare_weight_g": 201, "temp_nozzle": "205-225", "temp_bed": "50-60"}
+  }
+}

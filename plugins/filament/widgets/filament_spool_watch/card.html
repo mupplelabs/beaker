@@ -1,0 +1,33 @@
+<section class="panel dash-widget-card" data-plugin-widget="filament_spool_watch">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("package", size=17) }}
+        <span>{{ widget_name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
+    </div>
+    <a href="/inventory?domain=filament" class="btn btn-icon-compact" title="{{ t('nav.domain_filaments') }}">
+      {{ icon("arrow-up-right", size=17) }}
+    </a>
+  </div>
+  <div class="dash-mini-metrics">
+    <div class="dash-mini-stat"><span class="dash-mini-label">Spools</span><strong class="mono">{{ spool_total }}</strong></div>
+    <div class="dash-mini-stat"><span class="dash-mini-label">kg</span><strong class="mono">{{ spool_total_kg }}</strong></div>
+    <div class="dash-mini-stat"><span class="dash-mini-label">&lt; {{ low_spool_g }} g</span><strong class="mono" style="{{ 'color: var(--amber);' if spool_low_count > 0 else '' }}">{{ spool_low_count }}</strong></div>
+  </div>
+  {% if spool_alerts %}
+    <div class="dash-compact-list" style="margin-top: 10px;">
+      {% for s in spool_alerts %}
+        {% set a = s.item.attributes or {} %}
+        <a href="/items/{{ s.item.id }}" class="dash-compact-row">
+          <span style="font-weight: 600; color: var(--text-bright);">
+            {% if a.get("color_hex") %}<span class="color-dot" style="background: {{ a.get('color_hex') }};"></span>{% endif %}
+            {{ s.item.name }}
+          </span>
+          <span class="badge badge-warn mono">{{ s.total_quantity | qty }} g</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>

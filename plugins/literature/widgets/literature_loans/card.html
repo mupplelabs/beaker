@@ -1,0 +1,27 @@
+<section class="panel dash-widget-card" data-plugin-widget="literature_loans">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("book-open", size=17) }}
+        <span>{{ widget_name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
+    </div>
+    <a href="/inventory?domain=literature" class="btn btn-icon-compact" title="{{ t('nav.domain_literature') }}">
+      {{ icon("arrow-up-right", size=17) }}
+    </a>
+  </div>
+  <div class="dash-mini-metrics">
+    <div class="dash-mini-stat"><span class="dash-mini-label">{{ t('plugins.literature.lent_to', name='') | trim(' ') }}</span><strong class="mono">{{ loans_count }}</strong></div>
+  </div>
+  {% if loans %}
+    <div class="dash-compact-list" style="margin-top: 10px;">
+      {% for l in loans %}
+        <a href="/items/{{ l.item.id }}" class="dash-compact-row">
+          <span style="font-weight: 600; color: var(--text-bright);">{{ l.item.name }}</span>
+          <span class="badge badge-warn">{{ l.borrower.display_name }}</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>

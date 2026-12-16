@@ -1,0 +1,65 @@
+name: filament
+version: "0.1.0"
+display_name: Filament
+display_name_key: plugins.filament.display_name
+description: 3D-printer filament spools with remaining-weight tracking (gross - tare), EAN lookup and OpenSpool / Bambu Lab RFID parsing.
+description_key: plugins.filament.description
+icon: package
+default_unit: g
+prompt_file: prompt.txt
+categories_file: categories.yaml
+attributes:
+  - key: material
+    type: string
+    label_key: plugins.filament.attributes.material
+    example: "PETG"
+    show_in_table: true
+  - key: brand
+    type: string
+    label_key: plugins.filament.attributes.brand
+    example: "Prusament"
+    show_in_table: true
+  - key: color_name
+    type: string
+    label_key: plugins.filament.attributes.color_name
+    example: "Galaxy Black"
+    show_in_table: true
+  - key: color_hex
+    type: color
+    label_key: plugins.filament.attributes.color_hex
+    example: "#1A1A1A"
+    show_in_table: true
+  - key: diameter_mm
+    type: number
+    label_key: plugins.filament.attributes.diameter_mm
+    example: "1.75"
+    show_in_table: true
+  - key: tare_weight_g
+    type: number
+    label_key: plugins.filament.attributes.tare_weight_g
+    example: "230"
+  - key: gross_weight_g
+    type: number
+    label_key: plugins.filament.attributes.gross_weight_g
+    example: "1230"
+  - key: net_weight_g
+    type: number
+    label_key: plugins.filament.attributes.net_weight_g
+    example: "1000"
+    show_in_table: true
+  - key: temp_nozzle
+    type: string
+    label_key: plugins.filament.attributes.temp_nozzle
+    example: "230-250"
+  - key: temp_bed
+    type: string
+    label_key: plugins.filament.attributes.temp_bed
+    example: "80-90"
+  - key: ean
+    type: string
+    label_key: plugins.filament.attributes.ean
+    example: "4260558180012"
+  - key: rfid_uid
+    type: string
+    label_key: plugins.filament.attributes.rfid_uid
+    example: "04A1B2C3D4E5F6"

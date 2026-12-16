@@ -1,0 +1,23 @@
+# Bilingual starter taxonomy for the Literature domain plugin (SPEC.md Section 8 #4)
+plugin_type: literature
+categories:
+  - slug: literature
+    parent_slug: null
+    name_en: Literature
+    name_de: Literatur
+    aliases: [Books, Bücher, Docs, Dokumente, Literatur]
+  - slug: literature.technical
+    parent_slug: literature
+    name_en: Technical Books
+    name_de: Fachbücher
+    aliases: [Textbook, Handbook, Fachbuch]
+  - slug: literature.fiction
+    parent_slug: literature
+    name_en: Fiction
+    name_de: Belletristik
+    aliases: [Novel, Roman]
+  - slug: literature.magazines
+    parent_slug: literature
+    name_en: Magazines & Manuals
+    name_de: Zeitschriften & Handbücher
+    aliases: [Magazine, Manual, Zeitschrift]

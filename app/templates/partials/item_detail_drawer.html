@@ -220,6 +220,12 @@
         </div>
       {% endif %}
 
+      {% if item.plugin_type == "filament" %}
+        {% include "partials/filament_controls.html" %}
+      {% elif item.plugin_type == "literature" %}
+        {% include "partials/literature_lending.html" %}
+      {% endif %}
+
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
       <div class="drawer-location-card">
         {% if summary.stocks %}
@@ -360,6 +366,20 @@
             <div class="drawer-spec-cell">
               <div class="drawer-spec-label">{{ f_lbl }}</div>
               <div class="drawer-spec-value" title="{{ attrs.get(f_key) or '—' }}">{{ attrs.get(f_key) or "—" }}</div>
+            </div>
+          {% endfor %}
+        {% elif item.plugin_type in ("filament", "literature") %}
+          {% for f_key in (
+            ["material", "brand", "color_name", "color_hex", "diameter_mm", "tare_weight_g", "net_weight_g", "temp_nozzle", "temp_bed", "ean", "rfid_uid"]
+            if item.plugin_type == "filament"
+            else ["isbn", "author", "publisher", "year", "pages", "language"]
+          ) %}
+            <div class="drawer-spec-cell">
+              <div class="drawer-spec-label">{{ t("plugins." ~ item.plugin_type ~ ".attributes." ~ f_key) }}</div>
+              <div class="drawer-spec-value" title="{{ attrs.get(f_key) or '—' }}">
+                {% if f_key == "color_hex" and attrs.get(f_key) %}<span class="color-dot" style="background: {{ attrs.get(f_key) }};"></span>{% endif %}
+                {{ attrs.get(f_key) or "—" }}
+              </div>
             </div>
           {% endfor %}
         {% else %}

@@ -17295,3 +17295,15 @@ body.kiosk-mode .wiki-tool-btn {
   min-block-size: 48px !important;
   min-inline-size: 48px;
 }
+
+/* Filament color-dot badge (Phase 3B) */
+.color-dot {
+  display: inline-block;
+  inline-size: 0.8em;
+  block-size: 0.8em;
+  border-radius: 50%;
+  margin-inline-end: 4px;
+  vertical-align: -0.05em;
+  border: 1px solid rgba(128, 128, 128, 0.6);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+}

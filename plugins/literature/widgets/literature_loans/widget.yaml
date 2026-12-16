@@ -1,0 +1,11 @@
+id: literature_loans
+name: "Literature Loans"
+name_key: "widgets.literature_loans.name"
+description: "Books currently lent out to members"
+description_key: "widgets.literature_loans.description"
+domain: literature
+icon: book-open
+default_visible: false
+default_span: 1
+permissions:
+  - item:read

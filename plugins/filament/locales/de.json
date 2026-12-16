@@ -1,0 +1,30 @@
+{
+  "plugins": {
+    "filament": {
+      "display_name": "Filament",
+      "description": "3D-Drucker-Filamentspulen mit Restgewicht-Tracking, EAN-Lookup und RFID-Tags.",
+      "attributes": {
+        "material": "Material",
+        "brand": "Marke",
+        "color_name": "Farbe",
+        "color_hex": "Farbwert",
+        "diameter_mm": "Ø (mm)",
+        "tare_weight_g": "Tara (g)",
+        "gross_weight_g": "Brutto (g)",
+        "net_weight_g": "Netto (g)",
+        "temp_nozzle": "Düse °C",
+        "temp_bed": "Bett °C",
+        "ean": "EAN",
+        "rfid_uid": "RFID-UID"
+      },
+      "consume_title": "Schnellabzug",
+      "weigh_title": "Spule wiegen",
+      "weigh_label": "Bruttogewicht auf der Waage (g)",
+      "weigh_btn": "Netto setzen",
+      "weigh_hint": "Netto = Brutto − Tara ({tare} g)",
+      "tare_missing": "Bitte zuerst ein Tara-Gewicht angeben.",
+      "ean_lookup": "EAN-Lookup",
+      "rfid_scan": "RFID- / NFC-Tag scannen"
+    }
+  }
+}

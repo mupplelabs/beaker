@@ -1,0 +1,37 @@
+name: literature
+version: "0.1.0"
+display_name: Literature
+display_name_key: plugins.literature.display_name
+description: Books and documents with ISBN lookup (OpenLibrary / Google Books) and a simple lending system.
+description_key: plugins.literature.description
+icon: book-open
+default_unit: pcs
+categories_file: categories.yaml
+attributes:
+  - key: isbn
+    type: string
+    label_key: plugins.literature.attributes.isbn
+    example: "9783161484100"
+    show_in_table: true
+  - key: author
+    type: string
+    label_key: plugins.literature.attributes.author
+    example: "Paul Horowitz"
+    show_in_table: true
+  - key: publisher
+    type: string
+    label_key: plugins.literature.attributes.publisher
+    example: "Cambridge University Press"
+  - key: year
+    type: string
+    label_key: plugins.literature.attributes.year
+    example: "2015"
+    show_in_table: true
+  - key: pages
+    type: number
+    label_key: plugins.literature.attributes.pages
+    example: "1192"
+  - key: language
+    type: string
+    label_key: plugins.literature.attributes.language
+    example: "en"

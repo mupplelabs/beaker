@@ -1,0 +1,24 @@
+{
+  "plugins": {
+    "literature": {
+      "display_name": "Literature",
+      "description": "Books and documents with ISBN lookup and lending.",
+      "attributes": {
+        "isbn": "ISBN",
+        "author": "Author(s)",
+        "publisher": "Publisher",
+        "year": "Year",
+        "pages": "Pages",
+        "language": "Language"
+      },
+      "on_shelf": "On the shelf",
+      "lent_to": "Lent to {name}",
+      "lend_to_me": "Borrow",
+      "lend_to_member": "Lend to…",
+      "lend_confirm": "Lend",
+      "return_btn": "Return",
+      "isbn_lookup": "ISBN lookup",
+      "isbn_not_found": "No book found for this ISBN."
+    }
+  }
+}

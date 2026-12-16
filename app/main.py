@@ -13,6 +13,7 @@ from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import (
     api_router,
     dashboard_router,
+    domain_plugins_router,
     hardware_router,
     pcb_inspector_router,
     profile_router,
@@ -240,6 +241,7 @@ def create_app() -> FastAPI:
     application.include_router(projects_router)
     application.include_router(wiki_router)
     application.include_router(dashboard_router)
+    application.include_router(domain_plugins_router)
     application.include_router(views_router)
     return application
 

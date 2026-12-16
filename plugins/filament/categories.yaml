@@ -1,0 +1,33 @@
+# Bilingual starter taxonomy for the Filament domain plugin (SPEC.md Section 8 #2)
+plugin_type: filament
+categories:
+  - slug: filament
+    parent_slug: null
+    name_en: Filaments
+    name_de: Filamente
+    aliases: [Filament, 3D Filament, Spools, Spulen]
+  - slug: filament.pla
+    parent_slug: filament
+    name_en: PLA
+    name_de: PLA
+    aliases: [PLA+, Polylactic Acid]
+  - slug: filament.petg
+    parent_slug: filament
+    name_en: PETG
+    name_de: PETG
+    aliases: [PET-G]
+  - slug: filament.abs_asa
+    parent_slug: filament
+    name_en: ABS / ASA
+    name_de: ABS / ASA
+    aliases: [ABS, ASA]
+  - slug: filament.tpu
+    parent_slug: filament
+    name_en: TPU / Flexible
+    name_de: TPU / Flexibel
+    aliases: [TPU, Flex, Flexible]
+  - slug: filament.engineering
+    parent_slug: filament
+    name_en: Engineering (PA / PC)
+    name_de: Technische Filamente (PA / PC)
+    aliases: [PA, Nylon, PC, Polycarbonate, PA-CF]
