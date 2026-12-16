@@ -37,6 +37,7 @@ _GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
         "/auth/logout",
         "/setup",
         "/auth/setup",
+        "/health",
         "/api/health",
         "/api/auth/me",
         "/api/auth/login",

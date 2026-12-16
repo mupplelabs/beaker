@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,9 +25,11 @@ from app.services import (
     AuthRedirectException,
     AuthService,
     CategoryResolverService,
+    CurrentUserContext,
     InventoryService,
     LocationHardwareService,
     WikiIndexService,
+    get_current_user,
     get_dashboard_widget_loader_service,
     get_i18n_service,
     get_plugin_loader_service,
@@ -148,7 +150,11 @@ def create_app() -> FastAPI:
         curr_settings = get_settings()
         path = request.url.path or "/"
 
-        if curr_settings.auth_mode == "local" and not path.startswith(_SETUP_EXEMPT_PREFIXES):
+        if (
+            curr_settings.auth_mode == "local"
+            and path != "/health"
+            and not path.startswith(_SETUP_EXEMPT_PREFIXES)
+        ):
             session_factory = get_session_factory()
             async with session_factory() as session:
                 setup_needed = await AuthService.needs_initial_setup(session)
@@ -219,6 +225,12 @@ def create_app() -> FastAPI:
         StaticFiles(directory=str(settings.custom_themes_dir)),
         name="custom_themes",
     )
+
+    @application.get("/health", tags=["health"])
+    async def root_health_check(
+        _current_user: CurrentUserContext = Depends(get_current_user),
+    ) -> dict[str, str]:
+        return {"status": "ok"}
 
     application.include_router(api_router)
     application.include_router(hardware_router)

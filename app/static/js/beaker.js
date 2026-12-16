@@ -92,6 +92,20 @@ window.generateGuruMeditationCode = function generateGuruMeditationCode() {
   return `${hex.slice(0, 8)}.${hex.slice(8, 16)}`;
 };
 
+window.BEAKER_GURU_SYSTEM_BANNER_TYPES = new Set([
+  "capture-fallback",
+  "llm-test-error",
+  "system-error",
+]);
+
+window.isBeakerGuruSystemBanner = function isBeakerGuruSystemBanner(el) {
+  if (!el || typeof el.getAttribute !== "function") return false;
+  const kind = String(el.getAttribute("data-error-banner") || "")
+    .trim()
+    .toLowerCase();
+  return window.BEAKER_GURU_SYSTEM_BANNER_TYPES.has(kind);
+};
+
 window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
   if (typeof document === "undefined") return false;
   const root = document.documentElement;
@@ -103,10 +117,14 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
 
   const allBanners =
     typeof document.querySelectorAll === "function"
-      ? Array.from(document.querySelectorAll("[data-error-banner]"))
+      ? Array.from(document.querySelectorAll("[data-error-banner]")).filter((el) =>
+          window.isBeakerGuruSystemBanner(el)
+        )
       : [];
 
-  if (allBanners.length === 0) {
+  const runtimeErrSig = String(window.__beakerRuntimeGuruErrorId || "").trim();
+
+  if (allBanners.length === 0 && !runtimeErrSig) {
     window.__beakerLastGuruErrorSig = "";
   }
 
@@ -123,18 +141,21 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
     return true;
   });
 
-  const eventSig = activeBanners
-    .map((el) => {
-      if (typeof el.getAttribute === "function") {
-        return el.getAttribute("data-error-event-id") || el.getAttribute("data-error-banner") || "err";
-      }
-      return el.id || "err";
-    })
-    .join("|");
+  const sigParts = activeBanners.map((el) => {
+    if (typeof el.getAttribute === "function") {
+      return el.getAttribute("data-error-event-id") || el.getAttribute("data-error-banner") || "err";
+    }
+    return el.id || "err";
+  });
+  if (runtimeErrSig) {
+    sigParts.push(`runtime:${runtimeErrSig}`);
+  }
+  const eventSig = sigParts.join("|");
 
+  const hasActiveSystemError = activeBanners.length > 0 || Boolean(runtimeErrSig);
   const prevSig = window.__beakerLastGuruErrorSig || "";
-  const isNewErrorEvent = Boolean(activeBanners.length > 0 && eventSig !== prevSig);
-  if (activeBanners.length > 0) {
+  const isNewErrorEvent = Boolean(hasActiveSystemError && eventSig !== prevSig);
+  if (hasActiveSystemError) {
     window.__beakerLastGuruErrorSig = eventSig;
   }
 
@@ -143,9 +164,9 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
       ? document.getElementById("guru-meditation-bar")
       : null;
 
-  const shouldShow = norm === "guru" && activeBanners.length > 0;
+  const shouldShow = norm === "guru" && hasActiveSystemError;
   if (guruBar) {
-    if (activeBanners.length > 0 && (isNewErrorEvent || options.refreshCode === true)) {
+    if (hasActiveSystemError && (isNewErrorEvent || options.refreshCode === true)) {
       const fresh = window.generateGuruMeditationCode();
       const codeEl =
         (typeof document.getElementById === "function" &&
@@ -169,6 +190,16 @@ window.syncGuruMeditationBar = function syncGuruMeditationBar(options = {}) {
     }
   }
   return shouldShow;
+};
+
+window.triggerBeakerSystemError = function triggerBeakerSystemError(_detail = {}) {
+  window.__beakerRuntimeGuruErrorId = window.generateGuruMeditationCode();
+  return window.syncGuruMeditationBar({ refreshCode: true });
+};
+
+window.clearBeakerSystemError = function clearBeakerSystemError() {
+  window.__beakerRuntimeGuruErrorId = "";
+  return window.syncGuruMeditationBar();
 };
 
 window.syncBeakerErrorBanners = function syncBeakerErrorBanners(errorStyle, options = {}) {
@@ -207,6 +238,9 @@ window.dismissBeakerAlertBanner = function dismissBeakerAlertBanner(bannerEl) {
   bannerEl.hidden = true;
   if (bannerEl.style) {
     bannerEl.style.display = "none";
+  }
+  if (bannerEl.hasAttribute && bannerEl.hasAttribute("data-error-banner")) {
+    window.__beakerRuntimeGuruErrorId = "";
   }
   if (typeof window.syncGuruMeditationBar === "function") {
     window.syncGuruMeditationBar();
@@ -407,7 +441,15 @@ window.handleBeakerForbiddenResponse = function handleBeakerForbiddenResponse(ra
 if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
   document.addEventListener("htmx:responseError", (ev) => {
     const xhr = ev && ev.detail && ev.detail.xhr;
-    if (!xhr || Number(xhr.status) !== 403) return;
+    if (!xhr) return;
+    const status = Number(xhr.status || 0);
+    if (status >= 500) {
+      if (typeof window.triggerBeakerSystemError === "function") {
+        window.triggerBeakerSystemError({ source: "htmx", status });
+      }
+      return;
+    }
+    if (status !== 403) return;
     let detail = "";
     const rawText = typeof xhr.responseText === "string" ? xhr.responseText.trim() : "";
     if (rawText) {
@@ -427,6 +469,24 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
     }
     window.handleBeakerForbiddenResponse(detail, { source: "htmx" });
   });
+
+  document.addEventListener("htmx:sendError", () => {
+    if (typeof window.triggerBeakerSystemError === "function") {
+      window.triggerBeakerSystemError({ source: "htmx", reason: "network-error" });
+    }
+  });
+
+  const _onExplicitSystemError = (ev) => {
+    if (typeof window.triggerBeakerSystemError === "function") {
+      window.triggerBeakerSystemError((ev && ev.detail) || { source: "system-error" });
+    }
+  };
+  document.addEventListener("system-error", _onExplicitSystemError);
+  document.addEventListener("beaker:system-error", _onExplicitSystemError);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("system-error", _onExplicitSystemError);
+    window.addEventListener("beaker:system-error", _onExplicitSystemError);
+  }
 }
 
 if (
@@ -437,7 +497,22 @@ if (
   const _nativeFetch = window.fetch.bind(window);
   window.__beakerFetchWrapped = true;
   window.fetch = async function beakerFetchInterceptor(input, init) {
-    const resp = await _nativeFetch(input, init);
+    let resp;
+    try {
+      resp = await _nativeFetch(input, init);
+    } catch (err) {
+      if (!err || err.name !== "AbortError") {
+        if (typeof window.triggerBeakerSystemError === "function") {
+          window.triggerBeakerSystemError({ source: "fetch", reason: "network-error" });
+        }
+      }
+      throw err;
+    }
+    if (resp && Number(resp.status) >= 500) {
+      if (typeof window.triggerBeakerSystemError === "function") {
+        window.triggerBeakerSystemError({ source: "fetch", status: Number(resp.status) });
+      }
+    }
     if (resp && Number(resp.status) === 403) {
       window.resetBeakerLoadingStates();
       let detail = "";
@@ -471,6 +546,187 @@ if (
     return resp;
   };
 }
+
+window.BEAKER_MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+window.BEAKER_ALLOWED_AVATAR_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/pjpeg",
+  "image/webp",
+]);
+window.BEAKER_ALLOWED_AVATAR_EXTS = new Set(["png", "jpg", "jpeg", "webp"]);
+
+window.validateBeakerAvatarFile = function validateBeakerAvatarFile(file, messages = {}) {
+  const resolveMsg = (overrideText, i18nKey, fallbackText) => {
+    if (overrideText && String(overrideText).trim()) return String(overrideText).trim();
+    if (typeof window.beakerT === "function") {
+      const tr = window.beakerT(i18nKey);
+      if (tr && tr !== i18nKey) return tr;
+    }
+    return fallbackText;
+  };
+
+  if (!file || Number(file.size) <= 0) {
+    return {
+      ok: false,
+      code: "avatar_empty",
+      message: resolveMsg(
+        messages.empty,
+        "profile.error_avatar_empty",
+        "Please choose an image file (PNG, JPEG, or WebP)."
+      ),
+    };
+  }
+
+  const mime = String(file.type || "")
+    .trim()
+    .toLowerCase();
+  const name = String(file.name || "").trim();
+  const dotIdx = name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? name.slice(dotIdx + 1).toLowerCase() : "";
+
+  const genericBinaryMime =
+    mime === "application/octet-stream" || mime === "binary/octet-stream";
+  const mimeRejected =
+    Boolean(mime) && !genericBinaryMime && !window.BEAKER_ALLOWED_AVATAR_MIMES.has(mime);
+  const extRejected = Boolean(ext) && !window.BEAKER_ALLOWED_AVATAR_EXTS.has(ext);
+  const missingBoth = (!mime || genericBinaryMime) && !ext;
+
+  if (mimeRejected || extRejected || missingBoth) {
+    return {
+      ok: false,
+      code: "avatar_invalid_format",
+      message: resolveMsg(
+        messages.invalidFormat,
+        "profile.error_avatar_invalid_format",
+        "Unsupported image format. Allowed formats: PNG, JPEG, or WebP (max. 2 MB)."
+      ),
+    };
+  }
+
+  if (Number(file.size) > window.BEAKER_MAX_AVATAR_BYTES) {
+    return {
+      ok: false,
+      code: "avatar_too_large",
+      message: resolveMsg(
+        messages.tooLarge,
+        "profile.error_avatar_too_large",
+        "Image file is too large (max. 2 MB). Please upload a PNG, JPEG, or WebP file up to 2 MB."
+      ),
+    };
+  }
+
+  return { ok: true, code: "", message: "" };
+};
+
+window.renderProfileAvatarValidationAlert = function renderProfileAvatarValidationAlert(
+  scopeEl,
+  message
+) {
+  const root = scopeEl || (typeof document !== "undefined" ? document : null);
+  if (!root || typeof root.querySelector !== "function") return null;
+
+  const savedEl = root.querySelector('[data-testid="profile-identity-saved"]');
+  if (savedEl) {
+    savedEl.hidden = true;
+    if (savedEl.style) savedEl.style.display = "none";
+  }
+
+  let errEl = root.querySelector('[data-testid="profile-identity-error"]');
+  if (!errEl && typeof document !== "undefined" && typeof document.createElement === "function") {
+    errEl = document.createElement("div");
+    errEl.className = "alert-banner alert-banner-amber";
+    errEl.setAttribute("role", "alert");
+    errEl.setAttribute("data-testid", "profile-identity-error");
+    const strong = document.createElement("strong");
+    strong.style.cssText = "display: inline-flex; align-items: center; gap: 6px;";
+    strong.innerHTML =
+      '<svg class="beaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg><span data-profile-error-text></span>';
+    errEl.appendChild(strong);
+    const cardEl = root.querySelector("#profile-identity-card");
+    if (cardEl && cardEl.parentNode) {
+      cardEl.parentNode.insertBefore(errEl, cardEl);
+    } else if (typeof root.prepend === "function") {
+      root.prepend(errEl);
+    }
+  }
+
+  if (errEl) {
+    if (typeof errEl.removeAttribute === "function") {
+      errEl.removeAttribute("hidden");
+      errEl.removeAttribute("data-error-banner");
+    }
+    errEl.hidden = false;
+    if (errEl.style) errEl.style.display = "";
+    const txtNode =
+      typeof errEl.querySelector === "function"
+        ? errEl.querySelector("[data-profile-error-text]") || errEl.querySelector("span:last-child")
+        : null;
+    if (txtNode) {
+      txtNode.textContent = String(message || "");
+    }
+    if (typeof window.enhanceBeakerAlertBanners === "function") {
+      window.enhanceBeakerAlertBanners(root);
+    }
+  }
+  return errEl;
+};
+
+window.handleProfileAvatarFileChange = function handleProfileAvatarFileChange(
+  inputEl,
+  onPreviewChange
+) {
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if (!f) return false;
+
+  const ds = (inputEl && inputEl.dataset) || {};
+  const check = window.validateBeakerAvatarFile(f, {
+    empty: ds.msgEmpty,
+    tooLarge: ds.msgTooLarge,
+    invalidFormat: ds.msgInvalidFormat,
+  });
+
+  const pane =
+    (inputEl &&
+      typeof inputEl.closest === "function" &&
+      (inputEl.closest("#profile-pane-identity") || inputEl.closest("#profile-identity-card")?.parentElement)) ||
+    (typeof document !== "undefined" ? document : null);
+
+  if (!check.ok) {
+    inputEl.value = "";
+    if (typeof onPreviewChange === "function") {
+      onPreviewChange("");
+    }
+    window.renderProfileAvatarValidationAlert(pane, check.message);
+    return false;
+  }
+
+  if (pane && typeof pane.querySelector === "function") {
+    const prevErr = pane.querySelector('[data-testid="profile-identity-error"]');
+    if (prevErr) {
+      prevErr.hidden = true;
+      if (prevErr.style) prevErr.style.display = "none";
+    }
+  }
+
+  if (typeof FileReader === "function" && typeof onPreviewChange === "function") {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      onPreviewChange(String((ev && ev.target && ev.target.result) || ""));
+    };
+    reader.readAsDataURL(f);
+  }
+
+  if (inputEl.form) {
+    if (typeof inputEl.form.requestSubmit === "function") {
+      inputEl.form.requestSubmit();
+    } else if (typeof inputEl.form.submit === "function") {
+      inputEl.form.submit();
+    }
+  }
+  return true;
+};
 
 window.syncBeakerThemeControls = function syncBeakerThemeControls(activeMode, activeBase) {
   const segBtns = document.querySelectorAll("[data-theme-option]");

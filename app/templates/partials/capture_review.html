@@ -33,8 +33,10 @@
 
     {% if capture_error is defined and capture_error %}
       <div
-        data-error-banner="capture-step1-error"
-        data-error-event-id="{{ new_guru_code() }}"
+        {% if capture_system_error is defined and capture_system_error %}
+          data-error-banner="system-error"
+          data-error-event-id="{{ new_guru_code() }}"
+        {% endif %}
         data-has-close="true"
         class="alert-banner alert-banner-amber"
         role="alert"

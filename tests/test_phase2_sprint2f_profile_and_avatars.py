@@ -559,3 +559,249 @@ async def test_avatar_and_bio_integration_in_wiki_and_projects(
         assert 'data-testid="project-owner-access-row"' in proj_detail.text
         assert 'data-collaborator-username="max_maker"' in proj_detail.text
         assert "FPGA synthesis &amp; logic analyzer specialist." in proj_detail.text
+
+
+@pytest.mark.asyncio
+async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_200(
+    local_auth_env: dict[str, object],
+) -> None:
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    app = local_auth_env["app"]
+    gif_bytes = _make_image_bytes("GIF", width=32, height=32, color=(255, 0, 0, 255))
+    svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>'
+    oversize_png = b"\x89PNG\r\n\x1a\n" + (b"0" * (2 * 1024 * 1024 + 128))
+    oversize_gif = gif_bytes + (b"0" * (2 * 1024 * 1024 + 128))
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        # Root GET /health returns 200 OK even before login
+        health_resp = await client.get("/health")
+        assert health_resp.status_code == 200
+        assert health_resp.json() == {"status": "ok"}
+
+        # Sign in as admin to guarantee guru_meditation_enabled=true, then test as max_maker
+        await client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "admin-secret-password"},
+        )
+        await client.post(
+            "/admin/settings/appearance",
+            data={"guru_meditation_present": "1", "guru_meditation_enabled": "true"},
+            headers={"HX-Request": "true"},
+        )
+        await client.post(
+            "/api/auth/login",
+            json={"username": "max_maker", "password": "max-initial-password"},
+        )
+
+        # 1. English validation errors (HTMX & full-page 400): inline alert only, NEVER Guru Meditation
+        client.cookies.set("beaker_locale", "en")
+        await client.post("/api/locale/en")
+        hx_oversize_en = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("huge.png", oversize_png, "image/png")},
+            headers={"HX-Request": "true"},
+        )
+        assert hx_oversize_en.status_code == 200
+        assert 'data-testid="profile-identity-error"' in hx_oversize_en.text
+        assert "2 MB" in hx_oversize_en.text
+        assert "data-error-banner" not in hx_oversize_en.text
+
+        full_svg_en = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("icon.svg", svg_bytes, "image/svg+xml")},
+        )
+        assert full_svg_en.status_code == 400
+        assert 'data-testid="profile-identity-error"' in full_svg_en.text
+        assert "Unsupported image format" in full_svg_en.text
+        assert "data-error-banner" not in full_svg_en.text
+        guru_idx = full_svg_en.text.index('id="guru-meditation-bar"')
+        guru_open_tag = full_svg_en.text[guru_idx : full_svg_en.text.index(">", guru_idx) + 1]
+        assert "hidden" in guru_open_tag
+
+        # 2. German validation errors (GIF, oversize GIF, and > 2 MB PNG): localized DE messages, no Guru Meditation
+        client.cookies.set("beaker_locale", "de")
+        await client.post("/api/locale/de")
+        hx_gif_de = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("anim.gif", gif_bytes, "image/gif")},
+            headers={"HX-Request": "true"},
+        )
+        assert hx_gif_de.status_code == 200
+        assert 'data-testid="profile-identity-error"' in hx_gif_de.text
+        assert "Nicht unterstütztes Bildformat" in hx_gif_de.text
+        assert "data-error-banner" not in hx_gif_de.text
+
+        hx_oversize_gif_de = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("huge_anim.gif", oversize_gif, "image/gif")},
+            headers={"HX-Request": "true"},
+        )
+        assert hx_oversize_gif_de.status_code == 200
+        assert "Nicht unterstütztes Bildformat" in hx_oversize_gif_de.text
+        assert "data-error-banner" not in hx_oversize_gif_de.text
+
+        full_oversize_de = await client.post(
+            "/profile/avatar/upload",
+            files={"avatar_file": ("huge.png", oversize_png, "image/png")},
+        )
+        assert full_oversize_de.status_code == 400
+        assert "zu groß (max. 2 MB)" in full_oversize_de.text
+        guru_de_idx = full_oversize_de.text.index('id="guru-meditation-bar"')
+        guru_de_tag = full_oversize_de.text[guru_de_idx : full_oversize_de.text.index(">", guru_de_idx) + 1]
+        assert "hidden" in guru_de_tag
+
+    # 3. Node JS runtime check: strict Guru Meditation triggers & avatar client precheck
+    node_bin = shutil.which("node")
+    if node_bin:
+        repo_root = Path(__file__).resolve().parents[1]
+        js_script = """
+        const fs = require("fs");
+        const crypto = require("crypto");
+        const docListeners = {};
+        const winListeners = {};
+        const codeNode = { textContent: "Guru Meditation #00000000.00000000" };
+        const guruBarAttrs = { hidden: "hidden" };
+        const guruBar = {
+          hidden: true,
+          getAttribute: (k) => (k in guruBarAttrs ? guruBarAttrs[k] : null),
+          setAttribute: (k, v) => { guruBarAttrs[k] = String(v); },
+          removeAttribute: (k) => { delete guruBarAttrs[k]; },
+          querySelector: (sel) => (sel === "[data-guru-code-line]" ? codeNode : null),
+        };
+        const validationBanner = {
+          hidden: false,
+          style: {},
+          getAttribute: (k) => (k === "data-error-banner" ? "system-alert" : null),
+        };
+        const rootAttrs = { "data-error-style": "guru", "data-theme-mode": "dark" };
+        let nextFetchAction = () => Promise.resolve({ status: 422, headers: { get: () => "" } });
+
+        global.CustomEvent = function(type, init) { this.type = type; this.detail = init && init.detail; };
+        global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+        global.document = {
+          readyState: "complete",
+          documentElement: {
+            getAttribute: (k) => rootAttrs[k] || null,
+            setAttribute: (k, v) => { rootAttrs[k] = String(v); },
+            removeAttribute: (k) => { delete rootAttrs[k]; },
+          },
+          head: { appendChild() {} },
+          body: { appendChild() {}, dispatchEvent() {} },
+          createElement: () => ({
+            style: {},
+            classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+            setAttribute() {},
+            removeAttribute() {},
+            getAttribute: () => null,
+            appendChild() {},
+            addEventListener() {},
+          }),
+          querySelector: () => null,
+          querySelectorAll: (sel) => (sel === "[data-error-banner]" ? [validationBanner] : []),
+          getElementById: (id) => {
+            if (id === "guru-meditation-bar") return guruBar;
+            if (id === "guru-meditation-code") return codeNode;
+            return null;
+          },
+          addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+          dispatchEvent: (ev) => { (docListeners[ev.type] || []).forEach((fn) => fn(ev)); },
+        };
+        global.window = {
+          crypto: { randomUUID: () => crypto.randomUUID() },
+          document: global.document,
+          fetch: (...args) => nextFetchAction(...args),
+          BEAKER_I18N: {
+            profile: {
+              error_avatar_empty: "Leer",
+              error_avatar_too_large: "Zu groß (max. 2 MB)",
+              error_avatar_invalid_format: "Ungültiges Format",
+            },
+          },
+          BEAKER_ERROR_BANNER_STYLE: "guru",
+          BEAKER_DEFAULT_THEME: "dark",
+          BEAKER_THEMES: {},
+          matchMedia: () => ({ matches: true, addEventListener() {} }),
+          addEventListener: (ev, fn) => { (winListeners[ev] = winListeners[ev] || []).push(fn); },
+          dispatchEvent: (ev) => { (winListeners[ev.type] || []).forEach((fn) => fn(ev)); },
+        };
+        global.Alpine = { data() {} };
+
+        eval(fs.readFileSync("app/static/js/beaker.js", "utf8"));
+
+        (async () => {
+          // A) Non-system banner + HTMX 400/422 + fetch 422 MUST NOT trigger Guru Meditation
+          window.syncGuruMeditationBar();
+          if (guruBar.hidden !== true) throw new Error("Validation banner must not trigger Guru Meditation");
+
+          global.document.dispatchEvent({ type: "htmx:responseError", detail: { xhr: { status: 400 } } });
+          global.document.dispatchEvent({ type: "htmx:responseError", detail: { xhr: { status: 422 } } });
+          await window.fetch("/profile/avatar/upload");
+          if (guruBar.hidden !== true) throw new Error("400/422 must never trigger Guru Meditation");
+
+          // B) Client avatar precheck blocks > 2 MB and SVG/GIF before submitting
+          let submitted = 0;
+          const errSpan = { textContent: "" };
+          const inlineAlert = {
+            hidden: true,
+            style: { display: "none" },
+            removeAttribute() {},
+            querySelector: (sel) => (sel === "[data-profile-error-text]" ? errSpan : null),
+          };
+          const pane = {
+            querySelector: (sel) => (sel === '[data-testid="profile-identity-error"]' ? inlineAlert : null),
+            querySelectorAll: () => [],
+          };
+          const makeInput = (file) => ({
+            files: [file],
+            value: file.name,
+            dataset: {},
+            form: { requestSubmit: () => { submitted += 1; } },
+            closest: (sel) => (sel === "#profile-pane-identity" ? pane : null),
+          });
+
+          const okSvg = window.handleProfileAvatarFileChange(makeInput({ name: "bad.svg", type: "image/svg+xml", size: 512 }));
+          if (okSvg !== false || submitted !== 0 || errSpan.textContent !== "Ungültiges Format") {
+            throw new Error("Expected SVG precheck rejection, got: " + errSpan.textContent);
+          }
+          const okBig = window.handleProfileAvatarFileChange(makeInput({ name: "big.png", type: "image/png", size: 2 * 1024 * 1024 + 1 }));
+          if (okBig !== false || submitted !== 0 || errSpan.textContent !== "Zu groß (max. 2 MB)") {
+            throw new Error("Expected >2MB precheck rejection, got: " + errSpan.textContent);
+          }
+          if (guruBar.hidden !== true) throw new Error("Client precheck alert must not trigger Guru Meditation");
+
+          const okPng = window.handleProfileAvatarFileChange(makeInput({ name: "ok.png", type: "image/png", size: 4096 }));
+          if (okPng !== true || submitted !== 1) throw new Error("Expected valid PNG to submit");
+
+          // C) Genuine HTTP 500, network failure, and explicit system-error DO trigger Guru Meditation
+          global.document.dispatchEvent({ type: "htmx:responseError", detail: { xhr: { status: 502 } } });
+          if (guruBar.hidden !== false) throw new Error("Expected HTTP 502 to trigger Guru Meditation");
+          window.clearBeakerSystemError();
+          if (guruBar.hidden !== true) throw new Error("Expected clearBeakerSystemError to hide bar");
+
+          nextFetchAction = () => Promise.reject(new TypeError("Failed to fetch"));
+          let threw = false;
+          try { await window.fetch("/api/items"); } catch (_e) { threw = true; }
+          if (!threw || guruBar.hidden !== false) throw new Error("Expected fetch network error to trigger Guru Meditation");
+          window.clearBeakerSystemError();
+
+          global.window.dispatchEvent(new global.CustomEvent("system-error", { detail: { reason: "AI provider unreachable" } }));
+          if (guruBar.hidden !== false) throw new Error("Expected explicit system-error event to trigger Guru Meditation");
+
+          console.log("AVATAR_GURU_GUARD_OK");
+        })().catch((err) => { console.error(err); process.exit(1); });
+        """
+        proc = subprocess.run(
+            [node_bin, "-e", js_script],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Node check failed: {proc.stderr or proc.stdout}"
+        assert "AVATAR_GURU_GUARD_OK" in proc.stdout

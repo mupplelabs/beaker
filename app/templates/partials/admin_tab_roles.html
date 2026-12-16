@@ -7,7 +7,7 @@
   </div>
 {% endif %}
 {% if error_msg and not open_create_role_modal %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert">
+  <div class="alert-banner alert-banner-amber" role="alert">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("alert-triangle", size=16) }}
       <span>{{ error_msg }}</span>
@@ -251,7 +251,7 @@
         >
           <div class="admin-modal-scroll-body">
             {% if error_msg and open_create_role_modal %}
-              <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert" style="margin-block-end: 14px;">
+              <div class="alert-banner alert-banner-amber" role="alert" style="margin-block-end: 14px;">
                 <strong style="display: inline-flex; align-items: center; gap: 6px;">
                   {{ icon("alert-triangle", size=16) }}
                   <span>{{ error_msg }}</span>

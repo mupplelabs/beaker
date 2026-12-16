@@ -332,6 +332,15 @@ async def update_profile_identity(
     return RedirectResponse(url="/profile?tab=profile&saved=identity_updated", status_code=303)
 
 
+_ALLOWED_AVATAR_MIMES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/jpg", "image/pjpeg", "image/webp"}
+)
+_GENERIC_BINARY_MIMES: frozenset[str] = frozenset(
+    {"application/octet-stream", "binary/octet-stream"}
+)
+_ALLOWED_AVATAR_EXTS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+
+
 @router.post("/profile/avatar/upload", response_class=HTMLResponse)
 async def upload_profile_avatar(
     request: Request,
@@ -347,8 +356,33 @@ async def upload_profile_avatar(
     db_user = await _load_authenticated_db_user(session, current_user)
     locale = await _resolve_view_locale(request, session, current_user)
 
-    if avatar_file is None or not (avatar_file.filename or "").strip():
+    raw_filename = (avatar_file.filename if avatar_file is not None else "") or ""
+    clean_filename = raw_filename.strip()
+    if avatar_file is None or not clean_filename:
         err_msg = _translate_profile_error("avatar_empty", locale)
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="profile",
+            identity_error=err_msg,
+        )
+        if is_htmx:
+            return templates.TemplateResponse(request, "partials/profile_identity_card.html", ctx)
+        return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
+
+    content_type = (avatar_file.content_type or "").split(";")[0].strip().lower()
+    dot_idx = clean_filename.rfind(".")
+    ext = clean_filename[dot_idx:].lower() if dot_idx >= 0 else ""
+    mime_disallowed = (
+        bool(content_type)
+        and content_type not in _GENERIC_BINARY_MIMES
+        and content_type not in _ALLOWED_AVATAR_MIMES
+    )
+    ext_disallowed = bool(ext) and ext not in _ALLOWED_AVATAR_EXTS
+    if mime_disallowed or ext_disallowed:
+        err_msg = _translate_profile_error("avatar_invalid_format", locale)
         ctx = await _profile_context(
             request,
             session,

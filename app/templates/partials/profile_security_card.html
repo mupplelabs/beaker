@@ -8,7 +8,7 @@
   </div>
 {% endif %}
 {% if password_error %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert" data-testid="profile-password-error">
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-password-error">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("alert-triangle", size=16) }}
       <span>{{ password_error }}</span>
@@ -103,7 +103,7 @@
   </div>
 {% endif %}
 {% if pin_error %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert" data-testid="profile-pin-error" style="margin-top: 16px;">
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-pin-error" style="margin-top: 16px;">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("alert-triangle", size=16) }}
       <span>{{ pin_error }}</span>

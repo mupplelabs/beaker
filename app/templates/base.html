@@ -102,7 +102,7 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
-  <script src="/static/js/beaker.js?v=65" defer></script>
+  <script src="/static/js/beaker.js?v=66" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
 </head>
@@ -119,8 +119,7 @@
   <a href="#main-content" class="skip-link visually-hidden">{{ t("app.skip_to_content") }}</a>
 
   {% set initial_has_error_banner = (
-    (capture_error is defined and capture_error)
-    or (
+    (
       outcome is defined
       and outcome
       and outcome.used_fallback
@@ -130,9 +129,8 @@
         and saved_inspector_state.get("errorBannerDismissed")
       )
     )
-    or (error_msg is defined and error_msg)
-    or (loc_error is defined and loc_error)
     or (test_outcome is defined and test_outcome and not test_outcome.ok)
+    or (system_error is defined and system_error)
   ) %}
   <!-- =======================================================================
        Full-Width Top Amiga Guru Meditation Bar (Pushes App-Shell Down)

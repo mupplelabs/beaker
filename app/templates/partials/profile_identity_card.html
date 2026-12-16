@@ -10,10 +10,10 @@
   </div>
 {% endif %}
 {% if identity_error %}
-  <div class="alert-banner alert-banner-amber" data-error-banner="system-alert" data-error-event-id="{{ new_guru_code() }}" role="alert" data-testid="profile-identity-error">
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-identity-error">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("alert-triangle", size=16) }}
-      <span>{{ identity_error }}</span>
+      <span data-profile-error-text>{{ identity_error }}</span>
     </strong>
   </div>
 {% endif %}
@@ -75,16 +75,10 @@
             accept="image/png,image/jpeg,image/webp"
             class="visually-hidden"
             data-testid="profile-avatar-file-input"
-            @change="
-              const f = $event.target.files && $event.target.files[0];
-              if (!f) return;
-              if (f.size <= 2 * 1024 * 1024) {
-                const reader = new FileReader();
-                reader.onload = (ev) => { previewDataUrl = String(ev.target?.result || ''); };
-                reader.readAsDataURL(f);
-              }
-              if ($el.form.requestSubmit) { $el.form.requestSubmit(); } else { $el.form.submit(); }
-            "
+            data-msg-empty="{{ t('profile.error_avatar_empty') }}"
+            data-msg-too-large="{{ t('profile.error_avatar_too_large') }}"
+            data-msg-invalid-format="{{ t('profile.error_avatar_invalid_format') }}"
+            @change="window.handleProfileAvatarFileChange && window.handleProfileAvatarFileChange($el, (url) => { previewDataUrl = url; })"
           >
         </form>
 
