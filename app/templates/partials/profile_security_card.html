@@ -203,11 +203,30 @@
 
   <hr class="profile-section-divider">
 
-  <!-- Read-only RFID UID Enrollment Status -->
+  <!-- RFID / NFC Badge Enrollment (editable for admins with user:manage, read-only for members) -->
+  {% if rfid_saved %}
+    <div class="alert-banner alert-banner-emerald" role="status" data-testid="profile-rfid-saved" style="margin-block-end: 12px;">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("check", size=16) }}
+        <span>{{ rfid_saved }}</span>
+      </strong>
+    </div>
+  {% endif %}
+  {% if rfid_error %}
+    <div class="alert-banner alert-banner-amber" role="alert" data-testid="profile-rfid-error" style="margin-block-end: 12px;">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("alert-triangle", size=16) }}
+        <span>{{ rfid_error }}</span>
+      </strong>
+    </div>
+  {% endif %}
+
   <div class="profile-rfid-readonly-row" data-testid="profile-rfid-row">
     <div>
       <strong style="display: block; font-size: 0.85rem; color: var(--text-bright);">{{ t("profile.rfid_label") }}</strong>
-      <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ t("profile.rfid_readonly_hint") }}</span>
+      <span style="font-size: 0.78rem; color: var(--text-secondary);">
+        {{ t("profile.rfid_manage_hint") if can_manage_rfid else t("profile.rfid_readonly_hint") }}
+      </span>
     </div>
     {% if profile_user.rfid_uid %}
       <span class="badge badge-ok mono" data-testid="profile-rfid-status">{{ profile_user.rfid_uid }}</span>
@@ -215,4 +234,86 @@
       <span class="badge mono" data-testid="profile-rfid-status">{{ t("profile.rfid_not_enrolled") }}</span>
     {% endif %}
   </div>
+
+  {% if can_manage_rfid %}
+    <div
+      x-data='rfidEnrollField({{ (profile_user.rfid_uid or "") | tojson }})'
+      style="margin-block-start: 12px; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap;"
+      data-testid="profile-rfid-manage-controls"
+    >
+      <form
+        action="/profile/rfid"
+        method="POST"
+        hx-post="/profile/rfid"
+        hx-target="#profile-pane-security"
+        hx-swap="innerHTML"
+        hx-disabled-elt="find button[type='submit']"
+        id="profile-rfid-form"
+        data-testid="profile-rfid-form"
+        style="margin: 0; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; flex: 1 1 320px;"
+      >
+        <div class="field-group" style="margin: 0; flex: 1 1 200px; max-inline-size: 300px;">
+          <label for="profile-rfid-uid">{{ t("profile.rfid_input_label") }}</label>
+          <input
+            type="text"
+            id="profile-rfid-uid"
+            name="rfid_uid"
+            class="mono"
+            x-model="uid"
+            @keydown="onKeydown($event)"
+            autocomplete="off"
+            placeholder="04A29F11CC"
+            required
+            style="min-block-size: var(--touch-min);"
+          >
+        </div>
+        <button
+          type="button"
+          class="btn"
+          x-show="nfcSupported"
+          x-cloak
+          style="min-block-size: var(--touch-min);"
+          @click="scanNfc()"
+        >
+          {{ icon("zap", size=15) }}
+          <span>{{ t("auth.rfid_nfc_btn") }}</span>
+        </button>
+        <button
+          type="submit"
+          class="btn btn-primary"
+          id="profile-save-rfid-btn"
+          data-testid="profile-save-rfid-btn"
+          style="min-block-size: var(--touch-min);"
+        >
+          {{ icon("scan", size=15) }}
+          <span>{{ t("profile.save_rfid_btn") }}</span>
+        </button>
+      </form>
+
+      {% if profile_user.rfid_uid %}
+        <form
+          action="/profile/rfid/delete"
+          method="POST"
+          hx-post="/profile/rfid/delete"
+          hx-target="#profile-pane-security"
+          hx-swap="innerHTML"
+          hx-disabled-elt="find button"
+          id="profile-delete-rfid-form"
+          style="margin: 0;"
+        >
+          <button
+            type="submit"
+            class="btn btn-danger-outline"
+            id="profile-delete-rfid-btn"
+            data-testid="profile-delete-rfid-btn"
+            style="min-block-size: var(--touch-min);"
+          >
+            {{ icon("trash", size=15) }}
+            <span>{{ t("profile.delete_rfid_btn") }}</span>
+          </button>
+        </form>
+      {% endif %}
+      <p x-show="hintText" x-cloak x-text="hintText" style="width: 100%; margin: 2px 0 0; font-size: 0.78rem; color: var(--cyan);"></p>
+    </div>
+  {% endif %}
 </section>

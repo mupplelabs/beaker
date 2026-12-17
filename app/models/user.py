@@ -27,6 +27,7 @@ class User(SQLModel, table=True):
     password_hash: str | None = Field(default=None, max_length=255)
     kiosk_pin_hash: str | None = Field(default=None, max_length=255)
     rfid_uid: str | None = Field(default=None, unique=True, max_length=128)
+    oidc_subject: str | None = Field(default=None, unique=True, index=True, max_length=255)
     role_id: int = Field(foreign_key="roles.id", index=True)
     is_active: bool = Field(default=True)
     dashboard_layout: dict[str, Any] | None = Field(

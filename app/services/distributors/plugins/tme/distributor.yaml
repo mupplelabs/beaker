@@ -1,0 +1,22 @@
+id: tme
+name: TME
+description: Transfer Multisort Elektronik API (Token + HMAC-SHA1)
+enabled_by_default: true
+supports_datasheet: false
+credential_fields:
+  - env_key: TME_API_TOKEN
+    label: API Token
+    is_secret: true
+  - env_key: TME_API_SECRET
+    label: API Secret
+    is_secret: true
+countries:
+  - DE
+  - AT
+  - CH
+  - PL
+  - FR
+  - NL
+  - IT
+  - ES
+currency: EUR

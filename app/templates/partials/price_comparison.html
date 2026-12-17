@@ -1,0 +1,71 @@
+{# Sprint 3C (#18): compact distributor + regional web price comparison. Needs: item, comparison, pp. #}
+{% set cmp = comparison %}
+<div class="price-compare" data-testid="price-comparison" style="display: flex; flex-direction: column; gap: 8px; margin-top: 8px;">
+  {% if not web_only %}
+    {% if cmp.offers %}
+      <div class="data-table-wrap" style="max-height: 280px; overflow: auto;">
+        <table class="data-table" style="font-size: 0.8rem;">
+          <thead>
+            <tr>
+              <th scope="col">{{ t("procurement.col_distributor") }}</th>
+              <th scope="col">SKU / MPN</th>
+              <th scope="col" class="num-col">{{ t("procurement.col_stock") }}</th>
+              <th scope="col" class="num-col">{{ t("procurement.col_price") }}</th>
+              <th scope="col">{{ t("procurement.col_breaks") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for o in cmp.offers[:12] %}
+              <tr data-testid="price-offer-row" data-distributor="{{ o.distributor }}">
+                <td>
+                  {% if o.product_url %}<a href="{{ o.product_url }}" target="_blank" rel="noopener" style="color: var(--cyan);">{{ o.distributor }} ↗</a>{% else %}{{ o.distributor }}{% endif %}
+                  {% if cmp.best_offer and o is sameas cmp.best_offer %}<span class="badge badge-ok" style="margin-inline-start: 4px;">{{ t("procurement.best") }}</span>{% endif %}
+                </td>
+                <td class="mono" title="{{ o.description or '' }}">{{ o.sku or "—" }}<br><span style="color: var(--text-secondary);">{{ o.mpn or "" }}</span></td>
+                <td class="num-col mono">{{ o.stock if o.stock is not none else "—" }}</td>
+                <td class="num-col mono">{% if o.unit_price is not none %}{{ "%.4g" | format(o.unit_price) }} {{ o.currency or "" }}{% else %}—{% endif %}</td>
+                <td class="mono" style="color: var(--text-secondary);">
+                  {% for b in o.price_breaks[:4] %}{{ b.quantity }}+: {{ "%.4g" | format(b.unit_price) }}{% if not loop.last %} · {% endif %}{% endfor %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);" data-testid="price-no-offers">{{ t("procurement.no_offers", query=cmp.query) }}</p>
+    {% endif %}
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      {% for r in cmp.providers %}
+        {% if not r.configured %}
+          <span class="badge mono" title="{{ t('procurement.not_configured') }}">{{ r.label }}: {{ t("procurement.not_configured") }}</span>
+        {% elif not r.ok %}
+          <span class="badge badge-warn" data-testid="price-provider-error">{{ r.label }}: {{ r.error }}</span>
+        {% else %}
+          <span class="badge badge-ok">{{ r.label }}: {{ r.offers | length }}</span>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if cmp.web_hits %}
+    <ul style="margin: 0; padding-inline-start: 18px; font-size: 0.8rem;" data-testid="web-price-hits">
+      {% for h in cmp.web_hits %}
+        <li><a href="{{ h.url }}" target="_blank" rel="noopener" style="color: var(--cyan);">{{ h.shop }}</a>
+          {% if h.price is not none %}<strong class="mono">{{ "%.2f" | format(h.price) }} {{ h.currency or "" }}</strong>{% endif %}
+          <span style="color: var(--text-secondary);">{{ h.title }}</span></li>
+      {% endfor %}
+    </ul>
+  {% elif cmp.web_error %}
+    <span class="badge badge-warn">SearXNG: {{ cmp.web_error }}</span>
+  {% endif %}
+
+  {% if cmp.shop_links %}
+    <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;" data-testid="web-shop-links">
+      <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ icon("globe", size=12) }} {{ t("procurement.web_search_in", country=cmp.country) }}</span>
+      {% for s in cmp.shop_links %}
+        <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-id="{{ s.id }}" data-shop-domain="{{ s.domain }}" title="{{ s.domain }} ({{ s.country }})" style="text-decoration: none;">{{ s.shop }} ↗</a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</div>

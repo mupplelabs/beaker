@@ -22,6 +22,13 @@ services:
       PARTLENS_ENABLED: ${PARTLENS_ENABLED:-false}
       PARTLENS_API_URL: ${PARTLENS_API_URL:-http://partlens:8000}
       PARTLENS_API_KEY: ${PARTLENS_API_KEY:-}
+      DIGIKEY_CLIENT_ID: ${DIGIKEY_CLIENT_ID:-}
+      DIGIKEY_CLIENT_SECRET: ${DIGIKEY_CLIENT_SECRET:-}
+      MOUSER_API_KEY: ${MOUSER_API_KEY:-}
+      TME_API_TOKEN: ${TME_API_TOKEN:-}
+      TME_API_SECRET: ${TME_API_SECRET:-}
+      SHOP_COUNTRY: ${SHOP_COUNTRY:-DE}
+      SHOP_CURRENCY: ${SHOP_CURRENCY:-EUR}
     volumes:
       - beaker_data:/data
     extra_hosts:

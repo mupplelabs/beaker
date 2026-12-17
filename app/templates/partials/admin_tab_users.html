@@ -106,6 +106,12 @@
                       <span>{{ t("admin.user_no_pin_badge") }}</span>
                     </span>
                   {% endif %}
+                  {% if u_obj.rfid_uid %}
+                    <span class="badge badge-ok mono" style="font-size: 0.7rem; margin-inline-start: 6px;" data-testid="user-rfid-pill-{{ u_obj.username }}" title="{{ u_obj.rfid_uid }}">
+                      {{ icon("scan", size=12) }}
+                      <span>{{ u_obj.rfid_uid }}</span>
+                    </span>
+                  {% endif %}
                 </div>
 
                 <div class="admin-user-col-role">
@@ -207,6 +213,37 @@
                         <label class="admin-clear-pin-chip">
                           <input type="checkbox" name="clear_kiosk_pin" value="true">
                           <span>{{ t("admin.user_clear_pin_label") }}</span>
+                        </label>
+                      {% endif %}
+                    </div>
+                  </div>
+
+                  <div class="field-group" x-data='rfidEnrollField("")'>
+                    <label for="user-rfid-{{ u_obj.id }}">{{ t("admin.user_rfid_label") }}</label>
+                    <div class="admin-user-pin-edit-row">
+                      <input
+                        type="text"
+                        id="user-rfid-{{ u_obj.id }}"
+                        name="rfid_uid"
+                        class="mono"
+                        x-model="uid"
+                        @keydown="onKeydown($event)"
+                        maxlength="128"
+                        autocomplete="off"
+                        placeholder="{{ u_obj.rfid_uid or t('admin.user_rfid_placeholder') }}"
+                      >
+                      <button
+                        type="button"
+                        class="btn"
+                        x-show="nfcSupported"
+                        x-cloak
+                        style="min-block-size: var(--touch-min);"
+                        @click="scanNfc()"
+                      >{{ t("auth.rfid_nfc_btn") }}</button>
+                      {% if u_obj.rfid_uid %}
+                        <label class="admin-clear-pin-chip">
+                          <input type="checkbox" name="clear_rfid_uid" value="true">
+                          <span>{{ t("admin.user_clear_rfid_label") }}</span>
                         </label>
                       {% endif %}
                     </div>
@@ -368,6 +405,36 @@
                   placeholder="1234"
                 >
                 <p class="field-hint">{{ t("admin.user_pin_hint") }}</p>
+              </div>
+
+              <div class="field-group field-group-full" x-data='rfidEnrollField("")'>
+                <label for="new-user-rfid">{{ t("admin.user_rfid_label") }}</label>
+                <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <input
+                    type="text"
+                    id="new-user-rfid"
+                    name="rfid_uid"
+                    class="mono"
+                    x-model="uid"
+                    @keydown="onKeydown($event)"
+                    maxlength="128"
+                    autocomplete="off"
+                    placeholder="{{ t('admin.user_rfid_placeholder') }}"
+                    style="flex: 1 1 200px; min-block-size: var(--touch-min);"
+                  >
+                  <button
+                    type="button"
+                    class="btn"
+                    x-show="nfcSupported"
+                    x-cloak
+                    style="min-block-size: var(--touch-min);"
+                    @click="scanNfc()"
+                  >
+                    {{ icon("zap", size=15) }}
+                    <span>{{ t("auth.rfid_nfc_btn") }}</span>
+                  </button>
+                </div>
+                <p class="field-hint">{{ t("admin.user_rfid_hint") }}</p>
               </div>
             </div>
           </div>

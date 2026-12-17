@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+import re
+import shutil
+from typing import TYPE_CHECKING, Any, Literal
+import uuid
+import zlib
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_session_factory
 from app.models import (
     Item,
     ItemStock,
+    PcbAnalysis,
     Project,
+    ProjectAsset,
     ProjectBomItem,
     ProjectCollaborator,
+    ProjectLink,
+    ProjectMoodboardNote,
+    ProjectSnapshot,
     ProjectStatus,
     RestockStatus,
     Role,
@@ -20,7 +31,9 @@ from app.models import (
     User,
     utcnow,
 )
+from app.services.image_service import ImageService
 from app.services.inventory_service import InventoryService, ItemSummaryView
+from app.services.wiki_service import WikiIndexService
 
 if TYPE_CHECKING:
     from app.services.auth_service import CurrentUserContext
@@ -29,6 +42,154 @@ AvailabilityStatus = Literal["ok", "partial", "missing"]
 ProjectVisibility = Literal["private", "public"]
 EffectiveProjectRole = Literal["none", "viewer", "editor", "owner"]
 VALID_PROJECT_VISIBILITIES: tuple[ProjectVisibility, ...] = ("private", "public")
+VALID_PROJECT_ASSET_KINDS: tuple[str, ...] = ("schematic", "datasheet", "gallery", "file")
+VALID_MOODBOARD_NOTE_KINDS: tuple[str, ...] = ("sticky_note", "palette")
+VALID_PROJECT_LINK_CATEGORIES: tuple[str, ...] = (
+    "repo",
+    "pinout",
+    "shop",
+    "simulator",
+    "pcb_analysis",
+    "inspiration",
+    "reference",
+)
+MAX_PROJECT_UPLOAD_BYTES = 25 * 1024 * 1024
+
+_ALLOWED_PROJECT_EXTENSIONS: dict[str, str] = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".kicad_sch": "text/plain",
+    ".kicad_pcb": "text/plain",
+    ".kicad_pro": "application/json",
+    ".sch": "text/plain",
+    ".step": "model/step",
+    ".stp": "model/step",
+    ".stl": "model/stl",
+    ".3mf": "model/3mf",
+    ".obj": "model/obj",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".csv": "text/csv",
+    ".json": "application/json",
+}
+
+
+def _parse_moodboard_tags(raw: str | list[str] | None) -> list[str]:
+    if raw is None:
+        return []
+    tokens: list[str] = []
+    if isinstance(raw, str):
+        tokens = re.split(r"[\s,;]+", raw.strip())
+    else:
+        for entry in raw:
+            tokens.extend(re.split(r"[\s,;]+", str(entry or "").strip()))
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        tag = re.sub(r"[^a-zA-Z0-9._-]+", "", tok.lstrip("#").strip()).lower()[:32]
+        if tag and tag not in seen:
+            seen.add(tag)
+            cleaned.append(tag)
+            if len(cleaned) >= 10:
+                break
+    return cleaned
+
+
+def _normalize_hex_color(raw_hex: str) -> str | None:
+    candidate = (raw_hex or "").strip()
+    if not candidate:
+        return None
+    if not candidate.startswith("#"):
+        candidate = f"#{candidate}"
+    if re.fullmatch(r"#[0-9a-fA-F]{3}", candidate):
+        r, g, b = candidate[1], candidate[2], candidate[3]
+        return f"#{r}{r}{g}{g}{b}{b}".upper()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", candidate):
+        return candidate.upper()
+    return None
+
+
+def _parse_palette_swatches(
+    swatch_names: list[str] | None = None,
+    swatch_hexes: list[str] | None = None,
+    raw_lines: str = "",
+) -> list[dict[str, str]]:
+    swatches: list[dict[str, str]] = []
+    names = swatch_names or []
+    hexes = swatch_hexes or []
+    for idx, raw_hex in enumerate(hexes):
+        norm_hex = _normalize_hex_color(raw_hex)
+        if not norm_hex:
+            continue
+        label = (names[idx] if idx < len(names) else "").strip()[:48] or norm_hex
+        swatches.append({"name": label, "hex": norm_hex})
+        if len(swatches) >= 6:
+            return swatches
+
+    if raw_lines.strip():
+        for line in raw_lines.splitlines():
+            clean_line = line.strip()
+            if not clean_line:
+                continue
+            match = re.search(r"#?[0-9a-fA-F]{6}\b|#?[0-9a-fA-F]{3}\b", clean_line)
+            if not match:
+                continue
+            norm_hex = _normalize_hex_color(match.group(0))
+            if not norm_hex:
+                continue
+            label_part = (clean_line[: match.start()] + " " + clean_line[match.end() :]).strip(" -:,·")
+            swatches.append({"name": label_part[:48] or norm_hex, "hex": norm_hex})
+            if len(swatches) >= 6:
+                break
+    return swatches
+
+
+def _sanitize_project_filename(filename: str) -> tuple[str, str]:
+    raw = Path(filename or "upload.bin").name.strip()
+    lower = raw.lower()
+    ext = ""
+    for candidate_ext in sorted(_ALLOWED_PROJECT_EXTENSIONS.keys(), key=len, reverse=True):
+        if lower.endswith(candidate_ext):
+            ext = candidate_ext
+            break
+    if not ext:
+        raise ValueError("unsupported_file_type")
+    stem = raw[: len(raw) - len(ext)]
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", stem).strip("._-")[:80] or "asset"
+    return f"{safe_stem}{ext}", ext
+
+
+def _extract_lightweight_indexable_text(raw_bytes: bytes, ext: str) -> str:
+    """Offline dependency-free text extraction for FTS5 indexing of project datasheets & KiCad schematics."""
+    if ext in (".txt", ".md", ".csv", ".json", ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".sch", ".svg"):
+        return raw_bytes[:120000].decode("utf-8", errors="ignore")
+    if ext == ".pdf":
+        chunks: list[str] = []
+        # Extract uncompressed PDF literal strings (...) and zlib FlateDecode streams
+        for m in re.finditer(rb"\(([^\(\)\\]{3,120})\)", raw_bytes[:300000]):
+            txt = m.group(1).decode("latin-1", errors="ignore").strip()
+            if txt.isprintable():
+                chunks.append(txt)
+        for sm in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes[:400000], re.DOTALL):
+            try:
+                dec = zlib.decompress(sm.group(1))
+                for lm in re.finditer(rb"\(([^\(\)\\]{3,120})\)", dec[:120000]):
+                    txt = lm.group(1).decode("latin-1", errors="ignore").strip()
+                    if txt.isprintable():
+                        chunks.append(txt)
+            except Exception:
+                continue
+        from app.services.pdf_language import extract_pdf_sample_text
+
+        # CMap-aware pass (Identity-H CID fonts, e.g. Chinese LCSC datasheets) for FTS5 recall.
+        cid_text = extract_pdf_sample_text(raw_bytes, max_streams=40, max_chars=20000)
+        return " ".join(filter(None, [" ".join(chunks)[:20000], cid_text]))[:40000]
+    return ""
 
 
 def normalize_project_visibility(raw: str | None) -> ProjectVisibility:
@@ -439,9 +600,54 @@ class ProjectService:
         ).scalars().all()
         for b in boms:
             await session.delete(b)
+
+        assets = (
+            await session.execute(select(ProjectAsset).where(ProjectAsset.project_id == project_id))
+        ).scalars().all()
+        for a in assets:
+            if a.id is not None:
+                try:
+                    await session.execute(
+                        text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                        {"doc_id": f"project_asset:{a.id}"},
+                    )
+                except Exception:
+                    pass
+            await session.delete(a)
+
+        links = (
+            await session.execute(select(ProjectLink).where(ProjectLink.project_id == project_id))
+        ).scalars().all()
+        for lnk in links:
+            await session.delete(lnk)
+
+        snaps = (
+            await session.execute(select(ProjectSnapshot).where(ProjectSnapshot.project_id == project_id))
+        ).scalars().all()
+        for sn in snaps:
+            await session.delete(sn)
+
+        notes = (
+            await session.execute(
+                select(ProjectMoodboardNote).where(ProjectMoodboardNote.project_id == project_id)
+            )
+        ).scalars().all()
+        for nt in notes:
+            await session.delete(nt)
+
+        pcb_rows = (
+            await session.execute(select(PcbAnalysis).where(PcbAnalysis.project_id == project_id))
+        ).scalars().all()
+        for pcb in pcb_rows:
+            pcb.project_id = None
+
         await session.flush()
         await session.delete(project)
         await session.commit()
+
+        proj_dir = get_settings().projects_dir / str(project_id)
+        if proj_dir.exists():
+            shutil.rmtree(proj_dir, ignore_errors=True)
 
     # ---------------------------------------------------------------------- BOM
 
@@ -711,3 +917,543 @@ class ProjectService:
             project.status = ProjectStatus.ACTIVE
             await session.commit()
         return result
+
+    # ------------------------------------------ Moodboard & Workspace (Issue #46)
+
+    @staticmethod
+    def project_storage_dir(project_id: int) -> Path:
+        return get_settings().projects_dir / str(project_id)
+
+    @classmethod
+    def resolve_asset_file_path(cls, asset: ProjectAsset) -> Path | None:
+        base_dir = cls.project_storage_dir(asset.project_id).resolve()
+        rel = (asset.stored_rel_path or "").strip().lstrip("/\\")
+        if not rel or ".." in rel:
+            return None
+        candidate = (base_dir / rel).resolve()
+        try:
+            candidate.relative_to(base_dir)
+        except ValueError:
+            return None
+        if not candidate.is_file():
+            return None
+        return candidate
+
+    @classmethod
+    async def list_assets(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        kind: str | None = None,
+    ) -> list[ProjectAsset]:
+        stmt = (
+            select(ProjectAsset)
+            .where(ProjectAsset.project_id == project_id)
+            .order_by(
+                ProjectAsset.is_pinned.desc(),
+                ProjectAsset.sort_order,
+                ProjectAsset.created_at.desc(),
+                ProjectAsset.id.desc(),
+            )
+        )
+        if kind:
+            stmt = stmt.where(ProjectAsset.asset_kind == kind)
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def upload_asset(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        raw_bytes: bytes,
+        original_filename: str,
+        asset_kind: str = "file",
+        title: str = "",
+        caption: str = "",
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
+        uploaded_by_user_id: int | None = None,
+    ) -> ProjectAsset:
+        if await session.get(Project, project_id) is None:
+            raise ValueError(f"Project {project_id} not found")
+        if not raw_bytes:
+            raise ValueError("empty_upload")
+        if len(raw_bytes) > MAX_PROJECT_UPLOAD_BYTES:
+            raise ValueError("upload_too_large")
+
+        safe_name, ext = _sanitize_project_filename(original_filename)
+        mime = _ALLOWED_PROJECT_EXTENSIONS[ext]
+
+        raw_kind = (asset_kind or "file").strip().lower()
+        if raw_kind == "auto":
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                norm_kind = "gallery"
+            elif ext in (".pdf", ".svg", ".kicad_sch", ".kicad_pcb", ".kicad_pro", ".sch"):
+                norm_kind = "schematic"
+            else:
+                norm_kind = "file"
+        elif raw_kind in VALID_PROJECT_ASSET_KINDS:
+            norm_kind = raw_kind
+        else:
+            norm_kind = "file"
+
+        if norm_kind == "gallery" and not mime.startswith("image/"):
+            raise ValueError("gallery_requires_image")
+
+        payload_bytes = raw_bytes
+        if norm_kind == "gallery" and ext in (".jpg", ".jpeg", ".png", ".webp"):
+            try:
+                compressed = ImageService.normalize_and_compress(
+                    raw_bytes,
+                    max_edge=2000,
+                    quality=88,
+                )
+                payload_bytes = compressed.jpeg_bytes
+                ext = ".jpg"
+                mime = "image/jpeg"
+                safe_name = f"{Path(safe_name).stem}.jpg"
+            except Exception:
+                payload_bytes = raw_bytes
+
+        sub_folder = "images" if norm_kind == "gallery" else "files"
+        proj_dir = cls.project_storage_dir(project_id)
+        target_dir = proj_dir / sub_folder
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        stored_name = f"{uuid.uuid4().hex[:12]}_{safe_name}"
+        rel_path = f"{sub_folder}/{stored_name}"
+        (proj_dir / rel_path).write_bytes(payload_bytes)
+
+        clean_title = (title or "").strip()[:200] or Path(safe_name).stem.replace("_", " ")
+        clean_caption = (caption or "").strip()[:2000] or None
+        parsed_tags = _parse_moodboard_tags(tags)
+
+        asset = ProjectAsset(
+            project_id=project_id,
+            asset_kind=norm_kind,
+            title=clean_title,
+            caption=clean_caption,
+            filename=safe_name,
+            stored_rel_path=rel_path,
+            mime_type=mime,
+            size_bytes=len(payload_bytes),
+            is_pinned=bool(is_pinned),
+            tags=parsed_tags,
+            uploaded_by_user_id=uploaded_by_user_id if (uploaded_by_user_id and uploaded_by_user_id > 0) else None,
+        )
+        session.add(asset)
+        await session.commit()
+        await session.refresh(asset)
+
+        # Index datasheets, schematics, and text files in SQLite FTS5 DocumentIndex
+        if asset.id is not None and norm_kind in ("datasheet", "schematic", "file"):
+            extracted_body = _extract_lightweight_indexable_text(payload_bytes, ext)
+            fts_body = "\n".join(filter(None, [clean_title, clean_caption or "", safe_name, extracted_body]))
+            try:
+                await WikiIndexService._upsert_fts_entry(
+                    session,
+                    doc_id=f"project_asset:{asset.id}",
+                    source_type="project_datasheet" if norm_kind == "datasheet" else "project_asset",
+                    slug=f"/projects/{project_id}/files/{asset.id}",
+                    title=clean_title,
+                    body=fts_body,
+                    tags=[f"project:{project_id}", norm_kind, *parsed_tags],
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
+
+        return asset
+
+    @classmethod
+    async def update_asset_caption(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        asset_id: int,
+        *,
+        title: str | None = None,
+        caption: str | None = None,
+        tags: str | list[str] | None = None,
+        is_pinned: bool | None = None,
+    ) -> ProjectAsset:
+        asset = await session.get(ProjectAsset, asset_id)
+        if asset is None or asset.project_id != project_id:
+            raise ValueError("asset_not_found")
+        if title is not None and title.strip():
+            asset.title = title.strip()[:200]
+        if caption is not None:
+            asset.caption = caption.strip()[:2000] or None
+        if tags is not None:
+            asset.tags = _parse_moodboard_tags(tags)
+        if is_pinned is not None:
+            asset.is_pinned = bool(is_pinned)
+        await session.commit()
+        await session.refresh(asset)
+        return asset
+
+    @classmethod
+    async def toggle_asset_pin(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        asset_id: int,
+    ) -> ProjectAsset:
+        asset = await session.get(ProjectAsset, asset_id)
+        if asset is None or asset.project_id != project_id:
+            raise ValueError("asset_not_found")
+        asset.is_pinned = not bool(asset.is_pinned)
+        await session.commit()
+        await session.refresh(asset)
+        return asset
+
+    @classmethod
+    async def delete_asset(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        asset_id: int,
+    ) -> None:
+        asset = await session.get(ProjectAsset, asset_id)
+        if asset is None or asset.project_id != project_id:
+            raise ValueError("asset_not_found")
+        disk_path = cls.resolve_asset_file_path(asset)
+        if asset.id is not None:
+            try:
+                await session.execute(
+                    text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                    {"doc_id": f"project_asset:{asset.id}"},
+                )
+            except Exception:
+                pass
+        await session.delete(asset)
+        await session.commit()
+        if disk_path is not None and disk_path.exists():
+            try:
+                disk_path.unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def aggregate_bom_datasheets(availability: ProjectAvailability) -> list[dict[str, Any]]:
+        """Auto-aggregate datasheet URLs and local attachments from ProjectBomItem entries."""
+        aggregated: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for ln in availability.lines:
+            attrs = ln.item.attributes or {}
+            ds_url = str(attrs.get("datasheet_url") or "").strip()
+            if ds_url and ds_url not in seen_urls:
+                seen_urls.add(ds_url)
+                aggregated.append(
+                    {
+                        "item_id": ln.item.id,
+                        "item_code": ln.item.code or f"#{ln.item.id}",
+                        "item_name": ln.item.name,
+                        "url": ds_url,
+                        "label": str(attrs.get("mpn") or ln.item.name),
+                    }
+                )
+            for att in ln.item.attachments or []:
+                att_str = str(att or "").strip()
+                if att_str and att_str not in seen_urls:
+                    seen_urls.add(att_str)
+                    aggregated.append(
+                        {
+                            "item_id": ln.item.id,
+                            "item_code": ln.item.code or f"#{ln.item.id}",
+                            "item_name": ln.item.name,
+                            "url": att_str,
+                            "label": Path(att_str).name or ln.item.name,
+                        }
+                    )
+        return aggregated
+
+    @staticmethod
+    async def list_links(session: AsyncSession, project_id: int) -> list[ProjectLink]:
+        stmt = (
+            select(ProjectLink)
+            .where(ProjectLink.project_id == project_id)
+            .order_by(ProjectLink.sort_order, ProjectLink.id)
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def add_link(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        title: str,
+        url: str = "",
+        category: str = "reference",
+        description: str = "",
+        pcb_analysis_id: int | None = None,
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
+        created_by_user_id: int | None = None,
+    ) -> ProjectLink:
+        if await session.get(Project, project_id) is None:
+            raise ValueError(f"Project {project_id} not found")
+
+        norm_cat = (category or "reference").strip().lower()
+        if norm_cat not in VALID_PROJECT_LINK_CATEGORIES:
+            norm_cat = "reference"
+
+        eff_url = (url or "").strip()
+        eff_title = (title or "").strip()
+
+        if pcb_analysis_id is not None:
+            pcb = await session.get(PcbAnalysis, pcb_analysis_id)
+            if pcb is None:
+                raise ValueError("pcb_analysis_not_found")
+            norm_cat = "pcb_analysis"
+            if not eff_url:
+                eff_url = f"/tools/pcb-inspector?analysis_id={pcb.id}"
+            if not eff_title:
+                eff_title = f"PCB Analysis: {pcb.title}"
+
+        if not eff_title:
+            raise ValueError("invalid_link_title")
+        if not eff_url:
+            raise ValueError("invalid_link_url")
+
+        # Validate safe URL scheme (http://, https://, or relative internal path /...)
+        low_url = eff_url.lower()
+        if not (low_url.startswith("http://") or low_url.startswith("https://") or eff_url.startswith("/")):
+            eff_url = f"https://{eff_url}"
+            low_url = eff_url.lower()
+        if not (low_url.startswith("http://") or low_url.startswith("https://") or eff_url.startswith("/")):
+            raise ValueError("invalid_link_url")
+
+        existing = await cls.list_links(session, project_id)
+        next_order = (max((lnk.sort_order for lnk in existing), default=0) + 10) if existing else 10
+
+        link = ProjectLink(
+            project_id=project_id,
+            title=eff_title[:200],
+            url=eff_url[:1024],
+            category=norm_cat,
+            description=(description or "").strip()[:500] or None,
+            pcb_analysis_id=pcb_analysis_id,
+            is_pinned=bool(is_pinned),
+            tags=_parse_moodboard_tags(tags),
+            sort_order=next_order,
+            created_by_user_id=created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None,
+        )
+        session.add(link)
+        await session.commit()
+        await session.refresh(link)
+        return link
+
+    @staticmethod
+    async def toggle_link_pin(
+        session: AsyncSession,
+        project_id: int,
+        link_id: int,
+    ) -> ProjectLink:
+        link = await session.get(ProjectLink, link_id)
+        if link is None or link.project_id != project_id:
+            raise ValueError("link_not_found")
+        link.is_pinned = not bool(link.is_pinned)
+        await session.commit()
+        await session.refresh(link)
+        return link
+
+    @staticmethod
+    async def list_moodboard_notes(
+        session: AsyncSession,
+        project_id: int,
+    ) -> list[ProjectMoodboardNote]:
+        stmt = (
+            select(ProjectMoodboardNote)
+            .where(ProjectMoodboardNote.project_id == project_id)
+            .order_by(
+                ProjectMoodboardNote.is_pinned.desc(),
+                ProjectMoodboardNote.sort_order,
+                ProjectMoodboardNote.created_at.desc(),
+                ProjectMoodboardNote.id.desc(),
+            )
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def add_moodboard_note(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        note_kind: str = "sticky_note",
+        title: str = "",
+        body: str = "",
+        swatch_names: list[str] | None = None,
+        swatch_hexes: list[str] | None = None,
+        swatch_lines: str = "",
+        tags: str | list[str] | None = None,
+        is_pinned: bool = False,
+        created_by_user_id: int | None = None,
+    ) -> ProjectMoodboardNote:
+        if await session.get(Project, project_id) is None:
+            raise ValueError(f"Project {project_id} not found")
+
+        norm_kind = (note_kind or "sticky_note").strip().lower()
+        if norm_kind not in VALID_MOODBOARD_NOTE_KINDS:
+            norm_kind = "sticky_note"
+
+        clean_title = (title or "").strip()[:200]
+        clean_body = (body or "").strip()[:2000]
+        swatches: list[dict[str, str]] = []
+
+        if norm_kind == "palette":
+            swatches = _parse_palette_swatches(swatch_names, swatch_hexes, swatch_lines)
+            if not swatches:
+                raise ValueError("invalid_note_content")
+            if not clean_title:
+                clean_title = "Color & Material Palette"
+        else:
+            if not clean_body and not clean_title:
+                raise ValueError("invalid_note_content")
+            if not clean_title:
+                clean_title = "REMINDER:"
+
+        existing = await cls.list_moodboard_notes(session, project_id)
+        next_order = (max((n.sort_order for n in existing), default=0) + 10) if existing else 10
+
+        note = ProjectMoodboardNote(
+            project_id=project_id,
+            note_kind=norm_kind,
+            title=clean_title,
+            body=clean_body or None,
+            swatches_json=swatches,
+            tags=_parse_moodboard_tags(tags),
+            is_pinned=bool(is_pinned),
+            sort_order=next_order,
+            created_by_user_id=created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None,
+        )
+        session.add(note)
+        await session.commit()
+        await session.refresh(note)
+        return note
+
+    @staticmethod
+    async def toggle_moodboard_note_pin(
+        session: AsyncSession,
+        project_id: int,
+        note_id: int,
+    ) -> ProjectMoodboardNote:
+        note = await session.get(ProjectMoodboardNote, note_id)
+        if note is None or note.project_id != project_id:
+            raise ValueError("note_not_found")
+        note.is_pinned = not bool(note.is_pinned)
+        await session.commit()
+        await session.refresh(note)
+        return note
+
+    @staticmethod
+    async def delete_moodboard_note(
+        session: AsyncSession,
+        project_id: int,
+        note_id: int,
+    ) -> None:
+        note = await session.get(ProjectMoodboardNote, note_id)
+        if note is None or note.project_id != project_id:
+            raise ValueError("note_not_found")
+        await session.delete(note)
+        await session.commit()
+
+    @classmethod
+    async def move_link(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        link_id: int,
+        *,
+        direction: str,
+    ) -> None:
+        links = await cls.list_links(session, project_id)
+        idx = next((i for i, l in enumerate(links) if l.id == link_id), None)
+        if idx is None:
+            raise ValueError("link_not_found")
+        swap_idx = idx - 1 if direction == "up" else idx + 1
+        if swap_idx < 0 or swap_idx >= len(links):
+            return
+        links[idx], links[swap_idx] = links[swap_idx], links[idx]
+        for pos, lnk in enumerate(links, start=1):
+            lnk.sort_order = pos * 10
+        await session.commit()
+
+    @staticmethod
+    async def delete_link(session: AsyncSession, project_id: int, link_id: int) -> None:
+        link = await session.get(ProjectLink, link_id)
+        if link is None or link.project_id != project_id:
+            raise ValueError("link_not_found")
+        await session.delete(link)
+        await session.commit()
+
+    @staticmethod
+    async def list_snapshots(session: AsyncSession, project_id: int) -> list[ProjectSnapshot]:
+        stmt = (
+            select(ProjectSnapshot)
+            .where(ProjectSnapshot.project_id == project_id)
+            .order_by(ProjectSnapshot.created_at.desc(), ProjectSnapshot.id.desc())
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @classmethod
+    async def create_snapshot(
+        cls,
+        session: AsyncSession,
+        project_id: int,
+        *,
+        version_tag: str,
+        notes: str = "",
+        created_by_user_id: int | None = None,
+    ) -> ProjectSnapshot:
+        clean_tag = (version_tag or "").strip()[:64]
+        if not clean_tag:
+            raise ValueError("empty_version_tag")
+        availability = await cls.compute_availability(session, project_id)
+        bom_frozen = [
+            {
+                "item_id": ln.item.id,
+                "code": ln.item.code or f"#{ln.item.id}",
+                "name": ln.item.name,
+                "required_quantity": ln.required,
+                "unit": ln.item.unit,
+                "notes": ln.bom.notes or "",
+            }
+            for ln in availability.lines
+        ]
+        assets = await cls.list_assets(session, project_id)
+        assets_frozen = [
+            {
+                "asset_id": a.id,
+                "kind": a.asset_kind,
+                "title": a.title,
+                "filename": a.filename,
+                "size_bytes": a.size_bytes,
+            }
+            for a in assets
+            if a.asset_kind in ("schematic", "datasheet", "file")
+        ]
+        snap = ProjectSnapshot(
+            project_id=project_id,
+            version_tag=clean_tag,
+            notes=(notes or "").strip()[:2000] or None,
+            bom_snapshot_json=bom_frozen,
+            assets_snapshot_json=assets_frozen,
+            created_by_user_id=created_by_user_id if (created_by_user_id and created_by_user_id > 0) else None,
+        )
+        session.add(snap)
+        await session.commit()
+        await session.refresh(snap)
+        return snap
+
+    @staticmethod
+    async def delete_snapshot(session: AsyncSession, project_id: int, snapshot_id: int) -> None:
+        snap = await session.get(ProjectSnapshot, snapshot_id)
+        if snap is None or snap.project_id != project_id:
+            raise ValueError("snapshot_not_found")
+        await session.delete(snap)
+        await session.commit()

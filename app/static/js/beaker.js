@@ -1185,6 +1185,7 @@ document.addEventListener("alpine:init", () => {
     kioskMode: Boolean(serverForceKiosk),
     inventoryMenuOpen: true,
     toolsDrawerOpen: false,
+    assistantDrawerOpen: false,
     activeWorkbenchToolId: "resistor_decoder",
     itemDrawerOpen: false,
     itemDrawerLoading: false,
@@ -1236,10 +1237,15 @@ document.addEventListener("alpine:init", () => {
 
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;
+        this.assistantDrawerOpen = false;
         this.itemDrawerOpen = false;
         this.userMenuOpen = false;
         this.omniOpen = false;
         this.mobileOmniOpen = false;
+      });
+
+      window.addEventListener("beaker-open-assistant", () => {
+        this.openAssistantDrawer();
       });
 
       window.addEventListener("beaker-open-item-drawer", (ev) => {
@@ -1335,6 +1341,7 @@ document.addEventListener("alpine:init", () => {
 
     openMobileOmni() {
       this.toolsDrawerOpen = false;
+      this.assistantDrawerOpen = false;
       this.itemDrawerOpen = false;
       this.mobileOmniOpen = true;
       this.omniOpen = true;
@@ -1356,20 +1363,41 @@ document.addEventListener("alpine:init", () => {
       if (toolId && typeof toolId === "string") {
         this.activeWorkbenchToolId = toolId;
       }
+      this.assistantDrawerOpen = false;
       this.itemDrawerOpen = false;
       this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
+      if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
+        window.beakerEnsureAssistantHistory();
+      }
     },
 
     closeToolsDrawer() {
       this.toolsDrawerOpen = false;
     },
 
+    openAssistantDrawer() {
+      this.toolsDrawerOpen = false;
+      this.itemDrawerOpen = false;
+      this.userMenuOpen = false;
+      this.omniOpen = false;
+      this.mobileOmniOpen = false;
+      this.assistantDrawerOpen = true;
+      if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
+        window.beakerEnsureAssistantHistory();
+      }
+    },
+
+    closeAssistantDrawer() {
+      this.assistantDrawerOpen = false;
+    },
+
     async openItemDrawer(itemId) {
       if (!itemId) return;
       this.toolsDrawerOpen = false;
+      this.assistantDrawerOpen = false;
       this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
@@ -1409,8 +1437,9 @@ document.addEventListener("alpine:init", () => {
 
     onGlobalKeydown(event) {
       if (event.key === "Escape") {
-        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
+        if (this.toolsDrawerOpen || this.assistantDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
           this.toolsDrawerOpen = false;
+          this.assistantDrawerOpen = false;
           this.itemDrawerOpen = false;
           this.userMenuOpen = false;
           this.omniOpen = false;
@@ -1611,6 +1640,262 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
+  // Domain capture flows without LLM: shared barcode camera helper
+  // -----------------------------------------------------------------------
+  const beakerBarcodeCamera = {
+    async start(ctx, elementId, onCode) {
+      ctx.statusError = false;
+      if (typeof Html5Qrcode === "undefined") {
+        ctx.statusError = true;
+        ctx.statusText = window.beakerT("scanner.error_camera");
+        return;
+      }
+      try {
+        const fmts = typeof Html5QrcodeSupportedFormats !== "undefined"
+          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
+             Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.CODE_128,
+             Html5QrcodeSupportedFormats.QR_CODE]
+          : undefined;
+        ctx.cameraActive = true;
+        await ctx.$nextTick();
+        ctx._cam = new Html5Qrcode(elementId, fmts ? { formatsToSupport: fmts, verbose: false } : undefined);
+        await ctx._cam.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 260, height: 130 } },
+          async (text) => {
+            await beakerBarcodeCamera.stop(ctx);
+            await onCode(String(text || "").trim());
+          },
+          () => {}
+        );
+      } catch (_err) {
+        ctx.cameraActive = false;
+        ctx.statusError = true;
+        ctx.statusText = window.beakerT("scanner.error_camera");
+      }
+    },
+    async stop(ctx) {
+      if (ctx._cam) {
+        try { await ctx._cam.stop(); } catch (_e) { /* ignore stop race */ }
+        try { ctx._cam.clear(); } catch (_e) { /* ignore */ }
+      }
+      ctx._cam = null;
+      ctx.cameraActive = false;
+    },
+  };
+
+  Alpine.data("filamentCapture", () => ({
+    eanInput: "",
+    rfidInput: "",
+    labelText: "",
+    statusText: "",
+    statusError: false,
+    cameraActive: false,
+    nfcSupported: typeof window.NDEFReader !== "undefined",
+    _cam: null,
+    f: {
+      brand: "", material: "PLA", color_name: "", color_hex: "#888888", diameter_mm: "1.75",
+      tare_weight_g: "", gross_weight_g: "", net_weight_g: "", temp_nozzle: "", temp_bed: "",
+      ean: "", rfid_uid: "",
+    },
+
+    get hasScaleWeights() {
+      return this.f.gross_weight_g !== "" && this.f.tare_weight_g !== "" &&
+        !isNaN(parseFloat(this.f.gross_weight_g)) && !isNaN(parseFloat(this.f.tare_weight_g));
+    },
+
+    init() {
+      this.$watch("f.gross_weight_g", () => this.recalcNet());
+      this.$watch("f.tare_weight_g", () => this.recalcNet());
+    },
+
+    recalcNet() {
+      if (this.hasScaleWeights) {
+        const net = Math.max(0, parseFloat(this.f.gross_weight_g) - parseFloat(this.f.tare_weight_g));
+        this.f.net_weight_g = String(Math.round(net * 10) / 10);
+      }
+    },
+
+    netLabel() {
+      const n = parseFloat(this.f.net_weight_g);
+      return isNaN(n) ? "— g" : `${n} g`;
+    },
+
+    applyAttributes(attrs) {
+      if (!attrs) return 0;
+      let n = 0;
+      for (const key of Object.keys(this.f)) {
+        if (attrs[key] !== undefined && attrs[key] !== null && attrs[key] !== "") {
+          this.f[key] = String(attrs[key]);
+          n += 1;
+        }
+      }
+      if (attrs.color_hex) this.f.color_hex = String(attrs.color_hex).slice(0, 7).toLowerCase();
+      this.recalcNet();
+      return n;
+    },
+
+    setStatus(text, isError = false) {
+      this.statusText = text;
+      this.statusError = isError;
+    },
+
+    async lookupEan(code) {
+      const raw = String(code || this.eanInput || "").trim();
+      if (!raw) return;
+      this.eanInput = raw;
+      try {
+        const resp = await fetch(`/api/v1/filament/ean/${encodeURIComponent(raw)}?hint=${encodeURIComponent(this.labelText || "")}`);
+        const data = await resp.json();
+        if (!data.valid) {
+          this.setStatus(window.beakerT("plugins.filament.capture.ean_invalid"), true);
+          return;
+        }
+        this.applyAttributes(data.attributes);
+        this.f.ean = data.ean;
+        this.setStatus(window.beakerT(
+          data.source === "local_db" ? "plugins.filament.capture.ean_found" : "plugins.filament.capture.ean_unknown"
+        ));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async parseRfid(payload, uid = "") {
+      const body = uid ? { uid: uid, blocks: null } : payload;
+      if (!body || (typeof body === "string" && !body.trim())) return;
+      try {
+        const resp = await fetch("/api/v1/filament/rfid/parse", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ payload: body }),
+        });
+        const data = await resp.json();
+        if (data.format === "unknown") {
+          this.setStatus(window.beakerT("plugins.filament.capture.rfid_unknown"), true);
+          return;
+        }
+        this.applyAttributes(data.attributes);
+        this.setStatus(window.beakerT("plugins.filament.capture.rfid_found", { format: data.format }));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async scanNfc() {
+      if (!this.nfcSupported) return;
+      try {
+        const reader = new window.NDEFReader();
+        await reader.scan();
+        this.setStatus(window.beakerT("plugins.filament.capture.nfc_waiting"));
+        reader.onreading = async (event) => {
+          const uid = String(event.serialNumber || "").replace(/[^0-9a-f]/gi, "");
+          const dec = new TextDecoder();
+          for (const rec of event.message.records || []) {
+            if (rec.data && ["text", "mime", "unknown"].includes(rec.recordType)) {
+              const text = dec.decode(rec.data);
+              if (text.includes("{")) {
+                await this.parseRfid(text);
+                if (uid) this.f.rfid_uid = uid.toUpperCase();
+                return;
+              }
+            }
+          }
+          if (uid) {
+            this.rfidInput = uid;
+            await this.parseRfid(uid);
+          }
+        };
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.nfc_failed"), true);
+      }
+    },
+
+    async parseLabelText() {
+      if (!this.labelText.trim()) return;
+      try {
+        const resp = await fetch(`/api/v1/filament/parse-text?text=${encodeURIComponent(this.labelText)}`);
+        const data = await resp.json();
+        const n = this.applyAttributes(data.attributes);
+        this.setStatus(window.beakerT("plugins.filament.capture.label_parsed", { count: n }));
+      } catch (_err) {
+        this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
+      }
+    },
+
+    async toggleCamera() {
+      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
+      return beakerBarcodeCamera.start(this, "filament-barcode-reader", (code) => this.lookupEan(code));
+    },
+
+    destroy() { beakerBarcodeCamera.stop(this); },
+  }));
+
+  Alpine.data("literatureCapture", () => ({
+    isbnInput: "",
+    statusText: "",
+    statusError: false,
+    loading: false,
+    found: false,
+    manualOpen: false,
+    cameraActive: false,
+    _cam: null,
+    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "" },
+
+    async lookupIsbn(code) {
+      const raw = String(code || this.isbnInput || "").trim();
+      if (!raw) return;
+      this.isbnInput = raw;
+      this.loading = true;
+      this.statusError = false;
+      this.statusText = "";
+      try {
+        const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}`);
+        if (resp.status === 422) {
+          this.statusError = true;
+          this.statusText = window.beakerT("plugins.literature.capture.isbn_invalid");
+          return;
+        }
+        if (!resp.ok) {
+          this.found = false;
+          this.manualOpen = true;
+          this.b.isbn = raw.replace(/[^0-9Xx]/g, "");
+          this.statusError = true;
+          this.statusText = window.beakerT("plugins.literature.isbn_not_found");
+          return;
+        }
+        const data = await resp.json();
+        const a = data.attributes || {};
+        this.b = {
+          title: data.title || "",
+          author: a.author || "",
+          publisher: a.publisher || "",
+          year: a.year || "",
+          pages: a.pages ? String(a.pages) : "",
+          language: a.language || "",
+          isbn: data.isbn || "",
+          cover_path: data.cover_path || "",
+          cover_url: data.cover_local_url || "",
+        };
+        this.found = true;
+        this.statusText = window.beakerT("plugins.literature.capture.found", { source: data.source || "" });
+      } catch (_err) {
+        this.statusError = true;
+        this.statusText = window.beakerT("plugins.filament.capture.lookup_failed");
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async toggleCamera() {
+      if (this.cameraActive) return beakerBarcodeCamera.stop(this);
+      return beakerBarcodeCamera.start(this, "literature-barcode-reader", (code) => this.lookupIsbn(code));
+    },
+
+    destroy() { beakerBarcodeCamera.stop(this); },
+  }));
+
+  // -----------------------------------------------------------------------
   // Reusable PartLens Bounding-Box Spotlight, Crosshair & Zoom-to-Box Stage
   // -----------------------------------------------------------------------
   Alpine.data("bboxPhotoStage", () => ({
@@ -1620,6 +1905,7 @@ document.addEventListener("alpine:init", () => {
     crosshairX: 500,
     crosshairY: 500,
     inspectorMode: false,
+    stageMode: "capture",
     inspectorDynamicReady: false,
     boxes: [],
     zoomScale: 1,
@@ -1644,6 +1930,7 @@ document.addEventListener("alpine:init", () => {
     init() {
       this.activePointers = new Map();
       this.inspectorMode = this.$el.dataset.inspectorMode === "true";
+      this.stageMode = this.$el.dataset.stageMode || "capture";
       try {
         const rawBoxes = this.$el.dataset.boxes;
         if (rawBoxes) {
@@ -1757,6 +2044,11 @@ document.addEventListener("alpine:init", () => {
       const s = Number(this.zoomScale) || 1;
       const x = Math.round((Number(this.panX) || 0) * 100) / 100;
       const y = Math.round((Number(this.panY) || 0) * 100) / 100;
+      if (this.stageMode === "pcb_inspector") {
+        const rot = (((Number(this.rotationDeg) || 0) % 360) + 360) % 360;
+        const rotPart = rot !== 0 ? ` rotate(${rot}deg)` : "";
+        return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)})${rotPart}; --bbox-zoom: ${s.toFixed(4)};`;
+      }
       return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)}); --bbox-zoom: ${s.toFixed(4)};`;
     },
 
@@ -2162,6 +2454,24 @@ document.addEventListener("alpine:init", () => {
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
+      if (
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.clientPointToStageNormalized === "function"
+      ) {
+        const pt = window.BeakerStudioCanvas.clientPointToStageNormalized(
+          event.clientX,
+          event.clientY,
+          rect,
+          this.rotationDeg
+        );
+        if (pt) {
+          this.crosshairX = Math.max(0, Math.min(1000, Math.round(pt.x * 10000) / 10));
+          this.crosshairY = Math.max(0, Math.min(1000, Math.round(pt.y * 10000) / 10));
+          this.crosshairVisible = true;
+          return;
+        }
+      }
       const nx = ((event.clientX - rect.left) / rect.width) * 1000;
       const ny = ((event.clientY - rect.top) / rect.height) * 1000;
       this.crosshairX = Math.max(0, Math.min(1000, Math.round(nx * 10) / 10));
@@ -2185,6 +2495,18 @@ document.addEventListener("alpine:init", () => {
       if (!el) return null;
       const rect = el.getBoundingClientRect();
       if (!rect.width || !rect.height) return null;
+      if (
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.clientPointToStageNormalized === "function"
+      ) {
+        return window.BeakerStudioCanvas.clientPointToStageNormalized(
+          clientX,
+          clientY,
+          rect,
+          this.rotationDeg
+        );
+      }
       return {
         x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
         y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
@@ -2276,6 +2598,9 @@ document.addEventListener("alpine:init", () => {
 
     isTransformableBox(rb) {
       if (!this.inspectorMode || !rb || this.drawBoxMode) return false;
+      if (this.stageMode === "pcb_inspector" && (this.canEdit === false || this.fullImageSelected === true)) {
+        return false;
+      }
       const inc = typeof this.isIncluded === "function" ? this.isIncluded(rb.itemIdx) : true;
       if (!inc) return false;
       const activeLocal =
@@ -2388,14 +2713,27 @@ document.addEventListener("alpine:init", () => {
       event.stopPropagation();
       const stage = this.$refs.stageEl;
       const curRect = stage ? stage.getBoundingClientRect() : bt.startRect;
-      const { dx, dy } = window.beakerPointerDeltaToNormalized(
-        bt.startClientX,
-        bt.startClientY,
-        event.clientX,
-        event.clientY,
-        bt.startRect,
-        curRect
-      );
+      const { dx, dy } =
+        this.stageMode === "pcb_inspector" &&
+        window.BeakerStudioCanvas &&
+        typeof window.BeakerStudioCanvas.pointerDeltaToNormalized === "function"
+          ? window.BeakerStudioCanvas.pointerDeltaToNormalized(
+              bt.startClientX,
+              bt.startClientY,
+              event.clientX,
+              event.clientY,
+              bt.startRect,
+              curRect,
+              this.rotationDeg
+            )
+          : window.beakerPointerDeltaToNormalized(
+              bt.startClientX,
+              bt.startClientY,
+              event.clientX,
+              event.clientY,
+              bt.startRect,
+              curRect
+            );
       const nextRect = window.beakerComputeBoxTransform(
         bt.startBox,
         bt.mode,
@@ -7248,6 +7586,7 @@ document.addEventListener("alpine:init", () => {
     apiKey: "",
     hasSecretKey: false,
     clearApiKey: false,
+    verifySsl: true,
     loadingModels: false,
     modelsSource: "",
     modelsMessage: "",
@@ -7271,12 +7610,12 @@ document.addEventListener("alpine:init", () => {
               : [];
           this.apiKey = activeProf.masked_api_key || "";
           this.hasSecretKey = Boolean(activeProf.has_secret_key);
+          this.verifySsl = parsed.verifySsl !== undefined ? Boolean(parsed.verifySsl) : true;
         }
       } catch (_err) {}
-      this.fetchModels(false);
     },
 
-    async onProviderChange() {
+    onProviderChange() {
       const prof = this.profiles[this.provider] || {};
       const restoredModel = prof.model || "";
       this.baseUrl = prof.base_url || this.baseUrl || "http://localhost:1234/v1";
@@ -7285,9 +7624,12 @@ document.addEventListener("alpine:init", () => {
       this.clearApiKey = false;
       this.modelsSource = "";
       this.modelsMessage = "";
-      this.models = restoredModel ? [restoredModel] : [];
-      this.selectedModel = restoredModel;
-      await this.fetchModels(false);
+      const presetModels = Array.isArray(prof.initial_models) ? prof.initial_models.slice() : [];
+      if (restoredModel && !presetModels.includes(restoredModel)) {
+        presetModels.unshift(restoredModel);
+      }
+      this.models = presetModels.length ? presetModels : restoredModel ? [restoredModel] : [];
+      this.selectedModel = restoredModel || (this.models[0] || "");
     },
 
     async fetchModels(preserveCurrentSelection = false) {
@@ -7298,6 +7640,7 @@ document.addEventListener("alpine:init", () => {
           provider: this.provider,
           base_url: this.baseUrl,
           api_key: this.apiKey,
+          verify_ssl: Boolean(this.verifySsl),
         };
         if (preserveCurrentSelection && this.selectedModel) {
           body.preferred_model = this.selectedModel;
@@ -7549,8 +7892,8 @@ document.addEventListener("alpine:init", () => {
         try {
           const url = new URL(window.location.href);
           url.searchParams.set("tab", "users");
-          if (clean === "roles") {
-            url.searchParams.set("sub", "roles");
+          if (clean && clean !== "users") {
+            url.searchParams.set("sub", clean);
           } else {
             url.searchParams.delete("sub");
           }
@@ -8952,6 +9295,17 @@ document.addEventListener("alpine:init", () => {
       submitting: false,
       cooldown: 0,
       _cooldownTimer: null,
+      rfidUid: "",
+      rfidSubmitting: false,
+      rfidCooldown: 0,
+      _rfidCooldownTimer: null,
+      rfidStatusText: "",
+      nfcSupported: typeof window !== "undefined" && typeof window.NDEFReader !== "undefined",
+      nfcScanning: false,
+      _nfcAbort: null,
+      _wedgeBuffer: "",
+      _wedgeStartTs: 0,
+      _wedgeLastTs: 0,
       ...extraProps,
 
       appendDigit(digit) {
@@ -8971,6 +9325,17 @@ document.addEventListener("alpine:init", () => {
         if (this.submitting) return;
         this.pin = "";
         if (this.cooldown <= 0) this.errorText = "";
+      },
+
+      focusPinFallback() {
+        if (typeof this.mode === "string") {
+          this.mode = "pin";
+        }
+        setTimeout(() => {
+          if (this.$refs && this.$refs.pinInput && typeof this.$refs.pinInput.focus === "function") {
+            this.$refs.pinInput.focus();
+          }
+        }, 35);
       },
 
       startCooldown(seconds) {
@@ -8996,6 +9361,161 @@ document.addEventListener("alpine:init", () => {
               updateRateMsg();
             }
           }, 1000);
+        }
+      },
+
+      startRfidCooldown(seconds) {
+        if (this._rfidCooldownTimer && typeof clearInterval === "function") {
+          clearInterval(this._rfidCooldownTimer);
+        }
+        this.rfidCooldown = Math.max(1, Number(seconds) || 60);
+        const updateMsg = () => {
+          const tpl =
+            (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.rfid_rate_limited) ||
+            "Too many failed badge scans ({seconds}s). Please use your Kiosk PIN below.";
+          this.errorText = tpl.replace("{seconds}", String(this.rfidCooldown));
+        };
+        updateMsg();
+        if (typeof setInterval === "function") {
+          this._rfidCooldownTimer = setInterval(() => {
+            this.rfidCooldown = Math.max(0, this.rfidCooldown - 1);
+            if (this.rfidCooldown <= 0) {
+              if (typeof clearInterval === "function") clearInterval(this._rfidCooldownTimer);
+              this._rfidCooldownTimer = null;
+              if (this.cooldown <= 0) this.errorText = "";
+            } else {
+              updateMsg();
+            }
+          }, 1000);
+        }
+      },
+
+      onWedgeKeydown(ev) {
+        if (!ev || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        const tgt = ev.target;
+        const tgtId = (tgt && tgt.id) || "";
+        if (tgtId === "login-username" || tgtId === "login-password") return;
+        if (tgt && tgt.dataset && tgt.dataset.rfidField === "1") return;
+
+        const now = Date.now();
+        if (ev.key === "Enter") {
+          const elapsed = now - (this._wedgeStartTs || now);
+          const buf = this._wedgeBuffer || "";
+          const hasHexOrSep = /[A-Fa-f:\-_]/.test(buf);
+          const isRapidWedge = buf.length >= 4 && (hasHexOrSep || buf.length >= 7 || elapsed < 320);
+          this._wedgeBuffer = "";
+          this._wedgeStartTs = 0;
+          this._wedgeLastTs = 0;
+          if (isRapidWedge && this.rfidCooldown <= 0 && !this.rfidSubmitting) {
+            ev.preventDefault();
+            this.pin = "";
+            this.rfidUid = buf;
+            this.submitRfid(buf);
+          }
+          return;
+        }
+
+        if (typeof ev.key === "string" && ev.key.length === 1 && /^[0-9A-Za-z:\-_]$/.test(ev.key)) {
+          if (now - this._wedgeLastTs > 90) {
+            this._wedgeBuffer = "";
+            this._wedgeStartTs = now;
+          }
+          if (!this._wedgeStartTs) this._wedgeStartTs = now;
+          this._wedgeBuffer += ev.key;
+          this._wedgeLastTs = now;
+        }
+      },
+
+      stopWebNfc() {
+        if (this._nfcAbort) {
+          try {
+            this._nfcAbort.abort();
+          } catch (_e) {}
+          this._nfcAbort = null;
+        }
+        this.nfcScanning = false;
+      },
+
+      async startWebNfcLogin() {
+        if (!this.nfcSupported || this.nfcScanning || this.rfidCooldown > 0) return;
+        this.errorText = "";
+        this.rfidStatusText =
+          (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.rfid_nfc_waiting) ||
+          "Hold your badge near the NFC reader...";
+        try {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          this._nfcAbort = ctrl;
+          this.nfcScanning = true;
+          const reader = new window.NDEFReader();
+          await reader.scan(ctrl ? { signal: ctrl.signal } : undefined);
+          reader.onreading = (event) => {
+            const serial = String((event && event.serialNumber) || "").trim();
+            this.stopWebNfc();
+            if (serial) {
+              this.rfidUid = serial;
+              this.submitRfid(serial);
+            } else {
+              this.rfidStatusText = "";
+              this.errorText = "NFC tag has no readable UID — please enter your Kiosk PIN.";
+              this.focusPinFallback();
+            }
+          };
+          reader.onreadingerror = () => {
+            this.stopWebNfc();
+            this.rfidStatusText = "";
+            this.errorText = "NFC read failed — please enter your Kiosk PIN.";
+            this.focusPinFallback();
+          };
+        } catch (_err) {
+          this.stopWebNfc();
+          this.rfidStatusText = "";
+          this.errorText = "Web NFC unavailable — please use USB badge reader or Kiosk PIN.";
+          this.focusPinFallback();
+        }
+      },
+
+      async submitRfid(explicitUid) {
+        const rawUid = String(explicitUid !== undefined ? explicitUid : this.rfidUid || "").trim();
+        const cleanUid = rawUid.replace(/[\s:\-_.]/g, "").toUpperCase();
+        if (this.rfidSubmitting || this.rfidCooldown > 0 || cleanUid.length < 4) {
+          return;
+        }
+        this.rfidSubmitting = true;
+        this.errorText = "";
+        this.rfidStatusText = "";
+        try {
+          const resp = await fetch("/api/auth/rfid", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ rfid_uid: cleanUid }),
+          });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_jsonErr) {}
+
+          if (resp.status === 429) {
+            this.rfidUid = "";
+            this.startRfidCooldown(data.retry_after_seconds || 60);
+            this.focusPinFallback();
+            return;
+          }
+          if (!resp.ok || !data.ok) {
+            this.rfidUid = "";
+            this.errorText = data.detail || "Badge not recognized — please enter your Kiosk PIN.";
+            this.focusPinFallback();
+            return;
+          }
+
+          this.stopWebNfc();
+          const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
+          window.location.assign(dest);
+        } catch (err) {
+          this.rfidUid = "";
+          this.errorText = String((err && err.message) || err || "Badge check failed — please enter your Kiosk PIN.");
+          this.focusPinFallback();
+        } finally {
+          this.rfidSubmitting = false;
         }
       },
 
@@ -9035,6 +9555,7 @@ document.addEventListener("alpine:init", () => {
             return;
           }
 
+          this.stopWebNfc();
           const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
           window.location.assign(dest);
         } catch (err) {
@@ -9064,14 +9585,20 @@ document.addEventListener("alpine:init", () => {
         }
       },
       closeModal() {
+        this.stopWebNfc();
         if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.close === "function") {
           this.$refs.pinDialog.close();
         }
       },
       resetPinState() {
+        this.stopWebNfc();
         this.pin = "";
-        if (this.cooldown <= 0) this.errorText = "";
+        this.rfidUid = "";
+        this.rfidStatusText = "";
+        this._wedgeBuffer = "";
+        if (this.cooldown <= 0 && this.rfidCooldown <= 0) this.errorText = "";
         this.submitting = false;
+        this.rfidSubmitting = false;
       },
     }));
 
@@ -9081,6 +9608,65 @@ document.addEventListener("alpine:init", () => {
       errorText: initialPinError || "",
       nextUrl: nextUrl || "/",
     }));
+
+  Alpine.data("rfidEnrollField", (initialUid = "") => ({
+    uid: initialUid || "",
+    nfcSupported: typeof window !== "undefined" && typeof window.NDEFReader !== "undefined",
+    scanning: false,
+    hintText: "",
+    _lastKeyTs: 0,
+    _burstLen: 0,
+    onKeydown(ev) {
+      if (!ev) return;
+      const now = Date.now();
+      if (ev.key === "Enter") {
+        const isBurst = this._burstLen >= 4 && now - this._lastKeyTs < 90;
+        this._burstLen = 0;
+        this.uid = String(this.uid || "").replace(/[\s:\-_.]/g, "").toUpperCase();
+        if (isBurst) {
+          ev.preventDefault();
+          this.hintText = "Badge UID captured.";
+        }
+        return;
+      }
+      if (typeof ev.key === "string" && ev.key.length === 1) {
+        if (now - this._lastKeyTs < 80) {
+          this._burstLen += 1;
+        } else {
+          this._burstLen = 1;
+        }
+        this._lastKeyTs = now;
+      }
+    },
+    async scanNfc() {
+      if (!this.nfcSupported || this.scanning) return;
+      this.scanning = true;
+      this.hintText = "Hold badge near NFC reader...";
+      try {
+        const reader = new window.NDEFReader();
+        await reader.scan();
+        reader.onreading = (event) => {
+          const serial = String((event && event.serialNumber) || "")
+            .replace(/[\s:\-_.]/g, "")
+            .toUpperCase();
+          this.scanning = false;
+          if (serial) {
+            this.uid = serial;
+            this.hintText = "NFC badge scanned.";
+          } else {
+            this.hintText = "NFC tag has no readable UID.";
+          }
+        };
+        reader.onreadingerror = () => {
+          this.scanning = false;
+          this.hintText = "NFC read error.";
+        };
+      } catch (_err) {
+        this.scanning = false;
+        this.hintText = "Web NFC unavailable on this device.";
+      }
+    },
+  }));
 
   // =========================================================================
   // LMWiki Markdown Autocomplete & Live Preview Controllers
@@ -11397,4 +11983,712 @@ document.addEventListener("alpine:init", () => {
       }, 1000);
     }
   })();
+
+  // -----------------------------------------------------------------------
+  // Beaker Workshop Assistant Controller (Shared State for Global Drawer & Workbench Tab)
+  // -----------------------------------------------------------------------
+  function escapeAssistantHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function isSafeAssistantHref(rawUrl) {
+    const url = String(rawUrl || "").trim();
+    if (!url) return false;
+    const cleaned = url.replace(/[\u0000-\u0020\u007f]+/g, "").toLowerCase();
+    if (!cleaned || cleaned.startsWith("//")) return false;
+    if (
+      cleaned.startsWith("http://") ||
+      cleaned.startsWith("https://") ||
+      cleaned.startsWith("mailto:") ||
+      cleaned.startsWith("/") ||
+      cleaned.startsWith("#") ||
+      cleaned.startsWith("./") ||
+      cleaned.startsWith("../")
+    ) {
+      return true;
+    }
+    const schemePart = cleaned.split(/[/?#]/)[0];
+    return !schemePart.includes(":");
+  }
+
+  function formatAssistantEmphasis(escapedText) {
+    return escapedText
+      .replace(/\*\*\*([^\n]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
+      .replace(/\*\*([^\n]+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^A-Za-z0-9_])__([^\n]+?)__(?![A-Za-z0-9_])/g, "$1<strong>$2</strong>")
+      .replace(/~~([^\n]+?)~~/g, "<del>$1</del>")
+      .replace(/\*([^*\n]+?)\*/g, "<em>$1</em>")
+      .replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])/g, "$1<em>$2</em>");
+  }
+
+  function renderAssistantWikilink(rawInner) {
+    const inner = String(rawInner || "").trim();
+    if (!inner) return escapeAssistantHtml(`[[${rawInner}]]`);
+    const pipeIdx = inner.indexOf("|");
+    const targetPart = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
+    const labelPart = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : "").trim();
+    const entityMatch = targetPart.match(/^(item|project|location|loc):(\d+)$/i);
+    if (entityMatch) {
+      const kind = entityMatch[1].toLowerCase();
+      const id = entityMatch[2];
+      const routePrefix =
+        kind === "item" ? "/items/" : kind === "project" ? "/projects/" : "/locations/";
+      const lbl = escapeAssistantHtml(labelPart || `${kind}:${id}`);
+      return `<a href="${routePrefix}${id}">${lbl}</a>`;
+    }
+    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(targetPart) && !targetPart.includes("..")) {
+      const slug = targetPart.toLowerCase().replace(/\s+/g, "-");
+      const lbl = escapeAssistantHtml(labelPart || targetPart);
+      return `<a href="/wiki/${escapeAssistantHtml(slug)}">${lbl}</a>`;
+    }
+    return escapeAssistantHtml(`[[${inner}]]`);
+  }
+
+  function renderAssistantInline(rawLine) {
+    const placeholders = [];
+    function stash(safeHtml) {
+      const idx = placeholders.length;
+      placeholders.push(safeHtml);
+      return `\u0000PH${idx}\u0000`;
+    }
+
+    let work = String(rawLine == null ? "" : rawLine).replace(/\u0000/g, "");
+
+    // 1. Stash inline code spans first so inner symbols/brackets remain literal
+    work = work.replace(/(`+)([^`\n]+?)\1/g, (_m, _ticks, code) =>
+      stash(`<code class="mono">${escapeAssistantHtml(code)}</code>`)
+    );
+
+    // 2. Stash LMWiki [[...]] entity/page links
+    work = work.replace(/\[\[([^\[\]\n]+?)\]\]/g, (_m, inner) =>
+      stash(renderAssistantWikilink(inner))
+    );
+
+    // 3. Stash safe Markdown links [label](url "optional title")
+    work = work.replace(
+      /\[([^\[\]\n]+?)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)(?:\s+"([^"\n]*)")?\)/g,
+      (full, rawLabel, rawHref, rawTitle) => {
+        const hrefTrimmed = String(rawHref || "").trim();
+        if (!isSafeAssistantHref(hrefTrimmed)) {
+          return full;
+        }
+        const safeHref = escapeAssistantHtml(hrefTrimmed);
+        const titleAttr = rawTitle ? ` title="${escapeAssistantHtml(rawTitle)}"` : "";
+        const extAttrs = /^https?:\/\//i.test(hrefTrimmed)
+          ? ' target="_blank" rel="noopener noreferrer"'
+          : "";
+        const labelHtml = formatAssistantEmphasis(escapeAssistantHtml(rawLabel));
+        return stash(`<a href="${safeHref}"${titleAttr}${extAttrs}>${labelHtml}</a>`);
+      }
+    );
+
+    // 4. Escape all remaining HTML before applying inline emphasis tags
+    work = formatAssistantEmphasis(escapeAssistantHtml(work));
+
+    // 5. Restore stashed HTML fragments in reverse order
+    for (let k = placeholders.length - 1; k >= 0; k--) {
+      work = work.split(`\u0000PH${k}\u0000`).join(placeholders[k]);
+    }
+    return work;
+  }
+
+  function splitAssistantTableRow(line) {
+    let s = String(line || "").trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+    const cells = [];
+    let cur = "";
+    let i = 0;
+    let tickRun = 0;
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === "\\" && i + 1 < s.length && (s[i + 1] === "|" || s[i + 1] === "\\" || s[i + 1] === "`")) {
+        if (tickRun === 0 && s[i + 1] === "|") {
+          cur += "|";
+          i += 2;
+          continue;
+        }
+        cur += ch + s[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        let run = 1;
+        while (i + run < s.length && s[i + run] === "`") run++;
+        if (tickRun === 0) {
+          tickRun = run;
+        } else if (tickRun === run) {
+          tickRun = 0;
+        }
+        cur += s.slice(i, i + run);
+        i += run;
+        continue;
+      }
+      if (ch === "|" && tickRun === 0) {
+        cells.push(cur.trim());
+        cur = "";
+        i++;
+        continue;
+      }
+      cur += ch;
+      i++;
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function isAssistantTableDivider(line) {
+    const s = String(line || "").trim();
+    if (!s.includes("|")) return false;
+    const cells = splitAssistantTableRow(s);
+    if (!cells.length) return false;
+    if (!s.startsWith("|") && !s.endsWith("|") && cells.length < 2) return false;
+    return cells.every((c) => /^:?-+:?$/.test(c));
+  }
+
+  function parseAssistantTableAlignments(dividerLine) {
+    return splitAssistantTableRow(dividerLine).map((c) => {
+      const left = c.startsWith(":");
+      const right = c.endsWith(":");
+      if (left && right) return "center";
+      if (right) return "right";
+      if (left) return "left";
+      return "";
+    });
+  }
+
+  function isAssistantHr(stripped) {
+    return /^(-{3,}|\*{3,}|_{3,})$/.test(stripped);
+  }
+
+  function matchAssistantListLine(line) {
+    const raw = String(line || "");
+    if (isAssistantHr(raw.trim())) return null;
+    const m = raw.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (!m) return null;
+    const isOrdered = /^\d+[.)]$/.test(m[2]);
+    return {
+      indent: m[1].replace(/\t/g, "  ").length,
+      isOrdered,
+      startNum: isOrdered ? parseInt(m[2], 10) : 1,
+      content: m[3],
+    };
+  }
+
+  function isAssistantBlockBoundary(lines, idx) {
+    const line = lines[idx];
+    const stripped = line.trim();
+    if (!stripped) return true;
+    if (/^(`{3,}|~{3,})/.test(stripped)) return true;
+    if (stripped.startsWith(">")) return true;
+    if (/^#{1,6}(?:\s|$)/.test(stripped)) return true;
+    if (isAssistantHr(stripped)) return true;
+    if (line.includes("|") && idx + 1 < lines.length && isAssistantTableDivider(lines[idx + 1])) {
+      return true;
+    }
+    return false;
+  }
+
+  function parseAssistantList(lines, startIdx, baseIndent) {
+    const first = matchAssistantListLine(lines[startIdx]);
+    if (!first) return { html: "", nextIdx: startIdx + 1 };
+    const listIsOrdered = first.isOrdered;
+    const startAttr = listIsOrdered && first.startNum !== 1 ? ` start="${first.startNum}"` : "";
+    const tag = listIsOrdered ? "ol" : "ul";
+    const items = [];
+    let i = startIdx;
+    const n = lines.length;
+
+    while (i < n) {
+      const m = matchAssistantListLine(lines[i]);
+      if (!m || m.indent < baseIndent) break;
+      if (m.indent === baseIndent && m.isOrdered !== listIsOrdered) break;
+      if (m.indent > baseIndent) {
+        const nestedDirect = parseAssistantList(lines, i, m.indent);
+        if (items.length > 0) {
+          items[items.length - 1] += nestedDirect.html;
+        } else {
+          items.push(nestedDirect.html);
+        }
+        i = nestedDirect.nextIdx;
+        continue;
+      }
+
+      const taskMatch = m.content.match(/^\[([ xX])\](?:\s+(.*))?$/);
+      let itemHtml = "";
+      if (taskMatch) {
+        const checkedAttr = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
+        itemHtml = `<input type="checkbox" disabled${checkedAttr}> ${renderAssistantInline(taskMatch[2] || "")}`;
+      } else {
+        itemHtml = renderAssistantInline(m.content);
+      }
+      i++;
+
+      while (i < n) {
+        const curTrim = lines[i].trim();
+        if (!curTrim) {
+          if (i + 1 < n && lines[i + 1].trim()) {
+            const lookahead = matchAssistantListLine(lines[i + 1]);
+            if (
+              lookahead &&
+              lookahead.indent >= baseIndent &&
+              (lookahead.indent > baseIndent || lookahead.isOrdered === listIsOrdered)
+            ) {
+              i++;
+              continue;
+            }
+          }
+          break;
+        }
+        if (isAssistantBlockBoundary(lines, i)) break;
+        const subMatch = matchAssistantListLine(lines[i]);
+        if (subMatch) {
+          if (subMatch.indent > baseIndent) {
+            const subList = parseAssistantList(lines, i, subMatch.indent);
+            itemHtml += subList.html;
+            i = subList.nextIdx;
+            continue;
+          }
+          break;
+        }
+        const rawIndent = (lines[i].match(/^(\s*)/)?.[1] || "").replace(/\t/g, "  ").length;
+        if (rawIndent > baseIndent) {
+          itemHtml += `<br>${renderAssistantInline(curTrim)}`;
+          i++;
+          continue;
+        }
+        break;
+      }
+
+      items.push(`<li>${itemHtml}</li>`);
+    }
+
+    return {
+      html: `<${tag}${startAttr}>${items.join("")}</${tag}>`,
+      nextIdx: i,
+    };
+  }
+
+  function renderAssistantMarkdown(rawBody) {
+    if (rawBody == null) return "";
+    const normalized = String(rawBody).replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
+    if (!normalized.trim()) return "";
+
+    const lines = normalized.split("\n");
+    const out = [];
+    let i = 0;
+    const n = lines.length;
+
+    while (i < n) {
+      const line = lines[i];
+      const stripped = line.trim();
+
+      if (!stripped) {
+        i++;
+        continue;
+      }
+
+      // Fenced code block (``` or ~~~)
+      const fenceMatch = stripped.match(/^(`{3,}|~{3,})\s*([^\s`~]*).*$/);
+      if (fenceMatch) {
+        const fenceSeq = fenceMatch[1];
+        const fenceChar = fenceSeq[0];
+        const fenceLen = fenceSeq.length;
+        const rawLang = (fenceMatch[2] || "").trim();
+        const safeLang = /^[A-Za-z0-9_+#.-]+$/.test(rawLang) ? rawLang : "";
+        const codeLines = [];
+        i++;
+        const closeRe = new RegExp(`^\\s*\\${fenceChar}{${fenceLen},}\\s*$`);
+        while (i < n && !closeRe.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < n) i++;
+        const langAttr = safeLang ? ` data-lang="${escapeAssistantHtml(safeLang)}"` : "";
+        out.push(`<pre><code class="mono"${langAttr}>${escapeAssistantHtml(codeLines.join("\n"))}</code></pre>`);
+        continue;
+      }
+
+      // ATX Heading (# .. ######)
+      const headingMatch = stripped.match(/^(#{1,6})(?:\s+(.*?))?$/);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        const hText = (headingMatch[2] || "").replace(/\s+#+\s*$/, "").trim();
+        out.push(`<h${level}>${hText ? renderAssistantInline(hText) : ""}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // Horizontal rule
+      if (isAssistantHr(stripped)) {
+        out.push("<hr>");
+        i++;
+        continue;
+      }
+
+      // GFM Table
+      if (line.includes("|") && i + 1 < n && isAssistantTableDivider(lines[i + 1])) {
+        const headers = splitAssistantTableRow(line);
+        const aligns = parseAssistantTableAlignments(lines[i + 1]);
+        i += 2;
+        const rows = [];
+        while (
+          i < n &&
+          lines[i].trim() &&
+          lines[i].includes("|") &&
+          !/^\s*(`{3,}|~{3,})/.test(lines[i])
+        ) {
+          rows.push(splitAssistantTableRow(lines[i]));
+          i++;
+        }
+        const thHtml = headers
+          .map((h, colIdx) => {
+            const align = aligns[colIdx] ? ` style="text-align: ${aligns[colIdx]};"` : "";
+            return `<th${align}>${renderAssistantInline(h)}</th>`;
+          })
+          .join("");
+        const tbodyHtml = rows
+          .map((row) => {
+            const cells = [];
+            for (let colIdx = 0; colIdx < headers.length; colIdx++) {
+              const cellVal = colIdx < row.length ? row[colIdx] : "";
+              const align = aligns[colIdx] ? ` style="text-align: ${aligns[colIdx]};"` : "";
+              cells.push(`<td${align}>${renderAssistantInline(cellVal)}</td>`);
+            }
+            return `<tr>${cells.join("")}</tr>`;
+          })
+          .join("");
+        out.push(
+          `<div class="assistant-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${tbodyHtml}</tbody></table></div>`
+        );
+        continue;
+      }
+
+      // Blockquote
+      if (stripped.startsWith(">")) {
+        const qLines = [];
+        while (i < n && lines[i].trim().startsWith(">")) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        out.push(`<blockquote>${qLines.map((ql) => renderAssistantInline(ql)).join("<br>")}</blockquote>`);
+        continue;
+      }
+
+      // Unordered or ordered list
+      const listMatch = matchAssistantListLine(line);
+      if (listMatch) {
+        const parsedList = parseAssistantList(lines, i, listMatch.indent);
+        out.push(parsedList.html);
+        i = parsedList.nextIdx;
+        continue;
+      }
+
+      // Standard paragraph (converting single newlines to <br>)
+      const pLines = [];
+      while (i < n && !isAssistantBlockBoundary(lines, i) && !matchAssistantListLine(lines[i])) {
+        pLines.push(renderAssistantInline(lines[i].trim()));
+        i++;
+      }
+      if (!pLines.length) {
+        pLines.push(renderAssistantInline(stripped));
+        i++;
+      }
+      out.push(`<p>${pLines.join("<br>")}</p>`);
+    }
+
+    return out.join("\n");
+  }
+
+  if (typeof window !== "undefined") {
+    window.beakerRenderMarkdown = renderAssistantMarkdown;
+  }
+
+  const rawAssistantStore = {
+    messages: [],
+    draft: "",
+    sending: false,
+    historyLoaded: false,
+    historyLoading: false,
+    loadedForUser: null,
+  };
+  const sharedAssistantStore =
+    typeof Alpine.reactive === "function"
+      ? Alpine.reactive(rawAssistantStore)
+      : rawAssistantStore;
+
+  let assistantHistoryPromise = null;
+
+  function detectCurrentAssistantUserKey() {
+    if (
+      typeof document !== "undefined" &&
+      document.body &&
+      typeof document.body.getAttribute === "function"
+    ) {
+      const bodyUser = document.body.getAttribute("data-current-user");
+      if (bodyUser && String(bodyUser).trim()) {
+        return String(bodyUser).trim();
+      }
+    }
+    if (typeof window !== "undefined" && window.BEAKER_CURRENT_USER) {
+      return String(window.BEAKER_CURRENT_USER).trim();
+    }
+    return "__default__";
+  }
+
+  function normalizeAssistantHistoryMessage(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const role = raw.role === "assistant" ? "assistant" : "user";
+    const rawActions = Array.isArray(raw.proposed_actions) ? raw.proposed_actions : [];
+    const proposedActions = rawActions.map((a) => ({
+      ...a,
+      status: a && a.status ? a.status : "pending",
+      busy: false,
+    }));
+    return {
+      id: raw.id || null,
+      role,
+      content: String(raw.content || ""),
+      tool_calls: Array.isArray(raw.tool_calls) ? raw.tool_calls : [],
+      citations: Array.isArray(raw.citations) ? raw.citations : [],
+      proposed_actions: proposedActions,
+      created_at: raw.created_at || null,
+    };
+  }
+
+  async function ensureAssistantHistoryLoaded(opts = {}) {
+    const force = Boolean(opts && opts.force);
+    const userKey = detectCurrentAssistantUserKey();
+    if (
+      sharedAssistantStore.loadedForUser !== null &&
+      sharedAssistantStore.loadedForUser !== userKey
+    ) {
+      sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      sharedAssistantStore.historyLoaded = false;
+      assistantHistoryPromise = null;
+    }
+    if (
+      !force &&
+      sharedAssistantStore.historyLoaded &&
+      sharedAssistantStore.loadedForUser === userKey
+    ) {
+      return sharedAssistantStore.messages;
+    }
+    if (!force && assistantHistoryPromise) {
+      return assistantHistoryPromise;
+    }
+    sharedAssistantStore.historyLoading = true;
+    assistantHistoryPromise = (async () => {
+      try {
+        const resp = await fetch("/api/assistant/history", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) {
+          return sharedAssistantStore.messages;
+        }
+        const data = await resp.json().catch(() => ({}));
+        const loaded = (Array.isArray(data.messages) ? data.messages : [])
+          .map(normalizeAssistantHistoryMessage)
+          .filter(Boolean);
+        if (sharedAssistantStore.messages.length === 0 || force) {
+          sharedAssistantStore.messages.splice(
+            0,
+            sharedAssistantStore.messages.length,
+            ...loaded
+          );
+        }
+        sharedAssistantStore.loadedForUser = userKey;
+        sharedAssistantStore.historyLoaded = true;
+      } catch (_err) {
+        // Keep current in-memory state if offline or unreachable
+      } finally {
+        sharedAssistantStore.historyLoading = false;
+        assistantHistoryPromise = null;
+      }
+      return sharedAssistantStore.messages;
+    })();
+    return assistantHistoryPromise;
+  }
+
+  if (typeof window !== "undefined") {
+    window.beakerEnsureAssistantHistory = ensureAssistantHistoryLoaded;
+  }
+
+  Alpine.data("beakerAssistant", () => ({
+    init() {
+      this.loadHistory().then(() => {
+        if (sharedAssistantStore.messages.length > 0) {
+          this.scrollToBottom();
+        }
+      });
+    },
+
+    get messages() {
+      return sharedAssistantStore.messages;
+    },
+    get draft() {
+      return sharedAssistantStore.draft;
+    },
+    set draft(val) {
+      sharedAssistantStore.draft = val;
+    },
+    get sending() {
+      return sharedAssistantStore.sending;
+    },
+    set sending(val) {
+      sharedAssistantStore.sending = val;
+    },
+    get historyLoading() {
+      return sharedAssistantStore.historyLoading;
+    },
+
+    loadHistory(opts = {}) {
+      return ensureAssistantHistoryLoaded(opts);
+    },
+
+    renderMarkdown(content) {
+      return renderAssistantMarkdown(content);
+    },
+
+    usePrompt(text) {
+      if (this.sending) return;
+      const promptText = String(text || "").trim();
+      if (!promptText) return;
+      this.draft = promptText;
+      return this.sendMessage();
+    },
+
+    async clearChat(confirmMsg) {
+      if (this.sending) return false;
+      if (
+        confirmMsg !== false &&
+        typeof window !== "undefined" &&
+        typeof window.confirm === "function"
+      ) {
+        const promptText = String(confirmMsg || "").trim() || "Delete chat history?";
+        if (!window.confirm(promptText)) {
+          return false;
+        }
+      }
+      try {
+        const resp = await fetch("/api/assistant/history", {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) {
+          return false;
+        }
+      } catch (_err) {
+        return false;
+      }
+      sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      this.draft = "";
+      return true;
+    },
+
+    detectUiContext() {
+      const path = (window.location && window.location.pathname) || "/";
+      const ctx = { path };
+      const itemMatch = path.match(/^\/items\/(\d+)/);
+      if (itemMatch) ctx.item_id = Number(itemMatch[1]);
+      const projMatch = path.match(/^\/projects\/(\d+)/);
+      if (projMatch) ctx.project_id = Number(projMatch[1]);
+      const locMatch = path.match(/^\/locations\/(\d+)/);
+      if (locMatch) ctx.location_id = Number(locMatch[1]);
+      return ctx;
+    },
+
+    scrollToBottom() {
+      this.$nextTick(() => {
+        const box = this.$refs && this.$refs.scrollBox;
+        if (box) box.scrollTop = box.scrollHeight;
+      });
+    },
+
+    async sendMessage() {
+      const text = String(this.draft || "").trim();
+      if (!text || this.sending) return;
+
+      sharedAssistantStore.loadedForUser = detectCurrentAssistantUserKey();
+      sharedAssistantStore.historyLoaded = true;
+      const history = sharedAssistantStore.messages.slice(-8).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+      sharedAssistantStore.messages.push({ role: "user", content: text });
+      this.draft = "";
+      this.sending = true;
+      this.scrollToBottom();
+
+      try {
+        const resp = await fetch("/api/assistant/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            history,
+            context: this.detectUiContext(),
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          sharedAssistantStore.messages.push({
+            role: "assistant",
+            content: data.detail || `Error (${resp.status})`,
+          });
+        } else {
+          const actions = Array.isArray(data.proposed_actions)
+            ? data.proposed_actions.map((a) => ({ ...a, status: "pending", busy: false }))
+            : [];
+          sharedAssistantStore.messages.push({
+            role: "assistant",
+            content: data.reply || "",
+            tool_calls: data.tool_calls || [],
+            citations: data.citations || [],
+            proposed_actions: actions,
+          });
+        }
+      } catch (err) {
+        sharedAssistantStore.messages.push({
+          role: "assistant",
+          content: String(err || "Network error"),
+        });
+      } finally {
+        this.sending = false;
+        this.scrollToBottom();
+      }
+    },
+
+    async confirmAction(act) {
+      if (!act || !act.confirm_token || act.busy) return;
+      act.busy = true;
+      try {
+        const resp = await fetch("/api/assistant/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: act.confirm_token }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          act.status = "error";
+          act.resultMessage = data.detail || `Action failed (${resp.status})`;
+        } else {
+          act.status = "confirmed";
+          act.resultMessage = data.message || "Confirmed.";
+          act.resultUrl = data.url || "";
+        }
+      } catch (err) {
+        act.status = "error";
+        act.resultMessage = String(err || "Confirmation failed");
+      } finally {
+        act.busy = false;
+      }
+    },
+  }));
 });

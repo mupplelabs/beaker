@@ -6,26 +6,30 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import time
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, Request, Response, status
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
 from app.models import Role, User
-from app.services.settings_service import SettingsService
+from app.services.settings_service import EffectiveOIDCConfig, SettingsService
 
 _password_hasher = PasswordHasher()
 
 SESSION_COOKIE_NAME = "beaker_session"
 LEGACY_USER_COOKIE_NAME = "beaker_user"
 FLASH_COOKIE_NAME = "beaker_flash"
+OIDC_STATE_COOKIE_NAME = "beaker_oidc_state"
+OIDC_STATE_TTL_SECONDS = 600
 DESKTOP_SESSION_TTL_SECONDS = 12 * 3600
 
 _GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
@@ -33,6 +37,9 @@ _GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
         "/login",
         "/auth/login",
         "/auth/pin",
+        "/auth/rfid",
+        "/auth/oidc/login",
+        "/auth/oidc/callback",
         "/logout",
         "/auth/logout",
         "/setup",
@@ -42,6 +49,7 @@ _GUEST_GUARD_EXEMPT_EXACT: frozenset[str] = frozenset(
         "/api/auth/me",
         "/api/auth/login",
         "/api/auth/pin",
+        "/api/auth/rfid",
         "/api/auth/logout",
         "/api/auth/setup",
     }
@@ -51,12 +59,16 @@ _GUEST_GUARD_EXEMPT_PREFIXES: tuple[str, ...] = (
     "/custom-themes/",
     "/lang/",
     "/api/locale/",
+    "/api/integrations/kicad/",
 )
 
 PIN_PATTERN = re.compile(r"^\d{4,6}$")
+RFID_PATTERN = re.compile(r"^[A-Z0-9]{4,128}$")
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{2,64}$")
 PIN_RATE_LIMIT_MAX_ATTEMPTS = 5
 PIN_RATE_LIMIT_WINDOW_SECONDS = 60
+RFID_RATE_LIMIT_MAX_ATTEMPTS = 5
+RFID_RATE_LIMIT_WINDOW_SECONDS = 60
 
 ALL_PERMISSIONS: tuple[str, ...] = (
     "item:read",
@@ -148,6 +160,18 @@ DEFAULT_ROLES: dict[str, dict[str, object]] = {
 
 # Sliding-window rate-limit store: client_key -> list of failure timestamps (epoch seconds)
 _pin_failure_timestamps: dict[str, list[float]] = {}
+_rfid_failure_timestamps: dict[str, list[float]] = {}
+_oidc_transport_override: httpx.AsyncBaseTransport | None = None
+
+
+def set_oidc_transport_override(transport: httpx.AsyncBaseTransport | None) -> None:
+    """Override HTTP transport for OIDC discovery/token/userinfo requests in offline tests."""
+    global _oidc_transport_override
+    _oidc_transport_override = transport
+
+
+def get_oidc_transport_override() -> httpx.AsyncBaseTransport | None:
+    return _oidc_transport_override
 
 
 class AuthError(ValueError):
@@ -155,11 +179,18 @@ class AuthError(ValueError):
 
 
 class InvalidCredentialsError(AuthError):
-    """Raised when username/password or kiosk PIN verification fails."""
+    """Raised when username/password, kiosk PIN, or RFID badge verification fails."""
 
-    def __init__(self, message: str = "Invalid credentials.", *, attempts_remaining: int | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "Invalid credentials.",
+        *,
+        attempts_remaining: int | None = None,
+        fallback_to_pin: bool = False,
+    ) -> None:
         super().__init__(message)
         self.attempts_remaining = attempts_remaining
+        self.fallback_to_pin = fallback_to_pin
 
 
 class PINRateLimitError(AuthError):
@@ -167,9 +198,34 @@ class PINRateLimitError(AuthError):
 
     def __init__(self, retry_after_seconds: int) -> None:
         self.retry_after_seconds = max(1, int(retry_after_seconds))
+        self.fallback_to_pin = False
         super().__init__(
             f"Too many failed PIN attempts. Try again in {self.retry_after_seconds}s."
         )
+
+
+class RFIDRateLimitError(PINRateLimitError):
+    """Raised when a terminal/IP exceeds 5 failed RFID/NFC badge scans within 60 seconds."""
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        self.fallback_to_pin = True
+        AuthError.__init__(
+            self,
+            f"Too many failed badge scans. Locked for {self.retry_after_seconds}s — please use your Kiosk PIN.",
+        )
+
+
+class RFIDDisabledError(AuthError):
+    """Raised when Kiosk RFID/NFC badge login is attempted while disabled in system settings."""
+
+    def __init__(self, message: str = "Kiosk RFID/NFC badge login is disabled — please use your Kiosk PIN.") -> None:
+        self.fallback_to_pin = True
+        super().__init__(message)
+
+
+class OIDCError(AuthError):
+    """Raised when OIDC configuration, discovery, state verification, or token exchange fails."""
 
 
 class SetupAlreadyCompletedError(AuthError):
@@ -207,7 +263,7 @@ def normalize_plugin_domain(plugin_type: str | None) -> str:
 class CurrentUserContext:
     user: User
     role: Role
-    auth_method: Literal["disabled", "password", "pin", "guest", "test_cookie"] = "guest"
+    auth_method: Literal["disabled", "password", "pin", "rfid", "oidc", "guest", "test_cookie"] = "guest"
     kiosk_session: bool = False
     idle_timeout_seconds: int | None = None
     guest_allowed: bool = True
@@ -294,9 +350,30 @@ class AuthService:
             raise AuthError("Password must be at least 6 characters long.")
         return password
 
+    @staticmethod
+    def canonicalize_rfid_uid(raw_uid: str | None) -> str:
+        text = (raw_uid or "").strip()
+        if not text:
+            return ""
+        # Normalize common hex prefixes, colons, hyphens, spaces, dots, and underscores (Postel's Law)
+        if text.lower().startswith("0x") and len(text) > 4:
+            text = text[2:]
+        cleaned = re.sub(r"[\s:\-_.]", "", text).upper()
+        return cleaned
+
+    @classmethod
+    def validate_rfid_uid(cls, raw_uid: str | None) -> str:
+        clean = cls.canonicalize_rfid_uid(raw_uid)
+        if not RFID_PATTERN.fullmatch(clean):
+            raise AuthError(
+                "RFID/NFC badge UID must be 4 to 128 alphanumeric/hex characters (e.g. 04A29F11CC)."
+            )
+        return clean
+
     @classmethod
     def reset_rate_limits(cls) -> None:
         _pin_failure_timestamps.clear()
+        _rfid_failure_timestamps.clear()
 
     @staticmethod
     def resolve_client_key(request: Request | None) -> str:
@@ -324,7 +401,7 @@ class AuthService:
         cls,
         username: str,
         *,
-        auth_method: Literal["password", "pin"] = "password",
+        auth_method: Literal["password", "pin", "rfid", "oidc"] = "password",
         kiosk_session: bool = False,
         now_ts: float | None = None,
     ) -> str:
@@ -332,7 +409,7 @@ class AuthService:
         payload = {
             "u": username,
             "m": auth_method,
-            "k": bool(kiosk_session or auth_method == "pin"),
+            "k": bool(kiosk_session or auth_method in ("pin", "rfid")),
             "iat": round(ts, 3),
             "last": round(ts, 3),
         }
@@ -367,7 +444,7 @@ class AuthService:
             username = str(data.get("u") or "").strip()
             last_ts = float(data.get("last") or 0.0)
             method = str(data.get("m") or "password")
-            is_kiosk = bool(data.get("k")) or method == "pin" or force_kiosk_timeout
+            is_kiosk = bool(data.get("k")) or method in ("pin", "rfid") or force_kiosk_timeout
         except Exception:
             return None
 
@@ -380,9 +457,12 @@ class AuthService:
         if elapsed > max_idle:
             return None
 
+        norm_method: Literal["password", "pin", "rfid", "oidc"] = (
+            method if method in ("password", "pin", "rfid", "oidc") else "password"  # type: ignore[assignment]
+        )
         return {
             "username": username,
-            "auth_method": "pin" if method == "pin" else "password",
+            "auth_method": norm_method,
             "kiosk_session": is_kiosk,
             "max_idle": max_idle,
             "remaining": max(1, int(round(max_idle - elapsed))),
@@ -394,7 +474,7 @@ class AuthService:
         response: Response,
         *,
         username: str,
-        auth_method: Literal["password", "pin"] = "password",
+        auth_method: Literal["password", "pin", "rfid", "oidc"] = "password",
         kiosk_session: bool = False,
     ) -> str:
         token = cls.create_session_token(
@@ -773,6 +853,100 @@ class AuthService:
                 )
 
     @classmethod
+    def _prune_and_check_rfid_rate_limit(cls, client_key: str, now_ts: float) -> list[float]:
+        cutoff = now_ts - RFID_RATE_LIMIT_WINDOW_SECONDS
+        history = [ts for ts in _rfid_failure_timestamps.get(client_key, []) if ts > cutoff]
+        if history:
+            _rfid_failure_timestamps[client_key] = history
+        else:
+            _rfid_failure_timestamps.pop(client_key, None)
+
+        if len(history) >= RFID_RATE_LIMIT_MAX_ATTEMPTS:
+            oldest = min(history)
+            retry_after = max(1, int(round((oldest + RFID_RATE_LIMIT_WINDOW_SECONDS) - now_ts)))
+            raise RFIDRateLimitError(retry_after_seconds=retry_after)
+        return history
+
+    @classmethod
+    async def ensure_unique_rfid_uid(
+        cls,
+        session: AsyncSession,
+        raw_uid: str,
+        *,
+        exclude_user_id: int | None = None,
+    ) -> str:
+        clean_uid = cls.validate_rfid_uid(raw_uid)
+        rows = (
+            await session.execute(select(User).where(User.rfid_uid.is_not(None)))
+        ).scalars().all()
+        for existing in rows:
+            if exclude_user_id is not None and existing.id == exclude_user_id:
+                continue
+            if cls.canonicalize_rfid_uid(existing.rfid_uid) == clean_uid:
+                raise AuthError(
+                    f"RFID/NFC badge UID '{clean_uid}' is already linked to another workshop user."
+                )
+        return clean_uid
+
+    @classmethod
+    async def authenticate_kiosk_rfid(
+        cls,
+        session: AsyncSession,
+        *,
+        rfid_uid: str,
+        client_key: str,
+        now_ts: float | None = None,
+    ) -> CurrentUserContext:
+        kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+        if not kiosk_cfg.kiosk_rfid_enabled:
+            raise RFIDDisabledError()
+
+        now = float(now_ts if now_ts is not None else cls._now())
+        history = cls._prune_and_check_rfid_rate_limit(client_key, now)
+
+        clean_uid = cls.canonicalize_rfid_uid(rfid_uid)
+        if not RFID_PATTERN.fullmatch(clean_uid):
+            history.append(now)
+            _rfid_failure_timestamps[client_key] = history
+            rem = max(0, RFID_RATE_LIMIT_MAX_ATTEMPTS - len(history))
+            raise InvalidCredentialsError(
+                "Invalid RFID/NFC badge UID — please enter your Kiosk PIN.",
+                attempts_remaining=rem,
+                fallback_to_pin=True,
+            )
+
+        stmt = (
+            select(User, Role)
+            .join(Role, User.role_id == Role.id)
+            .where(User.is_active.is_(True), User.rfid_uid.is_not(None))
+        )
+        candidates = list((await session.execute(stmt)).all())
+        matched: tuple[User, Role] | None = None
+        for user, role in candidates:
+            if hmac.compare_digest(cls.canonicalize_rfid_uid(user.rfid_uid), clean_uid):
+                matched = (user, role)
+                break
+
+        if matched is None:
+            history.append(now)
+            _rfid_failure_timestamps[client_key] = history
+            rem = max(0, RFID_RATE_LIMIT_MAX_ATTEMPTS - len(history))
+            raise InvalidCredentialsError(
+                "Badge not recognized — please enter your Kiosk PIN.",
+                attempts_remaining=rem,
+                fallback_to_pin=True,
+            )
+
+        _rfid_failure_timestamps.pop(client_key, None)
+        return CurrentUserContext(
+            user=matched[0],
+            role=matched[1],
+            auth_method="rfid",
+            kiosk_session=True,
+            idle_timeout_seconds=kiosk_cfg.kiosk_auto_logout_seconds,
+        )
+
+    @classmethod
     async def list_users_with_roles(cls, session: AsyncSession) -> list[tuple[User, Role]]:
         await cls.ensure_default_roles(session)
         rows = (
@@ -806,6 +980,8 @@ class AuthService:
         role_id: int,
         password: str | None = None,
         kiosk_pin: str | None = None,
+        rfid_uid: str | None = None,
+        oidc_subject: str | None = None,
         email: str | None = None,
         locale: str | None = None,
         is_active: bool = True,
@@ -835,6 +1011,10 @@ class AuthService:
                 await cls.ensure_unique_active_pin(session, clean_pin)
             pin_hash = cls.hash_secret(clean_pin)
 
+        clean_rfid: str | None = None
+        if rfid_uid is not None and rfid_uid.strip() != "":
+            clean_rfid = await cls.ensure_unique_rfid_uid(session, rfid_uid)
+
         clean_disp = (display_name or "").strip() or clean_username
         clean_email = (email or "").strip() or None
         norm_locale = (locale or "").strip().lower()
@@ -847,6 +1027,8 @@ class AuthService:
             locale=eff_locale,
             password_hash=pw_hash,
             kiosk_pin_hash=pin_hash,
+            rfid_uid=clean_rfid,
+            oidc_subject=(oidc_subject or "").strip() or None,
             role_id=role_id,
             is_active=bool(is_active),
         )
@@ -870,6 +1052,8 @@ class AuthService:
         new_password: str | None = None,
         new_kiosk_pin: str | None = None,
         clear_kiosk_pin: bool = False,
+        new_rfid_uid: str | None = None,
+        clear_rfid_uid: bool = False,
     ) -> User:
         user = await session.get(User, user_id)
         if user is None:
@@ -923,6 +1107,15 @@ class AuthService:
             if user.is_active:
                 await cls.ensure_unique_active_pin(session, clean_pin, exclude_user_id=user.id)
             user.kiosk_pin_hash = cls.hash_secret(clean_pin)
+
+        if clear_rfid_uid:
+            user.rfid_uid = None
+        elif new_rfid_uid is not None and new_rfid_uid.strip() != "":
+            user.rfid_uid = await cls.ensure_unique_rfid_uid(
+                session,
+                new_rfid_uid,
+                exclude_user_id=user.id,
+            )
 
         await session.commit()
         await session.refresh(user)
@@ -1035,6 +1228,439 @@ class AuthService:
         await session.commit()
         await session.refresh(role)
         return role
+
+    # ------------------------------------------------------------------ OIDC / OAuth2
+
+    @staticmethod
+    def _build_oidc_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
+        override = get_oidc_transport_override()
+        if override is not None:
+            return httpx.AsyncClient(transport=override, timeout=timeout)
+        return httpx.AsyncClient(timeout=timeout)
+
+    @classmethod
+    async def discover_oidc_endpoints(cls, oidc_cfg: EffectiveOIDCConfig) -> dict[str, str]:
+        issuer = (oidc_cfg.issuer_url or "").strip().rstrip("/")
+        if not issuer or not oidc_cfg.client_id.strip():
+            raise OIDCError(
+                "OIDC is not configured yet (OIDC_ISSUER_URL and OIDC_CLIENT_ID are required)."
+            )
+        discovery_url = (
+            issuer
+            if issuer.endswith("/.well-known/openid-configuration")
+            else f"{issuer}/.well-known/openid-configuration"
+        )
+        async with cls._build_oidc_http_client() as client:
+            try:
+                resp = await client.get(discovery_url, headers={"Accept": "application/json"})
+            except httpx.HTTPError as exc:
+                raise OIDCError(f"Failed to contact OIDC provider discovery endpoint: {exc}") from exc
+
+            if resp.status_code == 404 and "github.com" in issuer.lower():
+                return {
+                    "authorization_endpoint": "https://github.com/login/oauth/authorize",
+                    "token_endpoint": "https://github.com/login/oauth/access_token",
+                    "userinfo_endpoint": "https://api.github.com/user",
+                }
+            if resp.status_code != 200:
+                raise OIDCError(
+                    f"OIDC discovery returned HTTP {resp.status_code} at {discovery_url}."
+                )
+            try:
+                doc = resp.json()
+            except ValueError as exc:
+                raise OIDCError("OIDC discovery endpoint did not return valid JSON.") from exc
+
+        auth_ep = str(doc.get("authorization_endpoint") or "").strip()
+        token_ep = str(doc.get("token_endpoint") or "").strip()
+        userinfo_ep = str(doc.get("userinfo_endpoint") or "").strip()
+        if not auth_ep or not token_ep:
+            raise OIDCError(
+                "OIDC discovery metadata is missing 'authorization_endpoint' or 'token_endpoint'."
+            )
+        return {
+            "authorization_endpoint": auth_ep,
+            "token_endpoint": token_ep,
+            "userinfo_endpoint": userinfo_ep,
+        }
+
+    @classmethod
+    def encode_oidc_state_cookie(cls, payload: dict[str, Any]) -> str:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        return f"{b64}.{cls._sign_bytes(b64)}"
+
+    @classmethod
+    def decode_oidc_state_cookie(
+        cls,
+        token: str | None,
+        *,
+        now_ts: float | None = None,
+    ) -> dict[str, Any] | None:
+        if not token or "." not in token:
+            return None
+        b64, sig = token.rsplit(".", 1)
+        if not b64 or not sig or not hmac.compare_digest(sig, cls._sign_bytes(b64)):
+            return None
+        try:
+            padded = b64 + "=" * (-len(b64) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            if not isinstance(data, dict):
+                return None
+            iat = float(data.get("iat") or 0.0)
+        except Exception:
+            return None
+        now = float(now_ts if now_ts is not None else cls._now())
+        if iat <= 0 or (now - iat) > OIDC_STATE_TTL_SECONDS:
+            return None
+        return data
+
+    @classmethod
+    async def build_oidc_login_redirect(
+        cls,
+        session: AsyncSession,
+        *,
+        redirect_uri: str,
+        next_url: str = "/",
+        now_ts: float | None = None,
+    ) -> tuple[str, str]:
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        endpoints = await cls.discover_oidc_endpoints(oidc_cfg)
+        eff_redirect_uri = (oidc_cfg.redirect_uri or redirect_uri).strip()
+        state = secrets.token_urlsafe(24)
+        code_verifier = secrets.token_urlsafe(48)
+        challenge_digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+        code_challenge = base64.urlsafe_b64encode(challenge_digest).decode("ascii").rstrip("=")
+
+        ts = float(now_ts if now_ts is not None else cls._now())
+        state_cookie = cls.encode_oidc_state_cookie(
+            {
+                "s": state,
+                "cv": code_verifier,
+                "next": next_url or "/",
+                "ru": eff_redirect_uri,
+                "iat": round(ts, 3),
+            }
+        )
+        params = {
+            "response_type": "code",
+            "client_id": oidc_cfg.client_id,
+            "redirect_uri": eff_redirect_uri,
+            "scope": oidc_cfg.scopes or "openid profile email",
+            "state": state,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "S256",
+        }
+        sep = "&" if "?" in endpoints["authorization_endpoint"] else "?"
+        authorize_url = f"{endpoints['authorization_endpoint']}{sep}{urlencode(params)}"
+        return authorize_url, state_cookie
+
+    @staticmethod
+    def decode_jwt_payload_claims(jwt_token: str) -> dict[str, Any]:
+        parts = (jwt_token or "").strip().split(".")
+        if len(parts) < 2:
+            return {}
+        payload_b64 = parts[1]
+        try:
+            padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+            decoded = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            return decoded if isinstance(decoded, dict) else {}
+        except Exception:
+            return {}
+
+    @staticmethod
+    def extract_oidc_claim_values(claims: dict[str, Any], claim_path: str) -> list[str]:
+        clean_path = (claim_path or "").strip()
+        if not clean_path or not isinstance(claims, dict):
+            return []
+        node: Any = claims
+        if clean_path in node:
+            node = node[clean_path]
+        else:
+            for segment in clean_path.split("."):
+                if isinstance(node, dict) and segment in node:
+                    node = node[segment]
+                else:
+                    return []
+        raw_items: list[str] = []
+        if isinstance(node, list):
+            for entry in node:
+                if isinstance(entry, (str, int)):
+                    val = str(entry).strip()
+                    if val:
+                        raw_items.append(val)
+        elif isinstance(node, str):
+            for tok in re.split(r"[,;\s]+", node.strip()):
+                if tok.strip():
+                    raw_items.append(tok.strip())
+        return raw_items
+
+    @classmethod
+    def resolve_oidc_role_name(
+        cls,
+        claims: dict[str, Any],
+        *,
+        role_claim: str,
+        role_map: dict[str, str],
+        default_role: str = "member",
+        available_roles: set[str] | None = None,
+    ) -> str:
+        fallback = (default_role or "member").strip().lower()
+        if available_roles and fallback not in available_roles:
+            fallback = "member" if "member" in available_roles else next(iter(available_roles))
+        if not role_map:
+            return fallback
+
+        claim_values = cls.extract_oidc_claim_values(claims, role_claim)
+        if not claim_values:
+            return fallback
+
+        lower_map = {k.lower(): v.lower() for k, v in role_map.items()}
+        rank = {"admin": 40, "maintainer": 30, "member": 20, "guest": 0}
+        matched_roles: list[str] = []
+        for cv in claim_values:
+            mapped = role_map.get(cv) or lower_map.get(cv.lower())
+            if mapped:
+                norm_role = mapped.strip().lower()
+                if not available_roles or norm_role in available_roles:
+                    matched_roles.append(norm_role)
+
+        if not matched_roles:
+            return fallback
+        matched_roles.sort(key=lambda r: rank.get(r, 25), reverse=True)
+        return matched_roles[0]
+
+    @staticmethod
+    def _sanitize_oidc_username(claims: dict[str, Any], sub: str) -> str:
+        candidates = [
+            claims.get("preferred_username"),
+            claims.get("login"),
+            claims.get("nickname"),
+            str(claims.get("email") or "").split("@", 1)[0],
+            f"oidc_{hashlib.sha256(sub.encode('utf-8')).hexdigest()[:10]}",
+        ]
+        for cand in candidates:
+            raw = str(cand or "").strip()
+            if not raw:
+                continue
+            cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._-")[:56]
+            if len(cleaned) >= 2 and cleaned.lower() not in ("guest", "system"):
+                return cleaned
+        return f"oidc_{hashlib.sha256(sub.encode('utf-8')).hexdigest()[:10]}"
+
+    @classmethod
+    async def authenticate_or_provision_oidc_user(
+        cls,
+        session: AsyncSession,
+        *,
+        claims: dict[str, Any],
+        oidc_cfg: EffectiveOIDCConfig,
+        kiosk_session: bool = False,
+    ) -> CurrentUserContext:
+        sub_raw = claims.get("sub") if claims.get("sub") is not None else claims.get("id")
+        sub = str(sub_raw or "").strip()
+        if not sub:
+            raise OIDCError("OIDC provider response is missing required subject ('sub') claim.")
+
+        roles_by_name = await cls.ensure_default_roles(session)
+        all_roles = (await session.execute(select(Role))).scalars().all()
+        for r in all_roles:
+            roles_by_name[r.name.lower()] = r
+
+        target_role_name = cls.resolve_oidc_role_name(
+            claims,
+            role_claim=oidc_cfg.role_claim,
+            role_map=oidc_cfg.role_map,
+            default_role=oidc_cfg.default_role,
+            available_roles=set(roles_by_name.keys()),
+        )
+        target_role = roles_by_name.get(target_role_name) or roles_by_name["member"]
+        assert target_role.id is not None
+
+        email = str(claims.get("email") or "").strip() or None
+        display_name = (
+            str(claims.get("name") or claims.get("display_name") or "").strip() or None
+        )
+        base_username = cls._sanitize_oidc_username(claims, sub)
+
+        # 1. Match by oidc_subject
+        user = (
+            await session.execute(select(User).where(User.oidc_subject == sub))
+        ).scalar_one_or_none()
+
+        # 2. Match by verified email (if not already bound to a different OIDC subject)
+        if user is None and email:
+            by_email = (
+                await session.execute(
+                    select(User).where(func.lower(User.email) == email.lower())
+                )
+            ).scalars().first()
+            if by_email is not None and not by_email.oidc_subject:
+                user = by_email
+
+        # 3. Match by exact username if unbound to another OIDC subject
+        if user is None:
+            by_uname = (
+                await session.execute(
+                    select(User).where(func.lower(User.username) == base_username.lower())
+                )
+            ).scalar_one_or_none()
+            if by_uname is not None and not by_uname.oidc_subject and by_uname.username != "system":
+                user = by_uname
+
+        if user is not None:
+            if not user.is_active:
+                raise InvalidCredentialsError("This user account has been deactivated.")
+            if not user.oidc_subject:
+                user.oidc_subject = sub
+            if email and not user.email:
+                user.email = email
+            if display_name and (not user.display_name or user.display_name == user.username):
+                user.display_name = display_name[:120]
+            if oidc_cfg.role_map and user.role_id != target_role.id:
+                current_role = await session.get(Role, user.role_id)
+                was_admin = bool(
+                    current_role
+                    and (
+                        current_role.name == "admin"
+                        or "system:admin" in (current_role.permissions or [])
+                    )
+                )
+                will_be_admin = bool(
+                    target_role.name == "admin" or "system:admin" in (target_role.permissions or [])
+                )
+                if not was_admin or will_be_admin or (
+                    await cls.count_active_admins(session, exclude_user_id=user.id) > 0
+                ):
+                    user.role_id = target_role.id
+            await session.commit()
+            await session.refresh(user)
+            final_role = await session.get(Role, user.role_id) or target_role
+        else:
+            candidate_uname = base_username
+            suffix = 2
+            while (
+                await session.execute(
+                    select(User.id).where(func.lower(User.username) == candidate_uname.lower())
+                )
+            ).first() is not None:
+                candidate_uname = f"{base_username[:50]}_{suffix}"
+                suffix += 1
+            user = await cls.create_user(
+                session,
+                username=candidate_uname,
+                display_name=(display_name or candidate_uname)[:120],
+                role_id=target_role.id,
+                email=email,
+                oidc_subject=sub,
+                is_active=True,
+            )
+            final_role = target_role
+
+        return CurrentUserContext(
+            user=user,
+            role=final_role,
+            auth_method="oidc",
+            kiosk_session=kiosk_session,
+        )
+
+    @classmethod
+    async def complete_oidc_callback(
+        cls,
+        session: AsyncSession,
+        *,
+        code: str,
+        state: str,
+        state_cookie: str | None,
+        redirect_uri: str,
+        kiosk_session: bool = False,
+        now_ts: float | None = None,
+    ) -> tuple[CurrentUserContext, str]:
+        clean_code = (code or "").strip()
+        clean_state = (state or "").strip()
+        if not clean_code or not clean_state:
+            raise OIDCError("Missing authorization 'code' or 'state' parameter in OIDC callback.")
+
+        cookie_data = cls.decode_oidc_state_cookie(state_cookie, now_ts=now_ts)
+        if cookie_data is None:
+            raise OIDCError("OIDC login state expired or is invalid. Please try signing in again.")
+
+        expected_state = str(cookie_data.get("s") or "")
+        if not expected_state or not hmac.compare_digest(expected_state, clean_state):
+            raise OIDCError("OIDC CSRF state mismatch.")
+
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        endpoints = await cls.discover_oidc_endpoints(oidc_cfg)
+        eff_redirect_uri = str(cookie_data.get("ru") or oidc_cfg.redirect_uri or redirect_uri).strip()
+        code_verifier = str(cookie_data.get("cv") or "").strip()
+        next_url = str(cookie_data.get("next") or "/").strip() or "/"
+
+        token_form: dict[str, str] = {
+            "grant_type": "authorization_code",
+            "code": clean_code,
+            "redirect_uri": eff_redirect_uri,
+            "client_id": oidc_cfg.client_id,
+        }
+        if oidc_cfg.client_secret:
+            token_form["client_secret"] = oidc_cfg.client_secret
+        if code_verifier:
+            token_form["code_verifier"] = code_verifier
+
+        async with cls._build_oidc_http_client() as client:
+            try:
+                tok_resp = await client.post(
+                    endpoints["token_endpoint"],
+                    data=token_form,
+                    headers={"Accept": "application/json"},
+                )
+            except httpx.HTTPError as exc:
+                raise OIDCError(f"OIDC token exchange request failed: {exc}") from exc
+
+            if tok_resp.status_code != 200:
+                raise OIDCError(f"OIDC token exchange failed with HTTP {tok_resp.status_code}.")
+            try:
+                tok_json = tok_resp.json()
+            except ValueError as exc:
+                raise OIDCError("OIDC token endpoint did not return valid JSON.") from exc
+
+            if tok_json.get("error"):
+                desc = tok_json.get("error_description") or tok_json.get("error")
+                raise OIDCError(f"OIDC token error: {desc}")
+
+            claims: dict[str, Any] = {}
+            raw_id_token = str(tok_json.get("id_token") or "").strip()
+            if raw_id_token:
+                claims.update(cls.decode_jwt_payload_claims(raw_id_token))
+
+            access_token = str(tok_json.get("access_token") or "").strip()
+            userinfo_ep = endpoints.get("userinfo_endpoint") or ""
+            if userinfo_ep and access_token:
+                try:
+                    ui_resp = await client.get(
+                        userinfo_ep,
+                        headers={
+                            "Authorization": f"Bearer {access_token}",
+                            "Accept": "application/json",
+                        },
+                    )
+                    if ui_resp.status_code == 200:
+                        ui_json = ui_resp.json()
+                        if isinstance(ui_json, dict):
+                            claims.update(ui_json)
+                except (httpx.HTTPError, ValueError):
+                    if not claims:
+                        raise OIDCError("Failed to fetch OIDC userinfo claims.")
+
+        if not claims:
+            raise OIDCError("OIDC provider returned neither an id_token nor userinfo claims.")
+
+        ctx = await cls.authenticate_or_provision_oidc_user(
+            session,
+            claims=claims,
+            oidc_cfg=oidc_cfg,
+            kiosk_session=kiosk_session,
+        )
+        return ctx, next_url
 
     @classmethod
     async def resolve_current_user(

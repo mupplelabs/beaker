@@ -298,10 +298,23 @@ class LocationHardwareService:
     async def _send_mqtt(host: str, port: int, topic: str, payload: str) -> None:
         try:
             import aiomqtt  # type: ignore[import-not-found]
-        except ImportError as exc:  # pragma: no cover - depends on optional dependency
-            raise HardwareError("MQTT client library 'aiomqtt' is not installed") from exc
-        async with aiomqtt.Client(hostname=host, port=port, timeout=HTTP_TIMEOUT_SECONDS) as client:  # pragma: no cover
-            await client.publish(topic, payload=payload)
+
+            async with aiomqtt.Client(hostname=host, port=port, timeout=HTTP_TIMEOUT_SECONDS) as client:  # pragma: no cover
+                await client.publish(topic, payload=payload)
+            return
+        except ImportError:
+            pass
+        from app.services.integrations._mqtt import MqttTransportError, mqtt_publish_messages
+
+        try:
+            await mqtt_publish_messages(
+                host=host,
+                port=port,
+                messages=[(topic, payload, False)],
+                timeout=HTTP_TIMEOUT_SECONDS,
+            )
+        except MqttTransportError as exc:
+            raise HardwareError(str(exc)) from exc
 
     @classmethod
     async def _dispatch(
@@ -362,9 +375,10 @@ class LocationHardwareService:
         schedule_auto_off: bool = True,
     ) -> list[HardwareTriggerResult]:
         cfg = await cls.get_effective_config(session)
+        ha_cfg = await SettingsService.get_effective_ha_config(session)
         unique_ids = list(dict.fromkeys(int(i) for i in location_ids))
         results: list[HardwareTriggerResult | None] = [None] * len(unique_ids)
-        jobs: list[tuple[int, HardwareTarget]] = []
+        jobs: list[tuple[int, HardwareTarget, StorageLocation]] = []
         for idx, loc_id in enumerate(unique_ids):
             loc = await session.get(StorageLocation, loc_id)
             if loc is None:
@@ -374,18 +388,35 @@ class LocationHardwareService:
             if target is None:
                 results[idx] = HardwareTriggerResult(False, loc_id, "on", "not_configured")
                 continue
-            jobs.append((idx, target))
+            jobs.append((idx, target, loc))
 
-        dispatched = await asyncio.gather(*(cls._dispatch(t, cfg, on=True) for _, t in jobs))
-        for (idx, target), res in zip(jobs, dispatched):
+        dispatched = await asyncio.gather(*(cls._dispatch(t, cfg, on=True) for _, t, _ in jobs))
+        from app.services.integrations.home_assistant_service import HomeAssistantService
+
+        for (idx, target, loc), res in zip(jobs, dispatched):
             results[idx] = res
             if res.ok and schedule_auto_off and cfg.auto_off_seconds > 0:
                 cls._schedule_auto_off(target, cfg)
+            HomeAssistantService.schedule_event_from_cfg(
+                ha_cfg,
+                "pick_by_light",
+                {
+                    "action": "on",
+                    "location_id": loc.id,
+                    "location_code": loc.code or "",
+                    "location_name": loc.name,
+                    "box": target.box,
+                    "leds": target.leds,
+                    "color": target.color,
+                    "controller_ok": res.ok,
+                },
+            )
         return [r for r in results if r is not None]
 
     @classmethod
     async def turn_off_location(cls, session: AsyncSession, location_id: int) -> HardwareTriggerResult:
         cfg = await cls.get_effective_config(session)
+        ha_cfg = await SettingsService.get_effective_ha_config(session)
         loc = await session.get(StorageLocation, location_id)
         if loc is None:
             return HardwareTriggerResult(False, location_id, "off", "not_found")
@@ -393,7 +424,21 @@ class LocationHardwareService:
         if target is None:
             return HardwareTriggerResult(False, location_id, "off", "not_configured")
         cls._cancel_auto_off(cls._target_key(target))
-        return await cls._dispatch(target, cfg, on=False)
+        res = await cls._dispatch(target, cfg, on=False)
+        from app.services.integrations.home_assistant_service import HomeAssistantService
+
+        HomeAssistantService.schedule_event_from_cfg(
+            ha_cfg,
+            "pick_by_light",
+            {
+                "action": "off",
+                "location_id": loc.id,
+                "location_code": loc.code or "",
+                "location_name": loc.name,
+                "controller_ok": res.ok,
+            },
+        )
+        return res
 
     @classmethod
     async def turn_off_all(cls, session: AsyncSession) -> list[HardwareTriggerResult]:

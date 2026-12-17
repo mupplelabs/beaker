@@ -1,0 +1,1696 @@
+"""Beaker Workshop Assistant Service (Module J — Issue #36).
+
+Cross-domain AI workshop assistant built on Beaker's Dual-Mode LLM layer (`openai_compatible`,
+`gemini`, `anthropic`) with native Python tool-calling, strict RBAC checks via `CurrentUserContext`,
+unified SQLite FTS5 knowledge retrieval (`wiki`, `guide`, `datasheet`, `book`), optional SearXNG
+`web_search` (`WEB_SEARCH_ENABLED=false` default), and non-destructive Controlled Action Tools that
+emit HMAC-signed UI confirmation buttons instead of performing unconfirmed writes.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import re
+import time
+import uuid
+from dataclasses import asdict, dataclass, field
+from typing import Any, Awaitable, Callable
+
+import httpx
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models import AiUsageLog, AssistantMessage, Item, RestockStatus, StorageLocation, User
+from app.services.auth_service import CurrentUserContext
+from app.services.eseries_stock_service import ESeriesStockService
+from app.services.hardware_service import LocationHardwareService
+from app.services.inventory_service import InventoryService
+from app.services.llm_service import is_self_app_origin_url
+from app.services.project_service import ProjectService
+from app.services.restock_service import RestockService
+from app.services.settings_service import (
+    EffectiveLLMConfig,
+    SettingsService,
+    normalize_llm_base_url,
+    resolve_llm_ssl_verify,
+)
+from app.services.wiki_service import WikiAccessService, WikiIndexService, slugify_wiki_id
+
+logger = logging.getLogger(__name__)
+
+MAX_TOOL_ROUNDS = 4
+ACTION_TOKEN_TTL_SECONDS = 3600
+WEB_SEARCH_TIMEOUT_SECONDS = 5.0
+
+
+@dataclass
+class AssistantCitation:
+    source_type: str  # wiki | guide | datasheet | book | inventory | project | web
+    title: str
+    url: str = ""
+    snippet: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class ProposedAssistantAction:
+    action_id: str
+    action_type: str
+    title: str
+    description: str
+    confirm_token: str
+    params_preview: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class AssistantReply:
+    reply: str
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    proposed_actions: list[ProposedAssistantAction] = field(default_factory=list)
+    citations: list[AssistantCitation] = field(default_factory=list)
+    provider: str = ""
+    model: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "reply": self.reply,
+            "tool_calls": self.tool_calls,
+            "proposed_actions": [a.to_dict() for a in self.proposed_actions],
+            "citations": [c.to_dict() for c in self.citations],
+            "provider": self.provider,
+            "model": self.model,
+        }
+
+
+# Type for test injection: (messages, tool_schemas, tool_executor, llm_cfg) -> (reply_text, prompt_toks, comp_toks)
+LLMDriverFn = Callable[
+    [
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        EffectiveLLMConfig,
+    ],
+    Awaitable[tuple[str, int, int]],
+]
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(token: str) -> bytes:
+    pad = "=" * ((4 - len(token) % 4) % 4)
+    return base64.urlsafe_b64decode((token + pad).encode("ascii"))
+
+
+class AssistantActionError(ValueError):
+    """Raised when a confirmation token is invalid, expired, or fails RBAC validation."""
+
+
+class AssistantPermissionError(PermissionError):
+    """Raised when the current user lacks permission to confirm an assistant action."""
+
+
+class AssistantService:
+    """RBAC-enforced tool-calling workshop assistant across inventory, BOMs, FTS5 knowledge, and actions."""
+
+    _llm_driver_override: LLMDriverFn | None = None
+    _http_transport_override: httpx.AsyncBaseTransport | None = None
+
+    @classmethod
+    def set_test_overrides(
+        cls,
+        *,
+        llm_driver: LLMDriverFn | None = None,
+        http_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        cls._llm_driver_override = llm_driver
+        cls._http_transport_override = http_transport
+
+    # -------------------------------------------------------- Action Token Signing
+
+    @staticmethod
+    def sign_action_token(
+        *,
+        user_id: int | None,
+        action_type: str,
+        params: dict[str, Any],
+        ttl_seconds: int = ACTION_TOKEN_TTL_SECONDS,
+    ) -> str:
+        envelope = {
+            "uid": int(user_id or 0),
+            "act": action_type,
+            "prm": params,
+            "exp": int(time.time()) + int(ttl_seconds),
+            "jti": uuid.uuid4().hex[:12],
+        }
+        payload_b64 = _b64url_encode(
+            json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        )
+        secret = get_settings().secret_key.encode("utf-8")
+        sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
+        return f"{payload_b64}.{_b64url_encode(sig)}"
+
+    @staticmethod
+    def verify_action_token(
+        token: str,
+        *,
+        expected_user_id: int | None,
+    ) -> tuple[str, dict[str, Any]]:
+        if not token or "." not in token:
+            raise AssistantActionError("Invalid confirmation token")
+        payload_b64, sig_b64 = token.split(".", 1)
+        secret = get_settings().secret_key.encode("utf-8")
+        expected_sig = _b64url_encode(
+            hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
+        )
+        if not hmac.compare_digest(sig_b64, expected_sig):
+            raise AssistantActionError("Confirmation token signature mismatch")
+        try:
+            envelope = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        except Exception as exc:
+            raise AssistantActionError("Malformed confirmation token") from exc
+        if int(envelope.get("exp") or 0) < int(time.time()):
+            raise AssistantActionError("Confirmation token has expired")
+        if int(envelope.get("uid") or 0) != int(expected_user_id or 0):
+            raise AssistantPermissionError("Confirmation token belongs to a different user")
+        act = str(envelope.get("act") or "")
+        prm = envelope.get("prm")
+        if not act or not isinstance(prm, dict):
+            raise AssistantActionError("Invalid confirmation token payload")
+        return act, prm
+
+    # -------------------------------------------------------- Tool Schema Catalog
+
+    @staticmethod
+    def build_tool_declarations(*, include_web_search: bool = False) -> list[dict[str, Any]]:
+        """Return provider-neutral JSON Schema declarations for all active Assistant tools."""
+        tools: list[dict[str, Any]] = [
+            {
+                "name": "search_inventory",
+                "description": (
+                    "Search workshop inventory items (electronics, fasteners, filament, literature) "
+                    "by keyword, MPN, value, package, or code and return stock quantities and storage locations."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Search query such as '10k 0805', 'NE555', 'PETG black', 'M3x10', or 'Art of Electronics'.",
+                        },
+                        "plugin_type": {
+                            "type": "string",
+                            "description": "Optional domain filter: electronics, fasteners, filament, or literature.",
+                        },
+                        "low_stock_only": {
+                            "type": "boolean",
+                            "description": "If true, return only items currently low on stock or flagged for restock.",
+                        },
+                        "limit": {"type": "integer", "description": "Maximum results (1-25)."},
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "name": "get_location_contents",
+                "description": "Inspect a storage location (cabinet, shelf, drawer, bin) by ID, code, or name and list all items stored inside.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "location_id": {"type": "integer", "description": "Numeric storage location ID."},
+                        "location_query": {
+                            "type": "string",
+                            "description": "Location code or name (e.g. 'LOC-01', 'Shelf A', 'Drawer 3').",
+                        },
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "name": "check_project_bom",
+                "description": "Check Bill-of-Materials (BOM) stock availability and shortages for a workshop project by ID or name.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "integer", "description": "Numeric project ID."},
+                        "project_name": {"type": "string", "description": "Project title search string."},
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "name": "search_knowledge",
+                "description": (
+                    "Search the unified offline SQLite FTS5 knowledge base across cached component datasheets "
+                    "('datasheet'), technical e-books ('book'), LMWiki workshop notes ('wiki'), and the Beaker user guide ('guide')."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Full-text search keywords."},
+                        "source_type": {
+                            "type": "string",
+                            "description": "Optional filter: 'datasheet', 'book', 'wiki', or 'guide'. Omit to search all sources simultaneously.",
+                        },
+                        "limit": {"type": "integer", "description": "Max hits to return (default 6)."},
+                    },
+                    "required": ["query"],
+                },
+            },
+            {
+                "name": "get_beaker_help",
+                "description": "Look up official Beaker app workflows and documentation from docs/user_guide_{en,de}.md.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "topic": {
+                            "type": "string",
+                            "description": "Help topic such as 'QR scanning', 'Pick-by-Light', 'BOM import', 'Kiosk PIN', 'LMWiki', or 'capture'.",
+                        }
+                    },
+                    "required": ["topic"],
+                },
+            },
+            {
+                "name": "find_matching_parts_for_spec",
+                "description": (
+                    "Stock-aware component matcher: given a component type (resistor, capacitor, regulator, mosfet, ic, etc.), "
+                    "target engineering value (e.g. '4.7k', '100nF', '3.3V'), and optional package ('0805', 'DIP-8', 'SOT-23'), "
+                    "find matching or nearest E-series parts currently in stock."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "component_type": {
+                            "type": "string",
+                            "description": "Component category, e.g. 'resistor', 'capacitor', 'regulator', 'ic', 'mosfet', 'led'.",
+                        },
+                        "target_value": {
+                            "type": "string",
+                            "description": "Desired engineering value such as '4.7k', '4k7', '100nF', '3.3V'.",
+                        },
+                        "package": {
+                            "type": "string",
+                            "description": "Optional package/footprint filter such as '0805', '0603', 'THT', 'SOIC-8'.",
+                        },
+                        "tolerance_pct": {
+                            "type": "number",
+                            "description": "Allowed relative value tolerance in percent (default 5.0).",
+                        },
+                    },
+                    "required": ["component_type"],
+                },
+            },
+            {
+                "name": "trigger_pick_by_light",
+                "description": (
+                    "Propose illuminating a Pick-by-Light smart shelf bin for `location_id`. "
+                    "Creates a confirmation button in chat; does not trigger LEDs until the user clicks Confirm."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "location_id": {"type": "integer", "description": "Storage location ID to illuminate."}
+                    },
+                    "required": ["location_id"],
+                },
+            },
+            {
+                "name": "add_to_restock_list",
+                "description": (
+                    "Propose flagging an inventory item (`item_id`) on the Restock / Shopping List with desired quantity `qty`. "
+                    "Creates a confirmation button in chat; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": {"type": "integer", "description": "Inventory item ID."},
+                        "qty": {"type": "number", "description": "Suggested order quantity."},
+                        "note": {"type": "string", "description": "Optional restock reason/note."},
+                    },
+                    "required": ["item_id", "qty"],
+                },
+            },
+            {
+                "name": "create_project_draft",
+                "description": (
+                    "Propose creating a new planning Project draft with initial BOM items. "
+                    "Creates a confirmation button in chat; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Project title."},
+                        "description": {"type": "string", "description": "Optional short project summary."},
+                        "items": {
+                            "type": "array",
+                            "description": "List of BOM entries: `{item_id, qty, notes}`.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "item_id": {"type": "integer"},
+                                    "qty": {"type": "number"},
+                                    "notes": {"type": "string"},
+                                },
+                                "required": ["item_id"],
+                            },
+                        },
+                    },
+                    "required": ["name"],
+                },
+            },
+            {
+                "name": "propose_wiki_page",
+                "description": (
+                    "Propose creating or updating an LMWiki Markdown workshop note (`slug`, `title`, `markdown_content`, `linked_item_ids`). "
+                    "Creates a confirmation button in chat; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "slug": {"type": "string", "description": "URL-safe wiki slug, e.g. 'ne555-astable-notes'."},
+                        "title": {"type": "string", "description": "Human-readable wiki note title."},
+                        "markdown_content": {
+                            "type": "string",
+                            "description": "Markdown body (supports [[item:<id>]] and [[loc:<id>]] wikilinks).",
+                        },
+                        "linked_item_ids": {
+                            "type": "array",
+                            "items": {"type": "integer"},
+                            "description": "Optional list of linked inventory item IDs.",
+                        },
+                    },
+                    "required": ["slug", "title", "markdown_content"],
+                },
+            },
+        ]
+
+        if include_web_search:
+            tools.append(
+                {
+                    "name": "web_search",
+                    "description": "Search the web via the configured SearXNG instance for external part specs or reference info.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Web search query."},
+                            "limit": {"type": "integer", "description": "Max results (1-8)."},
+                        },
+                        "required": ["query"],
+                    },
+                }
+            )
+        return tools
+
+    # -------------------------------------------------------- Tool Implementations
+
+    @classmethod
+    async def execute_tool(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        tool_name: str,
+        raw_args: dict[str, Any] | None,
+        *,
+        locale: str = "en",
+        proposed_actions_sink: list[ProposedAssistantAction] | None = None,
+        citations_sink: list[AssistantCitation] | None = None,
+    ) -> dict[str, Any]:
+        """Execute a single RBAC-guarded read or action-proposal tool."""
+        args = raw_args if isinstance(raw_args, dict) else {}
+        actions_out = proposed_actions_sink if proposed_actions_sink is not None else []
+        cites_out = citations_sink if citations_sink is not None else []
+
+        def _add_cite(source_type: str, title: str, url: str = "", snippet: str = "") -> None:
+            if not any(c.url == url and c.title == title for c in cites_out):
+                cites_out.append(
+                    AssistantCitation(
+                        source_type=source_type,
+                        title=title[:160],
+                        url=url,
+                        snippet=snippet[:220],
+                    )
+                )
+
+        # ---- 1. search_inventory
+        if tool_name == "search_inventory":
+            if not current_user.has_permission("item:read"):
+                return {"ok": False, "error": "permission_denied", "required_permission": "item:read"}
+            q = str(args.get("query") or "").strip()
+            dom = str(args.get("plugin_type") or "").strip().lower() or None
+            low_only = bool(args.get("low_stock_only", False))
+            lim = max(1, min(int(args.get("limit") or 12), 25))
+            summaries = await InventoryService.search_items(
+                session, query=q, plugin_type=dom, locale=locale
+            )
+            hw_cfg = await LocationHardwareService.get_effective_config(session)
+            items_out: list[dict[str, Any]] = []
+            for s in summaries:
+                if not current_user.can_access_plugin(s.item.plugin_type):
+                    continue
+                if low_only and not s.is_low_stock:
+                    continue
+                locs = []
+                for st, loc, crumb in s.stocks:
+                    has_pbl = LocationHardwareService.resolve_target(loc, hw_cfg) is not None
+                    locs.append(
+                        {
+                            "location_id": loc.id,
+                            "code": loc.code or "",
+                            "name": loc.name,
+                            "breadcrumb": crumb,
+                            "quantity": st.quantity,
+                            "has_pick_by_light": has_pbl,
+                        }
+                    )
+                items_out.append(
+                    {
+                        "item_id": s.item.id,
+                        "code": s.item.code or f"ITM-{s.item.id}",
+                        "name": s.item.name,
+                        "plugin_type": s.item.plugin_type,
+                        "category": s.category_path,
+                        "total_quantity": s.total_quantity,
+                        "unit": s.item.unit,
+                        "is_low_stock": s.is_low_stock,
+                        "restock_status": s.item.restock_status.value,
+                        "attributes": s.item.attributes or {},
+                        "locations": locs,
+                    }
+                )
+                _add_cite("inventory", f"{s.item.name} ({s.total_quantity:g} {s.item.unit})", f"/items/{s.item.id}")
+                if len(items_out) >= lim:
+                    break
+            return {"ok": True, "count": len(items_out), "items": items_out}
+
+        # ---- 2. get_location_contents
+        if tool_name == "get_location_contents":
+            if not current_user.has_permission("item:read"):
+                return {"ok": False, "error": "permission_denied", "required_permission": "item:read"}
+            loc_id = args.get("location_id")
+            loc_q = str(args.get("location_query") or "").strip()
+            target_loc: StorageLocation | None = None
+            all_locs = await InventoryService.list_locations(session)
+            if loc_id is not None:
+                try:
+                    target_loc = await InventoryService.get_location(session, int(loc_id))
+                except (TypeError, ValueError):
+                    target_loc = None
+            if target_loc is None and loc_q:
+                low_q = loc_q.lower()
+                for cand in all_locs:
+                    if (cand.code or "").lower() == low_q or cand.name.lower() == low_q:
+                        target_loc = cand
+                        break
+                if target_loc is None:
+                    for cand in all_locs:
+                        if low_q in cand.name.lower() or low_q in (cand.code or "").lower():
+                            target_loc = cand
+                            break
+            if target_loc is None or target_loc.id is None:
+                return {"ok": False, "error": "location_not_found"}
+
+            crumbs = await InventoryService.build_location_breadcrumbs(session)
+            hw_cfg = await LocationHardwareService.get_effective_config(session)
+            has_pbl = LocationHardwareService.resolve_target(target_loc, hw_cfg) is not None
+            children = [
+                {"location_id": c.id, "code": c.code or "", "name": c.name}
+                for c in all_locs
+                if c.parent_id == target_loc.id
+            ]
+            summaries = await InventoryService.search_items(
+                session, location_id=target_loc.id, locale=locale
+            )
+            contents = []
+            for s in summaries:
+                if not current_user.can_access_plugin(s.item.plugin_type):
+                    continue
+                qty_here = sum(
+                    float(st.quantity or 0.0)
+                    for st, l_obj, _ in s.stocks
+                    if l_obj.id == target_loc.id
+                )
+                contents.append(
+                    {
+                        "item_id": s.item.id,
+                        "code": s.item.code or "",
+                        "name": s.item.name,
+                        "plugin_type": s.item.plugin_type,
+                        "quantity_in_location": qty_here,
+                        "unit": s.item.unit,
+                    }
+                )
+            _add_cite("inventory", crumbs.get(target_loc.id, target_loc.name), f"/locations/{target_loc.id}")
+            return {
+                "ok": True,
+                "location": {
+                    "location_id": target_loc.id,
+                    "code": target_loc.code or "",
+                    "name": target_loc.name,
+                    "breadcrumb": crumbs.get(target_loc.id, target_loc.name),
+                    "hierarchy_type": target_loc.hierarchy_type.value,
+                    "has_pick_by_light": has_pbl,
+                    "children": children,
+                    "items": contents,
+                },
+            }
+
+        # ---- 3. check_project_bom
+        if tool_name == "check_project_bom":
+            if not current_user.has_any_permission(
+                "project:use", "project:read", "project:read_public"
+            ):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "project:use",
+                }
+            proj_id = args.get("project_id")
+            proj_name = str(args.get("project_name") or "").strip().lower()
+            visible = await ProjectService.list_visible_projects(session, current_user)
+            target_proj = None
+            if proj_id is not None:
+                try:
+                    pid = int(proj_id)
+                    target_proj = next((p for p in visible if p.id == pid), None)
+                except (TypeError, ValueError):
+                    target_proj = None
+            if target_proj is None and proj_name:
+                target_proj = next(
+                    (p for p in visible if p.name.lower() == proj_name),
+                    None,
+                ) or next((p for p in visible if proj_name in p.name.lower()), None)
+            if target_proj is None or target_proj.id is None:
+                return {
+                    "ok": False,
+                    "error": "project_not_found_or_forbidden",
+                    "visible_projects": [{"project_id": p.id, "name": p.name} for p in visible[:10]],
+                }
+            if not await ProjectService.can_view_project(session, target_proj, current_user):
+                return {"ok": False, "error": "permission_denied"}
+
+            avail = await ProjectService.compute_availability(session, target_proj.id)
+            if avail is None:
+                return {"ok": False, "error": "project_not_found"}
+            lines = []
+            for ln in avail.lines:
+                lines.append(
+                    {
+                        "item_id": ln.item.id,
+                        "code": ln.item.code or "",
+                        "name": ln.item.name,
+                        "required_quantity": ln.required,
+                        "available_quantity": ln.available,
+                        "shortage_quantity": ln.shortage,
+                        "unit": ln.item.unit,
+                        "is_available": ln.shortage <= 0,
+                        "location_ids": ln.location_ids,
+                    }
+                )
+            _add_cite("project", f"Project: {target_proj.name}", f"/projects/{target_proj.id}")
+            return {
+                "ok": True,
+                "project_id": target_proj.id,
+                "name": target_proj.name,
+                "status": target_proj.status.value,
+                "all_available": len(avail.shortage_lines) == 0,
+                "shortage_count": len(avail.shortage_lines),
+                "lines": lines,
+            }
+
+        # ---- 4. search_knowledge
+        if tool_name == "search_knowledge":
+            q = str(args.get("query") or "").strip()
+            s_type = args.get("source_type")
+            lim = max(1, min(int(args.get("limit") or 6), 20))
+            await WikiIndexService.sync_all(session)
+            hits = await WikiIndexService.search_knowledge(
+                session,
+                q,
+                source_type=str(s_type).strip() if s_type else None,
+                limit=lim,
+                current_user=current_user,
+            )
+            out_hits = []
+            for h in hits:
+                pub_source = "guide" if h.source_type == "user_guide" else h.source_type
+                plain_snip = re.sub(r"</?mark>", "", str(h.snippet_html)).strip()
+                out_hits.append(
+                    {
+                        "doc_id": h.doc_id,
+                        "source_type": pub_source,
+                        "slug": h.slug,
+                        "title": h.title,
+                        "url": h.url,
+                        "tags": list(h.tags),
+                        "section": h.section_title or "",
+                        "snippet": plain_snip,
+                    }
+                )
+                _add_cite(pub_source, h.title, h.url, plain_snip)
+            return {"ok": True, "count": len(out_hits), "hits": out_hits}
+
+        # ---- 5. get_beaker_help
+        if tool_name == "get_beaker_help":
+            if not await WikiAccessService.can_read_guides(session, current_user):
+                return {"ok": False, "error": "permission_denied", "required_permission": "wiki:read"}
+            topic = str(args.get("topic") or "").strip()
+            await WikiIndexService.sync_static_guides(session, force=False)
+            guide_slug = "user_guide_de" if str(locale).lower().startswith("de") else "user_guide_en"
+            suggestions = await WikiIndexService.get_guide_fallback_suggestions(
+                session, query=topic, locale=locale, limit=4
+            )
+            doc = WikiIndexService.read_static_guide(guide_slug) or WikiIndexService.read_static_guide(
+                "user_guide_en"
+            )
+            sections_out = []
+            for sug in suggestions:
+                plain = re.sub(r"<[^>]+>", "", str(sug.snippet_html or sug.excerpt or "")).strip()
+                url = f"/wiki/guide/{sug.guide_slug}" + (f"#{sug.anchor}" if sug.anchor else "")
+                sections_out.append(
+                    {
+                        "guide_slug": sug.guide_slug,
+                        "section_title": sug.title,
+                        "url": url,
+                        "excerpt": plain,
+                    }
+                )
+                _add_cite("guide", f"{sug.guide_title} — {sug.title}", url, plain)
+            full_overview = (doc.body[:3500] if doc else "") if not sections_out else ""
+            return {
+                "ok": True,
+                "guide_slug": doc.slug if doc else guide_slug,
+                "sections": sections_out,
+                "guide_excerpt": full_overview,
+            }
+
+        # ---- 6. find_matching_parts_for_spec
+        if tool_name == "find_matching_parts_for_spec":
+            if not current_user.has_permission("item:read") or not current_user.can_access_plugin(
+                "electronics"
+            ):
+                return {"ok": False, "error": "permission_denied", "required_permission": "item:read"}
+            comp_type = str(args.get("component_type") or "").strip().lower()
+            target_raw = str(args.get("target_value") or "").strip()
+            pkg_filter = str(args.get("package") or "").strip().lower()
+            try:
+                tol_pct = max(0.5, min(float(args.get("tolerance_pct") or 5.0), 50.0))
+            except (TypeError, ValueError):
+                tol_pct = 5.0
+
+            if comp_type in ("resistor", "resistors", "widerstand", "capacitor", "capacitors", "kondensator"):
+                kind = "resistor" if comp_type.startswith(("res", "wid")) else "capacitor"
+                parse_kind = "resistance" if kind == "resistor" else "capacitance"
+                stock_passives = await ESeriesStockService.list_in_stock_passives(session, kind)
+                if pkg_filter:
+                    stock_passives = [
+                        p for p in stock_passives if pkg_filter in (p.package or "").lower()
+                    ]
+                target_num = (
+                    ESeriesStockService.parse_engineering_value(target_raw, kind=parse_kind)
+                    if target_raw
+                    else None
+                )
+                if target_num and target_num > 0:
+                    nearest_e24 = ESeriesStockService.nearest_eseries(target_num, "E24")
+                    exact_hits = ESeriesStockService.find_matching_stock(
+                        stock_passives, target_num, rel_tolerance=tol_pct / 100.0
+                    )
+                    alternatives = sorted(
+                        stock_passives,
+                        key=lambda p: abs(p.value_num - target_num) / target_num,
+                    )[:5]
+                    fmt_fn = (
+                        ESeriesStockService.format_ohms
+                        if kind == "resistor"
+                        else ESeriesStockService.format_farads
+                    )
+                    for h in exact_hits[:4]:
+                        _add_cite(
+                            "inventory",
+                            f"{h.name} ({h.total_quantity:g} {h.unit} @ {h.location_name})",
+                            f"/items/{h.item_id}",
+                        )
+                    return {
+                        "ok": True,
+                        "component_type": kind,
+                        "target_formatted": fmt_fn(target_num),
+                        "nearest_e24": fmt_fn(nearest_e24),
+                        "exact_matches": [m.to_dict() for m in exact_hits[:8]],
+                        "nearest_in_stock_alternatives": [a.to_dict() for a in alternatives],
+                    }
+                return {
+                    "ok": True,
+                    "component_type": kind,
+                    "in_stock_items": [p.to_dict() for p in stock_passives[:12]],
+                }
+
+            # Non-passive electronics search (ICs, regulators, MOSFETs, diodes, sensors)
+            q_parts = [p for p in (comp_type, target_raw, pkg_filter) if p]
+            summaries = await InventoryService.search_items(
+                session, query="type:electronics " + " ".join(q_parts), locale=locale
+            )
+            in_stock = [s for s in summaries if s.total_quantity > 0] + [
+                s for s in summaries if s.total_quantity <= 0
+            ]
+            out = []
+            for s in in_stock[:10]:
+                out.append(
+                    {
+                        "item_id": s.item.id,
+                        "code": s.item.code or "",
+                        "name": s.item.name,
+                        "total_quantity": s.total_quantity,
+                        "unit": s.item.unit,
+                        "attributes": s.item.attributes or {},
+                        "locations": [crumb or loc.name for _, loc, crumb in s.stocks],
+                    }
+                )
+                _add_cite("inventory", s.item.name, f"/items/{s.item.id}")
+            return {"ok": True, "component_type": comp_type, "matches": out}
+
+        # ---- 7. Optional web_search (SearXNG opt-in)
+        if tool_name == "web_search":
+            a_cfg = await SettingsService.get_effective_assistant_config(session)
+            if not a_cfg.web_search_enabled:
+                return {"ok": False, "error": "web_search_disabled"}
+            if not a_cfg.searxng_url:
+                return {"ok": False, "error": "searxng_url_not_configured"}
+            q = str(args.get("query") or "").strip()
+            lim = max(1, min(int(args.get("limit") or 5), 8))
+            if not q:
+                return {"ok": False, "error": "empty_query"}
+            try:
+                llm_cfg_ws = await SettingsService.get_effective_llm_config(session)
+                eff_ws_verify = resolve_llm_ssl_verify(llm_cfg_ws.verify_ssl, a_cfg.searxng_url)
+                async with httpx.AsyncClient(
+                    timeout=WEB_SEARCH_TIMEOUT_SECONDS,
+                    verify=eff_ws_verify,
+                    transport=cls._http_transport_override,
+                ) as client:
+                    resp = await client.get(
+                        f"{a_cfg.searxng_url}/search",
+                        params={"q": q, "format": "json"},
+                    )
+                    resp.raise_for_status()
+                    payload = resp.json()
+            except Exception as exc:
+                return {"ok": False, "error": f"web_search_failed: {exc}"}
+            results = []
+            for r in (payload.get("results") or [])[:lim]:
+                if not isinstance(r, dict):
+                    continue
+                title = str(r.get("title") or "").strip()
+                url = str(r.get("url") or "").strip()
+                content = str(r.get("content") or "").strip()
+                results.append({"title": title, "url": url, "snippet": content[:280]})
+                if url:
+                    _add_cite("web", title or url, url, content)
+            return {"ok": True, "count": len(results), "results": results}
+
+        # =====================================================================
+        # Controlled Action Tools (PROPOSAL ONLY — never execute writes directly)
+        # =====================================================================
+
+        # ---- 8. trigger_pick_by_light
+        if tool_name == "trigger_pick_by_light":
+            if not current_user.has_permission("hardware:trigger"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "hardware:trigger",
+                }
+            try:
+                loc_id = int(args.get("location_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_location_id"}
+            loc = await InventoryService.get_location(session, loc_id)
+            if loc is None or loc.id is None:
+                return {"ok": False, "error": "location_not_found"}
+
+            params = {"location_id": loc.id}
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="trigger_pick_by_light",
+                params=params,
+            )
+            action = ProposedAssistantAction(
+                action_id=f"act-{uuid.uuid4().hex[:8]}",
+                action_type="trigger_pick_by_light",
+                title=f"Illuminate Shelf Bin: {loc.name}",
+                description=f"Trigger Pick-by-Light LED indicator for {loc.name} ({loc.code or f'ID #{loc.id}'}).",
+                confirm_token=token,
+                params_preview={"location_id": loc.id, "location_name": loc.name},
+            )
+            actions_out.append(action)
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared Pick-by-Light confirmation button for '{loc.name}'. Ask the user to confirm in chat.",
+            }
+
+        # ---- 9. add_to_restock_list
+        if tool_name == "add_to_restock_list":
+            if not current_user.has_permission("restock:manage"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "restock:manage",
+                }
+            try:
+                item_id = int(args.get("item_id"))  # type: ignore[arg-type]
+                qty = max(1.0, float(args.get("qty") or 1.0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_item_or_qty"}
+            item = await session.get(Item, item_id)
+            if item is None or item.id is None:
+                return {"ok": False, "error": "item_not_found"}
+            if not current_user.can_access_plugin(item.plugin_type):
+                return {"ok": False, "error": "plugin_access_denied"}
+            note = str(args.get("note") or "").strip()[:200]
+            params = {"item_id": item.id, "qty": qty, "note": note}
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="add_to_restock_list",
+                params=params,
+            )
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="add_to_restock_list",
+                    title=f"Add to Restock List: {item.name}",
+                    description=f"Flag {item.name} ({item.code or f'#{item.id}'}) as NEEDED for {qty:g} {item.unit}.",
+                    confirm_token=token,
+                    params_preview={"item_id": item.id, "item_name": item.name, "qty": qty, "unit": item.unit},
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared Restock confirmation button for '{item.name}' ({qty:g} {item.unit}).",
+            }
+
+        # ---- 10. create_project_draft
+        if tool_name == "create_project_draft":
+            if not current_user.has_permission("project:use"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "project:use",
+                }
+            name = str(args.get("name") or "").strip()[:150]
+            if not name:
+                return {"ok": False, "error": "project_name_required"}
+            description = str(args.get("description") or "").strip()[:500]
+            raw_items = args.get("items") if isinstance(args.get("items"), list) else []
+            resolved_bom: list[dict[str, Any]] = []
+            for entry in raw_items[:40]:
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    iid = int(entry.get("item_id"))  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    continue
+                it = await session.get(Item, iid)
+                if it is None or it.id is None or not current_user.can_access_plugin(it.plugin_type):
+                    continue
+                try:
+                    req_qty = max(1.0, float(entry.get("qty") or entry.get("required_quantity") or 1.0))
+                except (TypeError, ValueError):
+                    req_qty = 1.0
+                resolved_bom.append(
+                    {
+                        "item_id": it.id,
+                        "item_name": it.name,
+                        "qty": req_qty,
+                        "notes": str(entry.get("notes") or "").strip()[:160],
+                    }
+                )
+            params = {"name": name, "description": description, "items": resolved_bom}
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="create_project_draft",
+                params=params,
+            )
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="create_project_draft",
+                    title=f"Create Project Draft: {name}",
+                    description=f"Create planning project '{name}' with {len(resolved_bom)} BOM component(s).",
+                    confirm_token=token,
+                    params_preview={"name": name, "bom_count": len(resolved_bom), "items": resolved_bom},
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared Project Draft confirmation button for '{name}' ({len(resolved_bom)} BOM items).",
+            }
+
+        # ---- 11. propose_wiki_page
+        if tool_name == "propose_wiki_page":
+            if not current_user.has_permission("wiki:write"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "wiki:write",
+                }
+            title = str(args.get("title") or "").strip()[:200]
+            raw_slug = str(args.get("slug") or title).strip()
+            md_body = str(args.get("markdown_content") or "").strip()
+            if not title or not md_body:
+                return {"ok": False, "error": "title_and_markdown_content_required"}
+            linked_ids: list[int] = []
+            for raw_id in args.get("linked_item_ids") or []:
+                try:
+                    linked_ids.append(int(raw_id))
+                except (TypeError, ValueError):
+                    continue
+            safe_slug = slugify_wiki_id(raw_slug, fallback="workshop-note")
+            # Validate draft via WikiIndexService without persisting (`commit_immediately=False`)
+            await WikiIndexService.propose_wiki_page(
+                session,
+                title=title,
+                body=md_body,
+                linked_item_ids=linked_ids,
+                commit_immediately=False,
+            )
+            params = {
+                "slug": safe_slug,
+                "title": title,
+                "markdown_content": md_body[:20000],
+                "linked_item_ids": linked_ids,
+            }
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="propose_wiki_page",
+                params=params,
+            )
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="propose_wiki_page",
+                    title=f"Save LMWiki Note: {title}",
+                    description=f"Create/update wiki page [[{safe_slug}]] ({len(md_body)} chars).",
+                    confirm_token=token,
+                    params_preview={
+                        "slug": safe_slug,
+                        "title": title,
+                        "preview": md_body[:240],
+                        "linked_item_ids": linked_ids,
+                    },
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared LMWiki draft confirmation button for '[[{safe_slug}]]'.",
+            }
+
+        return {"ok": False, "error": f"unknown_tool:{tool_name}"}
+
+    # -------------------------------------------------------- Confirmed Action Execution
+
+    @classmethod
+    async def confirm_and_execute_action(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        confirm_token: str,
+    ) -> dict[str, Any]:
+        """Verify HMAC token & RBAC permissions, then execute a user-confirmed assistant action."""
+        action_type, params = cls.verify_action_token(
+            confirm_token, expected_user_id=current_user.id
+        )
+
+        if action_type == "trigger_pick_by_light":
+            if not current_user.has_permission("hardware:trigger"):
+                raise AssistantPermissionError("Missing required permission: hardware:trigger")
+            loc_id = int(params["location_id"])
+            loc = await InventoryService.get_location(session, loc_id)
+            if loc is None:
+                raise AssistantActionError("Storage location not found")
+            res = await LocationHardwareService.illuminate_location(session, loc_id)
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "hardware_ok": res.ok,
+                "message": f"Pick-by-Light triggered for {loc.name} ({res.message}).",
+                "url": f"/locations/{loc_id}",
+            }
+
+        if action_type == "add_to_restock_list":
+            if not current_user.has_permission("restock:manage"):
+                raise AssistantPermissionError("Missing required permission: restock:manage")
+            item_id = int(params["item_id"])
+            qty = float(params.get("qty") or 1.0)
+            note = str(params.get("note") or "").strip()
+            item = await session.get(Item, item_id)
+            if item is None:
+                raise AssistantActionError("Item not found")
+            if not current_user.can_access_plugin(item.plugin_type):
+                raise AssistantPermissionError(f"Plugin access denied: {item.plugin_type}")
+            full_note = f"Assistant restock: {qty:g} {item.unit}" + (f" ({note})" if note else "")
+            updated = await RestockService.update_status(
+                session,
+                item_id=item_id,
+                restock_status=RestockStatus.NEEDED,
+                restock_note=full_note[:500],
+            )
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "item_id": updated.id,
+                "message": f"Added '{updated.name}' ({qty:g} {updated.unit}) to Restock List.",
+                "url": "/restock",
+            }
+
+        if action_type == "create_project_draft":
+            if not current_user.has_permission("project:use"):
+                raise AssistantPermissionError("Missing required permission: project:use")
+            owner_id = int(current_user.id or 1)
+            project = await ProjectService.create_project(
+                session,
+                name=str(params["name"]),
+                description=str(params.get("description") or "") or None,
+                owner_user_id=owner_id,
+            )
+            assert project.id is not None
+            added = 0
+            for entry in params.get("items") or []:
+                if not isinstance(entry, dict):
+                    continue
+                iid = int(entry["item_id"])
+                it = await session.get(Item, iid)
+                if it is None or not current_user.can_access_plugin(it.plugin_type):
+                    continue
+                await ProjectService.add_bom_item(
+                    session,
+                    project.id,
+                    item_id=iid,
+                    required_quantity=float(entry.get("qty") or 1.0),
+                    notes=str(entry.get("notes") or "") or None,
+                )
+                added += 1
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "project_id": project.id,
+                "bom_items_added": added,
+                "message": f"Created project draft '{project.name}' with {added} BOM item(s).",
+                "url": f"/projects/{project.id}",
+            }
+
+        if action_type == "propose_wiki_page":
+            if not current_user.has_permission("wiki:write"):
+                raise AssistantPermissionError("Missing required permission: wiki:write")
+            page = await WikiIndexService.save_page(
+                session,
+                slug=str(params["slug"]),
+                title=str(params["title"]),
+                body=str(params["markdown_content"]),
+                linked_item_ids=list(params.get("linked_item_ids") or []),
+                owner_user_id=current_user.id if (current_user.id and current_user.id > 0) else None,
+            )
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "slug": page.slug,
+                "message": f"Saved LMWiki page '{page.title}' ([[{page.slug}]]).",
+                "url": f"/wiki/{page.slug}",
+            }
+
+        raise AssistantActionError(f"Unsupported action type: {action_type}")
+
+    # -------------------------------------------------------- Dual-Mode Chat Orchestrator
+
+    @staticmethod
+    def _build_system_prompt(*, locale: str, context: dict[str, Any] | None, web_search_on: bool) -> str:
+        lang_hint = "German (Deutsch)" if str(locale).lower().startswith("de") else "English"
+        ctx_line = ""
+        if context:
+            clean_ctx = {k: v for k, v in context.items() if v not in (None, "", [])}
+            if clean_ctx:
+                ctx_line = f"\nActive UI Context: {json.dumps(clean_ctx, ensure_ascii=False)}"
+        web_line = (
+            "Web search via SearXNG (`web_search`) is ENABLED as an external fallback."
+            if web_search_on
+            else "Offline-first mode: `web_search` is DISABLED; rely strictly on Beaker inventory, BOMs, datasheets, books, LMWiki, and user guides."
+        )
+        return (
+            "You are Beaker, the concise, practical Makerspace & Electronics Workshop Assistant for BEAKER.\n"
+            f"- Respond in {lang_hint} unless the user asks in another language.\n"
+            "- Always query tools (`search_inventory`, `get_location_contents`, `check_project_bom`, "
+            "`search_knowledge`, `get_beaker_help`, `find_matching_parts_for_spec`) instead of guessing stock levels, bin locations, or datasheet ratings.\n"
+            "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`) "
+            "create confirmation buttons in the UI—never claim an action was already executed before the user confirms it.\n"
+            f"- {web_line}"
+            f"{ctx_line}"
+        )
+
+    @classmethod
+    async def _resolve_message_user_id(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> int | None:
+        raw_id = current_user.user.id
+        if raw_id is None or int(raw_id) <= 0:
+            return None
+        uid = int(raw_id)
+        existing = await session.get(User, uid)
+        return uid if existing is not None else None
+
+    @staticmethod
+    def _serialize_message(row: AssistantMessage) -> dict[str, Any]:
+        raw_meta = row.tool_calls_json
+        tool_calls: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+        proposed_actions: list[dict[str, Any]] = []
+        if isinstance(raw_meta, dict):
+            tool_calls = list(raw_meta.get("tool_calls") or [])
+            citations = list(raw_meta.get("citations") or [])
+            proposed_actions = list(raw_meta.get("proposed_actions") or [])
+        elif isinstance(raw_meta, list):
+            tool_calls = list(raw_meta)
+        return {
+            "id": row.id,
+            "user_id": row.user_id,
+            "role": row.role,
+            "content": row.content,
+            "tool_calls": tool_calls,
+            "citations": citations,
+            "proposed_actions": proposed_actions,
+            "tool_calls_json": raw_meta,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+
+    @classmethod
+    async def list_history(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cond = (
+            AssistantMessage.user_id.is_(None)
+            if eff_uid is None
+            else AssistantMessage.user_id == eff_uid
+        )
+        if limit > 0:
+            stmt = (
+                select(AssistantMessage)
+                .where(cond)
+                .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id.desc())
+                .limit(limit)
+            )
+            rows = list(reversed(list((await session.execute(stmt)).scalars().all())))
+        else:
+            stmt = (
+                select(AssistantMessage)
+                .where(cond)
+                .order_by(AssistantMessage.created_at.asc(), AssistantMessage.id.asc())
+            )
+            rows = list((await session.execute(stmt)).scalars().all())
+        return [cls._serialize_message(r) for r in rows]
+
+    @classmethod
+    async def clear_history(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> int:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cond = (
+            AssistantMessage.user_id.is_(None)
+            if eff_uid is None
+            else AssistantMessage.user_id == eff_uid
+        )
+        res = await session.execute(delete(AssistantMessage).where(cond))
+        await session.commit()
+        return int(res.rowcount or 0)
+
+    @classmethod
+    async def save_turn(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        user_message: str,
+        outcome: AssistantReply,
+    ) -> None:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        meta_payload: dict[str, Any] | None = None
+        if outcome.tool_calls or outcome.citations or outcome.proposed_actions:
+            meta_payload = {
+                "tool_calls": outcome.tool_calls,
+                "citations": [c.to_dict() for c in outcome.citations],
+                "proposed_actions": [a.to_dict() for a in outcome.proposed_actions],
+            }
+        user_row = AssistantMessage(
+            user_id=eff_uid,
+            role="user",
+            content=user_message,
+            tool_calls_json=None,
+        )
+        session.add(user_row)
+        await session.flush()
+        assistant_row = AssistantMessage(
+            user_id=eff_uid,
+            role="assistant",
+            content=outcome.reply,
+            tool_calls_json=meta_payload,
+        )
+        session.add(assistant_row)
+        await session.commit()
+
+    @classmethod
+    async def chat(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        message: str,
+        history: list[dict[str, str]] | None = None,
+        context: dict[str, Any] | None = None,
+        locale: str = "en",
+        persist_history: bool = True,
+    ) -> AssistantReply:
+        clean_msg = (message or "").strip()
+        if not clean_msg:
+            raise ValueError("Message must not be empty")
+
+        llm_cfg = await SettingsService.get_effective_llm_config(session)
+        assistant_cfg = await SettingsService.get_effective_assistant_config(session)
+        tools = cls.build_tool_declarations(include_web_search=assistant_cfg.can_web_search)
+        sys_prompt = cls._build_system_prompt(
+            locale=locale,
+            context=context,
+            web_search_on=assistant_cfg.can_web_search,
+        )
+
+        effective_history = history
+        if not effective_history and persist_history:
+            try:
+                effective_history = await cls.list_history(session, current_user, limit=10)
+            except Exception:
+                effective_history = []
+
+        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
+        for turn in (effective_history or [])[-10:]:
+            if not isinstance(turn, dict):
+                continue
+            r = str(turn.get("role") or "").strip().lower()
+            c = str(turn.get("content") or "").strip()
+            if r in ("user", "assistant") and c:
+                messages.append({"role": r, "content": c[:4000]})
+        messages.append({"role": "user", "content": clean_msg[:4000]})
+
+        tool_trace: list[dict[str, Any]] = []
+        proposed_actions: list[ProposedAssistantAction] = []
+        citations: list[AssistantCitation] = []
+
+        async def _tool_runner(t_name: str, t_args: dict[str, Any]) -> dict[str, Any]:
+            res = await cls.execute_tool(
+                session,
+                current_user,
+                t_name,
+                t_args,
+                locale=locale,
+                proposed_actions_sink=proposed_actions,
+                citations_sink=citations,
+            )
+            tool_trace.append({"tool": t_name, "args": t_args, "ok": bool(res.get("ok", True))})
+            return res
+
+        t0 = time.perf_counter()
+        p_toks = 0
+        c_toks = 0
+        try:
+            if cls._llm_driver_override is not None:
+                reply_text, p_toks, c_toks = await cls._llm_driver_override(
+                    messages, tools, _tool_runner, llm_cfg
+                )
+            elif llm_cfg.provider == "gemini":
+                reply_text, p_toks, c_toks = await cls._run_gemini_tool_loop(
+                    sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
+                )
+            elif llm_cfg.provider == "anthropic":
+                reply_text, p_toks, c_toks = await cls._run_anthropic_tool_loop(
+                    sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
+                )
+            else:
+                reply_text, p_toks, c_toks = await cls._run_openai_tool_loop(
+                    messages, tools, _tool_runner, llm_cfg
+                )
+        except Exception as exc:
+            logger.warning("Assistant LLM provider error (%s), running local fallback: %s", llm_cfg.provider, exc)
+            reply_text = await cls._offline_tool_fallback(
+                clean_msg, _tool_runner, locale=locale
+            )
+
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if p_toks <= 0:
+            p_toks = max(1, sum(len(str(m.get("content") or "")) for m in messages) // 4)
+        if c_toks <= 0:
+            c_toks = max(1, len(reply_text) // 4)
+
+        try:
+            session.add(
+                AiUsageLog(
+                    job_id=f"assist-{uuid.uuid4().hex[:10]}",
+                    provider=llm_cfg.provider,
+                    model=llm_cfg.model,
+                    prompt_tokens=p_toks,
+                    completion_tokens=c_toks,
+                    total_tokens=p_toks + c_toks,
+                    duration_ms=elapsed_ms,
+                )
+            )
+            await session.commit()
+        except Exception:
+            await session.rollback()
+
+        outcome = AssistantReply(
+            reply=reply_text.strip(),
+            tool_calls=tool_trace,
+            proposed_actions=proposed_actions,
+            citations=citations[:10],
+            provider=llm_cfg.provider,
+            model=llm_cfg.model,
+        )
+        if persist_history:
+            try:
+                await cls.save_turn(
+                    session,
+                    current_user,
+                    user_message=clean_msg[:4000],
+                    outcome=outcome,
+                )
+            except Exception as exc:
+                logger.warning("Failed to persist assistant chat turn: %s", exc)
+                await session.rollback()
+
+        return outcome
+
+    # -------------------------------------------------------- Provider Tool Loops
+
+    @classmethod
+    async def _run_openai_tool_loop(
+        cls,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        cfg: EffectiveLLMConfig,
+    ) -> tuple[str, int, int]:
+        base = normalize_llm_base_url(cfg.base_url, fallback="http://localhost:1234/v1")
+        if cls._http_transport_override is None and is_self_app_origin_url(base):
+            raise RuntimeError(
+                f"LLM_BASE_URL ({base}) points to Beaker's own HTTP server instead of an external LLM endpoint."
+            )
+        url = f"{base}/chat/completions" if not base.endswith("/chat/completions") else base
+        eff_verify = resolve_llm_ssl_verify(cfg.verify_ssl, url)
+        headers = {"Content-Type": "application/json"}
+        if cfg.api_key and cfg.api_key != "not-needed":
+            headers["Authorization"] = f"Bearer {cfg.api_key}"
+
+        oai_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["parameters"],
+                },
+            }
+            for t in tools
+        ]
+
+        convo = list(messages)
+        total_p = 0
+        total_c = 0
+
+        async with httpx.AsyncClient(
+            timeout=cfg.timeout_seconds,
+            verify=eff_verify,
+            transport=cls._http_transport_override,
+        ) as client:
+            for _round in range(MAX_TOOL_ROUNDS + 1):
+                body: dict[str, Any] = {
+                    "model": cfg.model,
+                    "messages": convo,
+                    "temperature": 0.2,
+                }
+                if _round < MAX_TOOL_ROUNDS and oai_tools:
+                    body["tools"] = oai_tools
+                    body["tool_choice"] = "auto"
+
+                resp = await client.post(url, headers=headers, json=body)
+                if resp.status_code == 400 and "tools" in body:
+                    # Local model server without tool-calling support -> retry plain chat
+                    body.pop("tools", None)
+                    body.pop("tool_choice", None)
+                    resp = await client.post(url, headers=headers, json=body)
+                resp.raise_for_status()
+                data = resp.json()
+
+                usage = data.get("usage") or {}
+                total_p += int(usage.get("prompt_tokens") or 0)
+                total_c += int(usage.get("completion_tokens") or 0)
+
+                choice = ((data.get("choices") or [{}])[0]).get("message") or {}
+                tool_calls = choice.get("tool_calls") or []
+                if not tool_calls:
+                    return str(choice.get("content") or ""), total_p, total_c
+
+                convo.append(
+                    {
+                        "role": "assistant",
+                        "content": choice.get("content") or "",
+                        "tool_calls": tool_calls,
+                    }
+                )
+                for tc in tool_calls:
+                    fn = tc.get("function") or {}
+                    t_name = str(fn.get("name") or "")
+                    raw_arg_str = fn.get("arguments") or "{}"
+                    try:
+                        parsed_args = (
+                            json.loads(raw_arg_str)
+                            if isinstance(raw_arg_str, str)
+                            else dict(raw_arg_str)
+                        )
+                    except Exception:
+                        parsed_args = {}
+                    tool_res = await tool_runner(t_name, parsed_args)
+                    convo.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(tc.get("id") or uuid.uuid4().hex[:8]),
+                            "name": t_name,
+                            "content": json.dumps(tool_res, ensure_ascii=False, default=str),
+                        }
+                    )
+
+        return "", total_p, total_c
+
+    @classmethod
+    async def _run_gemini_tool_loop(
+        cls,
+        sys_prompt: str,
+        turns: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        cfg: EffectiveLLMConfig,
+    ) -> tuple[str, int, int]:
+        from google import genai
+        from google.genai import types
+
+        http_opts = (
+            None
+            if cfg.verify_ssl
+            else types.HttpOptions(
+                client_args={"verify": False},
+                async_client_args={"verify": False},
+            )
+        )
+        client = genai.Client(api_key=cfg.api_key, http_options=http_opts)
+        fn_decls = [
+            types.FunctionDeclaration(
+                name=t["name"],
+                description=t["description"],
+                parameters_json_schema=t["parameters"],
+            )
+            for t in tools
+        ]
+        contents: list[Any] = [
+            types.Content(
+                role="model" if m["role"] == "assistant" else "user",
+                parts=[types.Part.from_text(text=str(m["content"]))],
+            )
+            for m in turns
+        ]
+        total_p = 0
+        total_c = 0
+        for _round in range(MAX_TOOL_ROUNDS + 1):
+            gen_cfg = types.GenerateContentConfig(
+                system_instruction=sys_prompt,
+                temperature=0.2,
+                tools=[types.Tool(function_declarations=fn_decls)] if _round < MAX_TOOL_ROUNDS else None,
+            )
+            resp = await client.aio.models.generate_content(
+                model=cfg.model, contents=contents, config=gen_cfg
+            )
+            if getattr(resp, "usage_metadata", None):
+                total_p += int(getattr(resp.usage_metadata, "prompt_token_count", 0) or 0)
+                total_c += int(getattr(resp.usage_metadata, "candidates_token_count", 0) or 0)
+            fcalls = getattr(resp, "function_calls", None) or []
+            if not fcalls:
+                return str(getattr(resp, "text", "") or ""), total_p, total_c
+            if resp.candidates and resp.candidates[0].content:
+                contents.append(resp.candidates[0].content)
+            resp_parts = []
+            for fc in fcalls:
+                f_name = str(fc.name or "")
+                f_args = dict(fc.args) if fc.args else {}
+                res = await tool_runner(f_name, f_args)
+                resp_parts.append(types.Part.from_function_response(name=f_name, response=res))
+            contents.append(types.Content(role="user", parts=resp_parts))
+        return "", total_p, total_c
+
+    @classmethod
+    async def _run_anthropic_tool_loop(
+        cls,
+        sys_prompt: str,
+        turns: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        cfg: EffectiveLLMConfig,
+    ) -> tuple[str, int, int]:
+        import anthropic
+
+        http_client = httpx.AsyncClient(
+            timeout=cfg.timeout_seconds,
+            verify=bool(cfg.verify_ssl),
+        )
+        client = anthropic.AsyncAnthropic(
+            api_key=cfg.api_key,
+            timeout=cfg.timeout_seconds,
+            http_client=http_client,
+        )
+        anth_tools = [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "input_schema": t["parameters"],
+            }
+            for t in tools
+        ]
+        convo: list[dict[str, Any]] = [
+            {"role": m["role"], "content": str(m["content"])} for m in turns
+        ]
+        total_p = 0
+        total_c = 0
+        try:
+            for _round in range(MAX_TOOL_ROUNDS + 1):
+                resp = await client.messages.create(
+                    model=cfg.model,
+                    max_tokens=1200,
+                    system=sys_prompt,
+                    messages=convo,  # type: ignore[arg-type]
+                    tools=anth_tools if _round < MAX_TOOL_ROUNDS else anthropic.NOT_GIVEN,  # type: ignore[arg-type]
+                )
+                if getattr(resp, "usage", None):
+                    total_p += int(getattr(resp.usage, "input_tokens", 0) or 0)
+                    total_c += int(getattr(resp.usage, "output_tokens", 0) or 0)
+                tool_uses = [b for b in resp.content if getattr(b, "type", "") == "tool_use"]
+                text_blocks = [
+                    str(getattr(b, "text", ""))
+                    for b in resp.content
+                    if getattr(b, "type", "") == "text"
+                ]
+                if not tool_uses:
+                    return "\n".join(t for t in text_blocks if t), total_p, total_c
+                convo.append({"role": "assistant", "content": resp.content})
+                tool_results = []
+                for tu in tool_uses:
+                    t_name = str(tu.name)
+                    t_in = dict(tu.input) if isinstance(tu.input, dict) else {}
+                    res = await tool_runner(t_name, t_in)
+                    tool_results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tu.id,
+                            "content": json.dumps(res, ensure_ascii=False, default=str),
+                        }
+                    )
+                convo.append({"role": "user", "content": tool_results})
+            return "", total_p, total_c
+        finally:
+            await http_client.aclose()
+
+    @staticmethod
+    async def _offline_tool_fallback(
+        user_msg: str,
+        tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+        *,
+        locale: str = "en",
+    ) -> str:
+        """Offline heuristic fallback when no local/cloud LLM endpoint is reachable."""
+        low = user_msg.lower()
+        is_de = str(locale).lower().startswith("de")
+
+        if any(k in low for k in ("help", "hilfe", "how do i", "wie kann ich", "guide", "anleitung")):
+            help_res = await tool_runner("get_beaker_help", {"topic": user_msg})
+            secs = help_res.get("sections") or []
+            if secs:
+                lines = [f"- **{s['section_title']}**: {s['excerpt']}" for s in secs[:3]]
+                hdr = "Aus der lokalen Beaker-Hilfe:" if is_de else "From the local Beaker User Guide:"
+                return hdr + "\n" + "\n".join(lines)
+
+        know_res = await tool_runner("search_knowledge", {"query": user_msg, "limit": 4})
+        inv_res = await tool_runner("search_inventory", {"query": user_msg, "limit": 5})
+
+        parts: list[str] = []
+        items = inv_res.get("items") or []
+        if items:
+            hdr = "**Gefundene Bestände:**" if is_de else "**Matching Inventory:**"
+            rows = [
+                f"- {it['name']} (`{it['code']}`): **{it['total_quantity']:g} {it['unit']}**"
+                for it in items
+            ]
+            parts.append(hdr + "\n" + "\n".join(rows))
+
+        hits = know_res.get("hits") or []
+        if hits:
+            hdr = "**Wissensdatenbank (FTS5):**" if is_de else "**Knowledge Base (FTS5):**"
+            rows = [f"- [{h['source_type'].upper()}] **{h['title']}** — {h['snippet']}" for h in hits]
+            parts.append(hdr + "\n" + "\n".join(rows))
+
+        if parts:
+            note = (
+                "*(Offline-Direktsuche aktiv — LLM-Endpunkt aktuell nicht erreichbar)*"
+                if is_de
+                else "*(Offline direct tool search — configured LLM endpoint is currently unreachable)*"
+            )
+            return "\n\n".join(parts) + f"\n\n{note}"
+
+        return (
+            "Der konfigurierte LLM-Endpunkt ist aktuell nicht erreichbar und die lokale Offline-Suche lieferte keine direkten Treffer."
+            if is_de
+            else "The configured LLM endpoint is currently unreachable and offline search returned no direct matches."
+        )

@@ -111,7 +111,29 @@
     </div>
   </div>
 
-  <!-- Row 5: Allow Guest Access (Kiosk Read-Only) -->
+  <!-- Row 5: Enable Kiosk RFID / NFC Badge Login (Default: Off) -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="kiosk-rfid-enabled" class="settings-row-title">{{ t("admin.kiosk_rfid_enabled_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.kiosk_rfid_enabled_hint") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="hidden" name="kiosk_rfid_enabled_present" value="1">
+      <label class="settings-switch" for="kiosk-rfid-enabled" aria-label="{{ t('admin.kiosk_rfid_enabled_label') }}">
+        <input
+          type="checkbox"
+          id="kiosk-rfid-enabled"
+          data-testid="kiosk-rfid-enabled-toggle"
+          name="kiosk_rfid_enabled"
+          value="true"
+          {% if kiosk_cfg.kiosk_rfid_enabled %}checked{% endif %}
+        >
+        <span class="settings-switch-track" aria-hidden="true"></span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Row 6: Allow Guest Access (Kiosk Read-Only) -->
   <div class="settings-row">
     <div class="settings-row-info">
       <label for="kiosk-allow-guest" class="settings-row-title">{{ t("admin.allow_guest_label") }}</label>

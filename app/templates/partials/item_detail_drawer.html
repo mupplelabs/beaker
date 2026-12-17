@@ -220,6 +220,12 @@
         </div>
       {% endif %}
 
+      {% if item.plugin_type == "filament" %}
+        {% include "partials/filament_controls.html" %}
+      {% elif item.plugin_type == "literature" %}
+        {% include "partials/literature_lending.html" %}
+      {% endif %}
+
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
       <div class="drawer-location-card">
         {% if summary.stocks %}
@@ -362,6 +368,20 @@
               <div class="drawer-spec-value" title="{{ attrs.get(f_key) or '—' }}">{{ attrs.get(f_key) or "—" }}</div>
             </div>
           {% endfor %}
+        {% elif item.plugin_type in ("filament", "literature") %}
+          {% for f_key in (
+            ["material", "brand", "color_name", "color_hex", "diameter_mm", "tare_weight_g", "net_weight_g", "temp_nozzle", "temp_bed", "ean", "rfid_uid"]
+            if item.plugin_type == "filament"
+            else ["isbn", "author", "publisher", "year", "pages", "language"]
+          ) %}
+            <div class="drawer-spec-cell">
+              <div class="drawer-spec-label">{{ t("plugins." ~ item.plugin_type ~ ".attributes." ~ f_key) }}</div>
+              <div class="drawer-spec-value" title="{{ attrs.get(f_key) or '—' }}">
+                {% if f_key == "color_hex" and attrs.get(f_key) %}<span class="color-dot" style="background: {{ attrs.get(f_key) }};"></span>{% endif %}
+                {{ attrs.get(f_key) or "—" }}
+              </div>
+            </div>
+          {% endfor %}
         {% else %}
           <div class="drawer-spec-cell">
             <div class="drawer-spec-label">MPN</div>
@@ -407,6 +427,11 @@
         {% endif %}
       </div>
 
+      {% if item.plugin_type == "electronics" %}
+        {% set pp = "drawer" %}
+        {% include "partials/procurement_panel.html" %}
+      {% endif %}
+
       {% if contextual_tools is defined and contextual_tools %}
         <!-- Contextual Domain Workbench Tools (Auto-surfaced via tool.yaml context_categories) -->
         <div class="wb-contextual-box" aria-label="{{ t('workbench.contextual_heading') }}">
@@ -416,15 +441,28 @@
           </div>
           <div class="wb-contextual-chips">
             {% for ctool in contextual_tools %}
-              <button
-                type="button"
-                class="btn wb-context-chip"
-                @click="openToolsDrawer('{{ ctool.id }}')"
-                title="{{ ctool.description }}"
-              >
-                {{ icon(ctool.icon, size=14) }}
-                <span>{{ ctool.name }}</span>
-              </button>
+              {% if ctool.id == "pcb_inspector" %}
+                <a
+                  href="/tools/pcb-inspector?item_id={{ item.id }}"
+                  data-tool-id="pcb_inspector"
+                  class="btn wb-context-chip"
+                  style="text-decoration: none;"
+                  title="{{ ctool.description }}"
+                >
+                  {{ icon(ctool.icon, size=14) }}
+                  <span>{{ ctool.name }}</span>
+                </a>
+              {% else %}
+                <button
+                  type="button"
+                  class="btn wb-context-chip"
+                  @click="openToolsDrawer('{{ ctool.id }}')"
+                  title="{{ ctool.description }}"
+                >
+                  {{ icon(ctool.icon, size=14) }}
+                  <span>{{ ctool.name }}</span>
+                </button>
+              {% endif %}
             {% endfor %}
           </div>
         </div>

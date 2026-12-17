@@ -1,0 +1,689 @@
+"""Bambu Lab AMS / RFID Spool & Print Consumption Integration (#17).
+
+Opt-in (`BAMBU_ENABLED=false` default), runtime-configurable in `/admin` (`SystemSetting`:
+`bambu.enabled`, `bambu.host`, `bambu.port`, `bambu.serial`, `bambu.access_code`, `bambu.tls`).
+
+Features:
+- Parses Bambu Lab MQTT `device/<serial>/report` payloads (AMS Slots 1–4, material, color,
+  RFID UID, remaining %, and print job completion states).
+- Matches detected spools against `Item(plugin_type="filament")` by `rfid_uid` first, falling
+  back to normalized `material` + `color_hex` / `color_name` tag metadata.
+- Automatically deducts estimated filament consumption from the item's net remaining weight
+  (recording a `StockTransaction` with `TransactionReason.USAGE`).
+- Stores a compact AMS Slot 1–4 status snapshot for the Filament Dashboard Widget and `/admin`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from dataclasses import asdict, dataclass, field
+from typing import Any, Awaitable, Callable
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_session_factory
+from app.models import Item, ItemStock, RestockStatus, TransactionReason, User
+from app.models.entities import utcnow
+from app.services.filament_service import FilamentService
+from app.services.integrations._mqtt import MqttTransportError, mqtt_poll_single_report
+from app.services.integrations.home_assistant_service import HomeAssistantService
+from app.services.inventory_service import InventoryService
+from app.services.settings_service import SettingsService
+from plugins.filament.schema import apply_consumption, normalize_hex, normalize_material
+
+logger = logging.getLogger(__name__)
+
+BAMBU_MQTT_TIMEOUT_SECONDS = 3.0
+DEFAULT_SPOOL_CAPACITY_G = 1000.0
+MIN_DEDUCTION_THRESHOLD_G = 1.0
+
+MqttPollerFn = Callable[..., Awaitable[str]]
+
+
+def _clean_rfid_uid(raw: Any) -> str:
+    clean = re.sub(r"[^0-9A-Fa-f]", "", str(raw or "")).upper()
+    if not clean or set(clean) == {"0"} or len(clean) < 4:
+        return ""
+    return clean
+
+
+@dataclass
+class AmsSlotStatus:
+    slot: int  # 1..4
+    ams_id: int = 0
+    tray_id: int = 0
+    empty: bool = True
+    rfid_uid: str = ""
+    material: str = ""
+    color_hex: str = ""
+    color_name: str = ""
+    remain_pct: int | None = None
+    spool_capacity_g: float = DEFAULT_SPOOL_CAPACITY_G
+    estimated_remaining_g: float | None = None
+    used_g: float | None = None
+    temp_nozzle: str = ""
+    temp_bed: str = ""
+    matched_item_id: int | None = None
+    matched_item_code: str = ""
+    matched_item_name: str = ""
+    current_net_g: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class AmsStatusSnapshot:
+    serial: str = ""
+    gcode_state: str = "IDLE"
+    active_slot: int | None = None
+    job_id: str = ""
+    job_used_g: float | None = None
+    slots: list[AmsSlotStatus] = field(default_factory=list)
+    deductions: list[dict[str, Any]] = field(default_factory=list)
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "serial": self.serial,
+            "gcode_state": self.gcode_state,
+            "active_slot": self.active_slot,
+            "job_id": self.job_id,
+            "job_used_g": self.job_used_g,
+            "slots": [s.to_dict() for s in self.slots],
+            "deductions": list(self.deductions),
+            "updated_at": self.updated_at,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "AmsStatusSnapshot":
+        raw_slots = raw.get("slots") if isinstance(raw.get("slots"), list) else []
+        slots: list[AmsSlotStatus] = []
+        for s in raw_slots:
+            if not isinstance(s, dict):
+                continue
+            try:
+                slots.append(
+                    AmsSlotStatus(
+                        slot=int(s.get("slot", 1)),
+                        ams_id=int(s.get("ams_id", 0)),
+                        tray_id=int(s.get("tray_id", 0)),
+                        empty=bool(s.get("empty", False)),
+                        rfid_uid=str(s.get("rfid_uid") or ""),
+                        material=str(s.get("material") or ""),
+                        color_hex=str(s.get("color_hex") or ""),
+                        color_name=str(s.get("color_name") or ""),
+                        remain_pct=(
+                            int(s["remain_pct"]) if s.get("remain_pct") is not None else None
+                        ),
+                        spool_capacity_g=float(
+                            s.get("spool_capacity_g") or DEFAULT_SPOOL_CAPACITY_G
+                        ),
+                        estimated_remaining_g=(
+                            float(s["estimated_remaining_g"])
+                            if s.get("estimated_remaining_g") is not None
+                            else None
+                        ),
+                        used_g=float(s["used_g"]) if s.get("used_g") is not None else None,
+                        temp_nozzle=str(s.get("temp_nozzle") or ""),
+                        temp_bed=str(s.get("temp_bed") or ""),
+                        matched_item_id=(
+                            int(s["matched_item_id"])
+                            if s.get("matched_item_id") is not None
+                            else None
+                        ),
+                        matched_item_code=str(s.get("matched_item_code") or ""),
+                        matched_item_name=str(s.get("matched_item_name") or ""),
+                        current_net_g=(
+                            float(s["current_net_g"])
+                            if s.get("current_net_g") is not None
+                            else None
+                        ),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+        return cls(
+            serial=str(raw.get("serial") or ""),
+            gcode_state=str(raw.get("gcode_state") or "IDLE"),
+            active_slot=int(raw["active_slot"]) if raw.get("active_slot") is not None else None,
+            job_id=str(raw.get("job_id") or ""),
+            job_used_g=float(raw["job_used_g"]) if raw.get("job_used_g") is not None else None,
+            slots=slots,
+            deductions=list(raw.get("deductions") or []),
+            updated_at=str(raw.get("updated_at") or ""),
+        )
+
+
+class BambuService:
+    """Bambu Lab AMS spool synchronization, consumption deduction, and optional MQTT polling."""
+
+    _mqtt_poller_override: MqttPollerFn | None = None
+    _listener_task: asyncio.Task[None] | None = None
+    _stop_event: asyncio.Event | None = None
+
+    @classmethod
+    def set_test_overrides(cls, *, mqtt_poller: MqttPollerFn | None = None) -> None:
+        cls._mqtt_poller_override = mqtt_poller
+
+    @staticmethod
+    def parse_ams_report(payload: str | bytes | dict[str, Any], *, serial: str = "") -> AmsStatusSnapshot:
+        """Parse a Bambu Lab MQTT `print` report or simplified AMS JSON event into Slots 1–4."""
+        if isinstance(payload, (str, bytes)):
+            text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
+            data = json.loads(text)
+        elif isinstance(payload, dict):
+            data = payload
+        else:
+            raise ValueError("Invalid Bambu Lab payload")
+
+        root = data.get("print") if isinstance(data.get("print"), dict) else data
+        gcode_state = str(root.get("gcode_state") or data.get("gcode_state") or "IDLE").upper()
+        job_id = str(
+            root.get("subtask_id")
+            or root.get("job_id")
+            or root.get("task_id")
+            or data.get("job_id")
+            or ""
+        ).strip()
+
+        raw_job_used = (
+            root.get("filament_used_g")
+            if root.get("filament_used_g") is not None
+            else (
+                root.get("used_weight_g")
+                if root.get("used_weight_g") is not None
+                else data.get("used_weight_g")
+            )
+        )
+        job_used_g: float | None = None
+        if raw_job_used is not None:
+            try:
+                val = float(raw_job_used)
+                if val > 0:
+                    job_used_g = round(val, 1)
+            except (TypeError, ValueError):
+                job_used_g = None
+
+        ams_block = root.get("ams")
+        tray_now_raw = None
+        raw_trays_by_slot: dict[int, tuple[int, int, dict[str, Any]]] = {}
+
+        if isinstance(ams_block, dict):
+            tray_now_raw = ams_block.get("tray_now", root.get("tray_tar"))
+            ams_units = ams_block.get("ams") if isinstance(ams_block.get("ams"), list) else []
+            for unit in ams_units:
+                if not isinstance(unit, dict):
+                    continue
+                try:
+                    ams_id = int(unit.get("id", 0))
+                except (TypeError, ValueError):
+                    ams_id = 0
+                if ams_id != 0:
+                    continue  # Primary 4-slot AMS unit (Slots 1–4)
+                for tray in unit.get("tray") or []:
+                    if not isinstance(tray, dict):
+                        continue
+                    try:
+                        tray_id = int(tray.get("id", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= tray_id <= 3:
+                        raw_trays_by_slot[tray_id + 1] = (ams_id, tray_id, tray)
+        elif isinstance(ams_block, list):
+            for idx, tray in enumerate(ams_block[:4]):
+                if isinstance(tray, dict):
+                    slot_num = int(tray.get("slot") or (idx + 1))
+                    if 1 <= slot_num <= 4:
+                        raw_trays_by_slot[slot_num] = (0, slot_num - 1, tray)
+
+        if not raw_trays_by_slot and isinstance(root.get("slots"), list):
+            for idx, tray in enumerate(root["slots"][:4]):
+                if isinstance(tray, dict):
+                    slot_num = int(tray.get("slot") or (idx + 1))
+                    if 1 <= slot_num <= 4:
+                        raw_trays_by_slot[slot_num] = (0, slot_num - 1, tray)
+
+        if tray_now_raw is None:
+            tray_now_raw = root.get("active_slot")
+            active_slot: int | None = None
+            if tray_now_raw is not None:
+                try:
+                    s_int = int(tray_now_raw)
+                    active_slot = s_int if 1 <= s_int <= 4 else None
+                except (TypeError, ValueError):
+                    active_slot = None
+        else:
+            active_slot = None
+            try:
+                t_int = int(tray_now_raw)
+                if 0 <= t_int <= 3:
+                    active_slot = t_int + 1
+            except (TypeError, ValueError):
+                active_slot = None
+
+        slots: list[AmsSlotStatus] = []
+        for slot_num in range(1, 5):
+            if slot_num not in raw_trays_by_slot:
+                slots.append(AmsSlotStatus(slot=slot_num, tray_id=slot_num - 1, empty=True))
+                continue
+            ams_id, tray_id, tray = raw_trays_by_slot[slot_num]
+            uid = _clean_rfid_uid(
+                tray.get("tag_uid") or tray.get("tray_uid") or tray.get("rfid_uid")
+            )
+            raw_type = str(tray.get("tray_type") or tray.get("material") or "").strip()
+            mat = normalize_material(raw_type) or raw_type.upper()
+            hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
+            c_name = str(tray.get("tray_sub_brands") or tray.get("color_name") or "").strip()
+
+            remain_pct: int | None = None
+            raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
+            if raw_rem is not None:
+                try:
+                    r_int = int(float(raw_rem))
+                    if 0 <= r_int <= 100:
+                        remain_pct = r_int
+                except (TypeError, ValueError):
+                    remain_pct = None
+
+            capacity_g = DEFAULT_SPOOL_CAPACITY_G
+            raw_cap = tray.get("tray_weight") or tray.get("spool_capacity_g")
+            if raw_cap is not None:
+                try:
+                    c_val = float(raw_cap)
+                    if 50.0 <= c_val <= 10000.0:
+                        capacity_g = c_val
+                except (TypeError, ValueError):
+                    pass
+
+            est_rem_g = (
+                round(capacity_g * (remain_pct / 100.0), 1) if remain_pct is not None else None
+            )
+
+            slot_used_g: float | None = None
+            if tray.get("used_g") is not None:
+                try:
+                    u_val = float(tray["used_g"])
+                    if u_val > 0:
+                        slot_used_g = round(u_val, 1)
+                except (TypeError, ValueError):
+                    slot_used_g = None
+
+            noz_min = str(tray.get("nozzle_temp_min") or "").strip()
+            noz_max = str(tray.get("nozzle_temp_max") or "").strip()
+            temp_nozzle = (
+                f"{noz_min}-{noz_max}"
+                if (noz_min and noz_max)
+                else str(tray.get("temp_nozzle") or "")
+            )
+            temp_bed = str(tray.get("bed_temp") or tray.get("temp_bed") or "").strip()
+
+            is_empty = not bool(uid or mat or hx)
+            slots.append(
+                AmsSlotStatus(
+                    slot=slot_num,
+                    ams_id=ams_id,
+                    tray_id=tray_id,
+                    empty=is_empty,
+                    rfid_uid=uid,
+                    material=mat,
+                    color_hex=hx,
+                    color_name=c_name,
+                    remain_pct=remain_pct,
+                    spool_capacity_g=capacity_g,
+                    estimated_remaining_g=est_rem_g,
+                    used_g=slot_used_g,
+                    temp_nozzle=temp_nozzle,
+                    temp_bed=temp_bed,
+                )
+            )
+
+        return AmsStatusSnapshot(
+            serial=serial or str(data.get("serial") or root.get("serial") or ""),
+            gcode_state=gcode_state,
+            active_slot=active_slot,
+            job_id=job_id,
+            job_used_g=job_used_g,
+            slots=slots,
+            updated_at=utcnow().isoformat(),
+        )
+
+    @staticmethod
+    def match_spool_to_item(
+        slot: AmsSlotStatus,
+        candidates: list[tuple[Item, float]],
+    ) -> tuple[Item, float] | None:
+        """Match an AMS tray to a `filament` Item by `rfid_uid` first, then `material` + color metadata."""
+        if slot.empty:
+            return None
+
+        if slot.rfid_uid:
+            for item, net_g in candidates:
+                item_uid = _clean_rfid_uid((item.attributes or {}).get("rfid_uid"))
+                if item_uid and item_uid == slot.rfid_uid:
+                    return (item, net_g)
+
+        slot_mat = normalize_material(slot.material) or slot.material.strip().upper()
+        slot_hex = normalize_hex(slot.color_hex) or ""
+        slot_cname = slot.color_name.strip().lower()
+        if not slot_mat:
+            return None
+
+        meta_matches: list[tuple[Item, float]] = []
+        for item, net_g in candidates:
+            attrs = item.attributes or {}
+            item_mat = normalize_material(attrs.get("material")) or str(
+                attrs.get("material") or ""
+            ).strip().upper()
+            if item_mat != slot_mat:
+                continue
+            item_hex = normalize_hex(attrs.get("color_hex")) or ""
+            item_cname = str(attrs.get("color_name") or "").strip().lower()
+            if slot_hex and item_hex and slot_hex == item_hex:
+                meta_matches.append((item, net_g))
+            elif slot_cname and item_cname and (
+                slot_cname == item_cname or slot_cname in item_cname or item_cname in slot_cname
+            ):
+                meta_matches.append((item, net_g))
+            elif not slot_hex and not slot_cname:
+                meta_matches.append((item, net_g))
+
+        if not meta_matches:
+            return None
+        meta_matches.sort(key=lambda pair: (0 if pair[1] > 0 else 1, pair[0].id or 0))
+        return meta_matches[0]
+
+    @staticmethod
+    async def _resolve_actor_user_id(session: AsyncSession, preferred_id: int | None) -> int:
+        if preferred_id and preferred_id > 0:
+            return preferred_id
+        user = (
+            await session.execute(
+                select(User).where(User.is_active == True).order_by(User.id.asc())  # noqa: E712
+            )
+        ).scalars().first()
+        return int(user.id) if (user and user.id) else 1
+
+    @staticmethod
+    async def _current_item_net(session: AsyncSession, item: Item) -> tuple[float, int | None]:
+        stocks = list(
+            (
+                await session.execute(
+                    select(ItemStock).where(ItemStock.item_id == item.id).order_by(ItemStock.id)
+                )
+            ).scalars()
+        )
+        if stocks:
+            return float(stocks[0].quantity or 0.0), stocks[0].storage_location_id
+        return float(item.unassigned_quantity or 0.0), None
+
+    @classmethod
+    async def _consume_bambu_filament(
+        cls,
+        session: AsyncSession,
+        item: Item,
+        *,
+        grams: float,
+        slot_num: int,
+        user_id: int,
+        job_id: str = "",
+    ) -> float:
+        """Deduct `grams` from `item` stock & `net_weight_g`, recording a `StockTransaction`."""
+        current, loc_id = await cls._current_item_net(session, item)
+        new_net = apply_consumption(current, grams)
+        actual_delta = round(new_net - current, 1)
+        if actual_delta >= 0:
+            return current
+
+        note_suffix = f" [job {job_id}]" if job_id else ""
+        tx_note = f"Bambu AMS Slot {slot_num} ({actual_delta:g} g){note_suffix}"[:255]
+
+        if loc_id is not None:
+            await InventoryService.adjust_stock(
+                session,
+                item_id=int(item.id),  # type: ignore[arg-type]
+                storage_location_id=loc_id,
+                user_id=user_id,
+                delta=actual_delta,
+                reason=TransactionReason.USAGE,
+                note=tx_note,
+            )
+        else:
+            await InventoryService.adjust_unassigned_stock(
+                session,
+                item_id=int(item.id),  # type: ignore[arg-type]
+                delta=actual_delta,
+            )
+
+        await session.refresh(item)
+        attrs = dict(item.attributes or {})
+        attrs["net_weight_g"] = new_net
+        tare = attrs.get("tare_weight_g")
+        if tare not in (None, ""):
+            try:
+                attrs["gross_weight_g"] = round(new_net + float(tare), 1)
+            except (TypeError, ValueError):
+                pass
+        item.attributes = attrs
+        if new_net <= float(item.min_quantity or 0.0) and item.restock_status == RestockStatus.OK:
+            item.restock_status = RestockStatus.NEEDED
+            HomeAssistantService.schedule_event(
+                "low_stock",
+                {
+                    "item_id": item.id,
+                    "item_code": item.code or "",
+                    "item_name": item.name,
+                    "quantity": new_net,
+                    "min_quantity": item.min_quantity,
+                    "unit": item.unit,
+                },
+            )
+        item.updated_at = utcnow()
+        session.add(item)
+        await session.commit()
+        return new_net
+
+    @classmethod
+    async def process_event(
+        cls,
+        session: AsyncSession,
+        payload: str | bytes | dict[str, Any],
+        *,
+        actor_user_id: int | None = None,
+        force_enabled: bool = False,
+    ) -> AmsStatusSnapshot:
+        """Parse an AMS report, match spools, deduct filament consumption, and persist AMS snapshot."""
+        cfg = await SettingsService.get_effective_bambu_config(session)
+        if not cfg.enabled and not force_enabled:
+            raise RuntimeError("Bambu Lab integration is disabled")
+
+        snapshot = cls.parse_ams_report(payload, serial=cfg.serial)
+        user_id = await cls._resolve_actor_user_id(session, actor_user_id)
+
+        rows = await SettingsService.get_all_db_rows(session)
+        processed_jobs: list[str] = []
+        if "bambu.processed_jobs" in rows and isinstance(
+            rows["bambu.processed_jobs"].value_json, list
+        ):
+            processed_jobs = [str(j) for j in rows["bambu.processed_jobs"].value_json if j]
+
+        filament_items = list(
+            (
+                await session.execute(
+                    select(Item).where(Item.plugin_type == "filament").order_by(Item.id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        candidates: list[tuple[Item, float]] = []
+        for it in filament_items:
+            net_g, _ = await cls._current_item_net(session, it)
+            candidates.append((it, net_g))
+
+        job_already_done = bool(snapshot.job_id and snapshot.job_id in processed_jobs)
+        deducted_item_ids: set[int] = set()
+
+        for slot in snapshot.slots:
+            matched = cls.match_spool_to_item(slot, candidates)
+            if matched is None:
+                continue
+            item, current_net = matched
+            assert item.id is not None
+            slot.matched_item_id = item.id
+            slot.matched_item_code = item.code or f"ITM-{item.id}"
+            slot.matched_item_name = item.name
+            slot.current_net_g = current_net
+
+            consumed_g = 0.0
+            # 1) Explicit per-slot or print-job completion weight deduction
+            if slot.used_g and slot.used_g > 0 and not job_already_done:
+                consumed_g = slot.used_g
+            elif (
+                snapshot.job_used_g
+                and snapshot.job_used_g > 0
+                and snapshot.gcode_state in ("FINISH", "FINISHED", "COMPLETED")
+                and (snapshot.active_slot == slot.slot or snapshot.active_slot is None)
+                and not job_already_done
+                and not deducted_item_ids
+            ):
+                consumed_g = snapshot.job_used_g
+            # 2) AMS RFID remain-% delta deduction against current net weight
+            elif (
+                slot.estimated_remaining_g is not None
+                and item.id not in deducted_item_ids
+                and (current_net - slot.estimated_remaining_g) >= MIN_DEDUCTION_THRESHOLD_G
+            ):
+                consumed_g = round(current_net - slot.estimated_remaining_g, 1)
+
+            if consumed_g >= MIN_DEDUCTION_THRESHOLD_G:
+                new_net = await cls._consume_bambu_filament(
+                    session,
+                    item,
+                    grams=consumed_g,
+                    slot_num=slot.slot,
+                    user_id=user_id,
+                    job_id=snapshot.job_id,
+                )
+                slot.current_net_g = new_net
+                deducted_item_ids.add(item.id)
+                candidates = [
+                    (cand_it, new_net if cand_it.id == item.id else cand_net)
+                    for cand_it, cand_net in candidates
+                ]
+                snapshot.deductions.append(
+                    {
+                        "slot": slot.slot,
+                        "item_id": item.id,
+                        "item_name": item.name,
+                        "consumed_g": round(consumed_g, 1),
+                        "remaining_net_g": new_net,
+                    }
+                )
+
+        updates: dict[str, Any] = {"bambu.last_ams_state": snapshot.to_dict()}
+        if snapshot.job_id and snapshot.deductions and not job_already_done:
+            processed_jobs.append(snapshot.job_id)
+            updates["bambu.processed_jobs"] = processed_jobs[-50:]
+
+        await SettingsService.update_many(session, updates, user_id=actor_user_id)
+        return snapshot
+
+    @classmethod
+    async def get_last_ams_snapshot(
+        cls,
+        session: AsyncSession,
+        *,
+        include_when_disabled: bool = False,
+    ) -> AmsStatusSnapshot | None:
+        cfg = await SettingsService.get_effective_bambu_config(session)
+        if not cfg.enabled and not include_when_disabled:
+            return None
+        rows = await SettingsService.get_all_db_rows(session)
+        if "bambu.last_ams_state" not in rows:
+            return None
+        raw = rows["bambu.last_ams_state"].value_json
+        if not isinstance(raw, dict):
+            return None
+        return AmsStatusSnapshot.from_dict(raw)
+
+    @classmethod
+    async def poll_printer_once(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_user_id: int | None = None,
+        force: bool = False,
+    ) -> AmsStatusSnapshot:
+        """Connect to the configured Bambu Lab MQTT broker (`bblp`), request `pushall`, and sync AMS."""
+        cfg = await SettingsService.get_effective_bambu_config(session)
+        if not cfg.enabled and not force:
+            raise MqttTransportError("Bambu Lab integration is disabled")
+        if not cfg.is_configured:
+            raise MqttTransportError("Bambu Lab host and printer serial are required")
+
+        poller = cls._mqtt_poller_override or mqtt_poll_single_report
+        pushall_req = json.dumps(
+            {"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "push_target": 1}}
+        )
+        raw_report = await poller(
+            host=cfg.host,
+            port=cfg.port,
+            subscribe_topic=f"device/{cfg.serial}/report",
+            request_topic=f"device/{cfg.serial}/request",
+            request_payload=pushall_req,
+            username="bblp",
+            password=cfg.access_code,
+            use_tls=cfg.tls,
+            timeout=BAMBU_MQTT_TIMEOUT_SECONDS,
+        )
+        return await cls.process_event(
+            session,
+            raw_report,
+            actor_user_id=actor_user_id,
+            force_enabled=force,
+        )
+
+    @classmethod
+    def start_background_listener(cls, poll_interval_seconds: float = 60.0) -> asyncio.Task[None]:
+        if cls._listener_task is not None and not cls._listener_task.done():
+            return cls._listener_task
+        cls._stop_event = asyncio.Event()
+        cls._listener_task = asyncio.create_task(cls._listener_loop(poll_interval_seconds))
+        return cls._listener_task
+
+    @classmethod
+    async def stop_background_listener(cls) -> None:
+        if cls._stop_event is not None:
+            cls._stop_event.set()
+        if cls._listener_task is not None:
+            cls._listener_task.cancel()
+            try:
+                await cls._listener_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            cls._listener_task = None
+
+    @classmethod
+    async def _listener_loop(cls, interval: float) -> None:
+        assert cls._stop_event is not None
+        while not cls._stop_event.is_set():
+            try:
+                await asyncio.wait_for(cls._stop_event.wait(), timeout=max(10.0, interval))
+                break
+            except (TimeoutError, asyncio.TimeoutError):
+                pass
+            try:
+                factory = get_session_factory()
+                async with factory() as session:
+                    cfg = await SettingsService.get_effective_bambu_config(session)
+                    if cfg.enabled and cfg.is_configured:
+                        await cls.poll_printer_once(session)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.debug("Bambu background poll skipped/failed (non-blocking): %s", exc)

@@ -282,9 +282,7 @@ async def _build_wiki_sidebar_state(
     if norm_type and norm_type not in valid_slugs:
         alt_norm = slugify_wiki_category(norm_type, fallback="")
         norm_type = alt_norm if alt_norm in valid_slugs else ""
-    norm_source = source.strip().lower()
-    if norm_source not in ("wiki", "user_guide"):
-        norm_source = ""
+    norm_source = WikiIndexService.normalize_knowledge_source_type(source) or ""
     clean_tag = tag.strip()
 
     all_tags = await WikiIndexService.list_all_tags(session, current_user=current_user)

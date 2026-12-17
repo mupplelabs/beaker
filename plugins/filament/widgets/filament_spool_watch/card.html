@@ -1,0 +1,61 @@
+<section class="panel dash-widget-card" data-plugin-widget="filament_spool_watch">
+  <div class="dash-widget-header">
+    <div>
+      <h2 class="dash-widget-title">
+        {{ icon("package", size=17) }}
+        <span>{{ widget_name }}</span>
+      </h2>
+      <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
+    </div>
+    <a href="/inventory?domain=filament" class="btn btn-icon-compact" title="{{ t('nav.domain_filaments') }}">
+      {{ icon("arrow-up-right", size=17) }}
+    </a>
+  </div>
+  <div class="dash-mini-metrics">
+    <div class="dash-mini-stat"><span class="dash-mini-label">Spools</span><strong class="mono">{{ spool_total }}</strong></div>
+    <div class="dash-mini-stat"><span class="dash-mini-label">kg</span><strong class="mono">{{ spool_total_kg }}</strong></div>
+    <div class="dash-mini-stat"><span class="dash-mini-label">&lt; {{ low_spool_g }} g</span><strong class="mono" style="{{ 'color: var(--amber);' if spool_low_count > 0 else '' }}">{{ spool_low_count }}</strong></div>
+  </div>
+  {% if ams_snapshot and ams_snapshot.slots %}
+    <div style="margin-top: 10px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;" data-testid="filament-ams-slots">
+      {% for slot in ams_snapshot.slots %}
+        <div style="padding: 6px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); font-size: 0.74rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <span class="mono" style="color: var(--text-secondary);">S{{ slot.slot }}</span>
+            {% if not slot.empty and slot.color_hex %}
+              <span class="color-dot" style="background: {{ slot.color_hex }};"></span>
+            {% endif %}
+          </div>
+          {% if not slot.empty %}
+            <div class="mono" style="font-weight: 700; color: var(--text-bright); margin-top: 2px;">{{ slot.material or "—" }}</div>
+            <div class="mono" style="font-size: 0.7rem; color: var(--text-secondary);">
+              {% if slot.current_net_g is not none %}
+                {{ slot.current_net_g | round(0) | int }}g
+              {% elif slot.remain_pct is not none %}
+                {{ slot.remain_pct }}%
+              {% else %}
+                —
+              {% endif %}
+            </div>
+          {% else %}
+            <div class="mono" style="color: var(--text-secondary); margin-top: 2px;">Empty</div>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if spool_alerts %}
+    <div class="dash-compact-list" style="margin-top: 10px;">
+      {% for s in spool_alerts %}
+        {% set a = s.item.attributes or {} %}
+        <a href="/items/{{ s.item.id }}" class="dash-compact-row">
+          <span style="font-weight: 600; color: var(--text-bright);">
+            {% if a.get("color_hex") %}<span class="color-dot" style="background: {{ a.get('color_hex') }};"></span>{% endif %}
+            {{ s.item.name }}
+          </span>
+          <span class="badge badge-warn mono">{{ s.total_quantity | qty }} g</span>
+        </a>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>

@@ -1,0 +1,359 @@
+"""Phase 3B domain plugin routes: Filament (#28) and Literature (#30)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Any
+
+import re
+
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_session
+from app.models import Item, ItemPreviewMode
+from app.routers.views import _render_item_drawer_response
+from app.services import (
+    CurrentUserContext,
+    enforce_plugin_write_access,
+    require_permission,
+)
+from app.services.filament_service import FilamentService
+from app.services.literature_service import (
+    LendingError,
+    LiteratureLendingService,
+    LiteratureLookupService,
+)
+from app.services import InventoryService
+from app.services.image_service import ImageService
+from plugins.filament.schema import (
+    DEFAULT_DIAMETER_MM,
+    MATERIALS,
+    QUICK_CONSUME_GRAMS,
+    compute_net_weight,
+    extract_filament_attributes_from_text,
+    lookup_ean,
+    normalize_hex,
+    normalize_material,
+    parse_rfid_payload,
+)
+
+router = APIRouter(tags=["domain-plugins"])
+
+
+@lru_cache
+def get_literature_lookup_service() -> LiteratureLookupService:
+    return LiteratureLookupService()
+
+
+async def _item_for(session: AsyncSession, current_user: CurrentUserContext, item_id: int, domain: str) -> Item:
+    item = await session.get(Item, item_id)
+    if item is None or item.plugin_type != domain:
+        raise HTTPException(status_code=404, detail="Item not found")
+    await enforce_plugin_write_access(session, current_user, domain)
+    return item
+
+
+async def _respond(
+    request: Request, session: AsyncSession, current_user: CurrentUserContext, item_id: int
+) -> Response:
+    if request.headers.get("HX-Request") == "true":
+        resp = await _render_item_drawer_response(request, session, current_user, item_id)
+        resp.headers["HX-Trigger"] = "beakerItemUpdated"
+        return resp
+    from urllib.parse import urlsplit
+
+    ref_path = urlsplit(request.headers.get("referer") or "")
+    target = f"{ref_path.path}?{ref_path.query}" if ref_path.path.startswith("/") and ref_path.query else ref_path.path
+    return RedirectResponse(url=target if target.startswith("/") else f"/items/{item_id}", status_code=303)
+
+
+# ------------------------------------------------------------------ Filament (#28)
+@router.post("/items/{item_id}/filament/consume")
+async def filament_consume(
+    item_id: int,
+    request: Request,
+    grams: float = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> Response:
+    await _item_for(session, current_user, item_id, "filament")
+    if grams <= 0 or grams > 10000:
+        raise HTTPException(status_code=422, detail="grams must be between 0 and 10000")
+    try:
+        await FilamentService.consume(session, item_id=item_id, grams=grams, user_id=current_user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/filament/weigh")
+async def filament_weigh(
+    item_id: int,
+    request: Request,
+    gross_g: float = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> Response:
+    await _item_for(session, current_user, item_id, "filament")
+    try:
+        await FilamentService.weigh(session, item_id=item_id, gross_g=gross_g, user_id=current_user.id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.get("/api/v1/filament/ean/{ean}")
+async def filament_ean_lookup(
+    ean: str,
+    hint: str = "",
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    return JSONResponse(lookup_ean(ean, hint_text=hint))
+
+
+@router.post("/api/v1/filament/rfid/parse")
+async def filament_rfid_parse(
+    payload: Any = Body(..., embed=True),
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    return JSONResponse(parse_rfid_payload(payload))
+
+
+@router.get("/api/v1/filament/parse-text")
+async def filament_parse_text(
+    text: str = "",
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    """Offline label-text fallback (no LLM): heuristic attribute extraction."""
+    return JSONResponse({"attributes": extract_filament_attributes_from_text(text[:2000])})
+
+
+def _f(raw: str) -> float | None:
+    try:
+        return float(raw.replace(",", ".")) if raw.strip() else None
+    except ValueError:
+        return None
+
+
+def _created_response(request: Request, item_id: int) -> Response:
+    url = f"/items/{item_id}?saved=1"
+    if request.headers.get("HX-Request") == "true":
+        return Response(status_code=204, headers={"HX-Redirect": url})
+    return RedirectResponse(url=url, status_code=303)
+
+
+async def _read_photo(photo: UploadFile | None) -> str | None:
+    if photo is None or not photo.filename:
+        return None
+    blob = await photo.read()
+    if not blob:
+        return None
+    try:
+        return ImageService.finalize_item_image(new_upload_bytes=blob)
+    except Exception:
+        return None
+
+
+_FILAMENT_SLUGS = {
+    "PLA": "filament.pla",
+    "PETG": "filament.petg",
+    "ABS": "filament.abs_asa",
+    "ASA": "filament.abs_asa",
+    "TPU": "filament.tpu",
+    "PA": "filament.engineering",
+    "PC": "filament.engineering",
+}
+
+
+@router.post("/items/capture/filament")
+async def capture_filament_spool(
+    request: Request,
+    name: str = Form(default=""),
+    brand: str = Form(default=""),
+    material: str = Form(default=""),
+    color_name: str = Form(default=""),
+    color_hex: str = Form(default=""),
+    diameter_mm: str = Form(default=""),
+    tare_weight_g: str = Form(default=""),
+    gross_weight_g: str = Form(default=""),
+    net_weight_g: str = Form(default=""),
+    temp_nozzle: str = Form(default=""),
+    temp_bed: str = Form(default=""),
+    ean: str = Form(default=""),
+    rfid_uid: str = Form(default=""),
+    storage_location_id: str = Form(default=""),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    """Direct spool capture without any LLM call (Issue #28)."""
+    await enforce_plugin_write_access(session, current_user, "filament")
+    mat = normalize_material(material)
+    if material.strip() and mat is None:
+        raise HTTPException(status_code=422, detail=f"material must be one of {', '.join(MATERIALS)}")
+    tare, gross, net = _f(tare_weight_g), _f(gross_weight_g), _f(net_weight_g)
+    if gross is not None and tare is not None:
+        net = compute_net_weight(gross, tare)
+    if net is None or net < 0:
+        raise HTTPException(status_code=422, detail="Provide gross + tare weight or a net weight")
+    attrs: dict[str, Any] = {
+        "material": mat,
+        "brand": brand.strip() or None,
+        "color_name": color_name.strip() or None,
+        "color_hex": normalize_hex(color_hex),
+        "diameter_mm": _f(diameter_mm) or DEFAULT_DIAMETER_MM,
+        "tare_weight_g": tare,
+        "gross_weight_g": gross if gross is not None else (round(net + tare, 1) if tare is not None else None),
+        "net_weight_g": net,
+        "temp_nozzle": temp_nozzle.strip() or None,
+        "temp_bed": temp_bed.strip() or None,
+        "ean": re.sub(r"\D", "", ean) or None,
+        "rfid_uid": re.sub(r"[^0-9A-Fa-f]", "", rfid_uid).upper() or None,
+    }
+    attrs = {k: v for k, v in attrs.items() if v is not None}
+    auto_name = " ".join(
+        p for p in (attrs.get("brand"), mat, attrs.get("color_name"), f"{attrs['diameter_mm']:g} mm") if p
+    )
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    item = await InventoryService.create_item(
+        session,
+        name=(name.strip() or auto_name or "Filament spool")[:200],
+        user_id=current_user.id,
+        plugin_type="filament",
+        category_slug=_FILAMENT_SLUGS.get(mat or "", "filament"),
+        allow_create_category=False,
+        unit="g",
+        storage_location_id=loc_int,
+        initial_quantity=net,
+        attributes=attrs,
+        image_path=(img := await _read_photo(photo)),
+        preview_mode=ItemPreviewMode.UPLOAD if img else ItemPreviewMode.FOOTPRINT,
+    )
+    return _created_response(request, item.id)
+
+
+@router.get("/api/v1/filament/quick-grams")
+async def filament_quick_grams(
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    return JSONResponse({"grams": list(QUICK_CONSUME_GRAMS)})
+
+
+# ------------------------------------------------------------------ Literature (#30)
+@router.get("/api/v1/literature/isbn/{isbn}")
+async def literature_isbn_lookup(
+    isbn: str,
+    _user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> JSONResponse:
+    svc = get_literature_lookup_service()
+    from app.services.literature_service import normalize_isbn
+
+    if normalize_isbn(isbn) is None:
+        raise HTTPException(status_code=422, detail="Invalid ISBN")
+    meta = await svc.lookup(isbn)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="ISBN not found")
+    cover_local = f"/uploads/{meta['cover_path']}" if meta.get("cover_path") else None
+    return JSONResponse(
+        {**meta, "cover_local_url": cover_local, "attributes": LiteratureLookupService.to_item_attributes(meta)}
+    )
+
+
+_COVER_RE = re.compile(r"^covers/\d{13}\.jpg$")
+
+
+@router.post("/items/capture/literature")
+async def capture_literature_book(
+    request: Request,
+    title: str = Form(...),
+    isbn: str = Form(default=""),
+    author: str = Form(default=""),
+    publisher: str = Form(default=""),
+    year: str = Form(default=""),
+    pages: str = Form(default=""),
+    language: str = Form(default=""),
+    cover_path: str = Form(default=""),
+    storage_location_id: str = Form(default=""),
+    initial_quantity: float = Form(default=1.0),
+    photo: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    """Save a book from ISBN lookup or manual entry without any LLM call (Issue #30)."""
+    from app.config import get_settings
+    from app.services.literature_service import normalize_isbn
+
+    await enforce_plugin_write_access(session, current_user, "literature")
+    if not title.strip():
+        raise HTTPException(status_code=422, detail="title required")
+    norm_isbn = normalize_isbn(isbn) if isbn.strip() else None
+    if isbn.strip() and norm_isbn is None:
+        raise HTTPException(status_code=422, detail="Invalid ISBN")
+    image_path = await _read_photo(photo)
+    clean_cover = cover_path.strip()
+    if image_path is None and _COVER_RE.match(clean_cover):
+        if (get_settings().uploads_dir / clean_cover).exists():
+            image_path = f"/uploads/{clean_cover}"
+    pages_int = int(pages) if pages.strip().isdigit() else None
+    attrs = {
+        "isbn": norm_isbn,
+        "author": author.strip() or None,
+        "publisher": publisher.strip() or None,
+        "year": year.strip() or None,
+        "pages": pages_int,
+        "language": language.strip() or None,
+    }
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    item = await InventoryService.create_item(
+        session,
+        name=title.strip()[:200],
+        user_id=current_user.id,
+        plugin_type="literature",
+        category_slug="literature",
+        allow_create_category=False,
+        unit="pcs",
+        storage_location_id=loc_int,
+        initial_quantity=max(1.0, float(initial_quantity or 1)),
+        attributes={k: v for k, v in attrs.items() if v is not None},
+        image_path=image_path,
+        preview_mode=ItemPreviewMode.UPLOAD if image_path else ItemPreviewMode.FOOTPRINT,
+    )
+    return _created_response(request, item.id)
+
+
+@router.post("/items/{item_id}/literature/lend")
+async def literature_lend(
+    item_id: int,
+    request: Request,
+    borrower_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:lend")),
+) -> Response:
+    await _item_for(session, current_user, item_id, "literature")
+    target = int(borrower_id) if borrower_id.strip().isdigit() else current_user.id
+    try:
+        await LiteratureLendingService.lend(
+            session, item_id=item_id, borrower_id=target, actor_id=current_user.id
+        )
+    except LendingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/literature/return")
+async def literature_return(
+    item_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:lend")),
+) -> Response:
+    item = await _item_for(session, current_user, item_id, "literature")
+    if item.lent_to_user_id not in (None, current_user.id) and not current_user.has_permission("location:manage"):
+        raise HTTPException(status_code=403, detail="Only the borrower or a maintainer can return this item")
+    try:
+        await LiteratureLendingService.give_back(session, item_id=item_id, actor_id=current_user.id)
+    except LendingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)

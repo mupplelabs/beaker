@@ -12,98 +12,75 @@
 <!-- =========================================================================
      Strict Per-Item-Class Domain Tabs (No Mixed Cross-Domain Global List)
      ========================================================================= -->
-<div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist inventory-domain-tablist" style="margin-bottom: 14px;">
-  <a
-    href="/inventory?domain=electronics"
-    role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}"
-    class="admin-tab-btn"
-    style="text-decoration: none;"
-  >
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("cpu", size=16) }} <span>{{ t("nav.domain_electronics") }}</span></span>
+<div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist inventory-domain-tablist"
+  style="margin-bottom: 14px;">
+  <a href="/inventory?domain=electronics" role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}" class="admin-tab-btn"
+    style="text-decoration: none;">
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("cpu", size=16) }} <span>{{
+        t("nav.domain_electronics") }}</span></span>
     <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
   </a>
 
-  <a
-    href="/inventory?domain=filament"
-    role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}"
-    class="admin-tab-btn"
-    style="text-decoration: none;"
-  >
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("spool", size=16) }} <span>{{ t("nav.domain_filaments") }}</span></span>
+  <a href="/inventory?domain=filament" role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}" class="admin-tab-btn"
+    style="text-decoration: none;">
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("spool", size=16) }} <span>{{
+        t("nav.domain_filaments") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
-    <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
   </a>
 
-  <a
-    href="/inventory?domain=fasteners"
-    role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}"
-    class="admin-tab-btn"
-    style="text-decoration: none;"
-  >
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("wrench", size=16) }} <span>{{ t("nav.domain_fasteners") }}</span></span>
+  <a href="/inventory?domain=fasteners" role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}" class="admin-tab-btn"
+    style="text-decoration: none;">
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("wrench", size=16) }} <span>{{
+        t("nav.domain_fasteners") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
-    <span class="phase-pill">{{ t("nav.phase2_badge") }}</span>
   </a>
 
-  <a
-    href="/inventory?domain=literature"
-    role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}"
-    class="admin-tab-btn"
-    style="text-decoration: none;"
-  >
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("book-open", size=16) }} <span>{{ t("nav.domain_literature") }}</span></span>
+  <a href="/inventory?domain=literature" role="tab"
+    aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}" class="admin-tab-btn"
+    style="text-decoration: none;">
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("book-open", size=16) }} <span>{{
+        t("nav.domain_literature") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
-    <span class="phase-pill">{{ t("nav.phase3_badge") }}</span>
   </a>
 </div>
 
 {% if selected_domain == "electronics" %}
-  <!-- Quick Electronics Sub-Class Filter Pills -->
-  <div class="segmented-pills inventory-class-pills" role="group" aria-label="Electronics component classes" style="margin-bottom: 14px;">
-    {% for cls_key, cls_lbl in [
-      ("", t("inventory.class_all")),
-      ("ic", t("inventory.class_ic")),
-      ("mcu", t("inventory.class_mcu")),
-      ("resistor", t("inventory.class_resistor")),
-      ("capacitor", t("inventory.class_capacitor")),
-      ("transistor", t("inventory.class_transistor")),
-      ("diode", t("inventory.class_diode")),
-      ("board", t("inventory.class_board")),
-      ("connector", t("inventory.class_connector"))
-    ] %}
-      <a
-        href="/inventory?domain=electronics{% if cls_key %}&class={{ cls_key }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
-        class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}"
-      >
-        {{ cls_lbl }}
-      </a>
-    {% endfor %}
-  </div>
+<!-- Quick Electronics Sub-Class Filter Pills -->
+<div class="segmented-pills inventory-class-pills" role="group" aria-label="Electronics component classes"
+  style="margin-bottom: 14px;">
+  {% for cls_key, cls_lbl in [
+  ("", t("inventory.class_all")),
+  ("ic", t("inventory.class_ic")),
+  ("mcu", t("inventory.class_mcu")),
+  ("resistor", t("inventory.class_resistor")),
+  ("capacitor", t("inventory.class_capacitor")),
+  ("transistor", t("inventory.class_transistor")),
+  ("diode", t("inventory.class_diode")),
+  ("board", t("inventory.class_board")),
+  ("connector", t("inventory.class_connector"))
+  ] %}
+  <a href="/inventory?domain=electronics{% if cls_key %}&class={{ cls_key }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+    class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}">
+    {{ cls_lbl }}
+  </a>
+  {% endfor %}
+</div>
 {% endif %}
 
 <!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Direct Top Search + Filter (X) Bottom-Sheet) -->
-{% set init_filter_count = (1 if selected_location_id else 0) + (1 if selected_category_id else 0) + (1 if low_only else 0) + (1 if selected_class else 0) %}
-<section
-  class="panel inventory-search-panel"
-  style="margin-bottom: 18px;"
+{% set init_filter_count = (1 if selected_location_id else 0) + (1 if selected_category_id else 0) + (1 if low_only else
+0) + (1 if selected_class else 0) %}
+<section class="panel inventory-search-panel" style="margin-bottom: 18px;"
   aria-label="{{ t('dashboard.search_label') }}"
   x-data="inventoryFilterSheet('{{ selected_location_id or '' }}', '{{ selected_category_id or '' }}', {{ 'true' if low_only else 'false' }}, '{{ selected_class | default('') }}')"
-  @keydown.escape.window="closeMobileFilters()"
->
-  <form
-    x-ref="filterForm"
-    action="/inventory"
-    method="GET"
-    hx-get="/inventory"
-    hx-target="#inventory-table-stage"
+  @keydown.escape.window="closeMobileFilters()">
+  <form x-ref="filterForm" action="/inventory" method="GET" hx-get="/inventory" hx-target="#inventory-table-stage"
     hx-push-url="true"
     hx-trigger="submit, change from:select, change from:#inv-low-only, input changed delay:240ms from:#inv-search-q"
-    class="search-bar-grid"
-  >
+    class="search-bar-grid">
     <input type="hidden" name="domain" value="{{ selected_domain }}">
     <input type="hidden" id="inv-filter-class" name="class" value="{{ selected_class | default('') }}" :value="clsVal">
 
@@ -111,68 +88,38 @@
       <label for="inv-search-q" class="hide-on-mobile">{{ t("dashboard.search_label") }}</label>
       <div class="inventory-search-inline-bar">
         <div class="inventory-search-input-wrap">
-          <span class="inventory-search-lead-icon show-on-mobile-only" aria-hidden="true">{{ icon("search", size=16) }}</span>
-          <input
-            type="search"
-            id="inv-search-q"
-            name="q"
-            value="{{ q }}"
-            aria-label="{{ t('dashboard.search_label') }}"
-            placeholder="{{ t('nav.omni_placeholder') }}"
-            autocorrect="off"
-            spellcheck="false"
-          >
+          <span class="inventory-search-lead-icon show-on-mobile-only" aria-hidden="true">{{ icon("search", size=16)
+            }}</span>
+          <input type="search" id="inv-search-q" name="q" value="{{ q }}" aria-label="{{ t('dashboard.search_label') }}"
+            placeholder="{{ t('nav.omni_placeholder') }}" autocorrect="off" spellcheck="false">
         </div>
-        <button
-          type="button"
-          id="inventory-mobile-filter-btn"
-          data-testid="inventory-mobile-filter-btn"
+        <button type="button" id="inventory-mobile-filter-btn" data-testid="inventory-mobile-filter-btn"
           class="btn inventory-mobile-filter-btn show-on-mobile-only"
-          :class="activeFilterCount() > 0 ? 'is-active' : ''"
-          :aria-expanded="mobileFiltersOpen.toString()"
-          aria-controls="inventory-mobile-filter-sheet"
-          @click="openMobileFilters()"
-        >
+          :class="activeFilterCount() > 0 ? 'is-active' : ''" :aria-expanded="mobileFiltersOpen.toString()"
+          aria-controls="inventory-mobile-filter-sheet" @click="openMobileFilters()">
           {{ icon("filter", size=15) }}
-          <span x-text="beakerT('inventory.filter_btn') + ' (' + activeFilterCount() + ')'">{{ t("inventory.filter_btn") }} ({{ init_filter_count }})</span>
+          <span x-text="beakerT('inventory.filter_btn') + ' (' + activeFilterCount() + ')'">{{ t("inventory.filter_btn")
+            }} ({{ init_filter_count }})</span>
         </button>
       </div>
     </div>
 
-    <div
-      class="slide-drawer-backdrop inventory-filter-backdrop"
-      x-show="mobileFiltersOpen"
-      x-cloak
-      @click="closeMobileFilters()"
-      aria-hidden="true"
-    ></div>
+    <div class="slide-drawer-backdrop inventory-filter-backdrop" x-show="mobileFiltersOpen" x-cloak
+      @click="closeMobileFilters()" aria-hidden="true"></div>
 
-    <div
-      id="inventory-mobile-filter-sheet"
-      data-testid="inventory-mobile-filter-sheet"
-      class="inventory-facets-sheet"
-      :class="mobileFiltersOpen ? 'is-mobile-open' : ''"
-      role="group"
-      aria-label="{{ t('inventory.filter_sheet_title') }}"
-    >
+    <div id="inventory-mobile-filter-sheet" data-testid="inventory-mobile-filter-sheet" class="inventory-facets-sheet"
+      :class="mobileFiltersOpen ? 'is-mobile-open' : ''" role="group"
+      aria-label="{{ t('inventory.filter_sheet_title') }}">
       <div class="slide-drawer-header inventory-sheet-header show-on-mobile-only">
         <h2 style="margin: 0; font-size: 0.96rem; color: var(--text-bright); font-weight: 700;">
           {{ t("inventory.filter_sheet_title") }}
         </h2>
         <div style="display: inline-flex; align-items: center; gap: 10px;">
-          <button
-            type="button"
-            class="inventory-sheet-reset-link"
-            @click="resetMobileFilters()"
-          >
+          <button type="button" class="inventory-sheet-reset-link" @click="resetMobileFilters()">
             {{ t("inventory.filter_reset_btn") }}
           </button>
-          <button
-            type="button"
-            class="btn btn-icon-compact"
-            @click="closeMobileFilters()"
-            aria-label="{{ t('common.close') }}"
-          >
+          <button type="button" class="btn btn-icon-compact" @click="closeMobileFilters()"
+            aria-label="{{ t('common.close') }}">
             {{ icon("x", size=17) }}
           </button>
         </div>
@@ -180,96 +127,68 @@
 
       <div class="inventory-sheet-body">
         {% if selected_domain == "electronics" %}
-          <div class="field-group inventory-sheet-mobile-classes show-on-mobile-only" style="margin-block-end: 0;">
-            <div class="segmented-pills" style="flex-wrap: wrap; gap: 6px;">
-              {% for cls_key, cls_lbl in [
-                ("", t("inventory.class_all")),
-                ("ic", t("inventory.class_ic")),
-                ("mcu", t("inventory.class_mcu")),
-                ("resistor", t("inventory.class_resistor")),
-                ("capacitor", t("inventory.class_capacitor")),
-                ("transistor", t("inventory.class_transistor")),
-                ("diode", t("inventory.class_diode")),
-                ("board", t("inventory.class_board")),
-                ("connector", t("inventory.class_connector"))
-              ] %}
-                <button
-                  type="button"
-                  class="segmented-pill"
-                  :class="clsVal === '{{ cls_key }}' ? 'is-active' : ''"
-                  @click="setClassFilter('{{ cls_key }}')"
-                >
-                  {{ cls_lbl }}
-                </button>
-              {% endfor %}
-            </div>
+        <div class="field-group inventory-sheet-mobile-classes show-on-mobile-only" style="margin-block-end: 0;">
+          <div class="segmented-pills" style="flex-wrap: wrap; gap: 6px;">
+            {% for cls_key, cls_lbl in [
+            ("", t("inventory.class_all")),
+            ("ic", t("inventory.class_ic")),
+            ("mcu", t("inventory.class_mcu")),
+            ("resistor", t("inventory.class_resistor")),
+            ("capacitor", t("inventory.class_capacitor")),
+            ("transistor", t("inventory.class_transistor")),
+            ("diode", t("inventory.class_diode")),
+            ("board", t("inventory.class_board")),
+            ("connector", t("inventory.class_connector"))
+            ] %}
+            <button type="button" class="segmented-pill" :class="clsVal === '{{ cls_key }}' ? 'is-active' : ''"
+              @click="setClassFilter('{{ cls_key }}')">
+              {{ cls_lbl }}
+            </button>
+            {% endfor %}
           </div>
+        </div>
         {% endif %}
 
         <div class="field-group" style="margin-block-end: 0;">
           <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>
-          <select
-            id="inv-filter-location"
-            name="location_id"
-            @change="locVal = $event.target.value"
-          >
+          <select id="inv-filter-location" name="location_id" @change="locVal = $event.target.value">
             <option value="">{{ t("dashboard.filter_location") }}</option>
             {% for loc in locations %}
-              <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
-                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-              </option>
+            <option value="{{ loc.id }}" {% if selected_location_id==loc.id %}selected{% endif %}>
+              {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+            </option>
             {% endfor %}
           </select>
         </div>
 
         <div class="field-group" style="margin-block-end: 0;">
           <label for="inv-filter-category">{{ t("dashboard.filter_category") }}</label>
-          <select
-            id="inv-filter-category"
-            name="category_id"
-            @change="catVal = $event.target.value"
-          >
+          <select id="inv-filter-category" name="category_id" @change="catVal = $event.target.value">
             <option value="">{{ t("dashboard.filter_category") }}</option>
             {% for cid, parts in cat_paths.items() %}
-              <option value="{{ cid }}" {% if selected_category_id == cid %}selected{% endif %}>
-                {{ parts | join(" › ") }}
-              </option>
+            <option value="{{ cid }}" {% if selected_category_id==cid %}selected{% endif %}>
+              {{ parts | join(" › ") }}
+            </option>
             {% endfor %}
           </select>
         </div>
 
         <div class="inventory-low-stock-actions" style="display: flex; align-items: center; gap: 10px;">
           <label for="inv-low-only" class="btn inventory-low-only-toggle" style="cursor: pointer; gap: 8px;">
-            <input
-              type="checkbox"
-              id="inv-low-only"
-              name="low_only"
-              value="1"
-              {% if low_only %}checked{% endif %}
-              @change="lowVal = $event.target.checked"
-              style="width: 18px; height: 18px;"
-            >
+            <input type="checkbox" id="inv-low-only" name="low_only" value="1" {% if low_only %}checked{% endif %}
+              @change="lowVal = $event.target.checked" style="width: 18px; height: 18px;">
             <span>{{ t("inventory.low_only_label") }}</span>
           </label>
-          <button
-            type="submit"
-            id="inventory-search-submit-btn"
-            class="btn btn-primary btn-icon-compact hide-on-mobile"
-            title="{{ t('dashboard.search_btn') }}"
-            aria-label="{{ t('dashboard.search_btn') }}"
-          >
+          <button type="submit" id="inventory-search-submit-btn" class="btn btn-primary btn-icon-compact hide-on-mobile"
+            title="{{ t('dashboard.search_btn') }}" aria-label="{{ t('dashboard.search_btn') }}">
             {{ icon("search", size=18) }}
           </button>
         </div>
       </div>
 
       <div class="drawer-sticky-footer inventory-sheet-footer show-on-mobile-only">
-        <button
-          type="button"
-          class="btn btn-primary"
-          style="width: 100%; justify-content: center;"
-          @click="applyMobileFilters()"
-        >
+        <button type="button" class="btn btn-primary" style="width: 100%; justify-content: center;"
+          @click="applyMobileFilters()">
           <span>{{ t("inventory.filter_apply_btn") }}</span>
         </button>
       </div>
@@ -277,14 +196,9 @@
   </form>
 </section>
 
-<section
-  id="inventory-table-stage"
-  aria-live="polite"
+<section id="inventory-table-stage" aria-live="polite"
   hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
-  hx-trigger="beakerItemUpdated from:body"
-  hx-target="#inventory-table-stage"
-  hx-swap="innerHTML"
->
+  hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
   {% include "partials/inventory_table.html" %}
 </section>
 {% endblock %}

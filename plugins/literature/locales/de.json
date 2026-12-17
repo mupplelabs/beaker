@@ -1,0 +1,34 @@
+{
+  "plugins": {
+    "literature": {
+      "display_name": "Literatur",
+      "description": "Bücher und Dokumente mit ISBN-Lookup und Verleih.",
+      "attributes": {
+        "isbn": "ISBN",
+        "author": "Autor(en)",
+        "publisher": "Verlag",
+        "year": "Jahr",
+        "pages": "Seiten",
+        "language": "Sprache"
+      },
+      "on_shelf": "Im Regal",
+      "lent_to": "Verliehen an {name}",
+      "lend_to_me": "Ausleihen",
+      "lend_to_member": "Verleihen an…",
+      "lend_confirm": "Verleihen",
+      "return_btn": "Zurückgeben",
+      "isbn_lookup": "ISBN-Lookup",
+      "isbn_not_found": "Zu dieser ISBN wurde kein Buch gefunden.",
+      "capture": {
+        "scan_title": "ISBN scannen oder eingeben",
+        "lookup_btn": "ISBN nachschlagen",
+        "scan_hint": "Kamera-Barcode, USB-Scanner oder Eingabe. Nutzt OpenLibrary / Google Books – keine KI-Tokens.",
+        "manual_link": "Buch ohne ISBN? Manuell erfassen",
+        "preview_title": "Prüfen & ins Inventar übernehmen",
+        "save_btn": "Ins Inventar übernehmen",
+        "isbn_invalid": "Ungültige ISBN-Prüfziffer.",
+        "found": "Gefunden über {source}."
+      }
+    }
+  }
+}

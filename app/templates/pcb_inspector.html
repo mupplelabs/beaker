@@ -1,0 +1,1306 @@
+{% extends "base.html" %}
+{% block title %}{{ t("pcb_inspector.workspace_title") }} — {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<script type="application/json" id="pcb-inspector-bootstrap">
+{{ {
+  "user_id": current_user.id if current_user else 1,
+  "initial_analysis": initial_analysis,
+  "initial_viewport_state": initial_viewport_state | default({}),
+  "can_edit_analysis": can_edit_analysis,
+  "can_save_analysis": can_save_analysis,
+  "can_create_item": can_create_item,
+  "can_trigger_hardware": can_trigger_hardware,
+  "saved_analyses": saved_pcb_analyses,
+  "editable_projects": editable_projects,
+  "storage_locations": storage_locations,
+  "prefill_project_id": prefill_project_id,
+  "prefill_item": prefill_item,
+  "prefill_preset": prefill_preset,
+  "i18n": {
+    "autosave_saving": t("pcb_inspector.autosave_saving"),
+    "autosave_saved": t("pcb_inspector.autosave_saved"),
+    "status_analyzing": t("pcb_inspector.status_analyzing"),
+    "analyzing_board_step": t("pcb_inspector.analyzing_board_step"),
+    "analyzing_region_step": t("pcb_inspector.analyzing_region_step"),
+    "cancel_analysis_btn": t("pcb_inspector.cancel_analysis_btn"),
+    "analysis_cancelled_msg": t("pcb_inspector.analysis_cancelled_msg"),
+    "roi_zero_new_msg": t("pcb_inspector.roi_zero_new_msg"),
+    "roi_added_msg": t("pcb_inspector.roi_added_msg"),
+    "board_zero_new_msg": t("pcb_inspector.board_zero_new_msg"),
+    "analyze_region_btn": t("pcb_inspector.analyze_region_btn"),
+    "analyzing_region_btn": t("pcb_inspector.analyzing_region_btn")
+  }
+} | tojson }}
+</script>
+
+<div
+  class="pcb-workspace-shell"
+  :class="{ 'is-studio-active': hasActiveBoard }"
+  data-testid="pcb-inspector-workspace"
+  x-data="pcbInspectorWorkspace()"
+  @keydown.window="onWindowKeydown($event)"
+  @keyup.window="onWindowKeyup($event)"
+  @blur.window="spacePressed = false"
+  @resize.window="onWindowResize()"
+>
+  <!-- Feedback Toast / Banners -->
+  <template x-if="errorMsg">
+    <div class="alert-banner alert-banner-amber pcb-toast-banner" data-testid="pcb-error-banner" role="alert">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("alert-triangle", size=16) }}
+        <span x-text="errorMsg"></span>
+      </strong>
+      <button type="button" class="btn btn-icon-compact" @click="errorMsg = ''" aria-label="{{ t('common.close') }}">
+        {{ icon("x", size=14) }}
+      </button>
+    </div>
+  </template>
+  <template x-if="statusMsg">
+    <div
+      class="alert-banner pcb-toast-banner"
+      :class="toastKind === 'warning' ? 'alert-banner-amber' : 'alert-banner-emerald'"
+      data-testid="pcb-status-banner"
+      role="status"
+    >
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        <template x-if="toastKind === 'warning'">
+          <span>{{ icon("alert-triangle", size=16) }}</span>
+        </template>
+        <template x-if="toastKind !== 'warning'">
+          <span>{{ icon("check-circle", size=16) }}</span>
+        </template>
+        <span x-text="statusMsg"></span>
+      </strong>
+      <button type="button" class="btn btn-icon-compact" @click="statusMsg = ''" aria-label="{{ t('common.close') }}">
+        {{ icon("x", size=14) }}
+      </button>
+    </div>
+  </template>
+
+  <!-- =====================================================================
+       STATE A: Sleek Entry Screen (Strictly Separated from Studio Workspace)
+       ===================================================================== -->
+  <section
+    class="pcb-entry-shell"
+    x-show="!hasActiveBoard"
+    data-testid="pcb-intake-panel"
+  >
+    <div class="pcb-entry-card">
+      <div class="pcb-entry-header">
+        <div style="min-inline-size: 0;">
+          <div class="pcb-entry-eyebrow mono">
+            {{ icon("cpu", size=15) }}
+            <span>{{ t("pcb_inspector.workspace_title") }}</span>
+          </div>
+          <h1 class="pcb-entry-heading">{{ t("pcb_inspector.entry_title") }}</h1>
+          <p class="pcb-entry-subtitle">{{ t("pcb_inspector.entry_subtitle") }}</p>
+        </div>
+
+        <!-- Saved Boards Trigger & Popover -->
+        <div style="position: relative; flex-shrink: 0;">
+          <button
+            type="button"
+            class="btn pcb-touch-btn"
+            data-testid="pcb-saved-sessions-btn"
+            @click="savedListOpen = !savedListOpen"
+            :aria-expanded="savedListOpen.toString()"
+          >
+            {{ icon("archive", size=16) }}
+            <span>{{ t("pcb_inspector.saved_analyses_btn") }}</span>
+            <span class="badge mono" x-text="savedAnalyses.length"></span>
+          </button>
+
+          <div
+            class="pcb-saved-popover"
+            x-show="savedListOpen"
+            x-cloak
+            @click.outside="savedListOpen = false"
+            data-testid="pcb-saved-popover"
+          >
+            <div class="pcb-saved-popover-header">
+              <strong>{{ t("pcb_inspector.saved_analyses_heading") }}</strong>
+              <button type="button" class="btn btn-icon-compact" @click="savedListOpen = false" aria-label="{{ t('common.close') }}">
+                {{ icon("x", size=14) }}
+              </button>
+            </div>
+            <template x-if="savedAnalyses.length === 0">
+              <p style="margin: 0; padding: 12px; font-size: 0.8rem; color: var(--text-secondary);">
+                {{ t("pcb_inspector.no_saved_analyses") }}
+              </p>
+            </template>
+            <div class="pcb-saved-list" x-show="savedAnalyses.length > 0">
+              <template x-for="sa in savedAnalyses" :key="'entry-sa-' + sa.id">
+                <div class="pcb-saved-item" :class="{ 'is-current': analysisId === sa.id }">
+                  <button
+                    type="button"
+                    class="pcb-saved-load-btn"
+                    @click="loadSavedAnalysis(sa.id)"
+                  >
+                    <strong class="mono" x-text="sa.title"></strong>
+                    <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                      <span x-text="sa.components_count + ' parts · ' + sa.silkscreen_count + ' marks'"></span>
+                      <template x-if="sa.traces_count > 0">
+                        <span x-text="' · ' + sa.traces_count + ' traces'"></span>
+                      </template>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-icon-compact"
+                    x-show="canEdit"
+                    @click.stop="deleteSavedAnalysis(sa.id)"
+                    aria-label="Delete saved analysis"
+                  >
+                    {{ icon("trash", size=14) }}
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Single Clean Capture Dropzone -->
+      <div
+        class="pcb-entry-dropzone"
+        :class="{ 'is-dragover': dropHover, 'is-busy': isAnalyzing }"
+        data-testid="pcb-entry-dropzone"
+        @dragover.prevent="dropHover = true"
+        @dragleave.prevent="dropHover = false"
+        @drop.prevent="onFileDrop($event)"
+        @click="if (!isAnalyzing) $refs.pcbFileInput.click()"
+      >
+        <input
+          type="file"
+          x-ref="pcbFileInput"
+          accept="image/*"
+          style="display: none;"
+          @change="onFileSelected($event, true)"
+        >
+        <div class="pcb-entry-dropzone-icon" aria-hidden="true">
+          <span x-show="!isAnalyzing">{{ icon("camera", size=24) }}</span>
+          <span class="inspector-ai-hud-spinner" x-show="isAnalyzing" x-cloak>{{ icon("loader", size=22) }}</span>
+        </div>
+        <p class="pcb-entry-dropzone-title" x-text="isAnalyzing ? analysisStepLabel : '{{ t("pcb_inspector.dropzone_title") }}'"></p>
+        <p class="pcb-entry-dropzone-hint" x-show="!isAnalyzing">{{ t("pcb_inspector.dropzone_hint") }}</p>
+
+        <div class="pcb-entry-dropzone-actions" @click.stop>
+          <button
+            type="button"
+            class="btn btn-primary pcb-touch-btn"
+            data-testid="pcb-upload-camera-btn"
+            :disabled="isAnalyzing"
+            x-show="!isAnalyzing"
+            @click="$refs.pcbFileInput.click()"
+          >
+            {{ icon("camera", size=16) }}
+            <span>{{ t("pcb_inspector.upload_or_camera_btn") }}</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn pcb-touch-btn"
+            data-testid="pcb-webcam-btn"
+            :disabled="isAnalyzing"
+            x-show="!isAnalyzing"
+            @click="toggleWebcam()"
+          >
+            {{ icon("scan", size=16) }}
+            <span x-text="webcamOpen ? '{{ t("common.close") }}' : '{{ t("pcb_inspector.webcam_btn") }}'"></span>
+          </button>
+
+          <button
+            type="button"
+            class="inspector-ai-hud-cancel-btn"
+            x-show="isAnalyzing"
+            x-cloak
+            @click.stop="cancelAnalysis()"
+          >
+            {{ icon("x", size=14) }}
+            <span class="inspector-ai-hud-cancel-label">{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Live Webcam Stage -->
+      <div class="pcb-webcam-well" x-show="webcamOpen" x-cloak>
+        <video x-ref="webcamVideo" autoplay playsinline muted class="pcb-webcam-video"></video>
+        <div style="display: flex; gap: 8px; justify-content: center; margin-top: 8px;">
+          <button type="button" class="btn btn-primary pcb-touch-btn" @click="snapWebcam(true)">
+            {{ icon("camera", size=16) }}
+            <span>{{ t("pcb_inspector.snap_photo_btn") }}</span>
+          </button>
+          <button type="button" class="btn pcb-touch-btn" @click="stopWebcam()">
+            {{ icon("x", size=16) }}
+            <span>{{ t("common.cancel") }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Optional Project Dropdown + Collapsed Board Hint Toggle -->
+      <div class="pcb-entry-context-row">
+        <div class="pcb-entry-project-select">
+          <label for="pcb-link-project" class="form-label" style="margin: 0; white-space: nowrap;">
+            {{ t("pcb_inspector.link_project_label") }}
+          </label>
+          <select id="pcb-link-project" class="form-input" x-model="projectId">
+            <option value="">{{ t("pcb_inspector.no_project_option") }}</option>
+            <template x-for="p in editableProjects" :key="p.id">
+              <option :value="String(p.id)" x-text="p.name"></option>
+            </template>
+          </select>
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-ghost pcb-hint-toggle-btn"
+          data-testid="pcb-toggle-hint-btn"
+          :aria-expanded="boardHintOpen.toString()"
+          @click="boardHintOpen = !boardHintOpen"
+        >
+          <span>{{ t("pcb_inspector.add_board_hint_btn") }}</span>
+        </button>
+      </div>
+
+      <!-- Collapsible Optional Board Hint Field -->
+      <form
+        class="pcb-entry-hint-drawer"
+        x-show="boardHintOpen"
+        x-cloak
+        @submit.prevent="analyzeBoard()"
+      >
+        <input
+          id="pcb-board-query"
+          type="text"
+          class="form-input mono"
+          x-model="boardQuery"
+          placeholder="{{ t('pcb_inspector.query_placeholder') }}"
+          aria-label="{{ t('pcb_inspector.query_label') }}"
+        >
+        <button
+          type="submit"
+          class="btn btn-primary pcb-touch-btn"
+          data-testid="pcb-analyze-submit-btn"
+          :disabled="isAnalyzing || (!boardQuery.trim() && !selectedFile && !stagedDataUrl && !stagedBlobUrl && !imagePath)"
+        >
+          {{ icon("sparkles", size=16) }}
+          <span x-text="isAnalyzing ? analysisStepLabel : '{{ t("pcb_inspector.analyze_btn") }}'"></span>
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- =====================================================================
+       STATE B: Scroll-Free 62% / 38% Split-Screen Studio Workspace
+       Unified with Component Review Inspector (/items/capture) via _studio_canvas.html
+       ===================================================================== -->
+  <div
+    class="pcb-studio-container"
+    :class="{ 'is-ai-analyzing': isAnalyzing }"
+    x-show="hasActiveBoard"
+    x-cloak
+    data-testid="pcb-studio-workspace"
+  >
+    <!-- Single-Line 44px Compact Workspace Header Bar -->
+    <header
+      class="pcb-studio-topbar h-11"
+      :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+      :inert="isAnalyzing"
+      data-testid="pcb-studio-topbar"
+    >
+      <div class="pcb-studio-topbar-left">
+        <button
+          type="button"
+          class="btn pcb-header-btn pcb-back-new-btn"
+          data-testid="pcb-new-board-btn"
+          :disabled="isAnalyzing"
+          @click="startNewSession()"
+        >
+          <span>←</span>
+          <span>{{ t("pcb_inspector.new_board_btn") }}</span>
+        </button>
+
+        <input
+          id="pcb-title-input"
+          type="text"
+          class="pcb-inline-title-input"
+          x-model="boardTitle"
+          placeholder="{{ t('pcb_inspector.board_title_label') }}"
+          :readonly="!canEdit"
+          :disabled="isAnalyzing"
+          @input="scheduleAutoSave()"
+          aria-label="{{ t('pcb_inspector.board_title_label') }}"
+        >
+        <input
+          id="pcb-rev-input"
+          type="text"
+          class="mono pcb-inline-rev-input"
+          data-testid="pcb-revision-badge"
+          x-model="boardRevision"
+          placeholder="Rev 1.0"
+          :readonly="!canEdit"
+          :disabled="isAnalyzing"
+          @input="scheduleAutoSave()"
+          aria-label="{{ t('pcb_inspector.revision_label') }}"
+        >
+
+        <template x-if="isAnalyzing || canSave">
+          <span
+            class="pcb-autosave-pill mono"
+            :class="{
+              'is-analyzing': isAnalyzing,
+              'is-saving': !isAnalyzing && (autoSaveState === 'saving' || saving)
+            }"
+            data-testid="pcb-autosave-pill"
+          >
+            <span class="pcb-autosave-dot"></span>
+            <span x-text="headerStatusLabel"></span>
+          </span>
+        </template>
+      </div>
+
+      <div class="pcb-studio-topbar-right">
+        <!-- Saved Boards Popover in Studio Mode -->
+        <div style="position: relative;">
+          <button
+            type="button"
+            class="btn pcb-header-btn"
+            data-testid="pcb-studio-saved-btn"
+            :disabled="isAnalyzing"
+            @click="studioSavedOpen = !studioSavedOpen"
+            :aria-expanded="studioSavedOpen.toString()"
+          >
+            {{ icon("archive", size=15) }}
+            <span class="hide-on-mobile">{{ t("pcb_inspector.saved_analyses_btn") }}</span>
+            <span class="badge mono" x-text="savedAnalyses.length"></span>
+          </button>
+
+          <div
+            class="pcb-saved-popover"
+            x-show="studioSavedOpen"
+            x-cloak
+            @click.outside="studioSavedOpen = false"
+          >
+            <div class="pcb-saved-popover-header">
+              <strong>{{ t("pcb_inspector.saved_analyses_heading") }}</strong>
+              <button type="button" class="btn btn-icon-compact" @click="startNewSession(); studioSavedOpen = false" title="{{ t('pcb_inspector.new_board_btn') }}">
+                {{ icon("plus", size=14) }}
+              </button>
+            </div>
+            <template x-if="savedAnalyses.length === 0">
+              <p style="margin: 0; padding: 12px; font-size: 0.8rem; color: var(--text-secondary);">
+                {{ t("pcb_inspector.no_saved_analyses") }}
+              </p>
+            </template>
+            <div class="pcb-saved-list" x-show="savedAnalyses.length > 0">
+              <template x-for="sa in savedAnalyses" :key="'studio-sa-' + sa.id">
+                <div class="pcb-saved-item" :class="{ 'is-current': analysisId === sa.id }">
+                  <button
+                    type="button"
+                    class="pcb-saved-load-btn"
+                    @click="loadSavedAnalysis(sa.id); studioSavedOpen = false"
+                  >
+                    <strong class="mono" x-text="sa.title"></strong>
+                    <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                      <span x-text="sa.components_count + ' parts · ' + sa.silkscreen_count + ' marks'"></span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-icon-compact"
+                    x-show="canEdit"
+                    @click.stop="deleteSavedAnalysis(sa.id)"
+                    aria-label="Delete saved analysis"
+                  >
+                    {{ icon("trash", size=14) }}
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn pcb-header-btn"
+          data-testid="pcb-export-csv-btn"
+          :disabled="isAnalyzing"
+          @click="exportBomCsv()"
+        >
+          {{ icon("clipboard-list", size=15) }}
+          <span class="hide-on-mobile">{{ t("pcb_inspector.export_csv_btn") }}</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Full-Height 62% / 38% Split-Screen Workspace -->
+    <div class="pcb-split-grid" data-testid="pcb-split-grid">
+      <!-- =================================================================
+           LEFT COLUMN (~62%): Shared Studio Canvas (mode="pcb_inspector")
+           ================================================================= -->
+      {% with mode="pcb_inspector" %}
+        {% include "partials/_studio_canvas.html" %}
+      {% endwith %}
+
+      <!-- =================================================================
+           RIGHT COLUMN (~38%): Capture-Style Inspector Detail Card + PCB Tabs
+           ================================================================= -->
+      <aside
+        class="capture-inspector-pane pcb-inspector-pane"
+        :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+        :inert="isAnalyzing"
+        aria-label="{{ t('pcb_inspector.panel_aria_label') }}"
+      >
+        <!-- 3-Tab Top Navigation: Parts & Stock | Silk & Traces | Notes (MD) -->
+        <div class="project-tabs-bar pcb-right-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="project-tab-btn"
+            :class="{ 'is-active': rightTab === 'components' }"
+            :disabled="isAnalyzing"
+            @click="rightTab = 'components'; scheduleViewportSync()"
+          >
+            {{ icon("cpu", size=14) }}
+            <span>{{ t("pcb_inspector.tab_components") }}</span>
+            <span class="project-tab-counter mono" x-text="components.length"></span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="project-tab-btn"
+            :class="{ 'is-active': rightTab === 'silkscreen' }"
+            :disabled="isAnalyzing"
+            @click="rightTab = 'silkscreen'; scheduleViewportSync()"
+          >
+            {{ icon("scan", size=14) }}
+            <span>{{ t("pcb_inspector.tab_traces_silk") }}</span>
+            <span class="project-tab-counter mono" x-text="traceOverlays.length + silkscreenMarkers.length"></span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="project-tab-btn"
+            data-testid="pcb-tab-notes"
+            :class="{ 'is-active': rightTab === 'notes' }"
+            :disabled="isAnalyzing"
+            @click="rightTab = 'notes'; scheduleViewportSync()"
+          >
+            {{ icon("book-open", size=14) }}
+            <span>{{ t("pcb_inspector.tab_notes") }}</span>
+          </button>
+        </div>
+
+        <!-- Calm Skeleton / Placeholder State during Initial Analysis (isAnalyzing && items.length === 0) -->
+        <template x-if="isAnalyzing && items.length === 0">
+          <div
+            class="pcb-inspector-skeleton"
+            data-testid="pcb-inspector-skeleton"
+            aria-busy="true"
+            aria-live="polite"
+          >
+            <div class="pcb-skeleton-header-card">
+              <div class="pcb-skeleton-thumb"></div>
+              <div class="pcb-skeleton-header-lines">
+                <div class="pcb-skeleton-line pcb-skeleton-line-lg"></div>
+                <div class="pcb-skeleton-badges">
+                  <span class="pcb-skeleton-pill"></span>
+                  <span class="pcb-skeleton-pill pcb-skeleton-pill-sm"></span>
+                </div>
+              </div>
+            </div>
+            <div class="pcb-skeleton-body">
+              <div class="pcb-skeleton-grid-2">
+                <div class="pcb-skeleton-field"></div>
+                <div class="pcb-skeleton-field"></div>
+              </div>
+              <div class="pcb-skeleton-grid-2">
+                <div class="pcb-skeleton-field"></div>
+                <div class="pcb-skeleton-field"></div>
+              </div>
+              <div class="pcb-skeleton-card"></div>
+              <div class="pcb-skeleton-card pcb-skeleton-card-tall"></div>
+              <div class="pcb-skeleton-card"></div>
+              <p class="pcb-skeleton-caption mono" x-text="analysisStepLabel"></p>
+            </div>
+          </div>
+        </template>
+
+        <!-- TAB 1: Capture-Style Active Component Card + PCB Diagnostics + Stock/BOM + Parts List -->
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'components'" class="pcb-tab-column">
+          <template x-if="activeComponent">
+            <div class="pcb-active-detail-shell" data-testid="pcb-active-component-card">
+              <!-- Capture-Style Header-Card: Mini-Crop Thumbnail + Title + Crop Dimensions / Confidence + Actions -->
+              <div class="inspector-header-card pcb-inspector-header-card">
+                <button
+                  type="button"
+                  class="inspector-header-crop-well"
+                  :disabled="isAnalyzing"
+                  @click="toggleStageViewMode()"
+                  title="{{ t('capture.tab_loupe_hint') }}"
+                >
+                  <canvas
+                    x-ref="headerCropCanvas"
+                    class="inspector-header-crop-canvas"
+                    :class="macroHighContrast ? 'is-high-contrast' : ''"
+                  ></canvas>
+                </button>
+
+                <div class="inspector-header-meta" @click="if (!isAnalyzing) toggleStageViewMode()" style="cursor: pointer;">
+                  <div class="inspector-header-title-row">
+                    <span class="inspector-header-index mono" x-text="'#' + (selectedCompIdx + 1)">#1</span>
+                    <span
+                      class="inspector-header-title"
+                      x-text="(activeComponent.designator ? activeComponent.designator + ' — ' : '') + (activeComponent.part_name || '')"
+                    ></span>
+                  </div>
+
+                  <div class="inspector-header-badges" @click.stop>
+                    <span
+                      class="badge mono inspector-crop-dim-badge"
+                      x-show="Boolean(activeCropDimensionsLabel)"
+                      x-text="activeCropDimensionsLabel"
+                    ></span>
+                    <span
+                      class="badge mono"
+                      :class="activeConfidencePct >= 80 ? 'badge-ok' : 'badge-warn'"
+                      x-text="activeConfidencePct + '%'"
+                    ></span>
+                    <select
+                      class="mono pcb-kind-select"
+                      x-model="activeComponent.box_kind"
+                      :disabled="!canEdit || isAnalyzing"
+                      @change="scheduleAutoSave()"
+                      aria-label="Annotation kind"
+                    >
+                      <option value="component">Component</option>
+                      <option value="test_point">Testpoint</option>
+                      <option value="marker">Marker</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="inspector-nav-actions">
+                  <button
+                    type="button"
+                    class="btn btn-icon-compact"
+                    :disabled="isAnalyzing"
+                    @click="selectComponent(selectedCompIdx, true)"
+                    title="Focus on board"
+                    aria-label="Focus on board"
+                  >
+                    {{ icon("search", size=14) }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-icon-compact btn-danger"
+                    x-show="canEdit && components.length > 0"
+                    :disabled="isAnalyzing"
+                    @click="deleteBox(selectedCompIdx)"
+                    title="{{ t('pcb_inspector.delete_box_btn') }}"
+                    aria-label="{{ t('pcb_inspector.delete_box_btn') }}"
+                  >
+                    {{ icon("trash", size=14) }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Scrollable Capture-Style Fields + Footprint + PCB Diagnostics + Stock/BOM + Parts List -->
+              <div class="inspector-body-scroll pcb-inspector-body-scroll">
+                <!-- Row 1: Designator + Component Name -->
+                <div class="pcb-designator-name-grid">
+                  <div class="field-group">
+                    <label>{{ t("pcb_inspector.designator_label") }}</label>
+                    <input
+                      type="text"
+                      class="mono pcb-designator-input"
+                      data-testid="pcb-box-designator-input"
+                      x-model="activeComponent.designator"
+                      placeholder="TP4 / U2"
+                      :readonly="!canEdit"
+                      :disabled="isAnalyzing"
+                      @input="scheduleAutoSave()"
+                      aria-label="{{ t('pcb_inspector.designator_label') }}"
+                    >
+                  </div>
+                  <div class="field-group">
+                    <label>{{ t("capture.field_name") }}</label>
+                    <input
+                      type="text"
+                      class="pcb-partname-input"
+                      data-testid="pcb-box-name-input"
+                      x-model="activeComponent.part_name"
+                      placeholder="Part / Testpoint Name"
+                      :readonly="!canEdit"
+                      :disabled="isAnalyzing"
+                      @input="scheduleAutoSave()"
+                      aria-label="Part name"
+                    >
+                  </div>
+                </div>
+
+                <!-- Row 2: MPN + Value (Capture-Style 2-Col Core Row) -->
+                <div class="pcb-comp-meta-grid">
+                  <div class="field-group">
+                    <label>{{ t("capture.field_mpn_short") }}</label>
+                    <input
+                      type="text"
+                      class="mono"
+                      x-model="activeComponent.mpn"
+                      placeholder="ATMEGA328P, AMS1117-3.3..."
+                      :readonly="!canEdit"
+                      :disabled="isAnalyzing"
+                      @input="scheduleAutoSave()"
+                      autocorrect="off"
+                      spellcheck="false"
+                    >
+                  </div>
+                  <div class="field-group">
+                    <label>Value / Spec</label>
+                    <input
+                      type="text"
+                      class="mono"
+                      x-model="activeComponent.value"
+                      placeholder="100nF, 10kΩ, 3.3V..."
+                      :readonly="!canEdit"
+                      :disabled="isAnalyzing"
+                      @input="scheduleAutoSave()"
+                    >
+                  </div>
+                </div>
+
+                <!-- Row 3: Compact OCR-Token-Pills (Identical Design to /items/capture) -->
+                <div class="pcb-ocr-section" x-show="activeOcrTokens.length > 0" x-cloak>
+                  <div class="pcb-ocr-header-row">
+                    <span class="mono pcb-ocr-eyebrow">{{ t("capture.ocr_detected_label") }}</span>
+                    <button
+                      type="button"
+                      class="pcb-ocr-target-btn mono"
+                      x-show="canEdit"
+                      :disabled="isAnalyzing"
+                      @click="toggleOcrApplyTarget()"
+                      x-text="ocrApplyTarget === 'mpn' ? '→ MPN' : '→ Name + MPN'"
+                    ></button>
+                  </div>
+                  <div class="ocr-token-pills" role="group" aria-label="{{ t('capture.ocr_detected_label') }}">
+                    <template x-for="tok in visibleActiveOcrTokens" :key="tok.key">
+                      <button
+                        type="button"
+                        class="ocr-token-pill mono"
+                        :class="{ 'is-active': isActiveOcrTokenApplied(tok.value), 'is-full': tok.isFull }"
+                        :disabled="!canEdit || isAnalyzing"
+                        @click="applyActiveOcrToken(tok.value)"
+                      >
+                        <span x-text="tok.label"></span>
+                        <span class="ocr-token-full-tag" x-show="tok.isFull">{{ t("capture.ocr_full_badge") }}</span>
+                      </button>
+                    </template>
+                    <button
+                      type="button"
+                      class="ocr-token-pill ocr-more-pills-toggle mono"
+                      x-show="activeOcrTokens.length > ocrMaxVisiblePills"
+                      x-cloak
+                      :disabled="isAnalyzing"
+                      @click="ocrPillsExpanded = !ocrPillsExpanded"
+                      x-text="ocrPillsExpanded ? '{{ t('capture.ocr_show_less') }}' : ('+' + hiddenActiveOcrTokenCount)"
+                    ></button>
+                  </div>
+                </div>
+
+                <!-- Row 4: Offline KiCad / Custom Footprint Preview Card (Identical Design to /items/capture) -->
+                <button
+                  type="button"
+                  class="mobile-footprint-disclosure show-on-mobile-only"
+                  :aria-expanded="mobileFootprintExpanded.toString()"
+                  :disabled="isAnalyzing"
+                  @click="mobileFootprintExpanded = !mobileFootprintExpanded"
+                >
+                  <span style="display: inline-flex; align-items: center; gap: 6px; min-width: 0;">
+                    {{ icon("ruler", size=14) }}
+                    <span>{{ t("capture.field_footprint") }}</span>
+                    <span
+                      class="mono mobile-footprint-summary"
+                      x-show="Boolean(activeComponent.package)"
+                      x-text="activeComponent.package"
+                    ></span>
+                  </span>
+                  <span class="mono" x-text="mobileFootprintExpanded ? '▾' : '▸'">▸</span>
+                </button>
+
+                <div
+                  class="footprint-light-card pcb-footprint-card"
+                  data-testid="pcb-footprint-card"
+                  :class="mobileFootprintExpanded ? 'is-mobile-expanded' : ''"
+                >
+                  <div class="footprint-light-box pcb-footprint-box" title="{{ t('capture.field_footprint') }}">
+                    <img
+                      x-show="Boolean(activeFootprintImg)"
+                      :src="activeFootprintImg"
+                      :alt="activeComponent.package || 'Footprint'"
+                    >
+                    <span
+                      x-show="!activeFootprintImg"
+                      class="mono"
+                      style="font-size: 0.66rem; font-weight: 700; color: var(--footprint-fg, #0f172a); text-align: center;"
+                    >KiCad</span>
+                  </div>
+
+                  <div style="flex: 1; min-inline-size: 0;">
+                    <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 3px;">
+                      <label style="margin: 0; font-size: 0.74rem; font-weight: 600; color: var(--text-bright);">
+                        {{ t("capture.field_footprint") }}
+                      </label>
+                      <span class="mono" style="font-size: 0.68rem; color: var(--text-secondary);" x-text="activeFootprintLib"></span>
+                    </div>
+                    <div style="display: flex; gap: 6px; align-items: center;">
+                      <input
+                        type="text"
+                        class="mono"
+                        x-model="activeComponent.package"
+                        :readonly="!canEdit"
+                        :disabled="isAnalyzing"
+                        @input.debounce.300ms="onActiveFootprintInput($event.target.value)"
+                        placeholder="SOT-223 / 0603 / SOIC-8"
+                        autocorrect="off"
+                        spellcheck="false"
+                        aria-label="{{ t('capture.field_footprint') }}"
+                      >
+                      <button
+                        type="button"
+                        class="btn pcb-fp-browse-btn"
+                        x-show="canEdit"
+                        :disabled="isAnalyzing"
+                        @click="openFootprintCatalog()"
+                        title="{{ t('capture.browse_footprints') }}"
+                      >
+                        {{ icon("ruler", size=14) }}
+                        <span>{{ t("capture.browse_footprints") }}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Row 5 (PCB-Specific): Structured Measurements & Diagnostic Status Box -->
+                <div class="pcb-diagnostics-box" data-testid="pcb-box-diagnostics-card">
+                  <div class="pcb-diagnostics-header">
+                    <strong class="pcb-diagnostics-title">
+                      {{ icon("sparkles", size=13) }}
+                      <span>{{ t("pcb_inspector.diagnostics_heading") }}</span>
+                    </strong>
+
+                    <div class="pcb-diag-status-group" role="radiogroup" aria-label="Diagnostic status">
+                      <button
+                        type="button"
+                        role="radio"
+                        class="pcb-diag-pill mono"
+                        data-testid="pcb-status-untested"
+                        :class="{ 'is-selected status-untested': (activeComponent.status || 'untested') === 'untested' }"
+                        :aria-checked="((activeComponent.status || 'untested') === 'untested').toString()"
+                        :disabled="!canEdit || isAnalyzing"
+                        @click="setBoxStatus('untested')"
+                      >— {{ t("pcb_inspector.status_untested") }}</button>
+                      <button
+                        type="button"
+                        role="radio"
+                        class="pcb-diag-pill mono"
+                        data-testid="pcb-status-ok"
+                        :class="{ 'is-selected status-ok': activeComponent.status === 'ok' }"
+                        :aria-checked="(activeComponent.status === 'ok').toString()"
+                        :disabled="!canEdit || isAnalyzing"
+                        @click="setBoxStatus('ok')"
+                      >{{ icon("check", size=11) }} <span>{{ t("pcb_inspector.status_ok") }}</span></button>
+                      <button
+                        type="button"
+                        role="radio"
+                        class="pcb-diag-pill mono"
+                        data-testid="pcb-status-warning"
+                        :class="{ 'is-selected status-warning': activeComponent.status === 'warning' }"
+                        :aria-checked="(activeComponent.status === 'warning').toString()"
+                        :disabled="!canEdit || isAnalyzing"
+                        @click="setBoxStatus('warning')"
+                      >{{ icon("alert-triangle", size=11) }} <span>{{ t("pcb_inspector.status_warning") }}</span></button>
+                      <button
+                        type="button"
+                        role="radio"
+                        class="pcb-diag-pill mono"
+                        data-testid="pcb-status-fault"
+                        :class="{ 'is-selected status-fault': activeComponent.status === 'fault' }"
+                        :aria-checked="(activeComponent.status === 'fault').toString()"
+                        :disabled="!canEdit || isAnalyzing"
+                        @click="setBoxStatus('fault')"
+                      >{{ icon("x", size=11) }} <span>{{ t("pcb_inspector.status_fault") }}</span></button>
+                    </div>
+                  </div>
+
+                  <div class="pcb-diagnostics-grid">
+                    <div>
+                      <label class="form-label">{{ t("pcb_inspector.measured_voltage_label") }}</label>
+                      <input
+                        type="text"
+                        class="mono"
+                        data-testid="pcb-box-voltage-input"
+                        x-model="activeComponent.measured_voltage"
+                        :readonly="!canEdit"
+                        :disabled="isAnalyzing"
+                        @input="scheduleAutoSave()"
+                        placeholder="{{ t('pcb_inspector.measured_voltage_placeholder') }}"
+                      >
+                    </div>
+                    <div>
+                      <label class="form-label">{{ t("pcb_inspector.measured_resistance_label") }}</label>
+                      <input
+                        type="text"
+                        class="mono"
+                        data-testid="pcb-box-resistance-input"
+                        x-model="activeComponent.measured_resistance"
+                        :readonly="!canEdit"
+                        :disabled="isAnalyzing"
+                        @input="scheduleAutoSave()"
+                        placeholder="{{ t('pcb_inspector.measured_resistance_placeholder') }}"
+                      >
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <label class="form-label">Signal / Rail Note</label>
+                      <input
+                        type="text"
+                        class="mono"
+                        data-testid="pcb-box-signal-input"
+                        x-model="activeComponent.signal_note"
+                        :readonly="!canEdit"
+                        :disabled="isAnalyzing"
+                        @input="scheduleAutoSave()"
+                        placeholder="e.g. GND OK · 16.000 MHz clean clock"
+                      >
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="form-label">{{ t("pcb_inspector.component_note_label") }}</label>
+                    <textarea
+                      rows="1"
+                      class="mono"
+                      data-testid="pcb-box-notes-input"
+                      x-model="activeComponent.notes"
+                      :readonly="!canEdit"
+                      :disabled="isAnalyzing"
+                      @input="scheduleAutoSave()"
+                      placeholder="{{ t('pcb_inspector.component_note_placeholder') }}"
+                    ></textarea>
+                  </div>
+                </div>
+
+                <!-- Row 6 (PCB-Specific): Inventory Cross-Check + Pick-by-Light + Add to Inventory / BOM -->
+                <div class="pcb-stock-action-box">
+                  <template x-if="activeComponent.in_stock && activeComponent.stock">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                      <button
+                        type="button"
+                        class="btn badge-ok mono pcb-touch-btn"
+                        :disabled="isAnalyzing"
+                        @click="openItemDrawer(activeComponent.stock.item_id)"
+                      >
+                        {{ icon("check", size=14) }}
+                        <span x-text="activeComponent.stock.code + ' · ' + activeComponent.stock.total_quantity + ' ' + activeComponent.stock.unit + ' (' + activeComponent.stock.location_name + ')'"></span>
+                      </button>
+
+                      <template x-if="canTriggerHardware && activeComponent.stock.location_id">
+                        <button
+                          type="button"
+                          class="btn pcb-touch-btn"
+                          data-testid="pcb-pick-by-light-btn"
+                          :disabled="isAnalyzing"
+                          @click="triggerPickByLight(activeComponent.stock.location_id, activeComponent.id)"
+                        >
+                          {{ icon("lightbulb", size=15) }}
+                          <span x-text="pblFeedback[activeComponent.id] || '{{ t("pcb_inspector.locate_led_btn") }}'"></span>
+                        </button>
+                      </template>
+                    </div>
+                  </template>
+
+                  <!-- Sprint 3C (#31): Datasheet status / lookup / local cache -->
+                  <div class="pcb-datasheet-row" data-testid="pcb-datasheet-row"
+                       style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && activeComponent.stock.datasheet_lang === 'zh'">
+                      <span class="badge badge-warn mono" data-testid="pcb-datasheet-lang-badge" title="{{ t('procurement.lang_zh_hint') }}">中文 · ZH</span>
+                    </template>
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && activeComponent.stock.datasheet_local">
+                      <div style="display: contents;">
+                        <span class="badge badge-ok" data-testid="pcb-datasheet-offline">{{ icon("hard-drive", size=13) }} <span>{{ t("procurement.offline_available") }}</span></span>
+                        <a class="btn pcb-touch-btn" :href="activeComponent.stock.datasheet_local" target="_blank" rel="noopener">{{ icon("file-text", size=14) }} <span>{{ t("procurement.open_pdf") }}</span></a>
+                      </div>
+                    </template>
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && !activeComponent.stock.datasheet_local && activeComponent.stock.datasheet_url">
+                      <div style="display: contents;">
+                        <a :href="activeComponent.stock.datasheet_url" target="_blank" rel="noopener" style="color: var(--cyan); font-size: 0.82rem;">PDF / URL ↗</a>
+                        <button type="button" class="btn pcb-touch-btn" data-testid="pcb-datasheet-cache-btn" x-show="canEdit"
+                                :disabled="isAnalyzing || dsBusy[activeComponent.id]" @click="datasheetAction(activeComponent, 'cache')">
+                          {{ icon("download", size=14) }} <span>{{ t("procurement.cache_locally") }}</span>
+                        </button>
+                      </div>
+                    </template>
+                    <template x-if="!(activeComponent.in_stock && activeComponent.stock && (activeComponent.stock.datasheet_local || activeComponent.stock.datasheet_url))">
+                      <button type="button" class="btn pcb-touch-btn" data-testid="pcb-datasheet-find-btn"
+                              :disabled="isAnalyzing || dsBusy[activeComponent.id]"
+                              @click="(activeComponent.in_stock && activeComponent.stock) ? datasheetAction(activeComponent, 'find') : datasheetLookup(activeComponent)">
+                        {{ icon("search", size=14) }} <span>{{ t("procurement.find_datasheet") }}</span>
+                      </button>
+                    </template>
+                    <template x-if="dsLinks[activeComponent.id]">
+                      <a :href="dsLinks[activeComponent.id]" target="_blank" rel="noopener" style="color: var(--cyan); font-size: 0.82rem;"
+                         x-text="dsLinks[activeComponent.id].indexOf('alldatasheet') !== -1 ? '{{ t("procurement.search_alldatasheet") }} ↗' : 'PDF ↗'"></a>
+                    </template>
+                    <span x-show="dsFeedback[activeComponent.id]" x-text="dsFeedback[activeComponent.id]" style="font-size: 0.78rem; color: var(--amber);"></span>
+                  </div>
+
+                  <template x-if="!activeComponent.in_stock">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+                      <span class="badge mono wb-stock-missing">{{ t("tools.pcb_inspector.not_in_stock") }}</span>
+                      <template x-if="canCreateItem">
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                          <select
+                            style="width: 132px;"
+                            x-model="targetInventoryLocId"
+                            :disabled="isAnalyzing"
+                            aria-label="Target storage location"
+                          >
+                            <option value="">Unassigned</option>
+                            <template x-for="loc in storageLocations" :key="loc.id">
+                              <option :value="String(loc.id)" x-text="loc.name"></option>
+                            </template>
+                          </select>
+                          <button
+                            type="button"
+                            class="btn pcb-touch-btn"
+                            data-testid="pcb-add-to-inventory-btn"
+                            :disabled="actionBusy || isAnalyzing"
+                            @click="addComponentToInventory(selectedCompIdx)"
+                          >
+                            {{ icon("plus", size=14) }}
+                            <span>{{ t("pcb_inspector.add_to_inventory_btn") }}</span>
+                          </button>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+
+                  <template x-if="editableProjects.length > 0">
+                    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--border-faint);">
+                      <select
+                        style="flex: 1 1 120px;"
+                        x-model="targetBomProjectId"
+                        :disabled="isAnalyzing"
+                        aria-label="Target BOM project"
+                      >
+                        <template x-for="proj in editableProjects" :key="proj.id">
+                          <option :value="String(proj.id)" x-text="proj.name"></option>
+                        </template>
+                      </select>
+                      <button
+                        type="button"
+                        class="btn pcb-touch-btn"
+                        data-testid="pcb-add-to-bom-btn"
+                        :disabled="actionBusy || isAnalyzing || !targetBomProjectId"
+                        @click="addComponentToBom(selectedCompIdx)"
+                      >
+                        {{ icon("clipboard-list", size=14) }}
+                        <span>{{ t("pcb_inspector.add_to_bom_btn") }}</span>
+                      </button>
+                    </div>
+                  </template>
+                </div>
+
+                <!-- Searchable Detected Parts & Testpoints List -->
+                <div class="pcb-objects-section">
+                  <input
+                    type="search"
+                    x-model="componentFilter"
+                    :disabled="isAnalyzing"
+                    placeholder="{{ t('pcb_inspector.filter_components_placeholder') }}"
+                    aria-label="{{ t('pcb_inspector.filter_components_placeholder') }}"
+                  >
+
+                  <div class="pcb-comp-list" role="list">
+                    <template x-for="entry in filteredComponents" :key="entry.comp.id || entry.idx">
+                      <button
+                        type="button"
+                        role="listitem"
+                        class="pcb-comp-list-row"
+                        :class="{ 'is-active': !fullImageSelected && selectedCompIdx === entry.idx }"
+                        :disabled="isAnalyzing"
+                        @click="selectComponent(entry.idx, true)"
+                      >
+                        <div style="display: flex; align-items: center; gap: 8px; min-inline-size: 0;">
+                          <span class="wb-pin-tag mono" x-text="entry.comp.designator || ('#' + (entry.idx + 1))"></span>
+                          <div style="text-align: left; min-inline-size: 0;">
+                            <div style="font-weight: 600; color: var(--text-bright); font-size: 0.82rem; display: flex; align-items: center; gap: 6px;">
+                              <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" x-text="entry.comp.part_name"></span>
+                              <template x-if="entry.comp.status === 'ok'">
+                                <span class="pcb-list-diag-chip status-ok mono">[OK]</span>
+                              </template>
+                              <template x-if="entry.comp.status === 'warning'">
+                                <span class="pcb-list-diag-chip status-warning mono">[WARN]</span>
+                              </template>
+                              <template x-if="entry.comp.status === 'fault'">
+                                <span class="pcb-list-diag-chip status-fault mono">[FAULT]</span>
+                              </template>
+                            </div>
+                            <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary); display: flex; gap: 6px; flex-wrap: wrap;">
+                              <template x-if="entry.comp.measured_voltage">
+                                <span style="color: var(--emerald, #10b981);" x-text="entry.comp.measured_voltage"></span>
+                              </template>
+                              <template x-if="entry.comp.measured_resistance">
+                                <span x-text="entry.comp.measured_resistance"></span>
+                              </template>
+                              <template x-if="entry.comp.signal_note">
+                                <span x-text="entry.comp.signal_note"></span>
+                              </template>
+                              <template x-if="!entry.comp.measured_voltage && !entry.comp.measured_resistance && !entry.comp.signal_note">
+                                <span x-text="entry.comp.role"></span>
+                              </template>
+                            </div>
+                          </div>
+                        </div>
+                        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+                          <template x-if="entry.comp.package">
+                            <span class="tech-chip tech-chip-footprint mono" x-text="entry.comp.package"></span>
+                          </template>
+                          <span
+                            class="badge mono"
+                            :class="entry.comp.in_stock ? 'badge-ok' : 'wb-stock-missing'"
+                            x-text="entry.comp.in_stock ? (entry.comp.stock.total_quantity + ' ' + entry.comp.stock.unit) : '0'"
+                          ></span>
+                        </div>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template x-if="!activeComponent">
+            <div class="inspector-body-scroll pcb-inspector-body-scroll">
+              <p style="margin: 8px 0; font-size: 0.82rem; color: var(--text-secondary);">
+                {{ t("pcb_inspector.draw_box_hint") }}
+              </p>
+            </div>
+          </template>
+        </div>
+
+        <!-- TAB 2: Silkscreen Jump-Marks & Manual Trace Overlays -->
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'silkscreen'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
+          <div class="pcb-subsection-card">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+              <strong style="font-size: 0.84rem; color: var(--text-bright);">{{ t("pcb_inspector.traces_heading") }}</strong>
+              <button
+                type="button"
+                class="btn pcb-tool-btn"
+                x-show="canEdit"
+                :disabled="isAnalyzing"
+                @click="startTraceDraw()"
+              >
+                {{ icon("plus", size=14) }}
+                <span>{{ t("pcb_inspector.draw_trace_probe_btn") }}</span>
+              </button>
+            </div>
+
+            <template x-if="traceOverlays.length === 0">
+              <p style="margin: 4px 0 0; font-size: 0.79rem; color: var(--text-secondary);">
+                {{ t("pcb_inspector.traces_empty_hint") }}
+              </p>
+            </template>
+
+            <div class="pcb-trace-list" x-show="traceOverlays.length > 0">
+              <template x-for="(tr, tIdx) in traceOverlays" :key="tr.id || tIdx">
+                <div class="pcb-trace-card" data-testid="pcb-trace-item">
+                  <div style="display: flex; align-items: center; gap: 8px; justify-content: space-between;">
+                    <button
+                      type="button"
+                      class="pcb-trace-focus-btn mono"
+                      :disabled="isAnalyzing"
+                      @click="focusTrace(tIdx)"
+                    >
+                      <span class="pcb-color-dot" :style="'background:' + tr.color"></span>
+                      <strong x-text="tr.net_label"></strong>
+                      <span style="font-size: 0.72rem; color: var(--text-secondary);" x-text="'(' + tr.points.length + ' pts)'"></span>
+                    </button>
+                    <div style="display: flex; gap: 4px; align-items: center;">
+                      <label style="font-size: 0.74rem; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+                        <input type="checkbox" x-model="tr.visible" :disabled="isAnalyzing" @change="scheduleAutoSave()">
+                        <span>Show</span>
+                      </label>
+                      <button type="button" class="btn btn-icon-compact" x-show="canEdit" :disabled="isAnalyzing" @click="removeTrace(tIdx)" aria-label="Delete trace">
+                        {{ icon("trash", size=14) }}
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    class="mono"
+                    style="margin-top: 6px; font-size: 0.78rem;"
+                    x-model="tr.notes"
+                    :readonly="!canEdit"
+                    :disabled="isAnalyzing"
+                    @input="scheduleAutoSave()"
+                    placeholder="{{ t('pcb_inspector.trace_note_placeholder') }}"
+                  >
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="pcb-subsection-card">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <strong style="font-size: 0.84rem; color: var(--text-bright);">{{ t("pcb_inspector.silkscreen_heading") }}</strong>
+              <div style="display: flex; gap: 6px; align-items: center;" x-show="canEdit">
+                <input
+                  type="text"
+                  class="mono"
+                  style="width: 88px;"
+                  x-model="newSilkLabel"
+                  :disabled="isAnalyzing"
+                  placeholder="TP1 / GND"
+                  aria-label="New silkscreen label"
+                >
+                <button
+                  type="button"
+                  class="btn pcb-tool-btn"
+                  :class="{ 'btn-primary': pinSilkscreenMode }"
+                  :disabled="isAnalyzing"
+                  @click="pinSilkscreenMode = !pinSilkscreenMode; drawTraceMode = false; drawBoxMode = false; setStageViewMode('overview')"
+                >
+                  {{ icon("plus", size=14) }}
+                  <span x-text="pinSilkscreenMode ? 'Click Board…' : 'Pin'"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="pcb-silk-grid">
+              <template x-for="(mk, mIdx) in silkscreenMarkers" :key="'panel-silk-' + (mk.id || mIdx)">
+                <div class="pcb-silk-row">
+                  <button
+                    type="button"
+                    class="btn pcb-jumpmark-pill mono"
+                    style="flex: 1; justify-content: flex-start;"
+                    :disabled="isAnalyzing"
+                    @click="jumpToSilkscreen(mIdx)"
+                  >
+                    <span class="pcb-silk-kind-dot" :data-kind="mk.kind"></span>
+                    <strong x-text="mk.label"></strong>
+                    <span style="margin-inline-start: auto; font-size: 0.7rem; color: var(--text-secondary);" x-text="mk.kind"></span>
+                  </button>
+                  <button type="button" class="btn btn-icon-compact" x-show="canEdit" :disabled="isAnalyzing" @click="removeSilkscreenMarker(mIdx)" aria-label="Remove silkscreen marker">
+                    {{ icon("x", size=13) }}
+                  </button>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Markdown Diagnostic & Reverse-Engineering Notes -->
+        <div x-show="!(isAnalyzing && items.length === 0) && rightTab === 'notes'" x-cloak class="inspector-body-scroll pcb-inspector-body-scroll">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
+            <label class="form-label" for="pcb-notes-md" style="margin: 0;">{{ t("pcb_inspector.notes_label") }}</label>
+            <a
+              :href="'/wiki/new?title=' + encodeURIComponent((boardTitle || 'PCB') + ' Repair Log') + (projectId ? '&project_id=' + projectId : '')"
+              class="btn pcb-tool-btn"
+              :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+              :aria-disabled="isAnalyzing ? 'true' : 'false'"
+              style="text-decoration: none;"
+            >
+              {{ icon("book-open", size=14) }}
+              <span>{{ t("pcb_inspector.open_in_wiki_btn") }}</span>
+            </a>
+          </div>
+          <textarea
+            id="pcb-notes-md"
+            data-testid="pcb-notes-textarea"
+            rows="12"
+            class="mono"
+            style="resize: vertical; line-height: 1.5; min-block-size: 220px;"
+            x-model="notesMd"
+            :readonly="!canEdit"
+            :disabled="isAnalyzing"
+            @input="scheduleAutoSave()"
+            placeholder="{{ t('pcb_inspector.notes_placeholder') }}"
+          ></textarea>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Offline KiCad / Custom Footprint Catalog Modal (Unified with /items/capture) -->
+  <dialog
+    x-ref="pcbFpDialog"
+    class="kiosk-dialog"
+    aria-labelledby="pcb-fp-modal-title"
+    @click="if ($event.target === $el) closeFootprintCatalog()"
+  >
+    <div class="dialog-header">
+      <div>
+        <h3 id="pcb-fp-modal-title" style="margin: 0; font-size: 1.05rem; color: var(--text-bright);">{{ t("footprints.modal_title") }}</h3>
+        <p style="margin: 2px 0 0; font-size: 0.78rem; color: var(--text-secondary);">{{ t("footprints.modal_subtitle") }}</p>
+      </div>
+      <button type="button" class="btn" @click="closeFootprintCatalog()">{{ t("common.close") }}</button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="field-group" style="margin-block-end: 10px;">
+        <label for="pcb-fp-catalog-search">{{ t("footprints.search_label") }}</label>
+        <input
+          type="search"
+          id="pcb-fp-catalog-search"
+          class="mono"
+          x-model="fpQuery"
+          @input.debounce.220ms="searchFootprintCatalog()"
+          placeholder="{{ t('footprints.search_placeholder') }}"
+          autocorrect="off"
+          spellcheck="false"
+        >
+      </div>
+
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+        {% for grp_key, grp_lbl in [
+          ("all", t("footprints.group_all")),
+          ("resistor", t("footprints.group_resistor")),
+          ("capacitor", t("footprints.group_capacitor")),
+          ("ic", t("footprints.group_ic")),
+          ("transistor", t("footprints.group_transistor")),
+          ("diode", t("footprints.group_diode")),
+          ("led", t("footprints.group_led")),
+          ("connector", t("footprints.group_connector")),
+          ("module", t("footprints.group_module"))
+        ] %}
+          <button
+            type="button"
+            class="btn"
+            style="padding: 6px 12px; font-size: 0.82rem;"
+            :class="fpGroup === '{{ grp_key }}' ? 'btn-primary' : ''"
+            @click="setFootprintGroup('{{ grp_key }}')"
+          >{{ grp_lbl }}</button>
+        {% endfor %}
+      </div>
+
+      <div class="footprint-grid" x-show="fpResults.length > 0">
+        <template x-for="fp in fpResults" :key="fp.id">
+          <button type="button" class="footprint-tile" @click="selectCatalogFootprint(fp)">
+            <div class="footprint-thumb">
+              <img x-show="Boolean(fp.image_url)" :src="fp.image_url" :alt="fp.name" loading="lazy">
+              <span x-show="!fp.image_url" style="font-size: 0.72rem; color: var(--footprint-fg);">{{ t("footprints.preview_unavailable") }}</span>
+            </div>
+            <div class="mono" style="font-size: 0.75rem; font-weight: 700; word-break: break-word;" x-text="fp.name"></div>
+            <div style="font-size: 0.7rem; color: var(--text-secondary);" x-text="fp.library"></div>
+          </button>
+        </template>
+      </div>
+
+      <div class="empty-state" x-show="!fpLoading && fpResults.length === 0" x-cloak style="margin-top: 12px;">
+        <p style="margin: 0;">{{ t("footprints.no_results") }}</p>
+      </div>
+    </div>
+  </dialog>
+</div>
+{% endblock %}

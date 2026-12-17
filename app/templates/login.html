@@ -6,6 +6,7 @@
   class="auth-stage"
   data-testid="local-login-view"
   x-data="kioskPinPadInline({{ auth_tab | tojson | forceescape }}, {{ (pin_error or '') | tojson | forceescape }}, {{ next_url | tojson | forceescape }})"
+  {% if kiosk_cfg.kiosk_rfid_enabled %}@keydown="if (mode === 'pin') onWedgeKeydown($event)"{% endif %}
 >
   <section class="settings-card auth-card" aria-labelledby="login-heading">
     <div class="settings-card-header">
@@ -118,6 +119,21 @@
             <span>{{ t("auth.login_submit_btn") }}</span>
           </button>
         </div>
+
+        {% if oidc_enabled %}
+          <div style="margin-block-start: 14px; padding-block-start: 14px; border-block-start: 1px solid var(--border-faint);">
+            <a
+              href="/auth/oidc/login?next={{ next_url | urlencode }}"
+              id="oidc-login-btn"
+              data-testid="oidc-login-btn"
+              class="btn auth-primary-cta"
+              style="display: flex; align-items: center; justify-content: center; gap: 8px; min-block-size: var(--touch-min); text-decoration: none; width: 100%;"
+            >
+              {{ icon("shield", size=17) }}
+              <span>{{ t("auth.oidc_login_btn") }}</span>
+            </a>
+          </div>
+        {% endif %}
       </form>
     </div>
 
@@ -140,6 +156,65 @@
         </strong>
       </div>
 
+      {% if kiosk_cfg.kiosk_rfid_enabled %}
+      <!-- Kiosk RFID / NFC Badge Scan (USB-HID Wedge + optional Web NFC, falls back to PIN) -->
+      <div
+        data-testid="inline-rfid-box"
+        style="padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-canvas);"
+      >
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-block-end: 8px;">
+          <label for="inline-kiosk-rfid-input" style="margin: 0; font-size: 0.82rem; font-weight: 600; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px;">
+            {{ icon("scan", size=15) }}
+            <span>{{ t("auth.rfid_scan_label") }}</span>
+          </label>
+          <span class="badge badge-info mono" style="font-size: 0.7rem;" x-show="rfidCooldown <= 0">{{ t("auth.rfid_wedge_ready") }}</span>
+          <span class="badge badge-warn mono" style="font-size: 0.7rem;" x-show="rfidCooldown > 0" x-cloak x-text="rfidCooldown + 's'"></span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <input
+            type="password"
+            id="inline-kiosk-rfid-input"
+            data-testid="inline-kiosk-rfid-input"
+            data-rfid-field="1"
+            class="mono"
+            x-model="rfidUid"
+            @keydown.enter.prevent="submitRfid()"
+            autocomplete="off"
+            placeholder="{{ t('auth.rfid_scan_placeholder') }}"
+            :disabled="rfidSubmitting || rfidCooldown > 0"
+            style="flex: 1 1 160px; min-block-size: var(--touch-min);"
+          >
+          <button
+            type="button"
+            id="inline-rfid-submit-btn"
+            data-testid="inline-rfid-submit-btn"
+            class="btn"
+            style="min-block-size: var(--touch-min);"
+            :disabled="rfidSubmitting || rfidCooldown > 0 || rfidUid.trim().length < 4"
+            @click="submitRfid()"
+          >
+            <span class="spinner" x-show="rfidSubmitting" x-cloak aria-hidden="true"></span>
+            {{ icon("scan", size=15) }}
+            <span>{{ t("auth.rfid_submit_btn") }}</span>
+          </button>
+          <button
+            type="button"
+            x-show="nfcSupported"
+            x-cloak
+            data-testid="inline-web-nfc-btn"
+            class="btn"
+            style="min-block-size: var(--touch-min);"
+            :disabled="nfcScanning || rfidCooldown > 0"
+            @click="startWebNfcLogin()"
+          >
+            {{ icon("zap", size=15) }}
+            <span x-text="nfcScanning ? '{{ t('auth.rfid_nfc_scanning') }}' : '{{ t('auth.rfid_nfc_btn') }}'">{{ t("auth.rfid_nfc_btn") }}</span>
+          </button>
+        </div>
+        <p x-show="rfidStatusText" x-cloak x-text="rfidStatusText" style="margin: 6px 0 0; font-size: 0.78rem; color: var(--cyan);"></p>
+      </div>
+      {% endif %}
+
       <form action="/auth/pin" method="POST" @submit.prevent="submitPin()">
         <input type="hidden" name="next" value="{{ next_url }}">
         <div class="field-group" style="margin-block-end: 12px;">
@@ -147,6 +222,7 @@
           <input
             type="password"
             id="inline-kiosk-pin-input"
+            x-ref="pinInput"
             name="pin"
             class="mono pin-display-input"
             x-model="pin"

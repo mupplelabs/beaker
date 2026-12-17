@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +53,21 @@ SECRET_SETTING_KEYS = frozenset(
         "llm.gemini.api_key",
         "llm.anthropic.api_key",
         "partlens.api_key",
+        "distributors.digikey_client_id",
+        "distributors.digikey_client_secret",
+        "distributors.mouser_api_key",
+        "distributors.tme_api_token",
+        "distributors.tme_api_secret",
+        "oidc.client_secret",
+        "OIDC_CLIENT_SECRET",
+        "kicad.api_token",
+        "KICAD_HTTPLIB_TOKEN",
+        "bambu.access_code",
+        "BAMBU_ACCESS_CODE",
+        "ha.mqtt_password",
+        "HA_MQTT_PASSWORD",
+        "ha.webhook_secret",
+        "HA_WEBHOOK_SECRET",
     }
 )
 
@@ -59,6 +77,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "llm.base_url",
         "llm.model",
         "llm.api_key",
+        "llm.verify_ssl",
+        "LLM_VERIFY_SSL",
         "llm.openai_compatible.base_url",
         "llm.openai_compatible.model",
         "llm.openai_compatible.api_key",
@@ -72,6 +92,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.default_locale",
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
+        "kiosk.rfid_enabled",
         "auth.allow_guest",
         "appearance.error_banner_style",
         "hardware.transport",
@@ -89,6 +110,75 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "dashboard.default_layout",
         "wiki_sync_interval_seconds",
         "wiki.sync_interval_seconds",
+        "distributors.digikey_client_id",
+        "distributors.digikey_client_secret",
+        "distributors.mouser_api_key",
+        "distributors.tme_api_token",
+        "distributors.tme_api_secret",
+        "distributors.shop_country",
+        "distributors.shop_currency",
+        "distributors.preferred_shops",
+        "distributors.auto_cache_datasheets",
+        "distributors.datasheet_language_policy",
+        "distributors.price_search_backend",
+        "distributors.searxng_url",
+        "DISTRIBUTOR_STATES_JSON",
+        "CUSTOM_SHOP_LINKS_JSON",
+        "oidc.issuer_url",
+        "oidc.client_id",
+        "oidc.client_secret",
+        "oidc.scopes",
+        "oidc.role_claim",
+        "oidc.role_map_json",
+        "oidc.redirect_uri",
+        "oidc.default_role",
+        "OIDC_ISSUER_URL",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_SCOPES",
+        "OIDC_ROLE_CLAIM",
+        "OIDC_ROLE_MAP_JSON",
+        "OIDC_REDIRECT_URI",
+        "kicad.enabled",
+        "kicad.api_token",
+        "kicad.library_name",
+        "KICAD_HTTPLIB_TOKEN",
+        "bambu.enabled",
+        "bambu.host",
+        "bambu.port",
+        "bambu.serial",
+        "bambu.access_code",
+        "bambu.tls",
+        "bambu.last_ams_state",
+        "bambu.processed_jobs",
+        "BAMBU_ENABLED",
+        "BAMBU_HOST",
+        "BAMBU_PORT",
+        "BAMBU_SERIAL",
+        "BAMBU_ACCESS_CODE",
+        "ha.enabled",
+        "ha.mqtt_host",
+        "ha.mqtt_port",
+        "ha.mqtt_username",
+        "ha.mqtt_password",
+        "ha.topic_prefix",
+        "ha.discovery_prefix",
+        "ha.webhook_url",
+        "ha.webhook_secret",
+        "ha.notify_low_stock",
+        "ha.notify_pick_by_light",
+        "HA_ENABLED",
+        "HA_MQTT_HOST",
+        "HA_MQTT_PORT",
+        "HA_MQTT_USERNAME",
+        "HA_MQTT_PASSWORD",
+        "HA_TOPIC_PREFIX",
+        "HA_DISCOVERY_PREFIX",
+        "HA_WEBHOOK_URL",
+        "HA_WEBHOOK_SECRET",
+        "assistant.web_search_enabled",
+        "assistant.searxng_url",
+        "WEB_SEARCH_ENABLED",
     }
 )
 
@@ -108,6 +198,37 @@ class ProviderLLMProfile:
     masked_api_key: str
 
 
+def normalize_llm_base_url(
+    raw_url: str | None,
+    fallback: str = "http://localhost:1234/v1",
+) -> str:
+    """Normalize an OpenAI-compatible base URL without rewriting http:// to https:// or allowing relative paths."""
+    fb = (fallback or "http://localhost:1234/v1").strip().rstrip("/")
+    if not fb or fb.startswith("/"):
+        fb = "http://localhost:1234/v1"
+    raw = (raw_url or "").strip()
+    if not raw or raw.startswith("/"):
+        return fb
+    if not re.match(r"^https?://", raw, flags=re.IGNORECASE):
+        raw = f"http://{raw}"
+    return raw.rstrip("/")
+
+
+def resolve_llm_ssl_verify(verify_ssl: bool, url: str | None = None) -> bool:
+    """Return the effective httpx `verify` boolean (`False` when disabled or for plain http:// / loopback)."""
+    if not verify_ssl:
+        return False
+    if url:
+        parsed = urlsplit(url.strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme == "http":
+            return False
+        if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal"):
+            return False
+    return True
+
+
 @dataclass
 class EffectiveLLMConfig:
     provider: LLMProviderName
@@ -118,6 +239,7 @@ class EffectiveLLMConfig:
     masked_api_key: str
     timeout_seconds: float
     auto_llm_on_empty_prescan: bool = True
+    verify_ssl: bool = True
 
 
 @dataclass
@@ -127,6 +249,7 @@ class EffectiveKioskConfig:
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
+    kiosk_rfid_enabled: bool = False
     auth_allow_guest: bool = True
     error_banner_style: Literal["standard", "guru"] = "guru"
     wiki_sync_interval_seconds: int = 60
@@ -139,6 +262,87 @@ class EffectivePartLensConfig:
     api_key: str
     has_secret_key: bool
     masked_api_key: str
+
+
+@dataclass
+class EffectiveOIDCConfig:
+    issuer_url: str
+    client_id: str
+    client_secret: str
+    has_client_secret: bool
+    masked_client_secret: str
+    scopes: str
+    role_claim: str
+    role_map_json: str
+    role_map: dict[str, str]
+    redirect_uri: str
+    default_role: str = "member"
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.issuer_url.strip() and self.client_id.strip())
+
+
+@dataclass
+class EffectiveKiCadConfig:
+    enabled: bool
+    library_name: str
+    api_token: str
+    has_api_token: bool
+    masked_api_token: str
+
+
+@dataclass
+class EffectiveBambuConfig:
+    enabled: bool
+    host: str
+    port: int
+    serial: str
+    access_code: str
+    has_access_code: bool
+    masked_access_code: str
+    tls: bool
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.host.strip() and self.serial.strip())
+
+
+@dataclass
+class EffectiveHomeAssistantConfig:
+    enabled: bool
+    mqtt_host: str
+    mqtt_port: int
+    mqtt_username: str
+    mqtt_password: str
+    has_mqtt_password: bool
+    masked_mqtt_password: str
+    topic_prefix: str
+    discovery_prefix: str
+    webhook_url: str
+    webhook_secret: str
+    has_webhook_secret: bool
+    masked_webhook_secret: str
+    notify_low_stock: bool
+    notify_pick_by_light: bool
+
+    @property
+    def has_mqtt(self) -> bool:
+        return bool(self.mqtt_host.strip())
+
+    @property
+    def has_webhook(self) -> bool:
+        return bool(self.webhook_url.strip())
+
+
+@dataclass
+class EffectiveAssistantConfig:
+    web_search_enabled: bool
+    searxng_url: str
+
+    @property
+    def can_web_search(self) -> bool:
+        return bool(self.web_search_enabled and self.searxng_url.strip())
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -178,6 +382,10 @@ class SettingsService:
             )
         if clean not in ALLOWED_RUNTIME_KEYS:
             if re.fullmatch(r"plugin\.[a-z0-9_-]+\.enabled", clean):
+                return clean
+            if re.fullmatch(r"distributor\.[a-z0-9_-]+\.enabled", clean):
+                return clean
+            if re.fullmatch(r"distributors\.[a-z0-9_-]+", clean):
                 return clean
             raise ValueError(f"Unsupported runtime setting key: '{clean}'.")
         return clean
@@ -267,13 +475,13 @@ class SettingsService:
         active_prov = cls._resolve_active_provider(rows)
 
         # Base URL (relevant for openai_compatible, preserved cleanly across switches)
+        env_base = normalize_llm_base_url(env.llm_base_url, fallback="http://localhost:1234/v1")
         if "llm.openai_compatible.base_url" in rows and rows["llm.openai_compatible.base_url"].value_json:
-            base_url = str(rows["llm.openai_compatible.base_url"].value_json).strip()
+            base_url = normalize_llm_base_url(str(rows["llm.openai_compatible.base_url"].value_json), fallback=env_base)
         elif "llm.base_url" in rows and rows["llm.base_url"].value_json:
-            base_url = str(rows["llm.base_url"].value_json).strip()
+            base_url = normalize_llm_base_url(str(rows["llm.base_url"].value_json), fallback=env_base)
         else:
-            base_url = env.llm_base_url.strip()
-        base_url = base_url or "http://localhost:1234/v1"
+            base_url = env_base
 
         # Per-provider saved model with clean migration fallback
         prov_model_key = f"llm.{provider}.model"
@@ -353,6 +561,7 @@ class SettingsService:
         api_key: str | None = None,
         clear_api_key: bool = False,
         auto_llm_on_empty_prescan: bool | None = None,
+        verify_ssl: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveLLMConfig:
         prov: LLMProviderName = (
@@ -364,7 +573,10 @@ class SettingsService:
         existing_prof = cls._build_profile_from_rows(rows, prov)
 
         clean_model = (model or "").strip() or existing_prof.model or DEFAULT_PROVIDER_MODELS[prov]
-        clean_base_url = (base_url or "").strip() or existing_prof.base_url or "http://localhost:1234/v1"
+        clean_base_url = normalize_llm_base_url(
+            base_url,
+            fallback=existing_prof.base_url or "http://localhost:1234/v1",
+        )
 
         updates: dict[str, Any] = {
             "llm.provider": prov,
@@ -398,6 +610,8 @@ class SettingsService:
 
         if auto_llm_on_empty_prescan is not None:
             updates["capture.auto_llm_on_empty_prescan"] = bool(auto_llm_on_empty_prescan)
+        if verify_ssl is not None:
+            updates["llm.verify_ssl"] = bool(verify_ssl)
 
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_llm_config(session)
@@ -418,6 +632,17 @@ class SettingsService:
             if isinstance(auto_raw, bool)
             else str(auto_raw).strip().lower() not in ("false", "0", "no", "off")
         )
+        if "llm.verify_ssl" in rows:
+            verify_raw = rows["llm.verify_ssl"].value_json
+        elif "LLM_VERIFY_SSL" in rows:
+            verify_raw = rows["LLM_VERIFY_SSL"].value_json
+        else:
+            verify_raw = env.llm_verify_ssl
+        verify_ssl = (
+            verify_raw
+            if isinstance(verify_raw, bool)
+            else str(verify_raw).strip().lower() not in ("false", "0", "no", "off")
+        )
         return EffectiveLLMConfig(
             provider=provider,
             base_url=prof.base_url,
@@ -427,6 +652,7 @@ class SettingsService:
             masked_api_key=prof.masked_api_key,
             timeout_seconds=env.llm_timeout_seconds,
             auto_llm_on_empty_prescan=bool(auto_llm),
+            verify_ssl=bool(verify_ssl),
         )
 
     @classmethod
@@ -475,6 +701,17 @@ class SettingsService:
             else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
         )
 
+        rfid_raw = (
+            rows["kiosk.rfid_enabled"].value_json
+            if "kiosk.rfid_enabled" in rows
+            else env.kiosk_rfid_enabled
+        )
+        kiosk_rfid_enabled = (
+            rfid_raw
+            if isinstance(rfid_raw, bool)
+            else str(rfid_raw).strip().lower() in ("true", "1", "yes", "on")
+        )
+
         allow_guest_raw = (
             rows["auth.allow_guest"].value_json
             if "auth.allow_guest" in rows
@@ -517,6 +754,7 @@ class SettingsService:
             kiosk_default_locale=locale,
             kiosk_auto_logout_seconds=max(10, logout_sec),
             kiosk_force_touch_mode=bool(force_touch),
+            kiosk_rfid_enabled=bool(kiosk_rfid_enabled),
             auth_allow_guest=bool(auth_allow_guest),
             error_banner_style=error_banner_style,
             wiki_sync_interval_seconds=wiki_sync_sec,
@@ -600,6 +838,445 @@ class SettingsService:
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_partlens_config(session)
 
+    @staticmethod
+    def _pick_setting_str(rows: dict[str, SystemSetting], keys: tuple[str, ...], fallback: str = "") -> str:
+        for k in keys:
+            if k in rows and rows[k].value_json is not None:
+                val = rows[k].value_json
+                if isinstance(val, dict):
+                    return json.dumps(val, ensure_ascii=False)
+                return str(val).strip()
+        return (fallback or "").strip()
+
+    @staticmethod
+    def parse_oidc_role_map(raw: str | dict[str, Any] | None) -> dict[str, str]:
+        if isinstance(raw, dict):
+            return {
+                str(k).strip(): str(v).strip().lower()
+                for k, v in raw.items()
+                if str(k).strip() and str(v).strip()
+            }
+        text = str(raw or "").strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid OIDC_ROLE_MAP_JSON: {exc.msg}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("OIDC_ROLE_MAP_JSON must be a JSON object mapping group names to role names.")
+        return {
+            str(k).strip(): str(v).strip().lower()
+            for k, v in parsed.items()
+            if str(k).strip() and str(v).strip()
+        }
+
+    @classmethod
+    async def get_effective_oidc_config(cls, session: AsyncSession) -> EffectiveOIDCConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        issuer_url = cls._pick_setting_str(rows, ("oidc.issuer_url", "OIDC_ISSUER_URL"), env.oidc_issuer_url)
+        client_id = cls._pick_setting_str(rows, ("oidc.client_id", "OIDC_CLIENT_ID"), env.oidc_client_id)
+        client_secret = cls._pick_setting_str(
+            rows, ("oidc.client_secret", "OIDC_CLIENT_SECRET"), env.oidc_client_secret
+        )
+        scopes = (
+            cls._pick_setting_str(rows, ("oidc.scopes", "OIDC_SCOPES"), env.oidc_scopes)
+            or "openid profile email"
+        )
+        role_claim = cls._pick_setting_str(rows, ("oidc.role_claim", "OIDC_ROLE_CLAIM"), env.oidc_role_claim) or "groups"
+        role_map_raw = cls._pick_setting_str(
+            rows, ("oidc.role_map_json", "OIDC_ROLE_MAP_JSON"), env.oidc_role_map_json
+        )
+        redirect_uri = cls._pick_setting_str(
+            rows, ("oidc.redirect_uri", "OIDC_REDIRECT_URI"), env.oidc_redirect_uri
+        )
+        default_role = cls._pick_setting_str(rows, ("oidc.default_role",), "member").lower() or "member"
+        try:
+            role_map = cls.parse_oidc_role_map(role_map_raw)
+        except ValueError:
+            role_map = {}
+        has_secret = bool(client_secret)
+        return EffectiveOIDCConfig(
+            issuer_url=issuer_url.rstrip("/"),
+            client_id=client_id,
+            client_secret=client_secret,
+            has_client_secret=has_secret,
+            masked_client_secret=SECRET_MASK if has_secret else "",
+            scopes=scopes,
+            role_claim=role_claim,
+            role_map_json=role_map_raw,
+            role_map=role_map,
+            redirect_uri=redirect_uri,
+            default_role=default_role,
+        )
+
+    @classmethod
+    async def save_oidc_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        issuer_url: str,
+        client_id: str,
+        client_secret: str | None = None,
+        clear_client_secret: bool = False,
+        scopes: str = "openid profile email",
+        role_claim: str = "groups",
+        role_map_json: str = "",
+        redirect_uri: str = "",
+        default_role: str = "member",
+        user_id: int | None = None,
+    ) -> EffectiveOIDCConfig:
+        existing = await cls.get_effective_oidc_config(session)
+        clean_map_raw = (role_map_json or "").strip()
+        if clean_map_raw:
+            parsed_map = cls.parse_oidc_role_map(clean_map_raw)
+            clean_map_raw = json.dumps(parsed_map, ensure_ascii=False)
+
+        updates: dict[str, Any] = {
+            "oidc.issuer_url": (issuer_url or "").strip().rstrip("/"),
+            "oidc.client_id": (client_id or "").strip(),
+            "oidc.scopes": (scopes or "").strip() or "openid profile email",
+            "oidc.role_claim": (role_claim or "").strip() or "groups",
+            "oidc.role_map_json": clean_map_raw,
+            "oidc.redirect_uri": (redirect_uri or "").strip(),
+            "oidc.default_role": (default_role or "").strip().lower() or "member",
+        }
+        if clear_client_secret:
+            updates["oidc.client_secret"] = ""
+        elif client_secret is not None and client_secret.strip() != "":
+            submitted = client_secret.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_client_secret:
+                    updates["oidc.client_secret"] = existing.client_secret
+            else:
+                updates["oidc.client_secret"] = submitted
+        elif existing.has_client_secret:
+            updates["oidc.client_secret"] = existing.client_secret
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_oidc_config(session)
+
+    @classmethod
+    async def get_effective_kicad_config(cls, session: AsyncSession) -> EffectiveKiCadConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        if "kicad.enabled" in rows:
+            en_raw = rows["kicad.enabled"].value_json
+            enabled = (
+                en_raw
+                if isinstance(en_raw, bool)
+                else str(en_raw).strip().lower() not in ("false", "0", "no", "off")
+            )
+        else:
+            enabled = True
+        library_name = (
+            cls._pick_setting_str(rows, ("kicad.library_name",), "BEAKER Workshop Inventory")
+            or "BEAKER Workshop Inventory"
+        )
+        api_token = cls._pick_setting_str(
+            rows, ("kicad.api_token", "KICAD_HTTPLIB_TOKEN"), env.kicad_httplib_token
+        )
+        has_tok = bool(api_token)
+        return EffectiveKiCadConfig(
+            enabled=bool(enabled),
+            library_name=library_name[:120],
+            api_token=api_token,
+            has_api_token=has_tok,
+            masked_api_token=SECRET_MASK if has_tok else "",
+        )
+
+    @classmethod
+    async def save_kicad_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = True,
+        library_name: str = "BEAKER Workshop Inventory",
+        api_token: str | None = None,
+        clear_api_token: bool = False,
+        generate_new_token: bool = False,
+        user_id: int | None = None,
+    ) -> EffectiveKiCadConfig:
+        existing = await cls.get_effective_kicad_config(session)
+        updates: dict[str, Any] = {
+            "kicad.enabled": bool(enabled),
+            "kicad.library_name": (library_name or "").strip()[:120] or "BEAKER Workshop Inventory",
+        }
+        if generate_new_token:
+            updates["kicad.api_token"] = f"bkr_kicad_{secrets.token_urlsafe(24)}"
+        elif clear_api_token:
+            updates["kicad.api_token"] = ""
+        elif api_token is not None and api_token.strip() != "":
+            submitted = api_token.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_api_token:
+                    updates["kicad.api_token"] = existing.api_token
+            else:
+                updates["kicad.api_token"] = submitted
+        elif existing.has_api_token:
+            updates["kicad.api_token"] = existing.api_token
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_kicad_config(session)
+
+    @staticmethod
+    def _coerce_bool(raw: Any, default: bool = False) -> bool:
+        if raw is None:
+            return default
+        if isinstance(raw, bool):
+            return raw
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+    @classmethod
+    async def get_effective_bambu_config(cls, session: AsyncSession) -> EffectiveBambuConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+
+        raw_en = rows["bambu.enabled"].value_json if "bambu.enabled" in rows else (
+            rows["BAMBU_ENABLED"].value_json if "BAMBU_ENABLED" in rows else env.bambu_enabled
+        )
+        raw_tls = rows["bambu.tls"].value_json if "bambu.tls" in rows else env.bambu_tls
+        host = cls._pick_setting_str(rows, ("bambu.host", "BAMBU_HOST"), env.bambu_host)
+        serial = cls._pick_setting_str(rows, ("bambu.serial", "BAMBU_SERIAL"), env.bambu_serial)
+        access_code = cls._pick_setting_str(
+            rows, ("bambu.access_code", "BAMBU_ACCESS_CODE"), env.bambu_access_code
+        )
+        raw_port = (
+            rows["bambu.port"].value_json
+            if "bambu.port" in rows
+            else (rows["BAMBU_PORT"].value_json if "BAMBU_PORT" in rows else env.bambu_port)
+        )
+        try:
+            port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            port = 8883
+        has_code = bool(access_code)
+        return EffectiveBambuConfig(
+            enabled=cls._coerce_bool(raw_en, env.bambu_enabled),
+            host=host.strip(),
+            port=port,
+            serial=serial.strip(),
+            access_code=access_code,
+            has_access_code=has_code,
+            masked_access_code=SECRET_MASK if has_code else "",
+            tls=cls._coerce_bool(raw_tls, env.bambu_tls),
+        )
+
+    @classmethod
+    async def save_bambu_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = False,
+        host: str = "",
+        port: int = 8883,
+        serial: str = "",
+        access_code: str | None = None,
+        clear_access_code: bool = False,
+        tls: bool = True,
+        user_id: int | None = None,
+    ) -> EffectiveBambuConfig:
+        existing = await cls.get_effective_bambu_config(session)
+        try:
+            clean_port = max(1, min(65535, int(port or 8883)))
+        except (TypeError, ValueError):
+            clean_port = 8883
+        updates: dict[str, Any] = {
+            "bambu.enabled": bool(enabled),
+            "bambu.host": (host or "").strip()[:180],
+            "bambu.port": clean_port,
+            "bambu.serial": (serial or "").strip()[:80],
+            "bambu.tls": bool(tls),
+        }
+        if clear_access_code:
+            updates["bambu.access_code"] = ""
+        elif access_code is not None and access_code.strip() != "":
+            submitted = access_code.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_access_code:
+                    updates["bambu.access_code"] = existing.access_code
+            else:
+                updates["bambu.access_code"] = submitted
+        elif existing.has_access_code:
+            updates["bambu.access_code"] = existing.access_code
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_bambu_config(session)
+
+    @classmethod
+    async def get_effective_ha_config(cls, session: AsyncSession) -> EffectiveHomeAssistantConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+
+        raw_en = rows["ha.enabled"].value_json if "ha.enabled" in rows else (
+            rows["HA_ENABLED"].value_json if "HA_ENABLED" in rows else env.ha_enabled
+        )
+        mqtt_host = cls._pick_setting_str(rows, ("ha.mqtt_host", "HA_MQTT_HOST"), env.ha_mqtt_host)
+        raw_port = (
+            rows["ha.mqtt_port"].value_json
+            if "ha.mqtt_port" in rows
+            else (rows["HA_MQTT_PORT"].value_json if "HA_MQTT_PORT" in rows else env.ha_mqtt_port)
+        )
+        try:
+            mqtt_port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            mqtt_port = 1883
+        mqtt_user = cls._pick_setting_str(
+            rows, ("ha.mqtt_username", "HA_MQTT_USERNAME"), env.ha_mqtt_username
+        )
+        mqtt_pw = cls._pick_setting_str(
+            rows, ("ha.mqtt_password", "HA_MQTT_PASSWORD"), env.ha_mqtt_password
+        )
+        topic_prefix = (
+            cls._pick_setting_str(
+                rows, ("ha.topic_prefix", "HA_TOPIC_PREFIX"), env.ha_topic_prefix
+            ).strip("/")
+            or "beaker"
+        )
+        discovery_prefix = (
+            cls._pick_setting_str(
+                rows, ("ha.discovery_prefix", "HA_DISCOVERY_PREFIX"), env.ha_discovery_prefix
+            ).strip("/")
+            or "homeassistant"
+        )
+        webhook_url = cls._pick_setting_str(
+            rows, ("ha.webhook_url", "HA_WEBHOOK_URL"), env.ha_webhook_url
+        )
+        webhook_secret = cls._pick_setting_str(
+            rows, ("ha.webhook_secret", "HA_WEBHOOK_SECRET"), env.ha_webhook_secret
+        )
+        notify_low = (
+            cls._coerce_bool(rows["ha.notify_low_stock"].value_json, True)
+            if "ha.notify_low_stock" in rows
+            else True
+        )
+        notify_pbl = (
+            cls._coerce_bool(rows["ha.notify_pick_by_light"].value_json, True)
+            if "ha.notify_pick_by_light" in rows
+            else True
+        )
+        return EffectiveHomeAssistantConfig(
+            enabled=cls._coerce_bool(raw_en, env.ha_enabled),
+            mqtt_host=mqtt_host.strip(),
+            mqtt_port=mqtt_port,
+            mqtt_username=mqtt_user.strip(),
+            mqtt_password=mqtt_pw,
+            has_mqtt_password=bool(mqtt_pw),
+            masked_mqtt_password=SECRET_MASK if mqtt_pw else "",
+            topic_prefix=topic_prefix,
+            discovery_prefix=discovery_prefix,
+            webhook_url=webhook_url.strip(),
+            webhook_secret=webhook_secret,
+            has_webhook_secret=bool(webhook_secret),
+            masked_webhook_secret=SECRET_MASK if webhook_secret else "",
+            notify_low_stock=notify_low,
+            notify_pick_by_light=notify_pbl,
+        )
+
+    @classmethod
+    async def save_ha_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = False,
+        mqtt_host: str = "",
+        mqtt_port: int = 1883,
+        mqtt_username: str = "",
+        mqtt_password: str | None = None,
+        clear_mqtt_password: bool = False,
+        topic_prefix: str = "beaker",
+        discovery_prefix: str = "homeassistant",
+        webhook_url: str = "",
+        webhook_secret: str | None = None,
+        clear_webhook_secret: bool = False,
+        notify_low_stock: bool = True,
+        notify_pick_by_light: bool = True,
+        user_id: int | None = None,
+    ) -> EffectiveHomeAssistantConfig:
+        existing = await cls.get_effective_ha_config(session)
+        try:
+            clean_port = max(1, min(65535, int(mqtt_port or 1883)))
+        except (TypeError, ValueError):
+            clean_port = 1883
+        updates: dict[str, Any] = {
+            "ha.enabled": bool(enabled),
+            "ha.mqtt_host": (mqtt_host or "").strip()[:180],
+            "ha.mqtt_port": clean_port,
+            "ha.mqtt_username": (mqtt_username or "").strip()[:120],
+            "ha.topic_prefix": (topic_prefix or "").strip().strip("/")[:80] or "beaker",
+            "ha.discovery_prefix": (discovery_prefix or "").strip().strip("/")[:80] or "homeassistant",
+            "ha.webhook_url": (webhook_url or "").strip()[:512],
+            "ha.notify_low_stock": bool(notify_low_stock),
+            "ha.notify_pick_by_light": bool(notify_pick_by_light),
+        }
+        if clear_mqtt_password:
+            updates["ha.mqtt_password"] = ""
+        elif mqtt_password is not None and mqtt_password.strip() != "":
+            submitted = mqtt_password.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_mqtt_password:
+                    updates["ha.mqtt_password"] = existing.mqtt_password
+            else:
+                updates["ha.mqtt_password"] = submitted
+        elif existing.has_mqtt_password:
+            updates["ha.mqtt_password"] = existing.mqtt_password
+
+        if clear_webhook_secret:
+            updates["ha.webhook_secret"] = ""
+        elif webhook_secret is not None and webhook_secret.strip() != "":
+            submitted = webhook_secret.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_webhook_secret:
+                    updates["ha.webhook_secret"] = existing.webhook_secret
+            else:
+                updates["ha.webhook_secret"] = submitted
+        elif existing.has_webhook_secret:
+            updates["ha.webhook_secret"] = existing.webhook_secret
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_ha_config(session)
+
+    @classmethod
+    async def get_effective_assistant_config(cls, session: AsyncSession) -> EffectiveAssistantConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+        raw_en = (
+            rows["assistant.web_search_enabled"].value_json
+            if "assistant.web_search_enabled" in rows
+            else (
+                rows["WEB_SEARCH_ENABLED"].value_json
+                if "WEB_SEARCH_ENABLED" in rows
+                else env.web_search_enabled
+            )
+        )
+        searxng_url = cls._pick_setting_str(
+            rows,
+            ("assistant.searxng_url", "distributors.searxng_url"),
+            env.searxng_url,
+        )
+        return EffectiveAssistantConfig(
+            web_search_enabled=cls._coerce_bool(raw_en, env.web_search_enabled),
+            searxng_url=searxng_url.strip().rstrip("/"),
+        )
+
+    @classmethod
+    async def save_assistant_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        web_search_enabled: bool = False,
+        searxng_url: str | None = None,
+        user_id: int | None = None,
+    ) -> EffectiveAssistantConfig:
+        updates: dict[str, Any] = {
+            "assistant.web_search_enabled": bool(web_search_enabled),
+        }
+        if searxng_url is not None:
+            updates["assistant.searxng_url"] = searxng_url.strip().rstrip("/")[:300]
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_assistant_config(session)
+
     @classmethod
     async def get_plugin_states(cls, session: AsyncSession) -> dict[str, bool]:
         rows = await cls.get_all_db_rows(session)
@@ -677,6 +1354,11 @@ class SettingsService:
         llm = await cls.get_effective_llm_config(session)
         kiosk = await cls.get_effective_kiosk_config(session)
         partlens = await cls.get_effective_partlens_config(session)
+        oidc = await cls.get_effective_oidc_config(session)
+        kicad = await cls.get_effective_kicad_config(session)
+        bambu = await cls.get_effective_bambu_config(session)
+        ha = await cls.get_effective_ha_config(session)
+        assistant = await cls.get_effective_assistant_config(session)
         plugin_states = await cls.get_plugin_states(session)
         profiles = await cls.get_all_llm_profiles_public(session)
         theme_loader = get_theme_loader_service()
@@ -687,12 +1369,14 @@ class SettingsService:
                 "llm.model": llm.model,
                 "llm.api_key": llm.masked_api_key,
                 "llm.has_api_key": llm.has_secret_key,
+                "llm.verify_ssl": llm.verify_ssl,
                 "capture.auto_llm_on_empty_prescan": llm.auto_llm_on_empty_prescan,
                 "label.default_format": kiosk.label_default_format,
                 "kiosk.default_theme": kiosk.kiosk_default_theme,
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
+                "kiosk.rfid_enabled": kiosk.kiosk_rfid_enabled,
                 "auth.allow_guest": kiosk.auth_allow_guest,
                 "wiki_sync_interval_seconds": kiosk.wiki_sync_interval_seconds,
                 "appearance.error_banner_style": kiosk.error_banner_style,
@@ -701,6 +1385,38 @@ class SettingsService:
                 "partlens.api_url": partlens.api_url,
                 "partlens.api_key": partlens.masked_api_key,
                 "partlens.has_api_key": partlens.has_secret_key,
+                "oidc.issuer_url": oidc.issuer_url,
+                "oidc.client_id": oidc.client_id,
+                "oidc.client_secret": oidc.masked_client_secret,
+                "oidc.has_client_secret": oidc.has_client_secret,
+                "oidc.scopes": oidc.scopes,
+                "oidc.role_claim": oidc.role_claim,
+                "oidc.role_map_json": oidc.role_map_json,
+                "oidc.default_role": oidc.default_role,
+                "kicad.enabled": kicad.enabled,
+                "kicad.library_name": kicad.library_name,
+                "kicad.api_token": kicad.masked_api_token,
+                "kicad.has_api_token": kicad.has_api_token,
+                "bambu.enabled": bambu.enabled,
+                "bambu.host": bambu.host,
+                "bambu.port": bambu.port,
+                "bambu.serial": bambu.serial,
+                "bambu.access_code": bambu.masked_access_code,
+                "bambu.has_access_code": bambu.has_access_code,
+                "bambu.tls": bambu.tls,
+                "ha.enabled": ha.enabled,
+                "ha.mqtt_host": ha.mqtt_host,
+                "ha.mqtt_port": ha.mqtt_port,
+                "ha.mqtt_username": ha.mqtt_username,
+                "ha.mqtt_password": ha.masked_mqtt_password,
+                "ha.has_mqtt_password": ha.has_mqtt_password,
+                "ha.topic_prefix": ha.topic_prefix,
+                "ha.discovery_prefix": ha.discovery_prefix,
+                "ha.webhook_url": ha.webhook_url,
+                "ha.webhook_secret": ha.masked_webhook_secret,
+                "ha.has_webhook_secret": ha.has_webhook_secret,
+                "assistant.web_search_enabled": assistant.web_search_enabled,
+                "assistant.searxng_url": assistant.searxng_url,
                 "plugins.states": plugin_states,
             },
             "themes": {

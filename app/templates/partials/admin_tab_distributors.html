@@ -1,0 +1,497 @@
+{# Distributors & Procurement: dynamic API plugins (DistributorLoaderService) + configurable Direct Shop Links (CUSTOM_SHOP_LINKS_JSON) #}
+{% if saved == "distributors" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="distributors-saved-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check-circle", size=16) }}
+      <span>{{ t("procurement.saved") }}</span>
+    </strong>
+  </div>
+{% elif saved == "distributors_reloaded" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="distributors-reloaded-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("refresh-cw", size=16) }}
+      <span>{{ t("procurement.reloaded_banner") }}</span>
+    </strong>
+  </div>
+{% elif saved == "distributor_toggled" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="distributor-toggled-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check-circle", size=16) }}
+      <span>{{ t("procurement.toggled_banner") }}</span>
+    </strong>
+  </div>
+{% elif saved == "shop_links" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="shop-links-saved-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check-circle", size=16) }}
+      <span>{{ t("procurement.shop_links_saved") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="distributors-error-banner">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+{% set dc = distributor_cfg %}
+{% set plugins_list = distributor_plugins if distributor_plugins is defined else [] %}
+{% set active_plugins_cnt = plugins_list | selectattr("status", "equalto", "active") | list | length %}
+{% set enabled_shops_cnt = dc.shop_links | selectattr("enabled") | list | length %}
+
+{# ==================== CARD 1: Global Settings & API Distributor Plugins ==================== #}
+<form
+  class="settings-card"
+  id="distributors-settings-form"
+  action="/admin/settings/distributors"
+  method="POST"
+  hx-post="/admin/settings/distributors"
+  hx-target="#admin-pane-distributors"
+  hx-swap="innerHTML"
+  hx-indicator="#distributors-save-spinner"
+  data-testid="distributors-settings-form"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("shopping-cart", size=17) }}
+        <span>{{ t("procurement.heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("procurement.subheading") }}</p>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <span class="badge badge-ok mono" title="{{ t('procurement.api_plugins_heading') }}">
+        {{ icon("plug", size=13) }}
+        <span>{{ active_plugins_cnt }} / {{ plugins_list | length }}</span>
+      </span>
+      <button
+        type="button"
+        id="admin-reload-distributors-btn"
+        class="btn"
+        style="min-block-size: var(--touch-min);"
+        data-testid="reload-distributors-btn"
+        hx-post="/admin/distributors/reload"
+        hx-target="#admin-pane-distributors"
+        hx-swap="innerHTML"
+        hx-indicator="#distributors-reload-spinner"
+        hx-disabled-elt="this"
+      >
+        <span id="distributors-reload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("refresh-cw", size=14) }}
+        <span>{{ t("procurement.reload_plugins_btn") }}</span>
+      </button>
+    </div>
+  </div>
+
+  {# ---------------- Region, backend & datasheet options ---------------- #}
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-shop-country" class="settings-row-title mono">SHOP_COUNTRY</label>
+      <p class="settings-row-desc">{{ t("procurement.country_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="text" id="dist-shop-country" name="shop_country" class="mono" value="{{ dc.shop_country }}"
+             maxlength="2" pattern="[A-Za-z]{2}" autocomplete="off" style="inline-size: 88px; text-transform: uppercase;">
+    </div>
+  </div>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-shop-currency" class="settings-row-title mono">SHOP_CURRENCY</label>
+      <p class="settings-row-desc">{{ t("procurement.currency_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="text" id="dist-shop-currency" name="shop_currency" class="mono" value="{{ dc.shop_currency }}"
+             maxlength="3" pattern="[A-Za-z]{3}" autocomplete="off" style="inline-size: 88px; text-transform: uppercase;">
+    </div>
+  </div>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-price-backend" class="settings-row-title">{{ t("procurement.backend_label") }}</label>
+      <p class="settings-row-desc">{{ t("procurement.backend_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex-direction: column; align-items: flex-end; gap: 6px;">
+      <select id="dist-price-backend" name="price_search_backend">
+        <option value="links" {% if dc.price_search_backend == "links" %}selected{% endif %}>{{ t("procurement.backend_links") }}</option>
+        <option value="searxng" {% if dc.price_search_backend == "searxng" %}selected{% endif %}>SearXNG (JSON)</option>
+      </select>
+      <label for="dist-searxng-url" class="visually-hidden">SearXNG URL</label>
+      <input type="url" id="dist-searxng-url" name="searxng_url" class="mono" value="{{ dc.searxng_url }}"
+             placeholder="http://searxng:8080" autocomplete="off" style="min-inline-size: 260px;">
+    </div>
+  </div>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-auto-cache" class="settings-row-title">{{ t("procurement.auto_cache_label") }}</label>
+      <p class="settings-row-desc">{{ t("procurement.auto_cache_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="hidden" name="present_auto_cache" value="1">
+      <label class="settings-switch" for="dist-auto-cache" aria-label="{{ t('procurement.auto_cache_label') }}">
+        <input type="checkbox" id="dist-auto-cache" name="auto_cache_datasheets" value="true"
+               {% if dc.auto_cache_datasheets %}checked{% endif %}>
+        <span class="settings-switch-track" aria-hidden="true"></span>
+      </label>
+    </div>
+  </div>
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-ds-lang-policy" class="settings-row-title mono">DATASHEET_LANGUAGE_POLICY</label>
+      <p class="settings-row-desc">{{ t("procurement.lang_policy_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="dist-ds-lang-policy" name="datasheet_language_policy" data-testid="datasheet-language-policy">
+        <option value="prefer_en" {% if dc.datasheet_language_policy == "prefer_en" %}selected{% endif %}>{{ t("procurement.lang_policy_prefer_en") }}</option>
+        <option value="en_only" {% if dc.datasheet_language_policy == "en_only" %}selected{% endif %}>{{ t("procurement.lang_policy_en_only") }}</option>
+      </select>
+    </div>
+  </div>
+
+  {# ---------------- Dynamic API Distributor Plugins ---------------- #}
+  <div class="settings-row" style="background: var(--bg-elevated, rgba(255,255,255,0.02));">
+    <div class="settings-row-info">
+      <h3 class="settings-row-title" style="margin: 0; display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("plug", size=15) }}
+        <span>{{ t("procurement.api_plugins_heading") }}</span>
+      </h3>
+      <p class="settings-row-desc">{{ t("procurement.api_plugins_subheading") }}</p>
+    </div>
+  </div>
+
+  {% for plug in plugins_list %}
+    <div
+      class="settings-row"
+      data-testid="distributor-row-{{ plug.id }}"
+      data-distributor-status="{{ plug.status }}"
+      data-distributor-enabled="{{ 'true' if plug.enabled else 'false' }}"
+    >
+      <div class="settings-row-info">
+        <div class="settings-row-title" style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          {{ icon("key" if plug.credential_fields else "globe", size=15) }}
+          <span>{{ plug.name }}</span>
+          <span class="badge mono">{{ plug.id }}</span>
+          {% if plug.is_custom %}
+            <span class="badge badge-info">{{ t("procurement.custom_plugin_badge") }}</span>
+          {% endif %}
+          {% if plug.supports_datasheet %}
+            <span class="badge mono">{{ t("procurement.supports_datasheet_badge") }}</span>
+          {% endif %}
+          {% if plug.status == "active" %}
+            <span class="badge badge-ok" data-testid="distributor-status-{{ plug.id }}">
+              {{ icon("check-circle", size=12) }} <span>{{ t("procurement.status_active") }}</span>
+            </span>
+          {% elif plug.status == "disabled" %}
+            <span class="badge badge-warn" data-testid="distributor-status-{{ plug.id }}">
+              {{ icon("x", size=12) }} <span>{{ t("procurement.status_disabled") }}</span>
+            </span>
+          {% else %}
+            <span class="badge mono" data-testid="distributor-status-{{ plug.id }}">
+              {{ icon("info", size=12) }} <span>{{ t("procurement.not_configured") }}</span>
+            </span>
+          {% endif %}
+        </div>
+        {% if plug.description %}
+          <p class="settings-row-desc">{{ plug.description }}</p>
+        {% endif %}
+        <p class="settings-row-desc mono" style="margin-block-start: 2px;">
+          {{ plug.currency }}{% if plug.countries %} · {{ plug.countries | join(", ") }}{% endif %}
+          {% if not plug.credential_fields %} · {{ t("procurement.no_credentials_needed") }}{% endif %}
+        </p>
+      </div>
+
+      <div class="settings-row-control" style="flex-direction: column; align-items: flex-end; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <input type="hidden" name="present_enabled_{{ plug.id }}" value="1">
+          <label
+            class="settings-switch"
+            for="dist-enabled-{{ plug.id }}"
+            aria-label="{{ t('procurement.toggle_provider_aria', name=plug.name) }}"
+          >
+            <input
+              type="checkbox"
+              id="dist-enabled-{{ plug.id }}"
+              name="enabled_{{ plug.id }}"
+              value="true"
+              data-testid="distributor-toggle-{{ plug.id }}"
+              {% if plug.enabled %}checked{% endif %}
+              hx-post="/admin/distributors/{{ plug.id }}/toggle"
+              hx-vals="js:{enabled: event.target.checked}"
+              hx-target="#admin-pane-distributors"
+              hx-swap="innerHTML"
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        {% for cred in plug.credential_fields %}
+          <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 4px; inline-size: 100%; max-inline-size: 320px;">
+            <label for="dist-cred-{{ plug.id }}-{{ cred.form_name }}" style="font-size: 0.78rem; color: var(--text-secondary);">
+              {{ cred.label }} <span class="mono">({{ cred.env_key }})</span>
+            </label>
+            <input
+              type="{{ 'password' if cred.is_secret else 'text' }}"
+              id="dist-cred-{{ plug.id }}-{{ cred.form_name }}"
+              name="{{ cred.form_name }}"
+              class="mono"
+              value="{{ dc.masked(cred.env_key) if cred.is_secret else dc.get_credential(cred.env_key) }}"
+              placeholder="e.g. {{ cred.env_key }}"
+              autocomplete="new-password"
+              style="min-inline-size: 260px; inline-size: 100%;"
+            >
+            {% if dc.has(cred.env_key) %}
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary); cursor: pointer;">
+                <input type="checkbox" name="clear_{{ cred.form_name }}" value="true">
+                <span>{{ t("admin.clear_api_key") }} ({{ cred.env_key }})</span>
+              </label>
+            {% endif %}
+          </div>
+        {% endfor %}
+
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+          <div id="dist-test-{{ plug.id }}" aria-live="polite"></div>
+          <button
+            type="button"
+            class="btn"
+            style="min-block-size: var(--touch-min);"
+            data-testid="distributor-test-{{ plug.id }}"
+            hx-post="/admin/distributors/{{ plug.id }}/test"
+            hx-target="#dist-test-{{ plug.id }}"
+            hx-swap="innerHTML"
+            hx-indicator="#dist-test-spin-{{ plug.id }}"
+            hx-disabled-elt="this"
+          >
+            <span id="dist-test-spin-{{ plug.id }}" class="spinner htmx-indicator" aria-hidden="true"></span>
+            {{ icon("refresh-cw", size=14) }}
+            <span>{{ t("procurement.test_btn") }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+
+  <div class="settings-card-footer" style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center;">
+    <p class="settings-row-desc" style="margin: 0;">{{ t("procurement.test_hint") }}</p>
+    <button type="submit" id="save-distributors-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+      <span id="distributors-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("check-circle", size=16) }}
+      <span>{{ t("procurement.save_btn") }}</span>
+    </button>
+  </div>
+</form>
+
+{# ==================== CARD 2: Configurable Direct Shop Links (CUSTOM_SHOP_LINKS_JSON) ==================== #}
+<section
+  class="settings-card"
+  id="direct-shop-links-card"
+  data-testid="direct-shop-links-card"
+  aria-labelledby="direct-shop-links-heading"
+  style="margin-block-start: 18px;"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 id="direct-shop-links-heading" class="settings-card-title">
+        {{ icon("globe", size=17) }}
+        <span>{{ t("procurement.shop_links_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("procurement.shop_links_subheading") }}</p>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <span class="badge badge-ok mono">
+        {{ icon("globe", size=13) }}
+        <span>{{ enabled_shops_cnt }} / {{ dc.shop_links | length }}</span>
+      </span>
+      <form
+        action="/admin/distributors/shop-links/reset"
+        method="POST"
+        hx-post="/admin/distributors/shop-links/reset"
+        hx-target="#admin-pane-distributors"
+        hx-swap="innerHTML"
+        hx-indicator="#shop-links-reset-spinner"
+        style="margin: 0;"
+      >
+        <button
+          type="submit"
+          class="btn"
+          style="min-block-size: var(--touch-min);"
+          data-testid="reset-shop-links-btn"
+          hx-disabled-elt="this"
+        >
+          <span id="shop-links-reset-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("refresh-cw", size=14) }}
+          <span>{{ t("procurement.shop_links_reset_btn") }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  {% if dc.shop_links %}
+    {% for shop in dc.shop_links %}
+      <div
+        class="settings-row"
+        x-data="{ editing: false }"
+        data-testid="shop-link-row-{{ shop.id }}"
+        data-shop-domain="{{ shop.domain }}"
+        data-shop-enabled="{{ 'true' if shop.enabled else 'false' }}"
+        style="flex-direction: column; align-items: stretch; gap: 10px;"
+      >
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <div class="settings-row-info" style="min-inline-size: 220px; flex: 1;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span class="settings-row-title">{{ shop.name }}</span>
+              <span class="badge mono">{{ shop.domain }}</span>
+              <span class="badge mono">{{ shop.country }}</span>
+              {% if shop.enabled %}
+                <span class="badge badge-ok">
+                  {{ icon("check-circle", size=12) }} <span>{{ t("procurement.status_active") }}</span>
+                </span>
+              {% else %}
+                <span class="badge badge-warn">
+                  {{ icon("x", size=12) }} <span>{{ t("procurement.status_disabled") }}</span>
+                </span>
+              {% endif %}
+            </div>
+            <p class="settings-row-desc mono" style="word-break: break-all;">{{ shop.search_url_template }}</p>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <form
+              action="/admin/distributors/shop-links/{{ shop.id }}/toggle"
+              method="POST"
+              hx-post="/admin/distributors/shop-links/{{ shop.id }}/toggle"
+              hx-target="#admin-pane-distributors"
+              hx-swap="innerHTML"
+              style="margin: 0; display: inline-flex; align-items: center;"
+            >
+              <input type="hidden" name="enabled" value="{{ 'false' if shop.enabled else 'true' }}">
+              <label
+                class="settings-switch"
+                for="shop-toggle-input-{{ shop.id }}"
+                aria-label="{{ t('procurement.toggle_shop_aria', name=shop.name) }}"
+              >
+                <input
+                  type="checkbox"
+                  id="shop-toggle-input-{{ shop.id }}"
+                  data-testid="shop-link-toggle-{{ shop.id }}"
+                  {% if shop.enabled %}checked{% endif %}
+                  onchange="this.form.requestSubmit()"
+                >
+                <span class="settings-switch-track" aria-hidden="true"></span>
+              </label>
+            </form>
+
+            <button
+              type="button"
+              class="btn"
+              style="min-block-size: var(--touch-min);"
+              data-testid="shop-link-edit-btn-{{ shop.id }}"
+              @click="editing = !editing"
+            >
+              <span>{{ t("procurement.shop_edit_btn") }}</span>
+            </button>
+
+            <form
+              action="/admin/distributors/shop-links/{{ shop.id }}/delete"
+              method="POST"
+              hx-post="/admin/distributors/shop-links/{{ shop.id }}/delete"
+              hx-target="#admin-pane-distributors"
+              hx-swap="innerHTML"
+              style="margin: 0;"
+            >
+              <button
+                type="submit"
+                class="btn"
+                style="min-block-size: var(--touch-min); color: var(--danger, #f87171);"
+                data-testid="shop-link-delete-{{ shop.id }}"
+                hx-disabled-elt="this"
+              >
+                {{ icon("trash-2", size=14) }}
+                <span>{{ t("procurement.shop_delete_btn") }}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <form
+          x-show="editing"
+          x-cloak
+          action="/admin/distributors/shop-links/{{ shop.id }}/update"
+          method="POST"
+          hx-post="/admin/distributors/shop-links/{{ shop.id }}/update"
+          hx-target="#admin-pane-distributors"
+          hx-swap="innerHTML"
+          data-testid="shop-link-edit-form-{{ shop.id }}"
+          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; padding-block-start: 8px; border-block-start: 1px solid var(--border-faint);"
+        >
+          <input type="hidden" name="present_enabled" value="1">
+          {% if shop.enabled %}<input type="hidden" name="enabled" value="true">{% endif %}
+          <div>
+            <label for="edit-shop-name-{{ shop.id }}" style="display: block; font-size: 0.78rem; margin-block-end: 4px;">{{ t("procurement.shop_field_name") }}</label>
+            <input type="text" id="edit-shop-name-{{ shop.id }}" name="name" value="{{ shop.name }}" required style="inline-size: 100%;">
+          </div>
+          <div>
+            <label for="edit-shop-domain-{{ shop.id }}" style="display: block; font-size: 0.78rem; margin-block-end: 4px;">{{ t("procurement.shop_field_domain") }}</label>
+            <input type="text" id="edit-shop-domain-{{ shop.id }}" name="domain" class="mono" value="{{ shop.domain }}" required style="inline-size: 100%;">
+          </div>
+          <div>
+            <label for="edit-shop-country-{{ shop.id }}" style="display: block; font-size: 0.78rem; margin-block-end: 4px;">{{ t("procurement.shop_field_country") }}</label>
+            <input type="text" id="edit-shop-country-{{ shop.id }}" name="country" class="mono" value="{{ shop.country }}" maxlength="6" required style="inline-size: 100%; text-transform: uppercase;">
+          </div>
+          <div style="grid-column: 1 / -1;">
+            <label for="edit-shop-tpl-{{ shop.id }}" style="display: block; font-size: 0.78rem; margin-block-end: 4px;">{{ t("procurement.shop_field_url_template") }}</label>
+            <input type="url" id="edit-shop-tpl-{{ shop.id }}" name="search_url_template" class="mono" value="{{ shop.search_url_template }}" required style="inline-size: 100%;">
+          </div>
+          <div style="grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px;">
+            <button type="button" class="btn" style="min-block-size: var(--touch-min);" @click="editing = false">{{ t("procurement.shop_cancel_btn") }}</button>
+            <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);">{{ t("procurement.shop_save_btn") }}</button>
+          </div>
+        </form>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="settings-row">
+      <p class="settings-row-desc" style="margin: 0;">{{ t("procurement.shop_links_empty") }}</p>
+    </div>
+  {% endif %}
+
+  {# ---------------- + Add Favorite Shop Form ---------------- #}
+  <form
+    action="/admin/distributors/shop-links"
+    method="POST"
+    hx-post="/admin/distributors/shop-links"
+    hx-target="#admin-pane-distributors"
+    hx-swap="innerHTML"
+    hx-indicator="#add-shop-link-spinner"
+    data-testid="add-shop-link-form"
+    class="settings-card-footer"
+    style="display: flex; flex-direction: column; gap: 12px; align-items: stretch;"
+  >
+    <h3 class="settings-row-title" style="margin: 0;">{{ t("procurement.add_favorite_shop_heading") }}</h3>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;">
+      <div>
+        <label for="new-shop-name" style="display: block; font-size: 0.78rem; color: var(--text-secondary); margin-block-end: 4px;">{{ t("procurement.shop_field_name") }}</label>
+        <input type="text" id="new-shop-name" name="name" placeholder="BerryBase" required style="inline-size: 100%;">
+      </div>
+      <div>
+        <label for="new-shop-domain" style="display: block; font-size: 0.78rem; color: var(--text-secondary); margin-block-end: 4px;">{{ t("procurement.shop_field_domain") }}</label>
+        <input type="text" id="new-shop-domain" name="domain" class="mono" placeholder="berrybase.de" required style="inline-size: 100%;">
+      </div>
+      <div style="max-inline-size: 130px;">
+        <label for="new-shop-country" style="display: block; font-size: 0.78rem; color: var(--text-secondary); margin-block-end: 4px;">{{ t("procurement.shop_field_country") }}</label>
+        <input type="text" id="new-shop-country" name="country" class="mono" value="{{ dc.shop_country }}" maxlength="6" required style="inline-size: 100%; text-transform: uppercase;">
+      </div>
+      <div style="grid-column: 1 / -1;">
+        <label for="new-shop-url-template" style="display: block; font-size: 0.78rem; color: var(--text-secondary); margin-block-end: 4px;">{{ t("procurement.shop_field_url_template") }}</label>
+        <input type="text" id="new-shop-url-template" name="search_url_template" class="mono"
+               placeholder="https://www.berrybase.de/search?sSearch={query}" required style="inline-size: 100%;">
+      </div>
+    </div>
+    <div style="display: flex; justify-content: flex-end;">
+      <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);" data-testid="add-shop-link-submit" hx-disabled-elt="this">
+        <span id="add-shop-link-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+        <span>{{ t("procurement.add_favorite_shop_btn") }}</span>
+      </button>
+    </div>
+  </form>
+</section>

@@ -38,6 +38,7 @@ from app.schemas import (
     AdminUserUpdateRequest,
     AppearanceSettingsUpdateRequest,
     AuthKioskPinRequest,
+    AuthKioskRfidRequest,
     AuthLoginRequest,
     AuthSetupRequest,
     CategoryMergeRequest,
@@ -50,6 +51,7 @@ from app.schemas import (
     GenericSettingsUpdateRequest,
     ItemCreateRequest,
     ItemUpdateRequest,
+    KiCadSettingsUpdateRequest,
     KioskSettingsUpdateRequest,
     LLMConnectionTestRequest,
     LLMModelsQueryRequest,
@@ -57,6 +59,7 @@ from app.schemas import (
     LocationCreate,
     LocationGridGenerateRequest,
     LocationUpdate,
+    OIDCSettingsUpdateRequest,
     PartLensConnectionTestRequest,
     PartLensRetryRequest,
     PartLensSettingsUpdateRequest,
@@ -85,6 +88,8 @@ from app.services import (
     PINRateLimitError,
     PartLensSyncService,
     QrService,
+    RFIDDisabledError,
+    RFIDRateLimitError,
     RestockService,
     SetupAlreadyCompletedError,
     SettingsService,
@@ -1161,6 +1166,7 @@ async def update_llm_settings_api(
         model=body.model.strip(),
         api_key=body.api_key,
         clear_api_key=body.clear_api_key,
+        verify_ssl=body.verify_ssl,
         user_id=current_user.id,
     )
     return await SettingsService.get_public_admin_snapshot(session)
@@ -1168,6 +1174,7 @@ async def update_llm_settings_api(
 
 @router.post("/admin/llm/models")
 async def list_llm_provider_models_api(
+    request: Request,
     body: LLMModelsQueryRequest,
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -1178,6 +1185,8 @@ async def list_llm_provider_models_api(
         base_url=body.base_url,
         api_key=body.api_key,
         preferred_model=body.preferred_model,
+        verify_ssl=body.verify_ssl,
+        self_origin=str(request.base_url),
     )
     profiles = await SettingsService.get_all_llm_profiles_public(session)
     return {
@@ -1210,6 +1219,8 @@ async def update_kiosk_settings_api(
         "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
         "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
     }
+    if body.kiosk_rfid_enabled is not None:
+        updates["kiosk.rfid_enabled"] = body.kiosk_rfid_enabled
     if body.auth_allow_guest is not None:
         updates["auth.allow_guest"] = body.auth_allow_guest
     if body.wiki_sync_interval_seconds is not None:
@@ -1224,6 +1235,7 @@ async def update_kiosk_settings_api(
 
 @router.post("/admin/llm/test")
 async def test_llm_connection_api(
+    request: Request,
     body: LLMConnectionTestRequest,
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -1234,6 +1246,8 @@ async def test_llm_connection_api(
         base_url=body.base_url,
         model=body.model,
         api_key=body.api_key,
+        verify_ssl=body.verify_ssl,
+        self_origin=str(request.base_url),
     )
     return {
         "ok": outcome.ok,
@@ -1812,6 +1826,9 @@ def _serialize_user_role(user: Any, role: Any) -> dict[str, Any]:
         "is_active": bool(user.is_active),
         "has_password": bool(user.password_hash),
         "has_kiosk_pin": bool(user.kiosk_pin_hash),
+        "rfid_uid": user.rfid_uid,
+        "has_rfid_badge": bool(user.rfid_uid),
+        "oidc_subject": getattr(user, "oidc_subject", None),
         "created_at": user.created_at.isoformat() if getattr(user, "created_at", None) else None,
     }
 
@@ -1978,6 +1995,73 @@ async def login_kiosk_pin_api(
     }
 
 
+@router.post("/auth/rfid")
+async def login_kiosk_rfid_api(
+    body: AuthKioskRfidRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+) -> Any:
+    if get_settings().auth_mode == "disabled":
+        ctx = await AuthService.resolve_current_user(session)
+        return {
+            "ok": True,
+            "username": ctx.username,
+            "display_name": ctx.display_name,
+            "role": ctx.role.name,
+            "auth_method": "disabled",
+        }
+    client_key = AuthService.resolve_client_key(request)
+    try:
+        ctx = await AuthService.authenticate_kiosk_rfid(
+            session,
+            rfid_uid=body.rfid_uid,
+            client_key=client_key,
+        )
+    except RFIDDisabledError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": str(exc),
+                "fallback_to_pin": True,
+            },
+        )
+    except RFIDRateLimitError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+            content={
+                "detail": str(exc),
+                "retry_after_seconds": exc.retry_after_seconds,
+                "fallback_to_pin": True,
+            },
+        )
+    except InvalidCredentialsError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={
+                "detail": str(exc),
+                "attempts_remaining": exc.attempts_remaining,
+                "fallback_to_pin": True,
+            },
+        )
+
+    AuthService.set_session_cookie(
+        response,
+        username=ctx.username,
+        auth_method="rfid",
+        kiosk_session=True,
+    )
+    return {
+        "ok": True,
+        "username": ctx.username,
+        "display_name": ctx.display_name,
+        "role": ctx.role.name,
+        "auth_method": "rfid",
+        "auto_logout_seconds": ctx.idle_timeout_seconds,
+    }
+
+
 @router.post("/auth/logout")
 async def logout_api(
     response: Response,
@@ -2021,6 +2105,7 @@ async def create_admin_user_api(
             role_id=body.role_id,
             password=body.password,
             kiosk_pin=body.kiosk_pin,
+            rfid_uid=body.rfid_uid,
             email=body.email,
             locale=body.locale,
             is_active=body.is_active,
@@ -2057,6 +2142,8 @@ async def update_admin_user_api(
             new_password=body.password,
             new_kiosk_pin=body.kiosk_pin,
             clear_kiosk_pin=body.clear_kiosk_pin,
+            new_rfid_uid=body.rfid_uid,
+            clear_rfid_uid=body.clear_rfid_uid,
         )
     except AuthError as exc:
         code = 404 if "not found" in str(exc).lower() else 400
@@ -2312,4 +2399,100 @@ async def retry_partlens_exports_api(
         "ok": True,
         **stats,
         "queue": queue,
+    }
+
+
+@router.get("/admin/settings/oidc")
+async def get_oidc_settings_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    cfg = await SettingsService.get_effective_oidc_config(session)
+    return {
+        "auth_mode": get_settings().auth_mode,
+        "is_configured": cfg.is_configured,
+        "issuer_url": cfg.issuer_url,
+        "client_id": cfg.client_id,
+        "client_secret": cfg.masked_client_secret,
+        "has_client_secret": cfg.has_client_secret,
+        "scopes": cfg.scopes,
+        "role_claim": cfg.role_claim,
+        "role_map_json": cfg.role_map_json,
+        "redirect_uri": cfg.redirect_uri,
+        "default_role": cfg.default_role,
+    }
+
+
+@router.post("/admin/settings/oidc")
+async def update_oidc_settings_api(
+    body: OIDCSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    try:
+        cfg = await SettingsService.save_oidc_settings(
+            session,
+            issuer_url=body.issuer_url,
+            client_id=body.client_id,
+            client_secret=body.client_secret,
+            clear_client_secret=body.clear_client_secret,
+            scopes=body.scopes,
+            role_claim=body.role_claim,
+            role_map_json=body.role_map_json,
+            redirect_uri=body.redirect_uri,
+            default_role=body.default_role,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "is_configured": cfg.is_configured,
+        "issuer_url": cfg.issuer_url,
+        "client_id": cfg.client_id,
+        "client_secret": cfg.masked_client_secret,
+        "has_client_secret": cfg.has_client_secret,
+        "scopes": cfg.scopes,
+        "role_claim": cfg.role_claim,
+        "role_map_json": cfg.role_map_json,
+        "redirect_uri": cfg.redirect_uri,
+        "default_role": cfg.default_role,
+    }
+
+
+@router.get("/admin/settings/kicad")
+async def get_kicad_settings_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    cfg = await SettingsService.get_effective_kicad_config(session)
+    return {
+        "enabled": cfg.enabled,
+        "library_name": cfg.library_name,
+        "api_token": cfg.masked_api_token,
+        "has_api_token": cfg.has_api_token,
+    }
+
+
+@router.post("/admin/settings/kicad")
+async def update_kicad_settings_api(
+    body: KiCadSettingsUpdateRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    cfg = await SettingsService.save_kicad_settings(
+        session,
+        enabled=body.enabled,
+        library_name=body.library_name,
+        api_token=body.api_token,
+        clear_api_token=body.clear_api_token,
+        generate_new_token=body.generate_new_token,
+        user_id=current_user.id,
+    )
+    return {
+        "ok": True,
+        "enabled": cfg.enabled,
+        "library_name": cfg.library_name,
+        "api_token": cfg.masked_api_token,
+        "has_api_token": cfg.has_api_token,
     }

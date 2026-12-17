@@ -114,6 +114,8 @@ async def _profile_context(
     password_error: str = "",
     pin_saved: str = "",
     pin_error: str = "",
+    rfid_saved: str = "",
+    rfid_error: str = "",
     form_display_name: str | None = None,
     form_bio: str | None = None,
     applied_theme_js: str | None = None,
@@ -127,7 +129,9 @@ async def _profile_context(
         if active_tab == "preferences" and not preferences_saved:
             preferences_saved = msg
         elif active_tab == "security":
-            if saved.startswith("pin") and not pin_saved:
+            if saved.startswith("rfid") and not rfid_saved:
+                rfid_saved = msg
+            elif saved.startswith("pin") and not pin_saved:
                 pin_saved = msg
             elif not password_saved:
                 password_saved = msg
@@ -139,7 +143,9 @@ async def _profile_context(
         if active_tab == "preferences" and not preferences_error:
             preferences_error = err_text
         elif active_tab == "security":
-            if error_code.startswith("pin") or error_code == "invalid_pin_format":
+            if error_code.startswith("rfid"):
+                rfid_error = rfid_error or err_text
+            elif error_code.startswith("pin") or error_code == "invalid_pin_format":
                 pin_error = pin_error or err_text
             else:
                 password_error = password_error or err_text
@@ -163,6 +169,9 @@ async def _profile_context(
         password_error=password_error,
         pin_saved=pin_saved,
         pin_error=pin_error,
+        rfid_saved=rfid_saved,
+        rfid_error=rfid_error,
+        can_manage_rfid=current_user.has_any_permission("user:manage", "system:admin"),
         form_display_name=form_display_name if form_display_name is not None else (user_obj.display_name or user_obj.username),
         form_bio=form_bio if form_bio is not None else (user_obj.bio or ""),
         applied_theme_js=applied_theme_js,
@@ -789,7 +798,11 @@ async def update_profile_password(
         )
 
     if request.cookies.get(SESSION_COOKIE_NAME):
-        method = "pin" if current_user.auth_method == "pin" else "password"
+        method = (
+            current_user.auth_method
+            if current_user.auth_method in ("pin", "rfid", "oidc")
+            else "password"
+        )
         AuthService.set_session_cookie(
             resp,
             username=db_user.username,
@@ -896,3 +909,93 @@ async def delete_profile_kiosk_pin(
         return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
 
     return RedirectResponse(url="/profile?tab=security&saved=pin_cleared", status_code=303)
+
+
+@router.post("/profile/rfid", response_class=HTMLResponse)
+async def update_profile_rfid_badge(
+    request: Request,
+    rfid_uid: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+    if not current_user.has_any_permission("user:manage", "system:admin"):
+        raise HTTPException(status_code=403, detail="Missing required permission: user:manage")
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    locale = await _resolve_view_locale(request, session, current_user)
+
+    try:
+        clean_uid = await AuthService.ensure_unique_rfid_uid(
+            session,
+            rfid_uid,
+            exclude_user_id=db_user.id,
+        )
+    except AuthError as exc:
+        err_code = "rfid_already_in_use" if "already" in str(exc).lower() else "rfid_invalid_format"
+        err_msg = _translate_profile_error(err_code, locale, fallback=str(exc))
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            rfid_error=err_msg,
+        )
+        if is_htmx:
+            return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
+        return templates.TemplateResponse(request, "profile.html", ctx, status_code=400)
+
+    db_user.rfid_uid = clean_uid
+    await session.commit()
+    await session.refresh(db_user)
+
+    if is_htmx:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            rfid_saved=_translate_profile_saved("rfid_updated", locale),
+        )
+        return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
+
+    return RedirectResponse(url="/profile?tab=security&saved=rfid_updated", status_code=303)
+
+
+@router.post("/profile/rfid/delete", response_class=HTMLResponse)
+async def delete_profile_rfid_badge(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    guard = _ensure_profile_access(request, current_user)
+    if guard is not None:
+        return guard
+    if not current_user.has_any_permission("user:manage", "system:admin"):
+        raise HTTPException(status_code=403, detail="Missing required permission: user:manage")
+
+    is_htmx = request.headers.get("HX-Request") == "true"
+    db_user = await _load_authenticated_db_user(session, current_user)
+    locale = await _resolve_view_locale(request, session, current_user)
+
+    db_user.rfid_uid = None
+    await session.commit()
+    await session.refresh(db_user)
+
+    if is_htmx:
+        ctx = await _profile_context(
+            request,
+            session,
+            current_user,
+            db_user=db_user,
+            active_tab="security",
+            rfid_saved=_translate_profile_saved("rfid_cleared", locale),
+        )
+        return templates.TemplateResponse(request, "partials/profile_security_card.html", ctx)
+
+    return RedirectResponse(url="/profile?tab=security&saved=rfid_cleared", status_code=303)

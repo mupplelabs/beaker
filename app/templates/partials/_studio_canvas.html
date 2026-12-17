@@ -1,0 +1,1249 @@
+{# =========================================================================
+   Shared Studio Visual Canvas Partial (`mode: "capture"` | `mode: "pcb_inspector"`)
+   Unifies the 62% left visual stage across Component Review Inspector
+   (/items/capture) and PCB Inspector (/tools/pcb-inspector):
+     - Segmented [ Overview | Marking Loupe ] switch
+     - + Draw Box, Zoom [- 100% +] [Fit], 90° Rotate, High-Contrast filter
+     - Interactive Bounding-Box Stage (Spotlight, Crosshair, 8-Handle Resize/Move)
+     - Centered High-DPI Marking Loupe (Pan & Cursor/Pinch Zoom)
+     - Flush Bottom Studio Object Pill Strip (◀ #1 ... • Full Overview ▶)
+   ========================================================================= #}
+{% set studio_mode = mode if (mode is defined and mode) else "capture" %}
+
+{% if studio_mode == "capture" %}
+          <div class="capture-visual-pane">
+            {% if eff_staged_url %}
+              {# Compact 1-Row SVG Outline Icon Toolbar (1.75px stroke, currentColor, native title + aria-label) #}
+              <div
+                class="visual-stage-header"
+                role="toolbar"
+                aria-label="{{ t('capture.zoom_toolbar_label') }}"
+                @click.outside="aiNoteOpen = false"
+              >
+                <div class="visual-toolbar-row visual-toolbar-row-primary" data-testid="visual-toolbar-row-1">
+                  <div class="visual-toolbar-left">
+                    <!-- Segmented Icon Switch: [ Overview | Marking Loupe ] -->
+                    <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
+                      <button
+                        type="button"
+                        role="tab"
+                        id="stage-tab-overview"
+                        class="visual-seg-btn visual-seg-icon-btn"
+                        :class="stageViewMode === 'overview' ? 'is-active' : ''"
+                        :aria-selected="stageViewMode === 'overview' ? 'true' : 'false'"
+                        @click="setStageViewMode('overview')"
+                        aria-label="{{ t('capture.tab_overview_title') }}"
+                        title="{{ t('capture.tab_overview_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+                          <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                          <path d="M21 15.5l-4.5-4.5L7 20"></path>
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="tab"
+                        id="stage-tab-loupe"
+                        class="visual-seg-btn visual-seg-icon-btn"
+                        :class="stageViewMode === 'loupe' ? 'is-active' : ''"
+                        :aria-selected="stageViewMode === 'loupe' ? 'true' : 'false'"
+                        @click="setStageViewMode('loupe')"
+                        aria-label="{{ t('capture.tab_loupe_title') }}"
+                        title="{{ t('capture.tab_loupe_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="11" cy="11" r="6.5"></circle>
+                          <path d="M20 20l-4.35-4.35"></path>
+                          <path d="M11 8.5v5M8.5 11h5"></path>
+                        </svg>
+                      </button>
+                    </div>
+
+                    <!-- Mode Tool in Overview + Always-On Zoom Controls ([ - 100% + ] [ Fit ]) + Loupe Tools -->
+                    <div
+                      class="visual-overview-tools"
+                      x-show="stageViewMode === 'overview'"
+                      {% if init_view_mode != 'overview' %}x-cloak{% endif %}
+                    >
+                      <button
+                        type="button"
+                        id="stage-draw-box-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn visual-draw-box-btn"
+                        :class="drawBoxMode ? 'btn-accent is-active' : ''"
+                        :aria-pressed="drawBoxMode ? 'true' : 'false'"
+                        @click="toggleDrawBoxMode()"
+                        :aria-label="drawBoxMode ? '{{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_title') }}'"
+                        :title="drawBoxMode ? '{{ t('capture.draw_box_active_btn') }}' : '{{ t('capture.draw_box_title') }}'"
+                        aria-label="{{ t('capture.draw_box_title') }}"
+                        title="{{ t('capture.draw_box_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" stroke-dasharray="3 2.75"></rect>
+                        </svg>
+                      </button>
+
+                      <span class="visual-toolbar-divider" aria-hidden="true"></span>
+                    </div>
+
+                    <div class="visual-toolbar-zoom-group" data-testid="visual-toolbar-zoom">
+                      <div class="visual-zoom-cluster">
+                        <button
+                          type="button"
+                          id="stage-zoom-out-btn"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(-1)"
+                          :disabled="!canZoomOutStage()"
+                          aria-label="{{ t('capture.zoom_out_btn') }}"
+                          title="{{ t('capture.zoom_out_btn') }}"
+                        >
+                          <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 12h12"></path>
+                          </svg>
+                        </button>
+
+                        <button
+                          type="button"
+                          id="stage-zoom-readout-btn"
+                          class="btn visual-tool-btn visual-zoom-readout mono"
+                          @click="resetStageZoom()"
+                          :disabled="!canResetStageZoom()"
+                          aria-label="{{ t('capture.zoom_reset_btn') }}"
+                          title="{{ t('capture.zoom_reset_btn') }}"
+                          x-text="stageZoomLabel()"
+                        >100%</button>
+
+                        <button
+                          type="button"
+                          id="stage-zoom-in-btn"
+                          class="btn visual-tool-btn visual-zoom-step-btn mono"
+                          @click="stepStageZoom(1)"
+                          :disabled="!canZoomInStage()"
+                          aria-label="{{ t('capture.zoom_in_btn') }}"
+                          title="{{ t('capture.zoom_in_btn') }}"
+                        >
+                          <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 6v12M6 12h12"></path>
+                          </svg>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        id="stage-zoom-fit-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn visual-zoom-fit-btn"
+                        @click="resetStageZoom()"
+                        :disabled="!canResetStageZoom()"
+                        aria-label="{{ t('capture.zoom_fit_hint') }}"
+                        title="{{ t('capture.zoom_fit_hint') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+                          <path d="M16 3h3a2 2 0 0 1 2 2v3"></path>
+                          <path d="M21 16v3a2 2 0 0 1-2 2h-3"></path>
+                          <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+                        </svg>
+                      </button>
+                    </div>
+
+                    <div
+                      class="visual-loupe-tools"
+                      x-show="stageViewMode === 'loupe'"
+                      {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
+                    >
+                      <span class="visual-toolbar-divider" aria-hidden="true"></span>
+                      <button
+                        type="button"
+                        id="stage-loupe-rotate-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn"
+                        :class="macroRotation !== 0 ? 'is-active' : ''"
+                        @click="rotateMacroCrop()"
+                        aria-label="{{ t('capture.macro_rotate_title') }}"
+                        title="{{ t('capture.macro_rotate_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                          <path d="M21 3v6h-6"></path>
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="stage-loupe-contrast-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn"
+                        :class="macroHighContrast ? 'is-active' : ''"
+                        :aria-pressed="macroHighContrast ? 'true' : 'false'"
+                        @click="toggleMacroContrast()"
+                        aria-label="{{ t('capture.macro_contrast_title') }}"
+                        title="{{ t('capture.macro_contrast_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="8.5"></circle>
+                          <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"></path>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Right Side (exact L->R order): 1. Prev X/Y Next + [Split] · 2. [Reset] · 3. AI · 4. [Note] · 5. | [Delete] -->
+                  <div class="visual-toolbar-right">
+                    <div
+                      class="macro-instance-cluster"
+                      data-testid="visual-box-pager"
+                      x-show="!fullImageSelected && totalItems > 0"
+                    >
+                      <button
+                        type="button"
+                        id="stage-box-prev-btn"
+                        class="btn visual-tool-btn visual-box-step-btn mono"
+                        @click="stepMacroBox(-1)"
+                        :disabled="itemBoxCount(currentIndex) <= 1"
+                        aria-label="{{ t('capture.macro_prev_box') }}"
+                        title="{{ t('capture.macro_prev_box') }}"
+                      >
+                        <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M15 18l-6-6 6-6"></path>
+                        </svg>
+                      </button>
+                      <span
+                        class="macro-instance-pill mono"
+                        data-testid="visual-box-pager-label"
+                        x-text="activeBoxIndexLabel(currentIndex)"
+                      >1/{{ (ns.fp_init[0].boxes | length) if (ns.fp_init and ns.fp_init[0].boxes) else 1 }}</span>
+                      <button
+                        type="button"
+                        id="stage-box-next-btn"
+                        class="btn visual-tool-btn visual-box-step-btn mono"
+                        @click="stepMacroBox(1)"
+                        :disabled="itemBoxCount(currentIndex) <= 1"
+                        aria-label="{{ t('capture.macro_next_box') }}"
+                        title="{{ t('capture.macro_next_box') }}"
+                      >
+                        <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M9 18l6-6-6-6"></path>
+                        </svg>
+                      </button>
+
+                      <button
+                        type="button"
+                        id="inspector-split-part-btn"
+                        class="btn visual-tool-btn visual-icon-only-btn bbox-split-stage-btn"
+                        @click="splitActiveBox()"
+                        :disabled="itemBoxCount(currentIndex) <= 1 || !isIncluded(currentIndex)"
+                        aria-label="{{ t('capture.split_part_title') }}"
+                        title="{{ t('capture.split_part_title') }}"
+                      >
+                        <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 21v-7"></path>
+                          <path d="M12 14L6 7"></path>
+                          <path d="M12 14l6-7"></path>
+                          <path d="M6 11V7h4"></path>
+                          <path d="M18 11V7h-4"></path>
+                        </svg>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      id="stage-reset-box-btn"
+                      class="btn visual-tool-btn visual-icon-only-btn bbox-reset-stage-btn"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected && isActiveBoxModified() && !drawBoxMode"
+                      x-cloak
+                      @click="resetActiveBox()"
+                      aria-label="{{ t('capture.reset_box_title') }}"
+                      title="{{ t('capture.reset_box_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12a9 9 0 1 0 2.64-6.36"></path>
+                        <path d="M3 3v6h6"></path>
+                      </svg>
+                    </button>
+
+                    {% set is_prescan_or_fallback = (outcome is defined and outcome and (outcome.provider_used in ("client-resistor-prescan", "client-offline-prescan") or outcome.used_fallback)) %}
+                    <button
+                      type="button"
+                      id="stage-analyze-full-ai-btn"
+                      data-testid="analyze-full-ai-toolbar-btn"
+                      class="btn visual-tool-btn {{ 'btn-accent visual-analyze-ai-btn' if is_prescan_or_fallback else 'visual-reanalyze-ai-btn' }}"
+                      @click="openReanalyzeConfirm()"
+                      aria-label="{{ t('capture.analyze_full_ai_title') }}"
+                      title="{{ t('capture.analyze_full_ai_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
+                        <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
+                      </svg>
+                      <span>{{ t("capture.analyze_full_ai_short") }}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      id="inspector-ai-note-toggle-btn"
+                      class="btn visual-tool-btn visual-icon-only-btn visual-ai-note-btn"
+                      :class="(aiNoteOpen || aiPromptHint) ? 'is-active' : ''"
+                      :aria-expanded="aiNoteOpen.toString()"
+                      @click="aiNoteOpen = !aiNoteOpen; if (aiNoteOpen) $nextTick(() => $refs.inspectorAiHintInput && $refs.inspectorAiHintInput.focus())"
+                      aria-label="{{ t('capture.add_note_icon_title') }}"
+                      title="{{ t('capture.add_note_icon_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6"></path>
+                        <path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                      </svg>
+                    </button>
+
+                    <span
+                      class="visual-toolbar-divider"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
+                      x-cloak
+                      aria-hidden="true"
+                    ></span>
+
+                    <button
+                      type="button"
+                      id="inspector-delete-box-btn"
+                      class="btn btn-danger visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
+                      x-show="hasActiveBox(currentIndex) && !fullImageSelected"
+                      x-cloak
+                      @click="deleteActiveBox()"
+                      aria-label="{{ t('capture.delete_box_title') }}"
+                      title="{{ t('capture.delete_box_title') }}"
+                    >
+                      <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 7h16"></path>
+                        <path d="M10 11v6M14 11v6"></path>
+                        <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"></path>
+                        <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  class="visual-ai-inline-note"
+                  data-testid="visual-ai-note-overlay"
+                  x-show="aiNoteOpen"
+                  {% if not eff_prompt %}x-cloak{% endif %}
+                >
+                  <input
+                    type="text"
+                    id="inspector-ai-prompt-input"
+                    x-ref="inspectorAiHintInput"
+                    x-model="aiPromptHint"
+                    @input.stop
+                    @change.stop
+                    @keydown.enter.prevent.stop="openReanalyzeConfirm()"
+                    @keydown.escape.prevent.stop="aiNoteOpen = false"
+                    placeholder="{{ t('capture.note_hint_placeholder') }}"
+                    aria-label="{{ t('capture.note_hint_label') }}"
+                  >
+                </div>
+              </div>
+            {% endif %}
+
+            <div class="inspector-photo-stage" x-ref="inspectorStageEl">
+              {% if eff_staged_url %}
+                <!-- Tab 1: Full Overview + Interactive Boxes + Draw Layer -->
+                <div
+                  class="stage-pane-wrap"
+                  x-show="stageViewMode === 'overview'"
+                  {% if init_view_mode != 'overview' %}x-cloak{% endif %}
+                >
+                  {% with
+                    image_url=eff_staged_url,
+                    image_alt=draft.suggested_name,
+                    boxes=box_list,
+                    inspector_mode=true,
+                    stage_id="capture-review"
+                  %}
+                    {% include "partials/bbox_photo_stage.html" %}
+                  {% endwith %}
+                </div>
+
+                <!-- Tab 2: Centered High-Res Marking-Lupe (Box Crop) -->
+                <div
+                  class="macro-loupe-stage"
+                  x-show="stageViewMode === 'loupe'"
+                  {% if init_view_mode != 'loupe' %}x-cloak{% endif %}
+                >
+                  <div
+                    class="macro-crop-well"
+                    x-ref="macroWell"
+                    :class="{ 'is-zoomed': loupeCanPan(), 'is-panning': loupeIsPanning, 'is-space-pan': spacePressed }"
+                    @wheel.prevent="onLoupeWheel($event)"
+                    @mousedown="if ($event.button === 1) $event.preventDefault()"
+                    @auxclick="if ($event.button === 1) $event.preventDefault()"
+                    @pointerdown="onLoupePointerDown($event)"
+                    @pointermove="onLoupePointerMove($event)"
+                    @pointerup="onLoupePointerUp($event)"
+                    @pointercancel="onLoupePointerUp($event)"
+                  >
+                    <canvas
+                      x-ref="macroCanvas"
+                      class="macro-crop-canvas"
+                      :class="[macroHighContrast ? 'is-high-contrast' : '', loupeAnimating ? 'is-animating-zoom' : '']"
+                      :style="loupeTransformStyle()"
+                    ></canvas>
+                  </div>
+                </div>
+              {% else %}
+                <div class="stage-text-preview" style="padding: 18px; width: 100%; max-width: 440px; text-align: left;">
+                  <div style="font-size: 0.76rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--cyan); margin-bottom: 8px;">
+                    {{ t("dashboard.tab_text") }}
+                  </div>
+                  {% if eff_prompt %}
+                    <pre class="mono" style="white-space: pre-wrap; margin: 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 0.86rem; color: var(--text-bright);">{{ eff_prompt }}</pre>
+                  {% else %}
+                    <p style="margin: 0; font-size: 0.86rem; color: var(--text-secondary);">
+                      {{ t("capture.manual_toggle") }}
+                    </p>
+                  {% endif %}
+                </div>
+              {% endif %}
+            </div>
+
+            <!-- Flush Studio Object Strip (◀ #1 ... •, Gesamtbild ▶) Directly Beneath Image Stage -->
+            <div class="visual-selection-pills" data-testid="visual-selection-pills">
+              <button
+                type="button"
+                id="visual-group-prev-btn"
+                data-testid="visual-group-prev-btn"
+                class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+                @click="prevItem()"
+                :disabled="visibleItemIndices().length <= 1 && !fullImageSelected"
+                aria-label="{{ t('capture.inspector_prev_btn') }}"
+                title="{{ t('capture.inspector_prev_btn') }} (←)"
+              >
+                <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M15 18l-6-6 6-6"></path>
+                </svg>
+              </button>
+
+              <div class="visual-selection-pills-track" x-ref="selectionPillsTrack" role="list">
+                {% for d_item in items_list %}
+                  {% set c_idx = loop.index0 %}
+                  <button
+                    type="button"
+                    role="listitem"
+                    data-pill-index="{{ c_idx }}"
+                    class="visual-selection-pill"
+                    x-show="!Boolean(itemField({{ c_idx }}, 'mergedIntoUid'))"
+                    :class="{
+                      'is-selected': !fullImageSelected && currentIndex === {{ c_idx }},
+                      'is-excluded': !isIncluded({{ c_idx }})
+                    }"
+                    @click="selectItem({{ c_idx }})"
+                    :title="'#{{ loop.index }} ' + (itemField({{ c_idx }}, 'name') || '')"
+                  >
+                    <span class="visual-pill-idx mono">#{{ loop.index }}</span>
+                    <span class="visual-pill-label" x-text="itemField({{ c_idx }}, 'name') || '{{ d_item.suggested_name | e }}'">{{ d_item.suggested_name }}</span>
+                    <span
+                      class="visual-pill-qty mono"
+                      x-show="Number(itemField({{ c_idx }}, 'quantity') || 1) > 1"
+                      x-text="'(' + itemField({{ c_idx }}, 'quantity') + 'x)'"
+                    >{% if d_item.detected_quantity > 1 %}({{ d_item.detected_quantity }}x){% endif %}</span>
+                    <span
+                      class="visual-pill-dot"
+                      x-show="!fullImageSelected && currentIndex === {{ c_idx }} && isIncluded({{ c_idx }})"
+                      aria-hidden="true"
+                    ></span>
+                  </button>
+                {% endfor %}
+
+                <template x-for="(dynIt, dOff) in dynamicItems()" :key="dynIt.uid">
+                  <button
+                    type="button"
+                    role="listitem"
+                    :data-pill-index="initialServerCount + dOff"
+                    class="visual-selection-pill"
+                    :class="{
+                      'is-selected': !fullImageSelected && currentIndex === (initialServerCount + dOff),
+                      'is-excluded': !isIncluded(initialServerCount + dOff)
+                    }"
+                    @click="selectItem(initialServerCount + dOff)"
+                    :title="'#' + (initialServerCount + dOff + 1) + ' ' + (dynIt.name || '')"
+                  >
+                    <span class="visual-pill-idx mono" x-text="'#' + (initialServerCount + dOff + 1)"></span>
+                    <span class="visual-pill-label" x-text="dynIt.name"></span>
+                    <span
+                      class="visual-pill-qty mono"
+                      x-show="Number(dynIt.quantity || 1) > 1"
+                      x-text="'(' + dynIt.quantity + 'x)'"
+                    ></span>
+                    <span
+                      class="visual-pill-dot"
+                      x-show="!fullImageSelected && currentIndex === (initialServerCount + dOff) && isIncluded(initialServerCount + dOff)"
+                      aria-hidden="true"
+                    ></span>
+                  </button>
+                </template>
+
+                {% if eff_staged_url %}
+                  <button
+                    type="button"
+                    role="listitem"
+                    class="visual-selection-pill visual-selection-pill-full"
+                    :class="fullImageSelected ? 'is-selected' : ''"
+                    @click="selectFullImageOverview()"
+                  >
+                    <span class="visual-pill-label">{{ t("capture.full_image_item") }}</span>
+                  </button>
+                {% endif %}
+              </div>
+
+              <button
+                type="button"
+                id="visual-group-next-btn"
+                data-testid="visual-group-next-btn"
+                class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+                @click="nextItem()"
+                :disabled="visibleItemIndices().length <= 1 && !fullImageSelected"
+                aria-label="{{ t('capture.inspector_next_btn') }}"
+                title="{{ t('capture.inspector_next_btn') }} (→)"
+              >
+                <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 18l6-6-6-6"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+{% else %}
+      <!-- =================================================================
+           MODE: "pcb_inspector" — Shared Studio Canvas + PCB Overlays & ROI Scan
+           ================================================================= -->
+      <section class="capture-visual-pane pcb-visual-pane" aria-label="{{ t('pcb_inspector.canvas_aria_label') }}">
+        <!-- Unified Compact Studio Toolbar (Identical Visual Language to /items/capture) -->
+        <div
+          class="pcb-canvas-toolbar"
+          :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+          :inert="isAnalyzing"
+          role="toolbar"
+          aria-label="{{ t('pcb_inspector.canvas_aria_label') }}"
+        >
+          <div class="visual-stage-header">
+            <div class="visual-toolbar-row visual-toolbar-row-primary">
+            <div class="visual-toolbar-left">
+              <!-- Segmented Icon Switch: [ Overview | Marking Loupe ] -->
+              <div class="visual-segmented-switch" role="tablist" aria-label="{{ t('capture.tab_loupe_hint') }}">
+                <button
+                  type="button"
+                  role="tab"
+                  class="visual-seg-btn visual-seg-icon-btn"
+                  :class="stageViewMode === 'overview' ? 'is-active' : ''"
+                  :aria-selected="(stageViewMode === 'overview').toString()"
+                  :disabled="isAnalyzing"
+                  @click="setStageViewMode('overview')"
+                  aria-label="{{ t('pcb_inspector.mode_overview') }}"
+                  title="{{ t('pcb_inspector.mode_overview') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+                    <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                    <path d="M21 15.5l-4.5-4.5L7 20"></path>
+                  </svg>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  class="visual-seg-btn visual-seg-icon-btn"
+                  :class="stageViewMode === 'loupe' ? 'is-active' : ''"
+                  :aria-selected="(stageViewMode === 'loupe').toString()"
+                  :disabled="isAnalyzing || !activeComponent"
+                  @click="setStageViewMode('loupe')"
+                  aria-label="{{ t('pcb_inspector.mode_loupe') }}"
+                  title="{{ t('pcb_inspector.mode_loupe') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="6.5"></circle>
+                    <path d="M20 20l-4.35-4.35"></path>
+                    <path d="M11 8.5v5M8.5 11h5"></path>
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Overview Draw Tools: [+ Draw Box] [+ Trace / Probe] + Layer Pills -->
+              <div class="visual-overview-tools" x-show="stageViewMode === 'overview'">
+                <button
+                  type="button"
+                  x-show="canEdit"
+                  data-testid="pcb-draw-box-btn"
+                  class="btn visual-tool-btn visual-icon-only-btn visual-draw-box-btn"
+                  :class="drawBoxMode ? 'btn-accent is-active' : ''"
+                  :aria-pressed="drawBoxMode ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
+                  @click="toggleDrawBoxMode()"
+                  aria-label="{{ t('pcb_inspector.draw_box_btn') }}"
+                  title="{{ t('pcb_inspector.draw_box_btn') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4.5" y="4.5" width="15" height="15" rx="2.5" stroke-dasharray="3 2.75"></rect>
+                  </svg>
+                </button>
+
+                <button
+                  type="button"
+                  x-show="canEdit"
+                  data-testid="pcb-draw-trace-btn"
+                  class="btn visual-tool-btn visual-icon-only-btn"
+                  :class="drawTraceMode ? 'btn-accent is-active' : ''"
+                  :aria-pressed="drawTraceMode ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
+                  @click="drawTraceMode ? cancelTraceDraw() : startTraceDraw()"
+                  aria-label="{{ t('pcb_inspector.draw_trace_probe_btn') }}"
+                  title="{{ t('pcb_inspector.draw_trace_probe_btn') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="6" cy="18" r="2.2"></circle>
+                    <circle cx="18" cy="6" r="2.2"></circle>
+                    <path d="M8 16l4-4h3l1.5-4"></path>
+                  </svg>
+                </button>
+
+                <div class="pcb-layer-chips">
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn pcb-layer-chip"
+                    :class="{ 'is-active': showComponents }"
+                    :disabled="isAnalyzing"
+                    @click="showComponents = !showComponents; scheduleViewportSync()"
+                    title="{{ t('pcb_inspector.layer_components') }}"
+                  >{{ t("pcb_inspector.layer_components") }}</button>
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn pcb-layer-chip"
+                    :class="{ 'is-active': showSilkscreen }"
+                    :disabled="isAnalyzing"
+                    @click="showSilkscreen = !showSilkscreen; scheduleViewportSync()"
+                    title="{{ t('pcb_inspector.layer_silkscreen_tp') }}"
+                  >Silk/TP</button>
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn pcb-layer-chip"
+                    :class="{ 'is-active': showTraces }"
+                    :disabled="isAnalyzing"
+                    @click="showTraces = !showTraces; scheduleViewportSync()"
+                    title="{{ t('pcb_inspector.layer_traces') }}"
+                  >{{ t("pcb_inspector.layer_traces") }}</button>
+                </div>
+
+                <span class="visual-toolbar-divider" aria-hidden="true"></span>
+              </div>
+
+              <!-- Shared Zoom Cluster: [ - | 100% | + ] [ Fit ] -->
+              <div class="visual-toolbar-zoom-group">
+                <div class="visual-zoom-cluster">
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn visual-zoom-step-btn mono"
+                    @click="stepStageZoom(-1)"
+                    :disabled="isAnalyzing || !canZoomOutStage()"
+                    aria-label="Zoom out"
+                    title="Zoom out"
+                  >
+                    <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M6 12h12"></path>
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="pcb-zoom-readout"
+                    class="btn visual-tool-btn visual-zoom-readout mono"
+                    @click="resetStageZoom()"
+                    :disabled="isAnalyzing || !canResetStageZoom()"
+                    aria-label="{{ t('pcb_inspector.fit_btn') }}"
+                    title="{{ t('pcb_inspector.fit_btn') }}"
+                    x-text="stageZoomLabel()"
+                  >100%</button>
+
+                  <button
+                    type="button"
+                    class="btn visual-tool-btn visual-zoom-step-btn mono"
+                    @click="stepStageZoom(1)"
+                    :disabled="isAnalyzing || !canZoomInStage()"
+                    aria-label="Zoom in"
+                    title="Zoom in"
+                  >
+                    <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 6v12M6 12h12"></path>
+                    </svg>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="pcb-fit-btn"
+                  class="btn visual-tool-btn visual-icon-only-btn visual-zoom-fit-btn"
+                  @click="resetStageZoom()"
+                  :disabled="isAnalyzing || !canResetStageZoom()"
+                  aria-label="{{ t('pcb_inspector.fit_btn') }}"
+                  title="{{ t('pcb_inspector.fit_btn') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M8 3H5a2 2 0 0 0-2 2v3"></path>
+                    <path d="M16 3h3a2 2 0 0 1 2 2v3"></path>
+                    <path d="M21 16v3a2 2 0 0 1-2 2h-3"></path>
+                    <path d="M3 16v3a2 2 0 0 0 2 2h3"></path>
+                  </svg>
+                </button>
+              </div>
+
+              <!-- Shared 90° Rotate & High-Contrast Outline Icon Tools -->
+              <div class="visual-loupe-tools">
+                <span class="visual-toolbar-divider" aria-hidden="true"></span>
+                <button
+                  type="button"
+                  data-testid="pcb-rotate-btn"
+                  class="btn visual-tool-btn visual-icon-only-btn"
+                  :class="rotationDeg !== 0 ? 'is-active' : ''"
+                  :disabled="isAnalyzing"
+                  @click="rotateStage()"
+                  aria-label="{{ t('pcb_inspector.rotate_90_btn') }} (↻ 90°)"
+                  title="{{ t('pcb_inspector.rotate_90_btn') }} (↻ 90°)"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                    <path d="M21 3v6h-6"></path>
+                  </svg>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="pcb-contrast-btn"
+                  class="btn visual-tool-btn visual-icon-only-btn"
+                  :class="macroHighContrast ? 'is-active' : ''"
+                  :aria-pressed="macroHighContrast ? 'true' : 'false'"
+                  :disabled="isAnalyzing"
+                  @click="toggleContrast()"
+                  aria-label="{{ t('pcb_inspector.contrast_btn') }}"
+                  title="{{ t('pcb_inspector.contrast_btn') }}"
+                >
+                  <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="8.5"></circle>
+                    <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Right Side: 1. Box Pager (◀ X/Y ▶) · 2. ✨ Analyze Zoom Region · 3. | [Delete Box] -->
+            <div class="visual-toolbar-right">
+              <div class="macro-instance-cluster">
+                <button
+                  type="button"
+                  data-testid="pcb-pager-prev"
+                  class="btn visual-tool-btn visual-box-step-btn mono"
+                  @click="stepActivePart(-1)"
+                  :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
+                  aria-label="Previous item"
+                  title="Previous item (←)"
+                >
+                  <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M15 18l-6-6 6-6"></path>
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  data-testid="pcb-pager-group-cycle"
+                  class="macro-instance-pill pcb-pager-pill-btn mono"
+                  :disabled="isAnalyzing"
+                  @click="cyclePillGroup()"
+                  title="Cycle filter group (All / Parts / Testpoints / Silk)"
+                  x-text="pillGroupMode === 'all' ? activePagerCounter : (pillGroupLabel + ' ' + activePagerCounter)"
+                >0/0</button>
+                <button
+                  type="button"
+                  data-testid="pcb-pager-next"
+                  class="btn visual-tool-btn visual-box-step-btn mono"
+                  @click="stepActivePart(1)"
+                  :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
+                  aria-label="Next item"
+                  title="Next item (→)"
+                >
+                  <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18l6-6-6-6"></path>
+                  </svg>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                data-testid="pcb-analyze-region-btn"
+                class="btn visual-tool-btn pcb-roi-analyze-btn"
+                :disabled="isAnalyzing"
+                @click="analyzeZoomRegion()"
+                title="{{ t('pcb_inspector.zoom_roi_hint') }}"
+              >
+                <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 3l1.9 4.6L17.5 9.5l-4.6 1.9L11 16l-1.9-4.6L4.5 9.5l4.6-1.9z"></path>
+                  <path d="M18.5 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"></path>
+                </svg>
+                <span>{{ t("pcb_inspector.analyze_region_btn") }}</span>
+              </button>
+
+              <span
+                class="visual-toolbar-divider"
+                x-show="canEdit && activeComponent && !fullImageSelected"
+                x-cloak
+                aria-hidden="true"
+              ></span>
+
+              <button
+                type="button"
+                class="btn btn-danger visual-tool-btn visual-icon-only-btn bbox-delete-stage-btn"
+                x-show="canEdit && activeComponent && !fullImageSelected"
+                x-cloak
+                :disabled="isAnalyzing"
+                @click="deleteBox(selectedCompIdx)"
+                aria-label="{{ t('pcb_inspector.delete_box_btn') }}"
+                title="{{ t('pcb_inspector.delete_box_btn') }}"
+              >
+                <svg class="toolbar-outline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 7h16"></path>
+                  <path d="M10 11v6M14 11v6"></path>
+                  <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"></path>
+                  <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+          </div>
+        </div>
+
+        <!-- Contextual Draw Helper Bars (Only visible during active Box / Trace drawing) -->
+        <div class="pcb-trace-draw-bar" x-show="drawBoxMode" x-cloak data-testid="pcb-box-draw-bar">
+          <strong class="mono" style="font-size: 0.76rem;">{{ t("pcb_inspector.draw_box_hint") }}</strong>
+          <button type="button" class="btn visual-tool-btn" @click="drawBoxMode = false">{{ t("common.cancel") }} (Esc)</button>
+        </div>
+
+        <div class="pcb-trace-draw-bar" x-show="drawTraceMode" x-cloak data-testid="pcb-trace-draw-bar">
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1;">
+            <strong class="mono" style="font-size: 0.76rem;">{{ t("pcb_inspector.trace_draw_hint") }}</strong>
+            <input
+              type="text"
+              class="mono"
+              style="width: 160px; min-block-size: 30px; padding: 3px 8px; font-size: 0.78rem;"
+              x-model="draftTrace.net_label"
+              placeholder="Pin 5 -> R12 -> GND"
+              aria-label="{{ t('pcb_inspector.trace_net_label') }}"
+            >
+            <input
+              type="text"
+              class="mono"
+              style="width: 120px; min-block-size: 30px; padding: 3px 8px; font-size: 0.78rem;"
+              x-model="draftTrace.nextPinLabel"
+              placeholder="{{ t('pcb_inspector.next_pin_placeholder') }}"
+              aria-label="{{ t('pcb_inspector.next_pin_placeholder') }}"
+            >
+            <div class="pcb-color-swatches" role="radiogroup" aria-label="Trace color">
+              <template x-for="sw in tracePalette" :key="sw.hex">
+                <button
+                  type="button"
+                  class="pcb-color-chip"
+                  :class="{ 'is-selected': draftTrace.color === sw.hex }"
+                  @click="draftTrace.color = sw.hex"
+                >
+                  <span class="pcb-color-dot" :style="'background:' + sw.hex"></span>
+                  <span class="mono" x-text="sw.name"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button type="button" class="btn visual-tool-btn" @click="undoDraftTracePoint()" :disabled="draftTrace.points.length === 0">Undo</button>
+            <button type="button" class="btn btn-primary visual-tool-btn" data-testid="pcb-commit-trace-btn" @click="commitDraftTrace()">
+              {{ icon("check", size=14) }}
+              <span>{{ t("pcb_inspector.finish_trace_btn") }} (<span x-text="draftTrace.points.length"></span>)</span>
+            </button>
+            <button type="button" class="btn visual-tool-btn" @click="cancelTraceDraw()">{{ t("common.cancel") }}</button>
+          </div>
+        </div>
+
+        <!-- Stage Frame: Shared Photo Stage + Top-Center Progress HUD (Unified with /items/capture) -->
+        <div class="pcb-stage-frame">
+          <div
+            id="pcb-ai-progress-hud"
+            class="inspector-ai-progress-hud pcb-ai-progress-hud top-3 left-1/2 -translate-x-1/2 z-30 w-max max-w-[90%]"
+            x-show="isAnalyzing"
+            x-cloak
+            data-testid="pcb-analysis-overlay"
+            role="status"
+            aria-live="polite"
+            aria-labelledby="pcb-ai-progress-heading"
+            @pointerdown.stop
+            @click.stop
+          >
+            <div class="inspector-ai-hud-capsule">
+              <div class="inspector-ai-hud-main">
+                <span class="inspector-ai-hud-status">
+                  <span class="inspector-ai-hud-spinner" aria-hidden="true">{{ icon("loader", size=16) }}</span>
+                  <span
+                    id="pcb-ai-progress-heading"
+                    class="inspector-ai-hud-title"
+                    data-testid="pcb-analysis-step-text"
+                    x-text="analysisStepLabel"
+                  ></span>
+                </span>
+
+                <span class="inspector-ai-hud-actions">
+                  <span
+                    class="inspector-ai-hud-timer mono"
+                    data-testid="pcb-analysis-timer"
+                    x-text="formattedElapsedTimer"
+                  >00:00</span>
+                  <span class="inspector-ai-hud-divider" aria-hidden="true"></span>
+                  <button
+                    type="button"
+                    class="inspector-ai-hud-cancel-btn"
+                    data-testid="pcb-cancel-analysis-btn"
+                    @click.stop="cancelAnalysis()"
+                    aria-label="{{ t('pcb_inspector.cancel_analysis_btn') }}"
+                    title="{{ t('pcb_inspector.cancel_analysis_btn') }}"
+                  >
+                    {{ icon("x", size=14) }}
+                    <span class="inspector-ai-hud-cancel-label">{{ t("pcb_inspector.cancel_analysis_btn") }}</span>
+                  </button>
+                </span>
+              </div>
+
+              <div
+                class="inspector-ai-hud-bar pcb-ai-hud-bar"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-label="analysisStepLabel"
+              >
+                <span class="pcb-ai-hud-bar-fill"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="inspector-photo-stage" x-ref="inspectorStageEl" :inert="isAnalyzing">
+            <!-- Tab 1: Shared bboxPhotoStage Overview (Pan/Zoom, Spotlight, Crosshair, 8-Handle Boxes, PCB Traces/Silk) -->
+            <div class="stage-pane-wrap" x-show="stageViewMode === 'overview'">
+              <div
+                class="photo-bbox-stage-shell"
+                x-data="bboxPhotoStage()"
+                data-inspector-mode="true"
+                data-stage-mode="pcb_inspector"
+                data-boxes="[]"
+                @beaker-stage-focus-box.window="onExternalFocusBox($event.detail)"
+                @beaker-stage-select-group.window="onExternalGroupSelect($event.detail)"
+                @beaker-stage-step-zoom.window="onExternalStepZoom($event.detail)"
+                @beaker-stage-reset-zoom.window="resetZoom()"
+                @beaker-stage-restore-viewport.window="onRestoreStageViewport($event.detail)"
+                @beaker-stage-box-reset.window="clearHoveredBox()"
+                @keydown.window="onStageKeydown($event)"
+                @keyup.window="onStageKeyup($event)"
+                @blur.window="spacePressed = false"
+              >
+                <div
+                  class="photo-bbox-viewport transition-all duration-300"
+                  x-ref="viewportEl"
+                  data-testid="pcb-stage-viewport"
+                  :class="{
+                    'is-zoomed': zoomScale > 1.01 || Math.abs(panX) > 0.5 || Math.abs(panY) > 0.5,
+                    'is-panning': isPanning,
+                    'is-space-pan': spacePressed,
+                    'is-drawing': drawBoxMode || drawTraceMode || pinSilkscreenMode,
+                    'is-analyzing-blur blur-[4px] scale-[1.01] pointer-events-none': isAnalyzing
+                  }"
+                  @wheel.prevent="onWheelZoom($event)"
+                  @mousedown="if ($event.button === 1) $event.preventDefault()"
+                  @auxclick="if ($event.button === 1) $event.preventDefault()"
+                  @pointerdown="onPointerDown($event)"
+                  @pointermove="onPointerMove($event)"
+                  @pointerup="onPointerUp($event)"
+                  @pointercancel="onPointerUp($event)"
+                  @click.capture="onViewportClickCapture($event)"
+                >
+                  <div
+                    class="photo-bbox-stage"
+                    x-ref="stageEl"
+                    :class="isAnimatingZoom ? 'is-animating-zoom' : ''"
+                    :style="stageTransformStyle()"
+                    @mousemove="onStageMouseMove($event)"
+                    @mouseleave="onStageMouseLeave()"
+                    @click="if (drawTraceMode || pinSilkscreenMode) onCanvasOverlayClick($event, $el)"
+                  >
+                    <template x-if="displayImageUrl">
+                      <img
+                        x-ref="boardImg"
+                        :src="displayImageUrl"
+                        :alt="boardTitle || 'PCB Photo'"
+                        :class="macroHighContrast ? 'is-high-contrast' : ''"
+                        :style="macroHighContrast ? 'filter: contrast(1.42) brightness(1.06) saturate(1.1);' : ''"
+                        draggable="false"
+                        @load="onBoardImageLoaded($event)"
+                      >
+                    </template>
+                    <template x-if="!displayImageUrl">
+                      <div class="pcb-synthetic-board" style="inline-size: 720px; block-size: 480px;" aria-label="Synthetic PCB Layout Stage">
+                        <div class="pcb-synthetic-grid"></div>
+                        <div class="pcb-synthetic-label mono" x-text="(boardTitle || 'PCB STAGE') + (boardRevision ? ' · ' + boardRevision : '')"></div>
+                      </div>
+                    </template>
+
+                    <svg
+                      class="bbox-overlay-svg"
+                      viewBox="0 0 1000 1000"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <mask id="bbox-spotlight-mask-pcb-studio" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+                          <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+                          <rect
+                            :x="spotlightRect.x"
+                            :y="spotlightRect.y"
+                            :width="spotlightRect.w"
+                            :height="spotlightRect.h"
+                            rx="8"
+                            fill="black"
+                          ></rect>
+                        </mask>
+                      </defs>
+
+                      <!-- Shared PartLens Spotlight Dimmer -->
+                      <rect
+                        x="0"
+                        y="0"
+                        width="1000"
+                        height="1000"
+                        fill="rgba(9, 13, 22, 0.62)"
+                        mask="url(#bbox-spotlight-mask-pcb-studio)"
+                        class="bbox-spotlight-dimmer"
+                        :class="hoveredBox !== null ? 'is-active' : ''"
+                        pointer-events="none"
+                      ></rect>
+
+                      <!-- Shared Live Normalized Cursor Crosshair -->
+                      <g
+                        class="bbox-crosshair-group"
+                        x-show="crosshairVisible"
+                        x-cloak
+                        pointer-events="none"
+                        style="pointer-events: none;"
+                      >
+                        <line x1="0" :y1="crosshairY" x2="1000" :y2="crosshairY" class="bbox-crosshair-line"></line>
+                        <line :x1="crosshairX" y1="0" :x2="crosshairX" y2="1000" class="bbox-crosshair-line"></line>
+                      </g>
+
+                      <!-- PCB Manual Trace / Net Vector Overlays -->
+                      <g x-show="showTraces" x-html="renderTracesSvgHtml()"></g>
+                    </svg>
+
+                    <!-- Shared 8-Handle Interactive Bounding-Box Layer + PCB Diagnostic Measurement Badges -->
+                    <div
+                      class="bbox-live-html-layer"
+                      x-show="showComponents && !drawTraceMode && !pinSilkscreenMode"
+                    >
+                      <template x-for="rb in allFlatBoxes()" :key="rb.id">
+                        <div
+                          class="bbox-html-rect pcb-studio-bbox"
+                          data-testid="pcb-canvas-box"
+                          :class="{
+                            'is-active': !fullImageSelected && currentIndex === rb.itemIdx,
+                            'is-transform-active': isTransformableBox(rb),
+                            'is-transforming': isTransformingBox(rb),
+                            'is-hovered': hoveredBox && hoveredBox.idx === rb.flatIdx,
+                            'status-ok': rb.status === 'ok',
+                            'status-warning': rb.status === 'warning',
+                            'status-fault': rb.status === 'fault',
+                            'kind-testpoint': rb.boxKind === 'test_point'
+                          }"
+                          :style="`left: ${(rb.x * 100).toFixed(2)}%; top: ${(rb.y * 100).toFixed(2)}%; width: ${(rb.w * 100).toFixed(2)}%; height: ${(rb.h * 100).toFixed(2)}%;`"
+                          @mouseenter="setHoveredBox(rb.svgX, rb.svgY, rb.svgW, rb.svgH, rb.flatIdx)"
+                          @mouseleave="clearHoveredBox(rb.flatIdx)"
+                          @pointerdown="onBoxBodyPointerDown($event, rb)"
+                          @pointermove="onBoxTransformPointerMove($event)"
+                          @pointerup="onBoxTransformPointerUp($event)"
+                          @pointercancel="onBoxTransformPointerUp($event)"
+                          @click="selectBoxOnStage(rb.itemIdx, rb.localIdx)"
+                          @dblclick.stop.prevent="openBoxInLoupe(rb.itemIdx, rb.localIdx)"
+                        >
+                          <span
+                            class="bbox-html-tag mono"
+                            data-testid="pcb-box-measurement-badge"
+                            :class="(!fullImageSelected && currentIndex === rb.itemIdx) ? 'is-active' : ''"
+                            :style="`transform: scale(${Math.max(0.25, Math.min(1, 1 / (zoomScale || 1))).toFixed(3)}); transform-origin: top left;`"
+                            x-text="rb.badgeLabel"
+                          ></span>
+
+                          <!-- 8 Interactive Transform Handles -->
+                          <div class="bbox-transform-handles" x-show="isTransformableBox(rb)" x-cloak>
+                            <span class="bbox-transform-handle bbox-handle-corner bbox-handle-nw" data-handle="nw" aria-label="Resize north-west" @pointerdown="onBoxHandlePointerDown($event, rb, 'nw')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-edge bbox-handle-n" data-handle="n" aria-label="Resize north" @pointerdown="onBoxHandlePointerDown($event, rb, 'n')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-corner bbox-handle-ne" data-handle="ne" aria-label="Resize north-east" @pointerdown="onBoxHandlePointerDown($event, rb, 'ne')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-edge bbox-handle-e" data-handle="e" aria-label="Resize east" @pointerdown="onBoxHandlePointerDown($event, rb, 'e')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-corner bbox-handle-se" data-handle="se" aria-label="Resize south-east" @pointerdown="onBoxHandlePointerDown($event, rb, 'se')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-edge bbox-handle-s" data-handle="s" aria-label="Resize south" @pointerdown="onBoxHandlePointerDown($event, rb, 's')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-corner bbox-handle-sw" data-handle="sw" aria-label="Resize south-west" @pointerdown="onBoxHandlePointerDown($event, rb, 'sw')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                            <span class="bbox-transform-handle bbox-handle-edge bbox-handle-w" data-handle="w" aria-label="Resize west" @pointerdown="onBoxHandlePointerDown($event, rb, 'w')" @pointermove="onBoxTransformPointerMove($event)" @pointerup="onBoxTransformPointerUp($event)" @pointercancel="onBoxTransformPointerUp($event)" @click.stop.prevent @dblclick.stop.prevent></span>
+                          </div>
+                        </div>
+                      </template>
+                    </div>
+
+                    <!-- Interactive Silkscreen Pins on Stage -->
+                    <div class="pcb-html-overlay-layer" x-show="showSilkscreen && !drawBoxMode && !drawTraceMode && !pinSilkscreenMode">
+                      <template x-for="(mk, mIdx) in silkscreenMarkers" :key="mk.id || mIdx">
+                        <button
+                          type="button"
+                          class="pcb-silk-pin mono"
+                          :class="{ 'is-selected': selectedSilkIdx === mIdx }"
+                          :style="`left:${(mk.x * 100).toFixed(2)}%; top:${(mk.y * 100).toFixed(2)}%;`"
+                          @mouseenter="setHoveredBox(mk.xmin * 1000, mk.ymin * 1000, Math.max(18, (mk.xmax - mk.xmin) * 1000), Math.max(18, (mk.ymax - mk.ymin) * 1000), 9000 + mIdx)"
+                          @mouseleave="clearHoveredBox(9000 + mIdx)"
+                          @click.stop="jumpToSilkscreen(mIdx)"
+                          x-text="mk.label"
+                        ></button>
+                      </template>
+                    </div>
+
+                    <!-- Trace Net Labels Overlay (WCAG 1.4.1 text + color) -->
+                    <div class="pcb-html-overlay-layer" x-show="showTraces" style="pointer-events: none;">
+                      <template x-for="(tr, tIdx) in traceOverlays" :key="'lbl-' + (tr.id || tIdx)">
+                        <template x-if="tr.visible !== false && tr.points && tr.points.length > 0">
+                          <span
+                            class="pcb-trace-badge mono"
+                            :style="`left:${(tr.points[0].x * 100).toFixed(2)}%; top:${(tr.points[0].y * 100).toFixed(2)}%; border-color:${tr.color};`"
+                          >
+                            <span class="pcb-color-dot" :style="'background:' + tr.color"></span>
+                            <span x-text="tr.net_label"></span>
+                          </span>
+                        </template>
+                      </template>
+                    </div>
+
+                    <!-- Shared Rubber-Band Box-Drawing Surface -->
+                    <div
+                      class="bbox-draw-surface"
+                      x-show="drawBoxMode"
+                      x-cloak
+                      :style="spacePressed ? 'pointer-events: none;' : ''"
+                      @mousedown="if ($event.button === 1) { $event.preventDefault(); } else { $event.preventDefault(); $event.stopPropagation(); onDrawMouseDown($event); }"
+                      @mousemove.prevent.stop="onDrawMouseMove($event)"
+                      @mouseup.prevent.stop="onDrawMouseUp($event)"
+                      @mouseleave="onDrawMouseUp($event)"
+                      @touchstart.prevent.stop="onDrawTouchStart($event)"
+                      @touchmove.prevent.stop="onDrawTouchMove($event)"
+                      @touchend.prevent.stop="onDrawTouchEnd($event)"
+                      @touchcancel="cancelDrawBoxGesture()"
+                    >
+                      <div
+                        class="bbox-draw-preview-rect"
+                        x-show="drawDraft !== null"
+                        x-cloak
+                        :style="drawDraftStyle()"
+                      ></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 2: Shared Centered High-DPI Marking Loupe (Pan & Cursor/Pinch Zoom) -->
+            <div class="macro-loupe-stage" x-show="stageViewMode === 'loupe'" x-cloak>
+              <div
+                class="macro-crop-well transition-all duration-300"
+                x-ref="macroWell"
+                :class="{
+                  'is-zoomed': loupeCanPan(),
+                  'is-panning': loupeIsPanning,
+                  'is-space-pan': spacePressed,
+                  'is-analyzing-blur blur-[4px] scale-[1.01] pointer-events-none': isAnalyzing
+                }"
+                @wheel.prevent="onLoupeWheel($event)"
+                @mousedown="if ($event.button === 1) $event.preventDefault()"
+                @auxclick="if ($event.button === 1) $event.preventDefault()"
+                @pointerdown="onLoupePointerDown($event)"
+                @pointermove="onLoupePointerMove($event)"
+                @pointerup="onLoupePointerUp($event)"
+                @pointercancel="onLoupePointerUp($event)"
+              >
+                <canvas
+                  x-ref="macroCanvas"
+                  class="macro-crop-canvas"
+                  :class="[macroHighContrast ? 'is-high-contrast' : '', loupeAnimating ? 'is-animating-zoom' : '']"
+                  :style="loupeTransformStyle()"
+                ></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Flush Studio Object Pill Strip (◀ #1 U1 ... • Silk • Full Board ▶) Directly Beneath Image Stage -->
+        <div
+          class="visual-selection-pills"
+          :class="{ 'opacity-50 pointer-events-none': isAnalyzing }"
+          :inert="isAnalyzing"
+          data-testid="pcb-silkscreen-strip"
+        >
+          <button
+            type="button"
+            class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+            @click="stepActivePart(-1)"
+            :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
+            aria-label="Previous item"
+            title="Previous item (←)"
+          >
+            <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6"></path>
+            </svg>
+          </button>
+
+          <div class="visual-selection-pills-track" x-ref="selectionPillsTrack" role="list">
+            <template x-for="entry in visibleDockPills" :key="entry.key">
+              <button
+                type="button"
+                role="listitem"
+                :data-pill-key="entry.key"
+                :data-testid="entry.isSilk ? 'pcb-silkscreen-pill' : 'pcb-component-pill'"
+                class="visual-selection-pill"
+                :class="{ 'is-selected': entry.active }"
+                :disabled="isAnalyzing"
+                @click="entry.isSilk ? jumpToSilkscreen(entry.idx) : selectComponent(entry.idx, true)"
+              >
+                <template x-if="!entry.isSilk">
+                  <span class="visual-pill-idx mono" x-text="'#' + (entry.idx + 1)"></span>
+                </template>
+                <template x-if="entry.isSilk">
+                  <span class="pcb-silk-kind-dot" :data-kind="entry.dotKind"></span>
+                </template>
+                <span class="visual-pill-label" x-text="entry.label"></span>
+                <span class="visual-pill-dot" x-show="entry.active" aria-hidden="true"></span>
+              </button>
+            </template>
+
+            <button
+              type="button"
+              role="listitem"
+              data-testid="pcb-full-board-btn"
+              class="visual-selection-pill visual-selection-pill-full"
+              :class="fullImageSelected ? 'is-selected' : ''"
+              :disabled="isAnalyzing"
+              @click="selectFullBoardOverview()"
+            >
+              <span class="visual-pill-label">{{ t("pcb_inspector.full_board_btn") }}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            class="btn visual-tool-btn visual-icon-only-btn visual-group-skip-btn"
+            @click="stepActivePart(1)"
+            :disabled="isAnalyzing || (components.length === 0 && silkscreenMarkers.length === 0)"
+            aria-label="Next item"
+            title="Next item (→)"
+          >
+            <svg class="toolbar-outline-icon toolbar-chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 18l6-6-6-6"></path>
+            </svg>
+          </button>
+        </div>
+      </section>
+{% endif %}

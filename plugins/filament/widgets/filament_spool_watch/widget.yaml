@@ -1,0 +1,11 @@
+id: filament_spool_watch
+name: "Filament Spool Watch"
+name_key: "widgets.filament_spool_watch.name"
+description: "Remaining filament weight and nearly empty spools"
+description_key: "widgets.filament_spool_watch.description"
+domain: filament
+icon: package
+default_visible: false
+default_span: 1
+permissions:
+  - item:read

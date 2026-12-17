@@ -267,6 +267,18 @@ kbd {
 }
 
 /* Visually hidden utility (accessible skip links & screen reader hints) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;
@@ -14506,4 +14518,3153 @@ body.kiosk-mode .wiki-tool-btn {
 .kiosk-mode .profile-color-swatch-btn,
 .kiosk-mode .user-dropdown-profile-link {
   min-block-size: 48px !important;
+}
+
+/* =========================================================================
+   Sprint 3A — Issue #44: PCB Inspector Studio ("Google Maps for PCBs")
+   62/38 Scroll-Free 1-Viewport Split Workspace, Live Analysis Overlay & Diagnostics
+   ========================================================================= */
+.pcb-workspace-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-block-size: calc(100dvh - 84px);
+  inline-size: 100%;
+}
+
+.pcb-toast-banner {
+  margin-bottom: 8px;
+}
+
+@media (min-width: 768px) and (min-height: 540px) {
+  .app-main:has(.pcb-workspace-shell.is-studio-active) {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 16px 10px;
+    overflow-y: hidden;
+  }
+
+  .pcb-workspace-shell.is-studio-active {
+    flex: 1 1 0%;
+    min-block-size: 0;
+    block-size: 100%;
+    max-block-size: 100%;
+    overflow: hidden;
+  }
+
+  .pcb-workspace-shell.is-studio-active > .pcb-toast-banner {
+    position: fixed;
+    inset-block-end: 18px;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    z-index: 85;
+    inline-size: min(560px, calc(100vw - 32px));
+    margin-bottom: 0;
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  }
+
+  .pcb-workspace-shell.is-studio-active > .pcb-toast-banner.alert-banner-amber {
+    background: color-mix(in srgb, #f59e0b 18%, var(--surface));
+    border-color: rgba(245, 158, 11, 0.65);
+  }
+
+  .pcb-workspace-shell.is-studio-active > .pcb-toast-banner.alert-banner-emerald {
+    background: color-mix(in srgb, #10b981 18%, var(--surface));
+    border-color: rgba(16, 185, 129, 0.65);
+  }
+}
+
+/* State A: Sleek Centered Capture Entry Screen */
+.pcb-entry-shell {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 8px;
+}
+
+.pcb-entry-card {
+  inline-size: min(680px, 100%);
+  padding: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pcb-entry-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pcb-entry-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-faint);
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.pcb-entry-heading {
+  margin: 0;
+  font-size: 1.24rem;
+  color: var(--text-bright);
+}
+
+.pcb-entry-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.pcb-entry-dropzone {
+  padding: 28px 20px;
+  border: 2px dashed var(--border-strong, var(--border));
+  border-radius: var(--radius-lg);
+  background: var(--bg-canvas);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pcb-entry-dropzone:hover,
+.pcb-entry-dropzone.is-dragover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-canvas));
+}
+
+.pcb-entry-dropzone.is-busy {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.pcb-entry-dropzone-icon {
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.pcb-entry-dropzone-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+
+.pcb-entry-dropzone-hint {
+  margin: 0;
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+}
+
+.pcb-entry-dropzone-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.pcb-entry-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-faint);
+}
+
+.pcb-entry-project-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+}
+
+.pcb-entry-project-select .form-input {
+  max-inline-size: 240px;
+  min-block-size: 44px;
+}
+
+.pcb-hint-toggle-btn {
+  min-block-size: 44px;
+  font-size: 0.82rem;
+  color: var(--accent);
+}
+
+.pcb-entry-hint-drawer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pcb-entry-hint-drawer .form-input {
+  flex: 1 1 260px;
+  min-block-size: 44px;
+}
+
+.pcb-webcam-well {
+  padding: 10px;
+  background: var(--stage-well-bg, #090d16);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  text-align: center;
+}
+
+.pcb-webcam-video {
+  max-inline-size: 100%;
+  max-block-size: 300px;
+  border-radius: var(--radius-sm);
+}
+
+/* State B: Scroll-Free 1-Viewport 62% / 38% Studio Workspace */
+.pcb-studio-container {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 0%;
+  min-block-size: 0;
+  block-size: 100%;
+}
+
+.h-11 {
+  block-size: 44px;
+}
+
+.pcb-studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  block-size: 44px;
+  min-block-size: 44px;
+  max-block-size: 44px;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex-shrink: 0;
+}
+
+.pcb-studio-topbar-left,
+.pcb-studio-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+
+.pcb-studio-topbar-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.pcb-studio-topbar-right {
+  flex-shrink: 0;
+}
+
+.pcb-header-btn {
+  min-block-size: 32px;
+  block-size: 32px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pcb-studio-topbar input.pcb-inline-title-input {
+  width: clamp(130px, 19vw, 240px);
+  min-inline-size: 96px;
+  min-block-size: 30px;
+  block-size: 30px;
+  padding: 2px 9px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  flex: 0 1 auto;
+}
+
+.pcb-studio-topbar input.pcb-inline-rev-input {
+  width: 82px;
+  min-inline-size: 68px;
+  min-block-size: 26px;
+  block-size: 26px;
+  padding: 2px 9px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  text-align: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 767px) {
+  .pcb-studio-topbar {
+    block-size: auto;
+    max-block-size: none;
+    padding: 6px 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pcb-studio-topbar-left {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  .pcb-studio-topbar input.pcb-inline-title-input {
+    width: auto;
+    flex: 1 1 120px;
+  }
+}
+
+@keyframes pcbPulseBadge {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.92); }
+}
+
+.pcb-autosave-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--emerald, #10b981);
+  border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.pcb-autosave-pill.is-saving {
+  background: rgba(59, 130, 246, 0.14);
+  color: var(--accent, #3b82f6);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.pcb-autosave-pill.is-analyzing {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.55);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.22);
+}
+
+[data-theme="dark"] .pcb-autosave-pill.is-analyzing {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.pcb-autosave-pill.is-analyzing .pcb-autosave-dot {
+  animation: pcbPulseBadge 0.95s ease-in-out infinite;
+}
+
+.pcb-autosave-dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.pcb-touch-btn {
+  min-block-size: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcb-touch-pill,
+.pcb-tool-btn,
+.pcb-jumpmark-pill,
+.pcb-pager-btn,
+.pcb-pager-group-btn {
+  min-block-size: 30px;
+  min-inline-size: 30px;
+  padding: 2px 8px;
+  font-size: 0.74rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pcb-diag-pill {
+  min-block-size: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* 62% Canvas / 38% Inspector Split-Screen (Stacks below 768px) */
+.pcb-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  flex: 1 1 0%;
+  min-block-size: 0;
+}
+
+@media (max-width: 767px) {
+  .pcb-split-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    flex: 1 1 auto;
+  }
+}
+
+.pcb-canvas-pane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 767px) {
+  .pcb-canvas-pane {
+    min-block-size: 400px;
+  }
+}
+
+.pcb-canvas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.pcb-toolbar-group,
+.pcb-toolbar-zoom-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pcb-zoom-readout {
+  min-inline-size: 48px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.btn.pcb-roi-analyze-btn,
+.btn.pcb-roi-analyze-btn:focus-visible {
+  background: linear-gradient(135deg, #2563eb, #7c3aed);
+  color: #ffffff;
+  border-color: rgba(124, 58, 237, 0.75);
+  font-weight: 700;
+}
+
+.btn.pcb-roi-analyze-btn:hover:not(:disabled),
+.btn.pcb-roi-analyze-btn:active:not(:disabled) {
+  background: linear-gradient(135deg, #1d4ed8, #6d28d9);
+  border-color: rgba(109, 40, 217, 0.9);
+  filter: brightness(1.06);
+  color: #ffffff;
+}
+
+.pcb-tool-btn.is-active {
+  border-color: var(--accent);
+  color: var(--text-bright);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.pcb-trace-draw-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--cyan, #22d3ee) 10%, var(--surface));
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.pcb-color-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pcb-color-chip {
+  min-block-size: 38px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.pcb-color-chip.is-selected {
+  border-color: var(--text-bright);
+  box-shadow: 0 0 0 1px var(--text-bright);
+}
+
+.pcb-color-dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.pcb-stage-frame {
+  position: relative;
+  flex: 1 1 0%;
+  min-block-size: 260px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Unclipped "Google Maps for PCBs" Stage (Clipping ONLY at outer viewport) */
+.pcb-stage-viewport {
+  position: relative;
+  flex: 1 1 0%;
+  min-block-size: 260px;
+  background-color: var(--stage-well-bg, #0d121c);
+  background-image: radial-gradient(circle, rgba(148, 163, 184, 0.18) 1px, transparent 1px);
+  background-size: 20px 20px;
+  overflow: hidden;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.pcb-stage-viewport.is-panning {
+  cursor: grabbing;
+}
+
+.pcb-stage-viewport.is-drawing {
+  cursor: crosshair;
+}
+
+.pcb-stage-inner {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-start: 50%;
+  max-inline-size: none;
+  max-block-size: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.pcb-stage-inner.is-animating {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pcb-stage-img {
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  object-fit: fill;
+  display: block;
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.pcb-synthetic-board {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  background: linear-gradient(145deg, #0c3b2e 0%, #07281f 100%);
+  border: 2px solid #1f7a5c;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 6px rgba(212, 175, 55, 0.14);
+}
+
+.pcb-synthetic-grid {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(226, 232, 240, 0.16) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.pcb-synthetic-label {
+  position: absolute;
+  inset-inline-start: 14px;
+  inset-block-start: 10px;
+  font-size: 0.78rem;
+  color: rgba(241, 245, 249, 0.75);
+  letter-spacing: 0.05em;
+}
+
+/* Unified Top-Center Progress HUD Bar inside PCB Canvas (Matches /items/capture .inspector-ai-progress-hud) */
+.pcb-stage-frame > .inspector-ai-progress-hud.pcb-ai-progress-hud,
+.kiosk-mode .pcb-stage-frame > .inspector-ai-progress-hud.pcb-ai-progress-hud {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  right: auto;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 50%;
+  inset-inline-end: auto;
+  transform: translateX(-50%);
+  z-index: 30;
+  width: max-content;
+  inline-size: max-content;
+  min-width: min(360px, 90%);
+  min-inline-size: min(360px, 90%);
+  max-width: 90%;
+  max-inline-size: 90%;
+  pointer-events: auto;
+}
+
+/* Smooth 300ms Canvas Image/SVG Blur & Subtle Scale during isAnalyzing (Matches /items/capture) */
+.pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport,
+.pcb-stage-frame .inspector-photo-stage .macro-crop-well {
+  transition: filter 300ms ease, transform 300ms ease;
+}
+
+.pcb-studio-container.is-ai-analyzing .pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport,
+.pcb-studio-container.is-ai-analyzing .pcb-stage-frame .inspector-photo-stage .macro-crop-well,
+.pcb-stage-frame .inspector-photo-stage .photo-bbox-viewport.is-analyzing-blur,
+.pcb-stage-frame .inspector-photo-stage .macro-crop-well.is-analyzing-blur {
+  filter: blur(4px);
+  transform: scale(1.01);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Lock All Workspace Controls during Analysis except Centered HUD Cancel Button */
+.pcb-studio-container .opacity-50,
+.pcb-studio-container.is-ai-analyzing .pcb-studio-topbar,
+.pcb-studio-container.is-ai-analyzing .pcb-canvas-toolbar,
+.pcb-studio-container.is-ai-analyzing .pcb-trace-draw-bar,
+.pcb-studio-container.is-ai-analyzing .visual-selection-pills,
+.pcb-studio-container.is-ai-analyzing .pcb-inspector-pane {
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pcb-studio-container .pointer-events-none {
+  pointer-events: none;
+}
+
+/* Calm Right-Panel Skeleton Placeholder during Initial Analysis (isAnalyzing && items.length === 0) */
+.pcb-inspector-skeleton {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.pcb-skeleton-header-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.pcb-skeleton-thumb {
+  inline-size: 46px;
+  block-size: 46px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-secondary) 14%, var(--bg-canvas));
+  border: 1px solid var(--border-faint);
+  flex-shrink: 0;
+}
+
+.pcb-skeleton-header-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.pcb-skeleton-line,
+.pcb-skeleton-pill,
+.pcb-skeleton-field,
+.pcb-skeleton-card {
+  background: color-mix(in srgb, var(--text-secondary) 13%, var(--bg-canvas));
+  border: 1px solid var(--border-faint);
+  border-radius: var(--radius-sm);
+}
+
+.pcb-skeleton-line-lg {
+  inline-size: 68%;
+  block-size: 14px;
+}
+
+.pcb-skeleton-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcb-skeleton-pill {
+  inline-size: 72px;
+  block-size: 18px;
+  border-radius: 999px;
+}
+
+.pcb-skeleton-pill-sm {
+  inline-size: 48px;
+}
+
+.pcb-skeleton-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  flex: 1 1 0%;
+}
+
+.pcb-skeleton-grid-2 {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.pcb-skeleton-field {
+  block-size: 32px;
+}
+
+.pcb-skeleton-card {
+  block-size: 56px;
+  border-radius: var(--radius-md);
+}
+
+.pcb-skeleton-card-tall {
+  block-size: 96px;
+}
+
+.pcb-skeleton-caption {
+  margin: 4px 0 0;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.pcb-ai-hud-bar {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.pcb-ai-hud-bar-fill {
+  display: block;
+  block-size: 100%;
+  inline-size: 42%;
+  background: var(--accent);
+  border-radius: 999px;
+  animation: pcbHudProgressSlide 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes pcbHudProgressSlide {
+  0% {
+    transform: translateX(-105%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.pcb-overlay-svg,
+.pcb-html-overlay-layer {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+}
+
+.pcb-comp-box {
+  position: absolute;
+  pointer-events: auto;
+  border: calc(2px / max(1, calc(var(--bbox-zoom, 1) * 0.55))) solid rgba(34, 211, 238, 0.9);
+  background: rgba(34, 211, 238, 0.08);
+  border-radius: 5px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.pcb-comp-box.kind-testpoint {
+  border-color: rgba(168, 85, 247, 0.95);
+  background: rgba(168, 85, 247, 0.12);
+}
+
+.pcb-comp-box.status-ok {
+  border-color: rgba(16, 185, 129, 0.95);
+  background: rgba(16, 185, 129, 0.11);
+}
+
+.pcb-comp-box.status-warning {
+  border-color: rgba(245, 158, 11, 0.95);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.pcb-comp-box.status-fault {
+  border-color: rgba(239, 68, 68, 0.96);
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.pcb-comp-box.is-selected {
+  border-color: #facc15;
+  background: rgba(250, 204, 21, 0.18);
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.4);
+  z-index: 5;
+  cursor: move;
+}
+
+.pcb-comp-box-tag {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  transform-origin: left bottom;
+  transform: translateY(-105%) scale(calc(1 / clamp(1, var(--bbox-zoom, 1), 3.6)));
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  border-radius: 4px;
+  background: rgba(9, 13, 22, 0.92);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pcb-comp-box.is-selected .pcb-comp-box-tag {
+  background: #facc15;
+  color: #090d16;
+  border-color: #eab308;
+}
+
+.pcb-box-resize-handle {
+  position: absolute;
+  inset-inline-end: -5px;
+  inset-block-end: -5px;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 3px;
+  background: #facc15;
+  border: 1.5px solid #090d16;
+  cursor: nwse-resize;
+  transform: scale(calc(1 / clamp(1, var(--bbox-zoom, 1), 4)));
+}
+
+.pcb-silk-pin {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(calc(1 / clamp(1, var(--bbox-zoom, 1), 3.2)));
+  pointer-events: auto;
+  padding: 2px 7px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #fde68a;
+  border: 1px solid #f59e0b;
+  cursor: pointer;
+  white-space: nowrap;
+  z-index: 4;
+}
+
+.pcb-silk-pin.is-selected {
+  background: #f59e0b;
+  color: #090d16;
+}
+
+.pcb-trace-badge {
+  position: absolute;
+  transform: translate(6px, -24px) scale(calc(1 / clamp(1, var(--bbox-zoom, 1), 3.2)));
+  transform-origin: left bottom;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.9);
+  color: #f8fafc;
+  border: 1.5px solid #22d3ee;
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.pcb-loupe-stage {
+  flex: 1 1 auto;
+  min-block-size: 320px;
+  background: var(--stage-well-bg, #090d16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+}
+
+.pcb-loupe-canvas {
+  max-inline-size: 100%;
+  max-block-size: 460px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+}
+
+.pcb-loupe-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--text-bright);
+}
+
+/* Compact 1-Line Bottom Jump-Mark Pills & Telemetry Dock */
+.pcb-bottom-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.pcb-pill-pager-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.pcb-pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.pcb-pager-btn {
+  padding-inline: 8px;
+}
+
+.pcb-pager-group-btn {
+  padding-inline: 8px;
+  font-size: 0.73rem;
+}
+
+.pcb-jumpmark-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding-block: 1px;
+}
+
+.pcb-status-telemetry {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .pcb-status-telemetry {
+    display: none;
+  }
+}
+
+.pcb-full-board-btn {
+  flex-shrink: 0;
+}
+
+.pcb-jumpmark-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pcb-jumpmark-pill.is-active {
+  border-color: var(--amber, #f59e0b);
+  background: color-mix(in srgb, var(--amber, #f59e0b) 20%, var(--surface));
+  color: var(--text-bright);
+}
+
+.pcb-inspector-pane .project-tabs-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin: 0 0 8px !important;
+  flex-shrink: 0;
+}
+
+.pcb-inspector-pane .project-tab-btn {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  min-block-size: 34px;
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.pcb-silk-kind-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.pcb-silk-kind-dot[data-kind="power"] { background: #ef4444; }
+.pcb-silk-kind-dot[data-kind="pin"] { background: #22d3ee; }
+.pcb-silk-kind-dot[data-kind="test_point"] { background: #f59e0b; }
+.pcb-silk-kind-dot[data-kind="revision"] { background: #a855f7; }
+.pcb-silk-kind-dot[data-kind="jumper"] { background: #10b981; }
+
+/* Right 38% Capture-Style Inspector Detail Card + PCB Tabs (1-Viewport Fit) */
+.pcb-visual-pane > .pcb-canvas-toolbar {
+  padding: 0;
+  border-bottom: 0;
+  inline-size: 100%;
+  overflow: hidden;
+}
+
+.pcb-visual-pane > .pcb-canvas-toolbar > .visual-stage-header {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  padding: 6px 8px;
+}
+
+.pcb-visual-pane .visual-toolbar-row,
+.pcb-visual-pane .visual-toolbar-row-primary {
+  flex-wrap: wrap !important;
+  row-gap: 6px;
+  column-gap: 5px;
+}
+
+.pcb-visual-pane .visual-toolbar-left,
+.pcb-visual-pane .visual-toolbar-right,
+.pcb-visual-pane .visual-overview-tools,
+.pcb-visual-pane .visual-loupe-tools {
+  flex-wrap: wrap !important;
+  gap: 4px;
+  min-inline-size: 0;
+  flex-shrink: 1;
+}
+
+.pcb-visual-pane .visual-tool-btn {
+  min-inline-size: 28px;
+  min-block-size: 30px;
+  padding-inline: 6px;
+}
+
+@media (max-width: 767px) {
+  .pcb-visual-pane .visual-toolbar-left,
+  .pcb-visual-pane .visual-toolbar-right,
+  .pcb-visual-pane .visual-overview-tools,
+  .pcb-visual-pane .visual-loupe-tools {
+    justify-content: flex-start !important;
+  }
+
+  .pcb-visual-pane .visual-toolbar-zoom-group,
+  .pcb-visual-pane .macro-instance-cluster {
+    display: inline-flex !important;
+  }
+}
+
+.pcb-layer-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pcb-layer-chip {
+  padding: 2px 7px !important;
+  min-inline-size: 0 !important;
+  font-size: 0.72rem !important;
+}
+
+.pcb-layer-chip.is-active {
+  border-color: var(--accent);
+  color: var(--text-bright);
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+
+.pcb-pager-pill-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-bright);
+  cursor: pointer;
+  padding: 0 6px;
+}
+
+.pcb-pager-pill-btn:hover {
+  color: var(--accent);
+}
+
+.bbox-html-rect.pcb-studio-bbox.kind-testpoint:not(.is-active) {
+  border-color: rgba(168, 85, 247, 0.92);
+  background: rgba(168, 85, 247, 0.12);
+}
+
+.bbox-html-rect.pcb-studio-bbox.status-ok:not(.is-active) {
+  border-color: rgba(16, 185, 129, 0.95);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.bbox-html-rect.pcb-studio-bbox.status-warning:not(.is-active) {
+  border-color: rgba(245, 158, 11, 0.95);
+  background: rgba(245, 158, 11, 0.15);
+}
+
+.bbox-html-rect.pcb-studio-bbox.status-fault:not(.is-active) {
+  border-color: rgba(239, 68, 68, 0.96);
+  background: rgba(239, 68, 68, 0.17);
+}
+
+.pcb-inspector-pane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.pcb-right-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 6px 8px;
+  margin: 0 !important;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+}
+
+.pcb-inspector-pane .project-tab-btn {
+  padding: 4px 8px;
+  font-size: 0.74rem;
+  min-block-size: 32px;
+  flex: 1 1 auto;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.pcb-tab-column,
+.pcb-active-detail-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-block-size: 0;
+}
+
+.pcb-inspector-header-card {
+  padding: 8px 10px;
+  gap: 8px;
+}
+
+.pcb-inspector-body-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px 12px;
+  flex: 1 1 0%;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.pcb-inspector-pane .field-group {
+  margin: 0;
+}
+
+.pcb-inspector-pane .field-group label,
+.pcb-inspector-pane .form-label {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+  display: block;
+}
+
+.pcb-inspector-pane input[type="text"],
+.pcb-inspector-pane input[type="search"],
+.pcb-inspector-pane select {
+  min-block-size: 32px;
+  padding: 3px 8px;
+  font-size: 0.8rem;
+}
+
+.pcb-inspector-pane select.pcb-kind-select {
+  width: auto;
+  min-block-size: 22px;
+  block-size: 22px;
+  padding: 0 6px;
+  font-size: 0.7rem;
+  border-radius: 999px;
+}
+
+.pcb-designator-name-grid {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 6px;
+}
+
+.pcb-ocr-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-faint);
+  background: var(--bg-canvas);
+}
+
+.pcb-ocr-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pcb-ocr-eyebrow {
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pcb-ocr-target-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--cyan, #22d3ee);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pcb-footprint-card {
+  padding: 7px 9px;
+  gap: 9px;
+  margin-block-end: 0;
+}
+
+.pcb-footprint-box {
+  inline-size: 50px;
+  block-size: 50px;
+  padding: 4px;
+}
+
+.pcb-fp-browse-btn {
+  min-block-size: 32px;
+  min-inline-size: 0;
+  padding: 3px 9px;
+  font-size: 0.75rem;
+  flex-shrink: 0;
+}
+
+.pcb-objects-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-faint);
+}
+
+.pcb-inspector-pane .pcb-diagnostics-box textarea {
+  min-block-size: 34px;
+  block-size: 36px;
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.pcb-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.pcb-selected-comp-card,
+.pcb-subsection-card {
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.pcb-active-box-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pcb-mini-crop-canvas {
+  inline-size: 52px;
+  block-size: 52px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong, var(--border));
+  background: #090d16;
+  flex-shrink: 0;
+}
+
+.pcb-designator-name-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pcb-designator-input {
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.pcb-partname-input {
+  font-weight: 600;
+}
+
+.pcb-ocr-apply-chip {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--cyan, #22d3ee);
+  font-size: 0.72rem;
+  cursor: pointer;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pcb-comp-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pcb-diagnostics-box {
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pcb-diagnostics-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pcb-diagnostics-title {
+  font-size: 0.74rem;
+  color: var(--text-bright);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pcb-diag-status-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.pcb-diag-pill {
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 0.69rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pcb-diag-pill.is-selected.status-untested {
+  border-color: var(--text-bright);
+  color: var(--text-bright);
+}
+
+.pcb-diag-pill.is-selected.status-ok {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #10b981;
+}
+
+.pcb-diag-pill.is-selected.status-warning {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #f59e0b;
+  color: #f59e0b;
+}
+
+.pcb-diag-pill.is-selected.status-fault {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.pcb-diagnostics-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pcb-list-diag-chip {
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.pcb-list-diag-chip.status-ok { color: #10b981; }
+.pcb-list-diag-chip.status-warning { color: #f59e0b; }
+.pcb-list-diag-chip.status-fault { color: #ef4444; }
+
+.pcb-stock-action-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-faint);
+}
+
+.pcb-stock-action-box .pcb-touch-btn {
+  min-block-size: 32px;
+  padding: 3px 10px;
+  font-size: 0.77rem;
+}
+
+.pcb-comp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pcb-comp-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 46px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-faint);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pcb-comp-list-row.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+.pcb-trace-list,
+.pcb-silk-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pcb-trace-card {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-faint);
+  background: var(--surface);
+}
+
+.pcb-trace-focus-btn {
+  background: transparent;
+  border: 0;
+  color: var(--text-bright);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 4px 0;
+  min-block-size: 36px;
+}
+
+.pcb-silk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pcb-saved-popover {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 6px);
+  inline-size: min(340px, 90vw);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+  z-index: 40;
+  overflow: hidden;
+}
+
+.pcb-saved-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.pcb-saved-list {
+  max-block-size: 280px;
+  overflow-y: auto;
+}
+
+.pcb-saved-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.pcb-saved-item.is-current {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+
+.pcb-saved-load-btn {
+  background: transparent;
+  border: 0;
+  color: var(--text-bright);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+/* =========================================================================
+   Sprint 3A / Bento UX — Project Moodboard & Workspace (/projects/{id})
+   ========================================================================= */
+.moodboard-workspace-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 1. Unified Top Action Bar */
+.moodboard-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  flex-wrap: wrap;
+}
+
+.moodboard-add-dropdown-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.moodboard-add-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 40px;
+  padding: 0 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.moodboard-add-dropdown-menu {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-start: 0;
+  min-inline-size: 230px;
+  padding: 6px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.moodboard-add-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+
+.moodboard-add-menu-item:hover,
+.moodboard-add-menu-item:focus-visible {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+.moodboard-inline-dropzone {
+  flex: 1 1 210px;
+  min-inline-size: 180px;
+  min-block-size: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.moodboard-inline-dropzone.is-dragover {
+  border-color: var(--cyan, #38bdf8);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.moodboard-dropzone-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.moodboard-dropzone-input {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 6px 2px !important;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  min-block-size: 36px;
+}
+
+.moodboard-dropzone-input:focus {
+  outline: none;
+}
+
+.moodboard-quick-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.moodboard-trigger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 0.79rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.moodboard-trigger-pill:hover,
+.moodboard-trigger-pill:focus-visible {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+/* 2. 65% / 35% Bento Workspace Split */
+.moodboard-bento-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 65fr) minmax(300px, 35fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.moodboard-bento-main {
+  min-inline-size: 0;
+}
+
+.moodboard-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1340px) {
+  .moodboard-bento-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1023px) {
+  .moodboard-bento-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 639px) {
+  .moodboard-bento-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .moodboard-action-bar {
+    padding: 10px;
+  }
+  .moodboard-add-dropdown-wrap,
+  .moodboard-add-primary-btn {
+    inline-size: 100%;
+    justify-content: center;
+    min-block-size: 44px;
+  }
+  .moodboard-inline-dropzone {
+    flex-basis: 100%;
+    min-block-size: 44px;
+  }
+  .moodboard-quick-pills {
+    inline-size: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+  .moodboard-trigger-pill {
+    min-block-size: 44px;
+  }
+}
+
+/* Bento Cards */
+.moodboard-bento-card {
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 150ms ease, transform 150ms ease;
+}
+
+.moodboard-bento-card:hover {
+  border-color: var(--border-strong);
+}
+
+.moodboard-bento-card.is-pinned:not(.is-sticky-note) {
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.moodboard-card-media {
+  position: relative;
+  inline-size: 100%;
+  block-size: 176px;
+  background: #0b0f17;
+  overflow: hidden;
+}
+
+.moodboard-card-media.is-schematic-stage {
+  background: #f8fafc;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-photo-thumb-btn,
+.moodboard-schematic-stage-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+
+.moodboard-photo-thumb-btn img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.moodboard-schematic-stage-btn img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+  padding: 8px;
+  background: #f8fafc;
+  display: block;
+}
+
+.moodboard-schematic-blueprint-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  padding: 6px;
+}
+
+.moodboard-pinned-pill {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  font-size: 0.72rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.moodboard-pinned-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--cyan, #38bdf8);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.moodboard-media-zoom-btn {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.75);
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+.moodboard-card-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.moodboard-card-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.moodboard-card-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.01em;
+}
+
+.moodboard-card-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-heading);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-card-meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.moodboard-card-caption {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.42;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.moodboard-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.moodboard-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #38bdf8;
+}
+
+[data-theme="light"] .moodboard-tag-pill {
+  background: rgba(2, 132, 199, 0.1);
+  border-color: rgba(2, 132, 199, 0.25);
+  color: #0369a1;
+}
+
+.moodboard-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.moodboard-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.moodboard-icon-action:hover,
+.moodboard-icon-action:focus-visible {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
+}
+
+.moodboard-icon-action.is-active {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.moodboard-icon-action.is-danger:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.12);
+}
+
+@media (max-width: 767px) {
+  .moodboard-icon-action {
+    min-inline-size: 38px;
+    min-block-size: 38px;
+  }
+}
+
+.moodboard-inline-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Color & Material Palette Card */
+.moodboard-palette-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.moodboard-swatch-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 3px;
+}
+
+.moodboard-swatch-chip {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 1 / 0.88;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="light"] .moodboard-swatch-chip {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+.moodboard-swatch-name {
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.moodboard-swatch-hex {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+
+/* Reference Link Bento Card */
+.moodboard-link-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.moodboard-link-cat-heading {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-heading);
+  margin-top: 1px;
+}
+
+.moodboard-link-emblem {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-heading);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.moodboard-link-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--cyan, #38bdf8);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-link-card-title:hover {
+  text-decoration: underline;
+}
+
+.moodboard-link-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+/* Yellow Workshop Sticky Note Card */
+.moodboard-bento-card.is-sticky-note {
+  background: linear-gradient(165deg, #fde068 0%, #f8cf40 100%);
+  border: 1px solid #eab308;
+  border-radius: 6px;
+  padding: 14px 15px 16px;
+  color: #1c1917;
+  box-shadow: 4px 5px 0 rgba(234, 179, 8, 0.24), 0 10px 22px rgba(0, 0, 0, 0.22);
+  transform: rotate(-0.7deg);
+}
+
+@media (max-width: 639px) {
+  .moodboard-bento-card.is-sticky-note {
+    transform: none;
+  }
+}
+
+.moodboard-sticky-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.moodboard-sticky-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #1c1917;
+}
+
+.moodboard-sticky-bang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 4px;
+  background: #f59e0b;
+  color: #1c1917;
+  font-weight: 900;
+  font-size: 0.76rem;
+}
+
+.moodboard-sticky-body {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #292524;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.moodboard-sticky-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.moodboard-sticky-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: rgba(28, 25, 23, 0.08);
+  color: #292524;
+  cursor: pointer;
+}
+
+.moodboard-sticky-icon-btn:hover {
+  background: rgba(28, 25, 23, 0.18);
+}
+
+.moodboard-sticky-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.moodboard-sticky-tag {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(28, 25, 23, 0.11);
+  color: #1c1917;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+/* Empty State Drag-&-Drop Canvas & Trailing Drop Tile */
+.moodboard-empty-canvas {
+  inline-size: 100%;
+  min-block-size: 250px;
+  padding: 32px 24px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.moodboard-empty-canvas:hover,
+.moodboard-empty-canvas.is-dragover,
+.moodboard-drop-tile:hover,
+.moodboard-drop-tile.is-dragover {
+  border-color: var(--cyan, #38bdf8);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.moodboard-empty-canvas-plus,
+.moodboard-drop-tile-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  font-size: 1.35rem;
+  font-weight: 500;
+  color: var(--text-heading);
+}
+
+.moodboard-empty-canvas-title {
+  font-size: 0.96rem;
+  color: var(--text-heading);
+  max-inline-size: 420px;
+}
+
+.moodboard-empty-canvas-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  max-inline-size: 460px;
+}
+
+.moodboard-drop-tile {
+  min-block-size: 138px;
+  padding: 18px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+
+.moodboard-drop-tile-label {
+  font-size: 0.8rem;
+  line-height: 1.38;
+  max-inline-size: 210px;
+}
+
+.moodboard-empty-readonly {
+  min-block-size: 180px;
+  padding: 28px 20px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 0.86rem;
+}
+
+/* 3. Right Sidebar (~35%): Connected Files & References */
+.moodboard-connected-sidebar {
+  min-inline-size: 0;
+}
+
+.moodboard-sidebar-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.moodboard-sidebar-heading {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-sidebar-heading h2 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-heading);
+}
+
+.moodboard-side-section {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-side-section:last-child {
+  border-bottom: 0;
+}
+
+.moodboard-side-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 12px;
+}
+
+.moodboard-side-toggle {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: start;
+}
+
+.moodboard-side-toggle:hover {
+  background: var(--bg-surface-hover);
+}
+
+.moodboard-side-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.moodboard-side-count {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.moodboard-side-chevron {
+  display: inline-flex;
+  color: var(--text-muted);
+  transition: transform 150ms ease;
+  transform: rotate(-90deg);
+}
+
+.moodboard-side-chevron.is-open {
+  transform: rotate(0deg);
+}
+
+.moodboard-pcb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.moodboard-pcb-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.moodboard-side-body {
+  padding: 2px 12px 12px;
+}
+
+.moodboard-side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.moodboard-side-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  background: var(--bg-canvas);
+}
+
+.moodboard-side-row-main {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.moodboard-side-title-btn,
+.moodboard-side-title-link {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-heading);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 100%;
+}
+
+.moodboard-side-title-btn:hover,
+.moodboard-side-title-link:hover {
+  color: var(--cyan, #38bdf8);
+}
+
+.moodboard-side-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.moodboard-side-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.moodboard-side-empty {
+  padding: 10px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: 8px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* File Type Badges (PDF / 3D / KiCad / SVG / IMG) */
+.moodboard-filetype-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 38px;
+  block-size: 34px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.moodboard-filetype-badge.is-pdf {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #f87171;
+}
+
+.moodboard-filetype-badge.is-3d {
+  background: rgba(20, 184, 166, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.32);
+  color: #2dd4bf;
+}
+
+.moodboard-filetype-badge.is-kicad {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  color: #fbbf24;
+}
+
+.moodboard-filetype-badge.is-svg,
+.moodboard-filetype-badge.is-img {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+.moodboard-filetype-badge.is-doc {
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+}
+
+[data-theme="light"] .moodboard-filetype-badge.is-pdf { color: #dc2626; }
+[data-theme="light"] .moodboard-filetype-badge.is-3d { color: #0f766e; }
+[data-theme="light"] .moodboard-filetype-badge.is-kicad { color: #b45309; }
+[data-theme="light"] .moodboard-filetype-badge.is-svg,
+[data-theme="light"] .moodboard-filetype-badge.is-img { color: #0284c7; }
+
+.moodboard-linktype-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 7px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.moodboard-linktype-icon.is-pcb {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #38bdf8;
+}
+
+/* 4. Add-to-Moodboard Modal & Shared Form Helpers */
+.moodboard-add-modal-dialog {
+  inline-size: min(620px, 95vw);
+  max-block-size: 92dvh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.5);
+}
+
+.moodboard-modal-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  overflow-x: auto;
+}
+
+.moodboard-modal-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 38px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.moodboard-modal-tab.is-active {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-heading);
+}
+
+.moodboard-add-modal-body {
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.moodboard-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.moodboard-form-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.moodboard-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.moodboard-pin-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.moodboard-palette-editor-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.moodboard-palette-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.moodboard-color-picker {
+  inline-size: 40px;
+  block-size: 38px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.moodboard-snapshot-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+}
+
+.moodboard-snapshot-summary {
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Lightbox & Inline Asset Preview Modals */
+.moodboard-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 13, 22, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 90;
+}
+
+.moodboard-lightbox-dialog {
+  inline-size: min(880px, 95vw);
+  max-block-size: 92dvh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.moodboard-lightbox-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.moodboard-lightbox-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px;
+  background: #090d16;
+  overflow: auto;
+}
+
+.moodboard-lightbox-img {
+  max-inline-size: 100%;
+  max-block-size: 70dvh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.moodboard-lightbox-nav {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  font-weight: 800;
+}
+
+.moodboard-lightbox-caption {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.kiosk-mode .moodboard-add-primary-btn,
+.kiosk-mode .moodboard-trigger-pill,
+.kiosk-mode .moodboard-side-toggle,
+.kiosk-mode .moodboard-modal-tab {
+  min-block-size: 48px !important;
+}
+
+.kiosk-mode .pcb-studio-topbar {
+  block-size: auto;
+  max-block-size: none;
+  min-block-size: 56px;
+  padding: 6px 10px;
+}
+
+.kiosk-mode .pcb-header-btn,
+.kiosk-mode .pcb-cancel-analysis-btn,
+.kiosk-mode .pcb-touch-btn,
+.kiosk-mode .pcb-touch-pill,
+.kiosk-mode .pcb-tool-btn,
+.kiosk-mode .pcb-jumpmark-pill,
+.kiosk-mode .pcb-pager-btn,
+.kiosk-mode .pcb-pager-group-btn,
+.kiosk-mode .pcb-diag-pill,
+.kiosk-mode .pcb-comp-list-row,
+.kiosk-mode .moodboard-lightbox-nav {
+  min-block-size: 48px !important;
+  min-inline-size: 48px;
+}
+
+/* Filament color-dot badge (Phase 3B) */
+.color-dot {
+  display: inline-block;
+  inline-size: 0.8em;
+  block-size: 0.8em;
+  border-radius: 50%;
+  margin-inline-end: 4px;
+  vertical-align: -0.05em;
+  border: 1px solid rgba(128, 128, 128, 0.6);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.15);
+}
+
+/* Domain-specific capture flows: Filament & Literature (no LLM) */
+.capture-domain-flow { display: grid; gap: 14px; margin-top: 12px; }
+.capture-domain-flow-step { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius, 10px); }
+.capture-domain-flow-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--cyan); }
+.capture-inline-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.capture-inline-row > input:not([type="color"]) { flex: 1; min-inline-size: 140px; }
+.capture-inline-row .btn { min-block-size: 44px; }
+.capture-domain-hint { margin: 4px 0 0; font-size: 0.76rem; color: var(--text-secondary); }
+.capture-domain-status { margin: 0; font-size: 0.82rem; color: var(--cyan); }
+.capture-domain-status.is-error { color: var(--amber); }
+.capture-barcode-reader { margin-top: 8px; max-inline-size: 420px; border-radius: 8px; overflow: hidden; }
+.capture-net-readout { min-inline-size: 80px; font-size: 1.05rem; color: var(--text-bright); }
+.capture-domain-details summary { cursor: pointer; font-size: 0.84rem; color: var(--text-secondary); min-block-size: 32px; }
+.capture-book-preview { display: flex; gap: 12px; align-items: flex-start; }
+.capture-book-cover { inline-size: 64px; block-size: auto; border-radius: 4px; background: #fff; flex-shrink: 0; }
+
+/* Beaker Workshop Assistant (Global Ask Beaker Slide-Over & Workbench Tools Tab) */
+.topbar-ask-beaker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 10px;
+  border-color: rgba(0, 229, 255, 0.35);
+}
+.topbar-ask-beaker-btn.is-active {
+  background: rgba(0, 229, 255, 0.14);
+  border-color: var(--cyan);
+  color: var(--text-bright);
+}
+.assistant-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  block-size: 100%;
+  min-block-size: min(420px, 72dvh);
+  max-block-size: 100%;
+}
+.assistant-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+  flex-shrink: 0;
+}
+.assistant-messages {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.assistant-empty-state {
+  margin: auto 0;
+  padding: 20px 8px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.assistant-empty-icon {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: var(--radius-full);
+  background: rgba(0, 229, 255, 0.12);
+  color: var(--cyan);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+.assistant-starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.assistant-chip {
+  font-size: 0.78rem;
+  text-align: start;
+}
+.assistant-msg {
+  display: flex;
+}
+.assistant-msg-user {
+  justify-content: flex-end;
+}
+.assistant-msg-bot {
+  justify-content: flex-start;
+}
+.assistant-msg-bubble {
+  max-inline-size: 92%;
+  min-width: 0;
+  min-inline-size: 0;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  font-size: 0.85rem;
+  line-height: 1.48;
+}
+.assistant-msg-user .assistant-msg-bubble {
+  background: rgba(0, 229, 255, 0.13);
+  border-color: rgba(0, 229, 255, 0.35);
+  color: var(--text-bright);
+}
+.assistant-msg-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.assistant-message-body {
+  min-width: 0;
+  min-inline-size: 0;
+  word-break: break-word;
+  color: var(--text-primary, var(--text));
+}
+.assistant-message-body > :first-child {
+  margin-top: 0;
+}
+.assistant-message-body > :last-child {
+  margin-bottom: 0;
+}
+.assistant-message-body p {
+  margin: 0 0 0.5rem;
+}
+.assistant-message-body p:last-child {
+  margin-bottom: 0;
+}
+.assistant-message-body h1,
+.assistant-message-body h2,
+.assistant-message-body h3,
+.assistant-message-body h4,
+.assistant-message-body h5,
+.assistant-message-body h6 {
+  margin: 0.65rem 0 0.3rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-bright);
+}
+.assistant-message-body h1 {
+  font-size: 0.98rem;
+}
+.assistant-message-body h2 {
+  font-size: 0.93rem;
+}
+.assistant-message-body h3,
+.assistant-message-body h4,
+.assistant-message-body h5,
+.assistant-message-body h6 {
+  font-size: 0.875rem;
+}
+.assistant-message-body ul,
+.assistant-message-body ol {
+  margin: 0.35rem 0 0.5rem;
+  padding-inline-start: 1.25rem;
+}
+.assistant-message-body li {
+  margin: 0.16rem 0;
+}
+.assistant-message-body li > ul,
+.assistant-message-body li > ol {
+  margin: 0.18rem 0 0.22rem;
+}
+.assistant-message-body strong {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+.assistant-message-body a {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.assistant-message-body a:hover {
+  color: var(--accent-primary-hover);
+}
+.assistant-message-body code {
+  font-family: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  padding: 0.1rem 0.34rem;
+  border-radius: 4px;
+  background: var(--bg-surface, var(--surface));
+  border: 1px solid var(--border-subtle, var(--border));
+  color: var(--text-bright);
+}
+.assistant-message-body pre {
+  margin: 0.45rem 0 0.55rem;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-canvas, var(--bg));
+  border: 1px solid var(--border-subtle, var(--border));
+  overflow-x: auto;
+  max-inline-size: 100%;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.assistant-message-body pre code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  white-space: pre;
+  word-break: normal;
+}
+.assistant-message-body blockquote {
+  margin: 0.45rem 0 0.55rem;
+  padding: 4px 10px;
+  border-inline-start: 3px solid var(--accent-primary);
+  background: var(--bg-surface, var(--surface));
+  border-radius: 0 6px 6px 0;
+  color: var(--text-secondary);
+}
+.assistant-message-body hr {
+  border: 0;
+  border-top: 1px solid var(--border-subtle, var(--border));
+  margin: 0.55rem 0;
+}
+.assistant-message-body .assistant-table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  margin: 0.45rem 0 0.55rem;
+  -webkit-overflow-scrolling: touch;
+}
+.assistant-message-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.assistant-message-body th,
+.assistant-message-body td {
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle, var(--border));
+  text-align: start;
+  vertical-align: top;
+  word-break: normal;
+}
+.assistant-message-body th {
+  background: var(--bg-surface, var(--surface));
+  color: var(--text-bright);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.assistant-message-body tbody tr:nth-child(even) td {
+  background: rgba(128, 128, 128, 0.04);
+}
+.assistant-tool-pills {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.assistant-citations {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.assistant-cite-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hover);
+  background: var(--surface);
+  font-size: 0.74rem;
+  color: var(--text-bright);
+  text-decoration: none;
+  max-inline-size: 100%;
+}
+.assistant-cite-pill:hover {
+  border-color: var(--cyan);
+}
+.assistant-cite-kind {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--cyan);
+}
+.assistant-cite-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 220px;
+}
+.assistant-actions-list {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.assistant-action-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 229, 255, 0.4);
+  background: var(--surface);
+}
+.assistant-action-title {
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--text-bright);
+}
+.assistant-action-desc {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.assistant-action-buttons {
+  margin-top: 9px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.assistant-action-outcome {
+  margin-top: 8px;
+  font-size: 0.79rem;
+}
+.assistant-action-outcome.is-ok {
+  color: var(--emerald, #10b981);
+}
+.assistant-action-outcome.is-err {
+  color: var(--amber);
+}
+.assistant-composer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-elevated);
+  flex-shrink: 0;
+}
+.assistant-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-inline-size: 0;
+}
+body.kiosk-mode .assistant-composer .btn,
+body.kiosk-mode .assistant-composer .assistant-input,
+body.kiosk-mode .assistant-action-buttons .btn,
+body.kiosk-mode .assistant-chip {
+  min-block-size: 48px;
 }

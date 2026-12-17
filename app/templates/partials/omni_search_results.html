@@ -74,18 +74,28 @@
   {% if matched_wiki is defined and matched_wiki %}
     <div class="omni-group-title">{{ t("nav.omni_wiki_heading") }}</div>
     {% for wh in matched_wiki %}
-      {% set wh_href = ('/wiki/guide/' ~ wh.slug) if wh.source_type == 'user_guide' else ('/wiki/' ~ wh.slug) %}
+      {% set wh_href = wh.url if wh.url else (('/wiki/guide/' ~ wh.slug) if wh.source_type == 'user_guide' else ('/wiki/' ~ wh.slug)) %}
       <a href="{{ wh_href }}" class="omni-hit" @click="closeOmni()">
         <div style="min-width: 0;">
           <div style="font-weight: 700; color: var(--text-bright); display: flex; align-items: center; gap: 6px;">
-            {{ icon("book-open", size=15) }}
+            {{ icon("file-text" if wh.source_type == "datasheet" else "book-open", size=15) }}
             <span>{{ wh.title }}</span>
           </div>
           {% if wh.snippet_html %}
             <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px;">{{ wh.snippet_html | safe }}</div>
           {% endif %}
         </div>
-        <span class="badge mono" style="flex-shrink: 0;">{{ t("wiki.source_guide_badge") if wh.source_type == "user_guide" else wiki_cat_label(wh.page_type) }}</span>
+        <span class="badge mono" style="flex-shrink: 0;">
+          {% if wh.source_type == "user_guide" %}
+            {{ t("wiki.source_guide_badge") }}
+          {% elif wh.source_type == "datasheet" %}
+            PDF
+          {% elif wh.source_type == "book" %}
+            BOOK
+          {% else %}
+            {{ wiki_cat_label(wh.page_type) }}
+          {% endif %}
+        </span>
       </a>
     {% endfor %}
   {% endif %}

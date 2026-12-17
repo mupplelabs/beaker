@@ -191,6 +191,11 @@
         {% endif %}
       </dl>
 
+      {% if item.plugin_type == "electronics" %}
+        {% set pp = "page" %}
+        {% include "partials/procurement_panel.html" %}
+      {% endif %}
+
       {% if contextual_tools is defined and contextual_tools %}
         <div class="wb-contextual-box" style="margin-bottom: 14px;" aria-label="{{ t('workbench.contextual_heading') }}">
           <div class="wb-contextual-title">
@@ -199,15 +204,28 @@
           </div>
           <div class="wb-contextual-chips">
             {% for ctool in contextual_tools %}
-              <button
-                type="button"
-                class="btn wb-context-chip"
-                @click="openToolsDrawer('{{ ctool.id }}')"
-                title="{{ ctool.description }}"
-              >
-                {{ icon(ctool.icon, size=14) }}
-                <span>{{ ctool.name }}</span>
-              </button>
+              {% if ctool.id == "pcb_inspector" %}
+                <a
+                  href="/tools/pcb-inspector?item_id={{ item.id }}"
+                  data-tool-id="pcb_inspector"
+                  class="btn wb-context-chip"
+                  style="text-decoration: none;"
+                  title="{{ ctool.description }}"
+                >
+                  {{ icon(ctool.icon, size=14) }}
+                  <span>{{ ctool.name }}</span>
+                </a>
+              {% else %}
+                <button
+                  type="button"
+                  class="btn wb-context-chip"
+                  @click="openToolsDrawer('{{ ctool.id }}')"
+                  title="{{ ctool.description }}"
+                >
+                  {{ icon(ctool.icon, size=14) }}
+                  <span>{{ ctool.name }}</span>
+                </button>
+              {% endif %}
             {% endfor %}
           </div>
         </div>

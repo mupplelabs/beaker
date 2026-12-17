@@ -39,6 +39,30 @@
                 {% if attrs.get("mpn") %} · <span class="mono">{{ attrs.get("mpn") }}</span>{% endif %}
                 {% if attrs.get("value") %} · <span class="mono">{{ attrs.get("value") }}</span>{% endif %}
               </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;">
+                <button type="button" class="btn btn-sm" data-testid="restock-check-prices-btn"
+                        hx-get="/items/{{ it.id }}/prices?scope=restock"
+                        hx-target="#price-results-restock-{{ it.id }}" hx-swap="innerHTML" hx-disabled-elt="this">
+                  <span class="spinner htmx-indicator" aria-hidden="true"></span>
+                  {{ icon("shopping-cart", size=13) }} <span>{{ t("procurement.check_prices") }}</span>
+                </button>
+                <button type="button" class="btn btn-sm" data-testid="restock-web-price-btn"
+                        hx-get="/items/{{ it.id }}/prices?scope=restock&web=1"
+                        hx-target="#price-results-restock-{{ it.id }}" hx-swap="innerHTML" hx-disabled-elt="this">
+                  {{ icon("globe", size=13) }} <span>{{ t("procurement.web_price") }}</span>
+                </button>
+              </div>
+              {% set direct_links = item_shop_links(it, distributor_cfg) if (distributor_cfg is defined and item_shop_links is defined) else [] %}
+              <div id="price-results-restock-{{ it.id }}" aria-live="polite">
+                {% if direct_links %}
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-block-start: 6px;" data-testid="web-shop-links">
+                    <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ icon("globe", size=12) }} {{ t("procurement.web_search_in", country=distributor_cfg.shop_country) }}</span>
+                    {% for s in direct_links %}
+                      <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-id="{{ s.id }}" data-shop-domain="{{ s.domain }}" title="{{ s.domain }} ({{ s.country }})" style="text-decoration: none;">{{ s.shop }} ↗</a>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
             </td>
 
             <td class="num-col">

@@ -186,6 +186,26 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE wiki_pages ADD COLUMN file_mtime_ns INTEGER NOT NULL DEFAULT 0")
             )
+    if inspector.has_table("project_assets"):
+        asset_cols = {col["name"] for col in inspector.get_columns("project_assets")}
+        if "is_pinned" not in asset_cols:
+            sync_conn.execute(
+                text("ALTER TABLE project_assets ADD COLUMN is_pinned BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if "tags" not in asset_cols:
+            sync_conn.execute(
+                text("ALTER TABLE project_assets ADD COLUMN tags JSON NOT NULL DEFAULT '[]'")
+            )
+    if inspector.has_table("project_links"):
+        link_cols = {col["name"] for col in inspector.get_columns("project_links")}
+        if "is_pinned" not in link_cols:
+            sync_conn.execute(
+                text("ALTER TABLE project_links ADD COLUMN is_pinned BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if "tags" not in link_cols:
+            sync_conn.execute(
+                text("ALTER TABLE project_links ADD COLUMN tags JSON NOT NULL DEFAULT '[]'")
+            )
     if sync_conn.dialect.name == "sqlite":
         sync_conn.execute(
             text(

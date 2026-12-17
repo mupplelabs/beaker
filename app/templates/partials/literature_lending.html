@@ -1,0 +1,33 @@
+{# Literature lending status + 1-click actions. Expects: item, user_names (dict), current_user, can(), t() #}
+{% set _names = user_names if user_names is defined else {} %}
+{% set _lent_id = item.lent_to_user_id %}
+<div class="literature-lending panel" data-lending-status="{{ 'lent' if _lent_id else 'shelf' }}" style="margin-bottom: 12px; padding: 10px 12px;">
+  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+    {% if _lent_id %}
+      <span class="badge badge-warn">{{ icon("user", size=13) }} <span>{{ t("plugins.literature.lent_to", name=_names.get(_lent_id, "#" ~ _lent_id)) }}</span></span>
+    {% else %}
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("plugins.literature.on_shelf") }}</span></span>
+    {% endif %}
+  </div>
+  {% if can('item:lend') %}
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; align-items: center;">
+      {% if _lent_id %}
+        <form method="POST" action="/items/{{ item.id }}/literature/return" hx-post="/items/{{ item.id }}/literature/return" hx-target="#item-detail-drawer-body" hx-swap="innerHTML">
+          <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="return">{{ t("plugins.literature.return_btn") }}</button>
+        </form>
+      {% else %}
+        <form method="POST" action="/items/{{ item.id }}/literature/lend" hx-post="/items/{{ item.id }}/literature/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML">
+          <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="borrow">{{ t("plugins.literature.lend_to_me") }}</button>
+        </form>
+        {% if _names %}
+          <form method="POST" action="/items/{{ item.id }}/literature/lend" hx-post="/items/{{ item.id }}/literature/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML" style="display: flex; gap: 6px;">
+            <select name="borrower_id" aria-label="{{ t('plugins.literature.lend_to_member') }}" style="min-height: 44px;">
+              {% for uid, uname in _names.items() %}<option value="{{ uid }}">{{ uname }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn" style="min-height: 44px;" data-lending-action="lend">{{ t("plugins.literature.lend_confirm") }}</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

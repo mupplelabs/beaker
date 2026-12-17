@@ -1,6 +1,6 @@
 <div
   x-data="llmProviderConfig()"
-  data-llm-init='{{ {"provider": llm_cfg.provider, "profiles": llm_profiles, "initialModels": llm_initial_models} | tojson }}'
+  data-llm-init='{{ {"provider": llm_cfg.provider, "profiles": llm_profiles, "initialModels": llm_initial_models, "verifySsl": llm_cfg.verify_ssl} | tojson }}'
 >
   {% if saved == "llm" %}
     <div class="alert-banner alert-banner-emerald" role="status">
@@ -85,7 +85,6 @@
           name="base_url"
           class="mono"
           x-model="baseUrl"
-          @change="fetchModels(false)"
           value="{{ llm_cfg.base_url }}"
           placeholder="http://localhost:1234/v1"
           autocorrect="off"
@@ -177,7 +176,6 @@
           class="mono"
           aria-describedby="llm-api-key-hint"
           x-model="apiKey"
-          @change="fetchModels(false)"
           value="{{ llm_cfg.masked_api_key }}"
           placeholder="sk-... / AIza..."
           autocomplete="off"
@@ -185,7 +183,31 @@
       </div>
     </div>
 
-    <!-- Row 5: Auto-Run Vision AI on 0 Offline Resistor Hits -->
+    <!-- Row 5: Verify SSL/TLS certificates (llm.verify_ssl) -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-verify-ssl" class="settings-row-title">
+          {{ t("admin.verify_ssl_label") }}
+        </label>
+        <p class="settings-row-desc">{{ t("admin.verify_ssl_hint") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <input type="hidden" name="verify_ssl_present" value="1">
+        <label class="settings-switch" for="llm-verify-ssl" aria-label="{{ t('admin.verify_ssl_label') }}">
+          <input
+            type="checkbox"
+            id="llm-verify-ssl"
+            name="verify_ssl"
+            value="true"
+            x-model="verifySsl"
+            {% if llm_cfg.verify_ssl %}checked{% endif %}
+          >
+          <span class="settings-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Row 6: Auto-Run Vision AI on 0 Offline Resistor Hits -->
     <div class="settings-row">
       <div class="settings-row-info">
         <label for="llm-auto-analyze-empty-prescan" class="settings-row-title">
@@ -233,6 +255,56 @@
 
   <div id="llm-test-feedback" style="margin-bottom: 18px;"></div>
 </div>
+
+{% if assistant_cfg is defined %}
+  {% if saved == "assistant" %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("check", size=16) }}
+        <span>Workshop Assistant settings saved.</span>
+      </strong>
+    </div>
+  {% endif %}
+  <form
+    class="settings-card"
+    action="/admin/settings/assistant"
+    method="POST"
+    hx-post="/admin/settings/assistant"
+    hx-target="#admin-pane-llm"
+    hx-swap="innerHTML"
+  >
+    <div class="settings-card-header">
+      <div>
+        <h2 class="settings-card-title">
+          {{ icon("sparkles", size=17) }}
+          <span>Beaker Workshop Assistant — Offline-First Web Search Opt-In</span>
+        </h2>
+        <p class="settings-card-subtitle">Unified FTS5 search across LMWiki, user guides, cached datasheets, and e-books is always active offline. Optional SearXNG web search is disabled by default.</p>
+      </div>
+      <span class="badge {{ 'badge-info' if assistant_cfg.web_search_enabled else 'mono' }}">
+        {{ 'WEB SEARCH ON' if assistant_cfg.web_search_enabled else 'OFFLINE-FIRST' }}
+      </span>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="assistant-web-search-enabled" class="settings-row-title">Enable Optional <code>web_search</code> Tool</label>
+        <p class="settings-row-desc">Opt-in (<code>WEB_SEARCH_ENABLED=false</code> default). Requires a SearXNG instance URL returning JSON results.</p>
+      </div>
+      <div class="settings-row-control" style="gap: 10px; flex-wrap: wrap;">
+        <input type="checkbox" id="assistant-web-search-enabled" name="web_search_enabled" value="true" {% if assistant_cfg.web_search_enabled %}checked{% endif %}>
+        <input type="url" id="assistant-searxng-url" name="searxng_url" class="mono" value="{{ assistant_cfg.searxng_url }}" placeholder="http://searxng.local:8080" autocomplete="off" style="min-inline-size: 230px;" aria-label="SearXNG URL">
+      </div>
+    </div>
+
+    <div class="settings-card-footer">
+      <button type="submit" id="save-assistant-settings-btn" class="btn btn-primary">
+        {{ icon("check", size=16) }}
+        <span>Save Assistant Settings</span>
+      </button>
+    </div>
+  </form>
+{% endif %}
 
 {% if ai_telemetry is defined and ai_telemetry %}
   <section class="settings-card" aria-labelledby="ai-telemetry-heading">

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, Project, ProjectCollaborator, ProjectStatus, Role, User
+from app.models import Item, Project, ProjectAsset, ProjectCollaborator, ProjectStatus, Role, User
 from app.routers.hardware import _render_trigger_result
 from app.routers.views import (
     _base_context,
@@ -26,6 +26,8 @@ from app.services import (
     get_i18n_service,
     require_permission,
 )
+from app.services.bom_import_service import BOM_IMPORTABLE_FIELDS, BomImportService
+from app.services.pcb_inspector_service import PcbInspectorService
 from app.services.wiki_service import WikiIndexService
 from app.models import WikiTargetType
 
@@ -42,6 +44,18 @@ _KNOWN_PROJECT_SAVED_CODES: frozenset[str] = frozenset(
         "collaborator_role_updated",
         "collaborator_removed",
         "visibility_updated",
+        "asset_uploaded",
+        "asset_updated",
+        "asset_deleted",
+        "link_added",
+        "link_moved",
+        "link_deleted",
+        "snapshot_created",
+        "snapshot_deleted",
+        "item_pinned",
+        "note_added",
+        "note_deleted",
+        "bom_imported",
     }
 )
 
@@ -55,6 +69,25 @@ _KNOWN_PROJECT_ERROR_CODES: frozenset[str] = frozenset(
         "collaborator_not_found",
         "invalid_collaborator_role",
         "invalid_visibility",
+        "empty_upload",
+        "upload_too_large",
+        "unsupported_file_type",
+        "gallery_requires_image",
+        "asset_not_found",
+        "invalid_link_title",
+        "invalid_link_url",
+        "link_not_found",
+        "pcb_analysis_not_found",
+        "empty_version_tag",
+        "snapshot_not_found",
+        "invalid_note_content",
+        "note_not_found",
+        "empty_bom_file",
+        "unsupported_bom_format",
+        "invalid_xlsx_file",
+        "invalid_kicad_xml",
+        "invalid_kicad_netlist",
+        "bom_stage_expired",
     }
 )
 
@@ -373,6 +406,30 @@ async def project_detail(
         current_user.role.name != "guest"
         and current_user.has_any_permission("wiki:write", "item:create", "item:update", "system:admin")
     )
+    all_assets = await ProjectService.list_assets(session, project_id)
+    project_files = [a for a in all_assets if a.asset_kind != "gallery"]
+    project_gallery = [a for a in all_assets if a.asset_kind == "gallery"]
+    bom_datasheets = ProjectService.aggregate_bom_datasheets(availability)
+    project_links = await ProjectService.list_links(session, project_id)
+    project_moodboard_notes = await ProjectService.list_moodboard_notes(session, project_id)
+    uploader_ids = {a.uploaded_by_user_id for a in all_assets if a.uploaded_by_user_id}
+    asset_uploader_names: dict[int, str] = {}
+    if uploader_ids:
+        u_rows = (await session.execute(select(User).where(User.id.in_(uploader_ids)))).scalars().all()
+        asset_uploader_names = {int(u.id): (u.display_name or u.username) for u in u_rows if u.id is not None}
+    project_pcb_analyses = await PcbInspectorService.list_visible_analyses(
+        session,
+        current_user,
+        project_id=project_id,
+        limit=20,
+    )
+    attachable_pcb_analyses = (
+        await PcbInspectorService.list_visible_analyses(session, current_user, limit=30)
+        if can_edit_this_project
+        else []
+    )
+    project_snapshots = await ProjectService.list_snapshots(session, project_id)
+
     ctx = await _base_context(
         request,
         session,
@@ -391,6 +448,15 @@ async def project_detail(
         hw_capable_bin_count=len(lit_capable_ids),
         linked_wiki_pages=linked_wiki_pages,
         can_write_wiki=can_write_wiki,
+        project_files=project_files,
+        project_gallery=project_gallery,
+        bom_datasheets=bom_datasheets,
+        project_links=project_links,
+        project_moodboard_notes=project_moodboard_notes,
+        asset_uploader_names=asset_uploader_names,
+        project_pcb_analyses=project_pcb_analyses,
+        attachable_pcb_analyses=attachable_pcb_analyses,
+        project_snapshots=project_snapshots,
         proj_saved=saved,
         proj_saved_msg=_resolve_project_saved_message(saved, locale),
         proj_error=norm_error,
@@ -662,6 +728,530 @@ async def illuminate_project_bins(
     availability = await ProjectService.compute_availability(session, project_id)
     results = await LocationHardwareService.illuminate_locations(session, availability.location_ids)
     return await _render_trigger_result(request, session, current_user, results)
+
+
+# ---------------------------------------------------------------------------
+# Project Moodboard & Workspace Routes (Issue #46)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/projects/{project_id}/files/{asset_id}")
+async def serve_project_asset(
+    project_id: int,
+    asset_id: int,
+    download: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    if not current_user.has_any_permission("project:read", "project:use", "project:read_public"):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission (one of: project:read, project:use, project:read_public)",
+        )
+    project = await ProjectService.get_project(session, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail=f"Project {project_id} not found")
+    if not await ProjectService.can_view_project(session, project, current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: project:collaborator",
+        )
+    asset = await session.get(ProjectAsset, asset_id)
+    if asset is None or asset.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Project asset not found")
+
+    disk_path = ProjectService.resolve_asset_file_path(asset)
+    if disk_path is None:
+        raise HTTPException(status_code=404, detail="Project asset file missing on disk")
+
+    wants_download = download.strip().lower() in ("1", "true", "yes")
+    is_inline_safe = (
+        asset.mime_type.startswith(("image/", "application/pdf", "text/"))
+        and asset.mime_type != "image/svg+xml"
+    )
+    if asset.mime_type == "image/svg+xml" and not wants_download:
+        # Serve SVG inline only under a strict sandbox CSP preventing embedded script execution
+        headers = {
+            "Content-Security-Policy": "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline';",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'inline; filename="{asset.filename}"',
+        }
+        return FileResponse(path=disk_path, media_type=asset.mime_type, headers=headers)
+
+    disp = "attachment" if (wants_download or not is_inline_safe) else "inline"
+    headers = {
+        "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline';",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f'{disp}; filename="{asset.filename}"',
+    }
+    return FileResponse(path=disk_path, media_type=asset.mime_type, headers=headers)
+
+
+@router.post("/projects/{project_id}/assets/upload")
+async def upload_project_asset(
+    project_id: int,
+    file: UploadFile = File(...),
+    asset_kind: str = Form(default="file"),
+    title: str = Form(default=""),
+    caption: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    raw = await file.read() if file else b""
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        await ProjectService.upload_asset(
+            session,
+            project_id,
+            raw_bytes=raw,
+            original_filename=file.filename or "upload",
+            asset_kind=asset_kind,
+            title=title,
+            caption=caption,
+            tags=tags,
+            is_pinned=pinned_flag,
+            uploaded_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="asset_uploaded")
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/caption")
+async def update_project_asset_caption(
+    project_id: int,
+    asset_id: int,
+    title: str = Form(default=""),
+    caption: str = Form(default=""),
+    tags: str | None = Form(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.update_asset_caption(
+            session,
+            project_id,
+            asset_id,
+            title=title if title.strip() else None,
+            caption=caption,
+            tags=tags,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="asset_updated")
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/pin")
+async def toggle_project_asset_pin(
+    project_id: int,
+    asset_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_asset_pin(session, project_id, asset_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
+
+
+@router.post("/projects/{project_id}/assets/{asset_id}/delete")
+async def delete_project_asset(
+    project_id: int,
+    asset_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_asset(session, project_id, asset_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="asset_deleted")
+
+
+@router.post("/projects/{project_id}/links/add")
+async def add_project_link(
+    project_id: int,
+    title: str = Form(default=""),
+    url: str = Form(default=""),
+    category: str = Form(default="reference"),
+    description: str = Form(default=""),
+    pcb_analysis_id: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    pcb_id = int(pcb_analysis_id.strip()) if pcb_analysis_id.strip().isdigit() else None
+    if pcb_id is not None:
+        from app.models import PcbAnalysis as _PcbModel
+
+        pcb_rec = await session.get(_PcbModel, pcb_id)
+        if pcb_rec is None or not await PcbInspectorService.can_view_analysis(session, pcb_rec, current_user):
+            return _redirect(project_id, tab="workspace", error="pcb_analysis_not_found")
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        await ProjectService.add_link(
+            session,
+            project_id,
+            title=title,
+            url=url,
+            category=category,
+            description=description,
+            pcb_analysis_id=pcb_id,
+            tags=tags,
+            is_pinned=pinned_flag,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="link_added")
+
+
+@router.post("/projects/{project_id}/links/{link_id}/pin")
+async def toggle_project_link_pin(
+    project_id: int,
+    link_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_link_pin(session, project_id, link_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
+
+
+@router.post("/projects/{project_id}/moodboard/notes")
+async def add_project_moodboard_note(
+    project_id: int,
+    note_kind: str = Form(default="sticky_note"),
+    title: str = Form(default=""),
+    body: str = Form(default=""),
+    swatch_name: list[str] = Form(default=[]),
+    swatch_hex: list[str] = Form(default=[]),
+    swatch_lines: str = Form(default=""),
+    tags: str = Form(default=""),
+    is_pinned: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    pinned_flag = is_pinned.strip().lower() in ("1", "true", "yes", "on")
+    try:
+        await ProjectService.add_moodboard_note(
+            session,
+            project_id,
+            note_kind=note_kind,
+            title=title,
+            body=body,
+            swatch_names=swatch_name,
+            swatch_hexes=swatch_hex,
+            swatch_lines=swatch_lines,
+            tags=tags,
+            is_pinned=pinned_flag,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="note_added")
+
+
+@router.post("/projects/{project_id}/moodboard/notes/{note_id}/pin")
+async def toggle_project_moodboard_note_pin(
+    project_id: int,
+    note_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.toggle_moodboard_note_pin(session, project_id, note_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="item_pinned")
+
+
+@router.post("/projects/{project_id}/moodboard/notes/{note_id}/delete")
+async def delete_project_moodboard_note(
+    project_id: int,
+    note_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_moodboard_note(session, project_id, note_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="note_deleted")
+
+
+@router.post("/projects/{project_id}/links/{link_id}/move")
+async def move_project_link(
+    project_id: int,
+    link_id: int,
+    direction: str = Form(default="up"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    norm_dir = "down" if direction.strip().lower() == "down" else "up"
+    try:
+        await ProjectService.move_link(session, project_id, link_id, direction=norm_dir)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="link_moved")
+
+
+@router.post("/projects/{project_id}/links/{link_id}/delete")
+async def delete_project_link(
+    project_id: int,
+    link_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_link(session, project_id, link_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="link_deleted")
+
+
+@router.post("/projects/{project_id}/snapshots")
+async def create_project_snapshot(
+    project_id: int,
+    version_tag: str = Form(default=""),
+    notes: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.create_snapshot(
+            session,
+            project_id,
+            version_tag=version_tag,
+            notes=notes,
+            created_by_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="snapshot_created")
+
+
+@router.post("/projects/{project_id}/snapshots/{snapshot_id}/delete")
+async def delete_project_snapshot(
+    project_id: int,
+    snapshot_id: int,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> RedirectResponse:
+    await _require_editable_project(session, project_id, current_user)
+    try:
+        await ProjectService.delete_snapshot(session, project_id, snapshot_id)
+    except ValueError as exc:
+        return _redirect(project_id, tab="workspace", error=str(exc))
+    return _redirect(project_id, tab="workspace", saved="snapshot_deleted")
+
+
+# ---------------------------------------------------------------------------
+# Multi-Format BOM Import & Inventory Availability Preview (Sprint 3D, #16)
+# ---------------------------------------------------------------------------
+
+
+async def _render_bom_preview_partial(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    project: Project,
+    preview: object | None = None,
+    import_error: str = "",
+) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
+    item_rows = (await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))).all()
+    picker_items = [
+        {"id": int(r[0]), "code": r[1] or f"#{r[0]}", "name": r[2]} for r in item_rows if r[0] is not None
+    ]
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+        project=project,
+        bom_preview=preview,
+        bom_importable_fields=BOM_IMPORTABLE_FIELDS,
+        picker_items=picker_items,
+        bom_import_error=_resolve_project_error_message(import_error, locale) if import_error else "",
+    )
+    return templates.TemplateResponse(request, "partials/project_bom_import_preview.html", ctx)
+
+
+@router.post("/projects/{project_id}/bom/import/preview", response_class=HTMLResponse)
+async def preview_project_bom_import(
+    project_id: int,
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    if file is None or not (file.filename or "").strip():
+        if is_htmx:
+            return await _render_bom_preview_partial(
+                request, session, current_user, project=project, import_error="empty_bom_file"
+            )
+        return _redirect(project_id, error="empty_bom_file")
+
+    raw_bytes = await file.read()
+    try:
+        staged = BomImportService.stage_upload(
+            project_id=project_id,
+            filename=file.filename or "bom.csv",
+            raw_bytes=raw_bytes,
+        )
+        locale = await _resolve_view_locale(request, session, current_user)
+        preview = await BomImportService.evaluate_preview(session, staged, locale=locale)
+    except ValueError as exc:
+        err_code = str(exc)
+        if is_htmx:
+            return await _render_bom_preview_partial(
+                request, session, current_user, project=project, import_error=err_code
+            )
+        return _redirect(project_id, error=err_code)
+
+    return await _render_bom_preview_partial(
+        request, session, current_user, project=project, preview=preview
+    )
+
+
+@router.post("/projects/{project_id}/bom/import/remap", response_class=HTMLResponse)
+async def remap_project_bom_import(
+    project_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    form_data = await request.form()
+    token = str(form_data.get("token") or "").strip()
+    staged = BomImportService.get_staged(token, project_id=project_id)
+    if staged is None:
+        return await _render_bom_preview_partial(
+            request, session, current_user, project=project, import_error="bom_stage_expired"
+        )
+
+    mapping_override: dict[str, str] = {}
+    for hdr in staged.headers:
+        raw_target = form_data.get(f"map__{hdr}")
+        if raw_target is not None:
+            mapping_override[hdr] = str(raw_target).strip()
+
+    staged.suggested_mapping = {**staged.suggested_mapping, **mapping_override}
+    locale = await _resolve_view_locale(request, session, current_user)
+    preview = await BomImportService.evaluate_preview(
+        session,
+        staged,
+        mapping_override=staged.suggested_mapping,
+        locale=locale,
+    )
+    return await _render_bom_preview_partial(
+        request, session, current_user, project=project, preview=preview
+    )
+
+
+@router.post("/projects/{project_id}/bom/import/confirm")
+async def confirm_project_bom_import(
+    project_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    form_data = await request.form()
+    token = str(form_data.get("token") or "").strip()
+    staged = BomImportService.get_staged(token, project_id=project_id)
+    if staged is None:
+        return _redirect(project_id, error="bom_stage_expired")
+
+    mapping_override: dict[str, str] = {}
+    for hdr in staged.headers:
+        raw_target = form_data.get(f"map__{hdr}")
+        if raw_target is not None:
+            mapping_override[hdr] = str(raw_target).strip()
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    preview = await BomImportService.evaluate_preview(
+        session,
+        staged,
+        mapping_override=mapping_override or staged.suggested_mapping,
+        locale=locale,
+    )
+
+    selected_raw = form_data.getlist("selected_row")
+    if selected_raw:
+        selected_rows: set[int] | None = {
+            int(str(x)) for x in selected_raw if str(x).strip().isdigit()
+        }
+    else:
+        selected_rows = {ln.row_index for ln in preview.lines}
+
+    manual_overrides: dict[int, str] = {}
+    for k, v in form_data.multi_items():
+        if k.startswith("item_override__"):
+            idx_str = k.removeprefix("item_override__")
+            if idx_str.isdigit() and str(v).strip():
+                manual_overrides[int(idx_str)] = str(v).strip()
+
+    raw_action = str(form_data.get("action_mode") or "import_bom").strip().lower()
+    action_mode = "push_missing_restock" if raw_action == "push_missing_restock" else "import_bom"
+    create_missing = str(form_data.get("create_missing_items") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    flag_restock = str(form_data.get("flag_shortages_on_restock") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+    commit_res = await BomImportService.commit_preview(
+        session,
+        project=project,
+        preview=preview,
+        selected_rows=selected_rows,
+        manual_item_overrides=manual_overrides,
+        action_mode=action_mode,  # type: ignore[arg-type]
+        create_missing_items=create_missing,
+        flag_shortages_on_restock=flag_restock,
+        user_id=current_user.id,
+    )
+
+    params: dict[str, object] = {"saved": "bom_imported"}
+    if commit_res.flagged_restock > 0:
+        params["flagged"] = commit_res.flagged_restock
+    redirect_resp = _redirect(project_id, **params)
+    if request.headers.get("HX-Request") == "true":
+        return Response(
+            status_code=200,
+            headers={"HX-Redirect": str(redirect_resp.headers["location"])},
+        )
+    return redirect_resp
 
 
 __all__ = ["router"]

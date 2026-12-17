@@ -1,0 +1,178 @@
+{% if saved == "oidc_updated" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-oidc-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_oidc_updated") }}</span>
+    </strong>
+  </div>
+{% endif %}
+{% if error_msg %}
+  <div class="alert-banner alert-banner-amber" role="alert" data-testid="admin-oidc-error">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("alert-triangle", size=16) }}
+      <span>{{ error_msg }}</span>
+    </strong>
+  </div>
+{% endif %}
+
+<form
+  class="settings-card"
+  id="admin-oidc-settings-card"
+  data-testid="admin-oidc-settings-card"
+  action="/admin/settings/oidc"
+  method="POST"
+  hx-post="/admin/settings/oidc"
+  hx-target="#admin-pane-oidc"
+  hx-swap="innerHTML"
+  hx-indicator="#oidc-save-spinner"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("globe", size=17) }}
+        <span>{{ t("admin.oidc_heading") }}</span>
+      </h2>
+      <p class="settings-card-subtitle">{{ t("admin.oidc_subheading") }}</p>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <span class="badge mono">AUTH_MODE={{ readonly_env.AUTH_MODE }}</span>
+      {% if oidc_cfg.is_configured %}
+        <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t("admin.oidc_status_ready") }}</span></span>
+      {% else %}
+        <span class="badge mono">{{ t("admin.oidc_status_unconfigured") }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-issuer-url" class="settings-row-title">{{ t("admin.oidc_issuer_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_issuer_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <input
+        type="url"
+        id="oidc-issuer-url"
+        name="issuer_url"
+        class="mono"
+        value="{{ oidc_cfg.issuer_url }}"
+        placeholder="https://sso.makerspace.org/application/o/beaker"
+        style="width: 100%; min-block-size: var(--touch-min);"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-client-id" class="settings-row-title">{{ t("admin.oidc_client_id_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_client_id_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <input
+        type="text"
+        id="oidc-client-id"
+        name="client_id"
+        class="mono"
+        value="{{ oidc_cfg.client_id }}"
+        placeholder="beaker-kiosk-web"
+        style="width: 100%; min-block-size: var(--touch-min);"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-client-secret" class="settings-row-title">{{ t("admin.oidc_client_secret_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_client_secret_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px; display: flex; flex-direction: column; align-items: stretch; gap: 6px;">
+      <input
+        type="password"
+        id="oidc-client-secret"
+        name="client_secret"
+        class="mono"
+        value="{{ oidc_cfg.masked_client_secret }}"
+        autocomplete="new-password"
+        placeholder="••••••••"
+        style="width: 100%; min-block-size: var(--touch-min);"
+      >
+      {% if oidc_cfg.has_client_secret %}
+        <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary);">
+          <input type="checkbox" name="clear_client_secret" value="true">
+          <span>{{ t("admin.oidc_clear_secret_label") }}</span>
+        </label>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-scopes" class="settings-row-title">{{ t("admin.oidc_scopes_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_scopes_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <input
+        type="text"
+        id="oidc-scopes"
+        name="scopes"
+        class="mono"
+        value="{{ oidc_cfg.scopes }}"
+        placeholder="openid profile email"
+        style="width: 100%; min-block-size: var(--touch-min);"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-role-claim" class="settings-row-title">{{ t("admin.oidc_role_claim_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_role_claim_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <input
+        type="text"
+        id="oidc-role-claim"
+        name="role_claim"
+        class="mono"
+        value="{{ oidc_cfg.role_claim }}"
+        placeholder="groups"
+        style="width: 100%; min-block-size: var(--touch-min);"
+      >
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="oidc-role-map" class="settings-row-title">{{ t("admin.oidc_role_map_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.oidc_role_map_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <textarea
+        id="oidc-role-map"
+        name="role_map_json"
+        class="mono"
+        rows="3"
+        placeholder='{"makerspace-admins": "admin", "lab-leads": "maintainer", "members": "member"}'
+        style="width: 100%;"
+      >{{ oidc_cfg.role_map_json }}</textarea>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <span class="settings-row-title">{{ t("admin.oidc_callback_label") }}</span>
+      <p class="settings-row-desc">{{ t("admin.oidc_callback_desc") }}</p>
+    </div>
+    <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 460px;">
+      <code class="mono" style="font-size: 0.8rem; word-break: break-all;">{{ oidc_cfg.redirect_uri or oidc_default_callback_url }}</code>
+    </div>
+  </div>
+
+  <div class="settings-card-footer">
+    <button type="submit" id="save-oidc-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+      <span id="oidc-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.oidc_save_btn") }}</span>
+    </button>
+  </div>
+</form>

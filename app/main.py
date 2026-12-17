@@ -9,11 +9,17 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
+from app.services.llm_service import _self_app_origin
 from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import (
     api_router,
+    assistant_router,
     dashboard_router,
+    domain_plugins_router,
     hardware_router,
+    kicad_router,
+    pcb_inspector_router,
+    procurement_router,
     profile_router,
     projects_router,
     views_router,
@@ -31,6 +37,7 @@ from app.services import (
     WikiIndexService,
     get_current_user,
     get_dashboard_widget_loader_service,
+    get_distributor_loader_service,
     get_i18n_service,
     get_plugin_loader_service,
     get_theme_loader_service,
@@ -61,11 +68,16 @@ async def lifespan(_app: FastAPI):
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_distributors_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_widgets_dir.mkdir(parents=True, exist_ok=True)
     settings.wiki_dir.mkdir(parents=True, exist_ok=True)
+    settings.attachments_dir.mkdir(parents=True, exist_ok=True)
+    settings.datasheets_dir.mkdir(parents=True, exist_ok=True)
+    settings.literature_dir.mkdir(parents=True, exist_ok=True)
     get_theme_loader_service().reload_themes()
     get_plugin_loader_service().reload_plugins()
     get_tool_loader_service().reload_tools()
+    get_distributor_loader_service().reload_plugins()
     get_dashboard_widget_loader_service().reload_widgets()
     get_i18n_service().reload()
 
@@ -78,10 +90,14 @@ async def lifespan(_app: FastAPI):
         await WikiIndexService.seed_system_categories(session)
         await WikiIndexService.sync_all(session)
 
+    from app.services.integrations.bambu_service import BambuService
+
     WikiIndexService.start_background_watcher()
+    BambuService.start_background_listener()
     try:
         yield
     finally:
+        await BambuService.stop_background_listener()
         await WikiIndexService.stop_background_watcher()
         LocationHardwareService.cancel_all_auto_off()
         await dispose_engine()
@@ -94,10 +110,15 @@ def create_app() -> FastAPI:
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_distributors_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_widgets_dir.mkdir(parents=True, exist_ok=True)
     settings.wiki_dir.mkdir(parents=True, exist_ok=True)
+    settings.attachments_dir.mkdir(parents=True, exist_ok=True)
+    settings.datasheets_dir.mkdir(parents=True, exist_ok=True)
+    settings.literature_dir.mkdir(parents=True, exist_ok=True)
     get_plugin_loader_service().reload_plugins()
     get_tool_loader_service().reload_tools()
+    get_distributor_loader_service().reload_plugins()
     get_dashboard_widget_loader_service().reload_widgets()
     get_i18n_service().reload()
 
@@ -177,7 +198,11 @@ def create_app() -> FastAPI:
                     )
                 return RedirectResponse(url="/setup", status_code=303)
 
-        response = await call_next(request)
+        origin_tok = _self_app_origin.set(str(request.base_url))
+        try:
+            response = await call_next(request)
+        finally:
+            _self_app_origin.reset(origin_tok)
 
         # Avoid overwriting explicit Set-Cookie headers emitted by login/logout routes
         has_explicit_session_cookie = any(
@@ -233,11 +258,16 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     application.include_router(api_router)
+    application.include_router(assistant_router)
     application.include_router(hardware_router)
+    application.include_router(kicad_router)
+    application.include_router(pcb_inspector_router)
     application.include_router(profile_router)
     application.include_router(projects_router)
     application.include_router(wiki_router)
     application.include_router(dashboard_router)
+    application.include_router(domain_plugins_router)
+    application.include_router(procurement_router)
     application.include_router(views_router)
     return application
 

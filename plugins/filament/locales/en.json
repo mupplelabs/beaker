@@ -1,0 +1,54 @@
+{
+  "plugins": {
+    "filament": {
+      "display_name": "Filament",
+      "description": "3D-printer filament spools with remaining-weight tracking, EAN lookup and RFID tags.",
+      "attributes": {
+        "material": "Material",
+        "brand": "Brand",
+        "color_name": "Color",
+        "color_hex": "Color Hex",
+        "diameter_mm": "Ø (mm)",
+        "tare_weight_g": "Tare (g)",
+        "gross_weight_g": "Gross (g)",
+        "net_weight_g": "Net (g)",
+        "temp_nozzle": "Nozzle °C",
+        "temp_bed": "Bed °C",
+        "ean": "EAN",
+        "rfid_uid": "RFID UID"
+      },
+      "consume_title": "Quick consume",
+      "weigh_title": "Weigh spool",
+      "weigh_label": "Gross weight on scale (g)",
+      "weigh_btn": "Set net weight",
+      "weigh_hint": "Net = gross − tare ({tare} g)",
+      "tare_missing": "Set a tare weight first.",
+      "ean_lookup": "EAN lookup",
+      "rfid_scan": "Scan RFID / NFC tag",
+      "capture": {
+        "scan_title": "Scan barcode or RFID tag",
+        "ean_label": "EAN / barcode",
+        "camera_btn": "Scan with camera",
+        "rfid_label": "RFID / NFC tag (OpenSpool, OpenPrintTag, Bambu Lab)",
+        "rfid_placeholder": "UID or OpenSpool JSON (USB reader)",
+        "rfid_parse_btn": "Read tag",
+        "rfid_hint": "USB readers type into this field. Web-NFC works in Chrome on Android.",
+        "form_title": "Spool details",
+        "net_hint": "Net = gross − tare. Enter the net weight directly if you have no scale.",
+        "photo_toggle": "Attach photo of the spool / label",
+        "label_text_label": "Label text (offline parser)",
+        "label_text_btn": "Parse",
+        "save_btn": "Save spool",
+        "ean_invalid": "Invalid EAN check digit.",
+        "ean_found": "Spool found in the local filament database.",
+        "ean_unknown": "Unknown EAN – please complete the fields.",
+        "lookup_failed": "Lookup failed.",
+        "rfid_unknown": "Tag format not recognised.",
+        "rfid_found": "Tag read ({format}).",
+        "nfc_waiting": "Hold the spool tag to the phone…",
+        "nfc_failed": "Web-NFC not available or permission denied.",
+        "label_parsed": "{count} fields prefilled from label text."
+      }
+    }
+  }
+}

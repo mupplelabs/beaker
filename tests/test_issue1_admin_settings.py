@@ -351,3 +351,212 @@ async def test_part_db_ui_labels_removed_in_en_and_de(client: AsyncClient) -> No
     assert "Bauform / Footprint" in cap_de
     assert "Part-DB" not in cap_de
     client.cookies.clear()
+
+
+async def test_llm_verify_ssl_toggle_and_httpx_propagation(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+    from unittest.mock import patch
+    from app.services.assistant_service import AssistantService
+    from app.services.llm_service import LLMService
+    from app.services.settings_service import (
+        SettingsService,
+        normalize_llm_base_url,
+        resolve_llm_ssl_verify,
+    )
+
+    # 1. URL & SSL helper invariants: http:// preserved, no TLS forced on http:// or localhost/127.0.0.1
+    assert normalize_llm_base_url("http://192.168.178.39:8000/v1/") == "http://192.168.178.39:8000/v1"
+    assert normalize_llm_base_url("192.168.178.39:8000/v1") == "http://192.168.178.39:8000/v1"
+    assert normalize_llm_base_url("/v1", fallback="http://192.168.178.39:8000/v1") == "http://192.168.178.39:8000/v1"
+    assert resolve_llm_ssl_verify(True, "http://192.168.178.39:8000/v1") is False
+    assert resolve_llm_ssl_verify(True, "https://localhost:8443/v1") is False
+    assert resolve_llm_ssl_verify(True, "https://127.0.0.1:8443/v1") is False
+    assert resolve_llm_ssl_verify(True, "https://llm.example.com/v1") is True
+    assert resolve_llm_ssl_verify(False, "https://llm.example.com/v1") is False
+
+    # 2. /admin renders "Verify SSL/TLS certificates" toggle defaulting to true
+    admin_page = await client.get("/admin?tab=llm")
+    assert admin_page.status_code == 200
+    assert "Verify SSL/TLS certificates" in admin_page.text
+    assert 'id="llm-verify-ssl"' in admin_page.text
+
+    snap_default = (await client.get("/api/admin/settings")).json()
+    assert snap_default["runtime"]["llm.verify_ssl"] is True
+
+    # .env LLM_VERIFY_SSL=false fallback works before any DB row exists
+    monkeypatch.setenv("LLM_VERIFY_SSL", "false")
+    get_settings.cache_clear()
+    snap_env_false = (await client.get("/api/admin/settings")).json()
+    assert snap_env_false["runtime"]["llm.verify_ssl"] is False
+    monkeypatch.delenv("LLM_VERIFY_SSL", raising=False)
+    get_settings.cache_clear()
+
+    # 3. Uncheck toggle via /admin HTMX form (verify_ssl_present=1, verify_ssl omitted)
+    save_off = await client.post(
+        "/admin/settings/llm",
+        data={
+            "provider": "openai_compatible",
+            "base_url": "https://192.168.178.39:8443/v1",
+            "model": "Qwen4-35B-A3B-oQ4e-mtp",
+            "verify_ssl_present": "1",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert save_off.status_code == 200
+    snap_off = (await client.get("/api/admin/settings")).json()
+    assert snap_off["runtime"]["llm.verify_ssl"] is False
+
+    # 4. Verify httpx.AsyncClient receives verify=False across Load Models, Test Connection,
+    #    Vision Capture, and AssistantService (Ask Beaker), and works cleanly over http:// too.
+    recorded_verify: list[tuple[str, object]] = []
+    real_async_client = httpx.AsyncClient
+
+    def _spy_async_client(*args, **kwargs):
+        verify_arg = kwargs.get("verify", True)
+        recorded_verify.append(("init", verify_arg))
+
+        def _handler(req: httpx.Request) -> httpx.Response:
+            path = req.url.path
+            if path.endswith("/models"):
+                return httpx.Response(200, json={"data": [{"id": "Qwen4-35B-A3B-oQ4e-mtp"}]})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"components":[{"ocr_text":"103","component_class":"resistor","suggested_name":"10k SMD Resistor","category_path":["Electronics","Resistors"],"confidence":0.95,"quantity_estimate":1,"attributes":{"package":"0805","resistance_ohms":10000}}]}'
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 18, "total_tokens": 30},
+                },
+            )
+
+        kwargs["transport"] = httpx.MockTransport(_handler)
+        return real_async_client(*args, **kwargs)
+
+    AssistantService.set_test_overrides(http_transport=None, llm_driver=None)
+    with patch("httpx.AsyncClient", side_effect=_spy_async_client):
+        # Load Models
+        models_resp = await client.post(
+            "/api/admin/llm/models",
+            json={
+                "provider": "openai_compatible",
+                "base_url": "https://192.168.178.39:8443/v1",
+                "verify_ssl": False,
+            },
+        )
+        assert models_resp.status_code == 200
+        assert models_resp.json()["source"] == "live"
+        assert "Qwen4-35B-A3B-oQ4e-mtp" in models_resp.json()["models"]
+
+        # Test Connection (HTMX form with unchecked verify_ssl)
+        test_resp = await client.post(
+            "/admin/llm/test",
+            data={
+                "provider": "openai_compatible",
+                "base_url": "https://192.168.178.39:8443/v1",
+                "model": "Qwen4-35B-A3B-oQ4e-mtp",
+                "verify_ssl_present": "1",
+            },
+            headers={"HX-Request": "true"},
+        )
+        assert test_resp.status_code == 200
+        assert "10k SMD Resistor" in test_resp.text
+
+        # Vision / Text Capture inference via LLMService.capture_multimodal
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            cap_out = await LLMService.capture_multimodal(
+                session,
+                prompt_text="10k 0805 SMD resistor",
+                image_bytes=b"\xff\xd8\xff\xe0fakejpeg",
+            )
+            assert cap_out.used_fallback is False
+            assert len(cap_out.items) >= 1
+
+        # Ask Beaker (AssistantService.chat)
+        chat_resp = await client.post(
+            "/api/assistant/chat",
+            json={"message": "Hello Beaker"},
+        )
+        assert chat_resp.status_code == 200
+        assert chat_resp.json()["ok"] is True
+
+        # Switch to plain http:// URL even with llm.verify_ssl=true -> still passes verify=False (no SSL handshake)
+        await client.post(
+            "/admin/settings/llm",
+            data={
+                "provider": "openai_compatible",
+                "base_url": "http://192.168.178.39:8000/v1",
+                "model": "Qwen4-35B-A3B-oQ4e-mtp",
+                "verify_ssl_present": "1",
+                "verify_ssl": "true",
+            },
+            headers={"HX-Request": "true"},
+        )
+        http_models = await client.post(
+            "/api/admin/llm/models",
+            json={
+                "provider": "openai_compatible",
+                "base_url": "http://192.168.178.39:8000/v1",
+                "verify_ssl": True,
+            },
+        )
+        assert http_models.status_code == 200
+        assert http_models.json()["source"] == "live"
+
+    assert len(recorded_verify) >= 5
+    assert all(v is False for _, v in recorded_verify)
+
+
+async def test_no_background_or_self_origin_v1_models_404_polling(client: AsyncClient) -> None:
+    import httpx
+    from unittest.mock import patch
+
+    _ = client  # ensures AUTH_MODE=disabled test DB fixture is initialized
+    app = create_app()
+
+    # 1. Frontend llmProviderConfig.init() must NOT auto-call fetchModels() on /admin load
+    repo_root = Path(__file__).resolve().parent.parent
+    beaker_js = (repo_root / "app" / "static" / "js" / "beaker.js").read_text(encoding="utf-8")
+    llm_cfg_pos = beaker_js.index('Alpine.data("llmProviderConfig"')
+    on_change_pos = beaker_js.index("onProviderChange()", llm_cfg_pos)
+    init_block = beaker_js[llm_cfg_pos:on_change_pos]
+    assert "this.fetchModels(" not in init_block
+
+    # 2. Backend self-origin guard: if LLM_BASE_URL points to Beaker's own listening host:port
+    #    (e.g. http://127.0.0.1:8000/v1 or http://localhost:8000/v1 when Beaker serves on :8000),
+    #    zero outgoing HTTP requests hit /v1/models on Beaker itself.
+    outgoing_urls: list[str] = []
+    real_async_client = httpx.AsyncClient
+
+    def _forbid_self_http(*args, **kwargs):
+        if "transport" in kwargs and isinstance(kwargs["transport"], ASGITransport):
+            return real_async_client(*args, **kwargs)
+
+        def _track(req: httpx.Request) -> httpx.Response:
+            outgoing_urls.append(str(req.url))
+            return httpx.Response(404)
+
+        kwargs["transport"] = httpx.MockTransport(_track)
+        return real_async_client(*args, **kwargs)
+
+    transport = ASGITransport(app=app)
+    with patch("httpx.AsyncClient", side_effect=_forbid_self_http):
+        async with real_async_client(transport=transport, base_url="http://127.0.0.1:8000") as local_client:
+            for self_url in ("http://127.0.0.1:8000/v1", "http://localhost:8000/v1"):
+                resp = await local_client.post(
+                    "/api/admin/llm/models",
+                    json={"provider": "openai_compatible", "base_url": self_url},
+                )
+                assert resp.status_code == 200
+                payload = resp.json()
+                assert payload["source"] == "fallback"
+                assert "Beaker's own HTTP server" in (payload.get("message") or "")
+
+    assert outgoing_urls == []

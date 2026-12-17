@@ -1861,6 +1861,27 @@ class InventoryService:
         if has_low_fill or below_min or (zero_with_stock_row and item.min_quantity > 0):
             if item.restock_status == RestockStatus.OK:
                 item.restock_status = RestockStatus.NEEDED
+                try:
+                    from app.services.integrations.home_assistant_service import HomeAssistantService
+                    from app.services.settings_service import SettingsService
+
+                    ha_cfg = await SettingsService.get_effective_ha_config(session)
+                    HomeAssistantService.schedule_event_from_cfg(
+                        ha_cfg,
+                        "low_stock",
+                        {
+                            "item_id": item.id,
+                            "item_code": item.code or "",
+                            "item_name": item.name,
+                            "plugin_type": item.plugin_type,
+                            "quantity": total_qty,
+                            "min_quantity": item.min_quantity,
+                            "unit": item.unit,
+                            "restock_status": item.restock_status.value,
+                        },
+                    )
+                except Exception:
+                    pass
         else:
             if item.restock_status == RestockStatus.NEEDED and not has_low_fill and total_qty > item.min_quantity:
                 item.restock_status = RestockStatus.OK
