@@ -41,12 +41,24 @@ class LocationUpdate(BaseModel):
 
 
 class LocationGridGenerateRequest(BaseModel):
-    rows: int = Field(..., ge=1, le=12)
-    cols: int = Field(..., ge=1, le=16)
+    rows: int = Field(..., ge=1, le=20)
+    cols: int = Field(..., ge=1, le=24)
     naming_style: str = Field(default="alpha", max_length=24)
     prefix: str | None = Field(default=None, max_length=60)
     child_hierarchy_type: LocationHierarchyType | None = None
     gap: float = Field(default=0.015, ge=0.0, le=0.1)
+
+
+class CabinetBBoxBatchItem(BaseModel):
+    child_id: int | None = None
+    name: str | None = Field(default=None, max_length=120)
+    hierarchy_type: LocationHierarchyType | None = None
+    visual_bbox: VisualBBoxPayload | None = None
+
+
+class CabinetBBoxBatchRequest(BaseModel):
+    items: list[CabinetBBoxBatchItem] = Field(default_factory=list, max_length=400)
+    clear_unlisted: bool = False
 
 
 class CollectionAnnotationRequest(BaseModel):

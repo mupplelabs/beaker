@@ -25,6 +25,7 @@ from app.models import (
     Category,
     Item,
     ItemPreviewMode,
+    ItemStock,
     LocationHierarchyType,
     LocationType,
     RestockStatus,
@@ -41,6 +42,7 @@ from app.schemas import (
     AuthKioskRfidRequest,
     AuthLoginRequest,
     AuthSetupRequest,
+    CabinetBBoxBatchRequest,
     CategoryMergeRequest,
     CategoryMoveRequest,
     CategoryRenameRequest,
@@ -541,6 +543,54 @@ async def clear_location_bbox_api(
         raise HTTPException(status_code=code, detail=str(exc)) from exc
     crumbs = await InventoryService.build_location_breadcrumbs(session)
     return {"ok": True, "location": _serialize_location(loc, crumbs)}
+
+
+@router.put("/locations/{location_id}/bboxes/batch")
+async def batch_update_location_bboxes_api(
+    location_id: int,
+    body: CabinetBBoxBatchRequest,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
+) -> dict[str, object]:
+    try:
+        result = await InventoryService.batch_update_cabinet_bboxes(
+            session,
+            location_id,
+            body.items,
+            clear_unlisted=body.clear_unlisted,
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if f"StorageLocation {location_id} not found" in msg else 400
+        raise HTTPException(status_code=code, detail=msg) from exc
+
+    crumbs = await InventoryService.build_location_breadcrumbs(session)
+    children_objs: list[StorageLocation] = result["children"]
+    child_ids = [int(ch.id) for ch in children_objs if ch.id is not None]
+    counts_by_loc: dict[int, int] = {}
+    if child_ids:
+        count_rows = (
+            await session.execute(
+                select(ItemStock.storage_location_id, func.count(ItemStock.id))
+                .where(ItemStock.storage_location_id.in_(child_ids))
+                .group_by(ItemStock.storage_location_id)
+            )
+        ).all()
+        counts_by_loc = {int(lid): int(cnt) for lid, cnt in count_rows if lid is not None}
+
+    serialized_children = []
+    for ch in children_objs:
+        base = _serialize_location(ch, crumbs)
+        base["item_count"] = counts_by_loc.get(int(ch.id or 0), 0)
+        serialized_children.append(base)
+
+    return {
+        "ok": True,
+        "created_count": result["created_count"],
+        "updated_count": result["updated_count"],
+        "unlinked_count": result["unlinked_count"],
+        "children": serialized_children,
+    }
 
 
 @router.post("/locations/{location_id}/generate-grid", status_code=status.HTTP_201_CREATED)

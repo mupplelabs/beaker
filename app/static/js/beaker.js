@@ -8889,11 +8889,18 @@ document.addEventListener("alpine:init", () => {
   );
 
   // -----------------------------------------------------------------------
-  // Phase 2 (Sprint 2E): Visual Cabinet & Organizer Compartment Editor
+  // Phase 2 (Sprint 2E+): Visual Cabinet Stage & Fullscreen Box Editor
   // -----------------------------------------------------------------------
   Alpine.data(
     "visualCabinetStage",
-    (parentLocationId, initialChildren = [], canManage = false, canTriggerHardware = false, defaultChildType = "bin") => ({
+    (
+      parentLocationId,
+      initialChildren = [],
+      canManage = false,
+      canTriggerHardware = false,
+      defaultChildType = "bin",
+      defaultChildPrefix = "Fach"
+    ) => ({
       parentLocationId: Number(parentLocationId),
       children: (Array.isArray(initialChildren) ? initialChildren : []).map((c) => ({
         ...c,
@@ -8901,19 +8908,68 @@ document.addEventListener("alpine:init", () => {
       })),
       canManage: Boolean(canManage),
       canTriggerHardware: Boolean(canTriggerHardware),
+      defaultChildType: defaultChildType || "bin",
+      defaultChildPrefix: (defaultChildPrefix || "Fach").trim() || "Fach",
+
+      // Preview & hardware LED state
       editMode: false,
-      selectedChildId: "",
+      fullscreenOpen: false,
       hoveredChildId: null,
       litChildIds: [],
+
+      // Fullscreen staged editor state (discarded on Cancel, batch-saved on Save)
+      editorChildren: [],
+      editorBoxes: [],
+      uidSeq: 1,
+      selectedBoxUid: "",
+      hoveredBoxUid: "",
+      pendingAssignChildId: "",
+      isDirty: false,
+      _hadNameChanges: false,
+      tool: "select",
       draftBox: null,
       interaction: null,
-      newChildName: "",
-      newChildType: defaultChildType || "bin",
       saving: false,
       errorMsg: "",
       handles: ["nw", "n", "ne", "e", "se", "s", "sw", "w"],
 
+      // Zoom & Pan (Component Review Inspector parity, up to 600%)
+      minZoom: 1,
+      maxZoom: 6,
+      zoomScale: 1,
+      panX: 0,
+      panY: 0,
+      isAnimatingZoom: false,
+      animTimer: null,
+      isPanning: false,
+      spacePressed: false,
+      activePointers: null,
+      pinchStart: null,
+      panDrag: null,
+      suppressNextClick: false,
+      crosshairVisible: false,
+      crosshairX: 500,
+      crosshairY: 500,
+      previewMetrics: { w: 640, h: 420 },
+      fsMetrics: { w: 960, h: 640 },
+
+      // Sub-region Grid Popover (Rows × Columns inside a drawn block)
+      regionGridPopover: {
+        open: false,
+        rect: null,
+        rows: 4,
+        cols: 5,
+        namingStyle: "alpha",
+        prefix: "",
+        gapPct: 1.0,
+      },
+
+      // Right sidebar search & filter
+      sidebarSearch: "",
+      sidebarFilter: "all",
+
       init() {
+        this.activePointers = new Map();
         this._onLit = (ev) => {
           const ids = ((ev && ev.detail && ev.detail.locationIds) || []).map((x) => Number(x));
           if (!ids.length) return;
@@ -8925,13 +8981,47 @@ document.addEventListener("alpine:init", () => {
           if (!ids.length) return;
           this.litChildIds = this.litChildIds.filter((x) => !ids.includes(Number(x)));
         };
+        this._onResize = () => this.refreshStageMetrics();
         document.addEventListener("beakerBinLit", this._onLit);
         document.addEventListener("beakerBinOff", this._onOff);
+        window.addEventListener("resize", this._onResize);
+        this.$nextTick(() => this.refreshStageMetrics());
       },
 
       destroy() {
         if (this._onLit) document.removeEventListener("beakerBinLit", this._onLit);
         if (this._onOff) document.removeEventListener("beakerBinOff", this._onOff);
+        if (this._onResize) window.removeEventListener("resize", this._onResize);
+        this._unlockBodyScroll();
+      },
+
+      _lockBodyScroll() {
+        if (document && document.body) {
+          document.body.classList.add("cabinet-fs-modal-open");
+        }
+      },
+
+      _unlockBodyScroll() {
+        if (document && document.body) {
+          document.body.classList.remove("cabinet-fs-modal-open");
+        }
+      },
+
+      refreshStageMetrics() {
+        const pvp = this.$refs.viewport;
+        if (pvp && pvp.clientWidth > 0) {
+          this.previewMetrics = {
+            w: pvp.clientWidth,
+            h: pvp.clientHeight || 360,
+          };
+        }
+        const fstage = this.$refs.fsStage;
+        if (fstage && fstage.offsetWidth > 0) {
+          this.fsMetrics = {
+            w: fstage.offsetWidth,
+            h: fstage.offsetHeight || 540,
+          };
+        }
       },
 
       get mappedChildren() {
@@ -8940,20 +9030,247 @@ document.addEventListener("alpine:init", () => {
         );
       },
 
-      get selectedChild() {
-        if (!this.selectedChildId) return null;
-        return this.children.find((c) => String(c.id) === String(this.selectedChildId)) || null;
+      get previewSpotlightRect() {
+        if (this.hoveredChildId === null) return { x: 0, y: 0, w: 0, h: 0 };
+        const ch = this.mappedChildren.find((c) => Number(c.id) === Number(this.hoveredChildId));
+        if (!ch || !ch.visual_bbox) return { x: 0, y: 0, w: 0, h: 0 };
+        return {
+          x: ch.visual_bbox.x * 1000,
+          y: ch.visual_bbox.y * 1000,
+          w: ch.visual_bbox.w * 1000,
+          h: ch.visual_bbox.h * 1000,
+        };
+      },
+
+      get fsSpotlightRect() {
+        if (!this.hoveredBoxUid) return { x: 0, y: 0, w: 0, h: 0 };
+        const b = this.editorBoxes.find((x) => x.uid === this.hoveredBoxUid);
+        if (!b) return { x: 0, y: 0, w: 0, h: 0 };
+        return {
+          x: b.x * 1000,
+          y: b.y * 1000,
+          w: b.w * 1000,
+          h: b.h * 1000,
+        };
+      },
+
+      get activeBox() {
+        if (!this.selectedBoxUid) return null;
+        return this.editorBoxes.find((b) => b.uid === this.selectedBoxUid) || null;
+      },
+
+      get pendingAssignChild() {
+        if (!this.pendingAssignChildId) return null;
+        return (
+          this.editorChildren.find((c) => Number(c.id) === Number(this.pendingAssignChildId)) || null
+        );
+      },
+
+      get mappedExistingCount() {
+        const mappedSet = new Set(
+          this.editorBoxes.filter((b) => b.childId).map((b) => Number(b.childId))
+        );
+        return this.editorChildren.filter((c) => mappedSet.has(Number(c.id))).length;
+      },
+
+      get totalCompartmentCount() {
+        const newBoxes = this.editorBoxes.filter((b) => !b.childId).length;
+        return this.editorChildren.length + newBoxes;
+      },
+
+      get filteredSidebarEntries() {
+        const boxByChildId = new Map();
+        const newEntries = [];
+        this.editorBoxes.forEach((b) => {
+          if (b.childId) {
+            boxByChildId.set(Number(b.childId), b);
+          } else {
+            newEntries.push({
+              key: "new-" + b.uid,
+              boxUid: b.uid,
+              childId: null,
+              name: b.name || this.defaultChildPrefix,
+              code: "BKR:LOC:neu",
+              itemCount: 0,
+              status: "new",
+            });
+          }
+        });
+
+        const existingEntries = this.editorChildren.map((ch) => {
+          const box = boxByChildId.get(Number(ch.id)) || null;
+          return {
+            key: "ch-" + ch.id,
+            boxUid: box ? box.uid : "",
+            childId: Number(ch.id),
+            name: box ? box.name : ch.name,
+            code: ch.code || `BKR:LOC:${ch.id}`,
+            itemCount: Number(ch.item_count) || 0,
+            status: box ? "mapped" : "unmapped",
+          };
+        });
+
+        const all = [...newEntries, ...existingEntries];
+        const q = (this.sidebarSearch || "").trim().toLowerCase();
+        return all.filter((entry) => {
+          if (this.sidebarFilter === "mapped" && entry.status === "unmapped") return false;
+          if (this.sidebarFilter === "unmapped" && entry.status !== "unmapped") return false;
+          if (!q) return true;
+          return (
+            String(entry.name || "").toLowerCase().includes(q) ||
+            String(entry.code || "").toLowerCase().includes(q)
+          );
+        });
+      },
+
+      get regionGridPreviewCells() {
+        const pg = this.regionGridPopover;
+        if (!pg || !pg.open || !pg.rect) return [];
+        return this._computeSubGridCells(pg.rect, pg.rows, pg.cols, pg.gapPct);
+      },
+
+      _nextUid() {
+        const id = `cbox-${this.uidSeq}`;
+        this.uidSeq += 1;
+        return id;
       },
 
       isLit(childId) {
         return this.litChildIds.includes(Number(childId));
       },
 
+      isChildMapped(childId) {
+        return this.editorBoxes.some((b) => Number(b.childId) === Number(childId));
+      },
+
+      boxCode(box) {
+        if (!box || !box.childId) return "BKR:LOC:neu";
+        const ch = this.editorChildren.find((c) => Number(c.id) === Number(box.childId));
+        return (ch && ch.code) || `BKR:LOC:${box.childId}`;
+      },
+
+      boxScreenSize(bbox, isFs = false) {
+        if (!bbox) return { w: 0, h: 0 };
+        const m = isFs ? this.fsMetrics : this.previewMetrics;
+        const scale = isFs ? Number(this.zoomScale) || 1 : 1;
+        return {
+          w: (Number(bbox.w) || 0) * (m.w || 640) * scale,
+          h: (Number(bbox.h) || 0) * (m.h || 420) * scale,
+        };
+      },
+
+      isBoxUltraTiny(bbox, isFs = false) {
+        const sz = this.boxScreenSize(bbox, isFs);
+        return sz.w < 26 || sz.h < 18;
+      },
+
+      shortBoxLabel(name, code, seqIdx, bbox, isFs = false) {
+        const clean = String(name || "").trim();
+        const sz = this.boxScreenSize(bbox, isFs);
+        if (sz.w >= 120) {
+          return clean.length > 20 ? clean.slice(0, 19) + "…" : clean || `#${seqIdx}`;
+        }
+        if (sz.w >= 72) {
+          return clean.length > 10 ? clean.slice(0, 9) + "…" : clean || `#${seqIdx}`;
+        }
+        const parts = clean.split(/\s+/).filter(Boolean);
+        const tail = parts.length > 1 ? parts[parts.length - 1] : clean;
+        if (tail && tail.length <= 5) return tail;
+        if (code && String(code).includes(":")) {
+          const idToken = String(code).split(":").pop();
+          if (idToken && idToken !== "neu" && idToken !== "new") return `#${idToken}`;
+        }
+        return tail ? tail.slice(0, 4) : `#${seqIdx}`;
+      },
+
+      markDirty() {
+        this.isDirty = true;
+      },
+
+      openFullscreenEditor(startEditing = true) {
+        this.uidSeq = 1;
+        this.editorChildren = this.children.map((c) => ({
+          ...c,
+          visual_bbox: c.visual_bbox ? { ...c.visual_bbox } : null,
+        }));
+        this.editorBoxes = this.editorChildren
+          .filter(
+            (c) => c.visual_bbox && typeof c.visual_bbox.x === "number" && typeof c.visual_bbox.w === "number"
+          )
+          .map((c) => ({
+            uid: this._nextUid(),
+            childId: Number(c.id),
+            name: c.name,
+            hierarchy_type: c.hierarchy_type || this.defaultChildType,
+            led_color: c.led_color || "#00e5ff",
+            x: Number(c.visual_bbox.x),
+            y: Number(c.visual_bbox.y),
+            w: Number(c.visual_bbox.w),
+            h: Number(c.visual_bbox.h),
+          }));
+
+        this.selectedBoxUid = this.editorBoxes.length ? this.editorBoxes[0].uid : "";
+        this.hoveredBoxUid = "";
+        this.pendingAssignChildId = "";
+        this.isDirty = false;
+        this._hadNameChanges = false;
+        this.tool =
+          this.canManage && startEditing && this.editorBoxes.length === 0 ? "draw" : "select";
+        this.draftBox = null;
+        this.interaction = null;
+        this.errorMsg = "";
+        this.sidebarSearch = "";
+        this.sidebarFilter = "all";
+        this.regionGridPopover.open = false;
+        this.regionGridPopover.rect = null;
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+        this.spacePressed = false;
+        this.editMode = Boolean(this.canManage && startEditing);
+        this.fullscreenOpen = true;
+        this._lockBodyScroll();
+        this.$nextTick(() => {
+          this.refreshStageMetrics();
+        });
+      },
+
       toggleEditMode() {
-        this.editMode = !this.editMode;
+        if (this.fullscreenOpen) {
+          this.cancelFullscreenEditor();
+        } else {
+          this.openFullscreenEditor(true);
+        }
+      },
+
+      cancelFullscreenEditor() {
+        this.fullscreenOpen = false;
+        this.editMode = false;
         this.interaction = null;
         this.draftBox = null;
+        this.regionGridPopover.open = false;
+        this.regionGridPopover.rect = null;
+        this.pendingAssignChildId = "";
+        this.hoveredBoxUid = "";
+        this.spacePressed = false;
+        this.isPanning = false;
         this.errorMsg = "";
+        this.isDirty = false;
+        this._unlockBodyScroll();
+      },
+
+      setTool(nextTool) {
+        if (!this.canManage) return;
+        this.tool = nextTool;
+        this.draftBox = null;
+        this.interaction = null;
+        if (nextTool !== "grid") {
+          this.regionGridPopover.open = false;
+          this.regionGridPopover.rect = null;
+        }
+        if (nextTool !== "draw") {
+          this.pendingAssignChildId = "";
+        }
       },
 
       setHovered(childId) {
@@ -8974,17 +9291,148 @@ document.addEventListener("alpine:init", () => {
           .forEach((el) => el.classList.remove("is-stage-highlighted"));
       },
 
-      _normPoint(evt) {
-        const vp = this.$refs.viewport;
-        if (!vp) return { x: 0, y: 0 };
+      // ---------------------------------------------------------------------
+      // Zoom & Pan (Fullscreen 75% Canvas)
+      // ---------------------------------------------------------------------
+      fsStageTransformStyle() {
+        const s = Number(this.zoomScale) || 1;
+        const x = Math.round((Number(this.panX) || 0) * 100) / 100;
+        const y = Math.round((Number(this.panY) || 0) * 100) / 100;
+        return `transform: translate(${x}px, ${y}px) scale(${s.toFixed(4)}); --cab-zoom: ${s.toFixed(4)};`;
+      },
+
+      fsBaseDimensions() {
+        const stage = this.$refs.fsStage;
+        if (!stage) return { w: this.fsMetrics.w || 800, h: this.fsMetrics.h || 540 };
+        const w = stage.offsetWidth || this.fsMetrics.w || 800;
+        const h = stage.offsetHeight || this.fsMetrics.h || 540;
+        return { w, h };
+      },
+
+      fsViewportDimensions() {
+        const vp = this.$refs.fsViewport;
+        const { w, h } = this.fsBaseDimensions();
+        if (!vp) return { vw: w, vh: h };
+        return {
+          vw: vp.clientWidth || vp.offsetWidth || w,
+          vh: vp.clientHeight || vp.offsetHeight || h,
+        };
+      },
+
+      clampPan(nx, ny, scale) {
+        const { w, h } = this.fsBaseDimensions();
+        if (!w || !h) return { x: 0, y: 0 };
+        const effScale = Math.max(1, Number(scale) || 1);
+        const maxPanX = w * Math.max(0.35, effScale * 0.52);
+        const maxPanY = h * Math.max(0.35, effScale * 0.52);
+        return {
+          x: Math.max(-maxPanX, Math.min(maxPanX, Number(nx) || 0)),
+          y: Math.max(-maxPanY, Math.min(maxPanY, Number(ny) || 0)),
+        };
+      },
+
+      triggerZoomTransition() {
+        this.isAnimatingZoom = true;
+        if (this.animTimer) clearTimeout(this.animTimer);
+        this.animTimer = setTimeout(() => {
+          this.isAnimatingZoom = false;
+        }, 220);
+      },
+
+      zoomAboutPoint(targetScale, px, py, animate = false) {
+        this.refreshStageMetrics();
+        const { w, h } = this.fsBaseDimensions();
+        if (!w || !h) return;
+        const { vw, vh } = this.fsViewportDimensions();
+        const oldScale = this.zoomScale || 1;
+        const nextScale = Math.max(this.minZoom, Math.min(this.maxZoom, targetScale));
+        if (nextScale <= 1.005) {
+          if (animate) this.triggerZoomTransition();
+          this.zoomScale = 1;
+          this.panX = 0;
+          this.panY = 0;
+          return;
+        }
+        const relX = px - vw / 2;
+        const relY = py - vh / 2;
+        const rawPanX = relX - ((relX - this.panX) / oldScale) * nextScale;
+        const rawPanY = relY - ((relY - this.panY) / oldScale) * nextScale;
+        const clamped = this.clampPan(rawPanX, rawPanY, nextScale);
+        if (animate) this.triggerZoomTransition();
+        this.zoomScale = nextScale;
+        this.panX = clamped.x;
+        this.panY = clamped.y;
+      },
+
+      stepZoom(direction) {
+        const { vw, vh } = this.fsViewportDimensions();
+        const factor = direction > 0 ? 1.35 : 1 / 1.35;
+        this.zoomAboutPoint(this.zoomScale * factor, vw / 2, vh / 2, true);
+      },
+
+      resetZoom() {
+        this.triggerZoomTransition();
+        this.zoomScale = 1;
+        this.panX = 0;
+        this.panY = 0;
+      },
+
+      fitZoom() {
+        this.resetZoom();
+      },
+
+      onWheelZoom(event) {
+        const vp = this.$refs.fsViewport;
+        if (!vp) return;
         const rect = vp.getBoundingClientRect();
+        const px = event.clientX - rect.left;
+        const py = event.clientY - rect.top;
+        const factor = -event.deltaY > 0 ? 1.18 : 1 / 1.18;
+        this.isAnimatingZoom = false;
+        this.zoomAboutPoint(this.zoomScale * factor, px, py, false);
+      },
+
+      selectAndCenterBox(boxUid) {
+        const box = this.editorBoxes.find((b) => b.uid === boxUid);
+        if (!box) return;
+        this.selectedBoxUid = box.uid;
+        this.refreshStageMetrics();
+        const { w, h } = this.fsBaseDimensions();
+        if (!w || !h) return;
+
+        const cxNorm = box.x + box.w / 2;
+        const cyNorm = box.y + box.h / 2;
+        let nextScale = Math.max(1, Number(this.zoomScale) || 1);
+        const screenW = box.w * w * nextScale;
+        const screenH = box.h * h * nextScale;
+        if (screenW < 76 || screenH < 46) {
+          const boost = Math.max(76 / Math.max(8, box.w * w), 46 / Math.max(8, box.h * h));
+          nextScale = Math.min(3.6, Math.max(nextScale, Math.max(1.6, boost)));
+        }
+        const clamped =
+          nextScale <= 1.01
+            ? { x: 0, y: 0 }
+            : this.clampPan((0.5 - cxNorm) * w * nextScale, (0.5 - cyNorm) * h * nextScale, nextScale);
+        this.triggerZoomTransition();
+        this.zoomScale = nextScale;
+        this.panX = clamped.x;
+        this.panY = clamped.y;
+      },
+
+      // ---------------------------------------------------------------------
+      // Canvas Pointer & Box Drawing / Moving / Resizing
+      // ---------------------------------------------------------------------
+      _fsNormPoint(evt) {
+        const stage = this.$refs.fsStage;
+        if (!stage) return { x: 0, y: 0 };
+        const rect = stage.getBoundingClientRect();
         const x = Math.max(0, Math.min(1, (evt.clientX - rect.left) / Math.max(1, rect.width)));
         const y = Math.max(0, Math.min(1, (evt.clientY - rect.top) / Math.max(1, rect.height)));
         return { x, y };
       },
 
       _applyResize(orig, handle, dx, dy) {
-        const minS = 0.025;
+        const minS = 0.005;
         let x1 = orig.x;
         let y1 = orig.y;
         let x2 = orig.x + orig.w;
@@ -9003,201 +9451,688 @@ document.addEventListener("alpine:init", () => {
         };
       },
 
-      onViewportPointerDown(evt) {
-        if (!this.editMode || !this.canManage) return;
-        if (evt.target && evt.target.closest(".cabinet-region-box, button")) return;
+      onFsPointerDown(evt) {
+        const isMiddle = evt.pointerType === "mouse" && evt.button === 1;
+        if (evt.pointerType === "mouse" && evt.button !== 0 && evt.button !== 1) return;
+        if (isMiddle) evt.preventDefault();
+
+        this.activePointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+        if (this.activePointers.size === 2) {
+          const pts = Array.from(this.activePointers.values());
+          const vpRect = this.$refs.fsViewport
+            ? this.$refs.fsViewport.getBoundingClientRect()
+            : { left: 0, top: 0 };
+          this.pinchStart = {
+            dist: Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)),
+            scale: this.zoomScale,
+            midX: (pts[0].x + pts[1].x) / 2 - vpRect.left,
+            midY: (pts[0].y + pts[1].y) / 2 - vpRect.top,
+          };
+          this.panDrag = null;
+          this.interaction = null;
+          this.draftBox = null;
+          return;
+        }
+
+        const forcePan = Boolean(this.spacePressed || isMiddle || !this.canManage);
+        const onBox = evt.target && evt.target.closest(".cabinet-fs-box, button");
+
+        if (!forcePan && this.canManage && (this.tool === "draw" || this.tool === "grid")) {
+          if (evt.target && evt.target.closest("button")) return;
+          evt.preventDefault();
+          if (evt.currentTarget && evt.currentTarget.setPointerCapture && evt.pointerId !== undefined) {
+            try {
+              evt.currentTarget.setPointerCapture(evt.pointerId);
+            } catch (_e) {}
+          }
+          this.regionGridPopover.open = false;
+          const pt = this._fsNormPoint(evt);
+          this.draftBox = { x: pt.x, y: pt.y, w: 0.006, h: 0.006 };
+          this.interaction = {
+            mode: this.tool === "grid" ? "draw-grid" : "draw-box",
+            pointerId: evt.pointerId,
+            startPt: pt,
+          };
+          return;
+        }
+
+        if (!forcePan && onBox) {
+          return;
+        }
+
+        // Background pan (or background click-to-deselect if pointer does not move)
+        this.panDrag = {
+          pointerId: evt.pointerId,
+          startX: evt.clientX,
+          startY: evt.clientY,
+          originPanX: this.panX,
+          originPanY: this.panY,
+          forcePan,
+          captured: false,
+          startedOnEmpty: !onBox,
+        };
+      },
+
+      startFsBoxMove(evt, box) {
+        if (!this.canManage || this.spacePressed || (evt.pointerType === "mouse" && evt.button !== 0)) {
+          return;
+        }
+        if (this.tool !== "select") return;
+        if (evt.target && evt.target.closest("button, .cabinet-fs-handle")) return;
         evt.preventDefault();
-        if (evt.currentTarget && evt.currentTarget.setPointerCapture && evt.pointerId !== undefined) {
+        evt.stopPropagation();
+        this.selectedBoxUid = box.uid;
+        const vp = this.$refs.fsViewport;
+        if (vp && vp.setPointerCapture && evt.pointerId !== undefined) {
           try {
-            evt.currentTarget.setPointerCapture(evt.pointerId);
+            vp.setPointerCapture(evt.pointerId);
           } catch (_e) {}
         }
-        const pt = this._normPoint(evt);
-        this.draftBox = { x: pt.x, y: pt.y, w: 0.01, h: 0.01 };
-        this.interaction = { mode: "draw", startPt: pt };
-        const firstUnmapped = this.children.find((c) => !c.visual_bbox);
-        if (firstUnmapped && !this.selectedChildId) {
-          this.selectedChildId = String(firstUnmapped.id);
-        }
-      },
-
-      startMove(evt, child) {
-        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
-        if (evt.target && evt.target.closest("button, .cabinet-resize-handle")) return;
-        evt.preventDefault();
-        evt.stopPropagation();
-        this.selectedChildId = String(child.id);
-        const pt = this._normPoint(evt);
+        const pt = this._fsNormPoint(evt);
         this.interaction = {
           mode: "move",
-          targetId: Number(child.id),
+          pointerId: evt.pointerId,
+          targetUid: box.uid,
           startPt: pt,
-          origBox: { ...child.visual_bbox },
-          dirty: false,
+          origBox: { x: box.x, y: box.y, w: box.w, h: box.h },
+          moved: false,
         };
       },
 
-      startResize(evt, child, handle) {
-        if (!this.editMode || !this.canManage || !child || !child.visual_bbox) return;
+      startFsBoxResize(evt, box, handle) {
+        if (!this.canManage || this.spacePressed || (evt.pointerType === "mouse" && evt.button !== 0)) {
+          return;
+        }
         evt.preventDefault();
         evt.stopPropagation();
-        this.selectedChildId = String(child.id);
-        const pt = this._normPoint(evt);
+        this.selectedBoxUid = box.uid;
+        const vp = this.$refs.fsViewport;
+        if (vp && vp.setPointerCapture && evt.pointerId !== undefined) {
+          try {
+            vp.setPointerCapture(evt.pointerId);
+          } catch (_e) {}
+        }
+        const pt = this._fsNormPoint(evt);
         this.interaction = {
           mode: "resize",
+          pointerId: evt.pointerId,
           handle,
-          targetId: Number(child.id),
+          targetUid: box.uid,
           startPt: pt,
-          origBox: { ...child.visual_bbox },
-          dirty: false,
+          origBox: { x: box.x, y: box.y, w: box.w, h: box.h },
+          moved: false,
         };
       },
 
-      onViewportPointerMove(evt) {
-        if (!this.interaction) return;
-        const pt = this._normPoint(evt);
-        const act = this.interaction;
-        if (act.mode === "draw") {
-          const x0 = Math.min(act.startPt.x, pt.x);
-          const y0 = Math.min(act.startPt.y, pt.y);
-          const w = Math.max(0.015, Math.min(1 - x0, Math.abs(pt.x - act.startPt.x)));
-          const h = Math.max(0.015, Math.min(1 - y0, Math.abs(pt.y - act.startPt.y)));
-          this.draftBox = {
-            x: Number(x0.toFixed(4)),
-            y: Number(y0.toFixed(4)),
-            w: Number(w.toFixed(4)),
-            h: Number(h.toFixed(4)),
-          };
+      onFsPointerMove(evt) {
+        // Update subtle drawing crosshair
+        if (this.canManage && (this.tool === "draw" || this.tool === "grid") && !this.spacePressed) {
+          const cpt = this._fsNormPoint(evt);
+          this.crosshairX = Math.round(cpt.x * 1000);
+          this.crosshairY = Math.round(cpt.y * 1000);
+          this.crosshairVisible = true;
+        } else {
+          this.crosshairVisible = false;
+        }
+
+        if (this.activePointers.has(evt.pointerId)) {
+          this.activePointers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+        }
+
+        // Two-finger pinch zoom
+        if (this.activePointers.size === 2 && this.pinchStart) {
+          evt.preventDefault();
+          const pts = Array.from(this.activePointers.values());
+          const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const nextScale = this.pinchStart.scale * (dist / this.pinchStart.dist);
+          this.zoomAboutPoint(nextScale, this.pinchStart.midX, this.pinchStart.midY, false);
+          this.suppressNextClick = true;
           return;
         }
 
-        const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
-        if (!target || !act.origBox) return;
-        const dx = pt.x - act.startPt.x;
-        const dy = pt.y - act.startPt.y;
-        if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) act.dirty = true;
+        // Active draw / move / resize interaction
+        if (this.interaction && this.interaction.pointerId === evt.pointerId) {
+          evt.preventDefault();
+          const pt = this._fsNormPoint(evt);
+          const act = this.interaction;
 
-        if (act.mode === "move") {
-          const nx = Math.max(0, Math.min(1 - act.origBox.w, act.origBox.x + dx));
-          const ny = Math.max(0, Math.min(1 - act.origBox.h, act.origBox.y + dy));
-          target.visual_bbox = {
-            x: Number(nx.toFixed(4)),
-            y: Number(ny.toFixed(4)),
-            w: act.origBox.w,
-            h: act.origBox.h,
-          };
-        } else if (act.mode === "resize") {
-          target.visual_bbox = this._applyResize(act.origBox, act.handle, dx, dy);
+          if (act.mode === "draw-box" || act.mode === "draw-grid") {
+            const x0 = Math.min(act.startPt.x, pt.x);
+            const y0 = Math.min(act.startPt.y, pt.y);
+            const w = Math.max(0.005, Math.min(1 - x0, Math.abs(pt.x - act.startPt.x)));
+            const h = Math.max(0.005, Math.min(1 - y0, Math.abs(pt.y - act.startPt.y)));
+            this.draftBox = {
+              x: Number(x0.toFixed(4)),
+              y: Number(y0.toFixed(4)),
+              w: Number(w.toFixed(4)),
+              h: Number(h.toFixed(4)),
+            };
+            return;
+          }
+
+          const target = this.editorBoxes.find((b) => b.uid === act.targetUid);
+          if (!target || !act.origBox) return;
+          const dx = pt.x - act.startPt.x;
+          const dy = pt.y - act.startPt.y;
+          if (Math.abs(dx) > 0.0008 || Math.abs(dy) > 0.0008) {
+            act.moved = true;
+          }
+
+          if (act.mode === "move") {
+            const nx = Math.max(0, Math.min(1 - act.origBox.w, act.origBox.x + dx));
+            const ny = Math.max(0, Math.min(1 - act.origBox.h, act.origBox.y + dy));
+            target.x = Number(nx.toFixed(4));
+            target.y = Number(ny.toFixed(4));
+          } else if (act.mode === "resize") {
+            const next = this._applyResize(act.origBox, act.handle, dx, dy);
+            target.x = next.x;
+            target.y = next.y;
+            target.w = next.w;
+            target.h = next.h;
+          }
+          if (act.moved) this.markDirty();
+          return;
+        }
+
+        // Background or Space+Drag panning
+        if (this.panDrag && this.panDrag.pointerId === evt.pointerId) {
+          const dx = evt.clientX - this.panDrag.startX;
+          const dy = evt.clientY - this.panDrag.startY;
+          const threshold = this.panDrag.forcePan ? 2 : 5;
+          if (!this.panDrag.captured && Math.hypot(dx, dy) > threshold) {
+            this.panDrag.captured = true;
+            this.isPanning = true;
+            this.suppressNextClick = true;
+            const vp = this.$refs.fsViewport;
+            if (vp && vp.setPointerCapture) {
+              try {
+                vp.setPointerCapture(evt.pointerId);
+              } catch (_e) {}
+            }
+          }
+          if (this.panDrag.captured) {
+            evt.preventDefault();
+            const clamped = this.clampPan(
+              this.panDrag.originPanX + dx,
+              this.panDrag.originPanY + dy,
+              this.zoomScale
+            );
+            this.panX = clamped.x;
+            this.panY = clamped.y;
+          }
         }
       },
 
-      async onViewportPointerUp() {
-        if (!this.interaction) return;
-        const act = this.interaction;
-        this.interaction = null;
-        if (act.mode === "draw") {
-          if (this.draftBox && (this.draftBox.w < 0.025 || this.draftBox.h < 0.025)) {
+      onFsPointerUp(evt) {
+        this.activePointers.delete(evt.pointerId);
+        if (this.activePointers.size < 2) {
+          this.pinchStart = null;
+        }
+
+        if (this.interaction && this.interaction.pointerId === evt.pointerId) {
+          const act = this.interaction;
+          this.interaction = null;
+
+          if (act.mode === "draw-box") {
+            if (this.draftBox && this.draftBox.w >= 0.006 && this.draftBox.h >= 0.006) {
+              this._commitDrawnSingleBox(this.draftBox);
+            }
+            this.draftBox = null;
+          } else if (act.mode === "draw-grid") {
+            if (this.draftBox && this.draftBox.w >= 0.015 && this.draftBox.h >= 0.015) {
+              this.regionGridPopover.rect = { ...this.draftBox };
+              this.regionGridPopover.open = true;
+            }
             this.draftBox = null;
           }
           return;
         }
-        if ((act.mode === "move" || act.mode === "resize") && act.dirty && act.targetId) {
-          const target = this.children.find((c) => Number(c.id) === Number(act.targetId));
-          if (target && target.visual_bbox) {
-            await this.persistChildBBox(target.id, target.visual_bbox);
+
+        if (this.panDrag && this.panDrag.pointerId === evt.pointerId) {
+          const wasCaptured = this.panDrag.captured;
+          const startedOnEmpty = this.panDrag.startedOnEmpty;
+          this.panDrag = null;
+          this.isPanning = false;
+          if (!wasCaptured && startedOnEmpty && !this.spacePressed && this.tool === "select") {
+            this.selectedBoxUid = "";
           }
         }
       },
 
-      async persistChildBBox(childId, bbox) {
-        this.saving = true;
-        this.errorMsg = "";
-        try {
-          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(bbox),
+      onFsBoxClick(box) {
+        if (this.suppressNextClick) {
+          this.suppressNextClick = false;
+          return;
+        }
+        if (!box) return;
+        this.selectedBoxUid = box.uid;
+      },
+
+      // ---------------------------------------------------------------------
+      // Box Creation, Region-Grid Subdivision, Duplicate, Delete & Nudging
+      // ---------------------------------------------------------------------
+      _suggestNextName(baseName = "") {
+        const existingNames = new Set(
+          [
+            ...this.editorChildren.map((c) => String(c.name || "").trim().toLowerCase()),
+            ...this.editorBoxes.map((b) => String(b.name || "").trim().toLowerCase()),
+          ].filter(Boolean)
+        );
+        if (baseName) {
+          const m = String(baseName).match(/^(.*?)(\d+)$/);
+          if (m) {
+            let num = Number(m[2]) + 1;
+            const prefix = m[1];
+            while (existingNames.has(`${prefix}${num}`.trim().toLowerCase())) {
+              num += 1;
+            }
+            return `${prefix}${num}`;
+          }
+          let copyIdx = 2;
+          while (existingNames.has(`${baseName} ${copyIdx}`.trim().toLowerCase())) {
+            copyIdx += 1;
+          }
+          return `${baseName} ${copyIdx}`;
+        }
+
+        let seq = this.editorBoxes.length + 1;
+        while (existingNames.has(`${this.defaultChildPrefix} ${seq}`.toLowerCase())) {
+          seq += 1;
+        }
+        return `${this.defaultChildPrefix} ${seq}`;
+      },
+
+      _commitDrawnSingleBox(rect) {
+        let assignedChildId = null;
+        let boxName = "";
+        let boxHt = this.defaultChildType;
+        let ledColor = "#00e5ff";
+
+        if (this.pendingAssignChildId) {
+          const ch = this.editorChildren.find(
+            (c) => Number(c.id) === Number(this.pendingAssignChildId)
+          );
+          if (ch) {
+            // Remove any older box tied to this child
+            this.editorBoxes = this.editorBoxes.filter(
+              (b) => Number(b.childId) !== Number(ch.id)
+            );
+            assignedChildId = Number(ch.id);
+            boxName = ch.name;
+            boxHt = ch.hierarchy_type || this.defaultChildType;
+            ledColor = ch.led_color || "#00e5ff";
+          }
+          this.pendingAssignChildId = "";
+        } else {
+          boxName = this._suggestNextName();
+        }
+
+        const newBox = {
+          uid: this._nextUid(),
+          childId: assignedChildId,
+          name: boxName,
+          hierarchy_type: boxHt,
+          led_color: ledColor,
+          x: rect.x,
+          y: rect.y,
+          w: rect.w,
+          h: rect.h,
+        };
+        this.editorBoxes = [...this.editorBoxes, newBox];
+        this.selectedBoxUid = newBox.uid;
+        this.markDirty();
+      },
+
+      _computeSubGridCells(rect, rowsRaw, colsRaw, gapPctRaw = 1.0) {
+        const rows = Math.max(1, Math.min(20, Math.round(Number(rowsRaw) || 1)));
+        const cols = Math.max(1, Math.min(24, Math.round(Number(colsRaw) || 1)));
+        const relGap = Math.max(0, Math.min(0.08, (Number(gapPctRaw) || 0) / 100));
+
+        const gapX = cols > 1 ? Math.min(rect.w * relGap, (rect.w * 0.32) / (cols - 1)) : 0;
+        const gapY = rows > 1 ? Math.min(rect.h * relGap, (rect.h * 0.32) / (rows - 1)) : 0;
+        const cellW = Math.max(0.004, (rect.w - (cols - 1) * gapX) / cols);
+        const cellH = Math.max(0.004, (rect.h - (rows - 1) * gapY) / rows);
+
+        const cells = [];
+        for (let r = 0; r < rows; r += 1) {
+          for (let c = 0; c < cols; c += 1) {
+            const cx = Math.min(1 - cellW, rect.x + c * (cellW + gapX));
+            const cy = Math.min(1 - cellH, rect.y + r * (cellH + gapY));
+            cells.push({
+              r,
+              c,
+              x: Number(cx.toFixed(4)),
+              y: Number(cy.toFixed(4)),
+              w: Number(Math.min(cellW, 1 - cx).toFixed(4)),
+              h: Number(Math.min(cellH, 1 - cy).toFixed(4)),
+            });
+          }
+        }
+        return cells;
+      },
+
+      cancelRegionGridPopover() {
+        this.regionGridPopover.open = false;
+        this.regionGridPopover.rect = null;
+      },
+
+      commitRegionGridPopover() {
+        const pg = this.regionGridPopover;
+        if (!pg.open || !pg.rect) return;
+        const cells = this._computeSubGridCells(pg.rect, pg.rows, pg.cols, pg.gapPct);
+        if (!cells.length) return;
+
+        const cleanPrefix = (pg.prefix || "").trim();
+        const style = (pg.namingStyle || "alpha").trim().toLowerCase();
+        const createdBoxes = [];
+        let seq = 0;
+
+        cells.forEach((cell) => {
+          seq += 1;
+          const rowLetter = cell.r < 26 ? String.fromCharCode(65 + cell.r) : `R${cell.r + 1}`;
+          let label = "";
+          if (style === "numeric") {
+            label = `${cleanPrefix || this.defaultChildPrefix} ${seq}`;
+          } else if (style === "grid") {
+            const coord = `R${cell.r + 1}-C${cell.c + 1}`;
+            label = cleanPrefix ? `${cleanPrefix} ${coord}` : coord;
+          } else {
+            const coord = `${rowLetter}${cell.c + 1}`;
+            label = cleanPrefix ? `${cleanPrefix} ${coord}` : `${this.defaultChildPrefix} ${coord}`;
+          }
+
+          createdBoxes.push({
+            uid: this._nextUid(),
+            childId: null,
+            name: label.slice(0, 120),
+            hierarchy_type: this.defaultChildType,
+            led_color: "#00e5ff",
+            x: cell.x,
+            y: cell.y,
+            w: cell.w,
+            h: cell.h,
           });
-          const data = await resp.json();
-          if (!resp.ok || !data.ok) {
-            this.errorMsg = data.detail || "Could not save visual bounding box.";
-            return false;
+        });
+
+        this.editorBoxes = [...this.editorBoxes, ...createdBoxes];
+        this.selectedBoxUid = createdBoxes[0].uid;
+        this.regionGridPopover.open = false;
+        this.regionGridPopover.rect = null;
+        this.tool = "select";
+        this.markDirty();
+      },
+
+      duplicateSelectedBox() {
+        if (!this.canManage || !this.activeBox) return;
+        const src = this.activeBox;
+        const stepRight = src.x + src.w + 0.006 + src.w <= 1 ? src.w + 0.006 : 0.018;
+        const stepDown = stepRight === src.w + 0.006 ? 0 : 0.018;
+        const nx = Number(Math.max(0, Math.min(1 - src.w, src.x + stepRight)).toFixed(4));
+        const ny = Number(Math.max(0, Math.min(1 - src.h, src.y + stepDown)).toFixed(4));
+
+        const copy = {
+          uid: this._nextUid(),
+          childId: null,
+          name: this._suggestNextName(src.name),
+          hierarchy_type: src.hierarchy_type || this.defaultChildType,
+          led_color: "#00e5ff",
+          x: nx,
+          y: ny,
+          w: src.w,
+          h: src.h,
+        };
+        this.editorBoxes = [...this.editorBoxes, copy];
+        this.selectedBoxUid = copy.uid;
+        this.markDirty();
+      },
+
+      deleteBoxByUid(uid) {
+        if (!this.canManage || !uid) return;
+        const idx = this.editorBoxes.findIndex((b) => b.uid === uid);
+        if (idx < 0) return;
+        this.editorBoxes.splice(idx, 1);
+        if (this.hoveredBoxUid === uid) this.hoveredBoxUid = "";
+        if (this.selectedBoxUid === uid) {
+          const next = this.editorBoxes[Math.min(idx, this.editorBoxes.length - 1)];
+          this.selectedBoxUid = next ? next.uid : "";
+        }
+        this.markDirty();
+      },
+
+      deleteSelectedBox() {
+        if (!this.activeBox) return;
+        this.deleteBoxByUid(this.activeBox.uid);
+      },
+
+      nudgeSelectedBox(dxPx, dyPx) {
+        if (!this.canManage || !this.activeBox) return;
+        this.refreshStageMetrics();
+        const { w, h } = this.fsBaseDimensions();
+        const normDx = dxPx / Math.max(200, w);
+        const normDy = dyPx / Math.max(200, h);
+        const b = this.activeBox;
+        b.x = Number(Math.max(0, Math.min(1 - b.w, b.x + normDx)).toFixed(4));
+        b.y = Number(Math.max(0, Math.min(1 - b.h, b.y + normDy)).toFixed(4));
+        this.markDirty();
+      },
+
+      onFullscreenKeydown(evt) {
+        if (!this.fullscreenOpen) return;
+        const tag = evt.target && evt.target.tagName ? evt.target.tagName.toUpperCase() : "";
+        const isInput =
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          Boolean(evt.target && evt.target.isContentEditable);
+
+        if (evt.key === "Escape") {
+          if (this.regionGridPopover.open) {
+            evt.preventDefault();
+            this.cancelRegionGridPopover();
+            return;
           }
-          const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
-          if (idx >= 0 && data.location) {
-            this.children[idx].visual_bbox = data.location.visual_bbox;
+          if (this.pendingAssignChildId) {
+            evt.preventDefault();
+            this.pendingAssignChildId = "";
+            return;
           }
-          return true;
-        } catch (err) {
-          this.errorMsg = String(err.message || err);
-          return false;
-        } finally {
-          this.saving = false;
+          if (isInput && evt.target && typeof evt.target.blur === "function") {
+            evt.target.blur();
+            return;
+          }
+          if (!this.isDirty && !this.saving) {
+            evt.preventDefault();
+            this.cancelFullscreenEditor();
+          }
+          return;
+        }
+
+        if (isInput) return;
+
+        if (evt.code === "Space") {
+          evt.preventDefault();
+          this.spacePressed = true;
+          return;
+        }
+
+        if (!this.canManage) return;
+
+        if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "d") {
+          if (this.activeBox) {
+            evt.preventDefault();
+            this.duplicateSelectedBox();
+          }
+          return;
+        }
+
+        if (!evt.metaKey && !evt.ctrlKey && !evt.altKey) {
+          const k = evt.key.toLowerCase();
+          if (k === "v") {
+            evt.preventDefault();
+            this.setTool("select");
+            return;
+          }
+          if (k === "b") {
+            evt.preventDefault();
+            this.setTool("draw");
+            return;
+          }
+          if (k === "g") {
+            evt.preventDefault();
+            this.setTool("grid");
+            return;
+          }
+        }
+
+        if ((evt.key === "Delete" || evt.key === "Backspace") && this.activeBox) {
+          evt.preventDefault();
+          this.deleteSelectedBox();
+          return;
+        }
+
+        if (this.activeBox && evt.key.startsWith("Arrow")) {
+          evt.preventDefault();
+          const step = evt.shiftKey ? 5 : 1;
+          if (evt.key === "ArrowLeft") this.nudgeSelectedBox(-step, 0);
+          else if (evt.key === "ArrowRight") this.nudgeSelectedBox(step, 0);
+          else if (evt.key === "ArrowUp") this.nudgeSelectedBox(0, -step);
+          else if (evt.key === "ArrowDown") this.nudgeSelectedBox(0, step);
         }
       },
 
-      async linkDraftBox() {
-        if (!this.draftBox || !this.canManage) return;
-        const cleanNewName = (this.newChildName || "").trim();
-        if (!this.selectedChildId && !cleanNewName) return;
+      onFullscreenKeyup(evt) {
+        if (evt.code === "Space") {
+          this.spacePressed = false;
+        }
+      },
 
+      // ---------------------------------------------------------------------
+      // Right Sidebar Properties & Sub-Compartment List Interactions
+      // ---------------------------------------------------------------------
+      onActiveBoxNameInput() {
+        if (!this.activeBox) return;
+        if (this.activeBox.childId) {
+          const ch = this.editorChildren.find((c) => Number(c.id) === Number(this.activeBox.childId));
+          if (ch && ch.name !== this.activeBox.name) {
+            this._hadNameChanges = true;
+          }
+        }
+        this.markDirty();
+      },
+
+      onActiveBoxAssignChange(val) {
+        if (!this.canManage || !this.activeBox) return;
+        const box = this.activeBox;
+        if (val === "__new__" || !val) {
+          box.childId = null;
+          if (!String(box.name || "").trim()) {
+            box.name = this._suggestNextName();
+          }
+          this.markDirty();
+          return;
+        }
+
+        const cid = Number(val);
+        const targetChild = this.editorChildren.find((c) => Number(c.id) === cid);
+        if (!targetChild) return;
+
+        // Unassign any other box currently holding cid so each child has at most 1 box
+        this.editorBoxes.forEach((other) => {
+          if (other.uid !== box.uid && Number(other.childId) === cid) {
+            other.childId = null;
+            other.name = this._suggestNextName(other.name);
+          }
+        });
+
+        box.childId = cid;
+        box.name = targetChild.name;
+        box.hierarchy_type = targetChild.hierarchy_type || this.defaultChildType;
+        box.led_color = targetChild.led_color || "#00e5ff";
+        this.markDirty();
+      },
+
+      assignChildToActiveBox(childId) {
+        if (!this.canManage || !this.activeBox || !childId) return;
+        this.onActiveBoxAssignChange(String(childId));
+      },
+
+      onSidebarEntryClick(entry) {
+        if (!entry) return;
+        if (entry.boxUid) {
+          this.selectAndCenterBox(entry.boxUid);
+          return;
+        }
+        if (this.canManage && entry.childId) {
+          this.pendingAssignChildId = String(entry.childId);
+          this.tool = "draw";
+        }
+      },
+
+      // ---------------------------------------------------------------------
+      // Atomic Batch Save, Navigation & Pick-by-Light Test
+      // ---------------------------------------------------------------------
+      async saveBatch() {
+        if (!this.canManage || this.saving) return;
         this.saving = true;
         this.errorMsg = "";
+
+        const payloadItems = this.editorBoxes.map((b, idx) => {
+          const cleanName = String(b.name || "").trim() || `${this.defaultChildPrefix} ${idx + 1}`;
+          return {
+            child_id: b.childId ? Number(b.childId) : null,
+            name: cleanName,
+            hierarchy_type: b.hierarchy_type || this.defaultChildType,
+            visual_bbox: {
+              x: b.x,
+              y: b.y,
+              w: b.w,
+              h: b.h,
+            },
+          };
+        });
+
         try {
-          if (cleanNewName) {
-            const resp = await fetch("/api/locations", {
-              method: "POST",
+          const resp = await fetch(
+            `/api/locations/${encodeURIComponent(this.parentLocationId)}/bboxes/batch`,
+            {
+              method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                name: cleanNewName,
-                parent_id: this.parentLocationId,
-                hierarchy_type: this.newChildType || "bin",
-                visual_bbox: this.draftBox,
+                clear_unlisted: true,
+                items: payloadItems,
               }),
-            });
-            const data = await resp.json();
-            if (!resp.ok) {
-              this.errorMsg = data.detail || "Could not create compartment.";
-              return;
             }
-            this.children.push({
-              id: data.id,
-              name: data.name,
-              code: data.code,
-              hierarchy_type: data.hierarchy_type,
-              visual_bbox: data.visual_bbox,
-              item_count: 0,
-              pbl_mapped: false,
-              led_color: "#00e5ff",
-            });
-            this.selectedChildId = String(data.id);
-            this.newChildName = "";
-            this.draftBox = null;
-          } else {
-            const ok = await this.persistChildBBox(this.selectedChildId, this.draftBox);
-            if (ok) this.draftBox = null;
-          }
-        } catch (err) {
-          this.errorMsg = String(err.message || err);
-        } finally {
-          this.saving = false;
-        }
-      },
-
-      async unlinkBox(childId) {
-        if (!childId || !this.canManage) return;
-        this.saving = true;
-        this.errorMsg = "";
-        try {
-          const resp = await fetch(`/api/locations/${encodeURIComponent(childId)}/bbox`, {
-            method: "DELETE",
-          });
+          );
           const data = await resp.json();
-          if (resp.ok && data.ok) {
-            const idx = this.children.findIndex((c) => Number(c.id) === Number(childId));
-            if (idx >= 0) this.children[idx].visual_bbox = null;
-          } else {
-            this.errorMsg = data.detail || "Could not remove bounding box.";
+          if (!resp.ok || !data.ok) {
+            this.errorMsg = data.detail || "Could not save visual regions.";
+            return;
+          }
+
+          if (Array.isArray(data.children)) {
+            this.children = data.children.map((c) => ({
+              id: c.id,
+              name: c.name,
+              code: c.code,
+              hierarchy_type: c.hierarchy_type,
+              visual_bbox: c.visual_bbox ? { ...c.visual_bbox } : null,
+              item_count: Number(c.item_count) || 0,
+              pbl_mapped: Boolean(c.pbl_mapped),
+              led_color: c.led_color || "#00e5ff",
+            }));
+          }
+
+          const needsTreeSync = Number(data.created_count) > 0 || this._hadNameChanges;
+          this.fullscreenOpen = false;
+          this.editMode = false;
+          this.isDirty = false;
+          this._unlockBodyScroll();
+
+          const url = `/locations/${encodeURIComponent(this.parentLocationId)}`;
+          if (needsTreeSync) {
+            window.location.href = url;
+          } else if (window.htmx && document.getElementById("location-detail-pane")) {
+            window.htmx.ajax("GET", url, { target: "#location-detail-pane", swap: "innerHTML" });
           }
         } catch (err) {
           this.errorMsg = String(err.message || err);
@@ -9207,7 +10142,7 @@ document.addEventListener("alpine:init", () => {
       },
 
       openCompartment(child) {
-        if (!child || !child.id || this.editMode) return;
+        if (!child || !child.id || this.fullscreenOpen) return;
         const url = `/locations/${encodeURIComponent(child.id)}`;
         document.dispatchEvent(
           new CustomEvent("beakerLocationSelected", { detail: { locationId: Number(child.id) } })
@@ -9219,6 +10154,15 @@ document.addEventListener("alpine:init", () => {
           }
         } else {
           window.location.href = url;
+        }
+      },
+
+      triggerLedTestById(childId) {
+        const ch =
+          this.editorChildren.find((c) => Number(c.id) === Number(childId)) ||
+          this.children.find((c) => Number(c.id) === Number(childId));
+        if (ch) {
+          this.triggerLedTest(ch);
         }
       },
 

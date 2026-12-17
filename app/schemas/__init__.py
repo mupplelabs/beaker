@@ -28,6 +28,8 @@ from app.schemas.admin import (
     WorkshopStatisticsResponse,
 )
 from app.schemas.inventory import (
+    CabinetBBoxBatchItem,
+    CabinetBBoxBatchRequest,
     CategoryCreate,
     CollectionAnnotationRequest,
     CsvMappingConfirmRequest,
@@ -74,6 +76,8 @@ __all__ = [
     "AuthKioskRfidRequest",
     "AuthLoginRequest",
     "AuthSetupRequest",
+    "CabinetBBoxBatchItem",
+    "CabinetBBoxBatchRequest",
     "CategoryCreate",
     "CategoryMergeRequest",
     "CategoryMoveRequest",

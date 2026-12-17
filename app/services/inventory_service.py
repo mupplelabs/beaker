@@ -368,8 +368,8 @@ class InventoryService:
 
         clamped_w = min(w, 1.0 - x)
         clamped_h = min(h, 1.0 - y)
-        if clamped_w < 0.01 or clamped_h < 0.01:
-            raise ValueError("visual_bbox region is too small (minimum 1% width and height).")
+        if clamped_w < 0.004 or clamped_h < 0.004:
+            raise ValueError("visual_bbox region is too small (minimum 0.4% width and height).")
 
         return {
             "x": round(x, 4),
@@ -715,6 +715,151 @@ class InventoryService:
         return loc
 
     @classmethod
+    async def batch_update_cabinet_bboxes(
+        cls,
+        session: AsyncSession,
+        parent_id: int,
+        items: list[dict[str, Any] | Any],
+        *,
+        clear_unlisted: bool = False,
+    ) -> dict[str, Any]:
+        parent = await session.get(StorageLocation, parent_id)
+        if parent is None:
+            raise ValueError(f"StorageLocation {parent_id} not found.")
+
+        p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
+        existing_rows = list(
+            (
+                await session.execute(
+                    select(StorageLocation)
+                    .where(StorageLocation.parent_id == parent_id)
+                    .order_by(StorageLocation.name, StorageLocation.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        children_by_id: dict[int, StorageLocation] = {
+            int(ch.id): ch for ch in existing_rows if ch.id is not None
+        }
+
+        seen_mapped_ids: set[int] = set()
+        explicit_ids: set[int] = set()
+        created_children: list[StorageLocation] = []
+        updated_count = 0
+        unlinked_count = 0
+
+        if p_ht == LocationHierarchyType.ROOM:
+            default_child_ht = LocationHierarchyType.CABINET
+        elif p_ht == LocationHierarchyType.CABINET:
+            default_child_ht = LocationHierarchyType.DRAWER
+        else:
+            default_child_ht = LocationHierarchyType.BIN
+
+        for entry in items:
+            data = entry.model_dump() if hasattr(entry, "model_dump") else dict(entry)
+            raw_cid = data.get("child_id")
+            raw_name = data.get("name")
+            raw_ht = data.get("hierarchy_type")
+            raw_bbox = data.get("visual_bbox")
+            norm_bbox = cls.normalize_visual_bbox(raw_bbox) if raw_bbox is not None else None
+
+            if raw_cid is not None:
+                cid = int(raw_cid)
+                child = children_by_id.get(cid)
+                if child is None:
+                    raise ValueError(
+                        f"Child location {cid} does not belong to container {parent_id}."
+                    )
+                if norm_bbox is not None:
+                    if cid in seen_mapped_ids:
+                        raise ValueError(
+                            f"Duplicate visual_bbox assignment for child location {cid}."
+                        )
+                    seen_mapped_ids.add(cid)
+                explicit_ids.add(cid)
+
+                changed = False
+                if raw_name is not None:
+                    clean_name = str(raw_name).strip()
+                    if not clean_name:
+                        raise ValueError("Compartment name must not be empty.")
+                    if child.name != clean_name[:120]:
+                        child.name = clean_name[:120]
+                        changed = True
+
+                if raw_ht is not None:
+                    coerced_ht = cls.coerce_hierarchy_type(raw_ht)
+                    if coerced_ht is not None and coerced_ht != child.hierarchy_type:
+                        cls._validate_single_parent_pair(coerced_ht, parent)
+                        child.hierarchy_type = coerced_ht
+                        if coerced_ht == LocationHierarchyType.COLLECTION:
+                            child.location_type = LocationType.COLLECTION
+                        changed = True
+
+                prev_bbox = child.visual_bbox
+                if norm_bbox is None:
+                    if prev_bbox is not None:
+                        child.visual_bbox = None
+                        unlinked_count += 1
+                elif prev_bbox != norm_bbox:
+                    child.visual_bbox = norm_bbox
+                    changed = True
+
+                if changed:
+                    updated_count += 1
+            else:
+                if norm_bbox is None:
+                    raise ValueError("New compartment entry requires a visual_bbox.")
+                clean_name = str(raw_name or "").strip()
+                if not clean_name:
+                    raise ValueError("New compartment entry requires a non-empty name.")
+                resolved_ht = cls.coerce_hierarchy_type(raw_ht) or default_child_ht
+                cls._validate_single_parent_pair(resolved_ht, parent)
+                loc_type = (
+                    LocationType.COLLECTION
+                    if resolved_ht == LocationHierarchyType.COLLECTION
+                    else LocationType.STANDARD
+                )
+                new_child = StorageLocation(
+                    name=clean_name[:120],
+                    parent_id=parent_id,
+                    location_type=loc_type,
+                    hierarchy_type=resolved_ht,
+                    visual_bbox=norm_bbox,
+                )
+                session.add(new_child)
+                await session.flush()
+                assert new_child.id is not None
+                new_child.code = QrService.format_location_code(new_child.id)
+                created_children.append(new_child)
+
+        if clear_unlisted:
+            for cid, child in children_by_id.items():
+                if cid not in explicit_ids and child.visual_bbox is not None:
+                    child.visual_bbox = None
+                    unlinked_count += 1
+
+        await session.commit()
+        all_children = list(
+            (
+                await session.execute(
+                    select(StorageLocation)
+                    .where(StorageLocation.parent_id == parent_id)
+                    .order_by(StorageLocation.name, StorageLocation.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return {
+            "created_count": len(created_children),
+            "updated_count": updated_count,
+            "unlinked_count": unlinked_count,
+            "children": all_children,
+        }
+
+    @classmethod
     async def generate_location_grid(
         cls,
         session: AsyncSession,
@@ -731,8 +876,8 @@ class InventoryService:
         parent = await session.get(StorageLocation, parent_id)
         if parent is None:
             raise ValueError(f"StorageLocation {parent_id} not found.")
-        if rows < 1 or rows > 12 or cols < 1 or cols > 16:
-            raise ValueError("Grid dimensions must be between 1×1 and 12×16.")
+        if rows < 1 or rows > 20 or cols < 1 or cols > 24:
+            raise ValueError("Grid dimensions must be between 1×1 and 20×24.")
 
         p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
         if p_ht not in (

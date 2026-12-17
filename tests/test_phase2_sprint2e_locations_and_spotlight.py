@@ -465,3 +465,166 @@ async def test_accordion_tree_tabs_visual_cabinet_editor_and_spotlight_search(
     assert grid_form.status_code == 303
     assert "saved=grid&grid_created=6" in grid_form.headers["location"]
 
+
+async def test_fullscreen_cabinet_editor_markup_and_batch_bbox_api(
+    client: AsyncClient,
+) -> None:
+    room = (
+        await client.post("/api/locations", json={"name": "Werkstatt Nord", "hierarchy_type": "room"})
+    ).json()
+    cabinet = (
+        await client.post(
+            "/api/locations",
+            json={"name": "Raaco 36er Magazin", "parent_id": room["id"], "hierarchy_type": "cabinet"},
+        )
+    ).json()
+    other_cabinet = (
+        await client.post(
+            "/api/locations",
+            json={"name": "Fremdschrank", "parent_id": room["id"], "hierarchy_type": "cabinet"},
+        )
+    ).json()
+    foreign_drawer = (
+        await client.post(
+            "/api/locations",
+            json={"name": "Fremdfach", "parent_id": other_cabinet["id"], "hierarchy_type": "drawer"},
+        )
+    ).json()
+
+    # Upload cabinet photo so visual_cabinet_stage renders preview + fullscreen editor
+    photo_resp = await client.post(
+        f"/locations/{cabinet['id']}/photo",
+        files={"photo": ("raaco.jpg", _make_cabinet_jpeg(), "image/jpeg")},
+        follow_redirects=False,
+    )
+    assert photo_resp.status_code == 303
+
+    existing_keep = (
+        await client.post(
+            "/api/locations",
+            json={
+                "name": "Schublade Alt-1",
+                "parent_id": cabinet["id"],
+                "hierarchy_type": "drawer",
+                "visual_bbox": {"x": 0.05, "y": 0.05, "w": 0.12, "h": 0.08},
+            },
+        )
+    ).json()
+    existing_unlink = (
+        await client.post(
+            "/api/locations",
+            json={
+                "name": "Schublade Alt-2",
+                "parent_id": cabinet["id"],
+                "hierarchy_type": "drawer",
+                "visual_bbox": {"x": 0.2, "y": 0.05, "w": 0.12, "h": 0.08},
+            },
+        )
+    ).json()
+
+    # Verify HTML view includes calm preview + fullscreen overlay + tools + region-grid popover + sidebar
+    view_resp = await client.get(f"/locations/{cabinet['id']}")
+    assert view_resp.status_code == 200
+    html = view_resp.text
+    for marker in (
+        'data-testid="cabinet-fullscreen-icon-btn"',
+        'data-testid="cabinet-fullscreen-overlay"',
+        'data-testid="cabinet-tool-select"',
+        'data-testid="cabinet-tool-draw"',
+        'data-testid="cabinet-tool-grid"',
+        'data-testid="cabinet-region-grid-popover"',
+        'data-testid="cabinet-batch-save-btn"',
+        'data-testid="cabinet-batch-cancel-btn"',
+        'data-testid="cabinet-sidebar-search"',
+        "cabinet-micro-badge",
+        "cabinet-floating-callout",
+    ):
+        assert marker in html
+
+    # Batch-save: rename + move existing_keep, unlink existing_unlink via clear_unlisted,
+    # and create a dense 6x6 (36 small drawers, including <1% height boxes) sub-region grid
+    batch_items: list[dict[str, object]] = [
+        {
+            "child_id": existing_keep["id"],
+            "name": "Schublade Top-Links",
+            "hierarchy_type": "drawer",
+            "visual_bbox": {"x": 0.02, "y": 0.02, "w": 0.18, "h": 0.06},
+        }
+    ]
+    for r in range(6):
+        for c in range(6):
+            batch_items.append(
+                {
+                    "child_id": None,
+                    "name": f"Block B R{r + 1}-C{c + 1}",
+                    "hierarchy_type": "drawer",
+                    "visual_bbox": {
+                        "x": round(0.04 + c * 0.15, 4),
+                        "y": round(0.20 + r * 0.009, 4),
+                        "w": 0.13,
+                        "h": 0.007,
+                    },
+                }
+            )
+
+    batch_resp = await client.put(
+        f"/api/locations/{cabinet['id']}/bboxes/batch",
+        json={"clear_unlisted": True, "items": batch_items},
+    )
+    assert batch_resp.status_code == 200
+    bdata = batch_resp.json()
+    assert bdata["ok"] is True
+    assert bdata["created_count"] == 36
+    assert bdata["updated_count"] == 1
+    assert bdata["unlinked_count"] == 1
+    assert len(bdata["children"]) == 38
+
+    by_name = {ch["name"]: ch for ch in bdata["children"]}
+    assert by_name["Schublade Top-Links"]["visual_bbox"] == {
+        "x": 0.02,
+        "y": 0.02,
+        "w": 0.18,
+        "h": 0.06,
+    }
+    # Unlisted child keeps its StorageLocation record & code, only its visual_bbox is cleared
+    assert by_name["Schublade Alt-2"]["id"] == existing_unlink["id"]
+    assert by_name["Schublade Alt-2"]["visual_bbox"] is None
+    # Newly created dense sub-grid compartments receive BKR:LOC:<id> QR codes and sub-1% bboxes
+    sample_new = by_name["Block B R6-C6"]
+    assert sample_new["code"] == f"BKR:LOC:{sample_new['id']}"
+    assert sample_new["visual_bbox"]["h"] == 0.007
+
+    # Reject cross-container child_id tampering & duplicate child_id assignment
+    bad_foreign = await client.put(
+        f"/api/locations/{cabinet['id']}/bboxes/batch",
+        json={
+            "clear_unlisted": False,
+            "items": [
+                {
+                    "child_id": foreign_drawer["id"],
+                    "visual_bbox": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+                }
+            ],
+        },
+    )
+    assert bad_foreign.status_code == 400
+
+    bad_dup = await client.put(
+        f"/api/locations/{cabinet['id']}/bboxes/batch",
+        json={
+            "clear_unlisted": False,
+            "items": [
+                {
+                    "child_id": existing_keep["id"],
+                    "visual_bbox": {"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2},
+                },
+                {
+                    "child_id": existing_keep["id"],
+                    "visual_bbox": {"x": 0.4, "y": 0.4, "w": 0.2, "h": 0.2},
+                },
+            ],
+        },
+    )
+    assert bad_dup.status_code == 400
+
+

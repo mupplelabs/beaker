@@ -1,14 +1,22 @@
-{# Interactive Visual Cabinet, Shelf & Organizer Compartment Editor (Sprint 2E).
-   Supports drawing, moving, 8-handle scaling, linking visual_bbox -> child compartment ID,
-   and 1-click Pick-by-Light LED testing. #}
+{# Interactive Visual Cabinet, Shelf & Organizer Compartment Stage + Fullscreen Box Editor.
+   Calm preview on /locations/{id} (click compartment -> open directly) + 100vw × 100vh
+   fullscreen editor overlay (75% zoom/pan canvas + 25% properties & compartments sidebar). #}
 {% set _cab_children = cabinet_child_boxes if cabinet_child_boxes is defined else [] %}
-{% set _default_child_ht = "drawer" if (selected_hierarchy_type | default("cabinet")) == "cabinet" else "bin" %}
+{% set _cur_parent_ht = selected_hierarchy_type | default("cabinet") %}
+{% set _default_child_ht = "cabinet" if _cur_parent_ht == "room" else ("drawer" if _cur_parent_ht == "cabinet" else "bin") %}
+{% set _default_prefix = t("locations.cabinet_default_drawer_prefix") if _default_child_ht == "drawer" else t("locations.cabinet_default_bin_prefix") %}
+{% set _preview_mask_id = "cab-preview-spot-" ~ location.id %}
+{% set _fs_mask_id = "cab-fs-spot-" ~ location.id %}
 <section
   class="collection-stage-card cabinet-editor-card"
   aria-labelledby="cabinet-stage-heading-{{ location.id }}"
   data-testid="visual-cabinet-stage"
-  x-data="visualCabinetStage({{ location.id }}, {{ _cab_children | tojson | forceescape }}, {{ 'true' if can('location:manage') else 'false' }}, {{ 'true' if can_trigger_hardware else 'false' }}, '{{ _default_child_ht }}')"
+  x-data="visualCabinetStage({{ location.id }}, {{ _cab_children | tojson | forceescape }}, {{ 'true' if can('location:manage') else 'false' }}, {{ 'true' if can_trigger_hardware else 'false' }}, '{{ _default_child_ht }}', '{{ _default_prefix | e }}')"
+  @keydown.window="onFullscreenKeydown($event)"
+  @keyup.window="onFullscreenKeyup($event)"
+  @blur.window="spacePressed = false"
 >
+  <!-- Calm Regular Preview Header on /locations/{id} -->
   <div class="collection-stage-header">
     <div>
       <h3 id="cabinet-stage-heading-{{ location.id }}" class="collection-stage-title">
@@ -16,56 +24,42 @@
         <span>{{ t("locations.cabinet_stage_title") }}</span>
         <span class="badge mono" x-text="mappedChildren.length + ' / ' + children.length"></span>
       </h3>
-      <p
-        class="collection-stage-subtitle"
-        data-hint-idle="{{ t('locations.cabinet_stage_hint') }}"
-        data-hint-edit="{{ t('locations.cabinet_stage_edit_hint') }}"
-        x-text="editMode ? $el.dataset.hintEdit : $el.dataset.hintIdle"
-      >{{ t("locations.cabinet_stage_hint") }}</p>
+      <p class="collection-stage-subtitle">{{ t("locations.cabinet_preview_hint") }}</p>
     </div>
 
     <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-      <template x-if="selectedChild">
+      {% if location.image_path %}
         <button
           type="button"
           class="btn wb-touch-btn"
-          @click="triggerLedTest(selectedChild)"
-          :title="selectedChild.name + ' — Pick-by-Light'"
-          data-testid="cabinet-pbl-test-btn"
+          @click="openFullscreenEditor(false)"
+          title="{{ t('locations.cabinet_fullscreen_btn') }}"
+          data-testid="cabinet-fullscreen-btn"
         >
-          {{ icon("lightbulb", size=15) }}
-          <span>{{ t("locations.cabinet_pbl_test_btn") }}: <strong x-text="selectedChild.name"></strong></span>
+          {{ icon("maximize", size=15) }}
+          <span>{{ t("locations.cabinet_fullscreen_btn") }}</span>
         </button>
-      </template>
+      {% endif %}
 
       {% if can('location:manage') and location.image_path %}
         <button
           type="button"
-          class="btn wb-touch-btn"
-          :class="{ 'btn-primary': editMode }"
-          @click="toggleEditMode()"
+          class="btn btn-primary wb-touch-btn"
+          @click="openFullscreenEditor(true)"
           data-testid="cabinet-edit-toggle-btn"
         >
           {{ icon("edit", size=15) }}
-          <span
-            data-lbl-idle="{{ t('locations.cabinet_edit_btn') }}"
-            data-lbl-edit="{{ t('locations.cabinet_done_btn') }}"
-            x-text="editMode ? $el.dataset.lblEdit : $el.dataset.lblIdle"
-          >{{ t("locations.cabinet_edit_btn") }}</span>
+          <span>{{ t("locations.cabinet_edit_btn") }}</span>
         </button>
       {% endif %}
     </div>
   </div>
 
   {% if location.image_path %}
+    <!-- Calm Preview Viewport: Click compartment directly to open, hover for spotlight -->
     <div
-      class="collection-photo-viewport cabinet-photo-viewport"
-      :class="{ 'is-drawing': editMode }"
+      class="collection-photo-viewport cabinet-photo-viewport cabinet-preview-viewport"
       x-ref="viewport"
-      @pointerdown="onViewportPointerDown($event)"
-      @pointermove="onViewportPointerMove($event)"
-      @pointerup="onViewportPointerUp($event)"
-      @pointercancel="onViewportPointerUp($event)"
     >
       <img
         src="{{ location.image_path }}"
@@ -74,30 +68,56 @@
         draggable="false"
       >
 
+      <!-- Hover Spotlight Dimmer SVG -->
       <svg
-        class="collection-bbox-svg"
+        class="collection-bbox-svg cabinet-spotlight-overlay-svg"
         viewBox="0 0 1000 1000"
         preserveAspectRatio="none"
-        aria-label="{{ t('locations.cabinet_stage_title') }}"
+        aria-hidden="true"
       >
+        <defs>
+          <mask id="{{ _preview_mask_id }}" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+            <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+            <rect
+              :x="previewSpotlightRect.x"
+              :y="previewSpotlightRect.y"
+              :width="previewSpotlightRect.w"
+              :height="previewSpotlightRect.h"
+              rx="6"
+              fill="black"
+            ></rect>
+          </mask>
+        </defs>
         <rect
-          class="collection-bbox-draft"
-          x-show="Boolean(draftBox)"
-          :x="draftBox ? draftBox.x * 1000 : 0"
-          :y="draftBox ? draftBox.y * 1000 : 0"
-          :width="draftBox ? draftBox.w * 1000 : 0"
-          :height="draftBox ? draftBox.h * 1000 : 0"
-          rx="6"
+          x="0"
+          y="0"
+          width="1000"
+          height="1000"
+          fill="rgba(6, 10, 18, 0.56)"
+          mask="url(#{{ _preview_mask_id }})"
+          class="bbox-spotlight-dimmer"
+          :class="hoveredChildId !== null ? 'is-active' : ''"
+          pointer-events="none"
         ></rect>
       </svg>
 
-      <template x-for="child in mappedChildren" :key="'cab-box-' + child.id">
+      <!-- Floating Fullscreen Icon Trigger on Photo Corner -->
+      <button
+        type="button"
+        class="cabinet-photo-expand-btn"
+        @click.stop="openFullscreenEditor({{ 'true' if can('location:manage') else 'false' }})"
+        aria-label="{{ t('locations.cabinet_fullscreen_btn') }}"
+        title="{{ t('locations.cabinet_fullscreen_btn') }}"
+        data-testid="cabinet-fullscreen-icon-btn"
+      >
+        {{ icon("maximize", size=16) }}
+      </button>
+
+      <template x-for="(child, cIdx) in mappedChildren" :key="'cab-preview-' + child.id">
         <div
-          class="cabinet-region-box"
+          class="cabinet-region-box cabinet-preview-box"
           :class="{
             'is-hovered': hoveredChildId === child.id,
-            'is-selected': String(selectedChildId) === String(child.id),
-            'is-editing': editMode,
             'is-led-lit': isLit(child.id)
           }"
           role="button"
@@ -108,120 +128,754 @@
           @mouseleave="clearHovered()"
           @focus="setHovered(child.id)"
           @blur="clearHovered()"
-          @pointerdown="startMove($event, child)"
-          @click.stop="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
-          @keydown.enter.prevent="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
-          @keydown.space.prevent="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
+          @click.stop="openCompartment(child)"
+          @keydown.enter.prevent="openCompartment(child)"
+          @keydown.space.prevent="openCompartment(child)"
         >
-          <div class="cabinet-box-toolbar">
-            <button
-              type="button"
-              class="collection-box-label cabinet-box-pill mono"
-              @click.stop="editMode ? (selectedChildId = String(child.id)) : openCompartment(child)"
-              :title="child.name + ' (' + child.code + ')'"
-            >
-              <span x-text="child.name"></span>
-              <span class="cabinet-box-cnt" x-show="child.item_count > 0" x-text="'· ' + child.item_count"></span>
-            </button>
+          <!-- Resting compact micro-label (hidden on ultra-tiny boxes so photo stays legible) -->
+          <span
+            class="cabinet-micro-badge mono"
+            x-show="hoveredChildId !== child.id && !isBoxUltraTiny(child.visual_bbox, false)"
+            x-text="shortBoxLabel(child.name, child.code, cIdx + 1, child.visual_bbox, false)"
+          ></span>
 
+          <!-- Full floating callout outside box frame on hover/focus -->
+          <div
+            class="cabinet-floating-callout"
+            :class="child.visual_bbox.y < 0.09 ? 'is-below' : 'is-above'"
+            x-show="hoveredChildId === child.id"
+            x-cloak
+          >
+            <span class="cabinet-callout-title mono" x-text="child.name"></span>
+            <span class="cabinet-callout-meta mono" x-show="child.item_count > 0" x-text="'· ' + child.item_count"></span>
             <button
               type="button"
-              class="cabinet-box-pbl-btn"
+              class="cabinet-callout-icon-btn"
               @click.stop="triggerLedTest(child)"
               :title="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
               :aria-label="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
-            >{{ icon("lightbulb", size=14) }}</button>
-
-            {% if can('location:manage') %}
-              <button
-                type="button"
-                x-show="editMode"
-                x-cloak
-                class="collection-box-delete cabinet-box-unlink-btn"
-                @click.stop="unlinkBox(child.id)"
-                aria-label="{{ t('locations.cabinet_unlink_title') }}"
-                title="{{ t('locations.cabinet_unlink_title') }}"
-              >&times;</button>
-            {% endif %}
+              data-testid="cabinet-pbl-test-btn"
+            >{{ icon("lightbulb", size=13) }}</button>
           </div>
-
-          {% if can('location:manage') %}
-            <template x-if="editMode">
-              <div>
-                <template x-for="h in handles" :key="'hdl-' + child.id + '-' + h">
-                  <span
-                    class="cabinet-resize-handle"
-                    :class="'handle-' + h"
-                    @pointerdown="startResize($event, child, h)"
-                  ></span>
-                </template>
-              </div>
-            </template>
-          {% endif %}
         </div>
       </template>
     </div>
 
-    {% if can('location:manage') %}
-      <div class="collection-link-bar" x-show="editMode" x-cloak>
-        <select
-          class="form-input mono"
-          x-model="selectedChildId"
-          style="flex: 1 1 210px; min-inline-size: 180px;"
-          aria-label="{{ t('locations.cabinet_select_child') }}"
-        >
-          <option value="">{{ t("locations.cabinet_select_child") }}</option>
-          <template x-for="ch in children" :key="'opt-' + ch.id">
-            <option :value="String(ch.id)" x-text="ch.name + ' (' + ch.code + ')' + (ch.visual_bbox ? ' ✓' : '')"></option>
-          </template>
-        </select>
+    <!-- ===================================================================
+         100vw × 100vh FULLSCREEN VISUAL CABINET & BOX EDITOR OVERLAY
+         =================================================================== -->
+    <div
+      class="cabinet-fs-overlay"
+      x-show="fullscreenOpen"
+      x-cloak
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cabinet-fs-title-{{ location.id }}"
+      data-testid="cabinet-fullscreen-overlay"
+    >
+      <!-- Unified Top Canvas & Box-Editor Toolbar -->
+      <header class="cabinet-fs-toolbar">
+        <div class="cabinet-fs-toolbar-brand">
+          <strong id="cabinet-fs-title-{{ location.id }}" class="cabinet-fs-heading">
+            {{ icon("archive", size=17) }}
+            <span>{{ location.name }}</span>
+          </strong>
+          <span class="badge mono" x-text="editorBoxes.length + ' / ' + totalCompartmentCount"></span>
+          <span
+            class="badge cabinet-unsaved-pill"
+            x-show="isDirty"
+            x-cloak
+          >{{ t("locations.cabinet_unsaved_badge") }}</span>
+        </div>
 
-        <input
-          type="text"
-          class="form-input"
-          x-model="newChildName"
-          placeholder="{{ t('locations.cabinet_new_child_placeholder') }}"
-          style="flex: 1 1 180px; max-inline-size: 240px;"
-        >
+        <!-- Zoom & Pan Group (- 100% + Fit) -->
+        <div class="cabinet-fs-toolgroup" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            class="btn cabinet-tb-btn mono"
+            @click="stepZoom(-1)"
+            :disabled="zoomScale <= minZoom + 0.01"
+            aria-label="Zoom −"
+            title="Zoom −"
+            data-testid="cabinet-zoom-out-btn"
+          >{{ icon("minus", size=15) }}</button>
+          <button
+            type="button"
+            class="btn cabinet-tb-btn cabinet-zoom-readout mono"
+            @click="resetZoom()"
+            title="100%"
+            data-testid="cabinet-zoom-reset-btn"
+            x-text="Math.round(zoomScale * 100) + '%'"
+          >100%</button>
+          <button
+            type="button"
+            class="btn cabinet-tb-btn mono"
+            @click="stepZoom(1)"
+            :disabled="zoomScale >= maxZoom - 0.01"
+            aria-label="Zoom +"
+            title="Zoom +"
+            data-testid="cabinet-zoom-in-btn"
+          >{{ icon("plus", size=15) }}</button>
+          <button
+            type="button"
+            class="btn cabinet-tb-btn mono"
+            @click="fitZoom()"
+            data-testid="cabinet-zoom-fit-btn"
+          >{{ t("locations.cabinet_zoom_fit") }}</button>
+        </div>
 
-        <select
-          class="form-input"
-          x-model="newChildType"
-          x-show="newChildName.trim().length > 0"
-          style="max-inline-size: 155px;"
-          aria-label="{{ t('locations.grid_child_type_label') }}"
-        >
-          {% if (selected_hierarchy_type | default("cabinet")) == "room" %}
-            <option value="cabinet">{{ t("locations.badge_cabinet") }}</option>
-            <option value="shelf">{{ t("locations.badge_shelf") }}</option>
-            <option value="collection">{{ t("locations.badge_collection") }}</option>
-          {% elif (selected_hierarchy_type | default("cabinet")) in ["cabinet", "shelf"] %}
-            <option value="drawer">{{ t("locations.badge_drawer") }}</option>
-            <option value="bin">{{ t("locations.badge_bin") }}</option>
-            <option value="collection">{{ t("locations.badge_collection") }}</option>
-          {% else %}
-            <option value="bin">{{ t("locations.badge_bin") }}</option>
+        {% if can('location:manage') %}
+          <!-- Box-Editor Tools Group -->
+          <div class="cabinet-fs-toolgroup" role="toolbar" aria-label="{{ t('locations.cabinet_fullscreen_title') }}">
+            <button
+              type="button"
+              class="btn cabinet-tb-btn"
+              :class="{ 'is-active': tool === 'select' }"
+              @click="setTool('select')"
+              title="{{ t('locations.cabinet_tool_select') }} (V)"
+              data-testid="cabinet-tool-select"
+            >
+              {{ icon("pointer", size=15) }}
+              <span class="cabinet-tb-label">{{ t("locations.cabinet_tool_select") }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn cabinet-tb-btn"
+              :class="{ 'is-active': tool === 'draw' }"
+              @click="setTool('draw')"
+              title="{{ t('locations.cabinet_tool_draw') }} (B)"
+              data-testid="cabinet-tool-draw"
+            >
+              {{ icon("square-dashed", size=15) }}
+              <span class="cabinet-tb-label">⊞ {{ t("locations.cabinet_tool_draw") }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn cabinet-tb-btn"
+              :class="{ 'is-active': tool === 'grid' }"
+              @click="setTool('grid')"
+              title="{{ t('locations.cabinet_tool_grid') }} (G)"
+              data-testid="cabinet-tool-grid"
+            >
+              {{ icon("table", size=15) }}
+              <span class="cabinet-tb-label">⊞ {{ t("locations.cabinet_tool_grid") }}</span>
+            </button>
+
+            <span class="cabinet-tb-sep" aria-hidden="true"></span>
+
+            <button
+              type="button"
+              class="btn cabinet-tb-btn"
+              :disabled="!activeBox"
+              @click="duplicateSelectedBox()"
+              title="{{ t('locations.cabinet_action_duplicate') }} (⌘D / Ctrl+D)"
+              data-testid="cabinet-box-duplicate-btn"
+            >
+              {{ icon("plus", size=15) }}
+              <span class="cabinet-tb-label">{{ t("locations.cabinet_action_duplicate") }}</span>
+            </button>
+
+            <button
+              type="button"
+              class="btn cabinet-tb-btn cabinet-tb-btn-danger"
+              :disabled="!activeBox"
+              @click="deleteSelectedBox()"
+              title="{{ t('locations.cabinet_action_delete') }} (Delete / Backspace)"
+              data-testid="cabinet-box-delete-btn"
+            >
+              {{ icon("trash", size=15) }}
+              <span class="cabinet-tb-label">{{ t("locations.cabinet_action_delete") }}</span>
+            </button>
+          </div>
+        {% endif %}
+
+        <!-- Right Completion Group: Cancel & Batch Save -->
+        <div class="cabinet-fs-toolbar-end">
+          <button
+            type="button"
+            class="btn cabinet-tb-btn"
+            :disabled="saving"
+            @click="cancelFullscreenEditor()"
+            data-testid="cabinet-batch-cancel-btn"
+          >
+            {{ icon("x", size=15) }}
+            <span>{{ t("locations.cabinet_cancel_btn") if can('location:manage') else t("common.close") }}</span>
+          </button>
+
+          {% if can('location:manage') %}
+            <button
+              type="button"
+              class="btn btn-primary cabinet-tb-btn cabinet-save-primary-btn"
+              :disabled="saving"
+              @click="saveBatch()"
+              data-testid="cabinet-batch-save-btn"
+            >
+              {{ icon("check", size=16) }}
+              <span
+                data-lbl-idle="{{ t('locations.cabinet_save_btn') }}"
+                data-lbl-saving="{{ t('locations.cabinet_saving_btn') }}"
+                x-text="saving ? $el.dataset.lblSaving : $el.dataset.lblIdle"
+              >{{ t("locations.cabinet_save_btn") }}</span>
+            </button>
           {% endif %}
-        </select>
+        </div>
+      </header>
 
-        <button
-          type="button"
-          class="btn btn-primary wb-touch-btn"
-          :disabled="!draftBox || (!selectedChildId && !newChildName.trim()) || saving"
-          @click="linkDraftBox()"
-          data-testid="cabinet-link-box-btn"
-        >
-          {{ icon("link", size=15) }}
-          <span>{{ t("locations.cabinet_link_btn") }}</span>
-        </button>
-      </div>
-    {% endif %}
+      <!-- 75% Canvas / 25% Sidebar Workspace -->
+      <div class="cabinet-fs-workspace">
+        <!-- LEFT 75%: Interactive Zoom & Pan Photo Canvas -->
+        <div class="cabinet-fs-canvas-pane">
+          <template x-if="errorMsg">
+            <div class="alert-banner alert-banner-rose cabinet-fs-error-banner" role="alert">
+              <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+              <button type="button" class="btn btn-icon-compact" @click="errorMsg = ''" aria-label="{{ t('common.close') }}">
+                {{ icon("x", size=14) }}
+              </button>
+            </div>
+          </template>
 
-    <template x-if="errorMsg">
-      <div class="alert-banner alert-banner-rose" role="alert" style="margin-top: 8px;">
-        <strong>{{ icon("alert-triangle", size=15) }} <span x-text="errorMsg"></span></strong>
+          <template x-if="pendingAssignChild">
+            <div class="cabinet-fs-target-pill" role="status">
+              {{ icon("link", size=14) }}
+              <span>{{ t("locations.cabinet_draw_for_target") }} <strong x-text="pendingAssignChild.name"></strong></span>
+              <button type="button" class="cabinet-callout-icon-btn" @click="pendingAssignChildId = ''" aria-label="{{ t('common.cancel') }}">
+                {{ icon("x", size=13) }}
+              </button>
+            </div>
+          </template>
+
+          <div
+            class="cabinet-fs-viewport"
+            x-ref="fsViewport"
+            :class="{
+              'is-draw-tool': canManage && (tool === 'draw' || tool === 'grid') && !spacePressed,
+              'is-panning': isPanning,
+              'is-space-pan': spacePressed,
+              'is-zoomed': zoomScale > 1.01
+            }"
+            @wheel.prevent="onWheelZoom($event)"
+            @mousedown="if ($event.button === 1) $event.preventDefault()"
+            @auxclick="if ($event.button === 1) $event.preventDefault()"
+            @pointerdown="onFsPointerDown($event)"
+            @pointermove="onFsPointerMove($event)"
+            @pointerup="onFsPointerUp($event)"
+            @pointercancel="onFsPointerUp($event)"
+            @mouseleave="crosshairVisible = false"
+          >
+            <div
+              class="cabinet-fs-stage"
+              x-ref="fsStage"
+              :class="{ 'is-animating-zoom': isAnimatingZoom }"
+              :style="fsStageTransformStyle()"
+            >
+              <img
+                x-ref="fsImg"
+                src="{{ location.image_path }}"
+                alt="{{ location.name }}"
+                class="cabinet-fs-img"
+                draggable="false"
+                @load="refreshStageMetrics()"
+              >
+
+              <!-- SVG Layer: Spotlight Dimmer, Drawing Crosshair, Draft Box & Live Sub-Grid Preview -->
+              <svg
+                class="cabinet-fs-svg"
+                viewBox="0 0 1000 1000"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <mask id="{{ _fs_mask_id }}" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+                    <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
+                    <rect
+                      :x="fsSpotlightRect.x"
+                      :y="fsSpotlightRect.y"
+                      :width="fsSpotlightRect.w"
+                      :height="fsSpotlightRect.h"
+                      rx="5"
+                      fill="black"
+                    ></rect>
+                  </mask>
+                </defs>
+
+                <!-- Hover Spotlight Dimmer -->
+                <rect
+                  x="0"
+                  y="0"
+                  width="1000"
+                  height="1000"
+                  fill="rgba(5, 9, 17, 0.54)"
+                  mask="url(#{{ _fs_mask_id }})"
+                  class="bbox-spotlight-dimmer"
+                  :class="(hoveredBoxUid && !interaction && !regionGridPopover.open) ? 'is-active' : ''"
+                  pointer-events="none"
+                ></rect>
+
+                <!-- Subtle Crosshair in Draw / Region-Grid Mode -->
+                <g
+                  x-show="canManage && crosshairVisible && (tool === 'draw' || tool === 'grid') && !spacePressed"
+                  x-cloak
+                  pointer-events="none"
+                >
+                  <line x1="0" :y1="crosshairY" x2="1000" :y2="crosshairY" class="bbox-crosshair-line"></line>
+                  <line :x1="crosshairX" y1="0" :x2="crosshairX" y2="1000" class="bbox-crosshair-line"></line>
+                </g>
+
+                <!-- Active Drag Draft Rectangle -->
+                <rect
+                  class="collection-bbox-draft"
+                  x-show="Boolean(draftBox)"
+                  :x="draftBox ? draftBox.x * 1000 : 0"
+                  :y="draftBox ? draftBox.y * 1000 : 0"
+                  :width="draftBox ? draftBox.w * 1000 : 0"
+                  :height="draftBox ? draftBox.h * 1000 : 0"
+                  rx="4"
+                ></rect>
+
+                <!-- Live Region-Grid Subdivision Preview -->
+                <g x-show="regionGridPopover.open && Boolean(regionGridPopover.rect)" x-cloak pointer-events="none">
+                  <rect
+                    class="cabinet-rgrid-outer-rect"
+                    :x="regionGridPopover.rect ? regionGridPopover.rect.x * 1000 : 0"
+                    :y="regionGridPopover.rect ? regionGridPopover.rect.y * 1000 : 0"
+                    :width="regionGridPopover.rect ? regionGridPopover.rect.w * 1000 : 0"
+                    :height="regionGridPopover.rect ? regionGridPopover.rect.h * 1000 : 0"
+                    rx="4"
+                  ></rect>
+                  <template x-for="(cell, gIdx) in regionGridPreviewCells" :key="'rg-cell-' + gIdx">
+                    <rect
+                      class="cabinet-rgrid-cell-rect"
+                      :x="cell.x * 1000"
+                      :y="cell.y * 1000"
+                      :width="cell.w * 1000"
+                      :height="cell.h * 1000"
+                      rx="2"
+                    ></rect>
+                  </template>
+                </g>
+              </svg>
+
+              <!-- Interactive Staged Boxes -->
+              <template x-for="(box, bIdx) in editorBoxes" :key="box.uid">
+                <div
+                  class="cabinet-region-box cabinet-fs-box"
+                  :class="{
+                    'is-hovered': hoveredBoxUid === box.uid,
+                    'is-selected': selectedBoxUid === box.uid,
+                    'is-new': !box.childId,
+                    'is-moveable': canManage && tool === 'select' && !spacePressed,
+                    'is-passthrough': canManage && (tool === 'draw' || tool === 'grid') && !spacePressed,
+                    'is-led-lit': box.childId && isLit(box.childId)
+                  }"
+                  role="button"
+                  tabindex="0"
+                  :aria-label="box.name + ' (' + boxCode(box) + ')'"
+                  :style="`left: ${box.x * 100}%; top: ${box.y * 100}%; width: ${box.w * 100}%; height: ${box.h * 100}%; --box-led-color: ${box.led_color || '#00e5ff'};`"
+                  @mouseenter="hoveredBoxUid = box.uid"
+                  @mouseleave="if (hoveredBoxUid === box.uid) hoveredBoxUid = ''"
+                  @focus="hoveredBoxUid = box.uid"
+                  @blur="if (hoveredBoxUid === box.uid) hoveredBoxUid = ''"
+                  @pointerdown="startFsBoxMove($event, box)"
+                  @click.stop="onFsBoxClick(box)"
+                >
+                  <!-- Compact Resting Micro-Badge (never obscures tiny drawer photos) -->
+                  <span
+                    class="cabinet-micro-badge cabinet-fs-micro-badge mono"
+                    x-show="selectedBoxUid !== box.uid && hoveredBoxUid !== box.uid && !isBoxUltraTiny(box, true)"
+                    x-text="shortBoxLabel(box.name, boxCode(box), bIdx + 1, box, true)"
+                  ></span>
+
+                  <!-- Floating Callout Badge (only on hover or active selection, positioned outside box) -->
+                  <div
+                    class="cabinet-floating-callout cabinet-fs-callout"
+                    :class="box.y < 0.08 ? 'is-below' : 'is-above'"
+                    x-show="selectedBoxUid === box.uid || hoveredBoxUid === box.uid"
+                    x-cloak
+                  >
+                    <span class="cabinet-callout-title mono" x-text="box.name"></span>
+                    <span class="cabinet-callout-code mono" x-text="box.childId ? boxCode(box) : '{{ t("locations.cabinet_status_new") }}'"></span>
+
+                    <template x-if="box.childId">
+                      <button
+                        type="button"
+                        class="cabinet-callout-icon-btn"
+                        @click.stop="triggerLedTestById(box.childId)"
+                        title="{{ t('locations.cabinet_pbl_test_btn') }}"
+                        aria-label="{{ t('locations.cabinet_pbl_test_btn') }}"
+                      >{{ icon("lightbulb", size=13) }}</button>
+                    </template>
+
+                    {% if can('location:manage') %}
+                      <button
+                        type="button"
+                        class="cabinet-callout-icon-btn"
+                        @click.stop="selectedBoxUid = box.uid; duplicateSelectedBox()"
+                        title="{{ t('locations.cabinet_action_duplicate') }}"
+                        aria-label="{{ t('locations.cabinet_action_duplicate') }}"
+                      >{{ icon("plus", size=13) }}</button>
+                      <button
+                        type="button"
+                        class="cabinet-callout-icon-btn is-danger"
+                        @click.stop="deleteBoxByUid(box.uid)"
+                        title="{{ t('locations.cabinet_action_delete') }}"
+                        aria-label="{{ t('locations.cabinet_action_delete') }}"
+                      >{{ icon("trash", size=13) }}</button>
+                    {% endif %}
+                  </div>
+
+                  {% if can('location:manage') %}
+                    <!-- 8 Resize Handles on Active Selected Box -->
+                    <template x-if="selectedBoxUid === box.uid && !spacePressed">
+                      <div>
+                        <template x-for="h in handles" :key="'fs-hdl-' + box.uid + '-' + h">
+                          <span
+                            class="cabinet-resize-handle cabinet-fs-handle"
+                            :class="'handle-' + h"
+                            @pointerdown="startFsBoxResize($event, box, h)"
+                          ></span>
+                        </template>
+                      </div>
+                    </template>
+                  {% endif %}
+                </div>
+              </template>
+            </div>
+          </div>
+
+          {% if can('location:manage') %}
+            <!-- Region-Grid (Rows × Columns) Popover for Drawn Assortment Block -->
+            <div
+              class="cabinet-rgrid-popover"
+              x-show="regionGridPopover.open"
+              x-cloak
+              role="dialog"
+              aria-label="{{ t('locations.cabinet_rgrid_title') }}"
+              data-testid="cabinet-region-grid-popover"
+              @pointerdown.stop
+              @click.stop
+            >
+              <div class="cabinet-rgrid-popover-head">
+                <div>
+                  <strong class="cabinet-rgrid-title">
+                    {{ icon("table", size=15) }}
+                    <span>{{ t("locations.cabinet_rgrid_title") }}</span>
+                  </strong>
+                  <p class="cabinet-rgrid-sub">{{ t("locations.cabinet_rgrid_subtitle") }}</p>
+                </div>
+                <span class="badge mono" x-text="(Number(regionGridPopover.rows) || 1) + ' × ' + (Number(regionGridPopover.cols) || 1) + ' = ' + regionGridPreviewCells.length"></span>
+              </div>
+
+              <div class="cabinet-rgrid-presets">
+                <template x-for="preset in [[2,4],[3,5],[4,6],[5,6],[6,8]]" :key="'rgp-' + preset[0] + 'x' + preset[1]">
+                  <button
+                    type="button"
+                    class="loc-filter-pill mono"
+                    :class="{ 'is-active': Number(regionGridPopover.rows) === preset[0] && Number(regionGridPopover.cols) === preset[1] }"
+                    @click="regionGridPopover.rows = preset[0]; regionGridPopover.cols = preset[1]"
+                    x-text="preset[0] + '×' + preset[1]"
+                  ></button>
+                </template>
+              </div>
+
+              <div class="field-row-2" style="margin-bottom: 8px;">
+                <div class="field-group" style="margin: 0;">
+                  <label for="rgrid-rows-{{ location.id }}">{{ t("locations.grid_rows_label") }} (1–20)</label>
+                  <input
+                    id="rgrid-rows-{{ location.id }}"
+                    type="number"
+                    min="1"
+                    max="20"
+                    class="form-input mono"
+                    x-model.number="regionGridPopover.rows"
+                    data-testid="cabinet-rgrid-rows-input"
+                  >
+                </div>
+                <div class="field-group" style="margin: 0;">
+                  <label for="rgrid-cols-{{ location.id }}">{{ t("locations.grid_cols_label") }} (1–24)</label>
+                  <input
+                    id="rgrid-cols-{{ location.id }}"
+                    type="number"
+                    min="1"
+                    max="24"
+                    class="form-input mono"
+                    x-model.number="regionGridPopover.cols"
+                    data-testid="cabinet-rgrid-cols-input"
+                  >
+                </div>
+              </div>
+
+              <div class="field-row-2" style="margin-bottom: 10px;">
+                <div class="field-group" style="margin: 0;">
+                  <label for="rgrid-style-{{ location.id }}">{{ t("locations.grid_style_label") }}</label>
+                  <select id="rgrid-style-{{ location.id }}" class="form-input" x-model="regionGridPopover.namingStyle">
+                    <option value="alpha">{{ t("locations.grid_style_alpha") }}</option>
+                    <option value="grid">{{ t("locations.grid_style_grid") }}</option>
+                    <option value="numeric">{{ t("locations.grid_style_numeric") }}</option>
+                  </select>
+                </div>
+                <div class="field-group" style="margin: 0;">
+                  <label for="rgrid-prefix-{{ location.id }}">{{ t("locations.grid_prefix_label") }}</label>
+                  <input
+                    id="rgrid-prefix-{{ location.id }}"
+                    type="text"
+                    class="form-input"
+                    x-model="regionGridPopover.prefix"
+                    placeholder="{{ t('locations.grid_prefix_placeholder') }}"
+                  >
+                </div>
+              </div>
+
+              <div class="cabinet-rgrid-actions">
+                <button
+                  type="button"
+                  class="btn wb-touch-btn"
+                  @click="cancelRegionGridPopover()"
+                >{{ t("locations.cabinet_cancel_btn") }}</button>
+                <button
+                  type="button"
+                  class="btn btn-primary wb-touch-btn"
+                  @click="commitRegionGridPopover()"
+                  data-testid="cabinet-rgrid-apply-btn"
+                >
+                  {{ icon("check", size=15) }}
+                  <span>{{ t("locations.cabinet_rgrid_apply_btn") }}</span>
+                </button>
+              </div>
+            </div>
+          {% endif %}
+
+          <!-- Subtle Bottom Canvas Hint Bar -->
+          <div class="cabinet-fs-hud-hint mono">
+            <span>{{ t("locations.cabinet_nudge_hint") }}</span>
+          </div>
+        </div>
+
+        <!-- RIGHT 25%: Narrow Properties & Sub-Compartments Sidebar -->
+        <aside class="cabinet-fs-sidebar" aria-label="{{ t('locations.sublocations_title') }}">
+          <!-- Top: Active Box Properties -->
+          <div class="cabinet-fs-inspector">
+            <div class="cabinet-fs-section-head">
+              <strong class="cabinet-fs-section-title">
+                {{ icon("sliders", size=15) }}
+                <span>{{ t("locations.cabinet_active_box_title") }}</span>
+              </strong>
+              <template x-if="activeBox">
+                <span
+                  class="badge mono"
+                  :class="activeBox.childId ? 'badge-ok' : ''"
+                  x-text="activeBox.childId ? boxCode(activeBox) : '{{ t("locations.cabinet_code_new_badge") }}'"
+                ></span>
+              </template>
+            </div>
+
+            <template x-if="activeBox">
+              <div class="cabinet-fs-inspector-body">
+                <div class="field-group" style="margin-bottom: 10px;">
+                  <label for="cab-active-name-{{ location.id }}">{{ t("locations.cabinet_field_name") }}</label>
+                  <input
+                    id="cab-active-name-{{ location.id }}"
+                    type="text"
+                    class="form-input"
+                    x-model="activeBox.name"
+                    @input="onActiveBoxNameInput()"
+                    {% if not can('location:manage') %}readonly{% endif %}
+                    data-testid="cabinet-active-name-input"
+                  >
+                </div>
+
+                {% if can('location:manage') %}
+                  <div class="field-group" style="margin-bottom: 10px;">
+                    <label for="cab-active-assign-{{ location.id }}">{{ t("locations.cabinet_field_assign") }}</label>
+                    <select
+                      id="cab-active-assign-{{ location.id }}"
+                      class="form-input mono"
+                      :value="activeBox.childId ? String(activeBox.childId) : '__new__'"
+                      @change="onActiveBoxAssignChange($event.target.value)"
+                      data-testid="cabinet-active-assign-select"
+                    >
+                      <option value="__new__">{{ t("locations.cabinet_assign_new_opt") }}</option>
+                      <template x-for="ch in editorChildren" :key="'assign-opt-' + ch.id">
+                        <option
+                          :value="String(ch.id)"
+                          :selected="Number(activeBox.childId) === Number(ch.id)"
+                          x-text="ch.name + ' (' + ch.code + ')' + (isChildMapped(ch.id) ? ' ✓' : ' · ' + '{{ t("locations.cabinet_status_unmapped") }}')"
+                        ></option>
+                      </template>
+                    </select>
+                  </div>
+
+                  <div class="field-group" x-show="!activeBox.childId" style="margin-bottom: 10px;">
+                    <label for="cab-active-ht-{{ location.id }}">{{ t("locations.grid_child_type_label") }}</label>
+                    <select
+                      id="cab-active-ht-{{ location.id }}"
+                      class="form-input"
+                      x-model="activeBox.hierarchy_type"
+                      @change="markDirty()"
+                    >
+                      {% if _cur_parent_ht == "room" %}
+                        <option value="cabinet">{{ t("locations.badge_cabinet") }}</option>
+                        <option value="shelf">{{ t("locations.badge_shelf") }}</option>
+                        <option value="collection">{{ t("locations.badge_collection") }}</option>
+                      {% elif _cur_parent_ht in ["cabinet", "shelf"] %}
+                        <option value="drawer">{{ t("locations.badge_drawer") }}</option>
+                        <option value="bin">{{ t("locations.badge_bin") }}</option>
+                        <option value="collection">{{ t("locations.badge_collection") }}</option>
+                      {% else %}
+                        <option value="bin">{{ t("locations.badge_bin") }}</option>
+                      {% endif %}
+                    </select>
+                  </div>
+                {% endif %}
+
+                <div class="cabinet-fs-coords mono">
+                  <span x-text="'X ' + (activeBox.x * 100).toFixed(1) + '% · Y ' + (activeBox.y * 100).toFixed(1) + '%'"></span>
+                  <span x-text="(activeBox.w * 100).toFixed(1) + '% × ' + (activeBox.h * 100).toFixed(1) + '%'"></span>
+                </div>
+
+                <div class="cabinet-fs-inspector-actions">
+                  <template x-if="activeBox.childId">
+                    <button
+                      type="button"
+                      class="btn wb-touch-btn"
+                      @click="triggerLedTestById(activeBox.childId)"
+                      data-testid="cabinet-sidebar-pbl-btn"
+                    >
+                      {{ icon("lightbulb", size=15) }}
+                      <span>{{ t("locations.cabinet_pbl_test_btn") }}</span>
+                    </button>
+                  </template>
+
+                  {% if can('location:manage') %}
+                    <button
+                      type="button"
+                      class="btn wb-touch-btn"
+                      @click="duplicateSelectedBox()"
+                    >
+                      {{ icon("plus", size=15) }}
+                      <span>{{ t("locations.cabinet_action_duplicate") }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn wb-touch-btn cabinet-tb-btn-danger"
+                      @click="deleteSelectedBox()"
+                    >
+                      {{ icon("trash", size=15) }}
+                      <span>{{ t("locations.cabinet_action_delete") }}</span>
+                    </button>
+                  {% endif %}
+                </div>
+              </div>
+            </template>
+
+            <template x-if="!activeBox">
+              <p class="cabinet-fs-empty-hint">{{ t("locations.cabinet_no_box_selected") }}</p>
+            </template>
+          </div>
+
+          <!-- Bottom: Compact Searchable Compartments List -->
+          <div class="cabinet-fs-sublist">
+            <div class="cabinet-fs-section-head">
+              <strong class="cabinet-fs-section-title">
+                {{ icon("list", size=15) }}
+                <span>{{ t("locations.sublocations_title") }}</span>
+              </strong>
+              <span class="badge mono" x-text="mappedExistingCount + ' / ' + editorChildren.length"></span>
+            </div>
+
+            <div class="cabinet-fs-search-wrap">
+              <span class="cabinet-fs-search-icon" aria-hidden="true">{{ icon("search", size=14) }}</span>
+              <input
+                type="search"
+                class="form-input"
+                x-model="sidebarSearch"
+                placeholder="{{ t('locations.cabinet_list_search_placeholder') }}"
+                aria-label="{{ t('locations.cabinet_list_search_placeholder') }}"
+                data-testid="cabinet-sidebar-search"
+              >
+            </div>
+
+            <div class="cabinet-fs-filter-row" role="tablist">
+              <button
+                type="button"
+                class="loc-filter-pill"
+                :class="{ 'is-active': sidebarFilter === 'all' }"
+                @click="sidebarFilter = 'all'"
+              >{{ t("locations.cabinet_filter_all") }}</button>
+              <button
+                type="button"
+                class="loc-filter-pill"
+                :class="{ 'is-active': sidebarFilter === 'mapped' }"
+                @click="sidebarFilter = 'mapped'"
+              >{{ t("locations.cabinet_filter_mapped") }}</button>
+              <button
+                type="button"
+                class="loc-filter-pill"
+                :class="{ 'is-active': sidebarFilter === 'unmapped' }"
+                @click="sidebarFilter = 'unmapped'"
+              >{{ t("locations.cabinet_filter_unmapped") }}</button>
+            </div>
+
+            <div class="cabinet-fs-sublist-scroll">
+              <template x-for="entry in filteredSidebarEntries" :key="entry.key">
+                <div
+                  class="cabinet-fs-subrow"
+                  :class="{
+                    'is-active': entry.boxUid && selectedBoxUid === entry.boxUid,
+                    'is-armed': !entry.boxUid && Number(pendingAssignChildId) === Number(entry.childId),
+                    'is-unmapped': entry.status === 'unmapped'
+                  }"
+                  role="button"
+                  tabindex="0"
+                  @mouseenter="if (entry.boxUid) hoveredBoxUid = entry.boxUid"
+                  @mouseleave="if (entry.boxUid && hoveredBoxUid === entry.boxUid) hoveredBoxUid = ''"
+                  @click="onSidebarEntryClick(entry)"
+                  @keydown.enter.prevent="onSidebarEntryClick(entry)"
+                  @keydown.space.prevent="onSidebarEntryClick(entry)"
+                >
+                  <div class="cabinet-fs-subrow-main">
+                    <div class="cabinet-fs-subrow-name" x-text="entry.name"></div>
+                    <div class="cabinet-fs-subrow-meta mono">
+                      <span x-text="entry.code"></span>
+                      <span x-show="entry.itemCount > 0" x-text="'· ' + entry.itemCount"></span>
+                    </div>
+                  </div>
+
+                  <div class="cabinet-fs-subrow-right">
+                    <template x-if="entry.status === 'mapped'">
+                      <span class="badge badge-ok cabinet-status-pill mono">✓ {{ t("locations.cabinet_mapped_badge") }}</span>
+                    </template>
+                    <template x-if="entry.status === 'new'">
+                      <span class="badge cabinet-status-pill cabinet-status-new mono">+ {{ t("locations.cabinet_status_new") }}</span>
+                    </template>
+                    <template x-if="entry.status === 'unmapped'">
+                      <div style="display: inline-flex; align-items: center; gap: 4px;">
+                        {% if can('location:manage') %}
+                          <template x-if="activeBox">
+                            <button
+                              type="button"
+                              class="btn cabinet-mini-assign-btn"
+                              @click.stop="assignChildToActiveBox(entry.childId)"
+                              title="{{ t('locations.cabinet_assign_to_active') }}"
+                            >{{ t("locations.cabinet_assign_to_active") }}</button>
+                          </template>
+                        {% endif %}
+                        <span class="badge cabinet-status-pill cabinet-status-unmapped mono">○ {{ t("locations.cabinet_status_unmapped") }}</span>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <template x-if="filteredSidebarEntries.length === 0">
+                <p class="cabinet-fs-empty-hint">{{ t("locations.cabinet_list_empty") }}</p>
+              </template>
+            </div>
+          </div>
+        </aside>
       </div>
-    </template>
+    </div>
   {% else %}
     <div class="wb-empty-state" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
       <span style="display: inline-flex; align-items: center; gap: 8px;">
