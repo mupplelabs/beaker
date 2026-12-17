@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
 
-from sqlalchemy import Column, Enum as SAEnum, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Column, Enum as SAEnum, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.models.user import User
@@ -484,4 +484,26 @@ class ProjectSnapshot(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class AssistantMessage(SQLModel, table=True):
+    __tablename__ = "assistant_messages"
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    role: str = Field(max_length=24, index=True)
+    content: str = Field(default="", sa_column=Column(Text, nullable=False))
+    tool_calls_json: dict[str, Any] | list[Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
     created_at: datetime = Field(default_factory=utcnow, index=True)

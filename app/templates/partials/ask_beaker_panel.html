@@ -22,16 +22,20 @@
         </span>
       {% endif %}
     </div>
-    <button
-      type="button"
-      class="btn btn-icon-compact wb-touch-btn-icon"
-      @click="clearChat()"
-      x-show="messages.length > 0"
-      title="{{ t('assistant.clear_chat') }}"
-      aria-label="{{ t('assistant.clear_chat') }}"
-    >
-      {{ icon("rotate-ccw", size=15) }}
-    </button>
+    {% if not hide_panel_clear_btn %}
+      <button
+        type="button"
+        class="btn btn-icon-compact wb-touch-btn-icon"
+        data-confirm-msg="{{ t('assistant.clear_chat_confirm') }}"
+        @click="clearChat($el.dataset.confirmMsg)"
+        x-show="messages.length > 0"
+        :disabled="sending"
+        title="{{ t('assistant.clear_chat') }}"
+        aria-label="{{ t('assistant.clear_chat') }}"
+      >
+        {{ icon("trash", size=15) }}
+      </button>
+    {% endif %}
   </div>
 
   <div class="assistant-messages" x-ref="scrollBox">
@@ -66,7 +70,12 @@
     <template x-for="(msg, mIdx) in messages" :key="mIdx">
       <div class="assistant-msg" :class="msg.role === 'user' ? 'assistant-msg-user' : 'assistant-msg-bot'">
         <div class="assistant-msg-bubble">
-          <div class="assistant-msg-text" x-text="msg.content"></div>
+          <template x-if="msg.role === 'assistant'">
+            <div class="assistant-message-body" x-html="renderMarkdown(msg.content)"></div>
+          </template>
+          <template x-if="msg.role !== 'assistant'">
+            <div class="assistant-msg-text" x-text="msg.content"></div>
+          </template>
 
           <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
             <div class="assistant-tool-pills">

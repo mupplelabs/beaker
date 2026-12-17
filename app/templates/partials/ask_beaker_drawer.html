@@ -29,12 +29,30 @@
         {{ t("assistant.drawer_subtitle") }}
       </p>
     </div>
-    <button type="button" class="btn btn-icon-compact wb-touch-btn-icon" @click="closeAssistantDrawer()" aria-label="{{ t('common.close') }}">
-      {{ icon("x", size=18) }}
-    </button>
+    <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;" x-data="beakerAssistant()">
+      <button
+        type="button"
+        class="btn btn-sm wb-touch-btn"
+        x-show="messages.length > 0"
+        x-cloak
+        :disabled="sending"
+        data-confirm-msg="{{ t('assistant.clear_chat_confirm') }}"
+        @click="clearChat($el.dataset.confirmMsg)"
+        title="{{ t('assistant.clear_chat') }}"
+        aria-label="{{ t('assistant.clear_chat') }}"
+        data-testid="assistant-clear-history-btn"
+      >
+        {{ icon("trash", size=14) }}
+        <span>{{ t("assistant.clear_chat") }}</span>
+      </button>
+      <button type="button" class="btn btn-icon-compact wb-touch-btn-icon" @click="closeAssistantDrawer()" aria-label="{{ t('common.close') }}">
+        {{ icon("x", size=18) }}
+      </button>
+    </div>
   </div>
 
   <div class="slide-drawer-body slide-drawer-body-flush">
+    {% set hide_panel_clear_btn = true %}
     {% include "partials/ask_beaker_panel.html" %}
   </div>
 </aside>

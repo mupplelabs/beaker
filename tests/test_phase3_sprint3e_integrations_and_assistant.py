@@ -1100,3 +1100,542 @@ async def test_ask_beaker_composer_sr_only_x_id_and_reactive_store(
             assert proc.returncode == 0, f"Node reactivity check failed: {proc.stderr}"
     finally:
         await dispose_engine()
+
+
+async def test_ask_beaker_gfm_markdown_rendering_xss_and_table_styles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify offline XSS-safe GFM Markdown rendering in Ask Beaker (assistant x-html vs user x-text)
+    and compact typography/table styles in beaker.css.
+    """
+    import re
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    css_text = (repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    panel_tpl = (repo_root / "app" / "templates" / "partials" / "ask_beaker_panel.html").read_text(
+        encoding="utf-8"
+    )
+
+    # 1. Template checks: assistant uses x-html="renderMarkdown(msg.content)", user remains x-text="msg.content"
+    assert 'msg.role === \'assistant\'' in panel_tpl
+    assert 'class="assistant-message-body" x-html="renderMarkdown(msg.content)"' in panel_tpl
+    assert 'msg.role !== \'assistant\'' in panel_tpl
+    assert 'class="assistant-msg-text" x-text="msg.content"' in panel_tpl
+
+    # 2. CSS checks: .assistant-message-body typography & responsive GFM table styles
+    assert ".assistant-message-body" in css_text
+    table_wrap_match = re.search(
+        r"\.assistant-message-body\s+\.assistant-table-wrap\s*\{([^}]*)\}", css_text
+    )
+    assert table_wrap_match is not None
+    assert "overflow-x: auto" in table_wrap_match.group(1)
+
+    table_match = re.search(r"\.assistant-message-body\s+table\s*\{([^}]*)\}", css_text)
+    assert table_match is not None
+    table_css = table_match.group(1)
+    assert "width: 100%" in table_css
+    assert "border-collapse: collapse" in table_css
+    assert "font-size: 0.8125rem" in table_css
+
+    cell_match = re.search(
+        r"\.assistant-message-body\s+th,\s*\.assistant-message-body\s+td\s*\{([^}]*)\}",
+        css_text,
+    )
+    assert cell_match is not None
+    assert "border: 1px solid" in cell_match.group(1)
+
+    # 3. Verify rendered page includes updated Ask Beaker panels (Drawer + Workbench Tools Tab) with zero CDNs
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/")
+            assert resp.status_code == 200
+            html = resp.text
+        assert html.count('x-html="renderMarkdown(msg.content)"') >= 2
+        assert html.count('x-text="msg.content"') >= 2
+        assert "cdn.jsdelivr.net" not in html
+        assert "unpkg.com" not in html
+    finally:
+        await dispose_engine()
+
+    # 4. Node VM tests for renderMarkdown() GFM features & XSS safety
+    if shutil.which("node"):
+        node_script = r"""
+(() => {
+  const fs = require("fs");
+  const vm = require("vm");
+  const jsSrc = fs.readFileSync("app/static/js/beaker.js", "utf8");
+  let alpineInitCb = null;
+  const registered = {};
+  const ctx = {
+    console,
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    window: { location: { pathname: "/" }, matchMedia: () => ({ matches: false }), addEventListener() {} },
+    document: {
+      body: { getAttribute: () => null },
+      addEventListener(ev, cb) { if (ev === "alpine:init") alpineInitCb = cb; },
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    Alpine: {
+      reactive: (o) => o,
+      data(name, factory) { registered[name] = factory; },
+    },
+  };
+  ctx.window.document = ctx.document;
+  ctx.window.localStorage = ctx.localStorage;
+  vm.runInNewContext(jsSrc, ctx);
+  alpineInitCb();
+  const inst = registered.beakerAssistant();
+
+  const mdSample = [
+    "### Inventory ESP32_S3_DEVKIT",
+    "Line one with **bold**, *italic*, `3.3V`, [Item](/items/42), and [Docs](https://example.com/esp32.pdf).",
+    "Line two after break.",
+    "",
+    "| Board | Quantity | Pin |",
+    "| :--- | ---: | :---: |",
+    "| **ESP32-S3** | `12` | `SDA | 21` |",
+    "| Nano \\| Rev3 | 4 | A4 |",
+    "",
+    "- **Point A** with `GPIO0`",
+    "- Point B",
+    "",
+    "1. Step one",
+    "   - Sub-item",
+    "2. Step two",
+    "",
+    "```cpp",
+    "const int PIN = 21; // <script>alert(1)</script>",
+    "```",
+  ].join("\n");
+
+  const html = inst.renderMarkdown(mdSample);
+  const mustContain = [
+    "<h3>Inventory ESP32_S3_DEVKIT</h3>",
+    "<strong>bold</strong>",
+    "<em>italic</em>",
+    '<code class="mono">3.3V</code>',
+    '<a href="/items/42">Item</a>',
+    '<a href="https://example.com/esp32.pdf" target="_blank" rel="noopener noreferrer">Docs</a>',
+    "<br>Line two after break.</p>",
+    '<div class="assistant-table-wrap"><table><thead><tr><th style="text-align: left;">Board</th><th style="text-align: right;">Quantity</th><th style="text-align: center;">Pin</th></tr></thead>',
+    '<td style="text-align: center;"><code class="mono">SDA | 21</code></td>',
+    '<td style="text-align: left;">Nano | Rev3</td>',
+    '<ul><li><strong>Point A</strong> with <code class="mono">GPIO0</code></li><li>Point B</li></ul>',
+    "<ol><li>Step one<ul><li>Sub-item</li></ul></li><li>Step two</li></ol>",
+    '<pre><code class="mono" data-lang="cpp">const int PIN = 21; // &lt;script&gt;alert(1)&lt;/script&gt;</code></pre>',
+  ];
+  for (const expected of mustContain) {
+    if (!html.includes(expected)) {
+      throw new Error("Missing expected HTML fragment: " + expected + "\nGot:\n" + html);
+    }
+  }
+
+  // XSS & Alpine directive injection tests
+  const xssPayload = [
+    '<script>alert("xss")</script>',
+    '<img src=x onerror="alert(1)">',
+    '<div x-init="alert(2)" @click="alert(3)">evil</div>',
+    '[click](javascript:alert(4))',
+    '[data](data:text/html,<script>alert(5)</script>)',
+    '[proto](//evil.example/payload)',
+  ].join("\n");
+  const safeOut = inst.renderMarkdown(xssPayload);
+  const actualTags = safeOut.match(/<\/?[a-zA-Z][^>]*>/g) || [];
+  for (const tag of actualTags) {
+    if (tag !== "<p>" && tag !== "</p>" && tag !== "<br>") {
+      throw new Error("Unexpected HTML tag survived XSS sanitization: " + tag + "\nFull:\n" + safeOut);
+    }
+  }
+})();
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=commonjs", "-e", node_script],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Node markdown check failed: {proc.stderr}"
+
+
+def test_alembic_0019_assistant_messages_migration(tmp_path: Path) -> None:
+    """Verify `alembic upgrade head` creates `assistant_messages` table and indexes cleanly on SQLite."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    mig_db = tmp_path / "alembic_0019_check.db"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = f"sqlite+aiosqlite:///{mig_db}"
+
+    alembic_exe = Path(sys.executable).parent / "alembic"
+    base_cmd = [str(alembic_exe)] if alembic_exe.exists() else [sys.executable, "-m", "alembic"]
+    proc = subprocess.run(
+        [*base_cmd, "upgrade", "head"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"alembic upgrade head failed: {proc.stderr}\n{proc.stdout}"
+
+    conn = sqlite3.connect(str(mig_db))
+    try:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(assistant_messages)").fetchall()}
+        assert {"id", "user_id", "role", "content", "tool_calls_json", "created_at"}.issubset(cols)
+        idxs = {row[1] for row in conn.execute("PRAGMA index_list(assistant_messages)").fetchall()}
+        assert "ix_assistant_messages_user_id" in idxs
+        assert "ix_assistant_messages_created_at" in idxs
+    finally:
+        conn.close()
+
+
+@pytest.mark.asyncio
+async def test_assistant_history_persistence_disabled_and_local_user_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify server-side SQLite persistence across sessions/devices in AUTH_MODE=disabled
+    and strict per-user read/delete isolation in AUTH_MODE=local.
+    """
+    from app.models import AssistantMessage
+
+    # 1. AUTH_MODE=disabled: persists under default system user across separate clients (device switch)
+    app_dis, factory_dis, _ = await _setup_test_app(
+        tmp_path / "dis", monkeypatch, auth_mode="disabled"
+    )
+    try:
+        async with factory_dis() as session:
+            loc = await InventoryService.create_location(session, name="Drawer A1")
+            await InventoryService.create_item(
+                session,
+                plugin_type="electronics",
+                name="NE555P Timer IC",
+                storage_location_id=loc.id,
+                initial_quantity=15.0,
+                user_id=1,
+            )
+
+        async def _mock_driver_dis(messages, _tools, tool_runner, _cfg):
+            prompt = str(messages[-1]["content"])
+            if "NE555" in prompt:
+                await tool_runner("search_inventory", {"query": "NE555"})
+                return ("Found 15 pcs of **NE555P Timer IC** in Drawer A1.", 40, 18)
+            return (f"Echo: {prompt}", 12, 8)
+
+        AssistantService.set_test_overrides(llm_driver=_mock_driver_dis)
+
+        async with AsyncClient(transport=ASGITransport(app=app_dis), base_url="http://device1") as dev1:
+            empty_hist = await dev1.get("/api/assistant/history")
+            assert empty_hist.status_code == 200
+            assert empty_hist.json()["messages"] == []
+
+            chat_resp = await dev1.post(
+                "/api/assistant/chat",
+                json={"message": "Do we have NE555 in stock?"},
+            )
+            assert chat_resp.status_code == 200
+
+        # Simulate reload / second device reading the persisted history
+        async with AsyncClient(transport=ASGITransport(app=app_dis), base_url="http://device2") as dev2:
+            hist_resp = await dev2.get("/api/assistant/history")
+            assert hist_resp.status_code == 200
+            msgs = hist_resp.json()["messages"]
+            assert len(msgs) == 2
+            assert msgs[0]["role"] == "user"
+            assert msgs[0]["content"] == "Do we have NE555 in stock?"
+            assert msgs[1]["role"] == "assistant"
+            assert "NE555P Timer IC" in msgs[1]["content"]
+            assert any(tc["tool"] == "search_inventory" for tc in msgs[1]["tool_calls"])
+            assert any(c["source_type"] == "inventory" for c in msgs[1]["citations"])
+            assert msgs[1]["tool_calls_json"] is not None
+
+            del_resp = await dev2.delete("/api/assistant/history")
+            assert del_resp.status_code == 200
+            assert del_resp.json()["deleted"] == 2
+
+            after_del = await dev2.get("/api/assistant/history")
+            assert after_del.status_code == 200
+            assert after_del.json()["messages"] == []
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()
+
+    # 2. AUTH_MODE=local: strict user isolation for GET & DELETE /api/assistant/history
+    app_loc, factory_loc, _ = await _setup_test_app(
+        tmp_path / "loc", monkeypatch, auth_mode="local"
+    )
+    try:
+        async with factory_loc() as session:
+            roles = await AuthService.ensure_default_roles(session)
+            alice = await AuthService.create_user(
+                session,
+                username="alice_bench",
+                display_name="Alice",
+                role_id=int(roles["member"].id),
+                password="alice_password_123",
+            )
+            bob = await AuthService.create_user(
+                session,
+                username="bob_bench",
+                display_name="Bob",
+                role_id=int(roles["member"].id),
+                password="bob_password_123",
+            )
+            alice_id = int(alice.id)
+            bob_id = int(bob.id)
+
+        async def _mock_driver_loc(messages, _tools, _tool_runner, _cfg):
+            return (f"Reply to: {messages[-1]['content']}", 15, 10)
+
+        AssistantService.set_test_overrides(llm_driver=_mock_driver_loc)
+
+        async with (
+            AsyncClient(transport=ASGITransport(app=app_loc), base_url="http://alice") as c_alice,
+            AsyncClient(transport=ASGITransport(app=app_loc), base_url="http://bob") as c_bob,
+        ):
+            r_la = await c_alice.post(
+                "/auth/login",
+                data={"username": "alice_bench", "password": "alice_password_123"},
+            )
+            assert r_la.status_code in (200, 303)
+            r_lb = await c_bob.post(
+                "/auth/login",
+                data={"username": "bob_bench", "password": "bob_password_123"},
+            )
+            assert r_lb.status_code in (200, 303)
+
+            await c_alice.post("/api/assistant/chat", json={"message": "Alice secret project query"})
+            await c_bob.post("/api/assistant/chat", json={"message": "Bob resistor question"})
+
+            # Alice sees only Alice's 2 messages; Bob sees only Bob's 2 messages
+            h_alice = (await c_alice.get("/api/assistant/history")).json()["messages"]
+            h_bob = (await c_bob.get("/api/assistant/history")).json()["messages"]
+            assert len(h_alice) == 2
+            assert all(m["user_id"] == alice_id for m in h_alice)
+            assert "Alice secret project query" in h_alice[0]["content"]
+
+            assert len(h_bob) == 2
+            assert all(m["user_id"] == bob_id for m in h_bob)
+            assert "Bob resistor question" in h_bob[0]["content"]
+
+            # Bob clears his history -> Alice's history remains untouched in SQLite
+            d_bob = await c_bob.delete("/api/assistant/history")
+            assert d_bob.status_code == 200
+            assert d_bob.json()["deleted"] == 2
+            assert (await c_bob.get("/api/assistant/history")).json()["messages"] == []
+
+            h_alice_after = (await c_alice.get("/api/assistant/history")).json()["messages"]
+            assert len(h_alice_after) == 2
+            assert h_alice_after[0]["content"] == "Alice secret project query"
+
+            async with factory_loc() as session:
+                remaining = list((await session.execute(select(AssistantMessage))).scalars().all())
+                assert len(remaining) == 2
+                assert all(r.user_id == alice_id for r in remaining)
+    finally:
+        AssistantService.set_test_overrides(llm_driver=None)
+        await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_ask_beaker_drawer_history_load_close_keep_user_switch_and_clear_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Ask Beaker drawer header clear button, de/en i18n keys, keeping messages on close/ESC,
+    automatic history reload on user switch, and confirm-gated DELETE /api/assistant/history.
+    """
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    de_locale = json.loads((repo_root / "app" / "locales" / "de.json").read_text(encoding="utf-8"))
+    en_locale = json.loads((repo_root / "app" / "locales" / "en.json").read_text(encoding="utf-8"))
+
+    assert de_locale["assistant"]["clear_chat"] == "Verlauf löschen"
+    assert de_locale["assistant"]["clear_chat_confirm"]
+    assert en_locale["assistant"]["clear_chat"] == "Clear chat"
+    assert en_locale["assistant"]["clear_chat_confirm"]
+
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            client.cookies.set("beaker_locale", "en")
+            resp_en = await client.get("/")
+            assert resp_en.status_code == 200
+            assert 'data-testid="assistant-clear-history-btn"' in resp_en.text
+            assert "Clear chat" in resp_en.text
+            assert en_locale["assistant"]["clear_chat_confirm"] in resp_en.text
+
+            client.cookies.set("beaker_locale", "de")
+            resp_de = await client.get("/")
+            assert resp_de.status_code == 200
+            assert "Verlauf löschen" in resp_de.text
+            assert de_locale["assistant"]["clear_chat_confirm"] in resp_de.text
+    finally:
+        await dispose_engine()
+
+    if shutil.which("node"):
+        node_script = """
+(async () => {
+  const fs = require("fs");
+  const vm = require("vm");
+  const jsSrc = fs.readFileSync("app/static/js/beaker.js", "utf8");
+  let alpineInitCb = null;
+  const registered = {};
+  let currentUser = "alice";
+  let confirmResult = false;
+  const confirmCalls = [];
+  const apiCalls = [];
+  const serverHistories = {
+    alice: [
+      { id: 1, role: "user", content: "Check ESP32 stock", tool_calls: [], citations: [], proposed_actions: [] },
+      { id: 2, role: "assistant", content: "Found 8 modules.", tool_calls: [{ tool: "search_inventory" }], citations: [{ source_type: "inventory", title: "ESP32", url: "/items/7" }], proposed_actions: [] },
+    ],
+    bob: [
+      { id: 3, role: "user", content: "Bob question", tool_calls: [], citations: [], proposed_actions: [] },
+    ],
+  };
+
+  function makeReactive(obj) {
+    if (!obj || typeof obj !== "object" || obj.__isProxy) return obj;
+    return new Proxy(obj, {
+      get(t, k, r) {
+        if (k === "__isProxy") return true;
+        const v = Reflect.get(t, k, r);
+        return (v && typeof v === "object") ? makeReactive(v) : v;
+      },
+      set(t, k, v, r) { return Reflect.set(t, k, v, r); }
+    });
+  }
+
+  const ctx = {
+    console,
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    window: {
+      location: { pathname: "/" },
+      innerWidth: 1280,
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+      confirm(msg) {
+        confirmCalls.push(msg);
+        return confirmResult;
+      },
+    },
+    document: {
+      body: {
+        getAttribute(attr) {
+          if (attr === "data-current-user") return currentUser;
+          return null;
+        },
+      },
+      addEventListener(ev, cb) { if (ev === "alpine:init") alpineInitCb = cb; },
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    Alpine: {
+      reactive: makeReactive,
+      data(name, factory) { registered[name] = factory; },
+    },
+    fetch: async (url, opts = {}) => {
+      const method = (opts.method || "GET").toUpperCase();
+      apiCalls.push({ method, url, user: currentUser });
+      if (url === "/api/assistant/history" && method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, messages: serverHistories[currentUser] || [] }),
+        };
+      }
+      if (url === "/api/assistant/history" && method === "DELETE") {
+        serverHistories[currentUser] = [];
+        return { ok: true, status: 200, json: async () => ({ ok: true, deleted: 2 }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  };
+  ctx.window.document = ctx.document;
+  ctx.window.localStorage = ctx.localStorage;
+  vm.runInNewContext(jsSrc, ctx);
+  alpineInitCb();
+
+  const shell = registered.appShell(false, "", false);
+  const drawerHeaderAssist = registered.beakerAssistant();
+  const panelAssist = registered.beakerAssistant();
+  drawerHeaderAssist.$nextTick = (fn) => fn();
+  panelAssist.$nextTick = (fn) => fn();
+  drawerHeaderAssist.$refs = {};
+  panelAssist.$refs = {};
+
+  // 1. Multiple instances initializing deduplicate GET /api/assistant/history to 1 call
+  await Promise.all([drawerHeaderAssist.loadHistory(), panelAssist.loadHistory()]);
+  const getCalls1 = apiCalls.filter((c) => c.method === "GET" && c.url === "/api/assistant/history");
+  if (getCalls1.length !== 1) {
+    throw new Error("Expected 1 deduplicated GET /api/assistant/history, got " + getCalls1.length);
+  }
+  if (panelAssist.messages.length !== 2 || panelAssist.messages[1].tool_calls[0].tool !== "search_inventory") {
+    throw new Error("History messages and tool_calls not restored");
+  }
+
+  // 2. Opening & closing drawer via closeAssistantDrawer() (x / backdrop) and Escape keeps messages intact
+  shell.openAssistantDrawer();
+  if (shell.assistantDrawerOpen !== true) throw new Error("Drawer should open");
+  shell.closeAssistantDrawer();
+  if (shell.assistantDrawerOpen !== false || panelAssist.messages.length !== 2) {
+    throw new Error("Closing drawer via x/backdrop must keep messages");
+  }
+  shell.openAssistantDrawer();
+  shell.onGlobalKeydown({ key: "Escape" });
+  if (shell.assistantDrawerOpen !== false || panelAssist.messages.length !== 2) {
+    throw new Error("Closing drawer via ESC must keep messages");
+  }
+
+  // 3. Cancelling confirm() aborts DELETE and preserves messages
+  confirmResult = false;
+  const clearedCancel = await drawerHeaderAssist.clearChat("Delete your entire Ask Beaker chat history?");
+  if (clearedCancel !== false || panelAssist.messages.length !== 2) {
+    throw new Error("Cancelled confirm should not clear messages");
+  }
+  if (apiCalls.some((c) => c.method === "DELETE")) {
+    throw new Error("Cancelled confirm must not send DELETE");
+  }
+
+  // 4. Accepting confirm() sends DELETE /api/assistant/history and empties messages
+  confirmResult = true;
+  const clearedOk = await drawerHeaderAssist.clearChat("Delete your entire Ask Beaker chat history?");
+  if (clearedOk !== true || panelAssist.messages.length !== 0) {
+    throw new Error("Accepted confirm should clear messages so starter prompts reappear");
+  }
+  if (confirmCalls.length !== 2) {
+    throw new Error("Expected window.confirm to be invoked twice");
+  }
+
+  // 5. Switching user reloads the new user's isolated history on openAssistantDrawer()
+  currentUser = "bob";
+  shell.openAssistantDrawer();
+  await panelAssist.loadHistory();
+  if (panelAssist.messages.length !== 1 || panelAssist.messages[0].content !== "Bob question") {
+    throw new Error("User switch did not load Bob's history");
+  }
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=commonjs", "-e", node_script],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Node drawer history test failed: {proc.stderr}"

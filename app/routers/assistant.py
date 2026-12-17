@@ -39,6 +39,34 @@ class AssistantConfirmRequest(BaseModel):
     confirm_token: str = Field(..., min_length=10, max_length=8192)
 
 
+def _ensure_assistant_read_access(current_user: CurrentUserContext) -> None:
+    if not current_user.has_any_permission("item:read", "wiki:read"):
+        raise HTTPException(
+            status_code=403,
+            detail="Missing required permission: item:read or wiki:read",
+        )
+
+
+@router.get("/api/assistant/history")
+async def assistant_history_get_api(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    messages = await AssistantService.list_history(session, current_user)
+    return JSONResponse(content={"ok": True, "messages": messages})
+
+
+@router.delete("/api/assistant/history")
+async def assistant_history_clear_api(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    deleted = await AssistantService.clear_history(session, current_user)
+    return JSONResponse(content={"ok": True, "deleted": deleted})
+
+
 @router.post("/api/assistant/chat")
 async def assistant_chat_api(
     body: AssistantChatRequest,
@@ -46,11 +74,7 @@ async def assistant_chat_api(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
-    if not current_user.has_any_permission("item:read", "wiki:read"):
-        raise HTTPException(
-            status_code=403,
-            detail="Missing required permission: item:read or wiki:read",
-        )
+    _ensure_assistant_read_access(current_user)
     locale = body.locale or await _resolve_view_locale(request, session, current_user)
     try:
         outcome = await AssistantService.chat(

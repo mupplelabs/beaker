@@ -1369,6 +1369,9 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.toolsDrawerOpen = true;
+      if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
+        window.beakerEnsureAssistantHistory();
+      }
     },
 
     closeToolsDrawer() {
@@ -1382,6 +1385,9 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.assistantDrawerOpen = true;
+      if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
+        window.beakerEnsureAssistantHistory();
+      }
     },
 
     closeAssistantDrawer() {
@@ -11981,17 +11987,548 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Beaker Workshop Assistant Controller (Shared State for Global Drawer & Workbench Tab)
   // -----------------------------------------------------------------------
+  function escapeAssistantHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function isSafeAssistantHref(rawUrl) {
+    const url = String(rawUrl || "").trim();
+    if (!url) return false;
+    const cleaned = url.replace(/[\u0000-\u0020\u007f]+/g, "").toLowerCase();
+    if (!cleaned || cleaned.startsWith("//")) return false;
+    if (
+      cleaned.startsWith("http://") ||
+      cleaned.startsWith("https://") ||
+      cleaned.startsWith("mailto:") ||
+      cleaned.startsWith("/") ||
+      cleaned.startsWith("#") ||
+      cleaned.startsWith("./") ||
+      cleaned.startsWith("../")
+    ) {
+      return true;
+    }
+    const schemePart = cleaned.split(/[/?#]/)[0];
+    return !schemePart.includes(":");
+  }
+
+  function formatAssistantEmphasis(escapedText) {
+    return escapedText
+      .replace(/\*\*\*([^\n]+?)\*\*\*/g, "<strong><em>$1</em></strong>")
+      .replace(/\*\*([^\n]+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^A-Za-z0-9_])__([^\n]+?)__(?![A-Za-z0-9_])/g, "$1<strong>$2</strong>")
+      .replace(/~~([^\n]+?)~~/g, "<del>$1</del>")
+      .replace(/\*([^*\n]+?)\*/g, "<em>$1</em>")
+      .replace(/(^|[^A-Za-z0-9_])_([^_\n]+?)_(?![A-Za-z0-9_])/g, "$1<em>$2</em>");
+  }
+
+  function renderAssistantWikilink(rawInner) {
+    const inner = String(rawInner || "").trim();
+    if (!inner) return escapeAssistantHtml(`[[${rawInner}]]`);
+    const pipeIdx = inner.indexOf("|");
+    const targetPart = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
+    const labelPart = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : "").trim();
+    const entityMatch = targetPart.match(/^(item|project|location|loc):(\d+)$/i);
+    if (entityMatch) {
+      const kind = entityMatch[1].toLowerCase();
+      const id = entityMatch[2];
+      const routePrefix =
+        kind === "item" ? "/items/" : kind === "project" ? "/projects/" : "/locations/";
+      const lbl = escapeAssistantHtml(labelPart || `${kind}:${id}`);
+      return `<a href="${routePrefix}${id}">${lbl}</a>`;
+    }
+    if (/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(targetPart) && !targetPart.includes("..")) {
+      const slug = targetPart.toLowerCase().replace(/\s+/g, "-");
+      const lbl = escapeAssistantHtml(labelPart || targetPart);
+      return `<a href="/wiki/${escapeAssistantHtml(slug)}">${lbl}</a>`;
+    }
+    return escapeAssistantHtml(`[[${inner}]]`);
+  }
+
+  function renderAssistantInline(rawLine) {
+    const placeholders = [];
+    function stash(safeHtml) {
+      const idx = placeholders.length;
+      placeholders.push(safeHtml);
+      return `\u0000PH${idx}\u0000`;
+    }
+
+    let work = String(rawLine == null ? "" : rawLine).replace(/\u0000/g, "");
+
+    // 1. Stash inline code spans first so inner symbols/brackets remain literal
+    work = work.replace(/(`+)([^`\n]+?)\1/g, (_m, _ticks, code) =>
+      stash(`<code class="mono">${escapeAssistantHtml(code)}</code>`)
+    );
+
+    // 2. Stash LMWiki [[...]] entity/page links
+    work = work.replace(/\[\[([^\[\]\n]+?)\]\]/g, (_m, inner) =>
+      stash(renderAssistantWikilink(inner))
+    );
+
+    // 3. Stash safe Markdown links [label](url "optional title")
+    work = work.replace(
+      /\[([^\[\]\n]+?)\]\(([^\s()]+(?:\([^\s()]*\)[^\s()]*)*)(?:\s+"([^"\n]*)")?\)/g,
+      (full, rawLabel, rawHref, rawTitle) => {
+        const hrefTrimmed = String(rawHref || "").trim();
+        if (!isSafeAssistantHref(hrefTrimmed)) {
+          return full;
+        }
+        const safeHref = escapeAssistantHtml(hrefTrimmed);
+        const titleAttr = rawTitle ? ` title="${escapeAssistantHtml(rawTitle)}"` : "";
+        const extAttrs = /^https?:\/\//i.test(hrefTrimmed)
+          ? ' target="_blank" rel="noopener noreferrer"'
+          : "";
+        const labelHtml = formatAssistantEmphasis(escapeAssistantHtml(rawLabel));
+        return stash(`<a href="${safeHref}"${titleAttr}${extAttrs}>${labelHtml}</a>`);
+      }
+    );
+
+    // 4. Escape all remaining HTML before applying inline emphasis tags
+    work = formatAssistantEmphasis(escapeAssistantHtml(work));
+
+    // 5. Restore stashed HTML fragments in reverse order
+    for (let k = placeholders.length - 1; k >= 0; k--) {
+      work = work.split(`\u0000PH${k}\u0000`).join(placeholders[k]);
+    }
+    return work;
+  }
+
+  function splitAssistantTableRow(line) {
+    let s = String(line || "").trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+    const cells = [];
+    let cur = "";
+    let i = 0;
+    let tickRun = 0;
+    while (i < s.length) {
+      const ch = s[i];
+      if (ch === "\\" && i + 1 < s.length && (s[i + 1] === "|" || s[i + 1] === "\\" || s[i + 1] === "`")) {
+        if (tickRun === 0 && s[i + 1] === "|") {
+          cur += "|";
+          i += 2;
+          continue;
+        }
+        cur += ch + s[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        let run = 1;
+        while (i + run < s.length && s[i + run] === "`") run++;
+        if (tickRun === 0) {
+          tickRun = run;
+        } else if (tickRun === run) {
+          tickRun = 0;
+        }
+        cur += s.slice(i, i + run);
+        i += run;
+        continue;
+      }
+      if (ch === "|" && tickRun === 0) {
+        cells.push(cur.trim());
+        cur = "";
+        i++;
+        continue;
+      }
+      cur += ch;
+      i++;
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function isAssistantTableDivider(line) {
+    const s = String(line || "").trim();
+    if (!s.includes("|")) return false;
+    const cells = splitAssistantTableRow(s);
+    if (!cells.length) return false;
+    if (!s.startsWith("|") && !s.endsWith("|") && cells.length < 2) return false;
+    return cells.every((c) => /^:?-+:?$/.test(c));
+  }
+
+  function parseAssistantTableAlignments(dividerLine) {
+    return splitAssistantTableRow(dividerLine).map((c) => {
+      const left = c.startsWith(":");
+      const right = c.endsWith(":");
+      if (left && right) return "center";
+      if (right) return "right";
+      if (left) return "left";
+      return "";
+    });
+  }
+
+  function isAssistantHr(stripped) {
+    return /^(-{3,}|\*{3,}|_{3,})$/.test(stripped);
+  }
+
+  function matchAssistantListLine(line) {
+    const raw = String(line || "");
+    if (isAssistantHr(raw.trim())) return null;
+    const m = raw.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    if (!m) return null;
+    const isOrdered = /^\d+[.)]$/.test(m[2]);
+    return {
+      indent: m[1].replace(/\t/g, "  ").length,
+      isOrdered,
+      startNum: isOrdered ? parseInt(m[2], 10) : 1,
+      content: m[3],
+    };
+  }
+
+  function isAssistantBlockBoundary(lines, idx) {
+    const line = lines[idx];
+    const stripped = line.trim();
+    if (!stripped) return true;
+    if (/^(`{3,}|~{3,})/.test(stripped)) return true;
+    if (stripped.startsWith(">")) return true;
+    if (/^#{1,6}(?:\s|$)/.test(stripped)) return true;
+    if (isAssistantHr(stripped)) return true;
+    if (line.includes("|") && idx + 1 < lines.length && isAssistantTableDivider(lines[idx + 1])) {
+      return true;
+    }
+    return false;
+  }
+
+  function parseAssistantList(lines, startIdx, baseIndent) {
+    const first = matchAssistantListLine(lines[startIdx]);
+    if (!first) return { html: "", nextIdx: startIdx + 1 };
+    const listIsOrdered = first.isOrdered;
+    const startAttr = listIsOrdered && first.startNum !== 1 ? ` start="${first.startNum}"` : "";
+    const tag = listIsOrdered ? "ol" : "ul";
+    const items = [];
+    let i = startIdx;
+    const n = lines.length;
+
+    while (i < n) {
+      const m = matchAssistantListLine(lines[i]);
+      if (!m || m.indent < baseIndent) break;
+      if (m.indent === baseIndent && m.isOrdered !== listIsOrdered) break;
+      if (m.indent > baseIndent) {
+        const nestedDirect = parseAssistantList(lines, i, m.indent);
+        if (items.length > 0) {
+          items[items.length - 1] += nestedDirect.html;
+        } else {
+          items.push(nestedDirect.html);
+        }
+        i = nestedDirect.nextIdx;
+        continue;
+      }
+
+      const taskMatch = m.content.match(/^\[([ xX])\](?:\s+(.*))?$/);
+      let itemHtml = "";
+      if (taskMatch) {
+        const checkedAttr = taskMatch[1].toLowerCase() === "x" ? " checked" : "";
+        itemHtml = `<input type="checkbox" disabled${checkedAttr}> ${renderAssistantInline(taskMatch[2] || "")}`;
+      } else {
+        itemHtml = renderAssistantInline(m.content);
+      }
+      i++;
+
+      while (i < n) {
+        const curTrim = lines[i].trim();
+        if (!curTrim) {
+          if (i + 1 < n && lines[i + 1].trim()) {
+            const lookahead = matchAssistantListLine(lines[i + 1]);
+            if (
+              lookahead &&
+              lookahead.indent >= baseIndent &&
+              (lookahead.indent > baseIndent || lookahead.isOrdered === listIsOrdered)
+            ) {
+              i++;
+              continue;
+            }
+          }
+          break;
+        }
+        if (isAssistantBlockBoundary(lines, i)) break;
+        const subMatch = matchAssistantListLine(lines[i]);
+        if (subMatch) {
+          if (subMatch.indent > baseIndent) {
+            const subList = parseAssistantList(lines, i, subMatch.indent);
+            itemHtml += subList.html;
+            i = subList.nextIdx;
+            continue;
+          }
+          break;
+        }
+        const rawIndent = (lines[i].match(/^(\s*)/)?.[1] || "").replace(/\t/g, "  ").length;
+        if (rawIndent > baseIndent) {
+          itemHtml += `<br>${renderAssistantInline(curTrim)}`;
+          i++;
+          continue;
+        }
+        break;
+      }
+
+      items.push(`<li>${itemHtml}</li>`);
+    }
+
+    return {
+      html: `<${tag}${startAttr}>${items.join("")}</${tag}>`,
+      nextIdx: i,
+    };
+  }
+
+  function renderAssistantMarkdown(rawBody) {
+    if (rawBody == null) return "";
+    const normalized = String(rawBody).replace(/\r\n?/g, "\n").replace(/\u0000/g, "");
+    if (!normalized.trim()) return "";
+
+    const lines = normalized.split("\n");
+    const out = [];
+    let i = 0;
+    const n = lines.length;
+
+    while (i < n) {
+      const line = lines[i];
+      const stripped = line.trim();
+
+      if (!stripped) {
+        i++;
+        continue;
+      }
+
+      // Fenced code block (``` or ~~~)
+      const fenceMatch = stripped.match(/^(`{3,}|~{3,})\s*([^\s`~]*).*$/);
+      if (fenceMatch) {
+        const fenceSeq = fenceMatch[1];
+        const fenceChar = fenceSeq[0];
+        const fenceLen = fenceSeq.length;
+        const rawLang = (fenceMatch[2] || "").trim();
+        const safeLang = /^[A-Za-z0-9_+#.-]+$/.test(rawLang) ? rawLang : "";
+        const codeLines = [];
+        i++;
+        const closeRe = new RegExp(`^\\s*\\${fenceChar}{${fenceLen},}\\s*$`);
+        while (i < n && !closeRe.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < n) i++;
+        const langAttr = safeLang ? ` data-lang="${escapeAssistantHtml(safeLang)}"` : "";
+        out.push(`<pre><code class="mono"${langAttr}>${escapeAssistantHtml(codeLines.join("\n"))}</code></pre>`);
+        continue;
+      }
+
+      // ATX Heading (# .. ######)
+      const headingMatch = stripped.match(/^(#{1,6})(?:\s+(.*?))?$/);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        const hText = (headingMatch[2] || "").replace(/\s+#+\s*$/, "").trim();
+        out.push(`<h${level}>${hText ? renderAssistantInline(hText) : ""}</h${level}>`);
+        i++;
+        continue;
+      }
+
+      // Horizontal rule
+      if (isAssistantHr(stripped)) {
+        out.push("<hr>");
+        i++;
+        continue;
+      }
+
+      // GFM Table
+      if (line.includes("|") && i + 1 < n && isAssistantTableDivider(lines[i + 1])) {
+        const headers = splitAssistantTableRow(line);
+        const aligns = parseAssistantTableAlignments(lines[i + 1]);
+        i += 2;
+        const rows = [];
+        while (
+          i < n &&
+          lines[i].trim() &&
+          lines[i].includes("|") &&
+          !/^\s*(`{3,}|~{3,})/.test(lines[i])
+        ) {
+          rows.push(splitAssistantTableRow(lines[i]));
+          i++;
+        }
+        const thHtml = headers
+          .map((h, colIdx) => {
+            const align = aligns[colIdx] ? ` style="text-align: ${aligns[colIdx]};"` : "";
+            return `<th${align}>${renderAssistantInline(h)}</th>`;
+          })
+          .join("");
+        const tbodyHtml = rows
+          .map((row) => {
+            const cells = [];
+            for (let colIdx = 0; colIdx < headers.length; colIdx++) {
+              const cellVal = colIdx < row.length ? row[colIdx] : "";
+              const align = aligns[colIdx] ? ` style="text-align: ${aligns[colIdx]};"` : "";
+              cells.push(`<td${align}>${renderAssistantInline(cellVal)}</td>`);
+            }
+            return `<tr>${cells.join("")}</tr>`;
+          })
+          .join("");
+        out.push(
+          `<div class="assistant-table-wrap"><table><thead><tr>${thHtml}</tr></thead><tbody>${tbodyHtml}</tbody></table></div>`
+        );
+        continue;
+      }
+
+      // Blockquote
+      if (stripped.startsWith(">")) {
+        const qLines = [];
+        while (i < n && lines[i].trim().startsWith(">")) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        out.push(`<blockquote>${qLines.map((ql) => renderAssistantInline(ql)).join("<br>")}</blockquote>`);
+        continue;
+      }
+
+      // Unordered or ordered list
+      const listMatch = matchAssistantListLine(line);
+      if (listMatch) {
+        const parsedList = parseAssistantList(lines, i, listMatch.indent);
+        out.push(parsedList.html);
+        i = parsedList.nextIdx;
+        continue;
+      }
+
+      // Standard paragraph (converting single newlines to <br>)
+      const pLines = [];
+      while (i < n && !isAssistantBlockBoundary(lines, i) && !matchAssistantListLine(lines[i])) {
+        pLines.push(renderAssistantInline(lines[i].trim()));
+        i++;
+      }
+      if (!pLines.length) {
+        pLines.push(renderAssistantInline(stripped));
+        i++;
+      }
+      out.push(`<p>${pLines.join("<br>")}</p>`);
+    }
+
+    return out.join("\n");
+  }
+
+  if (typeof window !== "undefined") {
+    window.beakerRenderMarkdown = renderAssistantMarkdown;
+  }
+
   const rawAssistantStore = {
     messages: [],
     draft: "",
     sending: false,
+    historyLoaded: false,
+    historyLoading: false,
+    loadedForUser: null,
   };
   const sharedAssistantStore =
     typeof Alpine.reactive === "function"
       ? Alpine.reactive(rawAssistantStore)
       : rawAssistantStore;
 
+  let assistantHistoryPromise = null;
+
+  function detectCurrentAssistantUserKey() {
+    if (
+      typeof document !== "undefined" &&
+      document.body &&
+      typeof document.body.getAttribute === "function"
+    ) {
+      const bodyUser = document.body.getAttribute("data-current-user");
+      if (bodyUser && String(bodyUser).trim()) {
+        return String(bodyUser).trim();
+      }
+    }
+    if (typeof window !== "undefined" && window.BEAKER_CURRENT_USER) {
+      return String(window.BEAKER_CURRENT_USER).trim();
+    }
+    return "__default__";
+  }
+
+  function normalizeAssistantHistoryMessage(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const role = raw.role === "assistant" ? "assistant" : "user";
+    const rawActions = Array.isArray(raw.proposed_actions) ? raw.proposed_actions : [];
+    const proposedActions = rawActions.map((a) => ({
+      ...a,
+      status: a && a.status ? a.status : "pending",
+      busy: false,
+    }));
+    return {
+      id: raw.id || null,
+      role,
+      content: String(raw.content || ""),
+      tool_calls: Array.isArray(raw.tool_calls) ? raw.tool_calls : [],
+      citations: Array.isArray(raw.citations) ? raw.citations : [],
+      proposed_actions: proposedActions,
+      created_at: raw.created_at || null,
+    };
+  }
+
+  async function ensureAssistantHistoryLoaded(opts = {}) {
+    const force = Boolean(opts && opts.force);
+    const userKey = detectCurrentAssistantUserKey();
+    if (
+      sharedAssistantStore.loadedForUser !== null &&
+      sharedAssistantStore.loadedForUser !== userKey
+    ) {
+      sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      sharedAssistantStore.historyLoaded = false;
+      assistantHistoryPromise = null;
+    }
+    if (
+      !force &&
+      sharedAssistantStore.historyLoaded &&
+      sharedAssistantStore.loadedForUser === userKey
+    ) {
+      return sharedAssistantStore.messages;
+    }
+    if (!force && assistantHistoryPromise) {
+      return assistantHistoryPromise;
+    }
+    sharedAssistantStore.historyLoading = true;
+    assistantHistoryPromise = (async () => {
+      try {
+        const resp = await fetch("/api/assistant/history", {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) {
+          return sharedAssistantStore.messages;
+        }
+        const data = await resp.json().catch(() => ({}));
+        const loaded = (Array.isArray(data.messages) ? data.messages : [])
+          .map(normalizeAssistantHistoryMessage)
+          .filter(Boolean);
+        if (sharedAssistantStore.messages.length === 0 || force) {
+          sharedAssistantStore.messages.splice(
+            0,
+            sharedAssistantStore.messages.length,
+            ...loaded
+          );
+        }
+        sharedAssistantStore.loadedForUser = userKey;
+        sharedAssistantStore.historyLoaded = true;
+      } catch (_err) {
+        // Keep current in-memory state if offline or unreachable
+      } finally {
+        sharedAssistantStore.historyLoading = false;
+        assistantHistoryPromise = null;
+      }
+      return sharedAssistantStore.messages;
+    })();
+    return assistantHistoryPromise;
+  }
+
+  if (typeof window !== "undefined") {
+    window.beakerEnsureAssistantHistory = ensureAssistantHistoryLoaded;
+  }
+
   Alpine.data("beakerAssistant", () => ({
+    init() {
+      this.loadHistory().then(() => {
+        if (sharedAssistantStore.messages.length > 0) {
+          this.scrollToBottom();
+        }
+      });
+    },
+
     get messages() {
       return sharedAssistantStore.messages;
     },
@@ -12007,6 +12544,17 @@ document.addEventListener("alpine:init", () => {
     set sending(val) {
       sharedAssistantStore.sending = val;
     },
+    get historyLoading() {
+      return sharedAssistantStore.historyLoading;
+    },
+
+    loadHistory(opts = {}) {
+      return ensureAssistantHistoryLoaded(opts);
+    },
+
+    renderMarkdown(content) {
+      return renderAssistantMarkdown(content);
+    },
 
     usePrompt(text) {
       if (this.sending) return;
@@ -12016,9 +12564,32 @@ document.addEventListener("alpine:init", () => {
       return this.sendMessage();
     },
 
-    clearChat() {
+    async clearChat(confirmMsg) {
+      if (this.sending) return false;
+      if (
+        confirmMsg !== false &&
+        typeof window !== "undefined" &&
+        typeof window.confirm === "function"
+      ) {
+        const promptText = String(confirmMsg || "").trim() || "Delete chat history?";
+        if (!window.confirm(promptText)) {
+          return false;
+        }
+      }
+      try {
+        const resp = await fetch("/api/assistant/history", {
+          method: "DELETE",
+          headers: { Accept: "application/json" },
+        });
+        if (!resp || !resp.ok) {
+          return false;
+        }
+      } catch (_err) {
+        return false;
+      }
       sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
       this.draft = "";
+      return true;
     },
 
     detectUiContext() {
@@ -12044,6 +12615,8 @@ document.addEventListener("alpine:init", () => {
       const text = String(this.draft || "").trim();
       if (!text || this.sending) return;
 
+      sharedAssistantStore.loadedForUser = detectCurrentAssistantUserKey();
+      sharedAssistantStore.historyLoaded = true;
       const history = sharedAssistantStore.messages.slice(-8).map((m) => ({
         role: m.role,
         content: m.content,

@@ -61,5 +61,5 @@ beaker/
 ## 5. Task Modes & Skill Policy (Strict Token Cap)
 Local skills under `.agents/skills/` are **NOT** to be invoked proactively.
 * **`[FIX]` Mode (Default for bugfixes):** Minimal-invasive fix only. Reproduce with 1 targeted test, fix root cause, verify in `.venv`, and **skip all UX skills and `SPEC.md` reads completely**.
-* **`[FEAT]` Mode (New screens/workflows only):** Invoke **at most 2 skills** (`ux-preflight`, `ux-flows`, or `ux-fix` only when requested).
+* **`[FEAT]` Mode (New screens/workflows only):** Do **not** invoke `ux-preflight`, `ux-flows`, or `ux-fix` automatically—only run them when explicitly requested in the prompt.
 * **Never** invoke `ux-figma-audit`, `ux-methods`, or `ux-justify` unless explicitly asked. Do **not** commit `.agents/`.

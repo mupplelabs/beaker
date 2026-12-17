@@ -21,11 +21,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import AiUsageLog, Item, RestockStatus, StorageLocation
+from app.models import AiUsageLog, AssistantMessage, Item, RestockStatus, StorageLocation, User
 from app.services.auth_service import CurrentUserContext
 from app.services.eseries_stock_service import ESeriesStockService
 from app.services.hardware_service import LocationHardwareService
@@ -1161,6 +1161,124 @@ class AssistantService:
         )
 
     @classmethod
+    async def _resolve_message_user_id(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> int | None:
+        raw_id = current_user.user.id
+        if raw_id is None or int(raw_id) <= 0:
+            return None
+        uid = int(raw_id)
+        existing = await session.get(User, uid)
+        return uid if existing is not None else None
+
+    @staticmethod
+    def _serialize_message(row: AssistantMessage) -> dict[str, Any]:
+        raw_meta = row.tool_calls_json
+        tool_calls: list[dict[str, Any]] = []
+        citations: list[dict[str, Any]] = []
+        proposed_actions: list[dict[str, Any]] = []
+        if isinstance(raw_meta, dict):
+            tool_calls = list(raw_meta.get("tool_calls") or [])
+            citations = list(raw_meta.get("citations") or [])
+            proposed_actions = list(raw_meta.get("proposed_actions") or [])
+        elif isinstance(raw_meta, list):
+            tool_calls = list(raw_meta)
+        return {
+            "id": row.id,
+            "user_id": row.user_id,
+            "role": row.role,
+            "content": row.content,
+            "tool_calls": tool_calls,
+            "citations": citations,
+            "proposed_actions": proposed_actions,
+            "tool_calls_json": raw_meta,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+
+    @classmethod
+    async def list_history(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cond = (
+            AssistantMessage.user_id.is_(None)
+            if eff_uid is None
+            else AssistantMessage.user_id == eff_uid
+        )
+        if limit > 0:
+            stmt = (
+                select(AssistantMessage)
+                .where(cond)
+                .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id.desc())
+                .limit(limit)
+            )
+            rows = list(reversed(list((await session.execute(stmt)).scalars().all())))
+        else:
+            stmt = (
+                select(AssistantMessage)
+                .where(cond)
+                .order_by(AssistantMessage.created_at.asc(), AssistantMessage.id.asc())
+            )
+            rows = list((await session.execute(stmt)).scalars().all())
+        return [cls._serialize_message(r) for r in rows]
+
+    @classmethod
+    async def clear_history(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+    ) -> int:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        cond = (
+            AssistantMessage.user_id.is_(None)
+            if eff_uid is None
+            else AssistantMessage.user_id == eff_uid
+        )
+        res = await session.execute(delete(AssistantMessage).where(cond))
+        await session.commit()
+        return int(res.rowcount or 0)
+
+    @classmethod
+    async def save_turn(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        user_message: str,
+        outcome: AssistantReply,
+    ) -> None:
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        meta_payload: dict[str, Any] | None = None
+        if outcome.tool_calls or outcome.citations or outcome.proposed_actions:
+            meta_payload = {
+                "tool_calls": outcome.tool_calls,
+                "citations": [c.to_dict() for c in outcome.citations],
+                "proposed_actions": [a.to_dict() for a in outcome.proposed_actions],
+            }
+        user_row = AssistantMessage(
+            user_id=eff_uid,
+            role="user",
+            content=user_message,
+            tool_calls_json=None,
+        )
+        session.add(user_row)
+        await session.flush()
+        assistant_row = AssistantMessage(
+            user_id=eff_uid,
+            role="assistant",
+            content=outcome.reply,
+            tool_calls_json=meta_payload,
+        )
+        session.add(assistant_row)
+        await session.commit()
+
+    @classmethod
     async def chat(
         cls,
         session: AsyncSession,
@@ -1170,6 +1288,7 @@ class AssistantService:
         history: list[dict[str, str]] | None = None,
         context: dict[str, Any] | None = None,
         locale: str = "en",
+        persist_history: bool = True,
     ) -> AssistantReply:
         clean_msg = (message or "").strip()
         if not clean_msg:
@@ -1184,8 +1303,15 @@ class AssistantService:
             web_search_on=assistant_cfg.can_web_search,
         )
 
+        effective_history = history
+        if not effective_history and persist_history:
+            try:
+                effective_history = await cls.list_history(session, current_user, limit=10)
+            except Exception:
+                effective_history = []
+
         messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-        for turn in (history or [])[-10:]:
+        for turn in (effective_history or [])[-10:]:
             if not isinstance(turn, dict):
                 continue
             r = str(turn.get("role") or "").strip().lower()
@@ -1259,7 +1385,7 @@ class AssistantService:
         except Exception:
             await session.rollback()
 
-        return AssistantReply(
+        outcome = AssistantReply(
             reply=reply_text.strip(),
             tool_calls=tool_trace,
             proposed_actions=proposed_actions,
@@ -1267,6 +1393,19 @@ class AssistantService:
             provider=llm_cfg.provider,
             model=llm_cfg.model,
         )
+        if persist_history:
+            try:
+                await cls.save_turn(
+                    session,
+                    current_user,
+                    user_message=clean_msg[:4000],
+                    outcome=outcome,
+                )
+            except Exception as exc:
+                logger.warning("Failed to persist assistant chat turn: %s", exc)
+                await session.rollback()
+
+        return outcome
 
     # -------------------------------------------------------- Provider Tool Loops
 
