@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
+from app.services.llm_service import _self_app_origin
 from app.database import dispose_engine, get_session_factory, init_db
 from app.routers import (
     api_router,
@@ -197,7 +198,11 @@ def create_app() -> FastAPI:
                     )
                 return RedirectResponse(url="/setup", status_code=303)
 
-        response = await call_next(request)
+        origin_tok = _self_app_origin.set(str(request.base_url))
+        try:
+            response = await call_next(request)
+        finally:
+            _self_app_origin.reset(origin_tok)
 
         # Avoid overwriting explicit Set-Cookie headers emitted by login/logout routes
         has_explicit_session_cookie = any(

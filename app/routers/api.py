@@ -1166,6 +1166,7 @@ async def update_llm_settings_api(
         model=body.model.strip(),
         api_key=body.api_key,
         clear_api_key=body.clear_api_key,
+        verify_ssl=body.verify_ssl,
         user_id=current_user.id,
     )
     return await SettingsService.get_public_admin_snapshot(session)
@@ -1173,6 +1174,7 @@ async def update_llm_settings_api(
 
 @router.post("/admin/llm/models")
 async def list_llm_provider_models_api(
+    request: Request,
     body: LLMModelsQueryRequest,
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -1183,6 +1185,8 @@ async def list_llm_provider_models_api(
         base_url=body.base_url,
         api_key=body.api_key,
         preferred_model=body.preferred_model,
+        verify_ssl=body.verify_ssl,
+        self_origin=str(request.base_url),
     )
     profiles = await SettingsService.get_all_llm_profiles_public(session)
     return {
@@ -1231,6 +1235,7 @@ async def update_kiosk_settings_api(
 
 @router.post("/admin/llm/test")
 async def test_llm_connection_api(
+    request: Request,
     body: LLMConnectionTestRequest,
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
@@ -1241,6 +1246,8 @@ async def test_llm_connection_api(
         base_url=body.base_url,
         model=body.model,
         api_key=body.api_key,
+        verify_ssl=body.verify_ssl,
+        self_origin=str(request.base_url),
     )
     return {
         "ok": outcome.ok,

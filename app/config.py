@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     llm_api_key: str = Field(default="not-needed", alias="LLM_API_KEY")
     llm_model: str = Field(default="qwen2.5-14b-instruct", alias="LLM_MODEL")
     llm_timeout_seconds: float = Field(default=30.0, alias="LLM_TIMEOUT_SECONDS")
+    llm_verify_ssl: bool = Field(default=True, alias="LLM_VERIFY_SSL")
 
     # Optional PartLens Coupling (Mandatory Zero-Dependency Default: false)
     partlens_enabled: bool = Field(default=False, alias="PARTLENS_ENABLED")

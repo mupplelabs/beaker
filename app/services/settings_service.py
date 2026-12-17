@@ -5,6 +5,7 @@ import re
 import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +77,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "llm.base_url",
         "llm.model",
         "llm.api_key",
+        "llm.verify_ssl",
+        "LLM_VERIFY_SSL",
         "llm.openai_compatible.base_url",
         "llm.openai_compatible.model",
         "llm.openai_compatible.api_key",
@@ -195,6 +198,37 @@ class ProviderLLMProfile:
     masked_api_key: str
 
 
+def normalize_llm_base_url(
+    raw_url: str | None,
+    fallback: str = "http://localhost:1234/v1",
+) -> str:
+    """Normalize an OpenAI-compatible base URL without rewriting http:// to https:// or allowing relative paths."""
+    fb = (fallback or "http://localhost:1234/v1").strip().rstrip("/")
+    if not fb or fb.startswith("/"):
+        fb = "http://localhost:1234/v1"
+    raw = (raw_url or "").strip()
+    if not raw or raw.startswith("/"):
+        return fb
+    if not re.match(r"^https?://", raw, flags=re.IGNORECASE):
+        raw = f"http://{raw}"
+    return raw.rstrip("/")
+
+
+def resolve_llm_ssl_verify(verify_ssl: bool, url: str | None = None) -> bool:
+    """Return the effective httpx `verify` boolean (`False` when disabled or for plain http:// / loopback)."""
+    if not verify_ssl:
+        return False
+    if url:
+        parsed = urlsplit(url.strip())
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme == "http":
+            return False
+        if host in ("localhost", "127.0.0.1", "::1", "host.docker.internal"):
+            return False
+    return True
+
+
 @dataclass
 class EffectiveLLMConfig:
     provider: LLMProviderName
@@ -205,6 +239,7 @@ class EffectiveLLMConfig:
     masked_api_key: str
     timeout_seconds: float
     auto_llm_on_empty_prescan: bool = True
+    verify_ssl: bool = True
 
 
 @dataclass
@@ -440,13 +475,13 @@ class SettingsService:
         active_prov = cls._resolve_active_provider(rows)
 
         # Base URL (relevant for openai_compatible, preserved cleanly across switches)
+        env_base = normalize_llm_base_url(env.llm_base_url, fallback="http://localhost:1234/v1")
         if "llm.openai_compatible.base_url" in rows and rows["llm.openai_compatible.base_url"].value_json:
-            base_url = str(rows["llm.openai_compatible.base_url"].value_json).strip()
+            base_url = normalize_llm_base_url(str(rows["llm.openai_compatible.base_url"].value_json), fallback=env_base)
         elif "llm.base_url" in rows and rows["llm.base_url"].value_json:
-            base_url = str(rows["llm.base_url"].value_json).strip()
+            base_url = normalize_llm_base_url(str(rows["llm.base_url"].value_json), fallback=env_base)
         else:
-            base_url = env.llm_base_url.strip()
-        base_url = base_url or "http://localhost:1234/v1"
+            base_url = env_base
 
         # Per-provider saved model with clean migration fallback
         prov_model_key = f"llm.{provider}.model"
@@ -526,6 +561,7 @@ class SettingsService:
         api_key: str | None = None,
         clear_api_key: bool = False,
         auto_llm_on_empty_prescan: bool | None = None,
+        verify_ssl: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveLLMConfig:
         prov: LLMProviderName = (
@@ -537,7 +573,10 @@ class SettingsService:
         existing_prof = cls._build_profile_from_rows(rows, prov)
 
         clean_model = (model or "").strip() or existing_prof.model or DEFAULT_PROVIDER_MODELS[prov]
-        clean_base_url = (base_url or "").strip() or existing_prof.base_url or "http://localhost:1234/v1"
+        clean_base_url = normalize_llm_base_url(
+            base_url,
+            fallback=existing_prof.base_url or "http://localhost:1234/v1",
+        )
 
         updates: dict[str, Any] = {
             "llm.provider": prov,
@@ -571,6 +610,8 @@ class SettingsService:
 
         if auto_llm_on_empty_prescan is not None:
             updates["capture.auto_llm_on_empty_prescan"] = bool(auto_llm_on_empty_prescan)
+        if verify_ssl is not None:
+            updates["llm.verify_ssl"] = bool(verify_ssl)
 
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_llm_config(session)
@@ -591,6 +632,17 @@ class SettingsService:
             if isinstance(auto_raw, bool)
             else str(auto_raw).strip().lower() not in ("false", "0", "no", "off")
         )
+        if "llm.verify_ssl" in rows:
+            verify_raw = rows["llm.verify_ssl"].value_json
+        elif "LLM_VERIFY_SSL" in rows:
+            verify_raw = rows["LLM_VERIFY_SSL"].value_json
+        else:
+            verify_raw = env.llm_verify_ssl
+        verify_ssl = (
+            verify_raw
+            if isinstance(verify_raw, bool)
+            else str(verify_raw).strip().lower() not in ("false", "0", "no", "off")
+        )
         return EffectiveLLMConfig(
             provider=provider,
             base_url=prof.base_url,
@@ -600,6 +652,7 @@ class SettingsService:
             masked_api_key=prof.masked_api_key,
             timeout_seconds=env.llm_timeout_seconds,
             auto_llm_on_empty_prescan=bool(auto_llm),
+            verify_ssl=bool(verify_ssl),
         )
 
     @classmethod
@@ -1316,6 +1369,7 @@ class SettingsService:
                 "llm.model": llm.model,
                 "llm.api_key": llm.masked_api_key,
                 "llm.has_api_key": llm.has_secret_key,
+                "llm.verify_ssl": llm.verify_ssl,
                 "capture.auto_llm_on_empty_prescan": llm.auto_llm_on_empty_prescan,
                 "label.default_format": kiosk.label_default_format,
                 "kiosk.default_theme": kiosk.kiosk_default_theme,

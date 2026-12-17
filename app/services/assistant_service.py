@@ -30,9 +30,15 @@ from app.services.auth_service import CurrentUserContext
 from app.services.eseries_stock_service import ESeriesStockService
 from app.services.hardware_service import LocationHardwareService
 from app.services.inventory_service import InventoryService
+from app.services.llm_service import is_self_app_origin_url
 from app.services.project_service import ProjectService
 from app.services.restock_service import RestockService
-from app.services.settings_service import EffectiveLLMConfig, SettingsService
+from app.services.settings_service import (
+    EffectiveLLMConfig,
+    SettingsService,
+    normalize_llm_base_url,
+    resolve_llm_ssl_verify,
+)
 from app.services.wiki_service import WikiAccessService, WikiIndexService, slugify_wiki_id
 
 logger = logging.getLogger(__name__)
@@ -786,8 +792,11 @@ class AssistantService:
             if not q:
                 return {"ok": False, "error": "empty_query"}
             try:
+                llm_cfg_ws = await SettingsService.get_effective_llm_config(session)
+                eff_ws_verify = resolve_llm_ssl_verify(llm_cfg_ws.verify_ssl, a_cfg.searxng_url)
                 async with httpx.AsyncClient(
                     timeout=WEB_SEARCH_TIMEOUT_SECONDS,
+                    verify=eff_ws_verify,
                     transport=cls._http_transport_override,
                 ) as client:
                     resp = await client.get(
@@ -1269,8 +1278,13 @@ class AssistantService:
         tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         cfg: EffectiveLLMConfig,
     ) -> tuple[str, int, int]:
-        base = (cfg.base_url or "http://localhost:1234/v1").rstrip("/")
+        base = normalize_llm_base_url(cfg.base_url, fallback="http://localhost:1234/v1")
+        if cls._http_transport_override is None and is_self_app_origin_url(base):
+            raise RuntimeError(
+                f"LLM_BASE_URL ({base}) points to Beaker's own HTTP server instead of an external LLM endpoint."
+            )
         url = f"{base}/chat/completions" if not base.endswith("/chat/completions") else base
+        eff_verify = resolve_llm_ssl_verify(cfg.verify_ssl, url)
         headers = {"Content-Type": "application/json"}
         if cfg.api_key and cfg.api_key != "not-needed":
             headers["Authorization"] = f"Bearer {cfg.api_key}"
@@ -1293,6 +1307,7 @@ class AssistantService:
 
         async with httpx.AsyncClient(
             timeout=cfg.timeout_seconds,
+            verify=eff_verify,
             transport=cls._http_transport_override,
         ) as client:
             for _round in range(MAX_TOOL_ROUNDS + 1):
@@ -1366,7 +1381,15 @@ class AssistantService:
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=cfg.api_key)
+        http_opts = (
+            None
+            if cfg.verify_ssl
+            else types.HttpOptions(
+                client_args={"verify": False},
+                async_client_args={"verify": False},
+            )
+        )
+        client = genai.Client(api_key=cfg.api_key, http_options=http_opts)
         fn_decls = [
             types.FunctionDeclaration(
                 name=t["name"],
@@ -1421,7 +1444,15 @@ class AssistantService:
     ) -> tuple[str, int, int]:
         import anthropic
 
-        client = anthropic.AsyncAnthropic(api_key=cfg.api_key, timeout=cfg.timeout_seconds)
+        http_client = httpx.AsyncClient(
+            timeout=cfg.timeout_seconds,
+            verify=bool(cfg.verify_ssl),
+        )
+        client = anthropic.AsyncAnthropic(
+            api_key=cfg.api_key,
+            timeout=cfg.timeout_seconds,
+            http_client=http_client,
+        )
         anth_tools = [
             {
                 "name": t["name"],
@@ -1435,40 +1466,43 @@ class AssistantService:
         ]
         total_p = 0
         total_c = 0
-        for _round in range(MAX_TOOL_ROUNDS + 1):
-            resp = await client.messages.create(
-                model=cfg.model,
-                max_tokens=1200,
-                system=sys_prompt,
-                messages=convo,  # type: ignore[arg-type]
-                tools=anth_tools if _round < MAX_TOOL_ROUNDS else anthropic.NOT_GIVEN,  # type: ignore[arg-type]
-            )
-            if getattr(resp, "usage", None):
-                total_p += int(getattr(resp.usage, "input_tokens", 0) or 0)
-                total_c += int(getattr(resp.usage, "output_tokens", 0) or 0)
-            tool_uses = [b for b in resp.content if getattr(b, "type", "") == "tool_use"]
-            text_blocks = [
-                str(getattr(b, "text", ""))
-                for b in resp.content
-                if getattr(b, "type", "") == "text"
-            ]
-            if not tool_uses:
-                return "\n".join(t for t in text_blocks if t), total_p, total_c
-            convo.append({"role": "assistant", "content": resp.content})
-            tool_results = []
-            for tu in tool_uses:
-                t_name = str(tu.name)
-                t_in = dict(tu.input) if isinstance(tu.input, dict) else {}
-                res = await tool_runner(t_name, t_in)
-                tool_results.append(
-                    {
-                        "type": "tool_result",
-                        "tool_use_id": tu.id,
-                        "content": json.dumps(res, ensure_ascii=False, default=str),
-                    }
+        try:
+            for _round in range(MAX_TOOL_ROUNDS + 1):
+                resp = await client.messages.create(
+                    model=cfg.model,
+                    max_tokens=1200,
+                    system=sys_prompt,
+                    messages=convo,  # type: ignore[arg-type]
+                    tools=anth_tools if _round < MAX_TOOL_ROUNDS else anthropic.NOT_GIVEN,  # type: ignore[arg-type]
                 )
-            convo.append({"role": "user", "content": tool_results})
-        return "", total_p, total_c
+                if getattr(resp, "usage", None):
+                    total_p += int(getattr(resp.usage, "input_tokens", 0) or 0)
+                    total_c += int(getattr(resp.usage, "output_tokens", 0) or 0)
+                tool_uses = [b for b in resp.content if getattr(b, "type", "") == "tool_use"]
+                text_blocks = [
+                    str(getattr(b, "text", ""))
+                    for b in resp.content
+                    if getattr(b, "type", "") == "text"
+                ]
+                if not tool_uses:
+                    return "\n".join(t for t in text_blocks if t), total_p, total_c
+                convo.append({"role": "assistant", "content": resp.content})
+                tool_results = []
+                for tu in tool_uses:
+                    t_name = str(tu.name)
+                    t_in = dict(tu.input) if isinstance(tu.input, dict) else {}
+                    res = await tool_runner(t_name, t_in)
+                    tool_results.append(
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tu.id,
+                            "content": json.dumps(res, ensure_ascii=False, default=str),
+                        }
+                    )
+                convo.append({"role": "user", "content": tool_results})
+            return "", total_p, total_c
+        finally:
+            await http_client.aclose()
 
     @staticmethod
     async def _offline_tool_fallback(

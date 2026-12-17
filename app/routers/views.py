@@ -2418,6 +2418,7 @@ async def save_capture_inspector_state_route(
 
 @router.get("/items/capture/llm-models")
 async def capture_list_llm_models_route(
+    request: Request,
     provider: str = "",
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("item:create")),
@@ -2430,6 +2431,7 @@ async def capture_list_llm_models_route(
     outcome = await LLMService.list_provider_models(
         session,
         provider=prov,  # type: ignore[arg-type]
+        self_origin=str(request.base_url),
     )
     return {
         "ok": True,
@@ -4102,6 +4104,10 @@ async def _admin_context(
 
     llm_cfg = await SettingsService.get_effective_llm_config(session)
     llm_profiles = await SettingsService.get_all_llm_profiles_public(session)
+    for _prov_key, _prof_dict in llm_profiles.items():
+        _prof_dict["initial_models"] = LLMService.get_initial_model_options(
+            _prov_key, str(_prof_dict.get("model") or "")
+        )
     llm_initial_models = LLMService.get_initial_model_options(llm_cfg.provider, llm_cfg.model)
     ai_telemetry = await LLMService.get_usage_telemetry(session) if is_sys_admin else None
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
@@ -4357,6 +4363,17 @@ async def legacy_data_portability_redirect(
     return RedirectResponse(url=f"/admin?{'&'.join(params)}", status_code=303)
 
 
+def _parse_optional_checkbox_bool(value: str, present_marker: str = "") -> bool | None:
+    if present_marker.strip().lower() in ("true", "1", "on", "yes"):
+        return value.strip().lower() in ("true", "1", "on", "yes")
+    clean = value.strip().lower()
+    if clean in ("true", "1", "on", "yes"):
+        return True
+    if clean in ("false", "0", "off", "no"):
+        return False
+    return None
+
+
 @router.post("/admin/settings/llm")
 async def save_llm_settings_form(
     request: Request,
@@ -4366,10 +4383,13 @@ async def save_llm_settings_form(
     api_key: str = Form(default=""),
     clear_api_key: str = Form(default=""),
     auto_llm_on_empty_prescan: str = Form(default=""),
+    verify_ssl_present: str = Form(default=""),
+    verify_ssl: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     prov = provider if provider in ("openai_compatible", "gemini", "anthropic") else "openai_compatible"
+    eff_verify_ssl = _parse_optional_checkbox_bool(verify_ssl, verify_ssl_present)
     await SettingsService.save_llm_provider_settings(
         session,
         provider=prov,
@@ -4378,6 +4398,7 @@ async def save_llm_settings_form(
         api_key=api_key,
         clear_api_key=clear_api_key.lower() in ("true", "1", "on", "yes"),
         auto_llm_on_empty_prescan=auto_llm_on_empty_prescan.lower() in ("true", "1", "on", "yes"),
+        verify_ssl=eff_verify_ssl,
         user_id=current_user.id,
     )
 
@@ -4394,6 +4415,8 @@ async def test_llm_connection_htmx(
     base_url: str = Form(default=""),
     model: str = Form(default=""),
     api_key: str = Form(default=""),
+    verify_ssl_present: str = Form(default=""),
+    verify_ssl: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> HTMLResponse:
@@ -4410,12 +4433,15 @@ async def test_llm_connection_htmx(
         if provider in ("openai_compatible", "gemini", "anthropic")
         else None
     )
+    eff_verify_ssl = _parse_optional_checkbox_bool(verify_ssl, verify_ssl_present)
     outcome = await LLMService.test_connection(
         session,
         provider=prov,  # type: ignore[arg-type]
         base_url=base_url or None,
         model=model or None,
         api_key=api_key or None,
+        verify_ssl=eff_verify_ssl,
+        self_origin=str(request.base_url),
         lang=target_lang,
     )
     ctx = await _base_context(request, session, current_user, active_nav="admin", test_outcome=outcome)

@@ -8,7 +8,9 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import func, select
@@ -27,7 +29,13 @@ from app.schemas.llm import (
 from app.services.category_resolver_service import CategoryResolverService
 from app.services.footprint_service import get_footprint_service
 from app.services.inventory_service import InventoryService
-from app.services.settings_service import SECRET_MASK, EffectiveLLMConfig, SettingsService
+from app.services.settings_service import (
+    SECRET_MASK,
+    EffectiveLLMConfig,
+    SettingsService,
+    normalize_llm_base_url,
+    resolve_llm_ssl_verify,
+)
 
 COMPONENT_CLASS_NAMES: list[str] = [
     "resistor",
@@ -151,6 +159,44 @@ _custom_schema_override: ContextVar[dict[str, Any] | None] = ContextVar(
     "_custom_schema_override",
     default=None,
 )
+
+_verify_ssl_context: ContextVar[bool] = ContextVar(
+    "_verify_ssl_context",
+    default=True,
+)
+
+_self_app_origin: ContextVar[str | None] = ContextVar(
+    "_self_app_origin",
+    default=None,
+)
+
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_self_app_origin_url(target_url: str, self_origin: str | None = None) -> bool:
+    """Return True if target_url points back to Beaker's own HTTP origin/port."""
+    origin = (self_origin or _self_app_origin.get() or "").strip()
+    if not origin or not target_url:
+        return False
+    t = urlsplit(target_url.strip())
+    s = urlsplit(origin)
+    t_scheme = (t.scheme or "").lower()
+    s_scheme = (s.scheme or "").lower()
+    if not t_scheme or t_scheme != s_scheme:
+        return False
+    t_host = (t.hostname or "").lower()
+    s_host = (s.hostname or "").lower()
+    if not t_host or not s_host:
+        return False
+    t_port = t.port or (443 if t_scheme == "https" else 80)
+    s_port = s.port or (443 if s_scheme == "https" else 80)
+    if t_port != s_port:
+        return False
+    if t_host == s_host:
+        return True
+    if t_host in _LOOPBACK_HOSTS and s_host in (_LOOPBACK_HOSTS | {"0.0.0.0"}):
+        return True
+    return False
 
 
 _TI_SHORT_MPN_RE = re.compile(
@@ -942,19 +988,23 @@ def _parse_normalized_box(raw_comp: dict[str, Any]) -> tuple[float, float, float
         return None
 
 
-def _candidate_local_urls(configured_url: str) -> list[str]:
-    clean = (configured_url or "http://localhost:1234/v1").rstrip("/")
+def _candidate_local_urls(configured_url: str, *, self_origin: str | None = None) -> list[str]:
+    clean = normalize_llm_base_url(configured_url, fallback="http://localhost:1234/v1")
     candidates = [clean]
+    in_docker = Path("/.dockerenv").exists()
     if "127.0.0.1" in clean:
         candidates.append(clean.replace("127.0.0.1", "localhost"))
-        candidates.append(clean.replace("127.0.0.1", "host.docker.internal"))
+        if in_docker:
+            candidates.append(clean.replace("127.0.0.1", "host.docker.internal"))
     elif "localhost" in clean:
         candidates.append(clean.replace("localhost", "127.0.0.1"))
-        candidates.append(clean.replace("localhost", "host.docker.internal"))
+        if in_docker:
+            candidates.append(clean.replace("localhost", "host.docker.internal"))
     elif "host.docker.internal" in clean:
         candidates.append(clean.replace("host.docker.internal", "127.0.0.1"))
         candidates.append(clean.replace("host.docker.internal", "localhost"))
-    return list(dict.fromkeys(candidates))
+    deduped = list(dict.fromkeys(candidates))
+    return [c for c in deduped if not is_self_app_origin_url(c, self_origin)]
 
 
 class LLMService:
@@ -1245,6 +1295,7 @@ class LLMService:
                 masked_api_key=llm_cfg.masked_api_key,
                 timeout_seconds=llm_cfg.timeout_seconds,
                 auto_llm_on_empty_prescan=llm_cfg.auto_llm_on_empty_prescan,
+                verify_ssl=llm_cfg.verify_ssl,
             )
 
         clean_prompt = (prompt_text or "").strip()
@@ -1692,6 +1743,8 @@ class LLMService:
         base_url: str | None = None,
         api_key: str | None = None,
         preferred_model: str | None = None,
+        verify_ssl: bool | None = None,
+        self_origin: str | None = None,
     ) -> ProviderModelsOutcome:
         """Fetch selectable models dynamically from the configured provider with safe fallback."""
         stored = await SettingsService.get_effective_llm_config(session)
@@ -1700,9 +1753,11 @@ class LLMService:
         )
         profile = await SettingsService.get_provider_profile(session, eff_provider)
 
-        eff_base_url = (
-            base_url.strip() if (base_url and base_url.strip()) else profile.base_url
+        eff_base_url = normalize_llm_base_url(
+            base_url,
+            fallback=profile.base_url or "http://localhost:1234/v1",
         )
+        eff_verify_ssl = stored.verify_ssl if verify_ssl is None else bool(verify_ssl)
         if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
             eff_api_key = profile.api_key
         else:
@@ -1712,6 +1767,8 @@ class LLMService:
         message: str | None = None
         models: list[str] = []
 
+        verify_tok = _verify_ssl_context.set(eff_verify_ssl)
+        origin_tok = _self_app_origin.set(self_origin) if self_origin else None
         try:
             if eff_provider == "openai_compatible":
                 models = await cls._fetch_openai_models(eff_base_url, eff_api_key)
@@ -1728,6 +1785,10 @@ class LLMService:
                 model=preferred_model or profile.model,
                 lang="en",
             )
+        finally:
+            if origin_tok is not None:
+                _self_app_origin.reset(origin_tok)
+            _verify_ssl_context.reset(verify_tok)
 
         if not models:
             source = "fallback"
@@ -1765,22 +1826,35 @@ class LLMService:
         base_url: str,
         api_key: str | None = None,
         timeout_seconds: float = 4.0,
+        *,
+        verify_ssl: bool | None = None,
     ) -> list[str]:
         headers: dict[str, str] = {}
         if api_key and api_key.strip() and api_key.strip() != "not-needed":
             headers["Authorization"] = f"Bearer {api_key.strip()}"
 
+        eff_verify_setting = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
+        candidates = _candidate_local_urls(base_url)
+        if not candidates:
+            raise RuntimeError(
+                f"LLM_BASE_URL ({base_url}) points to Beaker's own HTTP server instead of an external LLM endpoint."
+            )
+
         last_exc: BaseException | None = None
         last_status: int | None = None
         last_snippet = ""
-        for cand_url in _candidate_local_urls(base_url):
+        for cand_url in candidates:
             try:
-                async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=2.5)) as client:
+                eff_verify = resolve_llm_ssl_verify(eff_verify_setting, cand_url)
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(timeout_seconds, connect=2.5),
+                    verify=eff_verify,
+                ) as client:
                     resp = await client.get(f"{cand_url}/models", headers=headers)
                     if resp.status_code != 200:
                         last_status = resp.status_code
                         last_snippet = (resp.text or "")[:200]
-                        continue
+                        break
                     payload = resp.json()
 
                 raw_items = payload.get("data") or payload.get("models") or []
@@ -1822,12 +1896,18 @@ class LLMService:
     async def _fetch_gemini_models(
         api_key: str | None = None,
         timeout_seconds: float = 4.5,
+        *,
+        verify_ssl: bool | None = None,
     ) -> list[str]:
         clean_key = (api_key or "").strip()
         if not clean_key or clean_key == "not-needed":
             raise RuntimeError("Gemini API key is not configured yet.")
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=3.0)) as client:
+        eff_verify = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds, connect=3.0),
+            verify=eff_verify,
+        ) as client:
             resp = await client.get(
                 "https://generativelanguage.googleapis.com/v1beta/models",
                 params={"pageSize": 100},
@@ -1870,12 +1950,18 @@ class LLMService:
     async def _fetch_anthropic_models(
         api_key: str | None = None,
         timeout_seconds: float = 4.5,
+        *,
+        verify_ssl: bool | None = None,
     ) -> list[str]:
         clean_key = (api_key or "").strip()
         if not clean_key or clean_key == "not-needed":
             raise RuntimeError("Anthropic API key is not configured yet.")
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds, connect=3.0)) as client:
+        eff_verify = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(timeout_seconds, connect=3.0),
+            verify=eff_verify,
+        ) as client:
             resp = await client.get(
                 "https://api.anthropic.com/v1/models",
                 params={"limit": 100},
@@ -1906,6 +1992,8 @@ class LLMService:
         base_url: str | None = None,
         model: str | None = None,
         api_key: str | None = None,
+        verify_ssl: bool | None = None,
+        self_origin: str | None = None,
         lang: Literal["en", "de"] = "en",
     ) -> LLMConnectionTestOutcome:
         """Execute a live structured-output health check against the configured/draft LLM endpoint."""
@@ -1914,8 +2002,12 @@ class LLMService:
             provider if provider in ("openai_compatible", "gemini", "anthropic") else stored.provider
         )
         profile = await SettingsService.get_provider_profile(session, eff_provider)
-        eff_base_url = base_url.strip() if base_url and base_url.strip() else profile.base_url
+        eff_base_url = normalize_llm_base_url(
+            base_url,
+            fallback=profile.base_url or "http://localhost:1234/v1",
+        )
         eff_model = model.strip() if model and model.strip() else profile.model
+        eff_verify_ssl = stored.verify_ssl if verify_ssl is None else bool(verify_ssl)
 
         if api_key is None or api_key.strip() == "" or api_key.strip() == SECRET_MASK:
             eff_api_key = profile.api_key
@@ -1930,11 +2022,13 @@ class LLMService:
             has_secret_key=bool(eff_api_key and eff_api_key != "not-needed"),
             masked_api_key=SECRET_MASK if eff_api_key else "",
             timeout_seconds=15.0,
+            verify_ssl=eff_verify_ssl,
         )
 
         system_prompt = cls._build_system_prompt("en", [["Electronics", "Resistors"]])
         probe_input = "10k 0805 1% SMD resistor"
         t0 = time.perf_counter()
+        origin_tok = _self_app_origin.set(self_origin) if self_origin else None
         try:
             raw_payload = await cls._dispatch_provider(probe_cfg, system_prompt, probe_input)
             items, _ = cls._group_and_postprocess_components(
@@ -1976,6 +2070,9 @@ class LLMService:
                     lang="en",
                 ),
             )
+        finally:
+            if origin_tok is not None:
+                _self_app_origin.reset(origin_tok)
 
     @classmethod
     async def call_structured_json(
@@ -2063,33 +2160,37 @@ class LLMService:
             if image_bytes is not None
             else {}
         )
-        if cfg.provider == "openai_compatible":
-            return await cls._call_openai_compatible(
-                system_prompt,
-                user_text,
-                base_url=cfg.base_url,
-                model=cfg.model,
-                api_key=cfg.api_key,
-                timeout_seconds=cfg.timeout_seconds,
-                **media_kwargs,
-            )
-        if cfg.provider == "gemini":
-            return await cls._call_gemini(
-                system_prompt,
-                user_text,
-                model=cfg.model,
-                api_key=cfg.api_key,
-                **media_kwargs,
-            )
-        if cfg.provider == "anthropic":
-            return await cls._call_anthropic(
-                system_prompt,
-                user_text,
-                model=cfg.model,
-                api_key=cfg.api_key,
-                **media_kwargs,
-            )
-        raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.provider}")
+        verify_tok = _verify_ssl_context.set(bool(cfg.verify_ssl))
+        try:
+            if cfg.provider == "openai_compatible":
+                return await cls._call_openai_compatible(
+                    system_prompt,
+                    user_text,
+                    base_url=cfg.base_url,
+                    model=cfg.model,
+                    api_key=cfg.api_key,
+                    timeout_seconds=cfg.timeout_seconds,
+                    **media_kwargs,
+                )
+            if cfg.provider == "gemini":
+                return await cls._call_gemini(
+                    system_prompt,
+                    user_text,
+                    model=cfg.model,
+                    api_key=cfg.api_key,
+                    **media_kwargs,
+                )
+            if cfg.provider == "anthropic":
+                return await cls._call_anthropic(
+                    system_prompt,
+                    user_text,
+                    model=cfg.model,
+                    api_key=cfg.api_key,
+                    **media_kwargs,
+                )
+            raise ValueError(f"Unsupported LLM_PROVIDER: {cfg.provider}")
+        finally:
+            _verify_ssl_context.reset(verify_tok)
 
     @classmethod
     def _normalize_raw_components(cls, raw: Any) -> list[dict[str, Any]]:
@@ -2492,9 +2593,14 @@ class LLMService:
         timeout_seconds: float | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
+        verify_ssl: bool | None = None,
     ) -> Any:
         settings = get_settings()
-        configured_url = (base_url or settings.llm_base_url).rstrip("/")
+        configured_url = normalize_llm_base_url(
+            base_url,
+            fallback=settings.llm_base_url or "http://localhost:1234/v1",
+        )
+        eff_verify_setting = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
         eff_model = model or settings.llm_model
         eff_key = api_key if api_key is not None else settings.llm_api_key
         base_timeout = timeout_seconds or settings.llm_timeout_seconds
@@ -2539,13 +2645,23 @@ class LLMService:
         }
 
         candidates = _candidate_local_urls(configured_url)
+        if not candidates:
+            raise LLMProviderRequestError(
+                provider="openai_compatible",
+                endpoint=configured_url,
+                model=eff_model,
+                cause=RuntimeError(
+                    f"LLM_BASE_URL ({configured_url}) points to Beaker's own HTTP server instead of an external LLM endpoint."
+                ),
+            )
         last_exc: BaseException | None = None
         last_status: int | None = None
         last_body = ""
         resp: httpx.Response | None = None
 
         timeout = httpx.Timeout(eff_timeout, connect=6.0)
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        eff_verify = resolve_llm_ssl_verify(eff_verify_setting, candidates[0])
+        async with httpx.AsyncClient(timeout=timeout, verify=eff_verify) as client:
             for cand_base in candidates:
                 endpoint = f"{cand_base}/chat/completions"
                 try:
@@ -2564,6 +2680,7 @@ class LLMService:
                             break
                     last_status = resp.status_code
                     last_body = (resp.text or "")[:240]
+                    break
                 except Exception as exc:
                     last_exc = exc
                     continue
@@ -2603,8 +2720,10 @@ class LLMService:
         api_key: str | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
+        verify_ssl: bool | None = None,
     ) -> Any:
         settings = get_settings()
+        eff_verify = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
         eff_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
         if not eff_key or eff_key == "not-needed":
             raise LLMProviderRequestError(
@@ -2659,7 +2778,10 @@ class LLMService:
                     "temperature": 0.1,
                 },
             }
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(60.0, connect=8.0),
+                verify=eff_verify,
+            ) as client:
                 resp = await client.post(
                     url,
                     headers={"x-goog-api-key": eff_key, "Content-Type": "application/json"},
@@ -2700,7 +2822,10 @@ class LLMService:
             inputs: list[dict[str, Any]] = [{"type": "text", "text": combined_prompt}]
             if b64_img:
                 inputs.append({"type": "image", "mime_type": mime_type, "data": b64_img})
-            async with httpx.AsyncClient(timeout=httpx.Timeout(65.0, connect=8.0)) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(65.0, connect=8.0),
+                verify=eff_verify,
+            ) as client:
                 resp = await client.post(
                     url,
                     headers={"x-goog-api-key": eff_key, "Content-Type": "application/json"},
@@ -2764,8 +2889,10 @@ class LLMService:
         api_key: str | None = None,
         image_bytes: bytes | None = None,
         mime_type: str = "image/jpeg",
+        verify_ssl: bool | None = None,
     ) -> Any:
         settings = get_settings()
+        eff_verify = _verify_ssl_context.get() if verify_ssl is None else bool(verify_ssl)
         eff_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
         eff_model = (model or settings.llm_model or "claude-3-5-sonnet-latest").strip()
         if any(bad in eff_model.lower() for bad in ("gemini", "qwen", "llama", "smolvlm")):
@@ -2810,7 +2937,10 @@ class LLMService:
             }
         )
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(60.0, connect=8.0),
+            verify=eff_verify,
+        ) as client:
             resp = await client.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={

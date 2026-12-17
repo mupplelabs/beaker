@@ -999,6 +999,8 @@
     "api_key_label": "LLM_API_KEY",
     "api_key_hint": "Pro Provider maskiert gespeichert (is_secret=true). Bei •••••••• belassen, um ihn nicht zu ändern.",
     "clear_api_key": "Gespeicherten API-Key löschen und auf .env zurückfallen",
+    "verify_ssl_label": "Verify SSL/TLS certificates",
+    "verify_ssl_hint": "HTTPS-Zertifikate bei LLM-Aufrufen prüfen (llm.verify_ssl). Für lokale Server mit selbstsignierten Zertifikaten deaktivieren; bei http:// und localhost besteht ohnehin kein TLS-Zwang.",
     "auto_llm_empty_prescan_label": "Vision-KI bei 0 Offline-Widerstands-Treffern automatisch starten",
     "auto_llm_empty_prescan_hint": "Wenn deaktiviert, öffnen Fotos ohne Offline-Treffer direkt ohne KI-Call im Inspektor.",
     "save_llm_btn": "KI-Einstellungen speichern",

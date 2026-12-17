@@ -1,6 +1,6 @@
 <div
   x-data="llmProviderConfig()"
-  data-llm-init='{{ {"provider": llm_cfg.provider, "profiles": llm_profiles, "initialModels": llm_initial_models} | tojson }}'
+  data-llm-init='{{ {"provider": llm_cfg.provider, "profiles": llm_profiles, "initialModels": llm_initial_models, "verifySsl": llm_cfg.verify_ssl} | tojson }}'
 >
   {% if saved == "llm" %}
     <div class="alert-banner alert-banner-emerald" role="status">
@@ -85,7 +85,6 @@
           name="base_url"
           class="mono"
           x-model="baseUrl"
-          @change="fetchModels(false)"
           value="{{ llm_cfg.base_url }}"
           placeholder="http://localhost:1234/v1"
           autocorrect="off"
@@ -177,7 +176,6 @@
           class="mono"
           aria-describedby="llm-api-key-hint"
           x-model="apiKey"
-          @change="fetchModels(false)"
           value="{{ llm_cfg.masked_api_key }}"
           placeholder="sk-... / AIza..."
           autocomplete="off"
@@ -185,7 +183,31 @@
       </div>
     </div>
 
-    <!-- Row 5: Auto-Run Vision AI on 0 Offline Resistor Hits -->
+    <!-- Row 5: Verify SSL/TLS certificates (llm.verify_ssl) -->
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="llm-verify-ssl" class="settings-row-title">
+          {{ t("admin.verify_ssl_label") }}
+        </label>
+        <p class="settings-row-desc">{{ t("admin.verify_ssl_hint") }}</p>
+      </div>
+      <div class="settings-row-control">
+        <input type="hidden" name="verify_ssl_present" value="1">
+        <label class="settings-switch" for="llm-verify-ssl" aria-label="{{ t('admin.verify_ssl_label') }}">
+          <input
+            type="checkbox"
+            id="llm-verify-ssl"
+            name="verify_ssl"
+            value="true"
+            x-model="verifySsl"
+            {% if llm_cfg.verify_ssl %}checked{% endif %}
+          >
+          <span class="settings-switch-track" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Row 6: Auto-Run Vision AI on 0 Offline Resistor Hits -->
     <div class="settings-row">
       <div class="settings-row-info">
         <label for="llm-auto-analyze-empty-prescan" class="settings-row-title">

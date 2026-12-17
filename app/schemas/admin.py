@@ -11,6 +11,7 @@ class LLMSettingsUpdateRequest(BaseModel):
     model: str = Field(..., min_length=1, max_length=200)
     api_key: str | None = Field(default=None, max_length=512)
     clear_api_key: bool = False
+    verify_ssl: bool | None = None
 
 
 class LLMConnectionTestRequest(BaseModel):
@@ -18,6 +19,7 @@ class LLMConnectionTestRequest(BaseModel):
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
+    verify_ssl: bool | None = None
 
 
 class LLMModelsQueryRequest(BaseModel):
@@ -25,6 +27,7 @@ class LLMModelsQueryRequest(BaseModel):
     base_url: str | None = None
     api_key: str | None = None
     preferred_model: str | None = None
+    verify_ssl: bool | None = None
 
 
 class KioskSettingsUpdateRequest(BaseModel):

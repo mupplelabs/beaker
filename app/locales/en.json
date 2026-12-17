@@ -999,6 +999,8 @@
     "api_key_label": "LLM_API_KEY",
     "api_key_hint": "Stored masked per provider (is_secret=true). Leave as •••••••• to keep unchanged.",
     "clear_api_key": "Clear stored API key and fall back to .env",
+    "verify_ssl_label": "Verify SSL/TLS certificates",
+    "verify_ssl_hint": "Validate HTTPS certificates for LLM calls (llm.verify_ssl). Disable for local servers using self-signed certificates; plain http:// and localhost do not enforce TLS.",
     "auto_llm_empty_prescan_label": "Auto-run Vision AI on 0 offline resistor hits",
     "auto_llm_empty_prescan_hint": "When disabled, photos with 0 offline resistor hits open directly in the Inspector without calling the LLM.",
     "save_llm_btn": "Save AI Settings",

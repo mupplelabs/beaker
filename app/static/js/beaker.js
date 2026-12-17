@@ -7580,6 +7580,7 @@ document.addEventListener("alpine:init", () => {
     apiKey: "",
     hasSecretKey: false,
     clearApiKey: false,
+    verifySsl: true,
     loadingModels: false,
     modelsSource: "",
     modelsMessage: "",
@@ -7603,12 +7604,12 @@ document.addEventListener("alpine:init", () => {
               : [];
           this.apiKey = activeProf.masked_api_key || "";
           this.hasSecretKey = Boolean(activeProf.has_secret_key);
+          this.verifySsl = parsed.verifySsl !== undefined ? Boolean(parsed.verifySsl) : true;
         }
       } catch (_err) {}
-      this.fetchModels(false);
     },
 
-    async onProviderChange() {
+    onProviderChange() {
       const prof = this.profiles[this.provider] || {};
       const restoredModel = prof.model || "";
       this.baseUrl = prof.base_url || this.baseUrl || "http://localhost:1234/v1";
@@ -7617,9 +7618,12 @@ document.addEventListener("alpine:init", () => {
       this.clearApiKey = false;
       this.modelsSource = "";
       this.modelsMessage = "";
-      this.models = restoredModel ? [restoredModel] : [];
-      this.selectedModel = restoredModel;
-      await this.fetchModels(false);
+      const presetModels = Array.isArray(prof.initial_models) ? prof.initial_models.slice() : [];
+      if (restoredModel && !presetModels.includes(restoredModel)) {
+        presetModels.unshift(restoredModel);
+      }
+      this.models = presetModels.length ? presetModels : restoredModel ? [restoredModel] : [];
+      this.selectedModel = restoredModel || (this.models[0] || "");
     },
 
     async fetchModels(preserveCurrentSelection = false) {
@@ -7630,6 +7634,7 @@ document.addEventListener("alpine:init", () => {
           provider: this.provider,
           base_url: this.baseUrl,
           api_key: this.apiKey,
+          verify_ssl: Boolean(this.verifySsl),
         };
         if (preserveCurrentSelection && this.selectedModel) {
           body.preferred_model = this.selectedModel;
