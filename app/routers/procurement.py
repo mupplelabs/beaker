@@ -426,3 +426,44 @@ async def serve_cached_datasheet(
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
+
+
+@router.get("/attachments/{rel_path:path}")
+async def serve_cached_attachment_file(
+    rel_path: str,
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> FileResponse:
+    base = get_settings().attachments_dir.resolve()
+    target = (base / rel_path).resolve()
+    if not str(target).startswith(str(base)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    mtype = "application/pdf" if target.suffix.lower() == ".pdf" else "application/octet-stream"
+    return FileResponse(
+        target,
+        media_type=mtype,
+        headers={"Content-Disposition": f'inline; filename="{target.name}"'},
+    )
+
+
+@router.get("/literature/files/{rel_path:path}")
+async def serve_literature_ebook_file(
+    rel_path: str,
+    user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> FileResponse:
+    if not user.can_access_plugin("literature"):
+        raise HTTPException(status_code=403, detail="Plugin access denied: literature")
+    base = get_settings().literature_dir.resolve()
+    target = (base / rel_path).resolve()
+    if not str(target).startswith(str(base)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    ext = target.suffix.lower()
+    mtype = (
+        "application/pdf"
+        if ext == ".pdf"
+        else ("application/epub+zip" if ext == ".epub" else "text/plain; charset=utf-8")
+    )
+    return FileResponse(
+        target,
+        media_type=mtype,
+        headers={"Content-Disposition": f'inline; filename="{target.name}"'},
+    )

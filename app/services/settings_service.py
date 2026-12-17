@@ -61,6 +61,12 @@ SECRET_SETTING_KEYS = frozenset(
         "OIDC_CLIENT_SECRET",
         "kicad.api_token",
         "KICAD_HTTPLIB_TOKEN",
+        "bambu.access_code",
+        "BAMBU_ACCESS_CODE",
+        "ha.mqtt_password",
+        "HA_MQTT_PASSWORD",
+        "ha.webhook_secret",
+        "HA_WEBHOOK_SECRET",
     }
 )
 
@@ -134,6 +140,42 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kicad.api_token",
         "kicad.library_name",
         "KICAD_HTTPLIB_TOKEN",
+        "bambu.enabled",
+        "bambu.host",
+        "bambu.port",
+        "bambu.serial",
+        "bambu.access_code",
+        "bambu.tls",
+        "bambu.last_ams_state",
+        "bambu.processed_jobs",
+        "BAMBU_ENABLED",
+        "BAMBU_HOST",
+        "BAMBU_PORT",
+        "BAMBU_SERIAL",
+        "BAMBU_ACCESS_CODE",
+        "ha.enabled",
+        "ha.mqtt_host",
+        "ha.mqtt_port",
+        "ha.mqtt_username",
+        "ha.mqtt_password",
+        "ha.topic_prefix",
+        "ha.discovery_prefix",
+        "ha.webhook_url",
+        "ha.webhook_secret",
+        "ha.notify_low_stock",
+        "ha.notify_pick_by_light",
+        "HA_ENABLED",
+        "HA_MQTT_HOST",
+        "HA_MQTT_PORT",
+        "HA_MQTT_USERNAME",
+        "HA_MQTT_PASSWORD",
+        "HA_TOPIC_PREFIX",
+        "HA_DISCOVERY_PREFIX",
+        "HA_WEBHOOK_URL",
+        "HA_WEBHOOK_SECRET",
+        "assistant.web_search_enabled",
+        "assistant.searxng_url",
+        "WEB_SEARCH_ENABLED",
     }
 )
 
@@ -213,6 +255,59 @@ class EffectiveKiCadConfig:
     api_token: str
     has_api_token: bool
     masked_api_token: str
+
+
+@dataclass
+class EffectiveBambuConfig:
+    enabled: bool
+    host: str
+    port: int
+    serial: str
+    access_code: str
+    has_access_code: bool
+    masked_access_code: str
+    tls: bool
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.host.strip() and self.serial.strip())
+
+
+@dataclass
+class EffectiveHomeAssistantConfig:
+    enabled: bool
+    mqtt_host: str
+    mqtt_port: int
+    mqtt_username: str
+    mqtt_password: str
+    has_mqtt_password: bool
+    masked_mqtt_password: str
+    topic_prefix: str
+    discovery_prefix: str
+    webhook_url: str
+    webhook_secret: str
+    has_webhook_secret: bool
+    masked_webhook_secret: str
+    notify_low_stock: bool
+    notify_pick_by_light: bool
+
+    @property
+    def has_mqtt(self) -> bool:
+        return bool(self.mqtt_host.strip())
+
+    @property
+    def has_webhook(self) -> bool:
+        return bool(self.webhook_url.strip())
+
+
+@dataclass
+class EffectiveAssistantConfig:
+    web_search_enabled: bool
+    searxng_url: str
+
+    @property
+    def can_web_search(self) -> bool:
+        return bool(self.web_search_enabled and self.searxng_url.strip())
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -872,6 +967,263 @@ class SettingsService:
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_kicad_config(session)
 
+    @staticmethod
+    def _coerce_bool(raw: Any, default: bool = False) -> bool:
+        if raw is None:
+            return default
+        if isinstance(raw, bool):
+            return raw
+        return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+    @classmethod
+    async def get_effective_bambu_config(cls, session: AsyncSession) -> EffectiveBambuConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+
+        raw_en = rows["bambu.enabled"].value_json if "bambu.enabled" in rows else (
+            rows["BAMBU_ENABLED"].value_json if "BAMBU_ENABLED" in rows else env.bambu_enabled
+        )
+        raw_tls = rows["bambu.tls"].value_json if "bambu.tls" in rows else env.bambu_tls
+        host = cls._pick_setting_str(rows, ("bambu.host", "BAMBU_HOST"), env.bambu_host)
+        serial = cls._pick_setting_str(rows, ("bambu.serial", "BAMBU_SERIAL"), env.bambu_serial)
+        access_code = cls._pick_setting_str(
+            rows, ("bambu.access_code", "BAMBU_ACCESS_CODE"), env.bambu_access_code
+        )
+        raw_port = (
+            rows["bambu.port"].value_json
+            if "bambu.port" in rows
+            else (rows["BAMBU_PORT"].value_json if "BAMBU_PORT" in rows else env.bambu_port)
+        )
+        try:
+            port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            port = 8883
+        has_code = bool(access_code)
+        return EffectiveBambuConfig(
+            enabled=cls._coerce_bool(raw_en, env.bambu_enabled),
+            host=host.strip(),
+            port=port,
+            serial=serial.strip(),
+            access_code=access_code,
+            has_access_code=has_code,
+            masked_access_code=SECRET_MASK if has_code else "",
+            tls=cls._coerce_bool(raw_tls, env.bambu_tls),
+        )
+
+    @classmethod
+    async def save_bambu_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = False,
+        host: str = "",
+        port: int = 8883,
+        serial: str = "",
+        access_code: str | None = None,
+        clear_access_code: bool = False,
+        tls: bool = True,
+        user_id: int | None = None,
+    ) -> EffectiveBambuConfig:
+        existing = await cls.get_effective_bambu_config(session)
+        try:
+            clean_port = max(1, min(65535, int(port or 8883)))
+        except (TypeError, ValueError):
+            clean_port = 8883
+        updates: dict[str, Any] = {
+            "bambu.enabled": bool(enabled),
+            "bambu.host": (host or "").strip()[:180],
+            "bambu.port": clean_port,
+            "bambu.serial": (serial or "").strip()[:80],
+            "bambu.tls": bool(tls),
+        }
+        if clear_access_code:
+            updates["bambu.access_code"] = ""
+        elif access_code is not None and access_code.strip() != "":
+            submitted = access_code.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_access_code:
+                    updates["bambu.access_code"] = existing.access_code
+            else:
+                updates["bambu.access_code"] = submitted
+        elif existing.has_access_code:
+            updates["bambu.access_code"] = existing.access_code
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_bambu_config(session)
+
+    @classmethod
+    async def get_effective_ha_config(cls, session: AsyncSession) -> EffectiveHomeAssistantConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+
+        raw_en = rows["ha.enabled"].value_json if "ha.enabled" in rows else (
+            rows["HA_ENABLED"].value_json if "HA_ENABLED" in rows else env.ha_enabled
+        )
+        mqtt_host = cls._pick_setting_str(rows, ("ha.mqtt_host", "HA_MQTT_HOST"), env.ha_mqtt_host)
+        raw_port = (
+            rows["ha.mqtt_port"].value_json
+            if "ha.mqtt_port" in rows
+            else (rows["HA_MQTT_PORT"].value_json if "HA_MQTT_PORT" in rows else env.ha_mqtt_port)
+        )
+        try:
+            mqtt_port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            mqtt_port = 1883
+        mqtt_user = cls._pick_setting_str(
+            rows, ("ha.mqtt_username", "HA_MQTT_USERNAME"), env.ha_mqtt_username
+        )
+        mqtt_pw = cls._pick_setting_str(
+            rows, ("ha.mqtt_password", "HA_MQTT_PASSWORD"), env.ha_mqtt_password
+        )
+        topic_prefix = (
+            cls._pick_setting_str(
+                rows, ("ha.topic_prefix", "HA_TOPIC_PREFIX"), env.ha_topic_prefix
+            ).strip("/")
+            or "beaker"
+        )
+        discovery_prefix = (
+            cls._pick_setting_str(
+                rows, ("ha.discovery_prefix", "HA_DISCOVERY_PREFIX"), env.ha_discovery_prefix
+            ).strip("/")
+            or "homeassistant"
+        )
+        webhook_url = cls._pick_setting_str(
+            rows, ("ha.webhook_url", "HA_WEBHOOK_URL"), env.ha_webhook_url
+        )
+        webhook_secret = cls._pick_setting_str(
+            rows, ("ha.webhook_secret", "HA_WEBHOOK_SECRET"), env.ha_webhook_secret
+        )
+        notify_low = (
+            cls._coerce_bool(rows["ha.notify_low_stock"].value_json, True)
+            if "ha.notify_low_stock" in rows
+            else True
+        )
+        notify_pbl = (
+            cls._coerce_bool(rows["ha.notify_pick_by_light"].value_json, True)
+            if "ha.notify_pick_by_light" in rows
+            else True
+        )
+        return EffectiveHomeAssistantConfig(
+            enabled=cls._coerce_bool(raw_en, env.ha_enabled),
+            mqtt_host=mqtt_host.strip(),
+            mqtt_port=mqtt_port,
+            mqtt_username=mqtt_user.strip(),
+            mqtt_password=mqtt_pw,
+            has_mqtt_password=bool(mqtt_pw),
+            masked_mqtt_password=SECRET_MASK if mqtt_pw else "",
+            topic_prefix=topic_prefix,
+            discovery_prefix=discovery_prefix,
+            webhook_url=webhook_url.strip(),
+            webhook_secret=webhook_secret,
+            has_webhook_secret=bool(webhook_secret),
+            masked_webhook_secret=SECRET_MASK if webhook_secret else "",
+            notify_low_stock=notify_low,
+            notify_pick_by_light=notify_pbl,
+        )
+
+    @classmethod
+    async def save_ha_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = False,
+        mqtt_host: str = "",
+        mqtt_port: int = 1883,
+        mqtt_username: str = "",
+        mqtt_password: str | None = None,
+        clear_mqtt_password: bool = False,
+        topic_prefix: str = "beaker",
+        discovery_prefix: str = "homeassistant",
+        webhook_url: str = "",
+        webhook_secret: str | None = None,
+        clear_webhook_secret: bool = False,
+        notify_low_stock: bool = True,
+        notify_pick_by_light: bool = True,
+        user_id: int | None = None,
+    ) -> EffectiveHomeAssistantConfig:
+        existing = await cls.get_effective_ha_config(session)
+        try:
+            clean_port = max(1, min(65535, int(mqtt_port or 1883)))
+        except (TypeError, ValueError):
+            clean_port = 1883
+        updates: dict[str, Any] = {
+            "ha.enabled": bool(enabled),
+            "ha.mqtt_host": (mqtt_host or "").strip()[:180],
+            "ha.mqtt_port": clean_port,
+            "ha.mqtt_username": (mqtt_username or "").strip()[:120],
+            "ha.topic_prefix": (topic_prefix or "").strip().strip("/")[:80] or "beaker",
+            "ha.discovery_prefix": (discovery_prefix or "").strip().strip("/")[:80] or "homeassistant",
+            "ha.webhook_url": (webhook_url or "").strip()[:512],
+            "ha.notify_low_stock": bool(notify_low_stock),
+            "ha.notify_pick_by_light": bool(notify_pick_by_light),
+        }
+        if clear_mqtt_password:
+            updates["ha.mqtt_password"] = ""
+        elif mqtt_password is not None and mqtt_password.strip() != "":
+            submitted = mqtt_password.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_mqtt_password:
+                    updates["ha.mqtt_password"] = existing.mqtt_password
+            else:
+                updates["ha.mqtt_password"] = submitted
+        elif existing.has_mqtt_password:
+            updates["ha.mqtt_password"] = existing.mqtt_password
+
+        if clear_webhook_secret:
+            updates["ha.webhook_secret"] = ""
+        elif webhook_secret is not None and webhook_secret.strip() != "":
+            submitted = webhook_secret.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_webhook_secret:
+                    updates["ha.webhook_secret"] = existing.webhook_secret
+            else:
+                updates["ha.webhook_secret"] = submitted
+        elif existing.has_webhook_secret:
+            updates["ha.webhook_secret"] = existing.webhook_secret
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_ha_config(session)
+
+    @classmethod
+    async def get_effective_assistant_config(cls, session: AsyncSession) -> EffectiveAssistantConfig:
+        rows = await cls.get_all_db_rows(session)
+        env = get_settings()
+        raw_en = (
+            rows["assistant.web_search_enabled"].value_json
+            if "assistant.web_search_enabled" in rows
+            else (
+                rows["WEB_SEARCH_ENABLED"].value_json
+                if "WEB_SEARCH_ENABLED" in rows
+                else env.web_search_enabled
+            )
+        )
+        searxng_url = cls._pick_setting_str(
+            rows,
+            ("assistant.searxng_url", "distributors.searxng_url"),
+            env.searxng_url,
+        )
+        return EffectiveAssistantConfig(
+            web_search_enabled=cls._coerce_bool(raw_en, env.web_search_enabled),
+            searxng_url=searxng_url.strip().rstrip("/"),
+        )
+
+    @classmethod
+    async def save_assistant_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        web_search_enabled: bool = False,
+        searxng_url: str | None = None,
+        user_id: int | None = None,
+    ) -> EffectiveAssistantConfig:
+        updates: dict[str, Any] = {
+            "assistant.web_search_enabled": bool(web_search_enabled),
+        }
+        if searxng_url is not None:
+            updates["assistant.searxng_url"] = searxng_url.strip().rstrip("/")[:300]
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_assistant_config(session)
+
     @classmethod
     async def get_plugin_states(cls, session: AsyncSession) -> dict[str, bool]:
         rows = await cls.get_all_db_rows(session)
@@ -951,6 +1303,9 @@ class SettingsService:
         partlens = await cls.get_effective_partlens_config(session)
         oidc = await cls.get_effective_oidc_config(session)
         kicad = await cls.get_effective_kicad_config(session)
+        bambu = await cls.get_effective_bambu_config(session)
+        ha = await cls.get_effective_ha_config(session)
+        assistant = await cls.get_effective_assistant_config(session)
         plugin_states = await cls.get_plugin_states(session)
         profiles = await cls.get_all_llm_profiles_public(session)
         theme_loader = get_theme_loader_service()
@@ -988,6 +1343,26 @@ class SettingsService:
                 "kicad.library_name": kicad.library_name,
                 "kicad.api_token": kicad.masked_api_token,
                 "kicad.has_api_token": kicad.has_api_token,
+                "bambu.enabled": bambu.enabled,
+                "bambu.host": bambu.host,
+                "bambu.port": bambu.port,
+                "bambu.serial": bambu.serial,
+                "bambu.access_code": bambu.masked_access_code,
+                "bambu.has_access_code": bambu.has_access_code,
+                "bambu.tls": bambu.tls,
+                "ha.enabled": ha.enabled,
+                "ha.mqtt_host": ha.mqtt_host,
+                "ha.mqtt_port": ha.mqtt_port,
+                "ha.mqtt_username": ha.mqtt_username,
+                "ha.mqtt_password": ha.masked_mqtt_password,
+                "ha.has_mqtt_password": ha.has_mqtt_password,
+                "ha.topic_prefix": ha.topic_prefix,
+                "ha.discovery_prefix": ha.discovery_prefix,
+                "ha.webhook_url": ha.webhook_url,
+                "ha.webhook_secret": ha.masked_webhook_secret,
+                "ha.has_webhook_secret": ha.has_webhook_secret,
+                "assistant.web_search_enabled": assistant.web_search_enabled,
+                "assistant.searxng_url": assistant.searxng_url,
                 "plugins.states": plugin_states,
             },
             "themes": {

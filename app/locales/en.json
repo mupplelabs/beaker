@@ -1823,5 +1823,28 @@
     "lang_policy_en_only": "English only (en_only)",
     "lang_zh_hint": "Chinese-language datasheet (no English version found)",
     "only_non_english": "Only non-English datasheets found."
+  },
+  "assistant": {
+    "topbar_btn": "Ask Beaker — Workshop Assistant",
+    "topbar_short": "Ask Beaker",
+    "wb_group_label": "Assistant",
+    "drawer_title": "Ask Beaker",
+    "drawer_subtitle": "Inventory, BOMs, Datasheets, Books, LMWiki & Workbench Actions",
+    "offline_badge": "Offline-First",
+    "web_enabled_badge": "SearXNG Web On",
+    "clear_chat": "Clear conversation",
+    "welcome_title": "How can Beaker help at the bench?",
+    "welcome_desc": "Search stock & bins, match E-series parts, query cached datasheets & e-books, or prepare BOM and LMWiki drafts.",
+    "prompt_low_stock": "Which components or filaments are currently low on stock?",
+    "prompt_match_part": "Find an in-stock 4.7k resistor or nearest E24 match",
+    "prompt_datasheets": "Search datasheets and books for NE555 supply voltage",
+    "prompt_help": "How do QR scanning and Pick-by-Light work in Beaker?",
+    "input_placeholder": "Ask Beaker about stock, BOMs, datasheets, books, or LMWiki...",
+    "send_btn": "Ask",
+    "thinking": "Querying workshop tools...",
+    "confirm_action_btn": "Confirm & Execute",
+    "action_confirmed": "Action executed.",
+    "action_dismissed": "Action dismissed.",
+    "open_resource": "Open"
   }
 }

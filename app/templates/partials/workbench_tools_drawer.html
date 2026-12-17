@@ -67,6 +67,24 @@
               </div>
             </div>
           {% endfor %}
+          <div class="wb-domain-group">
+            <span class="wb-domain-label">{{ t("assistant.wb_group_label") }}</span>
+            <div class="wb-domain-pills">
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-ask_beaker"
+                aria-controls="wb-panel-ask_beaker"
+                class="wb-tool-tab"
+                :class="{ 'is-active': activeWorkbenchToolId === 'ask_beaker' }"
+                :aria-selected="activeWorkbenchToolId === 'ask_beaker' ? 'true' : 'false'"
+                @click="activeWorkbenchToolId = 'ask_beaker'"
+              >
+                {{ icon("sparkles", size=15) }}
+                <span>{{ t("assistant.drawer_title") }}</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- Active Tool Body -->
@@ -157,10 +175,54 @@
               {% endif %}
             </section>
           {% endfor %}
+
+          <section
+            id="wb-panel-ask_beaker"
+            role="tabpanel"
+            aria-labelledby="wb-tab-ask_beaker"
+            x-show="activeWorkbenchToolId === 'ask_beaker'"
+            x-cloak
+            style="height: 100%; display: flex; flex-direction: column;"
+          >
+            {% include "partials/ask_beaker_panel.html" %}
+          </section>
         </div>
       {% else %}
+        <div class="wb-tool-nav" role="tablist" aria-label="{{ t('workbench.drawer_title') }}">
+          <div class="wb-domain-group">
+            <div class="wb-domain-pills">
+              <button
+                type="button"
+                role="tab"
+                class="wb-tool-tab"
+                :class="{ 'is-active': activeWorkbenchToolId !== 'ask_beaker' }"
+                @click="activeWorkbenchToolId = 'resistor_decoder'"
+              >
+                {{ icon("calculator", size=15) }}
+                <span>Resistor Decoder</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="wb-tab-ask_beaker"
+                aria-controls="wb-panel-ask_beaker"
+                class="wb-tool-tab"
+                :class="{ 'is-active': activeWorkbenchToolId === 'ask_beaker' }"
+                @click="activeWorkbenchToolId = 'ask_beaker'"
+              >
+                {{ icon("sparkles", size=15) }}
+                <span>{{ t("assistant.drawer_title") }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
         <div class="drawer-detail-scroll">
-          {% include "partials/resistor_widget.html" %}
+          <div x-show="activeWorkbenchToolId !== 'ask_beaker'">
+            {% include "partials/resistor_widget.html" %}
+          </div>
+          <div x-show="activeWorkbenchToolId === 'ask_beaker'" x-cloak>
+            {% include "partials/ask_beaker_panel.html" %}
+          </div>
         </div>
       {% endif %}
 

@@ -1,4 +1,5 @@
 from app.routers.api import router as api_router
+from app.routers.assistant import router as assistant_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.domain_plugins import router as domain_plugins_router
 from app.routers.hardware import router as hardware_router
@@ -12,6 +13,7 @@ from app.routers.wiki import router as wiki_router
 
 __all__ = [
     "api_router",
+    "assistant_router",
     "dashboard_router",
     "domain_plugins_router",
     "hardware_router",

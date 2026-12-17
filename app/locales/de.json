@@ -1823,5 +1823,28 @@
     "lang_policy_en_only": "Nur Englisch (en_only)",
     "lang_zh_hint": "Chinesisches Datenblatt (keine englische Version gefunden)",
     "only_non_english": "Nur nicht-englische Datenblätter gefunden."
+  },
+  "assistant": {
+    "topbar_btn": "Ask Beaker — Werkstatt-Assistent",
+    "topbar_short": "Ask Beaker",
+    "wb_group_label": "Assistent",
+    "drawer_title": "Ask Beaker",
+    "drawer_subtitle": "Inventar, Stücklisten, Datenblätter, Bücher, LMWiki & Aktionen",
+    "offline_badge": "Offline-First",
+    "web_enabled_badge": "SearXNG Web Aktiv",
+    "clear_chat": "Verlauf leeren",
+    "welcome_title": "Wie kann Beaker an der Werkbank helfen?",
+    "welcome_desc": "Bestände & Fächer prüfen, E-Reihen-Bauteile finden, gecachte Datenblätter & Fachbücher durchsuchen oder BOM-/LMWiki-Entwürfe vorbereiten.",
+    "prompt_low_stock": "Welche Bauteile oder Filamente haben aktuell niedrigen Bestand?",
+    "prompt_match_part": "Finde einen vorrätigen 4,7k-Widerstand oder nächsten E24-Wert",
+    "prompt_datasheets": "Durchsuche Datenblätter und Bücher nach NE555 Versorgungsspannung",
+    "prompt_help": "Wie funktionieren QR-Scan und Pick-by-Light in Beaker?",
+    "input_placeholder": "Frag Beaker zu Bestand, BOMs, Datenblättern, Büchern oder LMWiki...",
+    "send_btn": "Fragen",
+    "thinking": "Werkstatt-Tools werden abgefragt...",
+    "confirm_action_btn": "Bestätigen & Ausführen",
+    "action_confirmed": "Aktion ausgeführt.",
+    "action_dismissed": "Aktion verworfen.",
+    "open_resource": "Öffnen"
   }
 }

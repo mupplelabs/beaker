@@ -461,6 +461,13 @@ class DatasheetProvider:
             session.add(item)
             await session.commit()
             await session.refresh(item)
+            if outcome.cached is not None:
+                try:
+                    from app.services.wiki_service import WikiIndexService
+
+                    await WikiIndexService.sync_datasheets(session)
+                except Exception:
+                    pass
         return outcome
 
     async def cache_for_item(self, session: AsyncSession, item: Item) -> DatasheetOutcome:

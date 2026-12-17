@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
@@ -14,7 +14,14 @@ from app.services import (
     HardwareTriggerResult,
     InventoryService,
     LocationHardwareService,
+    SettingsService,
+    require_any_permission,
     require_permission,
+)
+from app.services.integrations import (
+    BambuService,
+    HomeAssistantService,
+    MqttTransportError,
 )
 from app.routers.views import _admin_context, _base_context, templates
 
@@ -152,3 +159,187 @@ async def test_hardware(
         content=json.dumps({"results": [_result_json(r) for r in results]}),
         media_type="application/json",
     )
+
+
+def _as_bool(raw: str) -> bool:
+    return (raw or "").strip().lower() in ("1", "true", "on", "yes")
+
+
+@router.post("/admin/settings/bambu")
+async def save_bambu_settings(
+    request: Request,
+    enabled: str = Form(default=""),
+    host: str = Form(default=""),
+    port: int = Form(default=8883),
+    serial: str = Form(default=""),
+    access_code: str = Form(default=""),
+    clear_access_code: str = Form(default=""),
+    tls: str = Form(default=""),
+    tls_present: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    use_tls = _as_bool(tls) if tls_present else True
+    await SettingsService.save_bambu_settings(
+        session,
+        enabled=_as_bool(enabled),
+        host=host,
+        port=port,
+        serial=serial,
+        access_code=access_code if access_code else None,
+        clear_access_code=_as_bool(clear_access_code),
+        tls=use_tls,
+        user_id=current_user.id,
+    )
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/integrations/bambu/sync")
+async def sync_bambu_ams_now(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    try:
+        snapshot = await BambuService.poll_printer_once(
+            session,
+            actor_user_id=current_user.id,
+            force=True,
+        )
+    except (MqttTransportError, ValueError, RuntimeError) as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu AMS: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+        return JSONResponse(status_code=502, content={"ok": False, "detail": str(exc)})
+
+    if _wants_html(request):
+        ctx = await _admin_context(
+            request, session, current_user, tab="hardware", saved="bambu_synced"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "ams": snapshot.to_dict()})
+
+
+@router.get("/api/integrations/bambu/status")
+async def get_bambu_ams_status_api(
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    cfg = await SettingsService.get_effective_bambu_config(session)
+    snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
+    return JSONResponse(
+        content={
+            "enabled": cfg.enabled,
+            "configured": cfg.is_configured,
+            "serial": cfg.serial,
+            "ams": snapshot.to_dict() if snapshot else None,
+        }
+    )
+
+
+@router.post("/api/integrations/bambu/event")
+async def ingest_bambu_ams_event_api(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "stock:adjust", "system:admin")
+    ),
+) -> JSONResponse:
+    cfg = await SettingsService.get_effective_bambu_config(session)
+    if not cfg.enabled:
+        raise HTTPException(status_code=409, detail="Bambu Lab integration is disabled")
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Invalid JSON payload") from exc
+    try:
+        snapshot = await BambuService.process_event(
+            session,
+            payload,
+            actor_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(content={"ok": True, "ams": snapshot.to_dict()})
+
+
+@router.post("/admin/settings/home-assistant")
+async def save_home_assistant_settings(
+    request: Request,
+    enabled: str = Form(default=""),
+    mqtt_host: str = Form(default=""),
+    mqtt_port: int = Form(default=1883),
+    mqtt_username: str = Form(default=""),
+    mqtt_password: str = Form(default=""),
+    clear_mqtt_password: str = Form(default=""),
+    topic_prefix: str = Form(default="beaker"),
+    discovery_prefix: str = Form(default="homeassistant"),
+    webhook_url: str = Form(default=""),
+    webhook_secret: str = Form(default=""),
+    clear_webhook_secret: str = Form(default=""),
+    notify_low_stock: str = Form(default=""),
+    notify_pick_by_light: str = Form(default=""),
+    flags_present: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    await SettingsService.save_ha_settings(
+        session,
+        enabled=_as_bool(enabled),
+        mqtt_host=mqtt_host,
+        mqtt_port=mqtt_port,
+        mqtt_username=mqtt_username,
+        mqtt_password=mqtt_password if mqtt_password else None,
+        clear_mqtt_password=_as_bool(clear_mqtt_password),
+        topic_prefix=topic_prefix,
+        discovery_prefix=discovery_prefix,
+        webhook_url=webhook_url,
+        webhook_secret=webhook_secret if webhook_secret else None,
+        clear_webhook_secret=_as_bool(clear_webhook_secret),
+        notify_low_stock=_as_bool(notify_low_stock) if flags_present else True,
+        notify_pick_by_light=_as_bool(notify_pick_by_light) if flags_present else True,
+        user_id=current_user.id,
+    )
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="ha")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return RedirectResponse(url="/admin?tab=hardware&saved=ha", status_code=303)
+
+
+@router.post("/admin/integrations/home-assistant/test")
+async def test_home_assistant_integration(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    disc_res = await HomeAssistantService.publish_discovery(session, force=True)
+    evt_res = await HomeAssistantService.emit_event_with_session(
+        session,
+        "test",
+        {"message": "BEAKER Home Assistant connectivity check", "actor": current_user.username},
+        force=True,
+    )
+    ok = bool(disc_res.ok or evt_res.ok)
+    if not _wants_html(request):
+        return JSONResponse(
+            status_code=200 if ok else 502,
+            content={"ok": ok, "discovery": disc_res.to_dict(), "event": evt_res.to_dict()},
+        )
+    if ok:
+        ctx = await _admin_context(
+            request, session, current_user, tab="hardware", saved="ha_tested"
+        )
+    else:
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="hardware",
+            error=f"Home Assistant: {evt_res.detail or disc_res.detail}",
+        )
+    return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)

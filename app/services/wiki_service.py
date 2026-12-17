@@ -386,7 +386,7 @@ class ParsedWikiDocument:
 @dataclass
 class WikiSearchHit:
     doc_id: str
-    source_type: str  # wiki | user_guide
+    source_type: str  # wiki | user_guide | datasheet | book
     slug: str
     title: str
     snippet_html: Markup
@@ -399,6 +399,20 @@ class WikiSearchHit:
     section_anchor: str | None = None
     context_snippets: list[Markup] = field(default_factory=list)
     visibility: WikiVisibility = "public"
+    url: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.url:
+            if self.source_type == "user_guide":
+                self.url = f"/wiki/guide/{self.slug}"
+            elif self.source_type == "datasheet":
+                clean = self.slug.lstrip("/")
+                self.url = f"/attachments/{clean}"
+            elif self.source_type == "book":
+                clean = self.slug.lstrip("/")
+                self.url = f"/literature/files/{clean}"
+            else:
+                self.url = f"/wiki/{self.slug}"
 
 
 @dataclass
@@ -893,6 +907,8 @@ class WikiIndexService:
 
     _wiki_file_signatures: dict[str, tuple[int, int]] = {}
     _guide_file_signatures: dict[str, tuple[int, int]] = {}
+    _datasheet_file_signatures: dict[str, tuple[int, int]] = {}
+    _book_file_signatures: dict[str, tuple[int, int]] = {}
     _known_category_slugs: set[str] = {s[0] for s in SYSTEM_WIKI_CATEGORIES}
     _watcher_task: asyncio.Task[None] | None = None
     _watcher_stop_event: asyncio.Event | None = None
@@ -902,6 +918,8 @@ class WikiIndexService:
     def clear_stat_cache(cls) -> None:
         cls._wiki_file_signatures.clear()
         cls._guide_file_signatures.clear()
+        cls._datasheet_file_signatures.clear()
+        cls._book_file_signatures.clear()
         cls._known_category_slugs = {s[0] for s in SYSTEM_WIKI_CATEGORIES}
 
     @classmethod
@@ -1187,6 +1205,18 @@ class WikiIndexService:
     @staticmethod
     def get_docs_dir() -> Path:
         return get_settings().docs_dir
+
+    @staticmethod
+    def get_attachments_dir() -> Path:
+        att_dir = get_settings().attachments_dir
+        att_dir.mkdir(parents=True, exist_ok=True)
+        return att_dir
+
+    @staticmethod
+    def get_literature_dir() -> Path:
+        lit_dir = get_settings().literature_dir
+        lit_dir.mkdir(parents=True, exist_ok=True)
+        return lit_dir
 
     @classmethod
     def resolve_page_path(cls, slug: str) -> Path:
@@ -1777,6 +1807,295 @@ class WikiIndexService:
         return present
 
     @classmethod
+    async def _sync_datasheets_incremental(
+        cls,
+        session: AsyncSession,
+        *,
+        force: bool = False,
+    ) -> tuple[int, int]:
+        """Incrementally extract & index cached PDF datasheets under `<DATA_DIR>/attachments/` (`source_type='datasheet'`)."""
+        from app.services.document_extract_service import extract_document_from_path
+
+        await cls._ensure_fts_table(session)
+        att_dir = cls.get_attachments_dir()
+        existing_ids = {
+            str(r[0])
+            for r in (
+                await session.execute(
+                    text("SELECT doc_id FROM document_index WHERE source_type = 'datasheet'")
+                )
+            ).all()
+        }
+
+        pdf_files = [
+            p
+            for p in sorted(att_dir.rglob("*.pdf"))
+            if p.is_file() and not p.name.startswith((".", "_"))
+        ]
+        if not pdf_files and not existing_ids:
+            return 0, 0
+
+        # Build reverse lookup from attachment filename -> linked Item(s) for rich metadata
+        items_by_filename: dict[str, list[Item]] = {}
+        if pdf_files:
+            all_items = list((await session.execute(select(Item))).scalars().all())
+            for it in all_items:
+                refs: list[str] = list(it.attachments or [])
+                local_ds = str((it.attributes or {}).get("datasheet_local") or "").strip()
+                if local_ds and local_ds not in refs:
+                    refs.append(local_ds)
+                for ref in refs:
+                    fname = str(ref or "").rsplit("/", 1)[-1].strip().lower()
+                    if fname:
+                        items_by_filename.setdefault(fname, []).append(it)
+
+        seen_doc_ids: set[str] = set()
+        seen_paths: set[str] = set()
+        present = 0
+        synced = 0
+
+        for pdf_path in pdf_files:
+            try:
+                rel_posix = pdf_path.relative_to(att_dir).as_posix()
+                doc_id = f"datasheet:{rel_posix}"
+                path_key = str(pdf_path.resolve())
+                seen_doc_ids.add(doc_id)
+                seen_paths.add(path_key)
+                present += 1
+
+                stat = pdf_path.stat()
+                sig = (int(stat.st_mtime_ns), int(stat.st_size))
+                if (
+                    not force
+                    and doc_id in existing_ids
+                    and cls._datasheet_file_signatures.get(path_key) == sig
+                ):
+                    continue
+
+                extracted = extract_document_from_path(pdf_path)
+                linked_items = items_by_filename.get(pdf_path.name.lower(), [])
+                tags: list[str] = ["datasheet"]
+                header_lines: list[str] = []
+                title = extracted.title or pdf_path.stem.replace("_", " ")
+
+                if linked_items:
+                    primary = linked_items[0]
+                    attrs = primary.attributes or {}
+                    mpn = str(attrs.get("mpn") or "").strip()
+                    mfg = str(attrs.get("manufacturer") or "").strip()
+                    title = (
+                        f"{primary.name} ({mpn}) — Datasheet"
+                        if mpn and mpn.lower() not in primary.name.lower()
+                        else f"{primary.name} — Datasheet"
+                    )
+                    for li in linked_items:
+                        l_attrs = li.attributes or {}
+                        for tok in (
+                            li.code,
+                            str(l_attrs.get("mpn") or ""),
+                            str(l_attrs.get("manufacturer") or ""),
+                            str(l_attrs.get("package") or l_attrs.get("footprint") or ""),
+                        ):
+                            clean_tok = str(tok or "").strip()
+                            if clean_tok and clean_tok not in tags:
+                                tags.append(clean_tok)
+                        header_lines.append(
+                            f"Component: {li.name} | Code: {li.code or ''} | MPN: {l_attrs.get('mpn', '')} | Value: {l_attrs.get('value', '')}"
+                        )
+                    if mfg and mfg not in header_lines[0]:
+                        header_lines.append(f"Manufacturer: {mfg}")
+
+                full_body = "\n".join(
+                    part for part in ("\n".join(header_lines), extracted.body) if part.strip()
+                ).strip()
+                if not full_body:
+                    full_body = title
+
+                await cls._upsert_fts_entry(
+                    session,
+                    doc_id=doc_id,
+                    source_type="datasheet",
+                    slug=rel_posix,
+                    title=title[:240],
+                    body=full_body,
+                    tags=tags,
+                )
+                cls._datasheet_file_signatures[path_key] = sig
+                synced += 1
+            except Exception as exc:
+                logger.warning("Failed to index datasheet %s: %s", pdf_path, exc)
+
+        att_prefix = str(att_dir.resolve())
+        for cached_key in list(cls._datasheet_file_signatures.keys()):
+            if cached_key.startswith(att_prefix) and cached_key not in seen_paths:
+                cls._datasheet_file_signatures.pop(cached_key, None)
+
+        for stale_doc_id in existing_ids - seen_doc_ids:
+            await session.execute(
+                text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                {"doc_id": stale_doc_id},
+            )
+            synced += 1
+
+        return present, synced
+
+    @classmethod
+    async def sync_datasheets(cls, session: AsyncSession, *, force: bool = False) -> int:
+        present, _synced = await cls._sync_datasheets_incremental(session, force=force)
+        await session.commit()
+        return present
+
+    @classmethod
+    async def _sync_literature_books_incremental(
+        cls,
+        session: AsyncSession,
+        *,
+        force: bool = False,
+    ) -> tuple[int, int]:
+        """Incrementally extract & index e-books (`.pdf`, `.epub`, `.md`, `.txt`) under `<DATA_DIR>/literature/` (`source_type='book'`)."""
+        from app.services.document_extract_service import extract_document_from_path
+
+        await cls._ensure_fts_table(session)
+        lit_dir = cls.get_literature_dir()
+        existing_ids = {
+            str(r[0])
+            for r in (
+                await session.execute(
+                    text("SELECT doc_id FROM document_index WHERE source_type = 'book'")
+                )
+            ).all()
+        }
+
+        supported_exts = {".pdf", ".epub", ".md", ".markdown", ".txt"}
+        book_files = [
+            p
+            for p in sorted(lit_dir.rglob("*"))
+            if p.is_file()
+            and p.suffix.lower() in supported_exts
+            and not p.name.startswith((".", "_"))
+        ]
+        if not book_files and not existing_ids:
+            return 0, 0
+
+        lit_items: list[Item] = []
+        if book_files:
+            lit_items = list(
+                (
+                    await session.execute(
+                        select(Item).where(Item.plugin_type == "literature")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        def _match_lit_item(b_path: Path) -> Item | None:
+            fname_low = b_path.name.lower()
+            stem_digits = re.sub(r"\D", "", b_path.stem)
+            for it in lit_items:
+                for att in it.attachments or []:
+                    if str(att or "").rsplit("/", 1)[-1].lower() == fname_low:
+                        return it
+                isbn = re.sub(r"\D", "", str((it.attributes or {}).get("isbn") or ""))
+                if isbn and len(isbn) >= 10 and isbn in stem_digits:
+                    return it
+            return None
+
+        seen_doc_ids: set[str] = set()
+        seen_paths: set[str] = set()
+        present = 0
+        synced = 0
+
+        for book_path in book_files:
+            try:
+                rel_posix = book_path.relative_to(lit_dir).as_posix()
+                doc_id = f"book:{rel_posix}"
+                path_key = str(book_path.resolve())
+                seen_doc_ids.add(doc_id)
+                seen_paths.add(path_key)
+                present += 1
+
+                stat = book_path.stat()
+                sig = (int(stat.st_mtime_ns), int(stat.st_size))
+                if (
+                    not force
+                    and doc_id in existing_ids
+                    and cls._book_file_signatures.get(path_key) == sig
+                ):
+                    continue
+
+                extracted = extract_document_from_path(book_path)
+                matched_item = _match_lit_item(book_path)
+                tags: list[str] = ["book", "literature", book_path.suffix.lstrip(".").lower()]
+                for t_val in extracted.tags:
+                    if t_val and t_val not in tags:
+                        tags.append(t_val)
+
+                header_lines: list[str] = []
+                title = extracted.title or book_path.stem.replace("_", " ").replace("-", " ")
+                author = extracted.author
+
+                if matched_item is not None:
+                    attrs = matched_item.attributes or {}
+                    title = matched_item.name or title
+                    author = str(attrs.get("author") or author or "").strip()
+                    isbn = str(attrs.get("isbn") or "").strip()
+                    if isbn and isbn not in tags:
+                        tags.append(isbn)
+                    if matched_item.code and matched_item.code not in tags:
+                        tags.append(matched_item.code)
+                    header_lines.append(
+                        f"Book: {title} | Author: {author} | ISBN: {isbn}"
+                    )
+                elif author:
+                    header_lines.append(f"Book: {title} | Author: {author}")
+
+                if author:
+                    for a_tok in re.findall(r"[\w]+", author):
+                        if len(a_tok) >= 3 and a_tok not in tags:
+                            tags.append(a_tok)
+
+                full_body = "\n".join(
+                    part for part in ("\n".join(header_lines), extracted.body) if part.strip()
+                ).strip()
+                if not full_body:
+                    full_body = title
+
+                await cls._upsert_fts_entry(
+                    session,
+                    doc_id=doc_id,
+                    source_type="book",
+                    slug=rel_posix,
+                    title=title[:240],
+                    body=full_body,
+                    tags=tags,
+                )
+                cls._book_file_signatures[path_key] = sig
+                synced += 1
+            except Exception as exc:
+                logger.warning("Failed to index literature e-book %s: %s", book_path, exc)
+
+        lit_prefix = str(lit_dir.resolve())
+        for cached_key in list(cls._book_file_signatures.keys()):
+            if cached_key.startswith(lit_prefix) and cached_key not in seen_paths:
+                cls._book_file_signatures.pop(cached_key, None)
+
+        for stale_doc_id in existing_ids - seen_doc_ids:
+            await session.execute(
+                text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                {"doc_id": stale_doc_id},
+            )
+            synced += 1
+
+        return present, synced
+
+    @classmethod
+    async def sync_literature_books(cls, session: AsyncSession, *, force: bool = False) -> int:
+        present, _synced = await cls._sync_literature_books_incremental(session, force=force)
+        await session.commit()
+        return present
+
+    @classmethod
     async def sync_all(cls, session: AsyncSession, *, force: bool = False) -> dict[str, int]:
         """
         Incrementally synchronize `./data/wiki/*.md` files and static user guides
@@ -1786,6 +2105,8 @@ class WikiIndexService:
         if force:
             cls._wiki_file_signatures.clear()
             cls._guide_file_signatures.clear()
+            cls._datasheet_file_signatures.clear()
+            cls._book_file_signatures.clear()
         valid_cats = {c.slug for c in await cls.seed_system_categories(session, commit=False)}
         await cls._ensure_fts_table(session)
         wiki_dir = cls.get_wiki_dir()
@@ -1872,6 +2193,14 @@ class WikiIndexService:
             session,
             force=force,
         )
+        datasheets_present, datasheets_synced = await cls._sync_datasheets_incremental(
+            session,
+            force=force,
+        )
+        books_present, books_synced = await cls._sync_literature_books_incremental(
+            session,
+            force=force,
+        )
         await session.commit()
         return {
             "synced_pages": synced_pages,
@@ -1879,6 +2208,10 @@ class WikiIndexService:
             "removed_pages": removed,
             "guides_indexed": guides_present,
             "synced_guides": guides_synced,
+            "datasheets_indexed": datasheets_present,
+            "synced_datasheets": datasheets_synced,
+            "books_indexed": books_present,
+            "synced_books": books_synced,
         }
 
     @classmethod
@@ -2396,6 +2729,21 @@ class WikiIndexService:
             for k in sorted(counts.keys(), key=lambda x: (-counts[x], x))
         ]
 
+    @staticmethod
+    def normalize_knowledge_source_type(raw: str | None) -> str | None:
+        clean = (raw or "").strip().lower()
+        if not clean or clean in ("all", "*"):
+            return None
+        if clean in ("guide", "guides", "user_guide", "help"):
+            return "user_guide"
+        if clean in ("datasheet", "datasheets", "pdf"):
+            return "datasheet"
+        if clean in ("book", "books", "ebook", "ebooks", "literature"):
+            return "book"
+        if clean in ("wiki", "note", "notes"):
+            return "wiki"
+        return None
+
     @classmethod
     async def search_knowledge(
         cls,
@@ -2408,19 +2756,20 @@ class WikiIndexService:
         limit: int = 30,
         current_user: CurrentUserContext | User | None = None,
     ) -> list[WikiSearchHit]:
-        """Full-text search across LMWiki pages and static app user guides via SQLite FTS5."""
+        """Unified full-text search across LMWiki notes, user guides, cached datasheets, and e-books via SQLite FTS5."""
         await cls._ensure_fts_table(session)
         fts_expr = cls.build_fts5_match_query(query)
         if not fts_expr:
             return []
 
+        norm_source = cls.normalize_knowledge_source_type(source_type)
         target_limit = max(1, min(limit, 100))
         fetch_limit = min(300, max(target_limit * 4, 80)) if current_user is not None else target_limit
         params: dict[str, Any] = {"fts_query": fts_expr, "lim": fetch_limit}
         where_clauses = ["document_index MATCH :fts_query"]
-        if source_type in ("wiki", "user_guide"):
+        if norm_source in ("wiki", "user_guide", "datasheet", "book"):
             where_clauses.append("source_type = :source_type")
-            params["source_type"] = source_type
+            params["source_type"] = norm_source
 
         sql = f"""
             SELECT
@@ -2442,6 +2791,8 @@ class WikiIndexService:
         pages_by_slug: dict[str, WikiPage] = {}
         readable_wiki_slugs: set[str] | None = None
         can_read_static_guides = True
+        can_read_datasheets = True
+        can_read_books = True
 
         if wiki_slugs:
             page_rows = list(
@@ -2462,6 +2813,15 @@ class WikiIndexService:
             if readable_wiki_slugs is None:
                 readable_wiki_slugs = set()
             can_read_static_guides = await WikiAccessService.can_read_guides(session, current_user)
+            user_ctx = await WikiAccessService._coerce_user_context(session, current_user)
+            if user_ctx is not None:
+                can_read_datasheets = user_ctx.has_permission("item:read")
+                can_read_books = user_ctx.has_permission(
+                    "item:read"
+                ) and user_ctx.can_access_plugin("literature")
+            else:
+                can_read_datasheets = False
+                can_read_books = False
 
         valid_cats = {c.slug for c in await cls.list_categories(session)}
         tag_needle = tag.strip().lower() if (tag and tag.strip()) else ""
@@ -2473,12 +2833,23 @@ class WikiIndexService:
                     continue
                 if readable_wiki_slugs is not None and slug not in readable_wiki_slugs:
                     continue
+                eff_type = page_obj.page_type
+            elif s_type == "datasheet":
+                page_obj = None
+                if not can_read_datasheets:
+                    continue
+                eff_type = "datasheet"
+            elif s_type == "book":
+                page_obj = None
+                if not can_read_books:
+                    continue
+                eff_type = "book"
             else:
                 page_obj = None
                 if not can_read_static_guides:
                     continue
+                eff_type = "guide"
 
-            eff_type = page_obj.page_type if page_obj is not None else "guide"
             if page_type and page_type in valid_cats:
                 if s_type != "wiki" or eff_type != page_type:
                     continue

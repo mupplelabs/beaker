@@ -1,0 +1,183 @@
+<!-- Shared Interactive Beaker Workshop Assistant Panel (Global Drawer & Workbench Tools Tab) -->
+<div
+  class="assistant-panel"
+  x-data="beakerAssistant()"
+  data-testid="ask-beaker-panel"
+>
+  <div class="assistant-toolbar">
+    <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+      <span class="badge mono" title="Unified SQLite FTS5 Index (LMWiki, Guides, Datasheets, E-Books)">
+        {{ icon("database", size=12) }}
+        <span>FTS5: Wiki · Guides · PDF · Books</span>
+      </span>
+      {% if assistant_web_search_enabled %}
+        <span class="badge badge-info mono" data-testid="assistant-web-badge">
+          {{ icon("globe", size=12) }}
+          <span>{{ t("assistant.web_enabled_badge") }}</span>
+        </span>
+      {% else %}
+        <span class="badge mono" data-testid="assistant-offline-badge">
+          {{ icon("lock", size=12) }}
+          <span>{{ t("assistant.offline_badge") }}</span>
+        </span>
+      {% endif %}
+    </div>
+    <button
+      type="button"
+      class="btn btn-icon-compact wb-touch-btn-icon"
+      @click="clearChat()"
+      x-show="messages.length > 0"
+      title="{{ t('assistant.clear_chat') }}"
+      aria-label="{{ t('assistant.clear_chat') }}"
+    >
+      {{ icon("rotate-ccw", size=15) }}
+    </button>
+  </div>
+
+  <div class="assistant-messages" x-ref="scrollBox">
+    <template x-if="messages.length === 0">
+      <div class="assistant-empty-state">
+        <div class="assistant-empty-icon">
+          {{ icon("sparkles", size=22) }}
+        </div>
+        <h3 style="margin: 0; font-size: 0.96rem; color: var(--text-bright);">
+          {{ t("assistant.welcome_title") }}
+        </h3>
+        <p style="margin: 4px 0 12px; font-size: 0.8rem; color: var(--text-secondary); max-width: 40ch;">
+          {{ t("assistant.welcome_desc") }}
+        </p>
+        <div class="assistant-starter-chips">
+          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_low_stock') }}')">
+            {{ t("assistant.prompt_low_stock") }}
+          </button>
+          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_match_part') }}')">
+            {{ t("assistant.prompt_match_part") }}
+          </button>
+          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_datasheets') }}')">
+            {{ t("assistant.prompt_datasheets") }}
+          </button>
+          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_help') }}')">
+            {{ t("assistant.prompt_help") }}
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <template x-for="(msg, mIdx) in messages" :key="mIdx">
+      <div class="assistant-msg" :class="msg.role === 'user' ? 'assistant-msg-user' : 'assistant-msg-bot'">
+        <div class="assistant-msg-bubble">
+          <div class="assistant-msg-text" x-text="msg.content"></div>
+
+          <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
+            <div class="assistant-tool-pills">
+              <template x-for="(tc, tIdx) in msg.tool_calls" :key="tIdx">
+                <span class="badge mono" style="font-size: 0.68rem;">
+                  <span x-text="tc.tool"></span>
+                </span>
+              </template>
+            </div>
+          </template>
+
+          <template x-if="msg.citations && msg.citations.length > 0">
+            <div class="assistant-citations">
+              <template x-for="(cite, cIdx) in msg.citations" :key="cIdx">
+                <a
+                  :href="cite.url || '#'"
+                  class="assistant-cite-pill"
+                  :target="(cite.source_type === 'datasheet' || cite.source_type === 'book' || cite.source_type === 'web') ? '_blank' : '_self'"
+                  rel="noopener"
+                >
+                  <span class="mono assistant-cite-kind" x-text="(cite.source_type || 'doc').toUpperCase()"></span>
+                  <span class="assistant-cite-title" x-text="cite.title"></span>
+                </a>
+              </template>
+            </div>
+          </template>
+
+          <template x-if="msg.proposed_actions && msg.proposed_actions.length > 0">
+            <div class="assistant-actions-list">
+              <template x-for="act in msg.proposed_actions" :key="act.action_id">
+                <div class="assistant-action-card" data-testid="assistant-action-card">
+                  <div class="assistant-action-title" x-text="act.title"></div>
+                  <div class="assistant-action-desc" x-text="act.description"></div>
+
+                  <template x-if="!act.status || act.status === 'pending'">
+                    <div class="assistant-action-buttons">
+                      <button
+                        type="button"
+                        class="btn btn-primary wb-touch-btn"
+                        :disabled="act.busy"
+                        @click="confirmAction(act)"
+                        data-testid="assistant-confirm-action-btn"
+                      >
+                        <span x-text="act.busy ? '{{ t('common.loading') }}' : '{{ t('assistant.confirm_action_btn') }}'"></span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn wb-touch-btn"
+                        :disabled="act.busy"
+                        @click="act.status = 'dismissed'"
+                      >
+                        {{ t("common.cancel") }}
+                      </button>
+                    </div>
+                  </template>
+
+                  <template x-if="act.status === 'confirmed'">
+                    <div class="assistant-action-outcome is-ok" data-testid="assistant-action-confirmed">
+                      <span x-text="act.resultMessage || '{{ t('assistant.action_confirmed') }}'"></span>
+                      <template x-if="act.resultUrl">
+                        <a :href="act.resultUrl" class="mono" style="font-weight: 700; margin-inline-start: 6px;">
+                          {{ t("assistant.open_resource") }} →
+                        </a>
+                      </template>
+                    </div>
+                  </template>
+
+                  <template x-if="act.status === 'dismissed'">
+                    <div class="assistant-action-outcome" style="color: var(--text-secondary);">
+                      {{ t("assistant.action_dismissed") }}
+                    </div>
+                  </template>
+
+                  <template x-if="act.status === 'error'">
+                    <div class="assistant-action-outcome is-err" x-text="act.resultMessage"></div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+
+    <div x-show="sending" x-cloak class="assistant-msg assistant-msg-bot">
+      <div class="assistant-msg-bubble" style="display: inline-flex; align-items: center; gap: 8px; color: var(--text-secondary);">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>{{ t("assistant.thinking") }}</span>
+      </div>
+    </div>
+  </div>
+
+  <form class="assistant-composer" @submit.prevent="sendMessage()">
+    <label class="sr-only" :for="$id('ask-beaker-input')">{{ t("assistant.input_placeholder") }}</label>
+    <input
+      :id="$id('ask-beaker-input')"
+      type="text"
+      class="form-input assistant-input"
+      x-model="draft"
+      :disabled="sending"
+      placeholder="{{ t('assistant.input_placeholder') }}"
+      autocomplete="off"
+    >
+    <button
+      type="submit"
+      class="btn btn-primary wb-touch-btn"
+      :disabled="sending || !draft.trim()"
+      aria-label="{{ t('assistant.send_btn') }}"
+    >
+      {{ icon("arrow-up", size=16) }}
+      <span>{{ t("assistant.send_btn") }}</span>
+    </button>
+  </form>
+</div>

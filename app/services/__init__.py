@@ -1,4 +1,18 @@
 from app.services.ai_job_service import AiCaptureJob, AiJobService
+from app.services.assistant_service import (
+    AssistantActionError,
+    AssistantCitation,
+    AssistantPermissionError,
+    AssistantReply,
+    AssistantService,
+    ProposedAssistantAction,
+)
+from app.services.document_extract_service import (
+    ExtractedDocument,
+    extract_document_from_path,
+    extract_epub_document,
+    extract_pdf_document,
+)
 from app.services.auth_service import (
     ALL_PERMISSIONS,
     AuthError,
@@ -87,6 +101,9 @@ from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
 from app.services.settings_service import (
     SECRET_MASK,
+    EffectiveAssistantConfig,
+    EffectiveBambuConfig,
+    EffectiveHomeAssistantConfig,
     EffectiveKiCadConfig,
     EffectiveOIDCConfig,
     EffectivePartLensConfig,
@@ -156,6 +173,19 @@ __all__ = [
     "AVATAR_PRESETS",
     "AiCaptureJob",
     "AiJobService",
+    "AssistantActionError",
+    "AssistantCitation",
+    "AssistantPermissionError",
+    "AssistantReply",
+    "AssistantService",
+    "EffectiveAssistantConfig",
+    "EffectiveBambuConfig",
+    "EffectiveHomeAssistantConfig",
+    "ExtractedDocument",
+    "ProposedAssistantAction",
+    "extract_document_from_path",
+    "extract_epub_document",
+    "extract_pdf_document",
     "AuthError",
     "AuthRedirectException",
     "AuthService",

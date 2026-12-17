@@ -1185,6 +1185,7 @@ document.addEventListener("alpine:init", () => {
     kioskMode: Boolean(serverForceKiosk),
     inventoryMenuOpen: true,
     toolsDrawerOpen: false,
+    assistantDrawerOpen: false,
     activeWorkbenchToolId: "resistor_decoder",
     itemDrawerOpen: false,
     itemDrawerLoading: false,
@@ -1236,10 +1237,15 @@ document.addEventListener("alpine:init", () => {
 
       window.addEventListener("beaker-close-drawers", () => {
         this.toolsDrawerOpen = false;
+        this.assistantDrawerOpen = false;
         this.itemDrawerOpen = false;
         this.userMenuOpen = false;
         this.omniOpen = false;
         this.mobileOmniOpen = false;
+      });
+
+      window.addEventListener("beaker-open-assistant", () => {
+        this.openAssistantDrawer();
       });
 
       window.addEventListener("beaker-open-item-drawer", (ev) => {
@@ -1335,6 +1341,7 @@ document.addEventListener("alpine:init", () => {
 
     openMobileOmni() {
       this.toolsDrawerOpen = false;
+      this.assistantDrawerOpen = false;
       this.itemDrawerOpen = false;
       this.mobileOmniOpen = true;
       this.omniOpen = true;
@@ -1356,6 +1363,7 @@ document.addEventListener("alpine:init", () => {
       if (toolId && typeof toolId === "string") {
         this.activeWorkbenchToolId = toolId;
       }
+      this.assistantDrawerOpen = false;
       this.itemDrawerOpen = false;
       this.userMenuOpen = false;
       this.omniOpen = false;
@@ -1367,9 +1375,23 @@ document.addEventListener("alpine:init", () => {
       this.toolsDrawerOpen = false;
     },
 
+    openAssistantDrawer() {
+      this.toolsDrawerOpen = false;
+      this.itemDrawerOpen = false;
+      this.userMenuOpen = false;
+      this.omniOpen = false;
+      this.mobileOmniOpen = false;
+      this.assistantDrawerOpen = true;
+    },
+
+    closeAssistantDrawer() {
+      this.assistantDrawerOpen = false;
+    },
+
     async openItemDrawer(itemId) {
       if (!itemId) return;
       this.toolsDrawerOpen = false;
+      this.assistantDrawerOpen = false;
       this.userMenuOpen = false;
       this.omniOpen = false;
       this.mobileOmniOpen = false;
@@ -1409,8 +1431,9 @@ document.addEventListener("alpine:init", () => {
 
     onGlobalKeydown(event) {
       if (event.key === "Escape") {
-        if (this.toolsDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
+        if (this.toolsDrawerOpen || this.assistantDrawerOpen || this.itemDrawerOpen || this.userMenuOpen || this.omniOpen || this.mobileOmniOpen) {
           this.toolsDrawerOpen = false;
+          this.assistantDrawerOpen = false;
           this.itemDrawerOpen = false;
           this.userMenuOpen = false;
           this.omniOpen = false;
@@ -11949,4 +11972,138 @@ document.addEventListener("alpine:init", () => {
       }, 1000);
     }
   })();
+
+  // -----------------------------------------------------------------------
+  // Beaker Workshop Assistant Controller (Shared State for Global Drawer & Workbench Tab)
+  // -----------------------------------------------------------------------
+  const sharedAssistantStore = {
+    messages: [],
+    draft: "",
+    sending: false,
+  };
+
+  Alpine.data("beakerAssistant", () => ({
+    get messages() {
+      return sharedAssistantStore.messages;
+    },
+    get draft() {
+      return sharedAssistantStore.draft;
+    },
+    set draft(val) {
+      sharedAssistantStore.draft = val;
+    },
+    get sending() {
+      return sharedAssistantStore.sending;
+    },
+    set sending(val) {
+      sharedAssistantStore.sending = val;
+    },
+
+    usePrompt(text) {
+      this.draft = text;
+      this.sendMessage();
+    },
+
+    clearChat() {
+      sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      this.draft = "";
+    },
+
+    detectUiContext() {
+      const path = (window.location && window.location.pathname) || "/";
+      const ctx = { path };
+      const itemMatch = path.match(/^\/items\/(\d+)/);
+      if (itemMatch) ctx.item_id = Number(itemMatch[1]);
+      const projMatch = path.match(/^\/projects\/(\d+)/);
+      if (projMatch) ctx.project_id = Number(projMatch[1]);
+      const locMatch = path.match(/^\/locations\/(\d+)/);
+      if (locMatch) ctx.location_id = Number(locMatch[1]);
+      return ctx;
+    },
+
+    scrollToBottom() {
+      this.$nextTick(() => {
+        const box = this.$refs && this.$refs.scrollBox;
+        if (box) box.scrollTop = box.scrollHeight;
+      });
+    },
+
+    async sendMessage() {
+      const text = String(this.draft || "").trim();
+      if (!text || this.sending) return;
+
+      const history = sharedAssistantStore.messages.slice(-8).map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+      sharedAssistantStore.messages.push({ role: "user", content: text });
+      this.draft = "";
+      this.sending = true;
+      this.scrollToBottom();
+
+      try {
+        const resp = await fetch("/api/assistant/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message: text,
+            history,
+            context: this.detectUiContext(),
+          }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          sharedAssistantStore.messages.push({
+            role: "assistant",
+            content: data.detail || `Error (${resp.status})`,
+          });
+        } else {
+          const actions = Array.isArray(data.proposed_actions)
+            ? data.proposed_actions.map((a) => ({ ...a, status: "pending", busy: false }))
+            : [];
+          sharedAssistantStore.messages.push({
+            role: "assistant",
+            content: data.reply || "",
+            tool_calls: data.tool_calls || [],
+            citations: data.citations || [],
+            proposed_actions: actions,
+          });
+        }
+      } catch (err) {
+        sharedAssistantStore.messages.push({
+          role: "assistant",
+          content: String(err || "Network error"),
+        });
+      } finally {
+        this.sending = false;
+        this.scrollToBottom();
+      }
+    },
+
+    async confirmAction(act) {
+      if (!act || !act.confirm_token || act.busy) return;
+      act.busy = true;
+      try {
+        const resp = await fetch("/api/assistant/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: act.confirm_token }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          act.status = "error";
+          act.resultMessage = data.detail || `Action failed (${resp.status})`;
+        } else {
+          act.status = "confirmed";
+          act.resultMessage = data.message || "Confirmed.";
+          act.resultUrl = data.url || "";
+        }
+      } catch (err) {
+        act.status = "error";
+        act.resultMessage = String(err || "Confirmation failed");
+      } finally {
+        act.busy = false;
+      }
+    },
+  }));
 });

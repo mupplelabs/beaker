@@ -78,6 +78,27 @@ class Settings(BaseSettings):
     searxng_url: str = Field(default="", alias="SEARXNG_URL")
     distributor_timeout_seconds: float = Field(default=10.0, alias="DISTRIBUTOR_TIMEOUT_SECONDS")
 
+    # Hardware & Smart-Home Integrations (Sprint 3E, #17) — opt-in, disabled by default
+    bambu_enabled: bool = Field(default=False, alias="BAMBU_ENABLED")
+    bambu_host: str = Field(default="", alias="BAMBU_HOST")
+    bambu_port: int = Field(default=8883, alias="BAMBU_PORT")
+    bambu_serial: str = Field(default="", alias="BAMBU_SERIAL")
+    bambu_access_code: str = Field(default="", alias="BAMBU_ACCESS_CODE")
+    bambu_tls: bool = Field(default=True, alias="BAMBU_TLS")
+
+    ha_enabled: bool = Field(default=False, alias="HA_ENABLED")
+    ha_mqtt_host: str = Field(default="", alias="HA_MQTT_HOST")
+    ha_mqtt_port: int = Field(default=1883, alias="HA_MQTT_PORT")
+    ha_mqtt_username: str = Field(default="", alias="HA_MQTT_USERNAME")
+    ha_mqtt_password: str = Field(default="", alias="HA_MQTT_PASSWORD")
+    ha_topic_prefix: str = Field(default="beaker", alias="HA_TOPIC_PREFIX")
+    ha_discovery_prefix: str = Field(default="homeassistant", alias="HA_DISCOVERY_PREFIX")
+    ha_webhook_url: str = Field(default="", alias="HA_WEBHOOK_URL")
+    ha_webhook_secret: str = Field(default="", alias="HA_WEBHOOK_SECRET")
+
+    # Workshop Assistant (Sprint 3E, #36) — offline-first, web search disabled by default
+    web_search_enabled: bool = Field(default=False, alias="WEB_SEARCH_ENABLED")
+
     # Local plugin & asset paths
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
 
@@ -107,6 +128,10 @@ class Settings(BaseSettings):
     @property
     def datasheets_dir(self) -> Path:
         return self.data_dir / "attachments" / "datasheets"
+
+    @property
+    def literature_dir(self) -> Path:
+        return self.data_dir / "literature"
 
     @property
     def backups_dir(self) -> Path:

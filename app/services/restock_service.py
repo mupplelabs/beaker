@@ -71,6 +71,24 @@ class RestockService:
         item.updated_at = utcnow()
         await session.commit()
         await session.refresh(item)
+        try:
+            from app.services.integrations.home_assistant_service import HomeAssistantService
+            from app.services.settings_service import SettingsService
+
+            ha_cfg = await SettingsService.get_effective_ha_config(session)
+            HomeAssistantService.schedule_event_from_cfg(
+                ha_cfg,
+                "restock",
+                {
+                    "item_id": item.id,
+                    "item_code": item.code or "",
+                    "item_name": item.name,
+                    "restock_status": item.restock_status.value,
+                    "restock_note": item.restock_note or "",
+                },
+            )
+        except Exception:
+            pass
         return item
 
     @classmethod
@@ -117,6 +135,24 @@ class RestockService:
             item.updated_at = utcnow()
             await session.commit()
             await session.refresh(item)
+        try:
+            from app.services.integrations.home_assistant_service import HomeAssistantService
+            from app.services.settings_service import SettingsService
+
+            ha_cfg = await SettingsService.get_effective_ha_config(session)
+            HomeAssistantService.schedule_event_from_cfg(
+                ha_cfg,
+                "restock",
+                {
+                    "item_id": item.id,
+                    "item_code": item.code or "",
+                    "item_name": item.name,
+                    "restock_status": item.restock_status.value,
+                    "received_quantity": abs(float(quantity)),
+                },
+            )
+        except Exception:
+            pass
         return item
 
     @classmethod

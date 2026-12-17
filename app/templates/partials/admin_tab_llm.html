@@ -234,6 +234,56 @@
   <div id="llm-test-feedback" style="margin-bottom: 18px;"></div>
 </div>
 
+{% if assistant_cfg is defined %}
+  {% if saved == "assistant" %}
+    <div class="alert-banner alert-banner-emerald" role="status">
+      <strong style="display: inline-flex; align-items: center; gap: 6px;">
+        {{ icon("check", size=16) }}
+        <span>Workshop Assistant settings saved.</span>
+      </strong>
+    </div>
+  {% endif %}
+  <form
+    class="settings-card"
+    action="/admin/settings/assistant"
+    method="POST"
+    hx-post="/admin/settings/assistant"
+    hx-target="#admin-pane-llm"
+    hx-swap="innerHTML"
+  >
+    <div class="settings-card-header">
+      <div>
+        <h2 class="settings-card-title">
+          {{ icon("sparkles", size=17) }}
+          <span>Beaker Workshop Assistant — Offline-First Web Search Opt-In</span>
+        </h2>
+        <p class="settings-card-subtitle">Unified FTS5 search across LMWiki, user guides, cached datasheets, and e-books is always active offline. Optional SearXNG web search is disabled by default.</p>
+      </div>
+      <span class="badge {{ 'badge-info' if assistant_cfg.web_search_enabled else 'mono' }}">
+        {{ 'WEB SEARCH ON' if assistant_cfg.web_search_enabled else 'OFFLINE-FIRST' }}
+      </span>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="assistant-web-search-enabled" class="settings-row-title">Enable Optional <code>web_search</code> Tool</label>
+        <p class="settings-row-desc">Opt-in (<code>WEB_SEARCH_ENABLED=false</code> default). Requires a SearXNG instance URL returning JSON results.</p>
+      </div>
+      <div class="settings-row-control" style="gap: 10px; flex-wrap: wrap;">
+        <input type="checkbox" id="assistant-web-search-enabled" name="web_search_enabled" value="true" {% if assistant_cfg.web_search_enabled %}checked{% endif %}>
+        <input type="url" id="assistant-searxng-url" name="searxng_url" class="mono" value="{{ assistant_cfg.searxng_url }}" placeholder="http://searxng.local:8080" autocomplete="off" style="min-inline-size: 230px;" aria-label="SearXNG URL">
+      </div>
+    </div>
+
+    <div class="settings-card-footer">
+      <button type="submit" id="save-assistant-settings-btn" class="btn btn-primary">
+        {{ icon("check", size=16) }}
+        <span>Save Assistant Settings</span>
+      </button>
+    </div>
+  </form>
+{% endif %}
+
 {% if ai_telemetry is defined and ai_telemetry %}
   <section class="settings-card" aria-labelledby="ai-telemetry-heading">
     <div class="settings-card-header">

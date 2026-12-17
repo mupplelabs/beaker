@@ -344,6 +344,9 @@ async def _base_context(
             locale=locale,
             disabled_domains=disabled_domains,
         ),
+        "assistant_web_search_enabled": (
+            await SettingsService.get_effective_assistant_config(session)
+        ).can_web_search,
     }
     ctx.update(extra)
     return ctx
@@ -4062,6 +4065,10 @@ async def _admin_context(
         "catalogs": "categories",
         "data": "backup",
         "pick-by-light": "hardware",
+        "bambu": "hardware",
+        "home-assistant": "hardware",
+        "ha": "hardware",
+        "smarthome": "hardware",
         "procurement": "distributors",
         "distributor": "distributors",
         "region": "distributors",
@@ -4189,6 +4196,14 @@ async def _admin_context(
     partlens_cfg = await SettingsService.get_effective_partlens_config(session)
     oidc_cfg = await SettingsService.get_effective_oidc_config(session)
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
+    bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+    from app.services.integrations.bambu_service import BambuService
+
+    bambu_ams_snapshot = await BambuService.get_last_ams_snapshot(
+        session, include_when_disabled=True
+    )
+    ha_cfg = await SettingsService.get_effective_ha_config(session)
+    assistant_cfg = await SettingsService.get_effective_assistant_config(session)
     base_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
     kicad_root_url = f"{base_origin}/api/integrations/kicad"
     kicad_httplib_preview = json.dumps(
@@ -4245,6 +4260,10 @@ async def _admin_context(
         kicad_cfg=kicad_cfg,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
+        bambu_cfg=bambu_cfg,
+        bambu_ams_snapshot=bambu_ams_snapshot,
+        ha_cfg=ha_cfg,
+        assistant_cfg=assistant_cfg,
         partlens_queue=partlens_queue,
         partlens_retry_stats=partlens_retry_stats,
         partlens_test_outcome=partlens_test_outcome,

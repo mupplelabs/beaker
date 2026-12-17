@@ -295,6 +295,19 @@
 
       <button
         type="button"
+        id="topbar-ask-beaker-btn"
+        class="btn btn-icon-compact topbar-icon-btn topbar-ask-beaker-btn"
+        :class="assistantDrawerOpen ? 'is-active' : ''"
+        @click="openAssistantDrawer()"
+        aria-label="{{ t('assistant.topbar_btn') }}"
+        title="{{ t('assistant.topbar_btn') }}"
+      >
+        {{ icon("sparkles", size=18) }}
+        <span class="hide-on-mobile" style="font-size: 0.78rem; font-weight: 700;">{{ t("assistant.topbar_short") }}</span>
+      </button>
+
+      <button
+        type="button"
         id="topbar-tools-btn"
         class="btn btn-icon-compact topbar-icon-btn"
         @click="openToolsDrawer()"
@@ -1080,6 +1093,7 @@
        Right Slide-Over Drawers: Workbench Tools & Item Detail
        ======================================================================= -->
   <div class="no-print">
+    {% include "partials/ask_beaker_drawer.html" %}
     {% include "partials/workbench_tools_drawer.html" %}
 
     <div

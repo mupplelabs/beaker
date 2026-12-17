@@ -1,8 +1,20 @@
-{% if saved == "hardware" %}
+{% if saved in ("hardware", "bambu", "bambu_synced", "ha", "ha_tested") %}
   <div class="alert-banner alert-banner-emerald" role="status">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("check", size=16) }}
-      <span>{{ t("admin.saved_hardware") }}</span>
+      <span>
+        {% if saved == "bambu" %}
+          Bambu Lab AMS settings saved.
+        {% elif saved == "bambu_synced" %}
+          Bambu Lab AMS synchronized.
+        {% elif saved == "ha" %}
+          Home Assistant integration settings saved.
+        {% elif saved == "ha_tested" %}
+          Home Assistant discovery / test event delivered.
+        {% else %}
+          {{ t("admin.saved_hardware") }}
+        {% endif %}
+      </span>
     </strong>
   </div>
 {% endif %}
@@ -146,3 +158,219 @@
     </div>
   </div>
 </section>
+
+<!-- Bambu Lab AMS / RFID Spool Sync (#17) -->
+{% if bambu_cfg is defined %}
+<form
+  class="settings-card"
+  action="/admin/settings/bambu"
+  method="POST"
+  hx-post="/admin/settings/bambu"
+  hx-target="#admin-pane-hardware"
+  hx-swap="innerHTML"
+>
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("spool", size=17) }}
+        <span>Bambu Lab AMS &amp; RFID Spool Sync</span>
+      </h2>
+      <p class="settings-card-subtitle">Optional LAN MQTT reader matching AMS trays (Slots 1–4) by RFID UID or material/color metadata and deducting filament usage.</p>
+    </div>
+    <span class="badge {{ 'badge-ok' if bambu_cfg.enabled else 'mono' }}">
+      {{ 'ENABLED' if bambu_cfg.enabled else 'DISABLED' }}
+    </span>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="bambu-enabled" class="settings-row-title">Enable Bambu Lab MQTT Sync</label>
+      <p class="settings-row-desc">Opt-in (disabled by default). Connects over LAN MQTT (TLS port 8883, user <code>bblp</code>).</p>
+    </div>
+    <div class="settings-row-control">
+      <input type="checkbox" id="bambu-enabled" name="enabled" value="true" {% if bambu_cfg.enabled %}checked{% endif %}>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="bambu-host" class="settings-row-title">Printer Host / Port / TLS</label>
+      <p class="settings-row-desc">Printer LAN IP or hostname and MQTT port (8883 TLS default).</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <input type="text" id="bambu-host" name="host" class="mono" value="{{ bambu_cfg.host }}" placeholder="192.168.1.90" autocomplete="off" style="max-inline-size: 180px;">
+      <input type="number" id="bambu-port" name="port" min="1" max="65535" class="mono" value="{{ bambu_cfg.port }}" style="max-inline-size: 96px;" aria-label="Bambu MQTT Port">
+      <input type="hidden" name="tls_present" value="1">
+      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+        <input type="checkbox" name="tls" value="true" {% if bambu_cfg.tls %}checked{% endif %}>
+        <span>TLS</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="bambu-serial" class="settings-row-title">Printer Serial &amp; LAN Access Code</label>
+      <p class="settings-row-desc">Subscribes to <code>device/&lt;serial&gt;/report</code>. Access code is stored masked.</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <input type="text" id="bambu-serial" name="serial" class="mono" value="{{ bambu_cfg.serial }}" placeholder="01P00A..." autocomplete="off" style="max-inline-size: 180px;">
+      <input type="password" id="bambu-access-code" name="access_code" class="mono" value="{{ bambu_cfg.masked_access_code }}" placeholder="Access Code" autocomplete="new-password" style="max-inline-size: 160px;" aria-label="Bambu Access Code">
+      {% if bambu_cfg.has_access_code %}
+        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: var(--text-secondary);">
+          <input type="checkbox" name="clear_access_code" value="true">
+          <span>Clear</span>
+        </label>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if bambu_ams_snapshot and bambu_ams_snapshot.slots %}
+    <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 8px;">
+      <div style="display: flex; justify-content: space-between; align-items: center;">
+        <span class="settings-row-title">AMS Overview (Slots 1–4 · {{ bambu_ams_snapshot.gcode_state }})</span>
+        <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ bambu_ams_snapshot.serial }}</span>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
+        {% for slot in bambu_ams_snapshot.slots %}
+          <div style="padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); font-size: 0.8rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+              <strong class="mono">Slot {{ slot.slot }}</strong>
+              {% if not slot.empty %}
+                <span style="display: inline-flex; align-items: center; gap: 5px;">
+                  {% if slot.color_hex %}<span class="color-dot" style="background: {{ slot.color_hex }};"></span>{% endif %}
+                  <span class="mono">{{ slot.material or "?" }}</span>
+                </span>
+              {% else %}
+                <span style="color: var(--text-secondary);">Empty</span>
+              {% endif %}
+            </div>
+            {% if not slot.empty %}
+              <div class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
+                {% if slot.current_net_g is not none %}
+                  {{ slot.current_net_g | round(1) }} g
+                {% elif slot.estimated_remaining_g is not none %}
+                  ~{{ slot.estimated_remaining_g | round(0) | int }} g
+                {% endif %}
+                {% if slot.remain_pct is not none %}({{ slot.remain_pct }}%){% endif %}
+              </div>
+              {% if slot.matched_item_id %}
+                <a href="/items/{{ slot.matched_item_id }}" style="font-size: 0.76rem; display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                  {{ slot.matched_item_name }}
+                </a>
+              {% endif %}
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <div class="settings-card-footer" style="gap: 10px;">
+    <button type="submit" id="save-bambu-settings-btn" class="btn btn-primary">
+      {{ icon("check", size=16) }}
+      <span>Save Bambu Settings</span>
+    </button>
+    <button
+      type="button"
+      class="btn"
+      hx-post="/admin/integrations/bambu/sync"
+      hx-target="#admin-pane-hardware"
+      hx-swap="innerHTML"
+    >
+      {{ icon("refresh-cw", size=15) }}
+      <span>Poll AMS Now</span>
+    </button>
+  </div>
+</form>
+{% endif %}
+
+<!-- Home Assistant MQTT & Webhooks (#17) -->
+{% if ha_cfg is defined %}
+<form
+  class="settings-card"
+  action="/admin/settings/home-assistant"
+  method="POST"
+  hx-post="/admin/settings/home-assistant"
+  hx-target="#admin-pane-hardware"
+  hx-swap="innerHTML"
+>
+  <input type="hidden" name="flags_present" value="1">
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("home", size=17) }}
+        <span>Home Assistant Smart-Home (MQTT &amp; Webhooks)</span>
+      </h2>
+      <p class="settings-card-subtitle">Non-blocking (3s timeout) MQTT Discovery/Publish and outgoing webhooks for low-stock, restock, and Pick-by-Light events.</p>
+    </div>
+    <span class="badge {{ 'badge-ok' if ha_cfg.enabled else 'mono' }}">
+      {{ 'ENABLED' if ha_cfg.enabled else 'DISABLED' }}
+    </span>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="ha-enabled" class="settings-row-title">Enable Home Assistant Sync</label>
+      <p class="settings-row-desc">Opt-in (<code>HA_ENABLED=false</code> default). Never blocks inventory bookings.</p>
+    </div>
+    <div class="settings-row-control" style="gap: 14px; flex-wrap: wrap;">
+      <label style="display: inline-flex; align-items: center; gap: 6px;">
+        <input type="checkbox" id="ha-enabled" name="enabled" value="true" {% if ha_cfg.enabled %}checked{% endif %}>
+        <span>Active</span>
+      </label>
+      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+        <input type="checkbox" name="notify_low_stock" value="true" {% if ha_cfg.notify_low_stock %}checked{% endif %}>
+        <span>Low-Stock / Restock</span>
+      </label>
+      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+        <input type="checkbox" name="notify_pick_by_light" value="true" {% if ha_cfg.notify_pick_by_light %}checked{% endif %}>
+        <span>Pick-by-Light</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="ha-mqtt-host" class="settings-row-title">MQTT Broker &amp; Prefixes</label>
+      <p class="settings-row-desc">Optional MQTT broker host, port, credentials, state prefix, and HA Discovery prefix.</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <input type="text" id="ha-mqtt-host" name="mqtt_host" class="mono" value="{{ ha_cfg.mqtt_host }}" placeholder="homeassistant.local" autocomplete="off" style="max-inline-size: 170px;">
+      <input type="number" name="mqtt_port" min="1" max="65535" class="mono" value="{{ ha_cfg.mqtt_port }}" style="max-inline-size: 90px;" aria-label="HA MQTT Port">
+      <input type="text" name="mqtt_username" class="mono" value="{{ ha_cfg.mqtt_username }}" placeholder="Username" autocomplete="off" style="max-inline-size: 120px;" aria-label="HA MQTT Username">
+      <input type="password" name="mqtt_password" class="mono" value="{{ ha_cfg.masked_mqtt_password }}" placeholder="Password" autocomplete="new-password" style="max-inline-size: 120px;" aria-label="HA MQTT Password">
+      <input type="text" name="topic_prefix" class="mono" value="{{ ha_cfg.topic_prefix }}" placeholder="beaker" style="max-inline-size: 110px;" aria-label="HA Topic Prefix">
+      <input type="text" name="discovery_prefix" class="mono" value="{{ ha_cfg.discovery_prefix }}" placeholder="homeassistant" style="max-inline-size: 130px;" aria-label="HA Discovery Prefix">
+    </div>
+  </div>
+
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="ha-webhook-url" class="settings-row-title">Outgoing Webhook URL &amp; Secret</label>
+      <p class="settings-row-desc">Optional HTTP POST webhook (e.g. <code>http://homeassistant.local:8123/api/webhook/...</code>).</p>
+    </div>
+    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+      <input type="url" id="ha-webhook-url" name="webhook_url" class="mono" value="{{ ha_cfg.webhook_url }}" placeholder="http://homeassistant.local:8123/api/webhook/beaker" autocomplete="off" style="min-inline-size: 240px;">
+      <input type="password" name="webhook_secret" class="mono" value="{{ ha_cfg.masked_webhook_secret }}" placeholder="Signing Secret" autocomplete="new-password" style="max-inline-size: 150px;" aria-label="HA Webhook Secret">
+    </div>
+  </div>
+
+  <div class="settings-card-footer" style="gap: 10px;">
+    <button type="submit" id="save-ha-settings-btn" class="btn btn-primary">
+      {{ icon("check", size=16) }}
+      <span>Save Home Assistant Settings</span>
+    </button>
+    <button
+      type="button"
+      class="btn"
+      hx-post="/admin/integrations/home-assistant/test"
+      hx-target="#admin-pane-hardware"
+      hx-swap="innerHTML"
+    >
+      {{ icon("zap", size=15) }}
+      <span>Publish Discovery &amp; Test</span>
+    </button>
+  </div>
+</form>
+{% endif %}

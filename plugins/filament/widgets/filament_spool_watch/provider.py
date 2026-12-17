@@ -18,10 +18,19 @@ async def get_context(user: Any, context: Any) -> dict[str, Any]:
         total_g += grams
         if grams <= LOW_SPOOL_G or s.is_low_stock:
             low.append(s)
+    ams_snapshot = None
+    try:
+        from app.services.integrations.bambu_service import BambuService
+
+        ams_snapshot = await BambuService.get_last_ams_snapshot(context.session)
+    except Exception:
+        ams_snapshot = None
+
     return {
         "spool_total": len(summaries),
         "spool_total_kg": round(total_g / 1000.0, 2),
         "spool_low_count": len(low),
         "spool_alerts": low[:4],
         "low_spool_g": int(LOW_SPOOL_G),
+        "ams_snapshot": ams_snapshot,
     }

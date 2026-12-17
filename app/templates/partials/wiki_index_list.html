@@ -5,12 +5,14 @@
     </div>
     <div class="wiki-nav-list">
       {% for hit in wiki_search_hits %}
-        {% set hit_base = ('/wiki/guide/' ~ hit.slug) if hit.source_type == 'user_guide' else ('/wiki/' ~ hit.slug) %}
-        {% set hit_anchor = ('#' ~ hit.section_anchor) if hit.section_anchor else '' %}
+        {% set hit_base = hit.url if hit.url else (('/wiki/guide/' ~ hit.slug) if hit.source_type == 'user_guide' else ('/wiki/' ~ hit.slug)) %}
+        {% set hit_anchor = ('#' ~ hit.section_anchor) if (hit.section_anchor and hit.source_type in ('wiki', 'user_guide')) else '' %}
+        {% set hit_qs = ('?q=' ~ (wiki_q | urlencode)) if hit.source_type in ('wiki', 'user_guide') else '' %}
         <a
-          href="{{ hit_base }}?q={{ wiki_q | urlencode }}{{ hit_anchor }}"
+          href="{{ hit_base }}{{ hit_qs }}{{ hit_anchor }}"
           class="wiki-nav-item {% if active_doc and active_doc.slug == hit.slug %}is-active{% endif %}"
           data-wiki-hit="{{ hit.slug }}"
+          {% if hit.source_type in ('datasheet', 'book') %}target="_blank" rel="noopener"{% endif %}
         >
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ (hit.title_html if hit.title_html else hit.title) | safe if hit.title_html else hit.title }}</span>
@@ -23,8 +25,16 @@
                   <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="private" title="{{ t('wiki.visibility_private') }}" aria-label="{{ t('wiki.visibility_private') }}">{{ icon("lock", size=11) }} <span>{{ t("wiki.visibility_private") }}</span></span>
                 {% endif %}
               {% endif %}
-              <span class="badge mono wiki-type-pill {{ 'badge-info' if hit.source_type == 'user_guide' else '' }}">
-                {{ t("wiki.source_guide_badge") if hit.source_type == "user_guide" else wiki_cat_label(hit.page_type) }}
+              <span class="badge mono wiki-type-pill {{ 'badge-info' if hit.source_type in ('user_guide', 'datasheet', 'book') else '' }}">
+                {% if hit.source_type == "user_guide" %}
+                  {{ t("wiki.source_guide_badge") }}
+                {% elif hit.source_type == "datasheet" %}
+                  DATASHEET
+                {% elif hit.source_type == "book" %}
+                  BOOK
+                {% else %}
+                  {{ wiki_cat_label(hit.page_type) }}
+                {% endif %}
               </span>
             </span>
           </div>
