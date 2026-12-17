@@ -2315,6 +2315,7 @@
           var data = await resp.json();
           if (data.datasheet_url) comp.stock.datasheet_url = data.datasheet_url;
           if (data.offline && data.datasheet_local) comp.stock.datasheet_local = data.datasheet_local;
+          comp.stock.datasheet_lang = data.datasheet_lang || null;
           this.dsLinks[comp.id] = data.ok ? "" : (data.fallback_url || "");
           this.dsFeedback[comp.id] = data.cache_error || (resp.ok ? (data.ok ? "" : "Not found at distributors") : (data.detail || "Error"));
         } catch (_err) {

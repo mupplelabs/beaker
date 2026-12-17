@@ -21,6 +21,7 @@ SECRET_FIELDS: dict[str, tuple[str, str]] = {
     "tme_api_secret": ("distributors.tme_api_secret", "tme_api_secret"),
 }
 
+DATASHEET_LANGUAGE_POLICIES = ("prefer_en", "en_only")
 DEFAULT_PREFERRED_SHOPS = ("mouser", "digikey", "reichelt", "conrad", "tme", "lcsc")
 _COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
@@ -59,6 +60,7 @@ class EffectiveDistributorConfig:
     shop_currency: str = "EUR"
     preferred_shops: list[str] = field(default_factory=list)
     auto_cache_datasheets: bool = False
+    datasheet_language_policy: str = "prefer_en"
     price_search_backend: str = "links"
     searxng_url: str = ""
     timeout_seconds: float = 10.0
@@ -119,6 +121,10 @@ async def get_effective_distributor_config(session: AsyncSession) -> EffectiveDi
     cfg.auto_cache_datasheets = _truthy(
         _val("distributors.auto_cache_datasheets", env.datasheet_auto_cache)
     )
+    policy = str(
+        _val("distributors.datasheet_language_policy", env.datasheet_language_policy) or "prefer_en"
+    ).strip()
+    cfg.datasheet_language_policy = policy if policy in DATASHEET_LANGUAGE_POLICIES else "prefer_en"
     backend = str(_val("distributors.price_search_backend", env.price_search_backend) or "links")
     cfg.price_search_backend = backend if backend in ("links", "searxng") else "links"
     cfg.searxng_url = str(_val("distributors.searxng_url", env.searxng_url) or "").strip().rstrip("/")
@@ -150,6 +156,9 @@ async def save_distributor_settings(
     currency = str(form.get("shop_currency") or existing.shop_currency).strip().upper()
     if not _CURRENCY_RE.match(currency):
         raise ValueError("SHOP_CURRENCY must be a 3-letter ISO currency code (e.g. EUR).")
+    policy = str(form.get("datasheet_language_policy") or existing.datasheet_language_policy).strip()
+    if policy not in DATASHEET_LANGUAGE_POLICIES:
+        raise ValueError("DATASHEET_LANGUAGE_POLICY must be 'prefer_en' or 'en_only'.")
     backend = str(form.get("price_search_backend") or "links").strip()
     searxng_url = str(form.get("searxng_url") or "").strip().rstrip("/")
     if searxng_url and not re.match(r"^https?://", searxng_url):
@@ -161,6 +170,7 @@ async def save_distributor_settings(
             "distributors.shop_currency": currency,
             "distributors.preferred_shops": parse_shop_list(form.get("preferred_shops")),
             "distributors.auto_cache_datasheets": _truthy(form.get("auto_cache_datasheets")),
+            "distributors.datasheet_language_policy": policy,
             "distributors.price_search_backend": backend if backend in ("links", "searxng") else "links",
             "distributors.searxng_url": searxng_url,
         }

@@ -7,6 +7,10 @@
 <div id="ds-panel-{{ pp }}-{{ item.id }}" class="ds-panel" data-testid="datasheet-panel"
      style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
   <span class="drawer-spec-label" style="margin: 0;">{{ t("procurement.datasheet") }}</span>
+  {% if attrs.get("datasheet_lang") == "zh" %}
+    <span class="badge badge-warn mono" data-testid="datasheet-lang-badge" data-lang="zh" lang="zh"
+          title="{{ t('procurement.lang_zh_hint') }}">中文 · ZH</span>
+  {% endif %}
 
   {% if ds_offline %}
     <span class="badge badge-ok" data-testid="datasheet-offline-badge">
@@ -46,7 +50,9 @@
         <span style="color: var(--amber);" data-testid="datasheet-cache-error">{{ icon("alert-triangle", size=12) }} {{ ds_outcome.cache_error }}</span>
       {% endif %}
       {% if not ds_outcome.ok and ds_outcome.lookup and ds_outcome.lookup.fallback_url %}
-        <span style="color: var(--text-secondary);">{{ t("procurement.not_found_active") }}</span>
+        <span style="color: var(--text-secondary);" {% if ds_outcome.message == "only_non_english" %}data-testid="datasheet-only-non-english"{% endif %}>
+          {{ t("procurement.only_non_english") if ds_outcome.message == "only_non_english" else t("procurement.not_found_active") }}
+        </span>
         <a href="{{ ds_outcome.lookup.fallback_url }}" target="_blank" rel="noopener" data-testid="datasheet-alldatasheet-link"
            style="color: var(--cyan);">{{ t("procurement.search_alldatasheet") }} ↗</a>
       {% endif %}

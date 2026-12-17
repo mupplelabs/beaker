@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     preferred_shops: str = Field(default="", alias="PREFERRED_SHOPS")
     datasheet_auto_cache: bool = Field(default=False, alias="DATASHEET_AUTO_CACHE")
     datasheet_max_mb: int = Field(default=25, alias="DATASHEET_MAX_MB")
+    datasheet_language_policy: Literal["prefer_en", "en_only"] = Field(
+        default="prefer_en", alias="DATASHEET_LANGUAGE_POLICY"
+    )
     price_search_backend: Literal["links", "searxng"] = Field(default="links", alias="PRICE_SEARCH_BACKEND")
     searxng_url: str = Field(default="", alias="SEARXNG_URL")
     distributor_timeout_seconds: float = Field(default=10.0, alias="DISTRIBUTOR_TIMEOUT_SECONDS")

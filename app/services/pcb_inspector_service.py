@@ -1566,6 +1566,7 @@ class PcbInspectorService:
                 "datasheet_local": (
                     attrs.get("datasheet_local") if local_datasheet_available(attrs) else None
                 ),
+                "datasheet_lang": attrs.get("datasheet_lang") or None,
             }
 
         for idx, raw_comp in enumerate(raw_components, start=1):

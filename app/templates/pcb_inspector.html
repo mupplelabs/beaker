@@ -922,6 +922,9 @@
                   <!-- Sprint 3C (#31): Datasheet status / lookup / local cache -->
                   <div class="pcb-datasheet-row" data-testid="pcb-datasheet-row"
                        style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && activeComponent.stock.datasheet_lang === 'zh'">
+                      <span class="badge badge-warn mono" data-testid="pcb-datasheet-lang-badge" title="{{ t('procurement.lang_zh_hint') }}">中文 · ZH</span>
+                    </template>
                     <template x-if="activeComponent.in_stock && activeComponent.stock && activeComponent.stock.datasheet_local">
                       <div style="display: contents;">
                         <span class="badge badge-ok" data-testid="pcb-datasheet-offline">{{ icon("hard-drive", size=13) }} <span>{{ t("procurement.offline_available") }}</span></span>

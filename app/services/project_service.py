@@ -184,7 +184,11 @@ def _extract_lightweight_indexable_text(raw_bytes: bytes, ext: str) -> str:
                         chunks.append(txt)
             except Exception:
                 continue
-        return " ".join(chunks)[:40000]
+        from app.services.pdf_language import extract_pdf_sample_text
+
+        # CMap-aware pass (Identity-H CID fonts, e.g. Chinese LCSC datasheets) for FTS5 recall.
+        cid_text = extract_pdf_sample_text(raw_bytes, max_streams=40, max_chars=20000)
+        return " ".join(filter(None, [" ".join(chunks)[:20000], cid_text]))[:40000]
     return ""
 
 

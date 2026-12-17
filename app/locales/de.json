@@ -1703,6 +1703,11 @@
     "col_breaks": "Staffelpreise",
     "best": "Bester",
     "no_offers": "Keine Distributor-Angebote für „{query}“ gefunden.",
-    "web_search_in": "Shops durchsuchen ({country}):"
+    "web_search_in": "Shops durchsuchen ({country}):",
+    "lang_policy_desc": "prefer_en: Englische Datenblätter zuerst, chinesische PDFs nur als letzter Ausweg (ZH-markiert). en_only: Chinesische PDFs werden verworfen, nächste Quelle / Alldatasheet wird genutzt.",
+    "lang_policy_prefer_en": "Englisch bevorzugen (prefer_en)",
+    "lang_policy_en_only": "Nur Englisch (en_only)",
+    "lang_zh_hint": "Chinesisches Datenblatt (keine englische Version gefunden)",
+    "only_non_english": "Nur nicht-englische Datenblätter gefunden."
   }
 }

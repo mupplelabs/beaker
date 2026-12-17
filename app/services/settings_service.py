@@ -103,6 +103,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "distributors.shop_currency",
         "distributors.preferred_shops",
         "distributors.auto_cache_datasheets",
+        "distributors.datasheet_language_policy",
         "distributors.price_search_backend",
         "distributors.searxng_url",
     }

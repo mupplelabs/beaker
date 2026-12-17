@@ -437,3 +437,187 @@ async def test_guest_cannot_cache_or_configure(tmp_path: Path, monkeypatch: pyte
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+# ============================================================================= language policy (FIX)
+import zlib  # noqa: E402
+
+from app.services.distributors import clear_cache  # noqa: E402
+from app.services.pdf_language import detect_pdf_language, url_language_hint  # noqa: E402
+
+CN_TEXT = (
+    "NE555P 定时器 数据手册 本产品是一款高稳定性的精密定时电路，可用于产生精确的时间延迟或振荡。"
+    "工作电压范围宽，输出电流大，适用于脉冲发生器、顺序定时和脉宽调制等应用场合。"
+)
+EN_TEXT = (
+    "NE555 Precision Timer datasheet. The NE555 is a highly stable device for generating accurate "
+    "time delays or oscillation. Additional terminals are provided for triggering or resetting."
+)
+
+
+def _pdf_obj(num: int, raw: bytes) -> bytes:
+    comp = zlib.compress(raw)
+    return (f"{num} 0 obj<</Length {len(comp)}/Filter/FlateDecode>>stream\n".encode()
+            + comp + b"\nendstream\nendobj\n")
+
+
+def _cid_pdf(text: str) -> bytes:
+    """Identity-H style PDF: glyph codes only readable via a /ToUnicode CMap (like LCSC CN PDFs)."""
+    chars = sorted(set(text))
+    codes = {ch: i + 1 for i, ch in enumerate(chars)}
+    bf = "\n".join(f"<{codes[c]:04X}> <{ord(c):04X}>" for c in chars)
+    cmap = f"/CIDInit /ProcSet findresource begin\nbegincmap\n{len(chars)} beginbfchar\n{bf}\nendbfchar\nendcmap\nend\n"
+    content = "BT /F1 12 Tf 72 720 Td [<" + "".join(f"{codes[c]:04X}" for c in text) + ">] TJ ET"
+    return b"%PDF-1.7\n" + _pdf_obj(4, cmap.encode()) + _pdf_obj(5, content.encode()) + b"trailer<<>>\n%%EOF\n"
+
+
+def _literal_pdf(text: str) -> bytes:
+    return b"%PDF-1.4\n" + _pdf_obj(5, f"BT /F1 10 Tf 72 720 Td ({text}) Tj ET".encode()) + b"trailer<<>>\n%%EOF\n"
+
+
+CN_PDF = _cid_pdf(CN_TEXT)
+EN_PDF = _literal_pdf(EN_TEXT)
+
+
+class LangUpstream:
+    """Mouser + LCSC mocks with configurable datasheet URLs and PDF bodies."""
+
+    def __init__(self) -> None:
+        self.mouser_url = "https://www.mouser.de/datasheet/2/405/ne555.pdf"
+        self.lcsc_pdf_url = "//datasheet.lcsc.com/lcsc/C46749_CN.pdf"
+        self.pdfs: dict[str, bytes] = {
+            "/datasheet/2/405/ne555.pdf": EN_PDF,
+            "/lcsc/C46749_CN.pdf": CN_PDF,
+        }
+        self.downloads: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        host, path = request.url.host, request.url.path
+        if host == "api.mouser.com":
+            return httpx.Response(200, json={"Errors": [], "SearchResults": {"Parts": [{
+                "MouserPartNumber": "595-NE555P", "ManufacturerPartNumber": "NE555P",
+                "Manufacturer": "Texas Instruments", "DataSheetUrl": self.mouser_url,
+                "AvailabilityInStock": "10", "PriceBreaks": [],
+            }]}})
+        if host == "jlcsearch.tscircuit.com":
+            return httpx.Response(200, json={"components": [
+                {"lcsc": 46749, "mfr": "NE555P", "description": "Timer", "stock": 5, "price": 0.05}]})
+        if host == "wmsc.lcsc.com":
+            return httpx.Response(200, json={"result": {"pdfUrl": self.lcsc_pdf_url}})
+        if path in self.pdfs:
+            self.downloads.append(str(request.url))
+            return httpx.Response(200, content=self.pdfs[path], headers={"content-type": "application/pdf"})
+        return httpx.Response(404)
+
+
+@pytest.fixture()
+def lang_upstream():
+    up = LangUpstream()
+    set_transport_override(httpx.MockTransport(up))
+    yield up
+    set_transport_override(None)
+
+
+@pytest.fixture()
+async def lang_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lang_upstream):
+    app, ids, factory = await _env(tmp_path, monkeypatch)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as c:
+        yield c, ids, factory, lang_upstream
+    await dispose_engine()
+    get_settings.cache_clear()
+
+
+async def _set_policy(c, policy: str, **extra) -> None:
+    r = await c.post("/admin/settings/distributors", data={
+        "shop_country": "DE", "shop_currency": "EUR", "datasheet_language_policy": policy, **extra})
+    assert r.status_code in (200, 303)
+
+
+def test_cjk_detection_and_url_heuristics() -> None:
+    assert detect_pdf_language(CN_PDF) == "zh"
+    assert detect_pdf_language(EN_PDF) == "en"
+    assert detect_pdf_language(PDF_BYTES) is None
+    assert detect_pdf_language(PDF_BYTES, "https://x.test/ne555_CN.pdf") == "zh"
+    assert url_language_hint("https://x.test/NE555_EN.pdf") == "en"
+    assert url_language_hint("https://x.test/ds/english/ne555.pdf") == "en"
+    for zh in ("https://x.test/NE555_CN.pdf", "https://x.test/NE555_ZH.pdf", "https://x.test/NE555-中文.pdf"):
+        assert url_language_hint(zh) == "zh"
+    assert url_language_hint("https://x.test/ne555_enable.pdf") is None
+
+
+async def test_ranking_digikey_mouser_before_lcsc_and_url_markers(lang_upstream, tmp_path: Path) -> None:
+    lang_upstream.lcsc_pdf_url = "//datasheet.lcsc.com/lcsc/C46749_EN.pdf"
+    look = await DatasheetProvider(_cfg(digikey_client_id="", tme_api_token=""), tmp_path).find("NE555P")
+    assert [c.source for c in look.candidates] == ["mouser", "lcsc"]  # provider order wins over _EN marker
+    lang_upstream.mouser_url = "https://www.mouser.de/datasheet/ne555_CN.pdf"
+    clear_cache()
+    prefer = await DatasheetProvider(_cfg(digikey_client_id=""), tmp_path).find("NE555P")
+    assert [c.source for c in prefer.candidates] == ["lcsc", "mouser"]  # _CN demoted to last resort
+    strict = await DatasheetProvider(_cfg(digikey_client_id="", datasheet_language_policy="en_only"), tmp_path).find("NE555P")
+    assert [c.source for c in strict.candidates] == ["lcsc"]
+    assert strict.rejected[0]["reason"] == "url_marked_non_english"
+
+
+async def test_en_only_rejects_chinese_lcsc_pdf_and_falls_back(lang_env) -> None:
+    c, ids, factory, up = lang_env
+    up.lcsc_pdf_url = "//datasheet.lcsc.com/lcsc/C46749.pdf"  # no URL marker -> content detection needed
+    up.pdfs["/lcsc/C46749.pdf"] = CN_PDF
+    await _set_policy(c, "en_only")
+    r = await c.post(f"/items/{ids['timer']}/datasheet/cache?scope=drawer", headers={"HX-Request": "true"})
+    assert r.status_code == 200 and "datasheet-only-non-english" in r.text
+    assert "datasheet-alldatasheet-link" in r.text and "alldatasheet.com" in r.text
+    async with factory() as s:
+        attrs = (await s.get(Item, ids["timer"])).attributes
+    assert "datasheet_url" not in attrs and "datasheet_local" not in attrs
+    assert not list(get_settings().datasheets_dir.glob("*.pdf")) if get_settings().datasheets_dir.exists() else True
+
+
+async def test_en_only_replaces_chinese_existing_url_with_next_provider(lang_env) -> None:
+    c, ids, factory, up = lang_env
+    async with factory() as s:
+        it = await s.get(Item, ids["timer"])
+        it.attributes = {**it.attributes, "datasheet_url": "https://datasheet.lcsc.com/lcsc/C46749_CN.pdf"}
+        s.add(it)
+        await s.commit()
+    await _set_policy(c, "en_only", mouser_api_key="mouser-key")
+    j = (await c.post(f"/api/v1/items/{ids['timer']}/datasheet/cache")).json()
+    assert j["ok"] and j["offline"] and j["lookup"]["source"] == "mouser"
+    assert any(r.get("lang") == "zh" for r in j["lookup"]["rejected"])
+    async with factory() as s:
+        attrs = (await s.get(Item, ids["timer"])).attributes
+    assert attrs["datasheet_url"] == up.mouser_url and attrs.get("datasheet_lang") == "en"
+
+
+async def test_prefer_en_caches_chinese_only_as_last_resort_with_badge(lang_env) -> None:
+    c, ids, factory, up = lang_env
+    await _set_policy(c, "prefer_en", auto_cache_datasheets="true")
+    r = await c.post(f"/items/{ids['timer']}/datasheet/find?scope=drawer", headers={"HX-Request": "true"})
+    assert "datasheet-offline-badge" in r.text and 'data-testid="datasheet-lang-badge"' in r.text
+    async with factory() as s:
+        attrs = (await s.get(Item, ids["timer"])).attributes
+    assert attrs["datasheet_lang"] == "zh" and attrs["datasheet_source"] == "lcsc"
+    drawer = await c.get(f"/items/{ids['timer']}/drawer")
+    assert 'data-lang="zh"' in drawer.text
+
+
+async def test_prefer_en_skips_chinese_pdf_when_english_exists(lang_env) -> None:
+    c, ids, factory, up = lang_env
+    # Mouser (higher priority) serves a CJK PDF without URL marker; LCSC serves English.
+    up.pdfs["/datasheet/2/405/ne555.pdf"] = CN_PDF
+    up.lcsc_pdf_url = "//datasheet.lcsc.com/lcsc/C46749.pdf"
+    up.pdfs["/lcsc/C46749.pdf"] = EN_PDF
+    await _set_policy(c, "prefer_en", mouser_api_key="mouser-key")
+    j = (await c.post(f"/api/v1/items/{ids['timer']}/datasheet/cache")).json()
+    assert j["ok"] and j["lookup"]["source"] == "lcsc" and j["datasheet_lang"] == "en"
+    assert len(up.downloads) == 2  # mouser tried first, kept only as last resort
+
+
+async def test_admin_language_policy_setting(lang_env) -> None:
+    c, *_ = lang_env
+    page = await c.get("/admin?tab=distributors")
+    assert 'name="datasheet_language_policy"' in page.text and 'value="prefer_en" selected' in page.text
+    await _set_policy(c, "en_only")
+    assert 'value="en_only" selected' in (await c.get("/admin?tab=distributors")).text
+    bad = await c.post("/admin/settings/distributors", data={"datasheet_language_policy": "zh_ok"},
+                       headers={"HX-Request": "true"})
+    assert "DATASHEET_LANGUAGE_POLICY" in bad.text

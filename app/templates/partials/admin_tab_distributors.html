@@ -99,6 +99,19 @@
     </div>
   </div>
 
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="dist-ds-lang-policy" class="settings-row-title mono">DATASHEET_LANGUAGE_POLICY</label>
+      <p class="settings-row-desc">{{ t("procurement.lang_policy_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="dist-ds-lang-policy" name="datasheet_language_policy" data-testid="datasheet-language-policy">
+        <option value="prefer_en" {% if dc.datasheet_language_policy == "prefer_en" %}selected{% endif %}>{{ t("procurement.lang_policy_prefer_en") }}</option>
+        <option value="en_only" {% if dc.datasheet_language_policy == "en_only" %}selected{% endif %}>{{ t("procurement.lang_policy_en_only") }}</option>
+      </select>
+    </div>
+  </div>
+
   {# ---------------- API credentials + live test ---------------- #}
   {% set providers = [
     ("digikey", "DigiKey Product Information v4", [("digikey_client_id", "DIGIKEY_CLIENT_ID"), ("digikey_client_secret", "DIGIKEY_CLIENT_SECRET")], dc.digikey_configured),

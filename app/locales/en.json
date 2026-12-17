@@ -1703,6 +1703,11 @@
     "col_breaks": "Price breaks",
     "best": "Best",
     "no_offers": "No distributor offers found for “{query}”.",
-    "web_search_in": "Search shops ({country}):"
+    "web_search_in": "Search shops ({country}):",
+    "lang_policy_desc": "prefer_en: English datasheets first, Chinese PDFs only as last resort (marked ZH). en_only: Chinese PDFs are discarded and the next source / Alldatasheet is used.",
+    "lang_policy_prefer_en": "Prefer English (prefer_en)",
+    "lang_policy_en_only": "English only (en_only)",
+    "lang_zh_hint": "Chinese-language datasheet (no English version found)",
+    "only_non_english": "Only non-English datasheets found."
   }
 }
