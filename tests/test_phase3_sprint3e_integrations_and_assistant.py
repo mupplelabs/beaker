@@ -974,3 +974,129 @@ async def test_native_openai_tool_loop_and_mqtt_wire_protocol(
             assert data["tool_calls"][0]["tool"] == "search_inventory"
     finally:
         await dispose_engine()
+
+
+async def test_ask_beaker_composer_sr_only_x_id_and_reactive_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression test for Ask Beaker composer layout (.sr-only + flex input),
+    Alpine x-id label/input pairing, and reactive sharedAssistantStore for preset prompts.
+    """
+    import re
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    css_text = (repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    js_text = (repo_root / "app" / "static" / "js" / "beaker.js").read_text(encoding="utf-8")
+
+    # 1. Verify .sr-only utility class and .assistant-input flex sizing in beaker.css
+    sr_only_match = re.search(r"(?<![-\w])\.sr-only\s*\{([^}]*)\}", css_text)
+    assert sr_only_match is not None, "Missing .sr-only rule in beaker.css"
+    sr_only_body = sr_only_match.group(1)
+    for prop in ("position: absolute", "width: 1px", "height: 1px", "clip: rect(0, 0, 0, 0)"):
+        assert prop in sr_only_body
+
+    input_match = re.search(r"\.assistant-input\s*\{([^}]*)\}", css_text)
+    assert input_match is not None
+    input_body = input_match.group(1)
+    assert "flex: 1 1 auto" in input_body
+    assert "min-width: 0" in input_body
+
+    # 2. Verify rendered Ask Beaker composer forms carry x-id="['ask-beaker-input']"
+    app, *_ = await _setup_test_app(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/")
+            assert resp.status_code == 200
+            html = resp.text
+
+        composer_forms = re.findall(r"<form\b[^>]*class=\"assistant-composer\"[^>]*>", html)
+        assert len(composer_forms) >= 2
+        for form_tag in composer_forms:
+            assert "x-id=\"['ask-beaker-input']\"" in form_tag
+        assert ':for="$id(\'ask-beaker-input\')"' in html
+        assert ':id="$id(\'ask-beaker-input\')"' in html
+
+        # 3. Verify sharedAssistantStore uses Alpine.reactive and preset usePrompt triggers reactive updates
+        assert "Alpine.reactive(" in js_text
+
+        if shutil.which("node"):
+            node_script = """
+(async () => {
+  const fs = require("fs");
+  const vm = require("vm");
+  const jsSrc = fs.readFileSync("app/static/js/beaker.js", "utf8");
+  let alpineInitCb = null;
+  const registered = {};
+  const sentPayloads = [];
+  const draftObserved = [];
+  const listeners = new Set();
+  function makeReactive(obj) {
+    if (!obj || typeof obj !== "object" || obj.__isProxy) return obj;
+    return new Proxy(obj, {
+      get(t, k, r) {
+        if (k === "__isProxy") return true;
+        const v = Reflect.get(t, k, r);
+        return (v && typeof v === "object") ? makeReactive(v) : v;
+      },
+      set(t, k, v, r) {
+        const res = Reflect.set(t, k, v, r);
+        listeners.forEach((fn) => fn());
+        return res;
+      }
+    });
+  }
+  const ctx = {
+    console,
+    setTimeout,
+    clearTimeout,
+    URLSearchParams,
+    window: { location: { pathname: "/" }, matchMedia: () => ({ matches: false }), addEventListener() {} },
+    document: {
+      body: { getAttribute: () => null },
+      addEventListener(ev, cb) { if (ev === "alpine:init") alpineInitCb = cb; },
+      querySelectorAll: () => [],
+      getElementById: () => null,
+    },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    Alpine: {
+      reactive: makeReactive,
+      data(name, factory) { registered[name] = factory; },
+    },
+    fetch: async (url, opts) => {
+      sentPayloads.push({ url, body: JSON.parse(opts.body) });
+      return { ok: true, status: 200, json: async () => ({ reply: "All stock nominal", tool_calls: [], citations: [], proposed_actions: [] }) };
+    },
+  };
+  ctx.window.document = ctx.document;
+  ctx.window.localStorage = ctx.localStorage;
+  vm.runInNewContext(jsSrc, ctx);
+  alpineInitCb();
+  const instA = registered.beakerAssistant();
+  const instB = registered.beakerAssistant();
+  instA.$nextTick = (fn) => fn();
+  instA.$refs = {};
+  listeners.add(() => { draftObserved.push(instB.draft); });
+  await instA.usePrompt("Which components or filaments are currently low on stock?");
+  if (!draftObserved.includes("Which components or filaments are currently low on stock?")) {
+    throw new Error("usePrompt did not write reactive draft before sending");
+  }
+  if (sentPayloads.length !== 1 || sentPayloads[0].url !== "/api/assistant/chat") {
+    throw new Error("sendMessage was not triggered");
+  }
+  if (instB.messages.length !== 2 || instB.messages[1].content !== "All stock nominal" || instB.sending !== false) {
+    throw new Error("shared reactive messages/sending state broken");
+  }
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+            proc = subprocess.run(
+                ["node", "--input-type=commonjs", "-e", node_script],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert proc.returncode == 0, f"Node reactivity check failed: {proc.stderr}"
+    finally:
+        await dispose_engine()

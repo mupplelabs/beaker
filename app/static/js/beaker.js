@@ -11981,11 +11981,15 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Beaker Workshop Assistant Controller (Shared State for Global Drawer & Workbench Tab)
   // -----------------------------------------------------------------------
-  const sharedAssistantStore = {
+  const rawAssistantStore = {
     messages: [],
     draft: "",
     sending: false,
   };
+  const sharedAssistantStore =
+    typeof Alpine.reactive === "function"
+      ? Alpine.reactive(rawAssistantStore)
+      : rawAssistantStore;
 
   Alpine.data("beakerAssistant", () => ({
     get messages() {
@@ -12005,8 +12009,11 @@ document.addEventListener("alpine:init", () => {
     },
 
     usePrompt(text) {
-      this.draft = text;
-      this.sendMessage();
+      if (this.sending) return;
+      const promptText = String(text || "").trim();
+      if (!promptText) return;
+      this.draft = promptText;
+      return this.sendMessage();
     },
 
     clearChat() {

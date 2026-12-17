@@ -47,16 +47,16 @@
           {{ t("assistant.welcome_desc") }}
         </p>
         <div class="assistant-starter-chips">
-          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_low_stock') }}')">
+          <button type="button" class="btn assistant-chip wb-touch-btn" data-prompt="{{ t('assistant.prompt_low_stock') }}" @click="usePrompt($el.dataset.prompt)">
             {{ t("assistant.prompt_low_stock") }}
           </button>
-          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_match_part') }}')">
+          <button type="button" class="btn assistant-chip wb-touch-btn" data-prompt="{{ t('assistant.prompt_match_part') }}" @click="usePrompt($el.dataset.prompt)">
             {{ t("assistant.prompt_match_part") }}
           </button>
-          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_datasheets') }}')">
+          <button type="button" class="btn assistant-chip wb-touch-btn" data-prompt="{{ t('assistant.prompt_datasheets') }}" @click="usePrompt($el.dataset.prompt)">
             {{ t("assistant.prompt_datasheets") }}
           </button>
-          <button type="button" class="btn assistant-chip wb-touch-btn" @click="usePrompt('{{ t('assistant.prompt_help') }}')">
+          <button type="button" class="btn assistant-chip wb-touch-btn" data-prompt="{{ t('assistant.prompt_help') }}" @click="usePrompt($el.dataset.prompt)">
             {{ t("assistant.prompt_help") }}
           </button>
         </div>
@@ -159,10 +159,11 @@
     </div>
   </div>
 
-  <form class="assistant-composer" @submit.prevent="sendMessage()">
+  <form class="assistant-composer" x-id="['ask-beaker-input']" @submit.prevent="sendMessage()">
     <label class="sr-only" :for="$id('ask-beaker-input')">{{ t("assistant.input_placeholder") }}</label>
     <input
       :id="$id('ask-beaker-input')"
+      name="assistant_prompt"
       type="text"
       class="form-input assistant-input"
       x-model="draft"
