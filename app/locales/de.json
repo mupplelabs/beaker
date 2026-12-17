@@ -1305,7 +1305,9 @@
     "kicad_preview_desc": "Als beaker.kicad_httplib speichern und in KiCad unter Einstellungen -> Symbolbibliotheken verwalten einbinden.",
     "kicad_copy_btn": "JSON kopieren",
     "kicad_copied_label": "Kopiert!",
-    "kicad_save_btn": "KiCad-Einstellungen speichern"
+    "kicad_save_btn": "KiCad-Einstellungen speichern",
+    "kiosk_rfid_enabled_label": "Kiosk-Anmeldung per RFID- / NFC-Ausweis aktivieren",
+    "kiosk_rfid_enabled_hint": "Schnelle Anmeldung am Kiosk-Terminal per USB-HID-Ausweisleser oder Web-NFC erlauben (Standard: aus)."
   },
   "auth": {
     "setup_title": "Ersteinrichtung: Werkstatt-Administrator",

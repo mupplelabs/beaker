@@ -223,7 +223,46 @@ async def test_kiosk_rfid_login_enrollment_uniqueness_and_pin_fallback(
 
             await client.post("/api/auth/logout")
 
-            # Kiosk RFID badge login works with raw wedge hex / separators
+            # Default KIOSK_RFID_ENABLED is false: UI hides RFID boxes and /api/auth/rfid returns 403
+            login_default = await client.get("/login")
+            assert login_default.status_code == 200
+            assert 'data-testid="inline-rfid-box"' not in login_default.text
+            assert 'data-testid="modal-rfid-box"' not in login_default.text
+
+            rfid_disabled = await client.post(
+                "/api/auth/rfid",
+                json={"rfid_uid": "DEADBEEF42"},
+                headers={"X-Terminal-ID": "bench-kiosk-1"},
+            )
+            assert rfid_disabled.status_code == 403
+            assert rfid_disabled.json()["fallback_to_pin"] is True
+
+            # Admin enables Kiosk RFID login via /admin/settings/kiosk
+            await client.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "adminpass123"},
+            )
+            enable_rfid = await client.post(
+                "/admin/settings/kiosk",
+                data={
+                    "label_default_format": "62x29mm",
+                    "kiosk_default_locale": "en",
+                    "kiosk_auto_logout_seconds": "60",
+                    "kiosk_rfid_enabled_present": "1",
+                    "kiosk_rfid_enabled": "true",
+                    "auth_allow_guest_present": "1",
+                    "auth_allow_guest": "true",
+                },
+                headers={"HX-Request": "true"},
+            )
+            assert enable_rfid.status_code == 200
+            await client.post("/api/auth/logout")
+
+            login_enabled = await client.get("/login")
+            assert 'data-testid="inline-rfid-box"' in login_enabled.text
+            assert 'data-testid="modal-rfid-box"' in login_enabled.text
+
+            # Kiosk RFID badge login works with raw wedge hex / separators once enabled
             rfid_ok = await client.post(
                 "/api/auth/rfid",
                 json={"rfid_uid": "de:ad:be:ef:42"},
@@ -438,12 +477,13 @@ async def test_oidc_login_callback_jit_provisioning_and_role_mapping(
                 eff_oidc = await SettingsService.get_effective_oidc_config(session)
                 assert eff_oidc.client_secret == "beaker-super-secret"
 
-            # Also verify Kiosk RFID badge login works in AUTH_MODE=oidc!
+            # Also verify Kiosk RFID badge login works in AUTH_MODE=oidc once enabled!
             async with factory() as session:
                 clara = (
                     await session.execute(select(User).where(User.username == "clara_circuit"))
                 ).scalar_one()
                 await AuthService.update_user(session, clara.id, new_rfid_uid="CAFEBABE99")
+                await SettingsService.update_many(session, {"kiosk.rfid_enabled": True}, user_id=clara.id)
 
             await client.post("/api/auth/logout")
             rfid_in_oidc = await client.post("/api/auth/rfid", json={"rfid_uid": "CAFEBABE99"})

@@ -1305,7 +1305,9 @@
     "kicad_preview_desc": "Save as beaker.kicad_httplib and add it in KiCad under Preferences -> Manage Symbol Libraries -> HTTP Libraries.",
     "kicad_copy_btn": "Copy Config JSON",
     "kicad_copied_label": "Copied!",
-    "kicad_save_btn": "Save KiCad Settings"
+    "kicad_save_btn": "Save KiCad Settings",
+    "kiosk_rfid_enabled_label": "Enable Kiosk RFID / NFC Badge Login",
+    "kiosk_rfid_enabled_hint": "Allow fast sign-in at kiosk terminals via USB-HID badge readers or Web NFC (default: off)."
   },
   "auth": {
     "setup_title": "First-Run Workshop Admin Setup",

@@ -216,6 +216,14 @@ class RFIDRateLimitError(PINRateLimitError):
         )
 
 
+class RFIDDisabledError(AuthError):
+    """Raised when Kiosk RFID/NFC badge login is attempted while disabled in system settings."""
+
+    def __init__(self, message: str = "Kiosk RFID/NFC badge login is disabled — please use your Kiosk PIN.") -> None:
+        self.fallback_to_pin = True
+        super().__init__(message)
+
+
 class OIDCError(AuthError):
     """Raised when OIDC configuration, discovery, state verification, or token exchange fails."""
 
@@ -889,6 +897,10 @@ class AuthService:
         client_key: str,
         now_ts: float | None = None,
     ) -> CurrentUserContext:
+        kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+        if not kiosk_cfg.kiosk_rfid_enabled:
+            raise RFIDDisabledError()
+
         now = float(now_ts if now_ts is not None else cls._now())
         history = cls._prune_and_check_rfid_rate_limit(client_key, now)
 
@@ -926,7 +938,6 @@ class AuthService:
             )
 
         _rfid_failure_timestamps.pop(client_key, None)
-        kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
         return CurrentUserContext(
             user=matched[0],
             role=matched[1],

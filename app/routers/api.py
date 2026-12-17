@@ -88,6 +88,7 @@ from app.services import (
     PINRateLimitError,
     PartLensSyncService,
     QrService,
+    RFIDDisabledError,
     RFIDRateLimitError,
     RestockService,
     SetupAlreadyCompletedError,
@@ -1214,6 +1215,8 @@ async def update_kiosk_settings_api(
         "kiosk.auto_logout_seconds": body.kiosk_auto_logout_seconds,
         "kiosk.force_touch_mode": body.kiosk_force_touch_mode,
     }
+    if body.kiosk_rfid_enabled is not None:
+        updates["kiosk.rfid_enabled"] = body.kiosk_rfid_enabled
     if body.auth_allow_guest is not None:
         updates["auth.allow_guest"] = body.auth_allow_guest
     if body.wiki_sync_interval_seconds is not None:
@@ -2007,6 +2010,14 @@ async def login_kiosk_rfid_api(
             session,
             rfid_uid=body.rfid_uid,
             client_key=client_key,
+        )
+    except RFIDDisabledError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": str(exc),
+                "fallback_to_pin": True,
+            },
         )
     except RFIDRateLimitError as exc:
         return JSONResponse(

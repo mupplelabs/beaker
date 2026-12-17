@@ -923,7 +923,7 @@
         class="kiosk-dialog"
         aria-labelledby="kiosk-pin-modal-title"
         @close="resetPinState()"
-        @keydown="onWedgeKeydown($event)"
+        {% if kiosk_cfg.kiosk_rfid_enabled %}@keydown="onWedgeKeydown($event)"{% endif %}
       >
         <div class="dialog-header">
           <div>
@@ -952,6 +952,7 @@
             </strong>
           </div>
 
+          {% if kiosk_cfg.kiosk_rfid_enabled %}
           <!-- RFID / NFC Badge Scan Wedge & Optional Web NFC Bar (automatic fallback to PIN below) -->
           <div
             data-testid="modal-rfid-box"
@@ -1006,6 +1007,7 @@
             </form>
             <p x-show="rfidStatusText" x-cloak x-text="rfidStatusText" style="margin: 6px 0 0; font-size: 0.78rem; color: var(--cyan);"></p>
           </div>
+          {% endif %}
 
           <form @submit.prevent="submitPin()">
             <div class="field-group" style="margin-block-end: 12px;">

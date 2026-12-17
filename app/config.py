@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     admin_initial_user: str = Field(default="", alias="ADMIN_INITIAL_USER")
     admin_initial_password: str = Field(default="", alias="ADMIN_INITIAL_PASSWORD")
     kiosk_auto_logout_seconds: int = Field(default=60, alias="KIOSK_AUTO_LOGOUT_SECONDS")
+    kiosk_rfid_enabled: bool = Field(default=False, alias="KIOSK_RFID_ENABLED")
 
     # Optional OpenID Connect / OAuth2 (Sprint 3D, #29) — runtime-overridable via /admin
     oidc_issuer_url: str = Field(default="", alias="OIDC_ISSUER_URL")

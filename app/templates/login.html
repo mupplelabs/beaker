@@ -6,7 +6,7 @@
   class="auth-stage"
   data-testid="local-login-view"
   x-data="kioskPinPadInline({{ auth_tab | tojson | forceescape }}, {{ (pin_error or '') | tojson | forceescape }}, {{ next_url | tojson | forceescape }})"
-  @keydown="if (mode === 'pin') onWedgeKeydown($event)"
+  {% if kiosk_cfg.kiosk_rfid_enabled %}@keydown="if (mode === 'pin') onWedgeKeydown($event)"{% endif %}
 >
   <section class="settings-card auth-card" aria-labelledby="login-heading">
     <div class="settings-card-header">
@@ -156,6 +156,7 @@
         </strong>
       </div>
 
+      {% if kiosk_cfg.kiosk_rfid_enabled %}
       <!-- Kiosk RFID / NFC Badge Scan (USB-HID Wedge + optional Web NFC, falls back to PIN) -->
       <div
         data-testid="inline-rfid-box"
@@ -212,6 +213,7 @@
         </div>
         <p x-show="rfidStatusText" x-cloak x-text="rfidStatusText" style="margin: 6px 0 0; font-size: 0.78rem; color: var(--cyan);"></p>
       </div>
+      {% endif %}
 
       <form action="/auth/pin" method="POST" @submit.prevent="submitPin()">
         <input type="hidden" name="next" value="{{ next_url }}">

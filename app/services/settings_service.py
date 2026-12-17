@@ -83,6 +83,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kiosk.default_locale",
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
+        "kiosk.rfid_enabled",
         "auth.allow_guest",
         "appearance.error_banner_style",
         "hardware.transport",
@@ -171,6 +172,7 @@ class EffectiveKioskConfig:
     kiosk_default_locale: Literal["en", "de"]
     kiosk_auto_logout_seconds: int
     kiosk_force_touch_mode: bool = False
+    kiosk_rfid_enabled: bool = False
     auth_allow_guest: bool = True
     error_banner_style: Literal["standard", "guru"] = "guru"
     wiki_sync_interval_seconds: int = 60
@@ -551,6 +553,17 @@ class SettingsService:
             else str(force_raw).strip().lower() in ("true", "1", "yes", "on")
         )
 
+        rfid_raw = (
+            rows["kiosk.rfid_enabled"].value_json
+            if "kiosk.rfid_enabled" in rows
+            else env.kiosk_rfid_enabled
+        )
+        kiosk_rfid_enabled = (
+            rfid_raw
+            if isinstance(rfid_raw, bool)
+            else str(rfid_raw).strip().lower() in ("true", "1", "yes", "on")
+        )
+
         allow_guest_raw = (
             rows["auth.allow_guest"].value_json
             if "auth.allow_guest" in rows
@@ -593,6 +606,7 @@ class SettingsService:
             kiosk_default_locale=locale,
             kiosk_auto_logout_seconds=max(10, logout_sec),
             kiosk_force_touch_mode=bool(force_touch),
+            kiosk_rfid_enabled=bool(kiosk_rfid_enabled),
             auth_allow_guest=bool(auth_allow_guest),
             error_banner_style=error_banner_style,
             wiki_sync_interval_seconds=wiki_sync_sec,
@@ -953,6 +967,7 @@ class SettingsService:
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
+                "kiosk.rfid_enabled": kiosk.kiosk_rfid_enabled,
                 "auth.allow_guest": kiosk.auth_allow_guest,
                 "wiki_sync_interval_seconds": kiosk.wiki_sync_interval_seconds,
                 "appearance.error_banner_style": kiosk.error_banner_style,

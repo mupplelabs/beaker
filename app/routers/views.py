@@ -64,6 +64,7 @@ from app.services import (
     PartLensSyncService,
     ProcessedCaptureImage,
     QrService,
+    RFIDDisabledError,
     RFIDRateLimitError,
     RestockService,
     SetupAlreadyCompletedError,
@@ -4410,6 +4411,8 @@ async def save_kiosk_settings_form(
     kiosk_default_locale: str = Form(default="en"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
+    kiosk_rfid_enabled_present: str = Form(default=""),
+    kiosk_rfid_enabled: str | None = Form(default=None),
     auth_allow_guest_present: str = Form(default=""),
     auth_allow_guest: str | None = Form(default=None),
     wiki_sync_interval_seconds: int | None = Form(default=None),
@@ -4423,6 +4426,20 @@ async def save_kiosk_settings_form(
         "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
         "kiosk.force_touch_mode": force_touch_bool,
     }
+    if kiosk_rfid_enabled_present.strip().lower() in ("true", "1", "yes", "on"):
+        updates["kiosk.rfid_enabled"] = (kiosk_rfid_enabled or "").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+    elif kiosk_rfid_enabled is not None and kiosk_rfid_enabled.strip():
+        updates["kiosk.rfid_enabled"] = kiosk_rfid_enabled.strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
     if wiki_sync_interval_seconds is not None:
         updates["wiki_sync_interval_seconds"] = max(0, min(86400, int(wiki_sync_interval_seconds)))
     if auth_allow_guest_present.strip().lower() in ("true", "1", "yes", "on"):
@@ -5391,6 +5408,30 @@ async def login_kiosk_rfid_form(
             rfid_uid=rfid_uid,
             client_key=client_key,
         )
+    except RFIDDisabledError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": str(exc),
+                    "fallback_to_pin": True,
+                },
+            )
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="pin",
+            form_username="",
+            login_error="",
+            pin_error=str(exc),
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=403)
     except RFIDRateLimitError as exc:
         if wants_json:
             return JSONResponse(
