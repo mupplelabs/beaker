@@ -106,6 +106,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "distributors.datasheet_language_policy",
         "distributors.price_search_backend",
         "distributors.searxng_url",
+        "DISTRIBUTOR_STATES_JSON",
+        "CUSTOM_SHOP_LINKS_JSON",
     }
 )
 
@@ -195,6 +197,10 @@ class SettingsService:
             )
         if clean not in ALLOWED_RUNTIME_KEYS:
             if re.fullmatch(r"plugin\.[a-z0-9_-]+\.enabled", clean):
+                return clean
+            if re.fullmatch(r"distributor\.[a-z0-9_-]+\.enabled", clean):
+                return clean
+            if re.fullmatch(r"distributors\.[a-z0-9_-]+", clean):
                 return clean
             raise ValueError(f"Unsupported runtime setting key: '{clean}'.")
         return clean

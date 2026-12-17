@@ -3445,6 +3445,9 @@ async def _render_item_drawer_response(
     current_url = request.headers.get("HX-Current-URL") or request.headers.get("referer") or ""
     current_path = urlsplit(current_url).path.rstrip("/") if current_url else ""
     is_on_item_detail_page = current_path == f"/items/{item_id}"
+    from app.services.distributors.config import get_effective_distributor_config
+
+    distributor_cfg = await get_effective_distributor_config(session)
     ctx = await _base_context(
         request,
         session,
@@ -3456,6 +3459,7 @@ async def _render_item_drawer_response(
         contextual_tools=contextual_tools,
         fp_resolved=fp_resolved,
         item_qr_svg=item_qr_svg,
+        distributor_cfg=distributor_cfg,
         item_saved=item_saved,
         is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
@@ -3641,6 +3645,9 @@ async def item_detail_view(
         else None
     )
 
+    from app.services.distributors.config import get_effective_distributor_config
+
+    distributor_cfg = await get_effective_distributor_config(session)
     ctx = await _base_context(
         request,
         session,
@@ -3651,6 +3658,7 @@ async def item_detail_view(
         category_path=category_path,
         contextual_tools=contextual_tools,
         locations=locations,
+        distributor_cfg=distributor_cfg,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
         fp_resolved=fp_resolved,
@@ -3846,10 +3854,13 @@ async def restock_view(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> HTMLResponse:
+    from app.services.distributors.config import get_effective_distributor_config
+
     locale = await _resolve_view_locale(request, session, current_user)
     entries = await RestockService.list_restock_items(session, locale=locale)
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    distributor_cfg = await get_effective_distributor_config(session)
     ctx = await _base_context(
         request,
         session,
@@ -3858,6 +3869,7 @@ async def restock_view(
         entries=entries,
         locations=locations,
         loc_crumbs=loc_crumbs,
+        distributor_cfg=distributor_cfg,
     )
     return templates.TemplateResponse(request, "restock.html", ctx)
 
@@ -4144,8 +4156,25 @@ async def _admin_context(
             )
 
     from app.services.distributors.config import get_effective_distributor_config
+    from app.services.distributors.loader import get_distributor_loader_service
 
     distributor_cfg = await get_effective_distributor_config(session)
+    distributor_plugins = [
+        {
+            "id": dp.id,
+            "name": dp.name,
+            "description": dp.description,
+            "supports_datasheet": dp.supports_datasheet,
+            "credential_fields": dp.credential_fields,
+            "countries": dp.countries,
+            "currency": dp.currency,
+            "is_custom": dp.is_custom,
+            "enabled": distributor_cfg.is_provider_enabled(dp.id, default=dp.enabled_by_default),
+            "configured": distributor_cfg.is_provider_configured(dp),
+            "status": distributor_cfg.provider_status(dp),
+        }
+        for dp in get_distributor_loader_service().list_plugins()
+    ]
     partlens_cfg = await SettingsService.get_effective_partlens_config(session)
     partlens_queue = (
         await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
@@ -4176,6 +4205,7 @@ async def _admin_context(
         permission_groups=_build_admin_permission_groups(ALL_PERMISSIONS),
         admin_plugins=admin_plugins,
         distributor_cfg=distributor_cfg,
+        distributor_plugins=distributor_plugins,
         partlens_cfg=partlens_cfg,
         partlens_queue=partlens_queue,
         partlens_retry_stats=partlens_retry_stats,

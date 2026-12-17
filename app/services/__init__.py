@@ -107,6 +107,11 @@ from app.services.dashboard_widget_service import (
     WidgetProviderContext,
     get_dashboard_widget_loader_service,
 )
+from app.services.distributors.loader import (
+    DistributorLoaderService,
+    DistributorPlugin,
+    get_distributor_loader_service,
+)
 from app.services.wiki_service import (
     SYSTEM_WIKI_CATEGORIES,
     VALID_WIKI_ACCESS_LEVELS,
@@ -159,6 +164,8 @@ __all__ = [
     "SetupAlreadyCompletedError",
     "SeedCategoryDef",
     "CurrentUserContext",
+    "DistributorLoaderService",
+    "DistributorPlugin",
     "FootprintService",
     "I18nService",
     "ImageService",
@@ -209,6 +216,7 @@ __all__ = [
     "build_svg_sprite",
     "enforce_plugin_write_access",
     "get_current_user",
+    "get_distributor_loader_service",
     "get_footprint_service",
     "get_i18n_service",
     "get_plugin_loader_service",

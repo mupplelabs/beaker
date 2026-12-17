@@ -64,7 +64,7 @@
     <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;" data-testid="web-shop-links">
       <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ icon("globe", size=12) }} {{ t("procurement.web_search_in", country=cmp.country) }}</span>
       {% for s in cmp.shop_links %}
-        <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-domain="{{ s.domain }}" style="text-decoration: none;">{{ s.domain }} ↗</a>
+        <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-id="{{ s.id }}" data-shop-domain="{{ s.domain }}" title="{{ s.domain }} ({{ s.country }})" style="text-decoration: none;">{{ s.shop }} ↗</a>
       {% endfor %}
     </div>
   {% endif %}

@@ -30,15 +30,14 @@ from app.models import Item, utcnow
 from app.services.distributors import get_client
 from app.services.distributors.base import make_http_client, normalize_mpn
 from app.services.distributors.config import EffectiveDistributorConfig
-from app.services.distributors.lcsc import LcscClient
+from app.services.distributors.loader import DistributorLoaderService, get_distributor_loader_service
 from app.services.pdf_language import detect_pdf_language, url_language_hint
 
 PDF_MAGIC = b"%PDF-"
 LOCAL_URL_PREFIX = "/attachments/datasheets/"
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,180}\.pdf$")
-# DigiKey and Mouser are always ranked before LCSC/jlcsearch.
-TIER1_PROVIDERS = ("digikey", "mouser", "lcsc")
-PROVIDER_PRIORITY = {"existing": -1, "digikey": 0, "mouser": 1, "lcsc": 2}
+# DigiKey and Mouser are always ranked before custom plugins and LCSC/jlcsearch.
+PROVIDER_PRIORITY = {"existing": -1, "digikey": 0, "mouser": 1, "lcsc": 3}
 
 
 class DatasheetCacheError(ValueError):
@@ -54,7 +53,7 @@ class DatasheetCandidate:
     def sort_key(self) -> tuple[int, int, int]:
         return (
             1 if self.url_lang == "zh" else 0,
-            PROVIDER_PRIORITY.get(self.source, 9),
+            PROVIDER_PRIORITY.get(self.source, 2),
             0 if self.url_lang == "en" else 1,
         )
 
@@ -185,9 +184,20 @@ class _Selection:
 
 
 class DatasheetProvider:
-    def __init__(self, cfg: EffectiveDistributorConfig, datasheets_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        cfg: EffectiveDistributorConfig,
+        datasheets_dir: Path | None = None,
+        *,
+        loader: DistributorLoaderService | None = None,
+    ) -> None:
         self.cfg = cfg
         self.datasheets_dir = datasheets_dir or get_settings().datasheets_dir
+        self._loader = loader
+
+    @property
+    def loader(self) -> DistributorLoaderService:
+        return self._loader if self._loader is not None else get_distributor_loader_service()
 
     @property
     def max_bytes(self) -> int:
@@ -201,7 +211,7 @@ class DatasheetProvider:
     async def _provider_candidates(
         self, name: str, wanted: str, manufacturer: str | None, lookup: DatasheetLookup
     ) -> list[DatasheetCandidate]:
-        client = get_client(name, self.cfg)
+        client = get_client(name, self.cfg, loader=self.loader)
         res = await client.search(wanted, limit=5)
         if not res.ok:
             lookup.errors[name] = res.error or "error"
@@ -211,12 +221,14 @@ class DatasheetProvider:
             mfr = manufacturer.strip().lower()
             matches.sort(key=lambda o: mfr not in str(o.manufacturer or "").lower())
         out: list[DatasheetCandidate] = []
-        lcsc_lookups = 0
+        secondary_lookups = 0
         for offer in matches:
             url = (offer.datasheet_url or "").strip()
-            if not url and isinstance(client, LcscClient) and offer.sku and lcsc_lookups < 2:
-                lcsc_lookups += 1
-                url = (await client.fetch_datasheet_url(offer.sku)) or ""
+            if not url and offer.sku and secondary_lookups < 2:
+                resolved = await client.resolve_datasheet_url(offer)
+                if resolved is not None:
+                    secondary_lookups += 1
+                    url = resolved
             if url:
                 url = "https:" + url if url.startswith("//") else url
                 out.append(DatasheetCandidate(url=url, source=name, url_lang=url_language_hint(url)))
@@ -225,12 +237,18 @@ class DatasheetProvider:
     async def find(
         self, mpn: str, manufacturer: str | None = None, *, exclude: set[str] | None = None
     ) -> DatasheetLookup:
-        """Collect ranked candidates from all configured Tier-1 providers (DigiKey > Mouser > LCSC)."""
+        """Collect ranked candidates from all enabled & configured datasheet-capable plugins."""
         wanted = (mpn or "").strip()
         lookup = DatasheetLookup(mpn=wanted)
         if not wanted:
             return lookup
-        names = [n for n in TIER1_PROVIDERS if get_client(n, self.cfg).configured]
+        names = [
+            p.id
+            for p in self.loader.list_plugins()
+            if p.supports_datasheet
+            and self.cfg.is_provider_enabled(p.id, default=p.enabled_by_default)
+            and self.cfg.is_provider_configured(p)
+        ]
         lookup.tried.extend(names)
         per_provider = await asyncio.gather(
             *(self._provider_candidates(n, wanted, manufacturer, lookup) for n in names)

@@ -1,0 +1,21 @@
+id: mouser
+name: Mouser
+description: Mouser Search API v1 (Keyword & Part Search)
+enabled_by_default: true
+supports_datasheet: true
+credential_fields:
+  - env_key: MOUSER_API_KEY
+    label: Search API Key
+    is_secret: true
+countries:
+  - DE
+  - AT
+  - CH
+  - GB
+  - FR
+  - NL
+  - IT
+  - ES
+  - PL
+  - US
+currency: EUR

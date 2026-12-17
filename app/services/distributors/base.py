@@ -202,7 +202,7 @@ class BaseDistributorClient:
         )
 
 
-def _describe_error(exc: Exception) -> str:
+def describe_error(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         if code in (401, 403):
@@ -215,3 +215,6 @@ def _describe_error(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPError):
         return f"network error ({exc.__class__.__name__})"
     return str(exc) or exc.__class__.__name__
+
+
+_describe_error = describe_error

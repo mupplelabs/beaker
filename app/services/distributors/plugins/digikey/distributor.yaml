@@ -1,0 +1,24 @@
+id: digikey
+name: DigiKey
+description: DigiKey Product Information API v4 (OAuth2 Client Credentials)
+enabled_by_default: true
+supports_datasheet: true
+credential_fields:
+  - env_key: DIGIKEY_CLIENT_ID
+    label: Client ID
+    is_secret: true
+  - env_key: DIGIKEY_CLIENT_SECRET
+    label: Client Secret
+    is_secret: true
+countries:
+  - DE
+  - AT
+  - CH
+  - GB
+  - FR
+  - NL
+  - IT
+  - ES
+  - PL
+  - US
+currency: EUR

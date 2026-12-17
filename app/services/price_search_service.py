@@ -1,92 +1,34 @@
-"""Country/shop-filtered price search for the Restock List and Item Detail (#18).
+"""Configurable shop-link and distributor API price search for Restock & Item Detail (#18).
 
 Combines three tiers:
-1. Official distributor APIs (DigiKey, Mouser, TME when configured; LCSC/jlcsearch always).
-2. Optional SearXNG JSON backend restricted to the preferred shop domains (`PRICE_SEARCH_BACKEND=searxng`).
-3. Zero-config direct links into each regional shop's own search (no scraping, no rate-limit risk).
+1. Enabled & configured distributor API plugins (`DistributorLoaderService`).
+2. Optional SearXNG JSON backend restricted to the enabled shop-link domains (`PRICE_SEARCH_BACKEND=searxng`).
+3. Zero-config direct search links from `CUSTOM_SHOP_LINKS_JSON` (only `enabled: true` entries).
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
-from typing import Any
-from urllib.parse import quote_plus, urlsplit
+import re
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.services.distributors import ProviderResult, search_all
 from app.services.distributors.base import DistributorOffer, cache_get, cache_set, make_http_client
-from app.services.distributors.config import DEFAULT_PREFERRED_SHOPS, EffectiveDistributorConfig
+from app.services.distributors.config import EffectiveDistributorConfig
 
-# Regional storefront domains per shop family.
-_REGIONAL_DOMAINS: dict[str, dict[str, str]] = {
-    "mouser": {"DE": "mouser.de", "AT": "mouser.at", "CH": "mouser.ch", "GB": "mouser.co.uk",
-               "UK": "mouser.co.uk", "FR": "mouser.fr", "NL": "mouser.nl", "IT": "mouser.it",
-               "ES": "mouser.es", "PL": "mouser.pl", "US": "mouser.com"},
-    "digikey": {"DE": "digikey.de", "AT": "digikey.at", "CH": "digikey.ch", "GB": "digikey.co.uk",
-                "UK": "digikey.co.uk", "FR": "digikey.fr", "NL": "digikey.nl", "IT": "digikey.it",
-                "ES": "digikey.es", "PL": "digikey.pl", "US": "digikey.com"},
-    "reichelt": {"DE": "reichelt.de", "AT": "reichelt.at", "CH": "reichelt.com", "NL": "reichelt.nl",
-                 "FR": "reichelt.com", "PL": "reichelt.com"},
-    "conrad": {"DE": "conrad.de", "AT": "conrad.at", "CH": "conrad.ch", "NL": "conrad.nl",
-               "FR": "conrad.fr", "IT": "conrad.it", "PL": "conrad.pl"},
-    "farnell": {"DE": "de.farnell.com", "AT": "at.farnell.com", "CH": "ch.farnell.com",
-                "GB": "uk.farnell.com", "UK": "uk.farnell.com", "FR": "fr.farnell.com",
-                "US": "newark.com"},
-    "tme": {"*": "tme.eu"},
-    "lcsc": {"*": "lcsc.com"},
-    "octopart": {"*": "octopart.com"},
-}
-
-_SHOP_LABELS = {
-    "mouser": "Mouser", "digikey": "DigiKey", "reichelt": "reichelt", "conrad": "Conrad",
-    "farnell": "Farnell", "tme": "TME", "lcsc": "LCSC", "octopart": "Octopart",
-}
-
-
-def _shop_family(domain: str) -> str | None:
-    d = domain.lower()
-    for fam in _REGIONAL_DOMAINS:
-        if fam in d or (fam == "farnell" and "newark" in d):
-            return fam
-    return None
-
-
-def _search_url(family: str | None, domain: str, q: str, cfg: EffectiveDistributorConfig) -> str:
-    enc = quote_plus(q)
-    lang = cfg.language
-    if family == "mouser":
-        return f"https://www.{domain}/c/?q={enc}"
-    if family == "digikey":
-        return f"https://www.{domain}/{lang}/products/result?keywords={enc}"
-    if family == "reichelt":
-        return f"https://www.{domain}/index.html?ACTION=446&SEARCH={enc}"
-    if family == "conrad":
-        return f"https://www.{domain}/{lang}/search.html?search={enc}"
-    if family == "farnell":
-        host = domain if domain.count(".") >= 2 else f"www.{domain}"
-        return f"https://{host}/search?st={enc}"
-    if family == "tme":
-        return f"https://www.tme.eu/{lang}/katalog/?search={enc}"
-    if family == "lcsc":
-        return f"https://www.lcsc.com/search?q={enc}"
-    if family == "octopart":
-        return f"https://octopart.com/search?q={enc}&currency={cfg.shop_currency}"
-    # Unknown preferred domain: a site-restricted web search link (opened by the user, not scraped).
-    return f"https://duckduckgo.com/?q={quote_plus(f'site:{domain} {q}')}"
+if TYPE_CHECKING:
+    from app.services.distributors.loader import DistributorLoaderService
 
 
 def resolve_shop_domains(cfg: EffectiveDistributorConfig) -> list[str]:
-    """Preferred domains if configured, otherwise the regional default storefronts for SHOP_COUNTRY."""
-    if cfg.preferred_shops:
-        return list(cfg.preferred_shops)
+    """Unique domains of all currently enabled shop links."""
     out: list[str] = []
-    for fam in DEFAULT_PREFERRED_SHOPS:
-        regional = _REGIONAL_DOMAINS.get(fam, {})
-        dom = regional.get(cfg.shop_country) or regional.get("*")
-        if dom and dom not in out:
-            out.append(dom)
+    for entry in cfg.enabled_shop_links:
+        if entry.domain and entry.domain not in out:
+            out.append(entry.domain)
     return out
 
 
@@ -95,6 +37,8 @@ class ShopLink:
     shop: str
     domain: str
     url: str
+    id: str = ""
+    country: str = "DE"
 
 
 @dataclass
@@ -152,19 +96,26 @@ class PriceSearchService:
         q = (query or "").strip()
         if not q:
             return []
-        links: list[ShopLink] = []
-        for dom in resolve_shop_domains(cfg):
-            fam = _shop_family(dom)
-            links.append(
-                ShopLink(shop=_SHOP_LABELS.get(fam or "", dom), domain=dom, url=_search_url(fam, dom, q, cfg))
+        return [
+            ShopLink(
+                id=entry.id,
+                shop=entry.name,
+                domain=entry.domain,
+                country=entry.country,
+                url=entry.build_url(q),
             )
-        return links
+            for entry in cfg.enabled_shop_links
+        ]
 
     @staticmethod
-    async def searxng_search(query: str, cfg: EffectiveDistributorConfig, limit: int = 8) -> list[WebPriceHit]:
+    async def searxng_search(
+        query: str, cfg: EffectiveDistributorConfig, limit: int = 8
+    ) -> list[WebPriceHit]:
+        enabled = cfg.enabled_shop_links
         domains = resolve_shop_domains(cfg)
         if not cfg.searxng_url or not domains:
             return []
+        label_by_domain = {entry.domain: entry.name for entry in enabled}
         key = ("searxng", query.lower(), cfg.shop_country, tuple(domains))
         hit = cache_get(key)
         if hit is not None:
@@ -188,11 +139,15 @@ class PriceSearchService:
             title = str(r.get("title") or "")
             snippet = str(r.get("content") or "")
             price, cur = extract_price(f"{title} {snippet}")
-            fam = _shop_family(dom)
             hits.append(
                 WebPriceHit(
-                    shop=_SHOP_LABELS.get(fam or "", dom), domain=dom, title=title[:160],
-                    url=url, price=price, currency=cur, snippet=snippet[:200],
+                    shop=label_by_domain.get(dom, dom),
+                    domain=dom,
+                    title=title[:160],
+                    url=url,
+                    price=price,
+                    currency=cur,
+                    snippet=snippet[:200],
                 )
             )
             if len(hits) >= limit:
@@ -210,22 +165,29 @@ class PriceSearchService:
         include_distributors: bool = True,
         include_web: bool = True,
         limit: int = 5,
+        loader: "DistributorLoaderService | None" = None,
     ) -> PriceComparison:
         q = (query or "").strip()
-        cmp = PriceComparison(query=q, country=cfg.shop_country, currency=cfg.shop_currency,
-                              web_backend=cfg.price_search_backend)
+        cmp = PriceComparison(
+            query=q,
+            country=cfg.shop_country,
+            currency=cfg.shop_currency,
+            web_backend=cfg.price_search_backend,
+        )
         if not q:
             return cmp
         if include_distributors:
-            cmp.providers = await search_all(q, cfg, limit=limit)
+            cmp.providers = await search_all(q, cfg, limit=limit, loader=loader)
             offers = [o for r in cmp.providers for o in r.offers]
             # In-stock + preferred currency first, then cheapest.
-            offers.sort(key=lambda o: (
-                not (o.stock or 0) > 0,
-                o.currency != cfg.shop_currency,
-                o.unit_price is None,
-                o.unit_price or 0.0,
-            ))
+            offers.sort(
+                key=lambda o: (
+                    not (o.stock or 0) > 0,
+                    o.currency != cfg.shop_currency,
+                    o.unit_price is None,
+                    o.unit_price or 0.0,
+                )
+            )
             cmp.offers = offers
         if include_web:
             cmp.shop_links = cls.build_shop_links(q, cfg)

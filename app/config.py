@@ -116,6 +116,10 @@ class Settings(BaseSettings):
         return self.data_dir / "custom_tools"
 
     @property
+    def custom_distributors_dir(self) -> Path:
+        return self.data_dir / "custom_distributors"
+
+    @property
     def custom_widgets_dir(self) -> Path:
         return self.data_dir / "custom_widgets"
 

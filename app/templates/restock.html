@@ -52,7 +52,17 @@
                   {{ icon("globe", size=13) }} <span>{{ t("procurement.web_price") }}</span>
                 </button>
               </div>
-              <div id="price-results-restock-{{ it.id }}" aria-live="polite"></div>
+              {% set direct_links = item_shop_links(it, distributor_cfg) if (distributor_cfg is defined and item_shop_links is defined) else [] %}
+              <div id="price-results-restock-{{ it.id }}" aria-live="polite">
+                {% if direct_links %}
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-block-start: 6px;" data-testid="web-shop-links">
+                    <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ icon("globe", size=12) }} {{ t("procurement.web_search_in", country=distributor_cfg.shop_country) }}</span>
+                    {% for s in direct_links %}
+                      <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-id="{{ s.id }}" data-shop-domain="{{ s.domain }}" title="{{ s.domain }} ({{ s.country }})" style="text-decoration: none;">{{ s.shop }} ↗</a>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
             </td>
 
             <td class="num-col">

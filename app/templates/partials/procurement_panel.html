@@ -1,5 +1,6 @@
-{# Sprint 3C (#18 / #31): Datasheet + price/stock box. Needs: item, attrs; optional pp (scope id). #}
+{# Sprint 3C (#18 / #31): Datasheet + price/stock box. Needs: item, attrs; optional pp (scope id), distributor_cfg. #}
 {% set pp = pp if pp is defined and pp else "p" %}
+{% set direct_links = item_shop_links(item, distributor_cfg) if (distributor_cfg is defined and item_shop_links is defined) else [] %}
 <section class="procurement-box" data-testid="procurement-panel"
          style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: 10px; margin: 10px 0;">
   {% include "partials/datasheet_panel.html" %}
@@ -16,5 +17,14 @@
       {{ icon("globe", size=14) }} <span>{{ t("procurement.web_price") }}</span>
     </button>
   </div>
-  <div id="price-results-{{ pp }}-{{ item.id }}" aria-live="polite"></div>
+  <div id="price-results-{{ pp }}-{{ item.id }}" aria-live="polite">
+    {% if direct_links %}
+      <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-block-start: 4px;" data-testid="web-shop-links">
+        <span style="font-size: 0.78rem; color: var(--text-secondary);">{{ icon("globe", size=12) }} {{ t("procurement.web_search_in", country=distributor_cfg.shop_country) }}</span>
+        {% for s in direct_links %}
+          <a class="badge" href="{{ s.url }}" target="_blank" rel="noopener" data-shop-id="{{ s.id }}" data-shop-domain="{{ s.domain }}" title="{{ s.domain }} ({{ s.country }})" style="text-decoration: none;">{{ s.shop }} ↗</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
 </section>

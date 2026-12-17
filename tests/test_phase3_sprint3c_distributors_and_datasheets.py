@@ -35,7 +35,7 @@ from app.services.distributors import (
 )
 from app.services.distributors.base import parse_int, parse_price
 from app.services.distributors.config import SECRET_MASK, parse_shop_list
-from app.services.distributors.tme import sign_tme_request
+from app.services.distributors.plugins.tme.provider import sign_tme_request
 from app.services.price_search_service import PriceSearchService, extract_price
 
 PDF_BYTES = b"%PDF-1.7\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n" + b"0" * 256
@@ -222,8 +222,8 @@ def test_regional_shop_links() -> None:
     domains = [s.domain for s in de]
     assert domains[:4] == ["mouser.de", "digikey.de", "reichelt.de", "conrad.de"] and "tme.eu" in domains
     assert de[2].url == "https://www.reichelt.de/index.html?ACTION=446&SEARCH=NE555P"
-    us = [s.domain for s in PriceSearchService.build_shop_links("x", EffectiveDistributorConfig(shop_country="US"))]
-    assert "mouser.com" in us and "reichelt.de" not in us
+    assert de[3].shop == "Conrad Elektronik"
+    assert de[3].url == "https://www.conrad.de/de/search.html?search=NE555P"
     custom = PriceSearchService.build_shop_links(
         "NE555", EffectiveDistributorConfig(preferred_shops=["conrad.at", "pollin.de"])
     )

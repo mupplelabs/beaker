@@ -1,0 +1,13 @@
+id: lcsc
+name: LCSC
+description: LCSC / jlcsearch public component index (no API key required, prices in USD)
+enabled_by_default: true
+supports_datasheet: true
+credential_fields: []
+countries:
+  - DE
+  - AT
+  - CH
+  - CN
+  - US
+currency: USD

@@ -1,4 +1,4 @@
-"""Sprint 3C routes: distributor APIs, regional price search (#18) and DatasheetProvider (#31)."""
+"""Distributor API plugins, configurable direct shop links (#18) and DatasheetProvider (#31)."""
 
 from __future__ import annotations
 
@@ -19,16 +19,28 @@ from app.services.datasheet_provider import (
     DatasheetProvider,
     local_datasheet_available,
 )
-from app.services.distributors import PROVIDERS, get_client, search_all
+from app.services.distributors import get_client, get_distributor_loader_service, search_all
 from app.services.distributors.config import (
+    _truthy,
+    add_shop_link,
+    delete_shop_link,
     get_effective_distributor_config,
+    reset_shop_links,
     save_distributor_settings,
+    set_distributor_enabled,
+    toggle_shop_link,
+    update_shop_link,
 )
 from app.services.price_search_service import PriceSearchService, item_search_query
 
 router = APIRouter(tags=["procurement"])
 
 templates.env.globals["datasheet_offline"] = local_datasheet_available
+templates.env.globals["item_shop_links"] = (
+    lambda item, cfg: PriceSearchService.build_shop_links(item_search_query(item), cfg)
+    if cfg is not None
+    else []
+)
 
 _SCOPE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
 
@@ -59,6 +71,28 @@ async def _get_item(session: AsyncSession, item_id: int) -> Item:
     return item
 
 
+async def _admin_distributors_response(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    saved: str = "distributors",
+    error: str = "",
+) -> Response:
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="distributors",
+            saved="" if error else saved,
+            error=error,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_distributors.html", ctx)
+    suffix = f"error={quote(error)}" if error else f"saved={quote(saved)}"
+    return RedirectResponse(url=f"/admin?tab=distributors&{suffix}", status_code=303)
+
+
 # --------------------------------------------------------------------------- /admin
 @router.post("/admin/settings/distributors")
 async def save_distributor_settings_form(
@@ -72,14 +106,45 @@ async def save_distributor_settings_form(
         await save_distributor_settings(session, form=form, user_id=current_user.id)
     except ValueError as exc:
         error = str(exc)
-    if request.headers.get("HX-Request") == "true":
-        ctx = await _admin_context(
-            request, session, current_user, tab="distributors",
-            saved="" if error else "distributors", error=error,
+    return await _admin_distributors_response(
+        request, session, current_user, saved="distributors", error=error
+    )
+
+
+@router.post("/admin/distributors/reload")
+async def reload_distributor_plugins_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    get_distributor_loader_service().reload_plugins()
+    return await _admin_distributors_response(
+        request, session, current_user, saved="distributors_reloaded"
+    )
+
+
+@router.post("/admin/distributors/{provider}/toggle")
+async def toggle_distributor_plugin_route(
+    request: Request,
+    provider: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    explicit_enabled: bool | None = _truthy(form["enabled"]) if "enabled" in form else None
+    error = ""
+    try:
+        await set_distributor_enabled(
+            session,
+            provider_id=provider,
+            enabled=explicit_enabled,
+            user_id=current_user.id,
         )
-        return templates.TemplateResponse(request, "partials/admin_tab_distributors.html", ctx)
-    suffix = f"error={quote(error)}" if error else "saved=distributors"
-    return RedirectResponse(url=f"/admin?tab=distributors&{suffix}", status_code=303)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await _admin_distributors_response(
+        request, session, current_user, saved="distributor_toggled", error=error
+    )
 
 
 @router.post("/admin/distributors/{provider}/test", response_class=HTMLResponse)
@@ -89,12 +154,123 @@ async def test_distributor_connection(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> HTMLResponse:
-    if provider not in PROVIDERS:
+    loader = get_distributor_loader_service()
+    if loader.get_plugin(provider) is None:
         raise HTTPException(status_code=404, detail="Unknown distributor")
-    cfg = await get_effective_distributor_config(session)
-    outcome = await get_client(provider, cfg).test_connection()
+    cfg = await get_effective_distributor_config(session, loader=loader)
+    outcome = await get_client(provider, cfg, loader=loader).test_connection()
     ctx = await _light_ctx(request, session, current_user, dist_test_outcome=outcome)
     return templates.TemplateResponse(request, "partials/distributor_test_result.html", ctx)
+
+
+@router.post("/admin/distributors/shop-links")
+async def add_custom_shop_link_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    error = ""
+    try:
+        await add_shop_link(
+            session,
+            name=form.get("name", ""),
+            domain=form.get("domain", ""),
+            country=form.get("country", "DE") or "DE",
+            search_url_template=form.get("search_url_template", ""),
+            enabled=_truthy(form.get("enabled", "true")),
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        error = str(exc)
+    return await _admin_distributors_response(
+        request, session, current_user, saved="shop_links", error=error
+    )
+
+
+@router.post("/admin/distributors/shop-links/reset")
+async def reset_custom_shop_links_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    await reset_shop_links(session, user_id=current_user.id)
+    return await _admin_distributors_response(
+        request, session, current_user, saved="shop_links"
+    )
+
+
+@router.post("/admin/distributors/shop-links/{shop_id}/update")
+async def update_custom_shop_link_route(
+    request: Request,
+    shop_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    enabled_val = (
+        _truthy(form.get("enabled", "false"))
+        if "present_enabled" in form
+        else _truthy(form.get("enabled", "true"))
+    )
+    error = ""
+    try:
+        await update_shop_link(
+            session,
+            shop_id=shop_id,
+            name=form.get("name", ""),
+            domain=form.get("domain", ""),
+            country=form.get("country", "DE") or "DE",
+            search_url_template=form.get("search_url_template", ""),
+            enabled=enabled_val,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        error = str(exc)
+    return await _admin_distributors_response(
+        request, session, current_user, saved="shop_links", error=error
+    )
+
+
+@router.post("/admin/distributors/shop-links/{shop_id}/toggle")
+async def toggle_custom_shop_link_route(
+    request: Request,
+    shop_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    explicit_enabled: bool | None = _truthy(form["enabled"]) if "enabled" in form else None
+    error = ""
+    try:
+        await toggle_shop_link(
+            session,
+            shop_id=shop_id,
+            enabled=explicit_enabled,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        error = str(exc)
+    return await _admin_distributors_response(
+        request, session, current_user, saved="shop_links", error=error
+    )
+
+
+@router.post("/admin/distributors/shop-links/{shop_id}/delete")
+async def delete_custom_shop_link_route(
+    request: Request,
+    shop_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    error = ""
+    try:
+        await delete_shop_link(session, shop_id=shop_id, user_id=current_user.id)
+    except ValueError as exc:
+        error = str(exc)
+    return await _admin_distributors_response(
+        request, session, current_user, saved="shop_links", error=error
+    )
 
 
 # --------------------------------------------------------------------------- price search (#18)
@@ -115,8 +291,13 @@ async def item_price_comparison(
         query, cfg, include_distributors=not bool(web), include_web=True
     )
     ctx = await _light_ctx(
-        request, session, current_user,
-        item=item, comparison=comparison, pp=_scope(scope), web_only=bool(web),
+        request,
+        session,
+        current_user,
+        item=item,
+        comparison=comparison,
+        pp=_scope(scope),
+        web_only=bool(web),
     )
     return templates.TemplateResponse(request, "partials/price_comparison.html", ctx)
 
@@ -191,8 +372,13 @@ async def item_datasheet_htmx(
     item = await _get_item(session, item_id)
     outcome = await _datasheet_action(session, current_user, item, action)
     ctx = await _light_ctx(
-        request, session, current_user,
-        item=item, attrs=item.attributes or {}, ds_outcome=outcome, pp=_scope(scope),
+        request,
+        session,
+        current_user,
+        item=item,
+        attrs=item.attributes or {},
+        ds_outcome=outcome,
+        pp=_scope(scope),
     )
     return templates.TemplateResponse(request, "partials/datasheet_panel.html", ctx)
 

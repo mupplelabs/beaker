@@ -34,6 +34,7 @@ from app.services import (
     WikiIndexService,
     get_current_user,
     get_dashboard_widget_loader_service,
+    get_distributor_loader_service,
     get_i18n_service,
     get_plugin_loader_service,
     get_theme_loader_service,
@@ -64,11 +65,13 @@ async def lifespan(_app: FastAPI):
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_distributors_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_widgets_dir.mkdir(parents=True, exist_ok=True)
     settings.wiki_dir.mkdir(parents=True, exist_ok=True)
     get_theme_loader_service().reload_themes()
     get_plugin_loader_service().reload_plugins()
     get_tool_loader_service().reload_tools()
+    get_distributor_loader_service().reload_plugins()
     get_dashboard_widget_loader_service().reload_widgets()
     get_i18n_service().reload()
 
@@ -97,10 +100,12 @@ def create_app() -> FastAPI:
     settings.custom_themes_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_theme_assets_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_tools_dir.mkdir(parents=True, exist_ok=True)
+    settings.custom_distributors_dir.mkdir(parents=True, exist_ok=True)
     settings.custom_widgets_dir.mkdir(parents=True, exist_ok=True)
     settings.wiki_dir.mkdir(parents=True, exist_ok=True)
     get_plugin_loader_service().reload_plugins()
     get_tool_loader_service().reload_tools()
+    get_distributor_loader_service().reload_plugins()
     get_dashboard_widget_loader_service().reload_widgets()
     get_i18n_service().reload()
 
