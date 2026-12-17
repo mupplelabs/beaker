@@ -148,6 +148,26 @@
         </button>
       {% endif %}
 
+      {% if "distributors" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-distributors"
+          aria-controls="admin-tabpanel-distributors"
+          data-tab-key="distributors"
+          class="admin-nav-item"
+          :class="activeTab === 'distributors' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'distributors' else 'false' }}"
+          :aria-selected="activeTab === 'distributors' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'distributors' else '-1' }}"
+          :tabindex="activeTab === 'distributors' ? '0' : '-1'"
+          @click.prevent="selectTab('distributors', false)"
+        >
+          {{ icon("shopping-cart", size=16) }}
+          <span>{{ t("procurement.tab") }}</span>
+        </button>
+      {% endif %}
+
       {% if "partlens" in allowed_tabs %}
         <button
           type="button"
@@ -323,6 +343,23 @@
             {% set saved = full_saved if active_tab == "hardware" else "" %}
             {% set error_msg = full_error if active_tab == "hardware" else "" %}
             {% include "partials/admin_tab_hardware.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "distributors" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-distributors"
+          role="tabpanel"
+          aria-labelledby="admin-tab-distributors"
+          data-tab-key="distributors"
+          x-show="activeTab === 'distributors'"
+          {% if active_tab != "distributors" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-distributors">
+            {% set saved = full_saved if active_tab == "distributors" else "" %}
+            {% set error_msg = full_error if active_tab == "distributors" else "" %}
+            {% include "partials/admin_tab_distributors.html" %}
           </div>
         </div>
       {% endif %}

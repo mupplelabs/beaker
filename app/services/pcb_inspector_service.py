@@ -1529,6 +1529,8 @@ class PcbInspectorService:
         for st, loc in stock_rows:
             stocks_by_item.setdefault(st.item_id, []).append((st, loc))
 
+        from app.services.datasheet_provider import local_datasheet_available
+
         hw_cfg = await LocationHardwareService.get_effective_config(session)
         enriched: list[dict[str, Any]] = []
         in_stock_total = 0
@@ -1561,6 +1563,9 @@ class PcbInspectorService:
                 "location_name": loc_name,
                 "has_pick_by_light": has_pbl,
                 "datasheet_url": ds_url,
+                "datasheet_local": (
+                    attrs.get("datasheet_local") if local_datasheet_available(attrs) else None
+                ),
             }
 
         for idx, raw_comp in enumerate(raw_components, start=1):

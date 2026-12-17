@@ -1,0 +1,55 @@
+{# Sprint 3C (#31): Datasheet status + actions. Needs: item, attrs, pp (scope); optional ds_outcome. #}
+{% set pp = pp if pp is defined and pp else "p" %}
+{% set ds_url = (attrs.get("datasheet_url") or "") | trim %}
+{% set ds_local = attrs.get("datasheet_local") or "" %}
+{% set ds_offline = datasheet_offline(attrs) %}
+{% set ds_can_edit = can("item:update") %}
+<div id="ds-panel-{{ pp }}-{{ item.id }}" class="ds-panel" data-testid="datasheet-panel"
+     style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+  <span class="drawer-spec-label" style="margin: 0;">{{ t("procurement.datasheet") }}</span>
+
+  {% if ds_offline %}
+    <span class="badge badge-ok" data-testid="datasheet-offline-badge">
+      {{ icon("hard-drive", size=13) }} <span>{{ t("procurement.offline_available") }}</span>
+    </span>
+    <a class="btn" href="{{ ds_local }}" target="_blank" rel="noopener" data-testid="datasheet-open-local">
+      {{ icon("file-text", size=14) }} <span>{{ t("procurement.open_pdf") }}</span>
+    </a>
+    {% if ds_url %}
+      <a href="{{ ds_url }}" target="_blank" rel="noopener" style="color: var(--cyan); font-size: 0.8rem;" title="{{ ds_url }}">{{ t("procurement.source_link") }} ↗</a>
+    {% endif %}
+  {% elif ds_url %}
+    <a href="{{ ds_url }}" target="_blank" rel="noopener" style="color: var(--cyan); text-decoration: none;" title="{{ ds_url }}">PDF / URL ↗</a>
+    {% if ds_can_edit %}
+      <button type="button" class="btn" data-testid="datasheet-cache-btn"
+              hx-post="/items/{{ item.id }}/datasheet/cache?scope={{ pp }}"
+              hx-target="#ds-panel-{{ pp }}-{{ item.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+        <span class="spinner htmx-indicator" aria-hidden="true"></span>
+        {{ icon("download", size=14) }} <span>{{ t("procurement.cache_locally") }}</span>
+      </button>
+    {% endif %}
+  {% else %}
+    <button type="button" class="btn" data-testid="datasheet-find-btn"
+            hx-post="/items/{{ item.id }}/datasheet/find?scope={{ pp }}"
+            hx-target="#ds-panel-{{ pp }}-{{ item.id }}" hx-swap="outerHTML" hx-disabled-elt="this">
+      <span class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("search", size=14) }} <span>{{ t("procurement.find_datasheet") }}</span>
+    </button>
+  {% endif %}
+
+  {% if ds_outcome is defined and ds_outcome %}
+    <div style="flex-basis: 100%; font-size: 0.8rem;" role="status" data-testid="datasheet-outcome">
+      {% if ds_outcome.ok and ds_outcome.lookup and ds_outcome.lookup.source and ds_outcome.lookup.source != "existing" %}
+        <span style="color: var(--text-secondary);">{{ t("procurement.found_via", source=ds_outcome.lookup.source) }}</span>
+      {% endif %}
+      {% if ds_outcome.cache_error %}
+        <span style="color: var(--amber);" data-testid="datasheet-cache-error">{{ icon("alert-triangle", size=12) }} {{ ds_outcome.cache_error }}</span>
+      {% endif %}
+      {% if not ds_outcome.ok and ds_outcome.lookup and ds_outcome.lookup.fallback_url %}
+        <span style="color: var(--text-secondary);">{{ t("procurement.not_found_active") }}</span>
+        <a href="{{ ds_outcome.lookup.fallback_url }}" target="_blank" rel="noopener" data-testid="datasheet-alldatasheet-link"
+           style="color: var(--cyan);">{{ t("procurement.search_alldatasheet") }} ↗</a>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

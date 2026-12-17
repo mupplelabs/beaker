@@ -50,6 +50,11 @@ SECRET_SETTING_KEYS = frozenset(
         "llm.gemini.api_key",
         "llm.anthropic.api_key",
         "partlens.api_key",
+        "distributors.digikey_client_id",
+        "distributors.digikey_client_secret",
+        "distributors.mouser_api_key",
+        "distributors.tme_api_token",
+        "distributors.tme_api_secret",
     }
 )
 
@@ -89,6 +94,17 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "dashboard.default_layout",
         "wiki_sync_interval_seconds",
         "wiki.sync_interval_seconds",
+        "distributors.digikey_client_id",
+        "distributors.digikey_client_secret",
+        "distributors.mouser_api_key",
+        "distributors.tme_api_token",
+        "distributors.tme_api_secret",
+        "distributors.shop_country",
+        "distributors.shop_currency",
+        "distributors.preferred_shops",
+        "distributors.auto_cache_datasheets",
+        "distributors.price_search_backend",
+        "distributors.searxng_url",
     }
 )
 

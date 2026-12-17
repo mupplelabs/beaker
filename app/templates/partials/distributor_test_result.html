@@ -1,0 +1,16 @@
+{% if dist_test_outcome %}
+  {% set o = dist_test_outcome %}
+  {% if o.ok %}
+    <span class="badge badge-ok" role="status" data-testid="distributor-test-ok">
+      {{ icon("check-circle", size=13) }} <span>{{ t("admin.test_ok_badge") }}: {{ o.message }}</span>
+    </span>
+  {% elif not o.configured %}
+    <span class="badge mono" role="status" data-testid="distributor-test-unconfigured">
+      {{ icon("info", size=13) }} <span>{{ t("procurement.test_not_configured") }}</span>
+    </span>
+  {% else %}
+    <span class="badge badge-warn" role="alert" data-testid="distributor-test-fail">
+      {{ icon("alert-triangle", size=13) }} <span>{{ t("admin.test_fail_badge") }}: {{ o.message }}</span>
+    </span>
+  {% endif %}
+{% endif %}

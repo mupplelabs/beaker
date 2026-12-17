@@ -1,0 +1,20 @@
+{# Sprint 3C (#18 / #31): Datasheet + price/stock box. Needs: item, attrs; optional pp (scope id). #}
+{% set pp = pp if pp is defined and pp else "p" %}
+<section class="procurement-box" data-testid="procurement-panel"
+         style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border-faint); border-radius: 10px; margin: 10px 0;">
+  {% include "partials/datasheet_panel.html" %}
+  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <button type="button" class="btn" data-testid="check-prices-btn"
+            hx-get="/items/{{ item.id }}/prices?scope={{ pp }}"
+            hx-target="#price-results-{{ pp }}-{{ item.id }}" hx-swap="innerHTML" hx-disabled-elt="this">
+      <span class="spinner htmx-indicator" aria-hidden="true"></span>
+      {{ icon("shopping-cart", size=14) }} <span>{{ t("procurement.check_prices") }}</span>
+    </button>
+    <button type="button" class="btn" data-testid="web-price-btn"
+            hx-get="/items/{{ item.id }}/prices?scope={{ pp }}&web=1"
+            hx-target="#price-results-{{ pp }}-{{ item.id }}" hx-swap="innerHTML" hx-disabled-elt="this">
+      {{ icon("globe", size=14) }} <span>{{ t("procurement.web_price") }}</span>
+    </button>
+  </div>
+  <div id="price-results-{{ pp }}-{{ item.id }}" aria-live="polite"></div>
+</section>

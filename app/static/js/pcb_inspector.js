@@ -141,6 +141,9 @@
       statusMsg: "",
       errorMsg: "",
       pblFeedback: {},
+      dsFeedback: {},
+      dsLinks: {},
+      dsBusy: {},
 
       init() {
         var bootEl = document.getElementById("pcb-inspector-bootstrap");
@@ -2299,6 +2302,43 @@
           }
         } catch (_err) {
           this.pblFeedback[compId] = "Error";
+        }
+      },
+
+      // Sprint 3C (#31): DatasheetProvider chain (DigiKey/Mouser/LCSC -> Alldatasheet) + local PDF cache.
+      async datasheetAction(comp, action) {
+        if (!comp || !comp.stock || !comp.stock.item_id) return;
+        this.dsBusy[comp.id] = true;
+        this.dsFeedback[comp.id] = "";
+        try {
+          var resp = await fetch("/api/v1/items/" + comp.stock.item_id + "/datasheet/" + action, { method: "POST" });
+          var data = await resp.json();
+          if (data.datasheet_url) comp.stock.datasheet_url = data.datasheet_url;
+          if (data.offline && data.datasheet_local) comp.stock.datasheet_local = data.datasheet_local;
+          this.dsLinks[comp.id] = data.ok ? "" : (data.fallback_url || "");
+          this.dsFeedback[comp.id] = data.cache_error || (resp.ok ? (data.ok ? "" : "Not found at distributors") : (data.detail || "Error"));
+        } catch (_err) {
+          this.dsFeedback[comp.id] = "Error";
+        } finally {
+          this.dsBusy[comp.id] = false;
+        }
+      },
+
+      async datasheetLookup(comp) {
+        if (!comp) return;
+        var q = String(comp.mpn || comp.part_name || comp.value || "").trim();
+        if (!q) return;
+        this.dsBusy[comp.id] = true;
+        this.dsFeedback[comp.id] = "";
+        try {
+          var resp = await fetch("/api/v1/datasheets/lookup?mpn=" + encodeURIComponent(q));
+          var data = await resp.json();
+          this.dsLinks[comp.id] = data.url || data.fallback_url || "";
+          if (!data.url) this.dsFeedback[comp.id] = "Not found at distributors";
+        } catch (_err) {
+          this.dsFeedback[comp.id] = "Error";
+        } finally {
+          this.dsBusy[comp.id] = false;
         }
       },
 

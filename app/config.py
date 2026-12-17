@@ -47,6 +47,21 @@ class Settings(BaseSettings):
     partlens_api_url: str = Field(default="http://partlens:8000", alias="PARTLENS_API_URL")
     partlens_api_key: str = Field(default="", alias="PARTLENS_API_KEY")
 
+    # Distributors & Procurement (Sprint 3C, #18 / #31) — runtime-overridable via /admin
+    digikey_client_id: str = Field(default="", alias="DIGIKEY_CLIENT_ID")
+    digikey_client_secret: str = Field(default="", alias="DIGIKEY_CLIENT_SECRET")
+    mouser_api_key: str = Field(default="", alias="MOUSER_API_KEY")
+    tme_api_token: str = Field(default="", alias="TME_API_TOKEN")
+    tme_api_secret: str = Field(default="", alias="TME_API_SECRET")
+    shop_country: str = Field(default="DE", alias="SHOP_COUNTRY")
+    shop_currency: str = Field(default="EUR", alias="SHOP_CURRENCY")
+    preferred_shops: str = Field(default="", alias="PREFERRED_SHOPS")
+    datasheet_auto_cache: bool = Field(default=False, alias="DATASHEET_AUTO_CACHE")
+    datasheet_max_mb: int = Field(default=25, alias="DATASHEET_MAX_MB")
+    price_search_backend: Literal["links", "searxng"] = Field(default="links", alias="PRICE_SEARCH_BACKEND")
+    searxng_url: str = Field(default="", alias="SEARXNG_URL")
+    distributor_timeout_seconds: float = Field(default=10.0, alias="DISTRIBUTOR_TIMEOUT_SECONDS")
+
     # Local plugin & asset paths
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
 
@@ -68,6 +83,14 @@ class Settings(BaseSettings):
     @property
     def avatars_dir(self) -> Path:
         return self.data_dir / "avatars"
+
+    @property
+    def attachments_dir(self) -> Path:
+        return self.data_dir / "attachments"
+
+    @property
+    def datasheets_dir(self) -> Path:
+        return self.data_dir / "attachments" / "datasheets"
 
     @property
     def backups_dir(self) -> Path:

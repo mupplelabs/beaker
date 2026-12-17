@@ -191,6 +191,11 @@
         {% endif %}
       </dl>
 
+      {% if item.plugin_type == "electronics" %}
+        {% set pp = "page" %}
+        {% include "partials/procurement_panel.html" %}
+      {% endif %}
+
       {% if contextual_tools is defined and contextual_tools %}
         <div class="wb-contextual-box" style="margin-bottom: 14px;" aria-label="{{ t('workbench.contextual_heading') }}">
           <div class="wb-contextual-title">

@@ -4022,6 +4022,8 @@ async def _admin_context(
         allowed_tabs.append("backup")
     if current_user.has_permission("hardware:configure"):
         allowed_tabs.append("hardware")
+    if is_sys_admin:
+        allowed_tabs.append("distributors")
     if can_view_partlens:
         allowed_tabs.append("partlens")
     if can_manage_users or can_manage_roles or is_sys_admin:
@@ -4042,6 +4044,9 @@ async def _admin_context(
         "catalogs": "categories",
         "data": "backup",
         "pick-by-light": "hardware",
+        "procurement": "distributors",
+        "distributor": "distributors",
+        "region": "distributors",
         "export-queue": "partlens",
         "dataset": "partlens",
         "rbac": "users",
@@ -4138,6 +4143,9 @@ async def _admin_context(
                 }
             )
 
+    from app.services.distributors.config import get_effective_distributor_config
+
+    distributor_cfg = await get_effective_distributor_config(session)
     partlens_cfg = await SettingsService.get_effective_partlens_config(session)
     partlens_queue = (
         await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
@@ -4167,6 +4175,7 @@ async def _admin_context(
         all_permissions=ALL_PERMISSIONS,
         permission_groups=_build_admin_permission_groups(ALL_PERMISSIONS),
         admin_plugins=admin_plugins,
+        distributor_cfg=distributor_cfg,
         partlens_cfg=partlens_cfg,
         partlens_queue=partlens_queue,
         partlens_retry_stats=partlens_retry_stats,

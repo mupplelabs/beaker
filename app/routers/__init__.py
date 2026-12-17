@@ -4,6 +4,7 @@ from app.routers.domain_plugins import router as domain_plugins_router
 from app.routers.hardware import router as hardware_router
 from app.routers.pcb_inspector import router as pcb_inspector_router
 from app.routers.profile import router as profile_router
+from app.routers.procurement import router as procurement_router
 from app.routers.projects import router as projects_router
 from app.routers.views import router as views_router
 from app.routers.wiki import router as wiki_router
@@ -15,6 +16,7 @@ __all__ = [
     "hardware_router",
     "pcb_inspector_router",
     "profile_router",
+    "procurement_router",
     "projects_router",
     "views_router",
     "wiki_router",

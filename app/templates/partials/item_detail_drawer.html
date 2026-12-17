@@ -427,6 +427,11 @@
         {% endif %}
       </div>
 
+      {% if item.plugin_type == "electronics" %}
+        {% set pp = "drawer" %}
+        {% include "partials/procurement_panel.html" %}
+      {% endif %}
+
       {% if contextual_tools is defined and contextual_tools %}
         <!-- Contextual Domain Workbench Tools (Auto-surfaced via tool.yaml context_categories) -->
         <div class="wb-contextual-box" aria-label="{{ t('workbench.contextual_heading') }}">

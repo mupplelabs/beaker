@@ -919,6 +919,38 @@
                     </div>
                   </template>
 
+                  <!-- Sprint 3C (#31): Datasheet status / lookup / local cache -->
+                  <div class="pcb-datasheet-row" data-testid="pcb-datasheet-row"
+                       style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && activeComponent.stock.datasheet_local">
+                      <div style="display: contents;">
+                        <span class="badge badge-ok" data-testid="pcb-datasheet-offline">{{ icon("hard-drive", size=13) }} <span>{{ t("procurement.offline_available") }}</span></span>
+                        <a class="btn pcb-touch-btn" :href="activeComponent.stock.datasheet_local" target="_blank" rel="noopener">{{ icon("file-text", size=14) }} <span>{{ t("procurement.open_pdf") }}</span></a>
+                      </div>
+                    </template>
+                    <template x-if="activeComponent.in_stock && activeComponent.stock && !activeComponent.stock.datasheet_local && activeComponent.stock.datasheet_url">
+                      <div style="display: contents;">
+                        <a :href="activeComponent.stock.datasheet_url" target="_blank" rel="noopener" style="color: var(--cyan); font-size: 0.82rem;">PDF / URL ↗</a>
+                        <button type="button" class="btn pcb-touch-btn" data-testid="pcb-datasheet-cache-btn" x-show="canEdit"
+                                :disabled="isAnalyzing || dsBusy[activeComponent.id]" @click="datasheetAction(activeComponent, 'cache')">
+                          {{ icon("download", size=14) }} <span>{{ t("procurement.cache_locally") }}</span>
+                        </button>
+                      </div>
+                    </template>
+                    <template x-if="!(activeComponent.in_stock && activeComponent.stock && (activeComponent.stock.datasheet_local || activeComponent.stock.datasheet_url))">
+                      <button type="button" class="btn pcb-touch-btn" data-testid="pcb-datasheet-find-btn"
+                              :disabled="isAnalyzing || dsBusy[activeComponent.id]"
+                              @click="(activeComponent.in_stock && activeComponent.stock) ? datasheetAction(activeComponent, 'find') : datasheetLookup(activeComponent)">
+                        {{ icon("search", size=14) }} <span>{{ t("procurement.find_datasheet") }}</span>
+                      </button>
+                    </template>
+                    <template x-if="dsLinks[activeComponent.id]">
+                      <a :href="dsLinks[activeComponent.id]" target="_blank" rel="noopener" style="color: var(--cyan); font-size: 0.82rem;"
+                         x-text="dsLinks[activeComponent.id].indexOf('alldatasheet') !== -1 ? '{{ t("procurement.search_alldatasheet") }} ↗' : 'PDF ↗'"></a>
+                    </template>
+                    <span x-show="dsFeedback[activeComponent.id]" x-text="dsFeedback[activeComponent.id]" style="font-size: 0.78rem; color: var(--amber);"></span>
+                  </div>
+
                   <template x-if="!activeComponent.in_stock">
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
                       <span class="badge mono wb-stock-missing">{{ t("tools.pcb_inspector.not_in_stock") }}</span>
