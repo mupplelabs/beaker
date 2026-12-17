@@ -58,10 +58,13 @@ from app.services import (
     LLMService,
     LocationHardwareService,
     LocationHasStockError,
+    OIDC_STATE_COOKIE_NAME,
+    OIDCError,
     PINRateLimitError,
     PartLensSyncService,
     ProcessedCaptureImage,
     QrService,
+    RFIDRateLimitError,
     RestockService,
     SetupAlreadyCompletedError,
     SettingsService,
@@ -4048,6 +4051,8 @@ async def _admin_context(
         allowed_users_subtabs.append("users")
     if can_manage_roles:
         allowed_users_subtabs.append("roles")
+    if is_sys_admin:
+        allowed_users_subtabs.append("oidc")
 
     tab_aliases = {
         "general": "kiosk",
@@ -4064,9 +4069,12 @@ async def _admin_context(
         "rbac": "users",
         "roles": "users",
         "permissions": "users",
+        "oidc": "users",
+        "sso": "users",
         "module": "plugins",
         "modules": "plugins",
         "domain-plugins": "plugins",
+        "kicad": "plugins",
     }
     raw_tab = (tab or "").strip().lower()
     norm_tab = tab_aliases.get(raw_tab, raw_tab)
@@ -4075,6 +4083,8 @@ async def _admin_context(
     raw_sub = (sub or "").strip().lower()
     if not raw_sub and raw_tab in ("roles", "rbac", "permissions"):
         raw_sub = "roles"
+    elif not raw_sub and raw_tab in ("oidc", "sso"):
+        raw_sub = "oidc"
     if allowed_users_subtabs:
         active_users_subtab = (
             raw_sub if raw_sub in allowed_users_subtabs else allowed_users_subtabs[0]
@@ -4176,6 +4186,28 @@ async def _admin_context(
         for dp in get_distributor_loader_service().list_plugins()
     ]
     partlens_cfg = await SettingsService.get_effective_partlens_config(session)
+    oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+    kicad_cfg = await SettingsService.get_effective_kicad_config(session)
+    base_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+    kicad_root_url = f"{base_origin}/api/integrations/kicad"
+    kicad_httplib_preview = json.dumps(
+        {
+            "meta": {"version": 1.0},
+            "name": kicad_cfg.library_name,
+            "description": "Live components, footprints, datasheets, and stock levels from BEAKER",
+            "source": {
+                "type": "REST_API",
+                "api_version": "v1",
+                "root_url": kicad_root_url,
+                "token": kicad_cfg.api_token if kicad_cfg.has_api_token else "",
+                "timeout_parts_seconds": 60,
+                "timeout_categories_seconds": 600,
+            },
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+    oidc_default_callback_url = f"{base_origin}/auth/oidc/callback"
     partlens_queue = (
         await PartLensSyncService.get_queue_snapshot(session, current_user=current_user)
         if can_view_partlens
@@ -4207,6 +4239,11 @@ async def _admin_context(
         distributor_cfg=distributor_cfg,
         distributor_plugins=distributor_plugins,
         partlens_cfg=partlens_cfg,
+        oidc_cfg=oidc_cfg,
+        oidc_default_callback_url=oidc_default_callback_url,
+        kicad_cfg=kicad_cfg,
+        kicad_root_url=kicad_root_url,
+        kicad_httplib_preview=kicad_httplib_preview,
         partlens_queue=partlens_queue,
         partlens_retry_stats=partlens_retry_stats,
         partlens_test_outcome=partlens_test_outcome,
@@ -5138,6 +5175,7 @@ async def login_view(
     request: Request,
     next_url: str = Query(default="/", alias="next"),
     mode: str = Query(default="password"),
+    oidc_error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
@@ -5148,6 +5186,8 @@ async def login_view(
 
     safe_next = _safe_auth_next_url(next_url, fallback="/")
     auth_tab = "pin" if mode.strip().lower() == "pin" else "password"
+    oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+    oidc_enabled = bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured)
     ctx = await _base_context(
         request,
         session,
@@ -5156,8 +5196,10 @@ async def login_view(
         next_url=safe_next,
         auth_tab=auth_tab,
         form_username="",
-        login_error="",
+        login_error=oidc_error.strip(),
         pin_error="",
+        oidc_cfg=oidc_cfg,
+        oidc_enabled=oidc_enabled,
     )
     return templates.TemplateResponse(request, "login.html", ctx)
 
@@ -5191,6 +5233,7 @@ async def login_password_form(
             kiosk_session=is_kiosk,
         )
     except InvalidCredentialsError as exc:
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
         ctx = await _base_context(
             request,
             session,
@@ -5201,6 +5244,8 @@ async def login_password_form(
             form_username=username,
             login_error=str(exc),
             pin_error="",
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
         )
         return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
 
@@ -5326,6 +5371,215 @@ async def login_kiosk_pin_form(
     return redirect
 
 
+@router.post("/auth/rfid")
+async def login_kiosk_rfid_form(
+    request: Request,
+    rfid_uid: str = Form(default=""),
+    next_url: str = Form(default="/", alias="next"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
+    wants_json = (
+        request.headers.get("HX-Request") == "true"
+        or "application/json" in (request.headers.get("accept") or "").lower()
+    )
+    client_key = AuthService.resolve_client_key(request)
+    try:
+        auth_ctx = await AuthService.authenticate_kiosk_rfid(
+            session,
+            rfid_uid=rfid_uid,
+            client_key=client_key,
+        )
+    except RFIDRateLimitError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(exc.retry_after_seconds)},
+                content={
+                    "detail": str(exc),
+                    "retry_after_seconds": exc.retry_after_seconds,
+                    "fallback_to_pin": True,
+                },
+            )
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="pin",
+            form_username="",
+            login_error="",
+            pin_error=str(exc),
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(
+            request,
+            "login.html",
+            ctx,
+            status_code=429,
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )
+    except InvalidCredentialsError as exc:
+        if wants_json:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": str(exc),
+                    "attempts_remaining": exc.attempts_remaining,
+                    "fallback_to_pin": True,
+                },
+            )
+        oidc_cfg = await SettingsService.get_effective_oidc_config(session)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="login",
+            next_url=safe_next,
+            auth_tab="pin",
+            form_username="",
+            login_error="",
+            pin_error=str(exc),
+            oidc_cfg=oidc_cfg,
+            oidc_enabled=bool(get_settings().auth_mode == "oidc" or oidc_cfg.is_configured),
+        )
+        return templates.TemplateResponse(request, "login.html", ctx, status_code=401)
+
+    if request.headers.get("HX-Request") == "true":
+        resp = Response(status_code=204, headers={"HX-Redirect": safe_next})
+        AuthService.set_session_cookie(
+            resp,
+            username=auth_ctx.username,
+            auth_method="rfid",
+            kiosk_session=True,
+        )
+        return resp
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        resp_json = JSONResponse(
+            content={
+                "ok": True,
+                "username": auth_ctx.username,
+                "display_name": auth_ctx.display_name,
+                "role": auth_ctx.role.name,
+                "auth_method": "rfid",
+                "redirect": safe_next,
+            }
+        )
+        AuthService.set_session_cookie(
+            resp_json,
+            username=auth_ctx.username,
+            auth_method="rfid",
+            kiosk_session=True,
+        )
+        return resp_json
+
+    redirect = RedirectResponse(url=safe_next, status_code=303)
+    AuthService.set_session_cookie(
+        redirect,
+        username=auth_ctx.username,
+        auth_method="rfid",
+        kiosk_session=True,
+    )
+    return redirect
+
+
+@router.get("/auth/oidc/login")
+async def oidc_login_redirect(
+    request: Request,
+    next_url: str = Query(default="/", alias="next"),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    from urllib.parse import quote
+
+    if get_settings().auth_mode == "disabled":
+        return RedirectResponse(url="/", status_code=303)
+
+    safe_next = _safe_auth_next_url(next_url, fallback="/")
+    callback_url = f"{request.url.scheme}://{request.url.netloc}/auth/oidc/callback"
+    try:
+        authorize_url, state_cookie = await AuthService.build_oidc_login_redirect(
+            session,
+            redirect_uri=callback_url,
+            next_url=safe_next,
+        )
+    except OIDCError as exc:
+        return RedirectResponse(
+            url=f"/login?next={quote(safe_next, safe='/')}&oidc_error={quote(str(exc))}",
+            status_code=303,
+        )
+
+    redirect = RedirectResponse(url=authorize_url, status_code=302)
+    redirect.set_cookie(
+        key=OIDC_STATE_COOKIE_NAME,
+        value=state_cookie,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+    return redirect
+
+
+@router.get("/auth/oidc/callback")
+async def oidc_callback_route(
+    request: Request,
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    error: str = Query(default=""),
+    error_description: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    from urllib.parse import quote
+
+    if error:
+        msg = (error_description or error).strip()
+        resp_err = RedirectResponse(
+            url=f"/login?oidc_error={quote(f'OIDC sign-in failed: {msg}')}",
+            status_code=303,
+        )
+        resp_err.delete_cookie(key=OIDC_STATE_COOKIE_NAME, path="/")
+        return resp_err
+
+    callback_url = f"{request.url.scheme}://{request.url.netloc}/auth/oidc/callback"
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    is_kiosk = bool(
+        kiosk_cfg.kiosk_force_touch_mode
+        or request.query_params.get("kiosk", "").strip().lower() in ("1", "true")
+    )
+    state_cookie = request.cookies.get(OIDC_STATE_COOKIE_NAME)
+    try:
+        auth_ctx, raw_next = await AuthService.complete_oidc_callback(
+            session,
+            code=code,
+            state=state,
+            state_cookie=state_cookie,
+            redirect_uri=callback_url,
+            kiosk_session=is_kiosk,
+        )
+    except (OIDCError, AuthError) as exc:
+        resp_fail = RedirectResponse(
+            url=f"/login?oidc_error={quote(str(exc))}",
+            status_code=303,
+        )
+        resp_fail.delete_cookie(key=OIDC_STATE_COOKIE_NAME, path="/")
+        return resp_fail
+
+    safe_next = _safe_auth_next_url(raw_next, fallback="/")
+    redirect = RedirectResponse(url=safe_next, status_code=303)
+    redirect.delete_cookie(key=OIDC_STATE_COOKIE_NAME, path="/")
+    AuthService.set_session_cookie(
+        redirect,
+        username=auth_ctx.username,
+        auth_method="oidc",
+        kiosk_session=is_kiosk,
+    )
+    return redirect
+
+
 @router.post("/auth/logout")
 @router.get("/auth/logout", include_in_schema=False)
 @router.post("/logout", include_in_schema=False)
@@ -5353,6 +5607,7 @@ async def create_admin_user_form(
     role_id: int = Form(...),
     password: str = Form(default=""),
     kiosk_pin: str = Form(default=""),
+    rfid_uid: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("user:manage", "system:admin")
@@ -5368,6 +5623,7 @@ async def create_admin_user_form(
             role_id=role_id,
             password=password if password else None,
             kiosk_pin=kiosk_pin.strip() or None,
+            rfid_uid=rfid_uid.strip() or None,
             email=email.strip() or None,
             is_active=True,
         )
@@ -5413,6 +5669,8 @@ async def update_admin_user_form(
     password: str = Form(default=""),
     kiosk_pin: str = Form(default=""),
     clear_kiosk_pin: str = Form(default=""),
+    rfid_uid: str = Form(default=""),
+    clear_rfid_uid: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
         require_any_permission("user:manage", "system:admin")
@@ -5431,6 +5689,8 @@ async def update_admin_user_form(
             new_password=password if password else None,
             new_kiosk_pin=kiosk_pin.strip() or None,
             clear_kiosk_pin=clear_kiosk_pin.strip().lower() in ("1", "true", "on", "yes"),
+            new_rfid_uid=rfid_uid.strip() or None,
+            clear_rfid_uid=clear_rfid_uid.strip().lower() in ("1", "true", "on", "yes"),
         )
     except AuthError as exc:
         if request.headers.get("HX-Request") == "true":
@@ -5494,6 +5754,125 @@ async def toggle_admin_user_active_form(
             users_html += f'\n<div id="admin-pane-roles" hx-swap-oob="innerHTML">{roles_html}</div>'
         return HTMLResponse(users_html)
     return RedirectResponse(url="/admin?tab=users&saved=user_updated", status_code=303)
+
+
+@router.post("/admin/settings/oidc")
+async def update_admin_oidc_settings_form(
+    request: Request,
+    issuer_url: str = Form(default=""),
+    client_id: str = Form(default=""),
+    client_secret: str = Form(default=""),
+    clear_client_secret: str = Form(default=""),
+    scopes: str = Form(default="openid profile email"),
+    role_claim: str = Form(default="groups"),
+    role_map_json: str = Form(default=""),
+    redirect_uri: str = Form(default=""),
+    default_role: str = Form(default="member"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+
+    try:
+        await SettingsService.save_oidc_settings(
+            session,
+            issuer_url=issuer_url,
+            client_id=client_id,
+            client_secret=client_secret if client_secret else None,
+            clear_client_secret=clear_client_secret.strip().lower() in ("1", "true", "on", "yes"),
+            scopes=scopes,
+            role_claim=role_claim,
+            role_map_json=role_map_json,
+            redirect_uri=redirect_uri,
+            default_role=default_role,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(
+                request, session, current_user, tab="users", sub="oidc", error=str(exc)
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_oidc.html", ctx)
+        return RedirectResponse(
+            url=f"/admin?tab=users&sub=oidc&error={quote(str(exc))}",
+            status_code=303,
+        )
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="users", sub="oidc", saved="oidc_updated"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_oidc.html", ctx)
+    return RedirectResponse(url="/admin?tab=users&sub=oidc&saved=oidc_updated", status_code=303)
+
+
+@router.post("/admin/settings/kicad")
+async def update_admin_kicad_settings_form(
+    request: Request,
+    enabled: str = Form(default=""),
+    enabled_present: str = Form(default=""),
+    library_name: str = Form(default="BEAKER Workshop Inventory"),
+    api_token: str = Form(default=""),
+    clear_api_token: str = Form(default=""),
+    generate_new_token: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    is_enabled = (
+        enabled.strip().lower() in ("1", "true", "on", "yes")
+        if enabled_present
+        else True
+    )
+    await SettingsService.save_kicad_settings(
+        session,
+        enabled=is_enabled,
+        library_name=library_name,
+        api_token=api_token if api_token else None,
+        clear_api_token=clear_api_token.strip().lower() in ("1", "true", "on", "yes"),
+        generate_new_token=generate_new_token.strip().lower() in ("1", "true", "on", "yes"),
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="kicad_updated"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=kicad_updated", status_code=303)
+
+
+@router.get("/admin/kicad/beaker.kicad_httplib")
+async def download_kicad_httplib_file(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    kicad_cfg = await SettingsService.get_effective_kicad_config(session)
+    base_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+    payload = json.dumps(
+        {
+            "meta": {"version": 1.0},
+            "name": kicad_cfg.library_name,
+            "description": "Live components, footprints, datasheets, and stock levels from BEAKER",
+            "source": {
+                "type": "REST_API",
+                "api_version": "v1",
+                "root_url": f"{base_origin}/api/integrations/kicad",
+                "token": kicad_cfg.api_token if kicad_cfg.has_api_token else "",
+                "timeout_parts_seconds": 60,
+                "timeout_categories_seconds": 600,
+            },
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+    return Response(
+        content=payload + "\n",
+        media_type="application/json",
+        headers={
+            "Content-Disposition": 'attachment; filename="beaker.kicad_httplib"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/admin/roles/create")

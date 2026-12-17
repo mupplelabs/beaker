@@ -15,6 +15,7 @@ from app.routers import (
     dashboard_router,
     domain_plugins_router,
     hardware_router,
+    kicad_router,
     pcb_inspector_router,
     procurement_router,
     profile_router,
@@ -242,6 +243,7 @@ def create_app() -> FastAPI:
 
     application.include_router(api_router)
     application.include_router(hardware_router)
+    application.include_router(kicad_router)
     application.include_router(pcb_inspector_router)
     application.include_router(profile_router)
     application.include_router(projects_router)

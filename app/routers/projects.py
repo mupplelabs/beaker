@@ -26,6 +26,7 @@ from app.services import (
     get_i18n_service,
     require_permission,
 )
+from app.services.bom_import_service import BOM_IMPORTABLE_FIELDS, BomImportService
 from app.services.pcb_inspector_service import PcbInspectorService
 from app.services.wiki_service import WikiIndexService
 from app.models import WikiTargetType
@@ -54,6 +55,7 @@ _KNOWN_PROJECT_SAVED_CODES: frozenset[str] = frozenset(
         "item_pinned",
         "note_added",
         "note_deleted",
+        "bom_imported",
     }
 )
 
@@ -80,6 +82,12 @@ _KNOWN_PROJECT_ERROR_CODES: frozenset[str] = frozenset(
         "snapshot_not_found",
         "invalid_note_content",
         "note_not_found",
+        "empty_bom_file",
+        "unsupported_bom_format",
+        "invalid_xlsx_file",
+        "invalid_kicad_xml",
+        "invalid_kicad_netlist",
+        "bom_stage_expired",
     }
 )
 
@@ -1054,6 +1062,196 @@ async def delete_project_snapshot(
     except ValueError as exc:
         return _redirect(project_id, tab="workspace", error=str(exc))
     return _redirect(project_id, tab="workspace", saved="snapshot_deleted")
+
+
+# ---------------------------------------------------------------------------
+# Multi-Format BOM Import & Inventory Availability Preview (Sprint 3D, #16)
+# ---------------------------------------------------------------------------
+
+
+async def _render_bom_preview_partial(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    project: Project,
+    preview: object | None = None,
+    import_error: str = "",
+) -> HTMLResponse:
+    locale = await _resolve_view_locale(request, session, current_user)
+    item_rows = (await session.execute(select(Item.id, Item.code, Item.name).order_by(Item.name))).all()
+    picker_items = [
+        {"id": int(r[0]), "code": r[1] or f"#{r[0]}", "name": r[2]} for r in item_rows if r[0] is not None
+    ]
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="projects",
+        project=project,
+        bom_preview=preview,
+        bom_importable_fields=BOM_IMPORTABLE_FIELDS,
+        picker_items=picker_items,
+        bom_import_error=_resolve_project_error_message(import_error, locale) if import_error else "",
+    )
+    return templates.TemplateResponse(request, "partials/project_bom_import_preview.html", ctx)
+
+
+@router.post("/projects/{project_id}/bom/import/preview", response_class=HTMLResponse)
+async def preview_project_bom_import(
+    project_id: int,
+    request: Request,
+    file: UploadFile | None = File(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    if file is None or not (file.filename or "").strip():
+        if is_htmx:
+            return await _render_bom_preview_partial(
+                request, session, current_user, project=project, import_error="empty_bom_file"
+            )
+        return _redirect(project_id, error="empty_bom_file")
+
+    raw_bytes = await file.read()
+    try:
+        staged = BomImportService.stage_upload(
+            project_id=project_id,
+            filename=file.filename or "bom.csv",
+            raw_bytes=raw_bytes,
+        )
+        locale = await _resolve_view_locale(request, session, current_user)
+        preview = await BomImportService.evaluate_preview(session, staged, locale=locale)
+    except ValueError as exc:
+        err_code = str(exc)
+        if is_htmx:
+            return await _render_bom_preview_partial(
+                request, session, current_user, project=project, import_error=err_code
+            )
+        return _redirect(project_id, error=err_code)
+
+    return await _render_bom_preview_partial(
+        request, session, current_user, project=project, preview=preview
+    )
+
+
+@router.post("/projects/{project_id}/bom/import/remap", response_class=HTMLResponse)
+async def remap_project_bom_import(
+    project_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    form_data = await request.form()
+    token = str(form_data.get("token") or "").strip()
+    staged = BomImportService.get_staged(token, project_id=project_id)
+    if staged is None:
+        return await _render_bom_preview_partial(
+            request, session, current_user, project=project, import_error="bom_stage_expired"
+        )
+
+    mapping_override: dict[str, str] = {}
+    for hdr in staged.headers:
+        raw_target = form_data.get(f"map__{hdr}")
+        if raw_target is not None:
+            mapping_override[hdr] = str(raw_target).strip()
+
+    staged.suggested_mapping = {**staged.suggested_mapping, **mapping_override}
+    locale = await _resolve_view_locale(request, session, current_user)
+    preview = await BomImportService.evaluate_preview(
+        session,
+        staged,
+        mapping_override=staged.suggested_mapping,
+        locale=locale,
+    )
+    return await _render_bom_preview_partial(
+        request, session, current_user, project=project, preview=preview
+    )
+
+
+@router.post("/projects/{project_id}/bom/import/confirm")
+async def confirm_project_bom_import(
+    project_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("project:use")),
+) -> Response:
+    project = await _require_editable_project(session, project_id, current_user)
+    form_data = await request.form()
+    token = str(form_data.get("token") or "").strip()
+    staged = BomImportService.get_staged(token, project_id=project_id)
+    if staged is None:
+        return _redirect(project_id, error="bom_stage_expired")
+
+    mapping_override: dict[str, str] = {}
+    for hdr in staged.headers:
+        raw_target = form_data.get(f"map__{hdr}")
+        if raw_target is not None:
+            mapping_override[hdr] = str(raw_target).strip()
+
+    locale = await _resolve_view_locale(request, session, current_user)
+    preview = await BomImportService.evaluate_preview(
+        session,
+        staged,
+        mapping_override=mapping_override or staged.suggested_mapping,
+        locale=locale,
+    )
+
+    selected_raw = form_data.getlist("selected_row")
+    if selected_raw:
+        selected_rows: set[int] | None = {
+            int(str(x)) for x in selected_raw if str(x).strip().isdigit()
+        }
+    else:
+        selected_rows = {ln.row_index for ln in preview.lines}
+
+    manual_overrides: dict[int, str] = {}
+    for k, v in form_data.multi_items():
+        if k.startswith("item_override__"):
+            idx_str = k.removeprefix("item_override__")
+            if idx_str.isdigit() and str(v).strip():
+                manual_overrides[int(idx_str)] = str(v).strip()
+
+    raw_action = str(form_data.get("action_mode") or "import_bom").strip().lower()
+    action_mode = "push_missing_restock" if raw_action == "push_missing_restock" else "import_bom"
+    create_missing = str(form_data.get("create_missing_items") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    flag_restock = str(form_data.get("flag_shortages_on_restock") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+    commit_res = await BomImportService.commit_preview(
+        session,
+        project=project,
+        preview=preview,
+        selected_rows=selected_rows,
+        manual_item_overrides=manual_overrides,
+        action_mode=action_mode,  # type: ignore[arg-type]
+        create_missing_items=create_missing,
+        flag_shortages_on_restock=flag_restock,
+        user_id=current_user.id,
+    )
+
+    params: dict[str, object] = {"saved": "bom_imported"}
+    if commit_res.flagged_restock > 0:
+        params["flagged"] = commit_res.flagged_restock
+    redirect_resp = _redirect(project_id, **params)
+    if request.headers.get("HX-Request") == "true":
+        return Response(
+            status_code=200,
+            headers={"HX-Redirect": str(redirect_resp.headers["location"])},
+        )
+    return redirect_resp
 
 
 __all__ = ["router"]

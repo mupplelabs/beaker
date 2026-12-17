@@ -7858,8 +7858,8 @@ document.addEventListener("alpine:init", () => {
         try {
           const url = new URL(window.location.href);
           url.searchParams.set("tab", "users");
-          if (clean === "roles") {
-            url.searchParams.set("sub", "roles");
+          if (clean && clean !== "users") {
+            url.searchParams.set("sub", clean);
           } else {
             url.searchParams.delete("sub");
           }
@@ -9261,6 +9261,17 @@ document.addEventListener("alpine:init", () => {
       submitting: false,
       cooldown: 0,
       _cooldownTimer: null,
+      rfidUid: "",
+      rfidSubmitting: false,
+      rfidCooldown: 0,
+      _rfidCooldownTimer: null,
+      rfidStatusText: "",
+      nfcSupported: typeof window !== "undefined" && typeof window.NDEFReader !== "undefined",
+      nfcScanning: false,
+      _nfcAbort: null,
+      _wedgeBuffer: "",
+      _wedgeStartTs: 0,
+      _wedgeLastTs: 0,
       ...extraProps,
 
       appendDigit(digit) {
@@ -9280,6 +9291,17 @@ document.addEventListener("alpine:init", () => {
         if (this.submitting) return;
         this.pin = "";
         if (this.cooldown <= 0) this.errorText = "";
+      },
+
+      focusPinFallback() {
+        if (typeof this.mode === "string") {
+          this.mode = "pin";
+        }
+        setTimeout(() => {
+          if (this.$refs && this.$refs.pinInput && typeof this.$refs.pinInput.focus === "function") {
+            this.$refs.pinInput.focus();
+          }
+        }, 35);
       },
 
       startCooldown(seconds) {
@@ -9305,6 +9327,161 @@ document.addEventListener("alpine:init", () => {
               updateRateMsg();
             }
           }, 1000);
+        }
+      },
+
+      startRfidCooldown(seconds) {
+        if (this._rfidCooldownTimer && typeof clearInterval === "function") {
+          clearInterval(this._rfidCooldownTimer);
+        }
+        this.rfidCooldown = Math.max(1, Number(seconds) || 60);
+        const updateMsg = () => {
+          const tpl =
+            (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.rfid_rate_limited) ||
+            "Too many failed badge scans ({seconds}s). Please use your Kiosk PIN below.";
+          this.errorText = tpl.replace("{seconds}", String(this.rfidCooldown));
+        };
+        updateMsg();
+        if (typeof setInterval === "function") {
+          this._rfidCooldownTimer = setInterval(() => {
+            this.rfidCooldown = Math.max(0, this.rfidCooldown - 1);
+            if (this.rfidCooldown <= 0) {
+              if (typeof clearInterval === "function") clearInterval(this._rfidCooldownTimer);
+              this._rfidCooldownTimer = null;
+              if (this.cooldown <= 0) this.errorText = "";
+            } else {
+              updateMsg();
+            }
+          }, 1000);
+        }
+      },
+
+      onWedgeKeydown(ev) {
+        if (!ev || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        const tgt = ev.target;
+        const tgtId = (tgt && tgt.id) || "";
+        if (tgtId === "login-username" || tgtId === "login-password") return;
+        if (tgt && tgt.dataset && tgt.dataset.rfidField === "1") return;
+
+        const now = Date.now();
+        if (ev.key === "Enter") {
+          const elapsed = now - (this._wedgeStartTs || now);
+          const buf = this._wedgeBuffer || "";
+          const hasHexOrSep = /[A-Fa-f:\-_]/.test(buf);
+          const isRapidWedge = buf.length >= 4 && (hasHexOrSep || buf.length >= 7 || elapsed < 320);
+          this._wedgeBuffer = "";
+          this._wedgeStartTs = 0;
+          this._wedgeLastTs = 0;
+          if (isRapidWedge && this.rfidCooldown <= 0 && !this.rfidSubmitting) {
+            ev.preventDefault();
+            this.pin = "";
+            this.rfidUid = buf;
+            this.submitRfid(buf);
+          }
+          return;
+        }
+
+        if (typeof ev.key === "string" && ev.key.length === 1 && /^[0-9A-Za-z:\-_]$/.test(ev.key)) {
+          if (now - this._wedgeLastTs > 90) {
+            this._wedgeBuffer = "";
+            this._wedgeStartTs = now;
+          }
+          if (!this._wedgeStartTs) this._wedgeStartTs = now;
+          this._wedgeBuffer += ev.key;
+          this._wedgeLastTs = now;
+        }
+      },
+
+      stopWebNfc() {
+        if (this._nfcAbort) {
+          try {
+            this._nfcAbort.abort();
+          } catch (_e) {}
+          this._nfcAbort = null;
+        }
+        this.nfcScanning = false;
+      },
+
+      async startWebNfcLogin() {
+        if (!this.nfcSupported || this.nfcScanning || this.rfidCooldown > 0) return;
+        this.errorText = "";
+        this.rfidStatusText =
+          (window.BEAKER_I18N && window.BEAKER_I18N.auth && window.BEAKER_I18N.auth.rfid_nfc_waiting) ||
+          "Hold your badge near the NFC reader...";
+        try {
+          const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          this._nfcAbort = ctrl;
+          this.nfcScanning = true;
+          const reader = new window.NDEFReader();
+          await reader.scan(ctrl ? { signal: ctrl.signal } : undefined);
+          reader.onreading = (event) => {
+            const serial = String((event && event.serialNumber) || "").trim();
+            this.stopWebNfc();
+            if (serial) {
+              this.rfidUid = serial;
+              this.submitRfid(serial);
+            } else {
+              this.rfidStatusText = "";
+              this.errorText = "NFC tag has no readable UID — please enter your Kiosk PIN.";
+              this.focusPinFallback();
+            }
+          };
+          reader.onreadingerror = () => {
+            this.stopWebNfc();
+            this.rfidStatusText = "";
+            this.errorText = "NFC read failed — please enter your Kiosk PIN.";
+            this.focusPinFallback();
+          };
+        } catch (_err) {
+          this.stopWebNfc();
+          this.rfidStatusText = "";
+          this.errorText = "Web NFC unavailable — please use USB badge reader or Kiosk PIN.";
+          this.focusPinFallback();
+        }
+      },
+
+      async submitRfid(explicitUid) {
+        const rawUid = String(explicitUid !== undefined ? explicitUid : this.rfidUid || "").trim();
+        const cleanUid = rawUid.replace(/[\s:\-_.]/g, "").toUpperCase();
+        if (this.rfidSubmitting || this.rfidCooldown > 0 || cleanUid.length < 4) {
+          return;
+        }
+        this.rfidSubmitting = true;
+        this.errorText = "";
+        this.rfidStatusText = "";
+        try {
+          const resp = await fetch("/api/auth/rfid", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ rfid_uid: cleanUid }),
+          });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_jsonErr) {}
+
+          if (resp.status === 429) {
+            this.rfidUid = "";
+            this.startRfidCooldown(data.retry_after_seconds || 60);
+            this.focusPinFallback();
+            return;
+          }
+          if (!resp.ok || !data.ok) {
+            this.rfidUid = "";
+            this.errorText = data.detail || "Badge not recognized — please enter your Kiosk PIN.";
+            this.focusPinFallback();
+            return;
+          }
+
+          this.stopWebNfc();
+          const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
+          window.location.assign(dest);
+        } catch (err) {
+          this.rfidUid = "";
+          this.errorText = String((err && err.message) || err || "Badge check failed — please enter your Kiosk PIN.");
+          this.focusPinFallback();
+        } finally {
+          this.rfidSubmitting = false;
         }
       },
 
@@ -9344,6 +9521,7 @@ document.addEventListener("alpine:init", () => {
             return;
           }
 
+          this.stopWebNfc();
           const dest = this.nextUrl || (window.location.pathname === "/login" ? "/" : window.location.href);
           window.location.assign(dest);
         } catch (err) {
@@ -9373,14 +9551,20 @@ document.addEventListener("alpine:init", () => {
         }
       },
       closeModal() {
+        this.stopWebNfc();
         if (this.$refs && this.$refs.pinDialog && typeof this.$refs.pinDialog.close === "function") {
           this.$refs.pinDialog.close();
         }
       },
       resetPinState() {
+        this.stopWebNfc();
         this.pin = "";
-        if (this.cooldown <= 0) this.errorText = "";
+        this.rfidUid = "";
+        this.rfidStatusText = "";
+        this._wedgeBuffer = "";
+        if (this.cooldown <= 0 && this.rfidCooldown <= 0) this.errorText = "";
         this.submitting = false;
+        this.rfidSubmitting = false;
       },
     }));
 
@@ -9390,6 +9574,65 @@ document.addEventListener("alpine:init", () => {
       errorText: initialPinError || "",
       nextUrl: nextUrl || "/",
     }));
+
+  Alpine.data("rfidEnrollField", (initialUid = "") => ({
+    uid: initialUid || "",
+    nfcSupported: typeof window !== "undefined" && typeof window.NDEFReader !== "undefined",
+    scanning: false,
+    hintText: "",
+    _lastKeyTs: 0,
+    _burstLen: 0,
+    onKeydown(ev) {
+      if (!ev) return;
+      const now = Date.now();
+      if (ev.key === "Enter") {
+        const isBurst = this._burstLen >= 4 && now - this._lastKeyTs < 90;
+        this._burstLen = 0;
+        this.uid = String(this.uid || "").replace(/[\s:\-_.]/g, "").toUpperCase();
+        if (isBurst) {
+          ev.preventDefault();
+          this.hintText = "Badge UID captured.";
+        }
+        return;
+      }
+      if (typeof ev.key === "string" && ev.key.length === 1) {
+        if (now - this._lastKeyTs < 80) {
+          this._burstLen += 1;
+        } else {
+          this._burstLen = 1;
+        }
+        this._lastKeyTs = now;
+      }
+    },
+    async scanNfc() {
+      if (!this.nfcSupported || this.scanning) return;
+      this.scanning = true;
+      this.hintText = "Hold badge near NFC reader...";
+      try {
+        const reader = new window.NDEFReader();
+        await reader.scan();
+        reader.onreading = (event) => {
+          const serial = String((event && event.serialNumber) || "")
+            .replace(/[\s:\-_.]/g, "")
+            .toUpperCase();
+          this.scanning = false;
+          if (serial) {
+            this.uid = serial;
+            this.hintText = "NFC badge scanned.";
+          } else {
+            this.hintText = "NFC tag has no readable UID.";
+          }
+        };
+        reader.onreadingerror = () => {
+          this.scanning = false;
+          this.hintText = "NFC read error.";
+        };
+      } catch (_err) {
+        this.scanning = false;
+        this.hintText = "Web NFC unavailable on this device.";
+      }
+    },
+  }));
 
   // =========================================================================
   // LMWiki Markdown Autocomplete & Live Preview Controllers

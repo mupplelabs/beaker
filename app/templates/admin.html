@@ -443,6 +443,27 @@
                 <span id="admin-subtab-roles-count" class="project-tab-counter mono">{{ admin_roles | length }}</span>
               </button>
             {% endif %}
+
+            {% if "oidc" in allowed_users_subtabs %}
+              <button
+                type="button"
+                role="tab"
+                id="admin-subtab-oidc"
+                data-testid="admin-subtab-oidc"
+                data-subtab-key="oidc"
+                aria-controls="admin-subpanel-oidc"
+                class="admin-tab-btn"
+                :class="usersSubTab === 'oidc' ? 'is-active' : ''"
+                aria-selected="{{ 'true' if active_users_subtab == 'oidc' else 'false' }}"
+                :aria-selected="usersSubTab === 'oidc' ? 'true' : 'false'"
+                tabindex="{{ '0' if active_users_subtab == 'oidc' else '-1' }}"
+                :tabindex="usersSubTab === 'oidc' ? '0' : '-1'"
+                @click.prevent="selectUsersSubTab('oidc', false)"
+              >
+                {{ icon("globe", size=16) }}
+                <span>{{ t("admin.subtab_oidc") }}</span>
+              </button>
+            {% endif %}
           </div>
 
           {% if "users" in allowed_users_subtabs %}
@@ -479,6 +500,23 @@
                 {% set open_create_role_modal = full_open_create_role if (active_tab == "users" and active_users_subtab == "roles") else false %}
                 {% set open_role_id = full_open_role_id if (active_tab == "users" and active_users_subtab == "roles") else none %}
                 {% include "partials/admin_tab_roles.html" %}
+              </div>
+            </div>
+          {% endif %}
+
+          {% if "oidc" in allowed_users_subtabs %}
+            <div
+              id="admin-subpanel-oidc"
+              role="tabpanel"
+              aria-labelledby="admin-subtab-oidc"
+              data-subtab-key="oidc"
+              x-show="usersSubTab === 'oidc'"
+              {% if active_users_subtab != "oidc" %}x-cloak{% endif %}
+            >
+              <div id="admin-pane-oidc">
+                {% set saved = full_saved if (active_tab == "users" and active_users_subtab == "oidc") else "" %}
+                {% set error_msg = full_error if (active_tab == "users" and active_users_subtab == "oidc") else "" %}
+                {% include "partials/admin_tab_oidc.html" %}
               </div>
             </div>
           {% endif %}

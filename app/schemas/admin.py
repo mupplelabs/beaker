@@ -129,6 +129,10 @@ class AuthKioskPinRequest(BaseModel):
     username: str | None = Field(default=None, max_length=64)
 
 
+class AuthKioskRfidRequest(BaseModel):
+    rfid_uid: str = Field(..., min_length=1, max_length=128)
+
+
 class AdminUserCreateRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=64)
     display_name: str = Field(default="", max_length=120)
@@ -137,6 +141,7 @@ class AdminUserCreateRequest(BaseModel):
     role_id: int
     password: str | None = Field(default=None, max_length=256)
     kiosk_pin: str | None = Field(default=None, max_length=16)
+    rfid_uid: str | None = Field(default=None, max_length=128)
     is_active: bool = True
 
 
@@ -149,6 +154,28 @@ class AdminUserUpdateRequest(BaseModel):
     password: str | None = Field(default=None, max_length=256)
     kiosk_pin: str | None = Field(default=None, max_length=16)
     clear_kiosk_pin: bool = False
+    rfid_uid: str | None = Field(default=None, max_length=128)
+    clear_rfid_uid: bool = False
+
+
+class OIDCSettingsUpdateRequest(BaseModel):
+    issuer_url: str = Field(default="", max_length=512)
+    client_id: str = Field(default="", max_length=256)
+    client_secret: str | None = Field(default=None, max_length=512)
+    clear_client_secret: bool = False
+    scopes: str = Field(default="openid profile email", max_length=256)
+    role_claim: str = Field(default="groups", max_length=128)
+    role_map_json: str = Field(default="", max_length=4096)
+    redirect_uri: str = Field(default="", max_length=512)
+    default_role: str = Field(default="member", max_length=64)
+
+
+class KiCadSettingsUpdateRequest(BaseModel):
+    enabled: bool = True
+    library_name: str = Field(default="BEAKER Workshop Inventory", max_length=120)
+    api_token: str | None = Field(default=None, max_length=256)
+    clear_api_token: bool = False
+    generate_new_token: bool = False
 
 
 class AdminRoleCreateRequest(BaseModel):

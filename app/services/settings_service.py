@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -55,6 +57,10 @@ SECRET_SETTING_KEYS = frozenset(
         "distributors.mouser_api_key",
         "distributors.tme_api_token",
         "distributors.tme_api_secret",
+        "oidc.client_secret",
+        "OIDC_CLIENT_SECRET",
+        "kicad.api_token",
+        "KICAD_HTTPLIB_TOKEN",
     }
 )
 
@@ -108,6 +114,25 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "distributors.searxng_url",
         "DISTRIBUTOR_STATES_JSON",
         "CUSTOM_SHOP_LINKS_JSON",
+        "oidc.issuer_url",
+        "oidc.client_id",
+        "oidc.client_secret",
+        "oidc.scopes",
+        "oidc.role_claim",
+        "oidc.role_map_json",
+        "oidc.redirect_uri",
+        "oidc.default_role",
+        "OIDC_ISSUER_URL",
+        "OIDC_CLIENT_ID",
+        "OIDC_CLIENT_SECRET",
+        "OIDC_SCOPES",
+        "OIDC_ROLE_CLAIM",
+        "OIDC_ROLE_MAP_JSON",
+        "OIDC_REDIRECT_URI",
+        "kicad.enabled",
+        "kicad.api_token",
+        "kicad.library_name",
+        "KICAD_HTTPLIB_TOKEN",
     }
 )
 
@@ -158,6 +183,34 @@ class EffectivePartLensConfig:
     api_key: str
     has_secret_key: bool
     masked_api_key: str
+
+
+@dataclass
+class EffectiveOIDCConfig:
+    issuer_url: str
+    client_id: str
+    client_secret: str
+    has_client_secret: bool
+    masked_client_secret: str
+    scopes: str
+    role_claim: str
+    role_map_json: str
+    role_map: dict[str, str]
+    redirect_uri: str
+    default_role: str = "member"
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.issuer_url.strip() and self.client_id.strip())
+
+
+@dataclass
+class EffectiveKiCadConfig:
+    enabled: bool
+    library_name: str
+    api_token: str
+    has_api_token: bool
+    masked_api_token: str
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -623,6 +676,188 @@ class SettingsService:
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_partlens_config(session)
 
+    @staticmethod
+    def _pick_setting_str(rows: dict[str, SystemSetting], keys: tuple[str, ...], fallback: str = "") -> str:
+        for k in keys:
+            if k in rows and rows[k].value_json is not None:
+                val = rows[k].value_json
+                if isinstance(val, dict):
+                    return json.dumps(val, ensure_ascii=False)
+                return str(val).strip()
+        return (fallback or "").strip()
+
+    @staticmethod
+    def parse_oidc_role_map(raw: str | dict[str, Any] | None) -> dict[str, str]:
+        if isinstance(raw, dict):
+            return {
+                str(k).strip(): str(v).strip().lower()
+                for k, v in raw.items()
+                if str(k).strip() and str(v).strip()
+            }
+        text = str(raw or "").strip()
+        if not text:
+            return {}
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid OIDC_ROLE_MAP_JSON: {exc.msg}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("OIDC_ROLE_MAP_JSON must be a JSON object mapping group names to role names.")
+        return {
+            str(k).strip(): str(v).strip().lower()
+            for k, v in parsed.items()
+            if str(k).strip() and str(v).strip()
+        }
+
+    @classmethod
+    async def get_effective_oidc_config(cls, session: AsyncSession) -> EffectiveOIDCConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        issuer_url = cls._pick_setting_str(rows, ("oidc.issuer_url", "OIDC_ISSUER_URL"), env.oidc_issuer_url)
+        client_id = cls._pick_setting_str(rows, ("oidc.client_id", "OIDC_CLIENT_ID"), env.oidc_client_id)
+        client_secret = cls._pick_setting_str(
+            rows, ("oidc.client_secret", "OIDC_CLIENT_SECRET"), env.oidc_client_secret
+        )
+        scopes = (
+            cls._pick_setting_str(rows, ("oidc.scopes", "OIDC_SCOPES"), env.oidc_scopes)
+            or "openid profile email"
+        )
+        role_claim = cls._pick_setting_str(rows, ("oidc.role_claim", "OIDC_ROLE_CLAIM"), env.oidc_role_claim) or "groups"
+        role_map_raw = cls._pick_setting_str(
+            rows, ("oidc.role_map_json", "OIDC_ROLE_MAP_JSON"), env.oidc_role_map_json
+        )
+        redirect_uri = cls._pick_setting_str(
+            rows, ("oidc.redirect_uri", "OIDC_REDIRECT_URI"), env.oidc_redirect_uri
+        )
+        default_role = cls._pick_setting_str(rows, ("oidc.default_role",), "member").lower() or "member"
+        try:
+            role_map = cls.parse_oidc_role_map(role_map_raw)
+        except ValueError:
+            role_map = {}
+        has_secret = bool(client_secret)
+        return EffectiveOIDCConfig(
+            issuer_url=issuer_url.rstrip("/"),
+            client_id=client_id,
+            client_secret=client_secret,
+            has_client_secret=has_secret,
+            masked_client_secret=SECRET_MASK if has_secret else "",
+            scopes=scopes,
+            role_claim=role_claim,
+            role_map_json=role_map_raw,
+            role_map=role_map,
+            redirect_uri=redirect_uri,
+            default_role=default_role,
+        )
+
+    @classmethod
+    async def save_oidc_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        issuer_url: str,
+        client_id: str,
+        client_secret: str | None = None,
+        clear_client_secret: bool = False,
+        scopes: str = "openid profile email",
+        role_claim: str = "groups",
+        role_map_json: str = "",
+        redirect_uri: str = "",
+        default_role: str = "member",
+        user_id: int | None = None,
+    ) -> EffectiveOIDCConfig:
+        existing = await cls.get_effective_oidc_config(session)
+        clean_map_raw = (role_map_json or "").strip()
+        if clean_map_raw:
+            parsed_map = cls.parse_oidc_role_map(clean_map_raw)
+            clean_map_raw = json.dumps(parsed_map, ensure_ascii=False)
+
+        updates: dict[str, Any] = {
+            "oidc.issuer_url": (issuer_url or "").strip().rstrip("/"),
+            "oidc.client_id": (client_id or "").strip(),
+            "oidc.scopes": (scopes or "").strip() or "openid profile email",
+            "oidc.role_claim": (role_claim or "").strip() or "groups",
+            "oidc.role_map_json": clean_map_raw,
+            "oidc.redirect_uri": (redirect_uri or "").strip(),
+            "oidc.default_role": (default_role or "").strip().lower() or "member",
+        }
+        if clear_client_secret:
+            updates["oidc.client_secret"] = ""
+        elif client_secret is not None and client_secret.strip() != "":
+            submitted = client_secret.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_client_secret:
+                    updates["oidc.client_secret"] = existing.client_secret
+            else:
+                updates["oidc.client_secret"] = submitted
+        elif existing.has_client_secret:
+            updates["oidc.client_secret"] = existing.client_secret
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_oidc_config(session)
+
+    @classmethod
+    async def get_effective_kicad_config(cls, session: AsyncSession) -> EffectiveKiCadConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        if "kicad.enabled" in rows:
+            en_raw = rows["kicad.enabled"].value_json
+            enabled = (
+                en_raw
+                if isinstance(en_raw, bool)
+                else str(en_raw).strip().lower() not in ("false", "0", "no", "off")
+            )
+        else:
+            enabled = True
+        library_name = (
+            cls._pick_setting_str(rows, ("kicad.library_name",), "BEAKER Workshop Inventory")
+            or "BEAKER Workshop Inventory"
+        )
+        api_token = cls._pick_setting_str(
+            rows, ("kicad.api_token", "KICAD_HTTPLIB_TOKEN"), env.kicad_httplib_token
+        )
+        has_tok = bool(api_token)
+        return EffectiveKiCadConfig(
+            enabled=bool(enabled),
+            library_name=library_name[:120],
+            api_token=api_token,
+            has_api_token=has_tok,
+            masked_api_token=SECRET_MASK if has_tok else "",
+        )
+
+    @classmethod
+    async def save_kicad_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        enabled: bool = True,
+        library_name: str = "BEAKER Workshop Inventory",
+        api_token: str | None = None,
+        clear_api_token: bool = False,
+        generate_new_token: bool = False,
+        user_id: int | None = None,
+    ) -> EffectiveKiCadConfig:
+        existing = await cls.get_effective_kicad_config(session)
+        updates: dict[str, Any] = {
+            "kicad.enabled": bool(enabled),
+            "kicad.library_name": (library_name or "").strip()[:120] or "BEAKER Workshop Inventory",
+        }
+        if generate_new_token:
+            updates["kicad.api_token"] = f"bkr_kicad_{secrets.token_urlsafe(24)}"
+        elif clear_api_token:
+            updates["kicad.api_token"] = ""
+        elif api_token is not None and api_token.strip() != "":
+            submitted = api_token.strip()
+            if submitted == SECRET_MASK:
+                if existing.has_api_token:
+                    updates["kicad.api_token"] = existing.api_token
+            else:
+                updates["kicad.api_token"] = submitted
+        elif existing.has_api_token:
+            updates["kicad.api_token"] = existing.api_token
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_kicad_config(session)
+
     @classmethod
     async def get_plugin_states(cls, session: AsyncSession) -> dict[str, bool]:
         rows = await cls.get_all_db_rows(session)
@@ -700,6 +935,8 @@ class SettingsService:
         llm = await cls.get_effective_llm_config(session)
         kiosk = await cls.get_effective_kiosk_config(session)
         partlens = await cls.get_effective_partlens_config(session)
+        oidc = await cls.get_effective_oidc_config(session)
+        kicad = await cls.get_effective_kicad_config(session)
         plugin_states = await cls.get_plugin_states(session)
         profiles = await cls.get_all_llm_profiles_public(session)
         theme_loader = get_theme_loader_service()
@@ -724,6 +961,18 @@ class SettingsService:
                 "partlens.api_url": partlens.api_url,
                 "partlens.api_key": partlens.masked_api_key,
                 "partlens.has_api_key": partlens.has_secret_key,
+                "oidc.issuer_url": oidc.issuer_url,
+                "oidc.client_id": oidc.client_id,
+                "oidc.client_secret": oidc.masked_client_secret,
+                "oidc.has_client_secret": oidc.has_client_secret,
+                "oidc.scopes": oidc.scopes,
+                "oidc.role_claim": oidc.role_claim,
+                "oidc.role_map_json": oidc.role_map_json,
+                "oidc.default_role": oidc.default_role,
+                "kicad.enabled": kicad.enabled,
+                "kicad.library_name": kicad.library_name,
+                "kicad.api_token": kicad.masked_api_token,
+                "kicad.has_api_token": kicad.has_api_token,
                 "plugins.states": plugin_states,
             },
             "themes": {

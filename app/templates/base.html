@@ -923,6 +923,7 @@
         class="kiosk-dialog"
         aria-labelledby="kiosk-pin-modal-title"
         @close="resetPinState()"
+        @keydown="onWedgeKeydown($event)"
       >
         <div class="dialog-header">
           <div>
@@ -933,7 +934,7 @@
               {{ t("auth.pin_modal_subtitle", seconds=kiosk_cfg.kiosk_auto_logout_seconds) }}
             </p>
           </div>
-          <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
+          <button type="button" class="btn" style="min-block-size: var(--touch-min);" @click="closeModal()">{{ t("common.close") }}</button>
         </div>
 
         <div class="dialog-body">
@@ -949,6 +950,61 @@
               {{ icon("alert-triangle", size=16) }}
               <span x-text="errorText"></span>
             </strong>
+          </div>
+
+          <!-- RFID / NFC Badge Scan Wedge & Optional Web NFC Bar (automatic fallback to PIN below) -->
+          <div
+            data-testid="modal-rfid-box"
+            style="padding: 10px 12px; margin-block-end: 14px; border: 1px solid var(--border-faint); border-radius: var(--radius-sm); background: var(--bg-canvas);"
+          >
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-block-end: 8px;">
+              <label for="modal-kiosk-rfid-input" style="margin: 0; font-size: 0.82rem; font-weight: 600; color: var(--text-bright); display: inline-flex; align-items: center; gap: 6px;">
+                {{ icon("scan", size=15) }}
+                <span>{{ t("auth.rfid_scan_label") }}</span>
+              </label>
+              <span class="badge badge-info mono" style="font-size: 0.7rem;" x-show="rfidCooldown <= 0">{{ t("auth.rfid_wedge_ready") }}</span>
+              <span class="badge badge-warn mono" style="font-size: 0.7rem;" x-show="rfidCooldown > 0" x-cloak x-text="rfidCooldown + 's'"></span>
+            </div>
+            <form @submit.prevent="submitRfid()" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0;">
+              <input
+                type="password"
+                id="modal-kiosk-rfid-input"
+                data-testid="modal-kiosk-rfid-input"
+                data-rfid-field="1"
+                class="mono"
+                x-model="rfidUid"
+                autocomplete="off"
+                placeholder="{{ t('auth.rfid_scan_placeholder') }}"
+                :disabled="rfidSubmitting || rfidCooldown > 0"
+                style="flex: 1 1 160px; min-block-size: var(--touch-min);"
+              >
+              <button
+                type="submit"
+                id="modal-rfid-submit-btn"
+                data-testid="modal-rfid-submit-btn"
+                class="btn"
+                style="min-block-size: var(--touch-min);"
+                :disabled="rfidSubmitting || rfidCooldown > 0 || rfidUid.trim().length < 4"
+              >
+                <span class="spinner" x-show="rfidSubmitting" x-cloak aria-hidden="true"></span>
+                {{ icon("scan", size=15) }}
+                <span>{{ t("auth.rfid_submit_btn") }}</span>
+              </button>
+              <button
+                type="button"
+                x-show="nfcSupported"
+                x-cloak
+                data-testid="modal-web-nfc-btn"
+                class="btn"
+                style="min-block-size: var(--touch-min);"
+                :disabled="nfcScanning || rfidCooldown > 0"
+                @click="startWebNfcLogin()"
+              >
+                {{ icon("zap", size=15) }}
+                <span x-text="nfcScanning ? '{{ t('auth.rfid_nfc_scanning') }}' : '{{ t('auth.rfid_nfc_btn') }}'">{{ t("auth.rfid_nfc_btn") }}</span>
+              </button>
+            </form>
+            <p x-show="rfidStatusText" x-cloak x-text="rfidStatusText" style="margin: 6px 0 0; font-size: 0.78rem; color: var(--cyan);"></p>
           </div>
 
           <form @submit.prevent="submitPin()">

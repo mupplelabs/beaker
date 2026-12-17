@@ -204,6 +204,7 @@
     id="project-panel-bom"
     role="tabpanel"
     aria-labelledby="project-tab-bom"
+    x-data="{ bomImportOpen: false }"
     x-show="activeTab === 'bom'"
     {% if initial_tab != "bom" %}x-cloak{% endif %}
   >
@@ -221,8 +222,21 @@
           {% endif %}
         </div>
 
-        {% if availability.lines %}
-          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+          {% if allow_edit_proj %}
+            <button
+              type="button"
+              class="btn"
+              id="open-bom-import-btn"
+              data-testid="open-bom-import-btn"
+              style="min-block-size: var(--touch-min);"
+              @click="bomImportOpen = !bomImportOpen"
+            >
+              {{ icon("upload", size=15) }}
+              <span>{{ t("projects.bom_import_btn") }}</span>
+            </button>
+          {% endif %}
+          {% if availability.lines %}
             {% if can_trigger_hardware and hw_capable_bin_count %}
               <div style="display: inline-flex; align-items: center; gap: 6px;">
                 <button
@@ -273,9 +287,68 @@
                 </button>
               </form>
             {% endif %}
-          </div>
-        {% endif %}
+          {% endif %}
+        </div>
       </div>
+
+      {# Collapsible Multi-Format BOM Import Stage (KiCad XML/Netlist/CSV, EasyEDA CSV/TSV, CSV/XLSX) #}
+      {% if allow_edit_proj %}
+        <div
+          id="project-bom-import-stage"
+          data-testid="project-bom-import-stage"
+          x-show="bomImportOpen"
+          x-cloak
+          style="padding: 14px 16px; border-block-end: 1px solid var(--border-faint); background: var(--bg-canvas);"
+        >
+          <form
+            action="/projects/{{ project.id }}/bom/import/preview"
+            method="POST"
+            enctype="multipart/form-data"
+            hx-post="/projects/{{ project.id }}/bom/import/preview"
+            hx-encoding="multipart/form-data"
+            hx-target="#bom-import-preview-container"
+            hx-swap="innerHTML"
+            hx-indicator="#bom-import-upload-spinner"
+            style="display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin: 0;"
+          >
+            <div class="field-group" style="margin: 0; flex: 1 1 280px;">
+              <label for="bom-import-file-input">{{ t("projects.bom_import_file_label") }}</label>
+              <input
+                type="file"
+                id="bom-import-file-input"
+                name="file"
+                accept=".csv,.tsv,.txt,.xlsx,.xml,.net"
+                required
+                style="min-block-size: var(--touch-min);"
+              >
+            </div>
+            <button
+              type="submit"
+              id="bom-import-preview-btn"
+              data-testid="bom-import-preview-btn"
+              class="btn btn-primary"
+              style="min-block-size: var(--touch-min);"
+              hx-disabled-elt="this"
+            >
+              <span id="bom-import-upload-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+              {{ icon("search", size=15) }}
+              <span>{{ t("projects.bom_import_preview_btn") }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn"
+              style="min-block-size: var(--touch-min);"
+              @click="bomImportOpen = false"
+            >
+              <span>{{ t("common.cancel") }}</span>
+            </button>
+          </form>
+          <p style="margin: 6px 0 0; font-size: 0.78rem; color: var(--text-secondary);">
+            {{ t("projects.bom_import_formats_hint") }}
+          </p>
+          <div id="bom-import-preview-container" data-testid="bom-import-preview-container" style="margin-block-start: 12px;"></div>
+        </div>
+      {% endif %}
 
       {# Inline + Add Part Bar at top of the BOM card #}
       {% if allow_edit_proj %}
@@ -381,6 +454,19 @@
           <div style="color: var(--text-secondary); margin-bottom: 6px;">{{ icon("clipboard-list", size=24) }}</div>
           <h3 style="margin: 0 0 4px; font-size: 0.95rem; color: var(--text-bright);">{{ t("projects.bom_empty_title") }}</h3>
           <p style="margin: 0; font-size: 0.82rem;">{{ t("projects.bom_empty_body") if allow_edit_proj else t("projects.bom_empty_body_readonly") }}</p>
+          {% if allow_edit_proj %}
+            <div style="margin-block-start: 10px;">
+              <button
+                type="button"
+                class="btn"
+                style="min-block-size: var(--touch-min);"
+                @click="bomImportOpen = true"
+              >
+                {{ icon("upload", size=15) }}
+                <span>{{ t("projects.bom_import_btn") }}</span>
+              </button>
+            </div>
+          {% endif %}
         </div>
       {% endif %}
     </div>

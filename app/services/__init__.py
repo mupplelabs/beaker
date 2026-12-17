@@ -7,7 +7,10 @@ from app.services.auth_service import (
     CurrentUserContext,
     FLASH_COOKIE_NAME,
     InvalidCredentialsError,
+    OIDC_STATE_COOKIE_NAME,
+    OIDCError,
     PINRateLimitError,
+    RFIDRateLimitError,
     SESSION_COOKIE_NAME,
     SetupAlreadyCompletedError,
     enforce_plugin_write_access,
@@ -15,6 +18,7 @@ from app.services.auth_service import (
     normalize_plugin_domain,
     require_any_permission,
     require_permission,
+    set_oidc_transport_override,
 )
 from app.services.avatar_service import (
     AVATAR_ACCENT_SWATCHES,
@@ -27,6 +31,14 @@ from app.services.avatar_service import (
     AvatarValidationError,
 )
 from app.services.backup_service import BackupService
+from app.services.bom_import_service import (
+    BOM_IMPORTABLE_FIELDS,
+    BomImportCommitResult,
+    BomImportPreview,
+    BomImportService,
+    BomPreviewLine,
+    StagedBomImport,
+)
 from app.services.category_resolver_service import (
     CategoryResolution,
     CategoryResolverService,
@@ -47,6 +59,7 @@ from app.services.inventory_service import (
     LocationHasStockError,
     ParsedSearchQuery,
 )
+from app.services.kicad_httplib_service import KiCadHttpLibService
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
 from app.services.partlens_sync_service import PartLensConnectionTestOutcome, PartLensSyncService
 from app.services.pcb_inspector_service import PcbInspectorService
@@ -73,6 +86,8 @@ from app.services.qr_service import QrService
 from app.services.restock_service import RestockService
 from app.services.settings_service import (
     SECRET_MASK,
+    EffectiveKiCadConfig,
+    EffectiveOIDCConfig,
     EffectivePartLensConfig,
     ImmutableSettingError,
     SettingsService,
@@ -147,7 +162,14 @@ __all__ = [
     "AvatarPreset",
     "AvatarService",
     "AvatarValidationError",
+    "BOM_IMPORTABLE_FIELDS",
     "BackupService",
+    "BomImportCommitResult",
+    "BomImportPreview",
+    "BomImportService",
+    "BomPreviewLine",
+    "KiCadHttpLibService",
+    "StagedBomImport",
     "MAX_AVATAR_BYTES",
     "MAX_AVATAR_SVG_BYTES",
     "CategoryResolution",
@@ -155,13 +177,19 @@ __all__ = [
     "CategoryStatView",
     "E_SERIES_MANTISSAS",
     "ESeriesStockService",
+    "EffectiveKiCadConfig",
+    "EffectiveOIDCConfig",
     "EffectivePartLensConfig",
     "FLASH_COOKIE_NAME",
     "InvalidCredentialsError",
+    "OIDC_STATE_COOKIE_NAME",
+    "OIDCError",
     "PINRateLimitError",
+    "RFIDRateLimitError",
     "PartLensConnectionTestOutcome",
     "SESSION_COOKIE_NAME",
     "SetupAlreadyCompletedError",
+    "set_oidc_transport_override",
     "SeedCategoryDef",
     "CurrentUserContext",
     "DistributorLoaderService",

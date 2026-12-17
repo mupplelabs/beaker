@@ -32,6 +32,18 @@ class Settings(BaseSettings):
     admin_initial_password: str = Field(default="", alias="ADMIN_INITIAL_PASSWORD")
     kiosk_auto_logout_seconds: int = Field(default=60, alias="KIOSK_AUTO_LOGOUT_SECONDS")
 
+    # Optional OpenID Connect / OAuth2 (Sprint 3D, #29) — runtime-overridable via /admin
+    oidc_issuer_url: str = Field(default="", alias="OIDC_ISSUER_URL")
+    oidc_client_id: str = Field(default="", alias="OIDC_CLIENT_ID")
+    oidc_client_secret: str = Field(default="", alias="OIDC_CLIENT_SECRET")
+    oidc_scopes: str = Field(default="openid profile email", alias="OIDC_SCOPES")
+    oidc_role_claim: str = Field(default="groups", alias="OIDC_ROLE_CLAIM")
+    oidc_role_map_json: str = Field(default="", alias="OIDC_ROLE_MAP_JSON")
+    oidc_redirect_uri: str = Field(default="", alias="OIDC_REDIRECT_URI")
+
+    # KiCad v8/v9 HTTP Library API (Sprint 3D, #16) — runtime-overridable via /admin
+    kicad_httplib_token: str = Field(default="", alias="KICAD_HTTPLIB_TOKEN")
+
     # Dual-Mode AI Inference (openai_compatible | gemini | anthropic)
     llm_provider: Literal["openai_compatible", "gemini", "anthropic"] = Field(
         default="openai_compatible",

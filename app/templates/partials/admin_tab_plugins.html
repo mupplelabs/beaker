@@ -12,6 +12,13 @@
       <span>{{ t("admin.saved_plugins_reloaded") }}</span>
     </strong>
   </div>
+{% elif saved == "kicad_updated" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-kicad-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_kicad_updated") }}</span>
+    </strong>
+  </div>
 {% endif %}
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
@@ -108,3 +115,167 @@
     </div>
   {% endfor %}
 </section>
+
+{% if is_sys_admin and kicad_cfg is defined %}
+  <!-- KiCad v8 / v9 HTTP Library Integration (.kicad_httplib) -->
+  <section
+    class="settings-card"
+    id="admin-kicad-httplib-card"
+    data-testid="admin-kicad-httplib-card"
+    aria-labelledby="admin-kicad-heading"
+    style="margin-block-start: 18px;"
+  >
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-kicad-heading" class="settings-card-title">
+          {{ icon("cpu", size=17) }}
+          <span>{{ t("admin.kicad_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.kicad_subheading") }}</p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        {% if kicad_cfg.enabled %}
+          <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
+        {% else %}
+          <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
+        {% endif %}
+        <a
+          href="/admin/kicad/beaker.kicad_httplib"
+          class="btn"
+          id="download-kicad-httplib-btn"
+          data-testid="download-kicad-httplib-btn"
+          style="min-block-size: var(--touch-min); text-decoration: none;"
+        >
+          {{ icon("download", size=15) }}
+          <span>{{ t("admin.kicad_download_btn") }}</span>
+        </a>
+      </div>
+    </div>
+
+    <form
+      action="/admin/settings/kicad"
+      method="POST"
+      hx-post="/admin/settings/kicad"
+      hx-target="#admin-pane-plugins"
+      hx-swap="innerHTML"
+      hx-indicator="#kicad-save-spinner"
+    >
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="kicad-enabled-toggle" class="settings-row-title">{{ t("admin.kicad_enable_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.kicad_enable_desc") }}</p>
+        </div>
+        <div class="settings-row-control">
+          <input type="hidden" name="enabled_present" value="1">
+          <label class="settings-switch" for="kicad-enabled-toggle" aria-label="{{ t('admin.kicad_enable_label') }}">
+            <input
+              type="checkbox"
+              id="kicad-enabled-toggle"
+              name="enabled"
+              value="true"
+              {% if kicad_cfg.enabled %}checked{% endif %}
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="kicad-library-name" class="settings-row-title">{{ t("admin.kicad_lib_name_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.kicad_lib_name_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 280px; max-inline-size: 400px;">
+          <input
+            type="text"
+            id="kicad-library-name"
+            name="library_name"
+            value="{{ kicad_cfg.library_name }}"
+            maxlength="120"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="kicad-api-token" class="settings-row-title">{{ t("admin.kicad_token_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.kicad_token_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <input
+              type="password"
+              id="kicad-api-token"
+              name="api_token"
+              class="mono"
+              value="{{ kicad_cfg.masked_api_token }}"
+              autocomplete="new-password"
+              placeholder="{{ t('admin.kicad_token_placeholder') }}"
+              style="flex: 1 1 200px; min-block-size: var(--touch-min);"
+            >
+            <button
+              type="submit"
+              name="generate_new_token"
+              value="true"
+              class="btn"
+              data-testid="kicad-generate-token-btn"
+              style="min-block-size: var(--touch-min);"
+            >
+              {{ icon("key", size=14) }}
+              <span>{{ t("admin.kicad_generate_token_btn") }}</span>
+            </button>
+          </div>
+          {% if kicad_cfg.has_api_token %}
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary);">
+              <input type="checkbox" name="clear_api_token" value="true">
+              <span>{{ t("admin.kicad_clear_token_label") }}</span>
+            </label>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="settings-row" style="align-items: flex-start;">
+        <div class="settings-row-info">
+          <label for="kicad-httplib-preview" class="settings-row-title mono">beaker.kicad_httplib</label>
+          <p class="settings-row-desc">{{ t("admin.kicad_preview_desc") }}</p>
+        </div>
+        <div
+          class="settings-row-control"
+          x-data="{ copied: false }"
+          style="flex: 1 1 360px; max-inline-size: 520px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;"
+        >
+          <textarea
+            id="kicad-httplib-preview"
+            data-testid="kicad-httplib-preview"
+            x-ref="kicadJson"
+            class="mono"
+            rows="10"
+            readonly
+            style="width: 100%; font-size: 0.76rem;"
+          >{{ kicad_httplib_preview }}</textarea>
+          <div style="display: flex; justify-content: flex-end;">
+            <button
+              type="button"
+              class="btn"
+              data-testid="copy-kicad-httplib-btn"
+              style="min-block-size: var(--touch-min);"
+              @click="navigator.clipboard && navigator.clipboard.writeText($refs.kicadJson.value); copied = true; setTimeout(() => copied = false, 2000);"
+            >
+              {{ icon("code", size=14) }}
+              <span x-text="copied ? '{{ t('admin.kicad_copied_label') }}' : '{{ t('admin.kicad_copy_btn') }}'">{{ t("admin.kicad_copy_btn") }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-card-footer">
+        <button type="submit" id="save-kicad-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+          <span id="kicad-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=16) }}
+          <span>{{ t("admin.kicad_save_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+{% endif %}
