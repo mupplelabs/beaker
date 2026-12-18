@@ -1,0 +1,35 @@
+<div
+  id="global-error-banner"
+  class="alert-banner {{ 'alert-banner-amber' if error_type == 'system_error' else 'alert-banner-danger' }}"
+  role="alert"
+  data-testid="global-error-banner"
+  data-error-banner="{{ 'system-error' if error_type == 'system_error' else 'client-error' }}"
+  data-error-type="{{ error_type }}"
+  data-error-code="{{ error_code }}"
+  data-error-status="{{ status_code }}"
+  data-error-event-id="{{ error_code }}-{{ status_code }}"
+  data-error-detail="{{ detail }}"
+  data-no-dismiss="true"
+>
+  <div class="alert-banner-content">
+    <span class="alert-banner-icon" aria-hidden="true">{{ icon("alert-triangle", size=18) }}</span>
+    <div class="alert-banner-text">
+      <strong class="alert-banner-title">
+        {{ error_code }} ({{ status_code }}): {{ message }}
+      </strong>
+      {% if detail and detail != message %}
+        <span class="alert-banner-detail mono">{{ detail }}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="alert-banner-actions">
+    <button
+      type="button"
+      class="btn btn-sm"
+      data-testid="global-error-ignore-btn"
+      onclick="window.ignoreBeakerGlobalError && window.ignoreBeakerGlobalError(this.closest('[data-error-banner]'))"
+    >
+      {{ t("capture.fallback_ignore_btn") }}
+    </button>
+  </div>
+</div>

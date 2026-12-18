@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import json
+import logging
 
 from fastapi import Depends, FastAPI, Request, Response
-from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+import httpx
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import get_settings
@@ -128,6 +132,144 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    def _resolve_error_locale(request: Request) -> str:
+        cookie_lang = (request.cookies.get("beaker_locale") or "").strip().lower()
+        if cookie_lang in ("de", "en"):
+            return cookie_lang
+        accept_lang = (request.headers.get("accept-language") or "").lower()
+        if accept_lang.startswith("de") or ",de" in accept_lang:
+            return "de"
+        return "en"
+
+    def _build_error_response(
+        request: Request,
+        *,
+        status_code: int,
+        code: str,
+        message: str,
+        detail: str,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Response:
+        is_system_error = status_code >= 500
+        error_type = "system_error" if is_system_error else "client_error"
+        clean_detail = (detail or message or code).replace("\r", " ").replace("\n", " ").strip()
+        path = request.url.path or "/"
+        accept = (request.headers.get("accept") or "").lower()
+        is_htmx = request.headers.get("HX-Request") == "true"
+
+        if status_code == 403:
+            is_html_nav = (
+                request.method in ("GET", "HEAD")
+                and path != "/"
+                and not path.startswith("/api/")
+                and not is_htmx
+                and "text/html" in accept
+                and "application/json" not in accept
+            )
+            if is_html_nav:
+                resp = RedirectResponse(url="/", status_code=303)
+                AuthService.set_flash_cookie(
+                    resp,
+                    {
+                        "type": "forbidden",
+                        "detail": clean_detail or "Forbidden",
+                        "path": path,
+                    },
+                )
+                return resp
+
+        if is_htmx:
+            from app.routers.views import templates
+
+            locale = _resolve_error_locale(request)
+            t_fn = get_i18n_service().make_translator(locale)
+            headers: dict[str, str] = {
+                "HX-Retarget": "#global-error-banner-slot",
+                "HX-Reswap": "innerHTML",
+                "X-Error-Detail": clean_detail[:512],
+            }
+            if extra_headers:
+                for k, v in extra_headers.items():
+                    headers.setdefault(k, v)
+            if is_system_error:
+                headers["HX-Trigger"] = json.dumps(
+                    {
+                        "beaker:system-error": {
+                            "code": code,
+                            "message": message,
+                            "status": status_code,
+                        }
+                    }
+                )
+            return templates.TemplateResponse(
+                request,
+                "partials/_error_banner.html",
+                {
+                    "t": t_fn,
+                    "locale": locale,
+                    "status_code": status_code,
+                    "error_type": error_type,
+                    "error_code": code,
+                    "message": message,
+                    "detail": clean_detail,
+                },
+                status_code=status_code,
+                headers=headers,
+            )
+
+        is_html_request = (
+            not path.startswith("/api/")
+            and "text/html" in accept
+            and "application/json" not in accept
+        )
+        if is_html_request:
+            from app.routers.views import templates
+
+            locale = _resolve_error_locale(request)
+            t_fn = get_i18n_service().make_translator(locale)
+            return templates.TemplateResponse(
+                request,
+                "error.html",
+                {
+                    "t": t_fn,
+                    "locale": locale,
+                    "status_code": status_code,
+                    "error_type": error_type,
+                    "error_code": code,
+                    "message": message,
+                    "error_detail": clean_detail,
+                },
+                status_code=status_code,
+                headers=extra_headers,
+            )
+
+        json_headers = dict(extra_headers or {})
+        json_headers.setdefault("X-Error-Detail", clean_detail[:512])
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "error": True,
+                "error_type": error_type,
+                "code": code,
+                "message": message,
+                "detail": clean_detail,
+            },
+            headers=json_headers,
+        )
+
+    _STATUS_CODE_MAP: dict[int, tuple[str, str]] = {
+        400: ("BAD_REQUEST", "Bad request"),
+        401: ("UNAUTHORIZED", "Authentication required"),
+        403: ("FORBIDDEN", "Access denied"),
+        404: ("NOT_FOUND", "Resource not found"),
+        409: ("CONFLICT", "Request conflict"),
+        422: ("VALIDATION_ERROR", "Request validation failed"),
+        500: ("INTERNAL_ERROR", "Internal server error"),
+        502: ("BAD_GATEWAY", "Upstream service error"),
+        503: ("SERVICE_UNAVAILABLE", "Service temporarily unavailable"),
+        504: ("GATEWAY_TIMEOUT", "Upstream service timed out"),
+    }
+
     @application.exception_handler(AuthRedirectException)
     async def auth_redirect_exception_handler(_request: Request, exc: AuthRedirectException) -> Response:
         if exc.hx_redirect:
@@ -142,29 +284,97 @@ def create_app() -> FastAPI:
         request: Request,
         exc: StarletteHTTPException,
     ) -> Response:
-        if exc.status_code == 403:
-            path = request.url.path or "/"
-            accept = (request.headers.get("accept") or "").lower()
-            is_html_nav = (
-                request.method in ("GET", "HEAD")
-                and path != "/"
-                and not path.startswith("/api/")
-                and request.headers.get("HX-Request") != "true"
-                and "text/html" in accept
-                and "application/json" not in accept
-            )
-            if is_html_nav:
-                resp = RedirectResponse(url="/", status_code=303)
-                AuthService.set_flash_cookie(
-                    resp,
-                    {
-                        "type": "forbidden",
-                        "detail": str(exc.detail or "Forbidden"),
-                        "path": path,
-                    },
-                )
-                return resp
-        return await fastapi_http_exception_handler(request, exc)
+        code, default_msg = _STATUS_CODE_MAP.get(
+            exc.status_code,
+            (f"HTTP_{exc.status_code}", "Request failed" if exc.status_code < 500 else "System error"),
+        )
+        detail = str(exc.detail) if exc.detail else default_msg
+        message = detail if (exc.status_code < 500 and len(detail) <= 120) else default_msg
+        return _build_error_response(
+            request,
+            status_code=exc.status_code,
+            code=code,
+            message=message,
+            detail=detail,
+            extra_headers=dict(exc.headers) if exc.headers else None,
+        )
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> Response:
+        errors = exc.errors() or []
+        detail_parts = []
+        for err in errors[:5]:
+            loc = ".".join(str(x) for x in err.get("loc", []))
+            msg = str(err.get("msg", "Invalid value"))
+            detail_parts.append(f"{loc}: {msg}" if loc else msg)
+        detail = "; ".join(detail_parts) or "Validation error"
+        return _build_error_response(
+            request,
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="Request validation failed",
+            detail=detail,
+        )
+
+    @application.exception_handler(SQLAlchemyError)
+    async def sqlalchemy_exception_handler(
+        request: Request,
+        exc: SQLAlchemyError,
+    ) -> Response:
+        logging.getLogger("beaker.error").exception("Database error on %s", request.url.path)
+        is_operational = isinstance(exc, OperationalError)
+        return _build_error_response(
+            request,
+            status_code=503 if is_operational else 500,
+            code="DATABASE_UNAVAILABLE" if is_operational else "DATABASE_ERROR",
+            message="Database operation failed",
+            detail=exc.__class__.__name__,
+        )
+
+    @application.exception_handler(httpx.TimeoutException)
+    async def httpx_timeout_exception_handler(
+        request: Request,
+        exc: httpx.TimeoutException,
+    ) -> Response:
+        logging.getLogger("beaker.error").warning("Upstream timeout on %s: %s", request.url.path, exc)
+        return _build_error_response(
+            request,
+            status_code=504,
+            code="UPSTREAM_TIMEOUT",
+            message="Upstream service request timed out",
+            detail=str(exc) or exc.__class__.__name__,
+        )
+
+    @application.exception_handler(httpx.ConnectError)
+    async def httpx_connect_exception_handler(
+        request: Request,
+        exc: httpx.ConnectError,
+    ) -> Response:
+        logging.getLogger("beaker.error").warning("Upstream connect error on %s: %s", request.url.path, exc)
+        return _build_error_response(
+            request,
+            status_code=502,
+            code="UPSTREAM_CONNECT_ERROR",
+            message="Failed to connect to upstream service",
+            detail=str(exc) or exc.__class__.__name__,
+        )
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        request: Request,
+        exc: Exception,
+    ) -> Response:
+        logging.getLogger("beaker.error").exception("Unhandled exception on %s", request.url.path)
+        return _build_error_response(
+            request,
+            status_code=500,
+            code="INTERNAL_ERROR",
+            message="Unexpected internal server error",
+            detail=exc.__class__.__name__,
+        )
 
     @application.middleware("http")
     async def auth_setup_and_sliding_session_middleware(request: Request, call_next):

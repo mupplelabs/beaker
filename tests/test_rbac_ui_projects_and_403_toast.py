@@ -181,7 +181,10 @@ async def test_guest_strict_view_only_ui_gating_and_capture_route_protection(rba
 
     cap_htmx = await client.get("/items/capture", headers={"HX-Request": "true"})
     assert cap_htmx.status_code == 403
-    assert cap_htmx.json()["detail"] == "Missing required permission: item:create"
+    assert cap_htmx.headers.get("HX-Retarget") == "#global-error-banner-slot"
+    assert cap_htmx.headers.get("HX-Reswap") == "innerHTML"
+    assert "HX-Trigger" not in cap_htmx.headers
+    assert "Missing required permission: item:create" in cap_htmx.text
 
 
 async def test_forced_posts_return_403_and_frontend_triggers_localized_toast_and_resets_spinners(
@@ -195,22 +198,26 @@ async def test_forced_posts_return_403_and_frontend_triggers_localized_toast_and
     # 1. Server-side forced POSTs as guest return structured 403 JSON payloads
     r_job = await client.post("/items/capture/jobs", data={"prompt_text": "10k 0805"})
     assert r_job.status_code == 403
-    assert r_job.json() == {"detail": "Missing required permission: item:create"}
+    assert r_job.json()["detail"] == "Missing required permission: item:create"
+    assert r_job.json()["error_type"] == "client_error"
 
     r_item = await client.post("/items/create", data={"name": "Unauthorized Part"})
     assert r_item.status_code == 403
-    assert r_item.json() == {"detail": "Missing required permission: item:create"}
+    assert r_item.json()["detail"] == "Missing required permission: item:create"
+    assert r_item.json()["error_type"] == "client_error"
 
     r_loc = await client.post("/locations/create", data={"name": "Unauthorized Bin"})
     assert r_loc.status_code == 403
-    assert r_loc.json() == {"detail": "Missing required permission: location:manage"}
+    assert r_loc.json()["detail"] == "Missing required permission: location:manage"
+    assert r_loc.json()["error_type"] == "client_error"
 
     r_stock = await client.post(
         "/stocks/adjust",
         data={"item_id": str(item_id), "storage_location_id": str(bin_id), "delta": "-1"},
     )
     assert r_stock.status_code == 403
-    assert r_stock.json() == {"detail": "Missing required permission: stock:adjust"}
+    assert r_stock.json()["detail"] == "Missing required permission: stock:adjust"
+    assert r_stock.json()["error_type"] == "client_error"
 
     # 2. Verify beaker.js global htmx:responseError + window.fetch 403 interceptors & spinner resets in Node VM
     node_bin = shutil.which("node")

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="{{ locale | default('en') }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ status_code }} {{ error_code }} | BEAKER</title>
+  <link rel="stylesheet" href="/static/css/beaker.css">
+</head>
+<body class="error-page-body">
+  {% if error_type == "system_error" %}
+    <div
+      id="guru-meditation-bar"
+      data-testid="guru-meditation-bar"
+      class="guru-meditation-bar no-print"
+      role="alert"
+      aria-live="assertive"
+    >
+      <div class="guru-meditation-failure-line">Software Failure.<span class="guru-meditation-failure-sep">   </span>Use the alert controls below to continue.</div>
+      <div id="guru-meditation-code" class="guru-meditation-code-line" data-guru-code-line>Guru Meditation #{{ new_guru_code() }}</div>
+    </div>
+  {% endif %}
+  <main id="main-content" class="app-main" style="padding: 32px 16px;">
+    <section
+      class="panel"
+      data-testid="global-error-page"
+      data-error-type="{{ error_type }}"
+      data-error-code="{{ error_code }}"
+      data-error-status="{{ status_code }}"
+      style="max-inline-size: 640px; margin: 28px auto; text-align: center; padding: 32px 24px;"
+    >
+      <div style="display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: 50%; background: rgba(244, 63, 94, 0.14); color: var(--rose, #f43f5e); margin-bottom: 14px;">
+        {{ icon("alert-triangle", size=24) }}
+      </div>
+      <h1 style="margin: 0 0 8px; font-size: 1.3rem;">
+        {{ status_code }} — {{ message }}
+      </h1>
+      {% if error_detail %}
+        <div style="margin: 12px 0 18px;">
+          <span class="badge badge-danger mono">{{ error_detail }}</span>
+        </div>
+      {% endif %}
+      <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+        <a href="/" class="btn btn-primary">
+          {{ icon("layout-dashboard", size=16) }}
+          <span>{{ t("rbac.back_to_dashboard") }}</span>
+        </a>
+        <a href="/inventory?domain=electronics" class="btn">
+          {{ icon("package", size=16) }}
+          <span>{{ t("nav.inventory") }}</span>
+        </a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

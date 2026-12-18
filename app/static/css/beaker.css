@@ -18309,3 +18309,33 @@ body.kiosk-mode .assistant-action-buttons .btn,
 body.kiosk-mode .assistant-chip {
   min-block-size: 48px;
 }
+
+/* Global Error Banner Slot & Dismissed Statusbar Chip */
+.global-error-banner-slot:empty {
+  display: none;
+}
+.global-error-banner-slot {
+  margin-bottom: 12px;
+}
+.global-error-statusbar[hidden] {
+  display: none !important;
+}
+.global-error-statusbar {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+@media (max-width: 767px) {
+  .global-error-statusbar {
+    bottom: 72px;
+    left: 12px;
+  }
+}
