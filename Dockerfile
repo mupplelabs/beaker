@@ -1,9 +1,9 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    DATA_DIR=/data \
-    DATABASE_URL=sqlite+aiosqlite:////data/beaker.db
+  PYTHONUNBUFFERED=1 \
+  DATA_DIR=/data \
+  DATABASE_URL=sqlite+aiosqlite:////data/beaker.db
 
 WORKDIR /app
 
@@ -15,6 +15,7 @@ COPY alembic ./alembic
 COPY app ./app
 COPY plugins ./plugins
 COPY scripts ./scripts
+COPY docs ./docs
 COPY THIRD_PARTY_NOTICES.md README.md ./
 
 RUN mkdir -p /data/uploads /data/backups /data/custom_themes/assets /data/custom_tools /data/custom_distributors
