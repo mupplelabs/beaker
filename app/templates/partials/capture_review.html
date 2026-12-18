@@ -1423,26 +1423,6 @@
                             </label>
                             <input type="file" id="inspector-photo-override" name="photo" accept="image/*" capture="environment">
                           </div>
-
-                          {% if (partlens_enabled if partlens_enabled is defined else settings.partlens_enabled) and current_user.has_permission("dataset:contribute") %}
-                            <div style="grid-column: 1 / -1; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.08); display: flex; align-items: center; gap: 10px;">
-                              <input
-                                type="checkbox"
-                                id="contribute-partlens-cb"
-                                name="contribute_to_partlens"
-                                value="true"
-                                checked
-                                x-model="contributeToPartlens"
-                                style="width: 20px; height: 20px; flex-shrink: 0;"
-                              >
-                              <div>
-                                <label for="contribute-partlens-cb" style="margin: 0; font-size: 0.82rem; font-weight: 700; cursor: pointer;">
-                                  {{ t("capture.partlens_contribute_label") }}
-                                </label>
-                                <span class="field-hint">{{ t("capture.partlens_contribute_hint") }}</span>
-                              </div>
-                            </div>
-                          {% endif %}
                         {% endif %}
                       </div>
                     </details>
@@ -2246,56 +2226,78 @@
           </div>
         </div>
 
-        <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Status/Telemetry Left | Cancel & Primary Import CTA Right) -->
+        <!-- Zone C: Quiet Sticky Bottom Bar (1-Line Status/Telemetry + PartLens Left | Cancel & Primary Import CTA Right) -->
         <div class="review-sticky-bar">
-          <div class="inspector-telemetry-line mono">
-            <span
-              class="inspector-draw-mode-status"
-              data-testid="draw-mode-footer-status"
-              x-show="drawBoxMode && stageViewMode === 'overview'"
-              x-cloak
-              role="status"
-            >{{ icon("edit", size=14) }} <span>{{ t("capture.draw_box_banner") }}</span></span>
-
-            <span
-              class="inspector-idle-telemetry"
-              x-show="!(drawBoxMode && stageViewMode === 'overview')"
-            >
-              {% set tele_parts = [((draft.confidence * 100) | round | int | string) ~ "%"] %}
-              {% if image_meta is defined and image_meta %}
-                {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
-              {% endif %}
-              {% if outcome is defined and outcome and outcome.provider_used %}
-                {% set _ = tele_parts.append(outcome.provider_used) %}
-                {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
-                  {% set _ = tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
-                {% endif %}
-                {% if outcome.total_tokens %}
-                  {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
-                {% endif %}
-              {% endif %}
-              <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
+          <div class="review-sticky-left">
+            <div class="inspector-telemetry-line mono">
+              <span
+                class="inspector-draw-mode-status"
+                data-testid="draw-mode-footer-status"
+                x-show="drawBoxMode && stageViewMode === 'overview'"
+                x-cloak
+                role="status"
+              >{{ icon("edit", size=14) }} <span>{{ t("capture.draw_box_banner") }}</span></span>
 
               <span
-                class="inspector-telemetry-crop"
-                x-show="Boolean(itemField(currentIndex, 'cropTelemetry'))"
-                x-cloak
-                x-text="' · ' + itemField(currentIndex, 'cropTelemetry')"
-              ></span>
+                class="inspector-idle-telemetry"
+                x-show="!(drawBoxMode && stageViewMode === 'overview')"
+              >
+                {% set tele_parts = [((draft.confidence * 100) | round | int | string) ~ "%"] %}
+                {% if image_meta is defined and image_meta %}
+                  {% set _ = tele_parts.append((image_meta.width | string) ~ "×" ~ (image_meta.height | string) ~ " px") %}
+                {% endif %}
+                {% if outcome is defined and outcome and outcome.provider_used %}
+                  {% set _ = tele_parts.append(outcome.provider_used) %}
+                  {% if outcome.latency_ms is not none and outcome.latency_ms != "" %}
+                    {% set _ = tele_parts.append((outcome.latency_ms | string) ~ " ms") %}
+                  {% endif %}
+                  {% if outcome.total_tokens %}
+                    {% set _ = tele_parts.append((outcome.total_tokens | string) ~ " tok") %}
+                  {% endif %}
+                {% endif %}
+                <span class="inspector-telemetry-text">{{ tele_parts | join(" · ") }}</span>
 
-              {% if outcome is defined and outcome and outcome.used_fallback %}
-                <span aria-hidden="true" class="inspector-telemetry-sep"> · </span>
-                <button
-                  type="button"
-                  id="telemetry-restore-error-banner-btn"
-                  data-testid="telemetry-fallback-indicator"
-                  class="inspector-telemetry-fallback inspector-telemetry-fallback-btn mono"
-                  @click="restoreErrorBanner()"
-                  :aria-expanded="(!errorBannerDismissed).toString()"
-                  title="{{ (outcome.warning ~ ' — ' ~ t('capture.fallback_restore_title')) if outcome.warning else t('capture.fallback_restore_title') }}"
-                ><span aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span> <span class="telemetry-fallback-label-desktop">{{ t("capture.fallback_statusbar") }}</span><span class="telemetry-fallback-label-mobile">{{ t("capture.fallback_statusbar_compact") }}</span></button>
-              {% endif %}
-            </span>
+                <span
+                  class="inspector-telemetry-crop"
+                  x-show="Boolean(itemField(currentIndex, 'cropTelemetry'))"
+                  x-cloak
+                  x-text="' · ' + itemField(currentIndex, 'cropTelemetry')"
+                ></span>
+
+                {% if outcome is defined and outcome and outcome.used_fallback %}
+                  <span aria-hidden="true" class="inspector-telemetry-sep"> · </span>
+                  <button
+                    type="button"
+                    id="telemetry-restore-error-banner-btn"
+                    data-testid="telemetry-fallback-indicator"
+                    class="inspector-telemetry-fallback inspector-telemetry-fallback-btn mono"
+                    @click="restoreErrorBanner()"
+                    :aria-expanded="(!errorBannerDismissed).toString()"
+                    title="{{ (outcome.warning ~ ' — ' ~ t('capture.fallback_restore_title')) if outcome.warning else t('capture.fallback_restore_title') }}"
+                  ><span aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span> <span class="telemetry-fallback-label-desktop">{{ t("capture.fallback_statusbar") }}</span><span class="telemetry-fallback-label-mobile">{{ t("capture.fallback_statusbar_compact") }}</span></button>
+                {% endif %}
+              </span>
+            </div>
+
+            {% if (partlens_enabled if partlens_enabled is defined else settings.partlens_enabled) and current_user.has_permission("dataset:contribute") %}
+              <label
+                for="contribute-partlens-cb"
+                class="review-partlens-toggle"
+                title="{{ t('capture.partlens_contribute_hint') }}"
+              >
+                <input
+                  type="checkbox"
+                  id="contribute-partlens-cb"
+                  name="contribute_to_partlens"
+                  value="true"
+                  checked
+                  x-model="contributeToPartlens"
+                  class="review-partlens-checkbox"
+                >
+                <span class="review-partlens-label">{{ t("capture.partlens_contribute_label") }}</span>
+                <span class="review-partlens-info" aria-hidden="true">{{ icon("info", size=13) }}</span>
+              </label>
+            {% endif %}
           </div>
 
           <div class="review-sticky-actions">

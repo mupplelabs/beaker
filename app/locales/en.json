@@ -767,7 +767,7 @@
     "field_datasheet": "Datasheet URL (optional)",
     "field_photo": "Component Photo (optional)",
     "field_photo_replace": "Replace Captured Photo (optional)",
-    "partlens_contribute_label": "Contribute verified photo & labels to PartLens dataset (Active Learning)",
+    "partlens_contribute_label": "PartLens Active Learning",
     "partlens_contribute_hint": "Sends the verified sample asynchronously to PartLens; queued locally if PartLens is offline.",
     "browse_footprints": "Catalog",
     "save_item_btn": "Confirm & Store Component",

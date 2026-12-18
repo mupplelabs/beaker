@@ -4232,10 +4232,19 @@ progress.beaker-progress::-moz-progress-bar {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
   display: flex;
-  align-items: safe center;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   flex-wrap: wrap;
+}
+
+.review-sticky-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  flex: 1 1 auto;
 }
 
 /* =========================================================================
@@ -5646,7 +5655,7 @@ details.inspector-accordion:not([open])::details-content {
   font-size: 0.78rem;
   color: var(--text-secondary);
   min-inline-size: 0;
-  flex: 1 1 220px;
+  flex: 0 1 auto;
   overflow: hidden;
 }
 
@@ -5719,6 +5728,63 @@ details.inspector-accordion:not([open])::details-content {
 
 .telemetry-fallback-label-mobile {
   display: none;
+}
+
+.review-partlens-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 2px 0 2px 16px;
+  border-inline-start: 1px solid var(--border);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.review-partlens-toggle:has(.review-partlens-checkbox:not(:checked)) {
+  opacity: 0.65;
+}
+
+.review-partlens-checkbox {
+  inline-size: 15px;
+  block-size: 15px;
+  flex-shrink: 0;
+  accent-color: var(--accent, #38bdf8);
+  cursor: pointer;
+}
+
+.review-partlens-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-secondary);
+}
+
+.review-partlens-info {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  opacity: 0.8;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.review-partlens-toggle:hover .review-partlens-label,
+.review-partlens-toggle:hover .review-partlens-info {
+  color: var(--text-bright);
+  opacity: 1;
+}
+
+.kiosk-mode .review-partlens-toggle {
+  min-block-size: 48px;
+  padding-inline-end: 8px;
+}
+
+.kiosk-mode .review-partlens-checkbox {
+  inline-size: 20px;
+  block-size: 20px;
 }
 
 .review-sticky-actions {
@@ -7344,6 +7410,24 @@ details.inspector-accordion:not([open])::details-content {
     background: var(--bg-primary);
     border-top: 1px solid var(--border);
     padding: 10px 12px max(10px, env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+
+  .review-sticky-left {
+    inline-size: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .review-partlens-toggle {
+    inline-size: 100%;
+    max-inline-size: none;
+    margin-inline-start: 0;
+    min-block-size: 44px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
   }
 
   .review-sticky-actions {

@@ -225,8 +225,12 @@ async def test_partlens_enabled_triggers_async_ingest_and_queue_fallback(
         files={"upload_image": ("esp32.png", png_bytes, "image/png")},
     )
     assert analyze_resp.status_code == 200
-    # Opt-in PartLens checkbox is rendered when PARTLENS_ENABLED=true & dataset:contribute
+    # Opt-in PartLens checkbox is rendered in the sticky bottom bar (not inside <details>) and checked by default
     assert "contribute_to_partlens" in analyze_resp.text
+    sticky_bar_html = analyze_resp.text.split('class="review-sticky-bar"', 1)[1]
+    assert 'id="contribute-partlens-cb"' in sticky_bar_html
+    assert 'class="review-partlens-toggle"' in sticky_bar_html
+    assert "checked" in sticky_bar_html.split('class="review-sticky-actions"', 1)[0]
 
     marker = 'name="staged_image_url" value="'
     start = analyze_resp.text.index(marker) + len(marker)

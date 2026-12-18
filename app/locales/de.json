@@ -767,7 +767,7 @@
     "field_datasheet": "Datenblatt-URL (optional)",
     "field_photo": "Bauteilfoto (optional)",
     "field_photo_replace": "Aufgenommenes Foto ersetzen (optional)",
-    "partlens_contribute_label": "Verifiziertes Foto & Metadaten an PartLens-Trainingsdatensatz übergeben",
+    "partlens_contribute_label": "PartLens Active Learning",
     "partlens_contribute_hint": "Überträgt den geprüften Datensatz asynchron an PartLens (mit lokalem Offline-Queue-Fallback).",
     "browse_footprints": "Katalog",
     "save_item_btn": "Bestätigen & Einlagern",
