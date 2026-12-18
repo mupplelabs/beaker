@@ -147,12 +147,14 @@ def create_app() -> FastAPI:
         status_code: int,
         code: str,
         message: str,
-        detail: str,
+        detail: str | dict | list,
         extra_headers: dict[str, str] | None = None,
     ) -> Response:
         is_system_error = status_code >= 500
         error_type = "system_error" if is_system_error else "client_error"
-        clean_detail = (detail or message or code).replace("\r", " ").replace("\n", " ").strip()
+        is_structured_detail = isinstance(detail, (dict, list))
+        detail_str = json.dumps(detail, ensure_ascii=False) if is_structured_detail else (detail or "")
+        clean_detail = (detail_str or message or code).replace("\r", " ").replace("\n", " ").strip()
         path = request.url.path or "/"
         accept = (request.headers.get("accept") or "").lower()
         is_htmx = request.headers.get("HX-Request") == "true"
@@ -252,7 +254,7 @@ def create_app() -> FastAPI:
                 "error_type": error_type,
                 "code": code,
                 "message": message,
-                "detail": clean_detail,
+                "detail": detail if is_structured_detail else clean_detail,
             },
             headers=json_headers,
         )
@@ -288,8 +290,17 @@ def create_app() -> FastAPI:
             exc.status_code,
             (f"HTTP_{exc.status_code}", "Request failed" if exc.status_code < 500 else "System error"),
         )
-        detail = str(exc.detail) if exc.detail else default_msg
-        message = detail if (exc.status_code < 500 and len(detail) <= 120) else default_msg
+        raw_detail = exc.detail
+        if isinstance(raw_detail, (dict, list)):
+            detail: str | dict | list = raw_detail
+            if isinstance(raw_detail, dict) and isinstance(raw_detail.get("message"), str) and raw_detail["message"].strip():
+                detail_msg = raw_detail["message"].strip()
+                message = detail_msg if (exc.status_code < 500 and len(detail_msg) <= 120) else default_msg
+            else:
+                message = default_msg
+        else:
+            detail = str(raw_detail) if raw_detail else default_msg
+            message = detail if (exc.status_code < 500 and len(detail) <= 120) else default_msg
         return _build_error_response(
             request,
             status_code=exc.status_code,
