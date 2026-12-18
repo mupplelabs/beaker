@@ -234,7 +234,7 @@ async def test_partlens_enabled_triggers_async_ingest_and_queue_fallback(
 
     # Case A: PartLens is unreachable -> item saves cleanly and sample is queued as PENDING
     with patch(
-        "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+        "app.services.partlens_sync_service.PartLensSyncService._post_sample",
         side_effect=httpx.ConnectError("offline"),
     ):
         api_create = await client.post(
@@ -273,14 +273,17 @@ async def test_partlens_enabled_triggers_async_ingest_and_queue_fallback(
     start2 = analyze_resp2.text.index(marker) + len(marker)
     staged_url2 = analyze_resp2.text[start2 : analyze_resp2.text.index('"', start2)]
 
-    async def _fake_ingest_ok(endpoint: str, *, headers: dict[str, str], files: dict[str, object]) -> httpx.Response:
-        assert endpoint.endswith("/api/v1/dataset/ingest-annotated")
+    async def _fake_ingest_ok(endpoint: str, *, headers: dict[str, str], body: dict[str, object], verify: bool = True) -> httpx.Response:
+        assert endpoint.endswith("/api/dataset/sample")
         assert headers.get("Authorization") == "Bearer pl-test-token"
-        assert "image" in files and "annotations.json" in files
-        return httpx.Response(200, json={"status": "ingested"})
+        assert str(body["image_base64"]).startswith("data:image/")
+        assert isinstance(body["boxes"], list)
+        # Every exported sample must be tagged for PartLens review
+        assert "needs-review" in body["tags"]
+        return httpx.Response(200, json={"status": "saved"})
 
     with patch(
-        "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+        "app.services.partlens_sync_service.PartLensSyncService._post_sample",
         side_effect=_fake_ingest_ok,
     ):
         api_create_ok = await client.post(

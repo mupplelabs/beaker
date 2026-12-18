@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
-import json
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -16,6 +17,21 @@ from app.models import ExportStatus, Item, PartLensExportQueue
 from app.services.auth_service import CurrentUserContext
 from app.services.image_service import ImageService
 from app.services.settings_service import SECRET_MASK, SettingsService
+
+# PartLens Dataset API: POST {api_url}/api/dataset/sample (SaveSampleRequest),
+# same wire format as the PartLens ingestion watcher.
+PARTLENS_SAMPLE_ENDPOINT = "/api/dataset/sample"
+# Every exported sample must land in the PartLens review queue.
+PARTLENS_REVIEW_TAG = "needs-review"
+PARTLENS_SOURCE_TAG = "beaker-import"
+
+_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
 
 
 @dataclass
@@ -70,6 +86,64 @@ class PartLensSyncService:
             "bbox": valid_bbox,
         }
 
+    @staticmethod
+    def build_save_sample_body(*, payload: dict[str, Any], image_bytes: bytes, image_path: Path | None = None) -> dict[str, Any]:
+        """
+        Translates the internal ingest payload into a PartLens `SaveSampleRequest`
+        (POST /api/dataset/sample) — the same JSON wire format used by the PartLens
+        ingestion watcher: base64 data-URI image, normalized boxes and tags.
+        Beaker metadata is mapped as follows:
+          * label.class_name        -> boxes[].label
+          * label.ocr_text          -> boxes[].part_marking
+          * attributes.footprint    -> boxes[].footprint
+          * verified_by_user        -> "verified-by:<user>" tag
+        The sample is always tagged `needs-review` so it surfaces in PartLens'
+        review queue instead of being treated as pre-approved training data.
+        """
+        label = payload.get("label") if isinstance(payload.get("label"), dict) else {}
+        attributes = label.get("attributes") if isinstance(label.get("attributes"), dict) else {}
+        class_name = str(label.get("class_name") or "other")
+        ocr_text = str(label.get("ocr_text") or "").strip() or None
+        bbox = payload.get("bbox")
+
+        boxes: list[dict[str, Any]] = []
+        if isinstance(bbox, list) and len(bbox) == 4:
+            # Beaker stores bboxes normalized as [ymin, xmin, ymax, xmax] (0.0 - 1.0).
+            ymin, xmin, ymax, xmax = (round(float(v), 4) for v in bbox)
+            boxes.append(
+                {
+                    "label": class_name,
+                    "xmin": xmin,
+                    "ymin": ymin,
+                    "xmax": xmax,
+                    "ymax": ymax,
+                    "confidence": 1.0,
+                    "part_marking": ocr_text,
+                    "footprint": str(attributes.get("footprint") or "").strip() or None,
+                }
+            )
+
+        tags = [PARTLENS_REVIEW_TAG, PARTLENS_SOURCE_TAG]
+        verified_by = str(payload.get("verified_by_user") or "").strip()
+        if verified_by:
+            tags.append(f"verified-by:{verified_by}")
+
+        media_type = "image/jpeg"
+        if image_path is not None:
+            media_type = _MEDIA_TYPES.get(image_path.suffix.lower(), "image/jpeg")
+        image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+
+        return {
+            "image_base64": f"data:{media_type};base64,{image_b64}",
+            "boxes": boxes,
+            "split": "train",
+            "tags": tags,
+        }
+
+    @staticmethod
+    def _sample_endpoint(api_url: str) -> str:
+        return f"{api_url.rstrip('/')}{PARTLENS_SAMPLE_ENDPOINT}"
+
     @classmethod
     async def export_verified_sample(
         cls,
@@ -89,7 +163,7 @@ class PartLensSyncService:
         if img_path is None:
             return None
 
-        endpoint = f"{eff_cfg.api_url.rstrip('/')}/api/v1/dataset/ingest-annotated"
+        endpoint = cls._sample_endpoint(eff_cfg.api_url)
         headers: dict[str, str] = {}
         if eff_cfg.api_key and eff_cfg.api_key.strip():
             headers["Authorization"] = f"Bearer {eff_cfg.api_key.strip()}"
@@ -99,12 +173,12 @@ class PartLensSyncService:
 
         try:
             img_bytes = img_path.read_bytes()
-            annotations_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            files = {
-                "image": (img_path.name, img_bytes, "image/jpeg"),
-                "annotations.json": ("annotations.json", annotations_bytes, "application/json"),
-            }
-            resp = await cls._post_ingest(endpoint, headers=headers, files=files)
+            body = cls.build_save_sample_body(
+                payload=payload, image_bytes=img_bytes, image_path=img_path
+            )
+            resp = await cls._post_sample(
+                endpoint, headers=headers, body=body, verify=eff_cfg.verify_ssl
+            )
             if 200 <= resp.status_code < 300:
                 status_result = ExportStatus.SENT
             else:
@@ -148,14 +222,10 @@ class PartLensSyncService:
         if resolved_key:
             headers["Authorization"] = f"Bearer {resolved_key}"
 
-        endpoint = f"{target_base}/api/v1/health"
+        endpoint = f"{target_base}/api/health"
         started = time.perf_counter()
         try:
-            resp = await cls._get_health(endpoint, headers=headers)
-            if resp.status_code == 404:
-                fallback_ep = f"{target_base}/health"
-                resp = await cls._get_health(fallback_ep, headers=headers)
-                endpoint = fallback_ep
+            resp = await cls._get_health(endpoint, headers=headers, verify=eff.verify_ssl)
             latency_ms = max(1, int(round((time.perf_counter() - started) * 1000)))
             if 200 <= resp.status_code < 300:
                 return PartLensConnectionTestOutcome(
@@ -262,7 +332,7 @@ class PartLensSyncService:
         entry_id: int | None = None,
     ) -> dict[str, int]:
         eff_cfg = await SettingsService.get_effective_partlens_config(session)
-        endpoint = f"{eff_cfg.api_url.rstrip('/')}/api/v1/dataset/ingest-annotated"
+        endpoint = cls._sample_endpoint(eff_cfg.api_url)
         headers: dict[str, str] = {}
         if eff_cfg.api_key and eff_cfg.api_key.strip():
             headers["Authorization"] = f"Bearer {eff_cfg.api_key.strip()}"
@@ -300,15 +370,14 @@ class PartLensSyncService:
 
             try:
                 img_bytes = img_path.read_bytes()
-                annotations_bytes = json.dumps(
-                    q_row.payload_json or {},
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                files = {
-                    "image": (img_path.name, img_bytes, "image/jpeg"),
-                    "annotations.json": ("annotations.json", annotations_bytes, "application/json"),
-                }
-                resp = await cls._post_ingest(endpoint, headers=headers, files=files)
+                body = cls.build_save_sample_body(
+                    payload=q_row.payload_json or {},
+                    image_bytes=img_bytes,
+                    image_path=img_path,
+                )
+                resp = await cls._post_sample(
+                    endpoint, headers=headers, body=body, verify=eff_cfg.verify_ssl
+                )
                 if 200 <= resp.status_code < 300:
                     q_row.status = ExportStatus.SENT
                     sent += 1
@@ -335,16 +404,18 @@ class PartLensSyncService:
         endpoint: str,
         *,
         headers: dict[str, str],
+        verify: bool = True,
     ) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0), verify=verify) as client:
             return await client.get(endpoint, headers=headers)
 
     @staticmethod
-    async def _post_ingest(
+    async def _post_sample(
         endpoint: str,
         *,
         headers: dict[str, str],
-        files: dict[str, tuple[str, bytes, str]],
+        body: dict[str, Any],
+        verify: bool = True,
     ) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(3.0)) as client:
-            return await client.post(endpoint, headers=headers, files=files)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0), verify=verify) as client:
+            return await client.post(endpoint, headers=headers, json=body)

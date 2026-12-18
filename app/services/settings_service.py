@@ -262,6 +262,7 @@ class EffectivePartLensConfig:
     api_key: str
     has_secret_key: bool
     masked_api_key: str
+    verify_ssl: bool = True
 
 
 @dataclass
@@ -804,6 +805,7 @@ class SettingsService:
             api_key=api_key,
             has_secret_key=has_secret,
             masked_api_key=SECRET_MASK if has_secret else "",
+            verify_ssl=bool(getattr(env, "partlens_verify_ssl", True)),
         )
 
     @classmethod

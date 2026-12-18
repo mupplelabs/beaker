@@ -12,7 +12,7 @@ Mandatory engineering and workflow rules for AI coding agents implementing `SPEC
    * **Do NOT fetch `mupplelabs/PartLens` from GitHub**—all design tokens, CSS variables, and the Resistor Color-Code Calculator are already implemented locally in `app/static/` and `app/templates/`.
 3. **Targeted Test Runs:** Run only the affected test file (`pytest tests/test_<module>.py`) during iteration; run the full `pytest` suite **only once** right before committing.
 4. **Concise Output:** Keep agent responses and status summaries under 5 short bullet points. Never paste large code blocks or file contents into chat replies.
-5. **Zero-Dependency on PartLens:** `PARTLENS_ENABLED=false` is default. Zero imports or runtime dependencies on `PartLens`. Async export (`POST /api/v1/dataset/ingest-annotated`) runs only when `PARTLENS_ENABLED=true` and user holds `dataset:contribute`.
+5. **Zero-Dependency on PartLens:** `PARTLENS_ENABLED=false` is default. Zero imports or runtime dependencies on `PartLens`. Async export (`POST /api/dataset/sample`, JSON `SaveSampleRequest` tagged `needs-review`) runs only when `PARTLENS_ENABLED=true` and user holds `dataset:contribute`.
 6. **Offline-First & English-Only:** Bundle all frontend assets (HTMX, Alpine.js, `html5-qrcode`) and footprints (`plugins/electronics/data/footprints/`) locally (no CDNs). Write all code, comments, commits, and docs in English.
 
 ---

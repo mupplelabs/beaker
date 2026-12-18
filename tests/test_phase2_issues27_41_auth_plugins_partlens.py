@@ -751,7 +751,7 @@ async def test_partlens_admin_settings_connection_test_rbac_scoping_and_retry_wo
 
             seen_auth: dict[str, str] = {}
 
-            async def _fake_health_ok(endpoint: str, *, headers: dict[str, str]) -> httpx.Response:
+            async def _fake_health_ok(endpoint: str, *, headers: dict[str, str], verify: bool = True) -> httpx.Response:
                 seen_auth["endpoint"] = endpoint
                 seen_auth["auth"] = headers.get("Authorization", "")
                 return httpx.Response(200, json={"status": "ok"})
@@ -785,7 +785,7 @@ async def test_partlens_admin_settings_connection_test_rbac_scoping_and_retry_wo
                 assert cap.status_code == 200
                 staged_url = cap.json()["staged_image_url"]
                 with patch(
-                    "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                    "app.services.partlens_sync_service.PartLensSyncService._post_sample",
                     side_effect=httpx.ConnectError("PartLens offline"),
                 ):
                     created = await client.post(
@@ -815,7 +815,7 @@ async def test_partlens_admin_settings_connection_test_rbac_scoping_and_retry_wo
 
             # Otto runs Retry while PartLens returns HTTP 503 -> ONLY Otto's entry transitions to FAILED (retry_count=2)
             with patch(
-                "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                "app.services.partlens_sync_service.PartLensSyncService._post_sample",
                 return_value=httpx.Response(503, text="Unavailable"),
             ):
                 retry_fail = await client.post("/api/admin/partlens/retry")
@@ -849,7 +849,7 @@ async def test_partlens_admin_settings_connection_test_rbac_scoping_and_retry_wo
             assert adm_status["queue"]["counts"] == {"pending": 1, "sent": 0, "failed": 1, "total": 2}
 
             with patch(
-                "app.services.partlens_sync_service.PartLensSyncService._post_ingest",
+                "app.services.partlens_sync_service.PartLensSyncService._post_sample",
                 return_value=httpx.Response(200, json={"status": "ingested"}),
             ):
                 htmx_retry_ok = await client.post(

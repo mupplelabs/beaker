@@ -178,7 +178,7 @@ async def test_text_llm_contract_review_and_new_category_flow(client: AsyncClien
         )
         assert review_resp.status_code == 200
         assert "New Category Path Proposed" in review_resp.text
-        assert "ingest-annotated" not in review_resp.text
+        assert "/api/dataset/sample" not in review_resp.text
 
 
 async def test_stock_adjustments_and_restock_workflow(client: AsyncClient) -> None:

@@ -18,9 +18,9 @@ Beaker is the central operational and kiosk application for the workshop. It for
   * No active-learning export actions or controls are displayed or executed in the *Human-in-the-Loop* review UI.
   * Optional local ONNX models in the electronics plugin (Phase 4) are loaded directly from local files inside Beaker without requiring a running PartLens instance.
 * **Pre-Annotated Direct-to-Review API Sync (`PARTLENS_ENABLED=true` + RBAC Check):**
-  * When an AI prediction is confirmed or corrected in the *Human-in-the-Loop* review **and the active user holds the `dataset:contribute` permission**, Beaker sends the **pre-labeled payload** to `POST {PARTLENS_API_URL}/api/v1/dataset/ingest-annotated` (multipart upload: `image` + `annotations.json`).
-  * PartLens skips its own auto-annotation pipeline (Stages 0–5) and queues the sample directly into its **Review Queue** (`ready_for_review`).
-  * **Fault Tolerance & Offline Retry Queue:** The API call runs strictly asynchronously in the background (*fire-and-forget* with a 3s timeout). If PartLens is unreachable, the payload is buffered in a local `PartLensExportQueue` table and retried later without blocking Beaker's save operation.
+  * When an AI prediction is confirmed or corrected in the *Human-in-the-Loop* review **and the active user holds the `dataset:contribute` permission**, Beaker sends the **pre-labeled sample** to `POST {PARTLENS_API_URL}/api/dataset/sample` (JSON `SaveSampleRequest`: base64 data-URI `image_base64`, normalized `boxes`, `tags`) — the same wire format as the PartLens ingestion watcher.
+  * Every exported sample is tagged `needs-review` (plus `beaker-import` and `verified-by:<user>` provenance tags), so it surfaces in PartLens' **Review Queue** instead of being treated as pre-approved training data. Beaker metadata maps as: `label.class_name` → `boxes[].label`, `label.ocr_text` → `boxes[].part_marking`, `attributes.footprint` → `boxes[].footprint`.
+  * **Fault Tolerance & Offline Retry Queue:** The API call runs strictly asynchronously in the background (*fire-and-forget*). If PartLens is unreachable, the payload is buffered in a local `PartLensExportQueue` table and retried later without blocking Beaker's save operation. Self-signed PartLens certificates (e.g. FRITZ!NAS over HTTPS) are supported via `PARTLENS_VERIFY_SSL=false` (default `true`).
 
 ---
 
@@ -233,7 +233,7 @@ Beaker provides a **tiered multi-user architecture ("Zero-Friction in Home Labs,
   * **Complementary Text Input:** Optional text/MPN prompt field (usable standalone or as additional context alongside the captured photo).
 * **Split-Screen Review Screen:** Every AI-assisted capture (vision analysis or text suggestion) stops in a **Review Screen** before saving (left: captured photo/input, which is stored as `Item.image_path` upon confirmation; right: editable metadata form).
 * **Category Approval:** Newly suggested categories are highlighted as *"New Category"* and created in the database only upon confirmation (requires `ai:approve_category`).
-* **Role-Based PartLens Export:** Shown only if `PARTLENS_ENABLED=true` **and** the active user holds `dataset:contribute` (checked by default when `AUTH_MODE=disabled`). On save, the verified photo and structured annotation are asynchronously posted (with local `PartLensExportQueue` retry fallback) to `POST {PARTLENS_API_URL}/api/v1/dataset/ingest-annotated`.
+* **Role-Based PartLens Export:** Shown only if `PARTLENS_ENABLED=true` **and** the active user holds `dataset:contribute` (checked by default when `AUTH_MODE=disabled`). On save, the verified photo and structured annotation are asynchronously posted (with local `PartLensExportQueue` retry fallback) to `POST {PARTLENS_API_URL}/api/dataset/sample` and tagged `needs-review`.
 * **Asynchronous Background AI Jobs:** Capture analysis runs as a cancellable background task (`job_id`) with live progress updates, UI action locking while running, and persistence across view navigation. Token usage is recorded in `AiUsageLog`.
 * **Ergonomic Multi-Part Review:** Features a sticky bottom action bar (*Save Selected / Cancel*) to eliminate scrolling on long component lists and one-click per-item removal buttons.
 
@@ -327,8 +327,8 @@ Every AI inference call (text or vision) receives `target_language` (`"en"` or `
 }
 ```
 
-### 7.2 PartLens Pre-Annotated Ingest Payload (`POST {PARTLENS_API_URL}/api/v1/dataset/ingest-annotated`)
-Multipart request (`Authorization: Bearer {PARTLENS_API_KEY}`) containing `image` and `annotations.json`:
+### 7.2 PartLens Pre-Annotated Sample Export (`POST {PARTLENS_API_URL}/api/dataset/sample`)
+Beaker builds an **internal ingest payload** (persisted in `PartLensExportQueue.payload_json` for display & retry):
 ```json
 {
   "source": "beaker",
@@ -348,6 +348,24 @@ Multipart request (`Authorization: Bearer {PARTLENS_API_KEY}`) containing `image
   "bbox": null
 }
 ```
+Before sending, it is translated into the PartLens `SaveSampleRequest` JSON body (same format as the PartLens ingestion watcher), optionally with `Authorization: Bearer {PARTLENS_API_KEY}`:
+```json
+{
+  "image_base64": "data:image/jpeg;base64,…",
+  "boxes": [
+    {
+      "label": "IC_Module_ESP32",
+      "xmin": 0.21, "ymin": 0.14, "xmax": 0.78, "ymax": 0.83,
+      "confidence": 1.0,
+      "part_marking": "ESP32-WROOM-32D",
+      "footprint": "ESP32-WROOM-32"
+    }
+  ],
+  "split": "train",
+  "tags": ["needs-review", "beaker-import", "verified-by:admin"]
+}
+```
+`boxes` is empty when no bounding box was verified. The `needs-review` tag is always set so the sample lands in the PartLens review queue.
 
 ---
 

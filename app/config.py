@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     partlens_enabled: bool = Field(default=False, alias="PARTLENS_ENABLED")
     partlens_api_url: str = Field(default="http://partlens:8000", alias="PARTLENS_API_URL")
     partlens_api_key: str = Field(default="", alias="PARTLENS_API_KEY")
+    partlens_verify_ssl: bool = Field(default=True, alias="PARTLENS_VERIFY_SSL")
 
     # Distributors & Procurement (Sprint 3C, #18 / #31) — runtime-overridable via /admin
     digikey_client_id: str = Field(default="", alias="DIGIKEY_CLIENT_ID")
