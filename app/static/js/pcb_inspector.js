@@ -1919,7 +1919,13 @@
 
       deleteBox(idx) {
         if (this.isAnalyzing || idx === null || idx < 0 || idx >= this.components.length) return;
-        this.components.splice(idx, 1);
+        var removed = this.components.splice(idx, 1)[0];
+        if (removed) {
+          this._lastDeletedCompUndo = {
+            idx: idx,
+            comp: JSON.parse(JSON.stringify(removed)),
+          };
+        }
         if (this.components.length === 0) {
           this.selectedCompIdx = null;
           if (this.stageViewMode === "loupe") this.setStageViewMode("overview");
@@ -1927,6 +1933,19 @@
           this.selectedCompIdx = Math.min(idx, this.components.length - 1);
         }
         this.scheduleAutoSave();
+      },
+
+      undoDeleteBox() {
+        if (this.isAnalyzing || !this.canEdit || !this._lastDeletedCompUndo) return false;
+        var u = this._lastDeletedCompUndo;
+        var insertAt = Math.max(0, Math.min(u.idx, this.components.length));
+        this.components.splice(insertAt, 0, u.comp);
+        this.fullImageSelected = false;
+        this.selectedSilkIdx = null;
+        this.selectedCompIdx = insertAt;
+        this._lastDeletedCompUndo = null;
+        this.scheduleAutoSave();
+        return true;
       },
 
       setBoxStatus(status) {
@@ -2005,6 +2024,9 @@
       },
 
       isTypingTarget(el) {
+        if (typeof window.beakerIsTypingElement === "function") {
+          return window.beakerIsTypingElement(el);
+        }
         if (!el || !el.tagName) return false;
         var tag = el.tagName.toLowerCase();
         return (
@@ -2015,16 +2037,78 @@
         );
       },
 
+      isTypingFocused(evt) {
+        var active = typeof document !== "undefined" ? document.activeElement : null;
+        return this.isTypingTarget(active) || Boolean(evt && evt.target && this.isTypingTarget(evt.target));
+      },
+
       onWindowKeydown(evt) {
         if (!this.hasActiveBoard || this.isAnalyzing) return;
-        if (this.$refs && this.$refs.pcbFpDialog && this.$refs.pcbFpDialog.open) return;
-        if (evt.code === "Escape") {
-          if (this.drawBoxMode) this.drawBoxMode = false;
-          if (this.drawTraceMode) this.cancelTraceDraw();
-          if (this.pinSilkscreenMode) this.pinSilkscreenMode = false;
+        var isTyping = this.isTypingFocused(evt);
+        if (evt.code === "Escape" || evt.key === "Escape") {
+          if (this.drawBoxMode) {
+            evt.preventDefault();
+            this.drawBoxMode = false;
+            return;
+          }
+          if (this.drawTraceMode) {
+            evt.preventDefault();
+            this.cancelTraceDraw();
+            return;
+          }
+          if (this.pinSilkscreenMode) {
+            evt.preventDefault();
+            this.pinSilkscreenMode = false;
+            return;
+          }
+          if (this.$refs && this.$refs.pcbFpDialog && this.$refs.pcbFpDialog.open) {
+            evt.preventDefault();
+            this.closeFootprintCatalog();
+            return;
+          }
+          if (isTyping) {
+            if (document.activeElement && typeof document.activeElement.blur === "function") {
+              document.activeElement.blur();
+            }
+            return;
+          }
+          if (this.stageViewMode === "loupe") {
+            evt.preventDefault();
+            this.setStageViewMode("overview");
+            return;
+          }
+          if (!this.fullImageSelected && (this.selectedCompIdx !== null || this.selectedSilkIdx !== null)) {
+            evt.preventDefault();
+            this.selectFullBoardOverview();
+          }
           return;
         }
-        if (this.isTypingTarget(evt.target) || evt.metaKey || evt.ctrlKey) return;
+        if (this.$refs && this.$refs.pcbFpDialog && this.$refs.pcbFpDialog.open) return;
+        if (isTyping) return;
+        if ((evt.metaKey || evt.ctrlKey) && !evt.shiftKey && evt.key.toLowerCase() === "z") {
+          if (this.undoDeleteBox()) {
+            evt.preventDefault();
+          }
+          return;
+        }
+        if (evt.metaKey || evt.ctrlKey) return;
+        if (evt.key === "Delete" || evt.key === "Backspace") {
+          if (
+            this.canEdit &&
+            !this.fullImageSelected &&
+            this.selectedSilkIdx === null &&
+            this.selectedCompIdx !== null &&
+            this.selectedCompIdx >= 0 &&
+            this.selectedCompIdx < this.components.length &&
+            !this.drawBoxMode &&
+            !this.drawTraceMode &&
+            !this.pinSilkscreenMode
+          ) {
+            evt.preventDefault();
+            this.deleteBox(this.selectedCompIdx);
+          }
+          return;
+        }
         if (evt.code === "Space" || evt.key === " ") {
           if (evt.target && evt.target.tagName && evt.target.tagName.toLowerCase() !== "button") {
             evt.preventDefault();

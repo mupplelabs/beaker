@@ -20,6 +20,25 @@ window.beakerT = function beakerT(dottedKey, vars = {}) {
   return out;
 };
 
+window.beakerIsTypingElement = function beakerIsTypingElement(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toLowerCase();
+  return (
+    tag === "input" ||
+    tag === "textarea" ||
+    tag === "select" ||
+    Boolean(el.isContentEditable)
+  );
+};
+
+window.beakerIsTypingFocused = function beakerIsTypingFocused(evt) {
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  return (
+    window.beakerIsTypingElement(active) ||
+    Boolean(evt && evt.target && window.beakerIsTypingElement(evt.target))
+  );
+};
+
 window.resolveBeakerThemeState = function resolveBeakerThemeState(requestedMode) {
   const registry = window.BEAKER_THEMES || {};
   const adminDefault = window.BEAKER_DEFAULT_THEME || "system";
@@ -2145,15 +2164,10 @@ document.addEventListener("alpine:init", () => {
 
     onStageKeydown(event) {
       if (!event || (event.code !== "Space" && event.key !== " ")) return;
-      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
-      if (
-        tag === "input" ||
-        tag === "textarea" ||
-        tag === "select" ||
-        (event.target && event.target.isContentEditable)
-      ) {
+      if (window.beakerIsTypingFocused(event)) {
         return;
       }
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
       if (!this.spacePressed) {
         this.spacePressed = true;
       }
@@ -5857,6 +5871,13 @@ document.addEventListener("alpine:init", () => {
       const boxes = Array.isArray(src.boxes) ? src.boxes : [];
       if (boxes.length > 1) {
         const bIdx = this.activeBoxIndexFor(idx);
+        this._lastDeletedBoxUndo = {
+          itemUid: src.uid,
+          boxIdx: bIdx,
+          box: JSON.parse(JSON.stringify(boxes[bIdx])),
+          quantity: src.quantity,
+          quantityManualOverride: Boolean(src.quantityManualOverride),
+        };
         const remaining = boxes.filter((_, i) => i !== bIdx);
         src.boxes = remaining;
         if (!src.quantityManualOverride) {
@@ -5903,6 +5924,30 @@ document.addEventListener("alpine:init", () => {
         this.selectItem(nextIdx);
       }
       this.scheduleSaveState(true);
+    },
+
+    undoDeleteActiveBox() {
+      const u = this._lastDeletedBoxUndo;
+      if (!u) return false;
+      const itemIdx = this.items.findIndex((it) => it && it.uid === u.itemUid);
+      if (itemIdx < 0) return false;
+      const src = this.items[itemIdx];
+      if (!Array.isArray(src.boxes)) src.boxes = [];
+      const insertAt = Math.max(0, Math.min(u.boxIdx, src.boxes.length));
+      src.boxes.splice(insertAt, 0, u.box);
+      if (!src.quantityManualOverride) {
+        src.quantity = src.boxes.length;
+      }
+      this.boxCursorByUid = {
+        ...this.boxCursorByUid,
+        [src.uid]: insertAt,
+      };
+      this._lastDeletedBoxUndo = null;
+      this.fullImageSelected = false;
+      this.selectItem(itemIdx);
+      this.$nextTick(() => this.renderMacroCrop());
+      this.scheduleSaveState(true);
+      return true;
     },
 
     canAnalyzeCrop(idx) {
@@ -6848,9 +6893,59 @@ document.addEventListener("alpine:init", () => {
       if (this.isAiAnalyzing()) {
         return;
       }
-      if (event.key === "Escape" && this.drawBoxMode) {
-        event.preventDefault();
-        this.drawBoxMode = false;
+      const isTyping = window.beakerIsTypingFocused(event);
+
+      if (event.key === "Escape") {
+        if (this.drawBoxMode) {
+          event.preventDefault();
+          this.drawBoxMode = false;
+          return;
+        }
+        if (this.aiNoteOpen) {
+          event.preventDefault();
+          this.aiNoteOpen = false;
+          return;
+        }
+        if (this.$refs && this.$refs.fpDialog && this.$refs.fpDialog.open) {
+          event.preventDefault();
+          this.$refs.fpDialog.close();
+          return;
+        }
+        if (this.$refs && this.$refs.reanalyzeConfirmDialog && this.$refs.reanalyzeConfirmDialog.open) {
+          event.preventDefault();
+          this.$refs.reanalyzeConfirmDialog.close();
+          return;
+        }
+        if (isTyping) {
+          if (document.activeElement && typeof document.activeElement.blur === "function") {
+            document.activeElement.blur();
+          }
+          return;
+        }
+        if (this.stageViewMode === "loupe") {
+          event.preventDefault();
+          this.setStageViewMode("overview");
+          return;
+        }
+        if (!this.fullImageSelected && this.hasActiveBox(this.currentIndex)) {
+          event.preventDefault();
+          this.selectFullImageOverview();
+        }
+        return;
+      }
+
+      if (isTyping) {
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
+        if (this.undoDeleteActiveBox()) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey) {
         return;
       }
 
@@ -6865,18 +6960,6 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
-      if (
-        tag === "input" ||
-        tag === "textarea" ||
-        tag === "select" ||
-        (event.target && event.target.isContentEditable) ||
-        event.metaKey ||
-        event.ctrlKey
-      ) {
-        return;
-      }
-
       if (
         this.$refs &&
         ((this.$refs.fpDialog && this.$refs.fpDialog.open) ||
@@ -6885,6 +6968,7 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : "";
       if (event.code === "Space" || event.key === " ") {
         this.spacePressed = true;
         if (tag !== "button") {
@@ -6905,7 +6989,11 @@ document.addEventListener("alpine:init", () => {
       }
 
       if (event.key === "Delete" || event.key === "Backspace") {
-        if (this.hasActiveBox(this.currentIndex)) {
+        if (
+          !this.fullImageSelected &&
+          this.hasActiveBox(this.currentIndex) &&
+          this.itemBoxCount(this.currentIndex) > 1
+        ) {
           event.preventDefault();
           this.deleteActiveBox();
         }
@@ -10057,13 +10145,30 @@ document.addEventListener("alpine:init", () => {
         if (!this.canManage || !uid) return;
         const idx = this.editorBoxes.findIndex((b) => b.uid === uid);
         if (idx < 0) return;
-        this.editorBoxes.splice(idx, 1);
+        const [removed] = this.editorBoxes.splice(idx, 1);
+        if (removed) {
+          this._lastDeletedCabinetBoxUndo = {
+            idx,
+            box: JSON.parse(JSON.stringify(removed)),
+          };
+        }
         if (this.hoveredBoxUid === uid) this.hoveredBoxUid = "";
         if (this.selectedBoxUid === uid) {
           const next = this.editorBoxes[Math.min(idx, this.editorBoxes.length - 1)];
           this.selectedBoxUid = next ? next.uid : "";
         }
         this.markDirty();
+      },
+
+      undoDeleteCabinetBox() {
+        if (!this.canManage || !this._lastDeletedCabinetBoxUndo) return false;
+        const u = this._lastDeletedCabinetBoxUndo;
+        const insertAt = Math.max(0, Math.min(u.idx, this.editorBoxes.length));
+        this.editorBoxes.splice(insertAt, 0, u.box);
+        this.selectedBoxUid = u.box.uid || "";
+        this._lastDeletedCabinetBoxUndo = null;
+        this.markDirty();
+        return true;
       },
 
       deleteSelectedBox() {
@@ -10085,12 +10190,7 @@ document.addEventListener("alpine:init", () => {
 
       onFullscreenKeydown(evt) {
         if (!this.fullscreenOpen) return;
-        const tag = evt.target && evt.target.tagName ? evt.target.tagName.toUpperCase() : "";
-        const isInput =
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          Boolean(evt.target && evt.target.isContentEditable);
+        const isInput = window.beakerIsTypingFocused(evt);
 
         if (evt.key === "Escape") {
           if (this.regionGridPopover.open) {
@@ -10098,13 +10198,25 @@ document.addEventListener("alpine:init", () => {
             this.cancelRegionGridPopover();
             return;
           }
+          if (this.tool === "draw" || this.tool === "grid") {
+            evt.preventDefault();
+            this.setTool("select");
+            return;
+          }
           if (this.pendingAssignChildId) {
             evt.preventDefault();
             this.pendingAssignChildId = "";
             return;
           }
-          if (isInput && evt.target && typeof evt.target.blur === "function") {
-            evt.target.blur();
+          if (isInput) {
+            if (document.activeElement && typeof document.activeElement.blur === "function") {
+              document.activeElement.blur();
+            }
+            return;
+          }
+          if (this.selectedBoxUid) {
+            evt.preventDefault();
+            this.selectedBoxUid = "";
             return;
           }
           if (!this.isDirty && !this.saving) {
@@ -10123,6 +10235,13 @@ document.addEventListener("alpine:init", () => {
         }
 
         if (!this.canManage) return;
+
+        if ((evt.metaKey || evt.ctrlKey) && !evt.shiftKey && evt.key.toLowerCase() === "z") {
+          if (this.undoDeleteCabinetBox()) {
+            evt.preventDefault();
+          }
+          return;
+        }
 
         if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "d") {
           if (this.activeBox) {
