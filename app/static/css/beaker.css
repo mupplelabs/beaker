@@ -12209,6 +12209,7 @@ body.kiosk-mode .wiki-more-item {
   margin-block: 3px;
 }
 
+.beaker-confirm-inline,
 .wiki-delete-confirm-bar {
   display: flex;
   align-items: center;
@@ -12221,6 +12222,21 @@ body.kiosk-mode .wiki-more-item {
   border-radius: var(--radius-sm, 8px);
   background: rgba(239, 68, 68, 0.1);
   font-size: 0.86rem;
+  color: var(--text-primary);
+}
+
+.beaker-confirm-inline--compact {
+  padding: 10px 12px;
+  margin: 10px 14px 0;
+  margin-bottom: 0;
+  font-size: 0.82rem;
+}
+
+.beaker-confirm-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .wiki-prose {
@@ -18338,4 +18354,78 @@ body.kiosk-mode .assistant-chip {
     bottom: 72px;
     left: 12px;
   }
+}
+
+/* Global Confirmation Dialog & Mobile Bottom-Sheet */
+.beaker-confirm-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.35));
+}
+
+.beaker-confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.beaker-confirm-body {
+  padding: 20px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.beaker-confirm-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-bright);
+  line-height: 1.3;
+}
+
+.beaker-confirm-message {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+.beaker-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.beaker-confirm-actions .btn {
+  min-block-size: var(--touch-min, 38px);
+}
+
+.beaker-confirm-actions .btn[hidden] {
+  display: none;
+}
+
+.beaker-confirm-dialog--sheet {
+  width: 100%;
+  max-width: 100%;
+  margin: auto 0 0 0;
+  border-radius: 16px 16px 0 0;
+  border-bottom: none;
+}
+
+.beaker-confirm-dialog--sheet .beaker-confirm-actions {
+  flex-direction: column-reverse;
+  align-items: stretch;
+}
+
+.beaker-confirm-dialog--sheet .beaker-confirm-actions .btn {
+  width: 100%;
+  min-block-size: 48px;
+  justify-content: center;
 }

@@ -180,12 +180,12 @@
       <div
         x-show="deleteConfirmOpen"
         x-cloak
-        class="wiki-delete-confirm-bar"
+        class="beaker-confirm-inline wiki-delete-confirm-bar"
         role="alertdialog"
         aria-label="{{ t('wiki.delete_confirm_title') }}"
       >
         <span>{{ t("wiki.delete_confirm_msg", title=active_page.title, slug=active_page.slug) }}</span>
-        <div style="display: inline-flex; gap: 8px;">
+        <div class="beaker-confirm-inline-actions">
           <button type="button" class="btn" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
           <form action="/wiki/{{ active_page.slug }}/delete" method="POST" style="margin: 0;">
             <button type="submit" class="btn btn-danger">{{ t("wiki.delete_confirm_btn") }}</button>

@@ -103,6 +103,7 @@
   <script src="/static/vendor/html5-qrcode.min.js" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
   <script src="/static/js/studio_canvas.js?v=1" defer></script>
+  <script src="/static/js/beaker_confirm.js?v=1" defer></script>
   <script src="/static/js/beaker.js?v=70" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/js/pcb_inspector.js?v=7" defer></script>
@@ -1217,6 +1218,24 @@
       onclick="window.restoreBeakerGlobalError && window.restoreBeakerGlobalError()"
     ><span aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span> <span class="telemetry-fallback-label-desktop" data-global-error-chip-desktop>{{ t("capture.fallback_statusbar") }}</span><span class="telemetry-fallback-label-mobile" data-global-error-chip-mobile>{{ t("capture.fallback_statusbar_compact") }}</span></button>
   </div>
+
+  <!-- Global Confirmation Modal / Mobile Bottom-Sheet -->
+  <dialog
+    id="beaker-confirm-dialog"
+    class="kiosk-dialog beaker-confirm-dialog"
+    aria-labelledby="beaker-confirm-title"
+    aria-describedby="beaker-confirm-message"
+  >
+    <div class="beaker-confirm-body">
+      <h2 id="beaker-confirm-title" class="beaker-confirm-title"></h2>
+      <p id="beaker-confirm-message" class="beaker-confirm-message"></p>
+      <div class="beaker-confirm-actions">
+        <button type="button" id="beaker-confirm-cancel" class="btn btn-secondary"></button>
+        <button type="button" id="beaker-confirm-alt" class="btn btn-secondary" hidden></button>
+        <button type="button" id="beaker-confirm-ok" class="btn btn-primary"></button>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Global 403 Forbidden / RBAC Error Toast Region -->
   <div

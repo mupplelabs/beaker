@@ -267,7 +267,7 @@
                 action="/projects/{{ project.id }}/checkout"
                 method="POST"
                 id="project-checkout-form"
-                onsubmit="return window.confirm(window.beakerT ? window.beakerT('projects.checkout_confirm', { name: {{ project.name | tojson | forceescape }} }) : {{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }});"
+                onsubmit="event.preventDefault(); const form = this; const msg = window.beakerT ? window.beakerT('projects.checkout_confirm', { name: {{ project.name | tojson | forceescape }} }) : {{ t('projects.checkout_confirm', name=project.name) | tojson | forceescape }}; const okLabel = window.beakerT ? window.beakerT('projects.checkout_btn') : {{ t('projects.checkout_btn') | tojson | forceescape }}; (window.beakerConfirm ? window.beakerConfirm({ message: msg, confirmText: okLabel }) : Promise.resolve(window.confirm(msg))).then(function(ok) { if (ok) form.submit(); });"
                 style="margin: 0; display: inline-flex; gap: 10px; align-items: center; flex-wrap: wrap;"
               >
                 {% if can_trigger_hardware and hw_capable_bin_count %}
@@ -742,38 +742,63 @@
                   id="project-public-visibility-switch"
                   aria-label="{{ t('projects.danger_visibility_title') }}"
                   {% if proj_vis == "public" %}checked{% endif %}
-                  onchange="const msg = window.beakerT ? window.beakerT('{{ vis_confirm_key }}', { name: {{ project.name | tojson | forceescape }} }) : {{ vis_confirm_msg | tojson | forceescape }}; if (!window.confirm(msg)) { this.checked = !this.checked; return false; } document.getElementById('project-visibility-input').value = this.checked ? 'public' : 'private'; this.form.submit();"
+                  onchange="const el = this; const msg = window.beakerT ? window.beakerT('{{ vis_confirm_key }}', { name: {{ project.name | tojson | forceescape }} }) : {{ vis_confirm_msg | tojson | forceescape }}; (window.beakerConfirm ? window.beakerConfirm({ message: msg, tone: 'danger' }) : Promise.resolve(window.confirm(msg))).then(function(ok) { if (!ok) { el.checked = !el.checked; return; } document.getElementById('project-visibility-input').value = el.checked ? 'public' : 'private'; el.form.submit(); });"
                 >
                 <span class="settings-switch-track" aria-hidden="true"></span>
               </label>
             </form>
           </div>
 
-          <div class="project-danger-row" data-testid="danger-zone-delete-row">
-            <div style="min-inline-size: 200px; flex: 1 1 260px;">
-              <strong style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px;">
-                {{ t("projects.danger_delete_title") }}
-              </strong>
-              <span style="font-size: 0.8rem; color: var(--text-secondary);">
-                {{ t("projects.danger_delete_desc") }}
-              </span>
-            </div>
-            <form
-              action="/projects/{{ project.id }}/delete"
-              method="POST"
-              id="project-delete-form"
-              style="margin: 0;"
-              onsubmit="return window.confirm(window.beakerT ? window.beakerT('projects.delete_confirm', { name: {{ project.name | tojson | forceescape }} }) : {{ t('projects.delete_confirm', name=project.name) | tojson | forceescape }});"
-            >
+          <div x-data="{ deleteConfirmOpen: false }" data-testid="danger-zone-delete-row">
+            <div class="project-danger-row">
+              <div style="min-inline-size: 200px; flex: 1 1 260px;">
+                <strong style="display: block; font-weight: 600; font-size: 0.86rem; color: var(--text-bright); margin-bottom: 2px;">
+                  {{ t("projects.danger_delete_title") }}
+                </strong>
+                <span style="font-size: 0.8rem; color: var(--text-secondary);">
+                  {{ t("projects.danger_delete_desc") }}
+                </span>
+              </div>
               <button
-                type="submit"
+                type="button"
                 class="btn btn-danger"
                 id="project-delete-btn"
                 style="min-block-size: var(--touch-min); white-space: nowrap;"
+                @click="deleteConfirmOpen = true"
+                x-show="!deleteConfirmOpen"
               >
                 {{ t("projects.danger_delete_btn") }}
               </button>
-            </form>
+            </div>
+            <div
+              x-show="deleteConfirmOpen"
+              x-cloak
+              class="beaker-confirm-inline"
+              style="margin-top: 12px; margin-bottom: 0;"
+              role="alertdialog"
+              aria-label="{{ t('projects.danger_delete_title') }}"
+              data-testid="project-delete-confirm-banner"
+            >
+              <span>{{ t("projects.delete_confirm", name=project.name) }}</span>
+              <div class="beaker-confirm-inline-actions">
+                <button type="button" class="btn" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
+                <form
+                  action="/projects/{{ project.id }}/delete"
+                  method="POST"
+                  id="project-delete-form"
+                  style="margin: 0;"
+                >
+                  <button
+                    type="submit"
+                    class="btn btn-danger"
+                    id="project-delete-confirm-btn"
+                    style="min-block-size: var(--touch-min); white-space: nowrap;"
+                  >
+                    {{ t("projects.danger_delete_btn") }}
+                  </button>
+                </form>
+              </div>
+            </div>
           </div>
         </section>
       {% endif %}

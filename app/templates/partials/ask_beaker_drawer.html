@@ -36,8 +36,8 @@
         x-show="messages.length > 0"
         x-cloak
         :disabled="sending"
-        data-confirm-msg="{{ t('assistant.clear_chat_confirm') }}"
-        @click="clearChat($el.dataset.confirmMsg)"
+        @click="clearConfirmOpen = !clearConfirmOpen"
+        :aria-expanded="clearConfirmOpen ? 'true' : 'false'"
         title="{{ t('assistant.clear_chat') }}"
         aria-label="{{ t('assistant.clear_chat') }}"
         data-testid="assistant-clear-history-btn"

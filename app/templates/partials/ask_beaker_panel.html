@@ -26,8 +26,8 @@
       <button
         type="button"
         class="btn btn-icon-compact wb-touch-btn-icon"
-        data-confirm-msg="{{ t('assistant.clear_chat_confirm') }}"
-        @click="clearChat($el.dataset.confirmMsg)"
+        @click="clearConfirmOpen = !clearConfirmOpen"
+        :aria-expanded="clearConfirmOpen ? 'true' : 'false'"
         x-show="messages.length > 0"
         :disabled="sending"
         title="{{ t('assistant.clear_chat') }}"
@@ -36,6 +36,27 @@
         {{ icon("trash", size=15) }}
       </button>
     {% endif %}
+  </div>
+
+  <div
+    x-show="clearConfirmOpen && messages.length > 0"
+    x-cloak
+    class="beaker-confirm-inline beaker-confirm-inline--compact"
+    role="alertdialog"
+    aria-label="{{ t('assistant.clear_chat') }}"
+    data-testid="assistant-clear-confirm-banner"
+  >
+    <span>{{ t("assistant.clear_chat_confirm") }}</span>
+    <div class="beaker-confirm-inline-actions">
+      <button type="button" class="btn btn-sm" @click="clearConfirmOpen = false">{{ t("common.cancel") }}</button>
+      <button
+        type="button"
+        class="btn btn-sm btn-danger"
+        :disabled="sending"
+        data-testid="assistant-clear-confirm-btn"
+        @click="clearChat(false)"
+      >{{ t("assistant.clear_chat") }}</button>
+    </div>
   </div>
 
   <div class="assistant-messages" x-ref="scrollBox">

@@ -1774,7 +1774,18 @@
       },
 
       async deleteSavedAnalysis(id) {
-        if (!window.confirm("Delete saved PCB analysis #" + id + "?")) return;
+        const confirmed =
+          typeof window.beakerConfirm === "function"
+            ? await window.beakerConfirm({
+                message: "Delete saved PCB analysis #" + id + "?",
+                confirmText:
+                  typeof window.beakerT === "function" && window.beakerT("common.delete") !== "common.delete"
+                    ? window.beakerT("common.delete")
+                    : "Delete",
+                tone: "danger",
+              })
+            : window.confirm("Delete saved PCB analysis #" + id + "?");
+        if (!confirmed) return;
         try {
           var resp = await fetch("/api/pcb-inspector/analyses/" + id, { method: "DELETE" });
           if (resp.ok) {

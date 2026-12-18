@@ -13524,6 +13524,7 @@ document.addEventListener("alpine:init", () => {
     messages: [],
     draft: "",
     sending: false,
+    clearConfirmOpen: false,
     historyLoaded: false,
     historyLoading: false,
     loadedForUser: null,
@@ -13658,6 +13659,12 @@ document.addEventListener("alpine:init", () => {
     get historyLoading() {
       return sharedAssistantStore.historyLoading;
     },
+    get clearConfirmOpen() {
+      return sharedAssistantStore.clearConfirmOpen;
+    },
+    set clearConfirmOpen(val) {
+      sharedAssistantStore.clearConfirmOpen = Boolean(val);
+    },
 
     loadHistory(opts = {}) {
       return ensureAssistantHistoryLoaded(opts);
@@ -13677,13 +13684,19 @@ document.addEventListener("alpine:init", () => {
 
     async clearChat(confirmMsg) {
       if (this.sending) return false;
-      if (
-        confirmMsg !== false &&
-        typeof window !== "undefined" &&
-        typeof window.confirm === "function"
-      ) {
+      if (confirmMsg !== false && typeof window !== "undefined") {
         const promptText = String(confirmMsg || "").trim() || "Delete chat history?";
-        if (!window.confirm(promptText)) {
+        const confirmLabel =
+          typeof window.beakerT === "function" && window.beakerT("assistant.clear_chat") !== "assistant.clear_chat"
+            ? window.beakerT("assistant.clear_chat")
+            : "Clear chat";
+        const confirmed =
+          typeof window.beakerConfirm === "function"
+            ? await window.beakerConfirm({ message: promptText, confirmText: confirmLabel, tone: "danger" })
+            : typeof window.confirm === "function"
+              ? window.confirm(promptText)
+              : true;
+        if (!confirmed) {
           return false;
         }
       }
@@ -13699,6 +13712,7 @@ document.addEventListener("alpine:init", () => {
         return false;
       }
       sharedAssistantStore.messages.splice(0, sharedAssistantStore.messages.length);
+      sharedAssistantStore.clearConfirmOpen = false;
       this.draft = "";
       return true;
     },
