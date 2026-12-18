@@ -42,8 +42,9 @@ def test_capture_review_keyboard_shortcuts_and_single_box_delete_guard() -> None
     assert 'this.stageViewMode === "loupe"' in block
     assert "this.selectFullImageOverview()" in block
 
-    # Delete/Backspace ignores single-box items (only deletes when itemBoxCount > 1)
-    assert "this.itemBoxCount(this.currentIndex) > 1" in block
+    # Delete/Backspace deletes active box (multi-box or single-box) & supports 1-step undo
+    assert '"Delete"' in block and '"Backspace"' in block
+    assert "this.deleteActiveBox()" in block
     assert "this.undoDeleteActiveBox()" in block
 
 

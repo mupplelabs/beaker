@@ -6989,11 +6989,7 @@ document.addEventListener("alpine:init", () => {
       }
 
       if (event.key === "Delete" || event.key === "Backspace") {
-        if (
-          !this.fullImageSelected &&
-          this.hasActiveBox(this.currentIndex) &&
-          this.itemBoxCount(this.currentIndex) > 1
-        ) {
+        if (!this.fullImageSelected && this.hasActiveBox(this.currentIndex)) {
           event.preventDefault();
           this.deleteActiveBox();
         }
