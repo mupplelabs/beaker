@@ -1,0 +1,176 @@
+/*
+ * @theme-name: Home Computer '88
+ * @base: dark
+ * @app-logo: /custom-themes/assets/retro-beaker-logo.svg
+ * @favicon: /custom-themes/assets/retro-beaker-favicon.svg
+ * @apple-touch-icon: /custom-themes/assets/retro-beaker-touch-180.png
+ */
+
+/* =========================================================================
+   Home Computer '88 — Inspired by Amiga Workbench 1.3/2.0, C64 & CRT Monitors
+   Crisp Cobalt-Navy Surfaces, Workbench Orange + Phosphor Green, 3D Bevels
+   ========================================================================= */
+
+:root {
+  /* Core Custom-Theme Token Overrides */
+  --bg-canvas: #08152e;
+  --bg-surface: #10244a;
+  --bg-surface-elevated: #173263;
+  --bg-surface-hover: #204280;
+  --bg-input: #050d1f;
+
+  --border-subtle: #3d6cb9;
+  --border-default: #3d6cb9;
+  --border-strong: #8cb4ff;
+
+  --text-heading: #ffffff;
+  --text-primary: #dbeafe;
+  --text-muted: #93b4e8;
+
+  /* Iconic Amiga Workbench Orange primary CTA + CRT Phosphor Green status */
+  --btn-primary-bg: #ff8800;
+  --btn-primary-fg: #050d1f;
+  --btn-primary-hover: #ff9e2c;
+  --accent-primary: #ff8800;
+  --accent-primary-hover: #ff9e2c;
+  --accent-primary-muted: rgba(255, 136, 0, 0.2);
+
+  --accent: #33ff66;
+  --accent-muted: rgba(51, 255, 102, 0.16);
+  --emerald: #33ff66;
+  --cyan: #5ce1e6;
+  --amber: #ffcc00;
+  --amber-muted: rgba(255, 204, 0, 0.18);
+  --amber-text: #ffe066;
+  --rose: #ff4d6d;
+  --rose-muted: rgba(255, 77, 109, 0.2);
+  --danger: #ff6b85;
+  --danger-soft: rgba(255, 107, 133, 0.18);
+  --stage-well-bg: #040a17;
+
+  /* High-contrast cool CRT paper badge for dark-line KiCad footprints & package chips */
+  --footprint-bg: #eef4ff;
+  --footprint-fg: #08152e;
+  --footprint-border: #7aa7ff;
+  --footprint-badge-bg: #eef4ff;
+  --footprint-badge-border: #7aa7ff;
+  --footprint-badge-fg: #08152e;
+
+  /* Squared 8-bit / 16-bit window geometry & full monospace UI font */
+  --font-sans: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
+  --radius-sm: 0px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-full: 2px;
+
+  /* Classic 16-bit Motif / Workbench 3D bevel shadow */
+  --shadow-card:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.24),
+    inset -1px -1px 0 rgba(3, 8, 20, 0.85),
+    3px 3px 0 rgba(2, 6, 16, 0.7);
+  --shadow-popover:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.28),
+    inset -1px -1px 0 rgba(3, 8, 20, 0.9),
+    5px 5px 0 rgba(2, 6, 16, 0.85);
+}
+
+/* Ultra-subtle CRT scanline overlay (non-blocking, preserves crisp text contrast) */
+[data-custom-theme="home-computer-88"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.015) 0px,
+    rgba(255, 255, 255, 0.015) 1px,
+    rgba(0, 0, 0, 0.09) 1px,
+    rgba(0, 0, 0, 0.09) 3px
+  );
+}
+
+/* Workbench Titlebar Strip & 3D Beveled Controls */
+[data-custom-theme="home-computer-88"] .app-topbar {
+  background: linear-gradient(180deg, #1b3b75 0%, #10244a 100%);
+  border-bottom: 2px solid #8cb4ff;
+  box-shadow: 0 2px 0 #040a17;
+}
+
+[data-custom-theme="home-computer-88"] .brand-wordmark {
+  color: #ffffff;
+  letter-spacing: 0.08em;
+  text-shadow: 2px 2px 0 #040a17;
+}
+
+[data-custom-theme="home-computer-88"] .app-sidebar {
+  border-right: 2px solid #3d6cb9;
+  background: #0c1d3d;
+}
+
+[data-custom-theme="home-computer-88"] .sidebar-link.is-active {
+  background: #ff8800;
+  color: #050d1f;
+  border-color: #ffd08a;
+  font-weight: 800;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.55),
+    inset -1px -1px 0 rgba(0, 0, 0, 0.55);
+}
+
+[data-custom-theme="home-computer-88"] .panel,
+[data-custom-theme="home-computer-88"] .kpi-card {
+  border-width: 2px;
+  box-shadow: var(--shadow-card);
+}
+
+[data-custom-theme="home-computer-88"] .kpi-value {
+  color: #33ff66;
+  text-shadow: 0 0 8px rgba(51, 255, 102, 0.25);
+}
+
+[data-custom-theme="home-computer-88"] .btn {
+  border-width: 2px;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.26),
+    inset -1px -1px 0 rgba(3, 8, 20, 0.8),
+    2px 2px 0 rgba(2, 6, 16, 0.65);
+}
+
+[data-custom-theme="home-computer-88"] .btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow:
+    inset 1px 1px 0 rgba(3, 8, 20, 0.85),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.2);
+}
+
+[data-custom-theme="home-computer-88"] .btn-primary {
+  background: #ff8800;
+  border-color: #ffc266;
+  color: #050d1f;
+  font-weight: 800;
+}
+
+[data-custom-theme="home-computer-88"] .btn-primary:hover:not(:disabled) {
+  background: #ffa033;
+  border-color: #ffe0b2;
+  color: #050d1f;
+}
+
+[data-custom-theme="home-computer-88"] .btn-accent {
+  background: #0b5d2a;
+  border-color: #33ff66;
+  color: #eafff0;
+}
+
+[data-custom-theme="home-computer-88"] input[type="text"],
+[data-custom-theme="home-computer-88"] input[type="password"],
+[data-custom-theme="home-computer-88"] input[type="number"],
+[data-custom-theme="home-computer-88"] input[type="search"],
+[data-custom-theme="home-computer-88"] input[type="url"],
+[data-custom-theme="home-computer-88"] select,
+[data-custom-theme="home-computer-88"] textarea {
+  border-width: 2px;
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.65);
+}

@@ -1,0 +1,202 @@
+/*
+ * @theme-name: IBM AS/400 (5250)
+ * @base: dark
+ * @app-logo: /custom-themes/assets/as400-beaker-logo.svg
+ * @favicon: /custom-themes/assets/as400-beaker-favicon.svg
+ * @apple-touch-icon: /custom-themes/assets/as400-beaker-touch-180.png
+ */
+
+/* =========================================================================
+   IBM AS/400 (OS/400 5250 Display Station — InfoWindow II 3477)
+   Authentic 5250 7-Color Attribute Palette:
+     - Pitch-Black CRT Phosphor Screen (#020503 / #060e07)
+     - Normal Green (X'20'):         #33e050
+     - High-Intensity White (X'22'): #f2fff5
+     - Turquoise / Cyan (X'30'):     #34e2e2 (column headers & MPNs)
+     - Yellow (X'32'):               #ffe14d (warnings & function callouts)
+     - Pink / Alert Red (X'28'):     #ff5577 (errors & destructive actions)
+     - Reverse-Image Green (X'21'):  #33e050 bg / #020803 fg (active & Enter)
+   ========================================================================= */
+
+:root {
+  /* Core 5250 CRT Surfaces */
+  --bg-canvas: #020503;
+  --bg-surface: #050c06;
+  --bg-surface-elevated: #09140b;
+  --bg-surface-hover: #0f2213;
+  --bg-input: #010302;
+  --bg-primary: var(--bg-surface);
+  --bg-secondary: var(--bg-surface-elevated);
+
+  /* Crisp 1px Terminal Box-Drawing Rules */
+  --border-subtle: #194d23;
+  --border-default: #194d23;
+  --border-faint: #194d23;
+  --border-strong: #33e050;
+
+  /* 5250 Character Attribute Colors */
+  --text-heading: #f2fff5;
+  --text-primary: #33e050;
+  --text-muted: #249e3b;
+
+  /* Reverse-Video Phosphor Green Primary Action (5250 X'21' Selection) */
+  --btn-primary-bg: #33e050;
+  --btn-primary-fg: #020803;
+  --btn-primary-hover: #52f06d;
+  --btn-primary-border: #33e050;
+
+  /* Turquoise (X'30') Interactive Accent + P1 Green Status */
+  --accent-primary: #34e2e2;
+  --accent-primary-hover: #67f2f2;
+  --accent-primary-muted: rgba(52, 226, 226, 0.14);
+
+  --accent: #33e050;
+  --accent-muted: rgba(51, 224, 80, 0.15);
+  --accent-soft: rgba(51, 224, 80, 0.16);
+  --emerald: #33e050;
+  --cyan: #34e2e2;
+  --amber: #ffe14d;
+  --amber-muted: rgba(255, 225, 77, 0.15);
+  --amber-text: #ffe14d;
+  --rose: #ff5577;
+  --rose-muted: rgba(255, 85, 119, 0.16);
+  --danger: #ff5577;
+  --danger-soft: rgba(255, 85, 119, 0.16);
+  --stage-well-bg: #010302;
+
+  /* High-Contrast Phosphor-Paper Badge for Dark-Line KiCad Footprints */
+  --footprint-bg: #dcfce2;
+  --footprint-fg: #031407;
+  --footprint-border: #33e050;
+  --footprint-badge-bg: #dcfce2;
+  --footprint-badge-border: #33e050;
+  --footprint-badge-fg: #031407;
+
+  /* Offline-Bundled IBM Plex Mono across UI & Technical Fields */
+  --font-sans: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Strict 80x24 Character-Cell Zero-Radius Geometry */
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-full: 0px;
+
+  /* Flat Terminal Box Framing (Zero Soft Drop-Blur) */
+  --shadow-card: none;
+  --shadow-popover: 0 0 0 1px #33e050, 4px 4px 0 rgba(0, 0, 0, 0.92);
+
+  scrollbar-color: #1e6b2e #050c06;
+}
+
+/* Subtle P1 Phosphor CRT Scanlines */
+[data-custom-theme="ibm-as400-5250"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(51, 224, 80, 0.018) 0px,
+    rgba(51, 224, 80, 0.018) 1px,
+    rgba(0, 0, 0, 0.13) 1px,
+    rgba(0, 0, 0, 0.13) 3px
+  );
+}
+
+/* OS/400 Top System Header Bar with Turquoise 5250 Status Rule */
+[data-custom-theme="ibm-as400-5250"] .app-topbar {
+  background: #030804;
+  border-bottom: 1px solid #34e2e2;
+}
+
+[data-custom-theme="ibm-as400-5250"] .brand-wordmark {
+  color: #f2fff5;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* 5250 Left Menu Panel & Reverse-Video Active Menu Selection (X'21') */
+[data-custom-theme="ibm-as400-5250"] .app-sidebar {
+  background: #030804;
+  border-right: 1px solid #194d23;
+}
+
+[data-custom-theme="ibm-as400-5250"] .sidebar-section-label {
+  color: #34e2e2;
+  letter-spacing: 0.1em;
+}
+
+[data-custom-theme="ibm-as400-5250"] .sidebar-link.is-active {
+  background: #33e050;
+  color: #020803;
+  border-color: #33e050;
+  font-weight: 700;
+}
+
+[data-custom-theme="ibm-as400-5250"] .sidebar-link.is-active svg {
+  color: #020803;
+}
+
+/* Subfile Table Column Headers in Authentic 5250 Turquoise (X'30') + Bottom Rule */
+[data-custom-theme="ibm-as400-5250"] th {
+  color: #34e2e2;
+  border-bottom: 1px solid #34e2e2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* High-Intensity White Screen Headings & KPI Readouts */
+[data-custom-theme="ibm-as400-5250"] h1,
+[data-custom-theme="ibm-as400-5250"] h2,
+[data-custom-theme="ibm-as400-5250"] .kpi-value {
+  color: #f2fff5;
+  text-shadow: 0 0 8px rgba(51, 224, 80, 0.22);
+}
+
+[data-custom-theme="ibm-as400-5250"] .kpi-label {
+  color: #34e2e2;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+/* Classic 5250 Unprotected Input Fields: Dark Cell with Bright Green Underline */
+[data-custom-theme="ibm-as400-5250"] input[type="text"],
+[data-custom-theme="ibm-as400-5250"] input[type="password"],
+[data-custom-theme="ibm-as400-5250"] input[type="number"],
+[data-custom-theme="ibm-as400-5250"] input[type="search"],
+[data-custom-theme="ibm-as400-5250"] input[type="url"],
+[data-custom-theme="ibm-as400-5250"] select,
+[data-custom-theme="ibm-as400-5250"] textarea {
+  background: #010402;
+  color: #f2fff5;
+  border: 1px solid #143d1c;
+  border-bottom: 2px solid #33e050;
+}
+
+[data-custom-theme="ibm-as400-5250"] input:focus,
+[data-custom-theme="ibm-as400-5250"] select:focus,
+[data-custom-theme="ibm-as400-5250"] textarea:focus {
+  outline: 1px solid #34e2e2;
+  border-bottom-color: #34e2e2;
+  background: #041006;
+}
+
+/* Reverse-Video & Function-Key Style Buttons */
+[data-custom-theme="ibm-as400-5250"] .btn {
+  letter-spacing: 0.03em;
+}
+
+[data-custom-theme="ibm-as400-5250"] .btn-primary {
+  background: #33e050;
+  border-color: #33e050;
+  color: #020803;
+  font-weight: 700;
+}
+
+[data-custom-theme="ibm-as400-5250"] .btn-primary:hover:not(:disabled) {
+  background: #5ef278;
+  border-color: #5ef278;
+  color: #020803;
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" shape-rendering="crispEdges">
+  <!-- Classic 80s/90s Beveled CRT Monitor Frame -->
+  <rect x="1" y="1" width="34" height="34" fill="#173163" stroke="#7AA7FF" stroke-width="2"/>
+  <path d="M2 34H34V2" stroke="#060E20" stroke-width="2"/>
+  <!-- Inner Dark Phosphor CRT Screen -->
+  <rect x="5" y="5" width="26" height="24" fill="#050D1D" stroke="#3D6CB9" stroke-width="1.5"/>
+  <!-- Pixel/Vector Erlenmeyer Flask in Phosphor Green & Amiga Workbench Orange -->
+  <path d="M14 8H22M16 8V14L10 24H26L20 14V8" stroke="#33FF66" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M12.5 20H23.5" stroke="#FF8800" stroke-width="2.2"/>
+  <rect x="16" y="17" width="2" height="2" fill="#FFCC00"/>
+  <rect x="19" y="21" width="2" height="2" fill="#33FF66"/>
+  <!-- Monitor Power LED -->
+  <rect x="27" y="31" width="4" height="2" fill="#FF8800"/>
+</svg>

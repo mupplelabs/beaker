@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" shape-rendering="crispEdges">
+  <!-- IBM InfoWindow 3477 / 5250 Terminal Housing -->
+  <rect x="1" y="1" width="34" height="34" fill="#061108" stroke="#33E050" stroke-width="1.5"/>
+  <!-- Top 5250 System Status Rule in Turquoise (X'30') -->
+  <rect x="4" y="4" width="28" height="2" fill="#34E2E2"/>
+  <!-- Pitch-Black P1 Green Phosphor CRT Screen -->
+  <rect x="4" y="7" width="28" height="22" fill="#010402" stroke="#1E6B2E" stroke-width="1"/>
+  <!-- 5250 Command Line Prompt '===>' + Phosphor Flask -->
+  <path d="M7 25H12" stroke="#34E2E2" stroke-width="1.5"/>
+  <path d="M15 10H23M17 10V15L12 24H26L21 15V10" stroke="#33E050" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M14.5 20H23.5" stroke="#FFE14D" stroke-width="1.75"/>
+  <!-- 5250 Block Cursor & Online Indicator -->
+  <rect x="27" y="23" width="3" height="4" fill="#33E050"/>
+  <rect x="5" y="31" width="6" height="2" fill="#34E2E2"/>
+  <rect x="27" y="31" width="4" height="2" fill="#33E050"/>
+</svg>
