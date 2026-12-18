@@ -321,7 +321,7 @@ window.formatBeakerForbiddenMessage = function formatBeakerForbiddenMessage(deta
   return "Access denied (403): read-only access active";
 };
 
-window.resetBeakerLoadingStates = function resetBeakerLoadingStates() {
+window.resetBeakerLoadingStates = function resetBeakerLoadingStates(options = {}) {
   if (typeof document !== "undefined") {
     if (document.body && typeof document.body.dispatchEvent === "function") {
       document.body.dispatchEvent(
@@ -334,14 +334,138 @@ window.resetBeakerLoadingStates = function resetBeakerLoadingStates() {
     if (typeof document.querySelectorAll === "function") {
       document.querySelectorAll(".htmx-request").forEach((el) => {
         if (el && el.classList) el.classList.remove("htmx-request");
+        if (el && "disabled" in el && el.disabled) el.disabled = false;
+      });
+      document.querySelectorAll("[data-htmx-disabled], button.is-loading, .is-submitting").forEach((el) => {
+        if (el && el.classList) {
+          el.classList.remove("is-submitting");
+          el.classList.remove("is-loading");
+        }
+        if (el && typeof el.removeAttribute === "function") {
+          el.removeAttribute("data-htmx-disabled");
+          el.removeAttribute("disabled");
+        }
+        if (el && "disabled" in el) {
+          el.disabled = false;
+        }
       });
       document.querySelectorAll(".capture-dropzone.is-submitting").forEach((el) => {
         if (el && el.classList) el.classList.remove("is-submitting");
       });
     }
   }
-  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+  if (options.dispatchForbidden !== false && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
     window.dispatchEvent(new CustomEvent("beaker:forbidden"));
+  }
+};
+
+window.showBeakerGlobalErrorBanner = function showBeakerGlobalErrorBanner(opts = {}) {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return null;
+  const slot = document.getElementById("global-error-banner-slot");
+  if (!slot || typeof document.createElement !== "function") return null;
+
+  const status = Number(opts.status || 500);
+  const errorType = opts.errorType === "client_error" && status < 500 ? "client_error" : "system_error";
+  const code = String(opts.code || (errorType === "system_error" ? `HTTP_${status}` : "CLIENT_ERROR"));
+  const message = String(opts.message || (errorType === "system_error" ? "System error occurred" : "Request failed"));
+  const detail = String(opts.detail || "").trim();
+  const ignoreLabel =
+    (typeof window.beakerT === "function" && window.beakerT("capture.fallback_ignore_btn")) || "Ignore";
+
+  const banner = document.createElement("div");
+  banner.id = "global-error-banner";
+  banner.className = `alert-banner ${errorType === "system_error" ? "alert-banner-amber" : "alert-banner-danger"}`;
+  banner.setAttribute("role", "alert");
+  banner.setAttribute("data-testid", "global-error-banner");
+  banner.setAttribute("data-error-banner", errorType === "system_error" ? "system-error" : "client-error");
+  banner.setAttribute("data-error-type", errorType);
+  banner.setAttribute("data-error-code", code);
+  banner.setAttribute("data-error-status", String(status));
+  banner.setAttribute("data-error-event-id", `${code}-${status}`);
+  banner.setAttribute("data-no-dismiss", "true");
+
+  const content = document.createElement("div");
+  content.className = "alert-banner-content";
+  const textWrap = document.createElement("div");
+  textWrap.className = "alert-banner-text";
+  const titleEl = document.createElement("strong");
+  titleEl.className = "alert-banner-title";
+  titleEl.textContent = `${code} (${status}): ${message}`;
+  textWrap.appendChild(titleEl);
+  if (detail && detail !== message) {
+    const detailEl = document.createElement("span");
+    detailEl.className = "alert-banner-detail mono";
+    detailEl.textContent = detail;
+    textWrap.appendChild(detailEl);
+  }
+  content.appendChild(textWrap);
+
+  const actions = document.createElement("div");
+  actions.className = "alert-banner-actions";
+  const ignoreBtn = document.createElement("button");
+  ignoreBtn.type = "button";
+  ignoreBtn.className = "btn btn-sm";
+  ignoreBtn.setAttribute("data-testid", "global-error-ignore-btn");
+  ignoreBtn.textContent = ignoreLabel;
+  ignoreBtn.addEventListener("click", () => window.ignoreBeakerGlobalError(banner));
+  actions.appendChild(ignoreBtn);
+
+  banner.appendChild(content);
+  banner.appendChild(actions);
+  slot.innerHTML = "";
+  slot.appendChild(banner);
+
+  const statusbar = document.getElementById("global-error-statusbar");
+  if (statusbar) {
+    statusbar.hidden = true;
+    if (typeof statusbar.setAttribute === "function") statusbar.setAttribute("hidden", "hidden");
+  }
+  if (typeof window.syncGuruMeditationBar === "function") {
+    window.syncGuruMeditationBar();
+  }
+  return banner;
+};
+
+window.ignoreBeakerGlobalError = function ignoreBeakerGlobalError(bannerEl) {
+  if (bannerEl) {
+    window.dismissBeakerAlertBanner(bannerEl);
+  } else if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+    const existing = document.getElementById("global-error-banner");
+    if (existing) window.dismissBeakerAlertBanner(existing);
+  }
+  if (typeof window.clearBeakerSystemError === "function") {
+    window.clearBeakerSystemError();
+  }
+  if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+    const statusbar = document.getElementById("global-error-statusbar");
+    if (statusbar) {
+      statusbar.hidden = false;
+      if (typeof statusbar.removeAttribute === "function") statusbar.removeAttribute("hidden");
+    }
+  }
+};
+
+window.restoreBeakerGlobalError = function restoreBeakerGlobalError() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  const statusbar = document.getElementById("global-error-statusbar");
+  if (statusbar) {
+    statusbar.hidden = true;
+    if (typeof statusbar.setAttribute === "function") statusbar.setAttribute("hidden", "hidden");
+  }
+  const banner = document.getElementById("global-error-banner");
+  if (banner) {
+    banner.hidden = false;
+    if (typeof banner.removeAttribute === "function") {
+      banner.removeAttribute("hidden");
+      banner.removeAttribute("data-error-dismissed");
+    }
+    if (banner.style) banner.style.display = "";
+    const isSys =
+      typeof banner.getAttribute === "function" &&
+      banner.getAttribute("data-error-type") === "system_error";
+    if (isSys && typeof window.triggerBeakerSystemError === "function") {
+      window.triggerBeakerSystemError({ source: "restore" });
+    }
   }
 };
 
@@ -439,7 +563,20 @@ window.handleBeakerForbiddenResponse = function handleBeakerForbiddenResponse(ra
 };
 
 if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("htmx:beforeSwap", (ev) => {
+    const xhr = ev && ev.detail && ev.detail.xhr;
+    if (!xhr) return;
+    if (Number(xhr.status || 0) >= 400) {
+      const retarget =
+        typeof xhr.getResponseHeader === "function" ? xhr.getResponseHeader("HX-Retarget") : "";
+      if (retarget === "#global-error-banner-slot") {
+        ev.detail.shouldSwap = true;
+      }
+    }
+  });
+
   document.addEventListener("htmx:responseError", (ev) => {
+    window.resetBeakerLoadingStates();
     const xhr = ev && ev.detail && ev.detail.xhr;
     if (!xhr) return;
     const status = Number(xhr.status || 0);
@@ -471,8 +608,18 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
   });
 
   document.addEventListener("htmx:sendError", () => {
+    window.resetBeakerLoadingStates();
     if (typeof window.triggerBeakerSystemError === "function") {
       window.triggerBeakerSystemError({ source: "htmx", reason: "network-error" });
+    }
+    if (typeof window.showBeakerGlobalErrorBanner === "function") {
+      window.showBeakerGlobalErrorBanner({
+        status: 503,
+        errorType: "system_error",
+        code: "NETWORK_ERROR",
+        message: "Network request failed",
+        detail: "Unable to reach BEAKER server",
+      });
     }
   });
 
@@ -501,21 +648,26 @@ if (
     try {
       resp = await _nativeFetch(input, init);
     } catch (err) {
+      window.resetBeakerLoadingStates({ dispatchForbidden: false });
       if (!err || err.name !== "AbortError") {
         if (typeof window.triggerBeakerSystemError === "function") {
           window.triggerBeakerSystemError({ source: "fetch", reason: "network-error" });
         }
+        if (typeof window.showBeakerGlobalErrorBanner === "function") {
+          window.showBeakerGlobalErrorBanner({
+            status: 503,
+            errorType: "system_error",
+            code: "NETWORK_ERROR",
+            message: "Network request failed",
+            detail: err && err.message ? String(err.message) : "NetworkError",
+          });
+        }
       }
       throw err;
     }
-    if (resp && Number(resp.status) >= 500) {
-      if (typeof window.triggerBeakerSystemError === "function") {
-        window.triggerBeakerSystemError({ source: "fetch", status: Number(resp.status) });
-      }
-    }
-    if (resp && Number(resp.status) === 403) {
-      window.resetBeakerLoadingStates();
-      let detail = "";
+    if (resp && !resp.ok) {
+      const status = Number(resp.status || 0);
+      let parsedBody = null;
       try {
         if (typeof resp.clone === "function") {
           const cloned = resp.clone();
@@ -523,25 +675,40 @@ if (
             (cloned.headers && typeof cloned.headers.get === "function" && cloned.headers.get("content-type")) ||
             "";
           if (ct.toLowerCase().includes("application/json")) {
-            const data = await cloned.json();
-            if (data && typeof data.detail === "string") {
-              detail = data.detail;
-            }
+            parsedBody = await cloned.json();
           } else {
             const txt = (await cloned.text()).trim();
             if (txt.startsWith("{")) {
-              const data = JSON.parse(txt);
-              if (data && typeof data.detail === "string") {
-                detail = data.detail;
-              }
+              parsedBody = JSON.parse(txt);
             }
           }
         }
       } catch (_err) {}
-      if (!detail && resp.headers && typeof resp.headers.get === "function") {
-        detail = resp.headers.get("X-Error-Detail") || "";
+
+      if (status >= 500 || (parsedBody && parsedBody.error_type === "system_error")) {
+        window.resetBeakerLoadingStates({ dispatchForbidden: false });
+        if (typeof window.triggerBeakerSystemError === "function") {
+          window.triggerBeakerSystemError({ source: "fetch", status });
+        }
+        if (typeof window.showBeakerGlobalErrorBanner === "function") {
+          window.showBeakerGlobalErrorBanner({
+            status: status || 500,
+            errorType: "system_error",
+            code: (parsedBody && parsedBody.code) || `HTTP_${status || 500}`,
+            message: (parsedBody && parsedBody.message) || "System error occurred",
+            detail: (parsedBody && parsedBody.detail) || "",
+          });
+        }
+      } else if (status === 403) {
+        window.resetBeakerLoadingStates();
+        let detail = (parsedBody && typeof parsedBody.detail === "string" && parsedBody.detail) || "";
+        if (!detail && resp.headers && typeof resp.headers.get === "function") {
+          detail = resp.headers.get("X-Error-Detail") || "";
+        }
+        window.handleBeakerForbiddenResponse(detail, { source: "fetch" });
+      } else {
+        window.resetBeakerLoadingStates({ dispatchForbidden: false });
       }
-      window.handleBeakerForbiddenResponse(detail, { source: "fetch" });
     }
     return resp;
   };

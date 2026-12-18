@@ -807,6 +807,12 @@
 
     <!-- Full-Width Main Workspace -->
     <main id="main-content" class="app-main">
+      <div
+        id="global-error-banner-slot"
+        data-testid="global-error-banner-slot"
+        class="global-error-banner-slot no-print"
+        aria-live="assertive"
+      ></div>
       {% if can('item:create') and active_ai_job and active_nav != "capture" %}
         <div class="ai-job-global-bar no-print" role="status" aria-live="polite">
           <div class="global-bar-title">
@@ -1195,6 +1201,22 @@
       <span class="mobile-tab-label">{{ t("nav.restock_short") }}</span>
     </a>
   </nav>
+
+  <!-- Global Dismissed Error Statusbar Chip -->
+  <div
+    id="global-error-statusbar"
+    data-testid="global-error-statusbar"
+    class="global-error-statusbar no-print"
+    hidden
+  >
+    <button
+      type="button"
+      id="global-error-statusbar-chip"
+      data-testid="global-error-statusbar-chip"
+      class="inspector-telemetry-fallback inspector-telemetry-fallback-btn mono"
+      onclick="window.restoreBeakerGlobalError && window.restoreBeakerGlobalError()"
+    ><span aria-hidden="true">⚠</span> <span class="telemetry-fallback-label-desktop" data-global-error-chip-desktop>{{ t("capture.fallback_statusbar") }}</span><span class="telemetry-fallback-label-mobile" data-global-error-chip-mobile>{{ t("capture.fallback_statusbar_compact") }}</span></button>
+  </div>
 
   <!-- Global 403 Forbidden / RBAC Error Toast Region -->
   <div
