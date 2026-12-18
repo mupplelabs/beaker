@@ -1,24 +1,21 @@
 {# Domain-specific capture flows without LLM tokens: Filament (#28) & Literature (#30).
-   Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_loc #}
+Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_loc #}
 
 {% macro loc_select(field_id) %}
-  <select id="{{ field_id }}" name="storage_location_id">
-    <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-    {% for loc in eff_locs %}
-      <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc == loc.id %}selected{% endif %}>
-        {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-      </option>
-    {% endfor %}
-  </select>
+<select id="{{ field_id }}" name="storage_location_id">
+  <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
+  {% for loc in eff_locs %}
+  <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc==loc.id %}selected{% endif
+    %}>
+    {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+  </option>
+  {% endfor %}
+</select>
 {% endmacro %}
 
 <!-- ===================== Filament: spool capture (no LLM) ===================== -->
-<div
-  data-domain-section="filament"
-  data-testid="capture-filament-section"
-  x-show="captureDomain === 'filament'"
-  {% if eff_dom != 'filament' %}style="display: none;"{% endif %}
->
+<div data-domain-section="filament" data-testid="capture-filament-section" x-show="captureDomain === 'filament'" {% if
+  eff_dom !='filament' %}style="display: none;" {% endif %}>
   <div x-data="filamentCapture()" class="capture-domain-flow">
     <div class="capture-domain-flow-step">
       <div class="capture-domain-flow-label">1 · {{ t("plugins.filament.capture.scan_title") }}</div>
@@ -26,29 +23,34 @@
         <label for="filament-ean-input">{{ t("plugins.filament.capture.ean_label") }}</label>
         <div class="capture-inline-row">
           <input type="text" id="filament-ean-input" class="mono" inputmode="numeric" autocomplete="off"
-                 x-model="eanInput" @keydown.enter.prevent="lookupEan()"
-                 placeholder="4006381333931">
-          <button type="button" class="btn" data-testid="filament-ean-lookup-btn" @click="lookupEan()">{{ t("plugins.filament.ean_lookup") }}</button>
-          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()" :aria-pressed="cameraActive.toString()"
-                  title="{{ t('plugins.filament.capture.camera_btn') }}" aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
+            x-model="eanInput" @keydown.enter.prevent="lookupEan()" placeholder="4006381333931">
+          <button type="button" class="btn" data-testid="filament-ean-lookup-btn" @click="lookupEan()">{{
+            t("plugins.filament.ean_lookup") }}</button>
+          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()"
+            :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
+            aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
         </div>
         <div id="filament-barcode-reader" class="capture-barcode-reader" x-show="cameraActive" x-cloak></div>
       </div>
       <div class="field-group" style="margin-block-end: 6px;">
         <label for="filament-rfid-input">{{ t("plugins.filament.capture.rfid_label") }}</label>
         <div class="capture-inline-row">
-          <input type="text" id="filament-rfid-input" class="mono" autocomplete="off"
-                 x-model="rfidInput" @keydown.enter.prevent="parseRfid(rfidInput)"
-                 placeholder="{{ t('plugins.filament.capture.rfid_placeholder') }}">
-          <button type="button" class="btn" data-testid="filament-rfid-parse-btn" @click="parseRfid(rfidInput)">{{ t("plugins.filament.capture.rfid_parse_btn") }}</button>
-          <button type="button" class="btn" x-show="nfcSupported" x-cloak @click="scanNfc()">{{ icon("scan", size=15) }} <span>Web-NFC</span></button>
+          <input type="text" id="filament-rfid-input" class="mono" autocomplete="off" x-model="rfidInput"
+            @keydown.enter.prevent="parseRfid(rfidInput)"
+            placeholder="{{ t('plugins.filament.capture.rfid_placeholder') }}">
+          <button type="button" class="btn" data-testid="filament-rfid-parse-btn" @click="parseRfid(rfidInput)">{{
+            t("plugins.filament.capture.rfid_parse_btn") }}</button>
+          <button type="button" class="btn" x-show="nfcSupported" x-cloak @click="scanNfc()">{{ icon("scan", size=15) }}
+            <span>Web-NFC</span></button>
         </div>
         <p class="capture-domain-hint">{{ t("plugins.filament.capture.rfid_hint") }}</p>
       </div>
-      <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText" :class="statusError ? 'is-error' : ''" x-cloak></p>
+      <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText"
+        :class="statusError ? 'is-error' : ''" x-cloak></p>
     </div>
 
-    <form id="capture-filament-form" class="capture-domain-flow-step" action="/items/capture/filament" method="POST" enctype="multipart/form-data">
+    <form id="capture-filament-form" class="capture-domain-flow-step" action="/items/capture/filament" method="POST"
+      enctype="multipart/form-data">
       <div class="capture-domain-flow-label">2 · {{ t("plugins.filament.capture.form_title") }}</div>
       <div class="field-row-2">
         <div class="field-group">
@@ -58,7 +60,8 @@
         <div class="field-group">
           <label for="filament-material">{{ t("plugins.filament.attributes.material") }}</label>
           <select id="filament-material" name="material" x-model="f.material">
-            {% for m in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+            {% for m in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}<option value="{{ m }}">{{ m }}</option>{%
+            endfor %}
           </select>
         </div>
       </div>
@@ -66,8 +69,11 @@
         <div class="field-group">
           <label for="filament-color-name">{{ t("plugins.filament.attributes.color_name") }}</label>
           <div class="capture-inline-row">
-            <input type="color" id="filament-color-hex" name="color_hex" x-model="f.color_hex" aria-label="{{ t('plugins.filament.attributes.color_hex') }}" style="inline-size: 48px; min-block-size: 44px; padding: 2px;">
-            <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name" placeholder="Galaxy Black">
+            <input type="color" id="filament-color-hex" name="color_hex" x-model="f.color_hex"
+              aria-label="{{ t('plugins.filament.attributes.color_hex') }}"
+              style="inline-size: 48px; min-block-size: 44px; padding: 2px;">
+            <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name"
+              placeholder="Galaxy Black">
           </div>
         </div>
         <div class="field-group">
@@ -81,18 +87,20 @@
       <div class="field-row-2">
         <div class="field-group">
           <label for="filament-tare">{{ t("plugins.filament.attributes.tare_weight_g") }}</label>
-          <input type="number" id="filament-tare" name="tare_weight_g" class="mono" min="0" step="0.1" inputmode="decimal" x-model="f.tare_weight_g" placeholder="230">
+          <input type="number" id="filament-tare" name="tare_weight_g" class="mono" min="0" step="0.1"
+            inputmode="decimal" x-model="f.tare_weight_g" placeholder="230">
         </div>
         <div class="field-group">
           <label for="filament-gross">{{ t("plugins.filament.attributes.gross_weight_g") }}</label>
-          <input type="number" id="filament-gross" name="gross_weight_g" class="mono" min="0" step="0.1" inputmode="decimal" x-model="f.gross_weight_g" placeholder="1230">
+          <input type="number" id="filament-gross" name="gross_weight_g" class="mono" min="0" step="0.1"
+            inputmode="decimal" x-model="f.gross_weight_g" placeholder="1230">
         </div>
       </div>
       <div class="field-group">
         <label for="filament-net">{{ t("plugins.filament.attributes.net_weight_g") }}</label>
         <div class="capture-inline-row">
           <input type="number" id="filament-net" name="net_weight_g" class="mono" min="0" step="0.1" inputmode="decimal"
-                 x-model="f.net_weight_g" :readonly="hasScaleWeights" placeholder="1000">
+            x-model="f.net_weight_g" :readonly="hasScaleWeights" placeholder="1000">
           <strong class="mono capture-net-readout" data-testid="filament-net-readout" x-text="netLabel()"></strong>
         </div>
         <p class="capture-domain-hint">{{ t("plugins.filament.capture.net_hint") }}</p>
@@ -100,11 +108,13 @@
       <div class="field-row-2">
         <div class="field-group">
           <label for="filament-temp-nozzle">{{ t("plugins.filament.attributes.temp_nozzle") }}</label>
-          <input type="text" id="filament-temp-nozzle" name="temp_nozzle" class="mono" x-model="f.temp_nozzle" placeholder="230-250">
+          <input type="text" id="filament-temp-nozzle" name="temp_nozzle" class="mono" x-model="f.temp_nozzle"
+            placeholder="230-250">
         </div>
         <div class="field-group">
           <label for="filament-temp-bed">{{ t("plugins.filament.attributes.temp_bed") }}</label>
-          <input type="text" id="filament-temp-bed" name="temp_bed" class="mono" x-model="f.temp_bed" placeholder="80-90">
+          <input type="text" id="filament-temp-bed" name="temp_bed" class="mono" x-model="f.temp_bed"
+            placeholder="80-90">
         </div>
       </div>
       <input type="hidden" name="ean" :value="f.ean">
@@ -124,12 +134,14 @@
           <label for="filament-label-text">{{ t("plugins.filament.capture.label_text_label") }}</label>
           <div class="capture-inline-row">
             <input type="text" id="filament-label-text" x-model="labelText" placeholder="PETG Galaxy Black 1.75mm 1kg">
-            <button type="button" class="btn" @click="parseLabelText()">{{ t("plugins.filament.capture.label_text_btn") }}</button>
+            <button type="button" class="btn" @click="parseLabelText()">{{ t("plugins.filament.capture.label_text_btn")
+              }}</button>
           </div>
         </div>
       </details>
 
-      <button type="submit" id="capture-filament-save-btn" class="btn btn-primary" style="inline-size: 100%; min-block-size: 48px; margin-top: 12px;">
+      <button type="submit" id="capture-filament-save-btn" class="btn btn-primary"
+        style="inline-size: 100%; min-block-size: 48px; margin-top: 12px;">
         {{ icon("check", size=16) }} <span>{{ t("plugins.filament.capture.save_btn") }}</span>
       </button>
     </form>
@@ -137,38 +149,39 @@
 </div>
 
 <!-- ===================== Literature: ISBN capture (no LLM) ===================== -->
-<div
-  data-domain-section="literature"
-  data-testid="capture-literature-section"
-  x-show="captureDomain === 'literature'"
-  {% if eff_dom != 'literature' %}style="display: none;"{% endif %}
->
+<div data-domain-section="literature" data-testid="capture-literature-section" x-show="captureDomain === 'literature'"
+  {% if eff_dom !='literature' %}style="display: none;" {% endif %}>
   <div x-data="literatureCapture()" class="capture-domain-flow">
     <div class="capture-domain-flow-step">
       <div class="capture-domain-flow-label">1 · {{ t("plugins.literature.capture.scan_title") }}</div>
       <div class="field-group" style="margin-block-end: 6px;">
         <label for="literature-isbn-input">ISBN-10 / ISBN-13</label>
         <div class="capture-inline-row">
-          <input type="text" id="literature-isbn-input" class="mono" inputmode="numeric" autocomplete="off"
-                 x-model="isbnInput" @keydown.enter.prevent="lookupIsbn()" placeholder="978-3-16-148410-0">
-          <button type="button" class="btn btn-primary" data-testid="literature-isbn-lookup-btn" @click="lookupIsbn()" :disabled="loading">
+          <input type="text" id="literature-isbn-input" class="mono" inputmode="text" autocapitalize="characters"
+            autocorrect="off" autocomplete="off" spellcheck="false" x-model="isbnInput"
+            @keydown.enter.prevent="lookupIsbn()" placeholder="978-3-16-148410-0">
+          <button type="button" class="btn btn-primary" data-testid="literature-isbn-lookup-btn" @click="lookupIsbn()"
+            :disabled="loading">
             <span class="spinner" x-show="loading" x-cloak aria-hidden="true"></span>
             <span>{{ t("plugins.literature.capture.lookup_btn") }}</span>
           </button>
-          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()" :aria-pressed="cameraActive.toString()"
-                  title="{{ t('plugins.filament.capture.camera_btn') }}" aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
+          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()"
+            :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
+            aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
         </div>
         <div id="literature-barcode-reader" class="capture-barcode-reader" x-show="cameraActive" x-cloak></div>
         <p class="capture-domain-hint">{{ t("plugins.literature.capture.scan_hint") }}</p>
       </div>
-      <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText" :class="statusError ? 'is-error' : ''" x-cloak></p>
-      <button type="button" class="capture-note-toggle" data-testid="literature-manual-link" x-show="!found && !manualOpen" @click="manualOpen = true">
+      <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText"
+        :class="statusError ? 'is-error' : ''" x-cloak></p>
+      <button type="button" class="capture-note-toggle" data-testid="literature-manual-link"
+        x-show="!found && !manualOpen" @click="manualOpen = true">
         {{ t("plugins.literature.capture.manual_link") }}
       </button>
     </div>
 
-    <form id="capture-literature-form" class="capture-domain-flow-step" action="/items/capture/literature" method="POST" enctype="multipart/form-data"
-          x-show="found || manualOpen" x-cloak>
+    <form id="capture-literature-form" class="capture-domain-flow-step" action="/items/capture/literature" method="POST"
+      enctype="multipart/form-data" x-show="found || manualOpen" x-cloak>
       <div class="capture-domain-flow-label">2 · {{ t("plugins.literature.capture.preview_title") }}</div>
       <div class="capture-book-preview" x-show="found" x-cloak>
         <template x-if="b.cover_url">
@@ -176,8 +189,10 @@
         </template>
         <div style="min-inline-size: 0;">
           <strong style="color: var(--text-bright); display: block;" x-text="b.title"></strong>
-          <span style="font-size: 0.84rem; color: var(--text-secondary);" x-text="[b.author, b.publisher, b.year].filter(Boolean).join(' · ')"></span>
-          <span class="mono" style="display: block; font-size: 0.76rem; color: var(--text-secondary);" x-text="b.isbn + (b.pages ? ' · ' + b.pages + ' S.' : '')"></span>
+          <span style="font-size: 0.84rem; color: var(--text-secondary);"
+            x-text="[b.author, b.publisher, b.year].filter(Boolean).join(' · ')"></span>
+          <span class="mono" style="display: block; font-size: 0.76rem; color: var(--text-secondary);"
+            x-text="b.isbn + (b.pages ? ' · ' + b.pages + ' S.' : '')"></span>
         </div>
       </div>
       <div class="field-group">
@@ -211,7 +226,8 @@
         <label for="literature-location">{{ t("capture.target_bin_label") }}</label>
         {{ loc_select("literature-location") }}
       </div>
-      <button type="submit" id="capture-literature-save-btn" class="btn btn-primary" style="inline-size: 100%; min-block-size: 48px; margin-top: 12px;">
+      <button type="submit" id="capture-literature-save-btn" class="btn btn-primary"
+        style="inline-size: 100%; min-block-size: 48px; margin-top: 12px;">
         {{ icon("check", size=16) }} <span>{{ t("plugins.literature.capture.save_btn") }}</span>
       </button>
     </form>
