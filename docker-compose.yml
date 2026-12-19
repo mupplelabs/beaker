@@ -6,7 +6,7 @@ services:
     container_name: beaker
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "9090:8000"
     environment:
       DATA_DIR: /data
       DATABASE_URL: ${DATABASE_URL:-sqlite+aiosqlite:////data/beaker.db}
@@ -36,20 +36,20 @@ services:
       - "host.docker.internal:host-gateway"
 
   # Optional local TLS reverse proxy so browser camera QR scanning works on LAN devices
-  caddy:
-    image: caddy:2-alpine
-    container_name: beaker-caddy
-    profiles: ["tls"]
-    restart: unless-stopped
-    depends_on:
-      - beaker
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+  #caddy:
+  #  image: caddy:2-alpine
+  #  container_name: beaker-caddy
+  #  profiles: ["tls"]
+  #  restart: unless-stopped
+  #  depends_on:
+  #    - beaker
+  #  ports:
+  #    - "80:80"
+  #    - "443:443"
+  #  volumes:
+  #    - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  #    - caddy_data:/data
+  #    - caddy_config:/config
 
 volumes:
   beaker_data:
