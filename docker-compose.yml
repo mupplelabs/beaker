@@ -31,9 +31,9 @@ services:
       SHOP_COUNTRY: ${SHOP_COUNTRY:-DE}
       SHOP_CURRENCY: ${SHOP_CURRENCY:-EUR}
     volumes:
-      - beaker_data:/data
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - ./data:/data
+    #extra_hosts:
+    #  - "host.docker.internal:host-gateway"
 
   # Optional local TLS reverse proxy so browser camera QR scanning works on LAN devices
   #caddy:
