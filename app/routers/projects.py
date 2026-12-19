@@ -251,18 +251,9 @@ async def projects_index(
         current_user.role.name != "guest"
         and current_user.has_any_permission("project:use", "project:create")
     )
-    has_active_filter = any(
-        bool((request.query_params.get(key) or "").strip())
-        for key in ("q", "status", "visibility", "filter")
-    )
     wants_new_modal = new.strip().lower() in ("1", "true", "yes", "on")
     open_new_project_modal = bool(
-        can_create_project
-        and (
-            wants_new_modal
-            or bool(error)
-            or (len(overviews) == 0 and not has_active_filter)
-        )
+        can_create_project and (wants_new_modal or bool(error))
     )
     norm_error = _normalize_project_error_code(error)
     i18n = get_i18n_service()

@@ -1013,15 +1013,18 @@ async def test_projects_overview_header_cta_and_new_project_modal_states(
     client: AsyncClient = rbac_env["client"]
     client.cookies.set("beaker_user", "alice")
 
-    # 1. Empty projects list without active filter -> header + New Project btn, no permanent panel, modal auto-opens
+    # 1. Empty projects list without active filter -> header + New Project btn, empty state visible, modal stays closed
     empty_resp = await client.get("/projects")
     assert empty_resp.status_code == 200
     empty_html = empty_resp.text
     empty_main = empty_html[empty_html.index('class="projects-overview-shell"') : empty_html.index("</main>")]
     assert 'class="page-header projects-page-header"' in empty_main
     assert 'id="open-new-project-modal-btn"' in empty_main
+    assert 'class="empty-state"' in empty_main
+    assert 'id="empty-state-new-project-btn"' in empty_main
+    assert ("No projects yet" in empty_main or "Noch keine Projekte" in empty_main)
     assert 'id="new-project-modal"' in empty_main
-    assert "newProjectOpen: true" in empty_main
+    assert "newProjectOpen: false" in empty_main
     assert '<section class="panel"' not in empty_main
     assert 'x-ref="projectNameInput"' in empty_main
     assert 'id="new-project-visibility"' in empty_main
