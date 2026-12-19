@@ -584,10 +584,10 @@ async def test_avatar_validation_never_triggers_guru_meditation_and_root_health_
         transport=ASGITransport(app=app),
         base_url="http://testserver",
     ) as client:
-        # Root GET /health returns 200 OK even before login
-        health_resp = await client.get("/health")
+        # GET /api/health returns 200 OK even before login
+        health_resp = await client.get("/api/health")
         assert health_resp.status_code == 200
-        assert health_resp.json() == {"status": "ok"}
+        assert health_resp.json()["status"] == "ok"
 
         # Sign in as admin to guarantee guru_meditation_enabled=true, then test as max_maker
         await client.post(

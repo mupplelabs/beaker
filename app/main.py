@@ -394,7 +394,6 @@ def create_app() -> FastAPI:
 
         if (
             curr_settings.auth_mode == "local"
-            and path != "/health"
             and not path.startswith(_SETUP_EXEMPT_PREFIXES)
         ):
             session_factory = get_session_factory()
@@ -471,12 +470,6 @@ def create_app() -> FastAPI:
         StaticFiles(directory=str(settings.custom_themes_dir)),
         name="custom_themes",
     )
-
-    @application.get("/health", tags=["health"])
-    async def root_health_check(
-        _current_user: CurrentUserContext = Depends(get_current_user),
-    ) -> dict[str, str]:
-        return {"status": "ok"}
 
     application.include_router(api_router)
     application.include_router(assistant_router)
