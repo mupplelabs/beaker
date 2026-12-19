@@ -8,7 +8,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
@@ -36,6 +36,7 @@ from app.services import (
     get_i18n_service,
 )
 from app.services.wiki_service import (
+    ParsedWikiDocument,
     VALID_WIKI_PAGE_TYPES,
     VALID_WIKI_VISIBILITIES,
     WikiAccessService,
@@ -330,6 +331,12 @@ async def _build_wiki_sidebar_state(
                 limit=3,
             )
 
+    stale_count_row = (
+        await session.execute(
+            select(func.count()).select_from(WikiPage).where(WikiPage.is_stale.is_(True))
+        )
+    ).scalar_one()
+
     return {
         "wiki_q": clean_q,
         "selected_type": norm_type,
@@ -343,6 +350,7 @@ async def _build_wiki_sidebar_state(
         "wiki_guide_slug": guide_slug,
         "wiki_guide_sections": guide_sections,
         "wiki_guide_fallback": guide_fallback,
+        "wiki_stale_count": int(stale_count_row or 0),
     }
 
 
@@ -668,21 +676,35 @@ async def wiki_static_guide_view(
             active_nav="wiki",
         )
 
-    doc = WikiIndexService.read_static_guide(guide_slug)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="User guide not found")
-
     await WikiIndexService.sync_all(session)
+    doc = WikiIndexService.read_static_guide(guide_slug)
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
-    clean_guide_body = _strip_duplicate_leading_h1(doc.body, doc.title)
-    rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
-        session,
-        clean_guide_body,
-        locale=locale,
-        t=t_fn,
-        current_user=current_user,
-    )
+    stale_page: WikiPage | None = None
+    is_stale_missing = doc is None
+    if doc is None:
+        safe_guide_slug = slugify_wiki_id(guide_slug, fallback="")
+        if safe_guide_slug:
+            stale_page = await session.get(WikiPage, safe_guide_slug)
+            if stale_page is not None and not stale_page.is_stale:
+                stale_page.is_stale = True
+                await session.commit()
+        doc = ParsedWikiDocument(
+            slug=guide_slug,
+            title=stale_page.title if stale_page is not None else guide_slug,
+            page_type="guide",
+            body="",
+        )
+        rendered_html, entity_cards = "", []
+    else:
+        clean_guide_body = _strip_duplicate_leading_h1(doc.body, doc.title)
+        rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
+            session,
+            clean_guide_body,
+            locale=locale,
+            t=t_fn,
+            current_user=current_user,
+        )
     sidebar_state = await _build_wiki_sidebar_state(
         session, current_user=current_user, q=q, locale=locale
     )
@@ -693,9 +715,15 @@ async def wiki_static_guide_view(
         current_user,
         active_nav="wiki",
         can_write_wiki=_can_write_wiki(current_user),
-        active_page=None,
+        can_delete_wiki_page=(
+            await WikiAccessService.can_delete(session, stale_page, current_user)
+            if stale_page is not None
+            else False
+        ),
+        active_page=stale_page,
         active_doc=doc,
         is_static_guide=True,
+        is_stale_missing=is_stale_missing,
         rendered_html=rendered_html,
         entity_cards=entity_cards,
         backlinks=[],
@@ -1012,6 +1040,17 @@ async def wiki_sync_disk_form(
     return RedirectResponse(url="/wiki?synced=1", status_code=303)
 
 
+@router.post("/wiki/cleanup-stale")
+async def wiki_cleanup_stale_form(
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> RedirectResponse:
+    if not _can_write_wiki(current_user):
+        raise HTTPException(status_code=403, detail="Missing required permission to clean up wiki index")
+    await WikiIndexService.cleanup_stale_pages(session)
+    return RedirectResponse(url="/wiki?deleted=1", status_code=303)
+
+
 @router.get("/wiki/{slug}/export")
 async def wiki_export_markdown(
     slug: str,
@@ -1190,8 +1229,7 @@ async def wiki_page_detail_view(
     await WikiIndexService.sync_all(session)
     safe_slug = slugify_wiki_id(slug, fallback="")
     page = await session.get(WikiPage, safe_slug) if safe_slug else None
-    doc = WikiIndexService.read_page_document(safe_slug) if safe_slug else None
-    if page is None or doc is None:
+    if page is None:
         raise HTTPException(status_code=404, detail="Wiki page not found")
 
     if not await WikiAccessService.can_read(session, page, current_user):
@@ -1202,6 +1240,26 @@ async def wiki_page_detail_view(
             required_permission="wiki:read",
             detail="Access denied for this wiki note",
             active_nav="wiki",
+        )
+
+    doc = WikiIndexService.read_page_document(safe_slug) if safe_slug else None
+    is_stale_missing = doc is None
+    if doc is None:
+        if not page.is_stale:
+            page.is_stale = True
+            await session.commit()
+        doc = ParsedWikiDocument(
+            slug=page.slug,
+            title=page.title,
+            page_type=page.page_type,
+            tags=list(page.tags or []),
+            linked_item_ids=list(page.linked_item_ids or []),
+            linked_project_ids=list(page.linked_project_ids or []),
+            linked_location_ids=list(page.linked_location_ids or []),
+            sources=list(page.sources or []),
+            visibility=page.visibility,
+            body="",
+            updated_at=page.updated_at,
         )
 
     can_write_global = _can_write_wiki(current_user)
@@ -1229,18 +1287,21 @@ async def wiki_page_detail_view(
         )
     locale = await _resolve_view_locale(request, session, current_user)
     t_fn = get_i18n_service().make_translator(locale)
-    rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
-        session,
-        doc.body,
-        extra_item_ids=doc.linked_item_ids,
-        extra_project_ids=doc.linked_project_ids,
-        extra_location_ids=doc.linked_location_ids,
-        locale=locale,
-        t=t_fn,
-        page_slug=page.slug,
-        interactive_tasks=can_edit_page,
-        current_user=current_user,
-    )
+    if is_stale_missing:
+        rendered_html, entity_cards = "", []
+    else:
+        rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
+            session,
+            doc.body,
+            extra_item_ids=doc.linked_item_ids,
+            extra_project_ids=doc.linked_project_ids,
+            extra_location_ids=doc.linked_location_ids,
+            locale=locale,
+            t=t_fn,
+            page_slug=page.slug,
+            interactive_tasks=can_edit_page,
+            current_user=current_user,
+        )
     backlinks = await WikiIndexService.get_backlinks_for_page(
         session, page.slug, current_user=current_user
     )
@@ -1265,6 +1326,7 @@ async def wiki_page_detail_view(
         active_page=page,
         active_doc=doc,
         is_static_guide=False,
+        is_stale_missing=is_stale_missing,
         rendered_html=rendered_html,
         entity_cards=entity_cards,
         backlinks=backlinks,

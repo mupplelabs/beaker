@@ -99,6 +99,9 @@
           <div class="wiki-nav-item-top">
             <span class="wiki-nav-item-title">{{ pg.title }}</span>
             <span style="display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;">
+              {% if pg.is_stale %}
+                <span class="badge badge-warn mono" data-testid="wiki-stale-badge" style="font-size: 0.65rem;">Stale</span>
+              {% endif %}
               {% set pg_vis = (pg.visibility or "public") | lower %}
               {% if pg_vis == "shared" %}
                 <span class="badge mono wiki-vis-badge wiki-vis-badge-compact" data-wiki-visibility="shared" title="{{ t('wiki.visibility_shared') }}" aria-label="{{ t('wiki.visibility_shared') }}">{{ icon("users", size=11) }} <span>{{ t("wiki.visibility_shared") }}</span></span>

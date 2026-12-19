@@ -196,6 +196,23 @@
 
     <!-- Default Calm Reading View -->
     <div x-show="readerMode === 'read'">
+      {% if is_stale_missing is defined and is_stale_missing %}
+        <div class="alert-banner alert-banner-amber" role="alert" data-testid="wiki-stale-notice" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-block-end: 16px;">
+          <span style="display: inline-flex; align-items: center; gap: 8px;">
+            {{ icon("alert-triangle", size=16) }}
+            <span>Source markdown file is missing from disk. This index entry is stale.</span>
+          </span>
+          {% if active_page and allow_delete_page %}
+            <form action="/wiki/{{ active_page.slug }}/delete" method="POST" style="margin: 0;">
+              <button type="submit" class="btn btn-danger" data-testid="wiki-delete-stale-btn">Delete stale index entry</button>
+            </form>
+          {% elif can_write_wiki %}
+            <form action="/wiki/cleanup-stale" method="POST" style="margin: 0;">
+              <button type="submit" class="btn btn-danger" data-testid="wiki-cleanup-stale-inline-btn">Cleanup stale entries</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endif %}
       {% if is_static_guide and wiki_guide_sections %}
         <nav class="wiki-guide-toc" aria-label="{{ t('wiki.toc_heading') }}" data-testid="wiki-guide-toc">
           <div class="wiki-guide-toc-label mono">{{ t("wiki.toc_heading") }}</div>

@@ -127,6 +127,19 @@
   {% endif %}
 
   <!-- 3. Structured Notes & User Guide Sections / Contextual Search Results -->
+  {% if wiki_stale_count is defined and wiki_stale_count > 0 and can_write_wiki %}
+    <form action="/wiki/cleanup-stale" method="POST" style="margin: 0 0 8px;">
+      <button
+        type="submit"
+        class="btn btn-danger"
+        id="wiki-cleanup-stale-btn"
+        data-testid="wiki-cleanup-stale-btn"
+        style="width: 100%; font-size: 0.78rem; justify-content: center;"
+      >
+        Cleanup Stale ({{ wiki_stale_count }})
+      </button>
+    </form>
+  {% endif %}
   <div id="wiki-index-results">
     {% include "partials/wiki_index_list.html" %}
   </div>

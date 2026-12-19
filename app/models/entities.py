@@ -346,6 +346,7 @@ class WikiPage(SQLModel, table=True):
         sa_column=Column(JSON, nullable=False),
     )
     file_mtime_ns: int = Field(default=0)
+    is_stale: bool = Field(default=False, index=True)
     updated_at: datetime = Field(default_factory=utcnow, index=True)
 
 

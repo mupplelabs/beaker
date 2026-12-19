@@ -229,11 +229,14 @@ async def test_lmwiki_frontmatter_fts5_backlinks_entity_cards_and_import_export(
     assert sync_view.status_code == 200
     assert 'data-wiki-hit="bench-psu-repair"' in sync_view.text
 
-    # Deleting the file from disk prunes SQLite WikiPage & FTS5 index on sync
+    # Deleting the file from disk marks SQLite WikiPage as stale on sync, then cleanup removes it
     direct_file.unlink()
     async with session_factory() as session:
         stats = await WikiIndexService.sync_all(session)
-        assert stats["removed_pages"] == 1
+        assert stats["stale_pages"] == 1
+        stale_pg = await session.get(WikiPage, "bench-psu-repair")
+        assert stale_pg is not None and stale_pg.is_stale is True
+        assert await WikiIndexService.cleanup_stale_pages(session) == 1
         assert await session.get(WikiPage, "bench-psu-repair") is None
         links = (
             await session.execute(

@@ -1677,6 +1677,7 @@ class WikiIndexService:
                 linked_location_ids=list(doc.linked_location_ids),
                 sources=list(doc.sources),
                 file_mtime_ns=file_mtime_ns,
+                is_stale=False,
                 updated_at=doc.updated_at,
             )
             session.add(page)
@@ -1691,6 +1692,7 @@ class WikiIndexService:
             page.linked_location_ids = list(doc.linked_location_ids)
             page.sources = list(doc.sources)
             page.file_mtime_ns = file_mtime_ns
+            page.is_stale = False
             page.updated_at = doc.updated_at
 
         await session.flush()
@@ -2135,6 +2137,8 @@ class WikiIndexService:
                     prev = existing_pages.get(stem_slug)
                     cached_sig = cls._wiki_file_signatures.get(path_key)
                     if prev is not None and prev.file_mtime_ns == mtime_ns and mtime_ns > 0:
+                        if prev.is_stale:
+                            prev.is_stale = False
                         if cached_sig is None:
                             cls._wiki_file_signatures[path_key] = sig
                             disk_slugs.add(stem_slug)
@@ -2171,23 +2175,13 @@ class WikiIndexService:
             if cached_key.startswith(wiki_root_prefix) and cached_key not in seen_paths:
                 cls._wiki_file_signatures.pop(cached_key, None)
 
-        # Prune DB rows whose `.md` file was deleted from disk
-        removed = 0
+        # Mark DB rows whose `.md` file is missing from disk as stale
+        stale_marked = 0
         for stale_slug in set(existing_pages.keys()) - disk_slugs:
-            await session.execute(
-                delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == stale_slug)
-            )
-            await session.execute(
-                delete(WikiLink).where(WikiLink.source_slug == stale_slug)
-            )
-            await session.execute(
-                delete(WikiPage).where(WikiPage.slug == stale_slug)
-            )
-            await session.execute(
-                text("DELETE FROM document_index WHERE doc_id = :doc_id"),
-                {"doc_id": f"wiki:{stale_slug}"},
-            )
-            removed += 1
+            stale_page = existing_pages[stale_slug]
+            if not stale_page.is_stale:
+                stale_page.is_stale = True
+                stale_marked += 1
 
         guides_present, guides_synced = await cls._sync_static_guides_incremental(
             session,
@@ -2205,7 +2199,8 @@ class WikiIndexService:
         return {
             "synced_pages": synced_pages,
             "total_pages": len(disk_slugs),
-            "removed_pages": removed,
+            "removed_pages": 0,
+            "stale_pages": stale_marked,
             "guides_indexed": guides_present,
             "synced_guides": guides_synced,
             "datasheets_indexed": datasheets_present,
@@ -2424,6 +2419,40 @@ class WikiIndexService:
         )
         await session.commit()
         return existed
+
+    @classmethod
+    async def cleanup_stale_pages(cls, session: AsyncSession) -> int:
+        """Remove all stale WikiPage, WikiCollaborator, WikiLink, and DocumentIndex rows."""
+        stale_slugs = list(
+            (
+                await session.execute(
+                    select(WikiPage.slug).where(WikiPage.is_stale.is_(True))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not stale_slugs:
+            return 0
+        await cls._ensure_fts_table(session)
+        for stale_slug in stale_slugs:
+            md_path = cls.resolve_page_path(stale_slug)
+            cls._wiki_file_signatures.pop(str(md_path.resolve()), None)
+            await session.execute(
+                delete(WikiCollaborator).where(WikiCollaborator.wiki_page_id == stale_slug)
+            )
+            await session.execute(
+                delete(WikiLink).where(WikiLink.source_slug == stale_slug)
+            )
+            await session.execute(
+                delete(WikiPage).where(WikiPage.slug == stale_slug)
+            )
+            await session.execute(
+                text("DELETE FROM document_index WHERE doc_id = :doc_id"),
+                {"doc_id": f"wiki:{stale_slug}"},
+            )
+        await session.commit()
+        return len(stale_slugs)
 
     @classmethod
     async def import_markdown_file(
