@@ -368,6 +368,57 @@
 
       <div class="settings-row">
         <div class="settings-row-info">
+          <label for="literature-web-fallback" class="settings-row-title">{{ t("admin.literature_web_fallback_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.literature_web_fallback_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 240px; max-inline-size: 320px;">
+          <select
+            id="literature-web-fallback"
+            name="web_fallback"
+            data-testid="literature-web-fallback"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+            <option value="auto" {% if literature_cfg.web_fallback == "auto" %}selected{% endif %}>
+              {{ t("admin.literature_web_fallback_auto") }}
+            </option>
+            <option value="always" {% if literature_cfg.web_fallback == "always" %}selected{% endif %}>
+              {{ t("admin.literature_web_fallback_always") }}
+            </option>
+            <option value="disabled" {% if literature_cfg.web_fallback == "disabled" %}selected{% endif %}>
+              {{ t("admin.literature_web_fallback_disabled") }}
+            </option>
+          </select>
+        </div>
+      </div>
+
+      {% set _wf_order = literature_cfg.web_fallback_order | join(",") %}
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="literature-web-fallback-order" class="settings-row-title">{{ t("admin.literature_web_fallback_order_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.literature_web_fallback_order_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 240px; max-inline-size: 320px;">
+          <select
+            id="literature-web-fallback-order"
+            name="web_fallback_order"
+            data-testid="literature-web-fallback-order"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+            <option value="" {% if not _wf_order %}selected{% endif %}>
+              {{ t("admin.literature_web_fallback_order_auto") }}
+            </option>
+            <option value="isbn.de,isbnsearch.org" {% if _wf_order == "isbn.de,isbnsearch.org" %}selected{% endif %}>
+              isbn.de → isbnsearch.org
+            </option>
+            <option value="isbnsearch.org,isbn.de" {% if _wf_order == "isbnsearch.org,isbn.de" %}selected{% endif %}>
+              isbnsearch.org → isbn.de
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
           <label for="literature-google-books-key" class="settings-row-title">GOOGLE_BOOKS_API_KEY</label>
           <p class="settings-row-desc">{{ t("admin.literature_key_desc") }}</p>
         </div>

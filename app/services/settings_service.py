@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -149,6 +149,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "GOOGLE_BOOKS_API_KEY",
         "literature.preferred_provider",
         "literature.merge_fallback",
+        "literature.web_fallback",
+        "literature.web_fallback_order",
         "bambu.enabled",
         "bambu.host",
         "bambu.port",
@@ -359,6 +361,8 @@ class EffectiveLiteratureConfig:
     masked_google_books_api_key: str
     preferred_provider: Literal["openlibrary", "google_books", "dnb"]
     merge_fallback: bool
+    web_fallback: Literal["auto", "always", "disabled"] = "auto"
+    web_fallback_order: list[str] = field(default_factory=list)
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -1056,13 +1060,50 @@ class SettingsService:
         else:
             merge_fallback = True
 
+        raw_web_fb = cls._pick_setting_str(rows, ("literature.web_fallback",), "auto").strip().lower()
+        if raw_web_fb in ("auto", "always", "disabled"):
+            web_fallback: Literal["auto", "always", "disabled"] = raw_web_fb  # type: ignore[assignment]
+        else:
+            web_fallback = "auto"
+
+        raw_order = rows["literature.web_fallback_order"].value_json if "literature.web_fallback_order" in rows else None
+        web_fallback_order = cls._normalize_web_fallback_order(raw_order)
+
         return EffectiveLiteratureConfig(
             google_books_api_key=api_key,
             has_google_books_api_key=has_key,
             masked_google_books_api_key=SECRET_MASK if has_key else "",
             preferred_provider=preferred_provider,
             merge_fallback=merge_fallback,
+            web_fallback=web_fallback,
+            web_fallback_order=web_fallback_order,
         )
+
+    @staticmethod
+    def _normalize_web_fallback_order(raw: Any) -> list[str]:
+        if raw is None or raw == "":
+            return []
+        items: list[str]
+        if isinstance(raw, (list, tuple)):
+            items = [str(x).strip().lower() for x in raw]
+        elif isinstance(raw, str):
+            s = raw.strip()
+            if s.startswith("["):
+                try:
+                    parsed = json.loads(s)
+                    items = [str(x).strip().lower() for x in parsed] if isinstance(parsed, list) else []
+                except ValueError:
+                    items = [part.strip().lower() for part in s.split(",")]
+            else:
+                items = [part.strip().lower() for part in s.split(",")]
+        else:
+            return []
+        allowed = ("isbn.de", "isbnsearch.org")
+        result: list[str] = []
+        for item in items:
+            if item in allowed and item not in result:
+                result.append(item)
+        return result
 
     @classmethod
     async def save_literature_settings(
@@ -1071,6 +1112,8 @@ class SettingsService:
         *,
         preferred_provider: str | None = None,
         merge_fallback: bool = True,
+        web_fallback: str | None = None,
+        web_fallback_order: list[str] | str | None = None,
         google_books_api_key: str | None = None,
         clear_google_books_api_key: bool = False,
         user_id: int | None = None,
@@ -1079,6 +1122,11 @@ class SettingsService:
         updates: dict[str, Any] = {
             "literature.merge_fallback": bool(merge_fallback),
         }
+        if web_fallback is not None:
+            wb = web_fallback.strip().lower()
+            updates["literature.web_fallback"] = wb if wb in ("auto", "always", "disabled") else "auto"
+        if web_fallback_order is not None:
+            updates["literature.web_fallback_order"] = cls._normalize_web_fallback_order(web_fallback_order)
         if clear_google_books_api_key:
             new_key = ""
         elif google_books_api_key is not None and google_books_api_key.strip() != "":
@@ -1481,6 +1529,8 @@ class SettingsService:
                 "kicad.api_token": kicad.masked_api_token,
                 "literature.preferred_provider": literature.preferred_provider,
                 "literature.merge_fallback": literature.merge_fallback,
+                "literature.web_fallback": literature.web_fallback,
+                "literature.web_fallback_order": literature.web_fallback_order,
                 "literature.google_books_api_key": literature.masked_google_books_api_key,
                 "literature.has_google_books_api_key": literature.has_google_books_api_key,
                 "kicad.has_api_token": kicad.has_api_token,

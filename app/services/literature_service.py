@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import html
+from html.parser import HTMLParser
 import inspect
 import json
 import logging
 import re
+from urllib.parse import unquote, urljoin, urlparse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -16,17 +18,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Item, ItemStock, StockTransaction, TransactionReason, User
 from app.models.entities import utcnow
+from plugins.literature.schema import BookEnrichment
 
 logger = logging.getLogger(__name__)
 
 JsonFetcher = Callable[[str, dict[str, str]], Awaitable[Any]]
 TextFetcher = Callable[[str, dict[str, str]], Awaitable[str]]
+HtmlFetcher = Callable[[str, dict[str, str] | None], Awaitable[tuple[str, str] | str]]
 BytesFetcher = Callable[[str], Awaitable[bytes | None]]
+LlmEnricher = Callable[[str, str, dict[str, Any]], Awaitable[BookEnrichment | dict[str, Any] | None]]
 
 _DNB_SRU_URL = "https://services.dnb.de/sru/dnb"
 _DNB_USER_AGENT = "BEAKER-Inventory/1.0 (+https://github.com/mupplelabs/beaker)"
 _SRW_NS = "http://www.loc.gov/zing/srw/"
 _MARC_NS = "http://www.loc.gov/MARC21/slim"
+
+WEB_FALLBACK_ALLOWLIST = frozenset({"isbn.de", "isbnsearch.org"})
+ALLOWED_WEB_SCRAPER_HOSTS = frozenset({"isbn.de", "www.isbn.de", "isbnsearch.org", "www.isbnsearch.org"})
+_TIER4_KEY_FIELDS = ("short_description", "summary", "publisher", "edition")
+_TIER4_LLM_FIELDS = ("short_description", "summary", "publisher", "year", "edition")
+
+
+class WebScraperAllowlistError(ValueError):
+    """Raised when Tier-4 web scraping attempts to access a non-allowlisted domain."""
 
 
 # --------------------------------------------------------------------------- ISBN helpers
@@ -58,6 +72,13 @@ async def _http_text(url: str, params: dict[str, str], headers: dict[str, str] |
         resp = await client.get(url, params=params, headers=headers or {})
         resp.raise_for_status()
         return resp.text
+
+
+async def _http_html(url: str, headers: dict[str, str] | None = None) -> tuple[str, str]:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        resp = await client.get(url, headers=headers or {})
+        resp.raise_for_status()
+        return str(resp.url), resp.text
 
 
 async def _http_bytes(url: str) -> bytes | None:
@@ -108,6 +129,7 @@ _MERGE_FIELDS = (
     "publisher",
     "cover_url",
     "year",
+    "edition",
     "pages",
     "language",
     "authors",
@@ -115,6 +137,246 @@ _MERGE_FIELDS = (
     "categories",
     "toc_url",
 )
+
+
+def is_allowed_web_url(url: str) -> bool:
+    """Return True iff `url` uses HTTP(S) and targets an allowlisted Tier-4 domain."""
+    try:
+        parsed = urlparse((url or "").strip())
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return host in ALLOWED_WEB_SCRAPER_HOSTS
+
+
+def _is_german_book(isbn: str, lang: str | None = None) -> bool:
+    norm_lang = (lang or "").strip().lower()
+    if norm_lang in ("de", "ger", "deu", "german", "deutsch"):
+        return True
+    return isbn.startswith(("9783", "9793"))
+
+
+def _resolve_web_fallback_order(
+    isbn: str,
+    lang: str | None = None,
+    configured_order: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """Return validated Tier-4 provider order, blocking any non-allowlisted domains."""
+    if configured_order:
+        resolved: list[str] = []
+        for raw in configured_order:
+            domain = str(raw or "").strip().lower()
+            if not domain:
+                continue
+            if domain not in WEB_FALLBACK_ALLOWLIST:
+                logger.warning("Blocked non-allowlisted Tier-4 domain: %s", domain)
+                continue
+            if domain not in resolved:
+                resolved.append(domain)
+        return resolved
+    if _is_german_book(isbn, lang):
+        return ["isbn.de", "isbnsearch.org"]
+    return ["isbnsearch.org", "isbn.de"]
+
+
+def _title_from_isbn_de_url(url: str, isbn: str) -> str | None:
+    """Extract book title from an isbn.de redirect Location slug."""
+    try:
+        path = urlparse(url).path or ""
+    except ValueError:
+        return None
+    parts = [p for p in path.split("/") if p]
+    if not parts:
+        return None
+    slug = parts[-1]
+    if slug == isbn or re.fullmatch(r"\d{10,13}X?", slug.upper()):
+        if len(parts) >= 2 and parts[-2] != "buch":
+            slug = parts[-2]
+        else:
+            return None
+    slug = re.sub(rf"[-_]{re.escape(isbn)}$", "", slug)
+    slug = re.sub(r"[-_]\d{10,13}[Xx]?$", "", slug)
+    slug = unquote(slug)
+    title = re.sub(r"[-_]+", " ", slug).strip()
+    title = re.sub(r"\s+", " ", title)
+    if not title or title.lower() == "buch" or title == isbn:
+        return None
+    return title
+
+
+class _BookPageHTMLParser(HTMLParser):
+    """Lightweight deterministic HTML parser for isbn.de and isbnsearch.org."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "noscript", "svg"})
+    _BLOCK_TAGS = frozenset({"p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr", "dd", "dt"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._stack: list[tuple[str, str, set[str]]] = []
+        self._skip_depth = 0
+        self.meta: dict[str, str] = {}
+        self.itemprop_meta: dict[str, str] = {}
+        self.canonical_url: str | None = None
+        self.isbn_cover_img: dict[str, str] | None = None
+        self.itemprop_img: dict[str, str] | None = None
+        self.book_image_img: dict[str, str] | None = None
+        self.h1_texts: list[str] = []
+        self.bookinfo_parts: list[str] = []
+        self.body_parts: list[str] = []
+        self._in_h1 = False
+        self._h1_buf: list[str] = []
+        self._itemprop_text_stack: list[tuple[int, str, list[str]]] = []
+
+    def _in_book_image(self) -> bool:
+        in_book = any(t == "div" and i == "book" for t, i, _ in self._stack)
+        return in_book and any(t == "div" and "image" in c for t, _, c in self._stack)
+
+    def _in_book_info(self) -> bool:
+        in_book = any(t == "div" and i == "book" for t, i, _ in self._stack)
+        return in_book and any(t == "div" and "bookinfo" in c for t, _, c in self._stack)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs if k}
+        elem_id = attr_map.get("id", "")
+        classes = {c for c in attr_map.get("class", "").split() if c}
+
+        if tag_l in self._SKIP_TAGS:
+            self._skip_depth += 1
+
+        if tag_l == "meta":
+            content = attr_map.get("content", "").strip()
+            if content:
+                for key_attr in ("property", "name", "itemprop"):
+                    key_val = attr_map.get(key_attr, "").strip().lower()
+                    if key_val:
+                        if key_attr == "itemprop":
+                            self.itemprop_meta.setdefault(key_val, content)
+                        else:
+                            self.meta.setdefault(key_val, content)
+
+        if tag_l == "link" and "canonical" in attr_map.get("rel", "").lower():
+            href = attr_map.get("href", "").strip()
+            if href and not self.canonical_url:
+                self.canonical_url = href
+
+        if tag_l == "img":
+            if elem_id == "ISBNcover" and self.isbn_cover_img is None:
+                self.isbn_cover_img = attr_map
+            if attr_map.get("itemprop", "").lower() == "image" and self.itemprop_img is None:
+                self.itemprop_img = attr_map
+            if self._in_book_image() and self.book_image_img is None:
+                self.book_image_img = attr_map
+
+        if tag_l == "h1":
+            self._in_h1 = True
+            self._h1_buf = []
+
+        if tag_l not in ("br", "img", "meta", "link", "hr", "input"):
+            self._stack.append((tag_l, elem_id, classes))
+            ip = attr_map.get("itemprop", "").strip().lower()
+            if ip and tag_l not in ("meta", "img"):
+                self._itemprop_text_stack.append((len(self._stack), ip, []))
+
+        if tag_l in self._BLOCK_TAGS and self._skip_depth == 0:
+            if self._in_book_info():
+                self.bookinfo_parts.append("\n")
+            self.body_parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if tag_l == "h1" and self._in_h1:
+            txt = re.sub(r"\s+", " ", "".join(self._h1_buf)).strip()
+            if txt:
+                self.h1_texts.append(txt)
+            self._in_h1 = False
+            self._h1_buf = []
+
+        if tag_l in self._BLOCK_TAGS and self._skip_depth == 0:
+            if self._in_book_info():
+                self.bookinfo_parts.append("\n")
+            self.body_parts.append("\n")
+
+        if self._itemprop_text_stack and self._stack:
+            if self._itemprop_text_stack[-1][0] == len(self._stack) and self._stack[-1][0] == tag_l:
+                _, ip, buf = self._itemprop_text_stack.pop()
+                val = re.sub(r"\s+", " ", "".join(buf)).strip()
+                if val:
+                    self.itemprop_meta.setdefault(ip, val)
+
+        if self._stack:
+            for idx in range(len(self._stack) - 1, -1, -1):
+                if self._stack[idx][0] == tag_l:
+                    del self._stack[idx:]
+                    break
+
+        if tag_l in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_depth > 0:
+            return
+        if self._in_h1:
+            self._h1_buf.append(data)
+        for _, _, buf in self._itemprop_text_stack:
+            buf.append(data)
+        if self._in_book_info():
+            self.bookinfo_parts.append(data)
+        self.body_parts.append(data)
+
+    def cleaned_bookinfo(self) -> str | None:
+        return _normalize_multiline("".join(self.bookinfo_parts))
+
+    def cleaned_body(self) -> str | None:
+        return _normalize_multiline("".join(self.body_parts))
+
+
+def _normalize_multiline(raw: str) -> str | None:
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in raw.splitlines()]
+    cleaned = "\n".join(line for line in lines if line)
+    return cleaned.strip() or None
+
+
+def _parse_bookinfo_fields(bookinfo_text: str | None) -> dict[str, Any]:
+    """Extract deterministic Key: Value fields from cleaned bookinfo text."""
+    if not bookinfo_text:
+        return {}
+    out: dict[str, Any] = {}
+    lines = [ln.strip() for ln in bookinfo_text.splitlines() if ln.strip()]
+    if lines and ":" not in lines[0] and len(lines[0]) <= 220:
+        out["title"] = lines[0]
+
+    for ln in lines:
+        if ":" not in ln:
+            continue
+        label, val = ln.split(":", 1)
+        key = label.strip().lower()
+        val = val.strip()
+        if not val:
+            continue
+        if key in ("author", "authors", "autor", "autoren"):
+            authors = [a.strip() for a in re.split(r"[;,]", val) if a.strip()]
+            if authors:
+                out.setdefault("authors", authors)
+        elif key in ("publisher", "verlag"):
+            out.setdefault("publisher", val)
+        elif key in ("edition", "auflage", "ausgabe"):
+            out.setdefault("edition", val)
+        elif key in ("published", "publication date", "year", "erscheinungsjahr", "jahr"):
+            yr = _year(val)
+            if yr:
+                out.setdefault("year", yr)
+        elif key in ("pages", "seiten", "seitenzahl"):
+            m = re.search(r"(\d+)", val)
+            if m:
+                out.setdefault("pages", int(m.group(1)))
+        elif key in ("language", "sprache"):
+            out.setdefault("language", val)
+        elif key in ("description", "summary", "beschreibung", "inhaltsangabe"):
+            out.setdefault("summary", val)
+    return out
 
 
 class LiteratureLookupService:
@@ -129,12 +391,16 @@ class LiteratureLookupService:
         *,
         fetch_json: JsonFetcher | None = None,
         fetch_text: TextFetcher | None = None,
+        fetch_html: HtmlFetcher | None = None,
         fetch_bytes: BytesFetcher | None = None,
         cache_dir: Path | None = None,
         covers_dir: Path | None = None,
         google_books_api_key: str | None = None,
         preferred_provider: str | None = None,
         merge_fallback: bool = True,
+        web_fallback: str | None = None,
+        web_fallback_order: list[str] | None = None,
+        llm_enricher: LlmEnricher | None = None,
     ) -> None:
         self._fetch_json = fetch_json or _http_json
         if fetch_text is not None:
@@ -148,12 +414,26 @@ class LiteratureLookupService:
             self._fetch_text = _offline_empty_text
         else:
             self._fetch_text = _http_text
+
+        if fetch_html is not None:
+            self._fetch_html = fetch_html
+        elif fetch_text is not None or fetch_json is not None:
+            async def _offline_empty_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+                return url, ""
+
+            self._fetch_html = _offline_empty_html
+        else:
+            self._fetch_html = _http_html
+
         self._fetch_bytes = fetch_bytes or _http_bytes
         self._cache_dir = cache_dir
         self._covers_dir = covers_dir
         self._google_books_api_key = google_books_api_key
         self._preferred_provider = preferred_provider
         self._merge_fallback = merge_fallback
+        self._web_fallback = web_fallback
+        self._web_fallback_order = list(web_fallback_order) if web_fallback_order is not None else None
+        self._llm_enricher = llm_enricher
 
     async def _call_fetcher(
         self,
@@ -209,6 +489,9 @@ class LiteratureLookupService:
         google_books_api_key: str | None = None,
         preferred_provider: str | None = None,
         merge_fallback: bool | None = None,
+        web_fallback: str | None = None,
+        web_fallback_order: list[str] | None = None,
+        session: AsyncSession | None = None,
     ) -> dict[str, Any] | None:
         isbn = normalize_isbn(raw_isbn)
         if isbn is None:
@@ -230,6 +513,11 @@ class LiteratureLookupService:
         if pref not in ("openlibrary", "google_books", "dnb"):
             pref = "google_books" if api_key else "openlibrary"
         do_merge = self._merge_fallback if merge_fallback is None else bool(merge_fallback)
+        eff_web_fb = (web_fallback if web_fallback is not None else self._web_fallback) or "auto"
+        eff_web_fb = eff_web_fb.strip().lower()
+        if eff_web_fb not in ("auto", "always", "disabled"):
+            eff_web_fb = "auto"
+        eff_web_order = web_fallback_order if web_fallback_order is not None else self._web_fallback_order
 
         provider_map: dict[str, tuple[str, Callable[[], Awaitable[dict[str, Any] | None]]]] = {
             "openlibrary": ("openlibrary", lambda: self._openlibrary(isbn)),
@@ -260,11 +548,8 @@ class LiteratureLookupService:
                 primary_idx = idx
                 break
 
-        if meta is None:
-            return None
-
         fallback_cover_urls: list[str] = []
-        if do_merge and primary_idx is not None:
+        if meta is not None and do_merge and primary_idx is not None:
             for sec_source, sec_fn in providers[primary_idx + 1 :]:
                 if not any(not meta.get(f) for f in _MERGE_FIELDS):
                     break
@@ -284,17 +569,53 @@ class LiteratureLookupService:
                         if not meta.get(field) and secondary.get(field):
                             meta[field] = secondary[field]
 
+        cover_path: str | None = None
+        if meta is not None:
+            cover_path = await self.download_image(isbn, meta.get("cover_url"))
+            if cover_path is None:
+                for sec_cover in fallback_cover_urls:
+                    if sec_cover != meta.get("cover_url"):
+                        cover_path = await self.download_image(isbn, sec_cover)
+                        if cover_path is not None:
+                            meta["cover_url"] = sec_cover
+                            break
+                        if (meta.get("cover_url") or "").endswith("?default=false"):
+                            meta["cover_url"] = sec_cover
+
+        if self._should_run_tier4(meta, cover_path=cover_path, web_fallback=eff_web_fb):
+            meta, tier4_cover_urls, raw_texts = await self._run_tier4_enrichment(
+                isbn,
+                meta=meta,
+                configured_order=eff_web_order,
+            )
+            if meta is not None and cover_path is None:
+                if meta.get("cover_url") and not str(meta.get("cover_url")).endswith("?default=false"):
+                    cover_path = await self.download_image(isbn, meta.get("cover_url"))
+                if cover_path is None:
+                    for t4_cover in tier4_cover_urls:
+                        cover_path = await self.download_image(isbn, t4_cover)
+                        if cover_path is not None:
+                            meta["cover_url"] = t4_cover
+                            break
+                        if not meta.get("cover_url") or str(meta.get("cover_url")).endswith("?default=false"):
+                            meta["cover_url"] = t4_cover
+
+            if meta is not None and raw_texts and any(not meta.get(f) for f in _TIER4_LLM_FIELDS):
+                enriched = await self._llm_enrich_from_text(
+                    isbn,
+                    "\n\n---\n\n".join(raw_texts),
+                    meta=meta,
+                    session=session,
+                )
+                if enriched:
+                    for field in ("title", *_MERGE_FIELDS):
+                        if not meta.get(field) and enriched.get(field):
+                            meta[field] = enriched[field]
+
+        if meta is None:
+            return None
+
         meta["isbn"] = isbn
-        cover_path = await self._cache_cover(isbn, meta.get("cover_url"))
-        if cover_path is None:
-            for sec_cover in fallback_cover_urls:
-                if sec_cover != meta.get("cover_url"):
-                    cover_path = await self._cache_cover(isbn, sec_cover)
-                    if cover_path is not None:
-                        meta["cover_url"] = sec_cover
-                        break
-                    if (meta.get("cover_url") or "").endswith("?default=false"):
-                        meta["cover_url"] = sec_cover
         meta["cover_path"] = cover_path
         meta["cached"] = False
         try:
@@ -485,7 +806,259 @@ class LiteratureLookupService:
             return None
         return _parse_dnb_marc21_xml(xml_text)
 
-    async def _cache_cover(self, isbn: str, url: str | None) -> str | None:
+    @staticmethod
+    def _should_run_tier4(
+        meta: dict[str, Any] | None,
+        *,
+        cover_path: str | None,
+        web_fallback: str,
+    ) -> bool:
+        if web_fallback == "disabled":
+            return False
+        if web_fallback == "always" or meta is None:
+            return True
+        if cover_path is None and (not meta.get("cover_url") or str(meta.get("cover_url")).endswith("?default=false")):
+            return True
+        if not meta.get("summary") and not meta.get("short_description"):
+            return True
+        return any(not meta.get(f) for f in ("publisher", "edition"))
+
+    async def fetch_allowlisted_html(self, url: str) -> tuple[str, str]:
+        """Fetch HTML only from allowlisted Tier-4 domains and verify redirect targets."""
+        if not is_allowed_web_url(url):
+            raise WebScraperAllowlistError(f"Blocked non-allowlisted Tier-4 URL: {url}")
+        raw = await self._fetch_html(url, {"User-Agent": _DNB_USER_AGENT})
+        if isinstance(raw, tuple):
+            final_url, html_text = str(raw[0] or url), str(raw[1] or "")
+        else:
+            final_url, html_text = url, str(raw or "")
+        if not is_allowed_web_url(final_url):
+            raise WebScraperAllowlistError(f"Blocked non-allowlisted Tier-4 redirect target: {final_url}")
+        return final_url, html_text
+
+    async def _run_tier4_enrichment(
+        self,
+        isbn: str,
+        *,
+        meta: dict[str, Any] | None,
+        configured_order: list[str] | None,
+    ) -> tuple[dict[str, Any] | None, list[str], list[str]]:
+        lang = (meta or {}).get("language")
+        order = _resolve_web_fallback_order(isbn, lang=lang, configured_order=configured_order)
+        scraper_map: dict[str, Callable[[str], Awaitable[dict[str, Any] | None]]] = {
+            "isbn.de": self._scrape_isbn_de,
+            "isbnsearch.org": self._scrape_isbnsearch_org,
+        }
+        cover_urls: list[str] = []
+        raw_texts: list[str] = []
+
+        for provider in order:
+            if meta is not None and not any(not meta.get(f) for f in _TIER4_KEY_FIELDS) and meta.get("cover_url") and not str(meta.get("cover_url")).endswith("?default=false"):
+                break
+            fn = scraper_map.get(provider)
+            if fn is None:
+                continue
+            try:
+                scraped = await fn(isbn)
+            except WebScraperAllowlistError as exc:
+                logger.warning("%s", exc)
+                scraped = None
+            except Exception as exc:
+                logger.info("Tier-4 scrape via %s failed for %s: %s", provider, isbn, exc)
+                scraped = None
+            if not scraped:
+                continue
+
+            raw_txt = scraped.pop("_raw_text", None)
+            if raw_txt:
+                raw_texts.append(raw_txt)
+            scraped_cover = scraped.get("cover_url")
+            if scraped_cover and scraped_cover not in cover_urls:
+                cover_urls.append(scraped_cover)
+
+            if meta is None:
+                if scraped.get("title"):
+                    meta = {k: v for k, v in scraped.items()}
+                    meta["source"] = provider
+            else:
+                if not meta.get("title") and scraped.get("title"):
+                    meta["title"] = scraped["title"]
+                for field in _MERGE_FIELDS:
+                    val = scraped.get(field)
+                    if not val:
+                        continue
+                    if field == "cover_url":
+                        if not meta.get("cover_url") or str(meta.get("cover_url")).endswith("?default=false"):
+                            meta["cover_url"] = val
+                    elif not meta.get(field):
+                        meta[field] = val
+
+        return meta, cover_urls, raw_texts
+
+    async def _scrape_isbn_de(self, isbn: str) -> dict[str, Any] | None:
+        url = f"https://www.isbn.de/buch/{isbn}"
+        final_url, html_text = await self.fetch_allowlisted_html(url)
+        if not html_text.strip() and final_url == url:
+            return None
+
+        parser = _BookPageHTMLParser()
+        if html_text.strip():
+            parser.feed(html_text)
+            parser.close()
+
+        slug_url = final_url if final_url != url else (parser.meta.get("og:url") or parser.canonical_url or final_url)
+        title = _title_from_isbn_de_url(slug_url, isbn)
+        if not title:
+            title = (
+                (parser.h1_texts[0] if parser.h1_texts else None)
+                or parser.itemprop_meta.get("name")
+                or parser.meta.get("og:title")
+                or ((parser.isbn_cover_img or {}).get("alt") or "").strip()
+                or None
+            )
+
+        raw_cover: str | None = None
+        if parser.isbn_cover_img:
+            raw_cover = (parser.isbn_cover_img.get("data-big") or parser.isbn_cover_img.get("src") or "").strip() or None
+        if not raw_cover and parser.itemprop_img:
+            raw_cover = (parser.itemprop_img.get("src") or "").strip() or None
+        if not raw_cover:
+            raw_cover = (parser.itemprop_meta.get("image") or parser.meta.get("og:image") or "").strip() or None
+        cover_url = urljoin(final_url, raw_cover) if raw_cover else None
+
+        body_text = parser.cleaned_body()
+        kv = _parse_bookinfo_fields(body_text)
+        desc = _clean_html(parser.meta.get("og:description") or parser.meta.get("description") or kv.get("summary"))
+        author_raw = parser.itemprop_meta.get("author")
+        authors = [a.strip() for a in re.split(r"[;,]", author_raw) if a.strip()] if author_raw else kv.get("authors", [])
+        pages_val = kv.get("pages")
+        if pages_val is None and parser.itemprop_meta.get("numberofpages"):
+            m = re.search(r"(\d+)", parser.itemprop_meta["numberofpages"])
+            if m:
+                pages_val = int(m.group(1))
+
+        return {
+            "title": title,
+            "authors": authors,
+            "publisher": parser.itemprop_meta.get("publisher") or kv.get("publisher"),
+            "year": _year(parser.itemprop_meta.get("datepublished")) or kv.get("year"),
+            "edition": parser.itemprop_meta.get("bookedition") or kv.get("edition"),
+            "pages": pages_val,
+            "language": parser.itemprop_meta.get("inlanguage") or kv.get("language"),
+            "cover_url": cover_url,
+            "short_description": desc,
+            "summary": desc,
+            "_raw_text": body_text[:6000] if body_text else None,
+        }
+
+    async def _scrape_isbnsearch_org(self, isbn: str) -> dict[str, Any] | None:
+        url = f"https://isbnsearch.org/isbn/{isbn}"
+        final_url, html_text = await self.fetch_allowlisted_html(url)
+        if not html_text.strip():
+            return None
+
+        parser = _BookPageHTMLParser()
+        parser.feed(html_text)
+        parser.close()
+
+        raw_cover: str | None = None
+        img_alt: str | None = None
+        if parser.book_image_img:
+            raw_cover = (parser.book_image_img.get("src") or "").strip() or None
+            img_alt = (parser.book_image_img.get("alt") or "").strip() or None
+        if not raw_cover:
+            raw_cover = (parser.meta.get("og:image") or "").strip() or None
+        cover_url = urljoin(final_url, raw_cover) if raw_cover else None
+
+        bookinfo_text = parser.cleaned_bookinfo()
+        kv = _parse_bookinfo_fields(bookinfo_text)
+        title = (
+            kv.get("title")
+            or (parser.h1_texts[0] if parser.h1_texts else None)
+            or parser.meta.get("og:title")
+            or img_alt
+            or None
+        )
+        desc = _clean_html(kv.get("summary") or parser.meta.get("og:description") or parser.meta.get("description"))
+        raw_text = bookinfo_text or parser.cleaned_body()
+
+        return {
+            "title": title,
+            "authors": kv.get("authors", []),
+            "publisher": kv.get("publisher"),
+            "year": kv.get("year"),
+            "edition": kv.get("edition"),
+            "pages": kv.get("pages"),
+            "language": kv.get("language"),
+            "cover_url": cover_url,
+            "short_description": desc,
+            "summary": desc,
+            "_raw_text": raw_text[:6000] if raw_text else None,
+        }
+
+    async def _llm_enrich_from_text(
+        self,
+        isbn: str,
+        raw_text: str,
+        *,
+        meta: dict[str, Any],
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any] | None:
+        if self._llm_enricher is not None:
+            try:
+                res = await self._llm_enricher(isbn, raw_text, meta)
+            except Exception as exc:
+                logger.info("Tier-4 custom LLM enricher failed for %s: %s", isbn, exc)
+                return None
+            if isinstance(res, BookEnrichment):
+                return res.model_dump()
+            if isinstance(res, dict):
+                return BookEnrichment.model_validate(res).model_dump()
+            return None
+
+        if session is None:
+            return None
+
+        try:
+            from app.services.llm_service import LLMService
+            from app.services.settings_service import SettingsService
+
+            llm_cfg = await SettingsService.get_effective_llm_config(session)
+            if llm_cfg.provider == "disabled":
+                return None
+
+            schema = BookEnrichment.model_json_schema()
+            gemini_schema = {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING"},
+                    "authors": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "publisher": {"type": "STRING"},
+                    "year": {"type": "STRING"},
+                    "edition": {"type": "STRING"},
+                    "pages": {"type": "INTEGER"},
+                    "language": {"type": "STRING"},
+                    "short_description": {"type": "STRING"},
+                    "summary": {"type": "STRING"},
+                },
+            }
+            raw_json = await LLMService.call_structured_json(
+                session,
+                system_prompt=(
+                    "Extract bibliographic metadata for the given ISBN from the cleaned book page text. "
+                    "Only return facts explicitly present in the text; leave unknown fields null."
+                ),
+                user_text=f"ISBN: {isbn}\nKnown title: {meta.get('title') or ''}\n\nPage text:\n{raw_text[:6000]}",
+                openai_schema=schema,
+                gemini_schema=gemini_schema,
+                schema_name="BookEnrichment",
+            )
+            return BookEnrichment.model_validate(raw_json).model_dump()
+        except Exception as exc:
+            logger.info("Tier-4 LLM enrichment skipped/failed for %s: %s", isbn, exc)
+            return None
+
+    async def download_image(self, isbn: str, url: str | None) -> str | None:
         if not url:
             return None
         try:
@@ -499,6 +1072,9 @@ class LiteratureLookupService:
             logger.info("Cover download failed: %s", exc)
             return None
 
+    async def _cache_cover(self, isbn: str, url: str | None) -> str | None:
+        return await self.download_image(isbn, url)
+
     @staticmethod
     def to_item_attributes(meta: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -506,6 +1082,7 @@ class LiteratureLookupService:
             "author": ", ".join(meta.get("authors") or []) or None,
             "publisher": meta.get("publisher"),
             "year": meta.get("year"),
+            "edition": meta.get("edition"),
             "pages": meta.get("pages"),
             "language": meta.get("language"),
             "cover_url": meta.get("cover_url"),

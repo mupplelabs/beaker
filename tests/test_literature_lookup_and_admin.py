@@ -573,3 +573,295 @@ async def test_dnb_preferred_provider_and_field_level_merge(tmp_path: Path) -> N
     assert nomerge["pages"] is None
     assert nomerge["summary"] is None
     assert nomerge["toc_url"] == "https://d-nb.info/999999999/04"
+
+
+# --------------------------------------------------------------------------- Tier 4: Web-Scraper-Enrichment
+async def test_tier4_isbn_de_redirect_cover_and_download(tmp_path: Path) -> None:
+    from app.services.literature_service import LiteratureLookupService
+
+    downloaded_urls: list[str] = []
+
+    async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        return {}
+
+    async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+        if "isbn.de" in url:
+            redirected = "https://www.isbn.de/buch/Python-3-Das-umfassende-Handbuch_9783836287456"
+            html_doc = """
+            <html>
+              <head>
+                <meta property="og:description" content="Das Standardwerk zu Python 3." />
+                <meta property="og:image" content="https://www.isbn.de/fallback-og.jpg" />
+              </head>
+              <body>
+                <img id="ISBNcover" src="/small/9783836287456.jpg"
+                     data-big="https://buch.isbn.de/cover/9783836287456.jpg" alt="Python 3" />
+                <span itemprop="publisher">Rheinwerk Computing</span>
+                <span itemprop="bookEdition">6. Auflage</span>
+              </body>
+            </html>
+            """
+            return redirected, html_doc
+        return url, ""
+
+    async def fetch_bytes(url: str) -> bytes | None:
+        downloaded_urls.append(url)
+        if url == "https://buch.isbn.de/cover/9783836287456.jpg":
+            return b"\xff\xd8\xff\xe0" + b"0" * 800
+        return None
+
+    svc = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "cache",
+        covers_dir=tmp_path / "covers",
+    )
+    meta = await svc.lookup("9783836287456")
+    assert meta is not None
+    assert meta["source"] == "isbn.de"
+    assert meta["title"] == "Python 3 Das umfassende Handbuch"
+    assert meta["cover_url"] == "https://buch.isbn.de/cover/9783836287456.jpg"
+    assert meta["cover_path"] == "covers/9783836287456.jpg"
+    assert (tmp_path / "covers" / "9783836287456.jpg").exists()
+    assert downloaded_urls == ["https://buch.isbn.de/cover/9783836287456.jpg"]
+    assert meta["publisher"] == "Rheinwerk Computing"
+    assert meta["edition"] == "6. Auflage"
+    assert meta["summary"] == "Das Standardwerk zu Python 3."
+
+
+async def test_tier4_isbnsearch_org_parsing_and_alt_fallback(tmp_path: Path) -> None:
+    async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        return {}
+
+    async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+        if "isbnsearch.org" in url:
+            return (
+                url,
+                """
+                <html><body>
+                  <div id="book">
+                    <div class="image">
+                      <img src="https://images.isbndb.com/covers/12/9780134685991.jpg" alt="Effective Java" />
+                    </div>
+                    <div class="bookinfo">
+                      <p><strong>Author:</strong> Joshua Bloch</p>
+                      <p><strong>Publisher:</strong> Addison-Wesley</p>
+                      <p><strong>Edition:</strong> 3rd Edition</p>
+                      <p><strong>Published:</strong> 2018</p>
+                      <p><strong>Pages:</strong> 416</p>
+                    </div>
+                  </div>
+                </body></html>
+                """,
+            )
+        return url, ""
+
+    async def fetch_bytes(url: str) -> bytes | None:
+        if "images.isbndb.com" in url:
+            return b"\xff\xd8\xff\xe0" + b"1" * 700
+        return None
+
+    svc = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "cache",
+        covers_dir=tmp_path / "covers",
+    )
+    meta = await svc.lookup("9780134685991")
+    assert meta is not None
+    assert meta["source"] == "isbnsearch.org"
+    assert meta["title"] == "Effective Java"
+    assert meta["authors"] == ["Joshua Bloch"]
+    assert meta["publisher"] == "Addison-Wesley"
+    assert meta["edition"] == "3rd Edition"
+    assert meta["year"] == "2018"
+    assert meta["pages"] == 416
+    assert meta["cover_url"] == "https://images.isbndb.com/covers/12/9780134685991.jpg"
+    assert meta["cover_path"] == "covers/9780134685991.jpg"
+
+
+async def test_tier4_automatic_order_by_isbn_region(tmp_path: Path) -> None:
+    calls_de: list[str] = []
+    calls_intl: list[str] = []
+
+    async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        return {}
+
+    async def make_html_fetcher(log: list[str]):
+        async def _fetch(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+            log.append(url)
+            if "isbn.de" in url:
+                return (
+                    url,
+                    '<img id="ISBNcover" src="https://buch.isbn.de/cover/x.jpg" alt="DE Book" />'
+                    '<meta property="og:description" content="Desc" />'
+                    '<span itemprop="publisher">Pub</span>'
+                    '<span itemprop="bookEdition">1. Aufl.</span>',
+                )
+            return (
+                url,
+                '<div id="book"><div class="image"><img src="https://images.isbndb.com/covers/x.jpg" alt="Intl Book" /></div>'
+                '<div class="bookinfo"><h1>Intl Book</h1><p>Publisher: OReilly</p><p>Edition: 2nd</p><p>Description: Great book</p></div></div>',
+            )
+
+        return _fetch
+
+    # German ISBN (9783...) -> isbn.de first (and stops because all key fields are filled)
+    svc_de = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_html=await make_html_fetcher(calls_de),
+        fetch_bytes=lambda _u: __import__("asyncio").sleep(0, result=b"x" * 700),
+        cache_dir=tmp_path / "c1",
+        covers_dir=tmp_path / "cv1",
+    )
+    await svc_de.lookup("9783836287456")
+    assert len(calls_de) == 1
+    assert "isbn.de" in calls_de[0]
+
+    # International ISBN (9780...) -> isbnsearch.org first
+    svc_intl = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_html=await make_html_fetcher(calls_intl),
+        fetch_bytes=lambda _u: __import__("asyncio").sleep(0, result=b"x" * 700),
+        cache_dir=tmp_path / "c2",
+        covers_dir=tmp_path / "cv2",
+    )
+    await svc_intl.lookup("9780134685991")
+    assert len(calls_intl) == 1
+    assert "isbnsearch.org" in calls_intl[0]
+
+
+async def test_tier4_allowlist_blocks_unlisted_domains(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    from app.services.literature_service import WebScraperAllowlistError, _resolve_web_fallback_order
+
+    fetched: list[str] = []
+
+    async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+        fetched.append(url)
+        if "isbn.de" in url:
+            return "https://evil.example.org/phish", "<html></html>"
+        return url, "<html></html>"
+
+    svc = LiteratureLookupService(
+        fetch_html=fetch_html,
+        cache_dir=tmp_path / "c",
+        covers_dir=tmp_path / "cv",
+    )
+    with pytest.raises(WebScraperAllowlistError):
+        await svc.fetch_allowlisted_html("https://evil.example.org/book/123")
+    assert fetched == []
+
+    # Redirect to non-allowlisted domain is also blocked
+    with pytest.raises(WebScraperAllowlistError):
+        await svc.fetch_allowlisted_html("https://www.isbn.de/buch/9783836287456")
+
+    # Configured order filters out unlisted domains
+    order = _resolve_web_fallback_order(
+        "9783836287456",
+        configured_order=["evil.example.org", "amazon.de", "isbn.de"],
+    )
+    assert order == ["isbn.de"]
+    assert any("Blocked non-allowlisted Tier-4 domain" in rec.message for rec in caplog.records)
+
+
+async def test_tier4_merge_never_overwrites_dnb_ol_gb_and_uses_llm_only_when_needed(tmp_path: Path) -> None:
+    from plugins.literature.schema import BookEnrichment
+
+    dnb_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+      <numberOfRecords>1</numberOfRecords>
+      <records><record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <datafield tag="100"><subfield code="a">DNB Autor</subfield></datafield>
+          <datafield tag="245"><subfield code="a">DNB Originaltitel</subfield></datafield>
+          <datafield tag="264"><subfield code="b">DNB Verlag</subfield><subfield code="c">2022</subfield></datafield>
+          <datafield tag="520"><subfield code="a">DNB Zusammenfassung bleibt erhalten.</subfield></datafield>
+          <datafield tag="856"><subfield code="u">https://d-nb.info/12345/04</subfield></datafield>
+        </record>
+      </recordData></record></records>
+    </searchRetrieveResponse>
+    """
+
+    llm_calls: list[str] = []
+
+    async def fetch_text(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> str:
+        return dnb_xml
+
+    async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        return {}
+
+    async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+        if "isbn.de" in url:
+            return (
+                "https://www.isbn.de/buch/Anderer-Titel_9783836287456",
+                '<html><body>'
+                '<img id="ISBNcover" data-big="https://buch.isbn.de/cover/9783836287456.jpg" alt="Alt" />'
+                '<span itemprop="publisher">Anderer Verlag</span>'
+                '<p>Ausfuehrliche Beschreibung auf der Buchseite.</p>'
+                "</body></html>",
+            )
+        return url, ""
+
+    async def fetch_bytes(url: str) -> bytes | None:
+        return b"\xff\xd8\xff\xe0" + b"2" * 700 if "buch.isbn.de" in url else None
+
+    async def llm_enricher(isbn: str, raw_text: str, _meta: dict[str, Any]) -> BookEnrichment:
+        llm_calls.append(isbn)
+        return BookEnrichment(
+            title="LLM Titel (darf nicht ueberschreiben)",
+            publisher="LLM Verlag (darf nicht ueberschreiben)",
+            edition="4. Auflage",
+            summary="LLM Summary (darf nicht ueberschreiben)",
+            short_description="LLM Kurzbeschreibung",
+        )
+
+    svc = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        llm_enricher=llm_enricher,
+        cache_dir=tmp_path / "c",
+        covers_dir=tmp_path / "cv",
+        preferred_provider="dnb",
+    )
+    meta = await svc.lookup("9783836287456")
+    assert meta is not None
+    # DNB fields are preserved untouched
+    assert meta["source"] == "dnb"
+    assert meta["title"] == "DNB Originaltitel"
+    assert meta["authors"] == ["DNB Autor"]
+    assert meta["publisher"] == "DNB Verlag"
+    assert meta["year"] == "2022"
+    assert meta["summary"] == "DNB Zusammenfassung bleibt erhalten."
+    assert meta["toc_url"] == "https://d-nb.info/12345/04"
+    # Missing fields are filled by Tier 4 + LLM without overwriting DNB
+    assert meta["cover_url"] == "https://buch.isbn.de/cover/9783836287456.jpg"
+    assert meta["cover_path"] == "covers/9783836287456.jpg"
+    assert meta["edition"] == "4. Auflage"
+    assert len(llm_calls) == 1
+
+
+async def test_admin_literature_web_fallback_settings_persistence(lit_env) -> None:
+    c, factory, _tmp = lit_env
+    r = await c.post(
+        "/admin/settings/literature",
+        data={
+            "preferred_provider": "dnb",
+            "merge_fallback_present": "1",
+            "merge_fallback": "true",
+            "web_fallback": "always",
+            "web_fallback_order": "isbnsearch.org,isbn.de",
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert r.status_code == 200
+    assert 'data-testid="literature-web-fallback"' in r.text
+    assert 'data-testid="literature-web-fallback-order"' in r.text
+
+    async with factory() as s:
+        cfg = await SettingsService.get_effective_literature_config(s)
+        assert cfg.web_fallback == "always"
+        assert cfg.web_fallback_order == ["isbnsearch.org", "isbn.de"]

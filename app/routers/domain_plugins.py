@@ -260,6 +260,9 @@ async def literature_isbn_lookup(
         google_books_api_key=lit_cfg.google_books_api_key,
         preferred_provider=lit_cfg.preferred_provider,
         merge_fallback=lit_cfg.merge_fallback,
+        web_fallback=lit_cfg.web_fallback,
+        web_fallback_order=lit_cfg.web_fallback_order,
+        session=session,
     )
     if meta is None:
         raise HTTPException(status_code=404, detail="ISBN not found")
