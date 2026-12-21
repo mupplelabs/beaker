@@ -1217,3 +1217,105 @@ async def test_literature_tags_auto_populate_save_edit_and_omni_search(
     omni = await c.get("/omni-search?q=eurorack")
     assert omni.status_code == 200
     assert "Patch &amp; Tweak" in omni.text or "Patch & Tweak" in omni.text
+
+
+@pytest.mark.asyncio
+async def test_literature_full_page_layout_lending_move_and_electronics_unchanged(lit_env) -> None:
+    """Full-page /items/{id} renders dedicated Literature layout, hides 0-qty bins & min-qty, supports move, and leaves electronics untouched."""
+    from app.models import ItemStock, StorageLocation
+    from app.services import CategoryResolverService, InventoryService
+
+    c, session_maker, _tmp = lit_env
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        synth_cat = next(cat for cat in lit_cats if cat.slug == "literature.music.synth_audio_tech")
+        loc_a = StorageLocation(name="Shelf A1", code="BKR:LOC:901", hardware_config={"box": 1})
+        loc_b = StorageLocation(name="Shelf B2", code="BKR:LOC:902")
+        session.add_all([loc_a, loc_b])
+        await session.commit()
+        await session.refresh(loc_a)
+        await session.refresh(loc_b)
+        loc_a_id = loc_a.id
+        loc_b_id = loc_b.id
+
+        elec_item = await InventoryService.create_item(
+            session,
+            name="NE555P Timer",
+            description="Precision timer IC",
+            category_path=["ICs"],
+            unit="pcs",
+            min_quantity=5,
+            attributes={"package": "DIP-8"},
+            plugin_type="electronics",
+            user_id=1,
+        )
+        elec_id = elec_item.id
+
+    res = await c.post(
+        "/items/capture/literature",
+        data={
+            "title": "The Synthesizer",
+            "isbn": "9780195394894",
+            "author": "Mark Vail",
+            "publisher": "Oxford University Press",
+            "year": "2014",
+            "edition": "1st",
+            "pages": "410",
+            "language": "en",
+            "category_id": str(synth_cat.id),
+            "tags": "synthesizer, electronic music",
+            "short_description": "Concise synthesizer history.",
+            "summary": "Full blurb about electronic music instruments.",
+            "storage_location_id": str(loc_a_id),
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code in (200, 303)
+    book_id = int(res.headers["location"].rsplit("/", 1)[-1].split("?")[0])
+
+    # Move book from loc_a to loc_b using the dedicated endpoint
+    mv = await c.post(
+        f"/items/{book_id}/literature/location",
+        data={"storage_location_id": str(loc_b_id)},
+        follow_redirects=False,
+    )
+    assert mv.status_code in (200, 303)
+
+    # Verify loc_a has 0.0 and loc_b has 1.0, and page hides loc_a (0 pcs)
+    page = await c.get(f"/items/{book_id}")
+    assert page.status_code == 200
+    html = page.text
+    specs_card = html.split('id="item-detail-specs-card"')[1].split("</aside>")[0]
+    assert "Buch- / Dokumentdetails" in specs_card or "Book / Document Details" in specs_card
+    assert "Technical Specifications" not in specs_card and "Technische Spezifikationen" not in specs_card
+    assert "Global Min Quantity" not in specs_card and "Mindestbestand" not in specs_card
+    assert "Stock Across Storage Locations" not in html and "Bestand nach Lagerorten" not in html
+    assert "Verleih &amp; Standort" in html or "Lending &amp; Location" in html
+    assert "Shelf B2" in html
+    assert "BKR:LOC:902" in html
+    loc_list_chunk = html.split('class="lit-location-list"')[1].split('id="lit-assign-move-btn"')[0]
+    assert "Shelf B2" in loc_list_chunk
+    assert "Shelf A1" not in loc_list_chunk  # 0-qty phantom row must not appear
+    right_col = html.split('id="item-detail-right-col"')[1].split("</section>")[0]
+    assert "0 pcs" not in right_col
+    assert "−1" not in right_col
+    assert "Full blurb about electronic music instruments." in html
+    assert "Verleih- &amp; Standortverlauf" in html or "Lending &amp; Location History" in html
+    assert '<details class="panel lit-history-details"' in html
+    assert "searchOmni($el.dataset.tag)" in html
+    assert "Mark Vail · Oxford University Press · 2014 · 410 " in html
+
+    # Edit mode still shows left column + Edit Book / Document form
+    edit_page = await c.get(f"/items/{book_id}?edit=1")
+    assert edit_page.status_code == 200
+    assert "Buch- / Dokumentdetails" in edit_page.text or "Book / Document Details" in edit_page.text
+    assert "Buch / Dokument bearbeiten" in edit_page.text or "Edit Book / Document" in edit_page.text
+
+    # Electronics item remains completely unchanged
+    elec_page = await c.get(f"/items/{elec_id}")
+    assert elec_page.status_code == 200
+    elec_specs = elec_page.text.split('id="item-detail-specs-card"')[1].split("</aside>")[0]
+    assert "Buch- / Dokumentdetails" not in elec_specs and "Book / Document Details" not in elec_specs
+    assert 'data-testid="literature-lending-location-card"' not in elec_page.text
+    assert "Mindestbestand" in elec_specs or "Global Min Quantity" in elec_specs

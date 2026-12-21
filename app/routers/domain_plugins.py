@@ -9,10 +9,11 @@ import re
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item, ItemPreviewMode
+from app.models import Item, ItemPreviewMode, ItemStock, StockTransaction, StorageLocation, TransactionReason, utcnow
 from app.routers.views import _render_item_drawer_response
 from app.services import (
     CurrentUserContext,
@@ -410,4 +411,92 @@ async def literature_return(
         await LiteratureLendingService.give_back(session, item_id=item_id, actor_id=current_user.id)
     except LendingError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/literature/location")
+async def literature_assign_or_move_location(
+    item_id: int,
+    request: Request,
+    storage_location_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> Response:
+    """Assign or move a literature item cleanly to a single target shelf without leaving 0-qty phantom rows."""
+    item = await _item_for(session, current_user, item_id, "literature")
+    target_loc = await session.get(StorageLocation, storage_location_id)
+    if target_loc is None:
+        raise HTTPException(status_code=404, detail="Storage location not found")
+
+    stocks = list(
+        (
+            await session.execute(
+                select(ItemStock).where(ItemStock.item_id == item_id).order_by(ItemStock.id.asc())
+            )
+        ).scalars().all()
+    )
+    active_others = [s for s in stocks if s.storage_location_id != storage_location_id and s.quantity > 0]
+    target_stock = next((s for s in stocks if s.storage_location_id == storage_location_id), None)
+
+    if not active_others and target_stock is not None and target_stock.quantity > 0 and (item.unassigned_quantity or 0.0) <= 0:
+        return await _respond(request, session, current_user, item_id)
+
+    moved_qty = sum(float(s.quantity or 0.0) for s in active_others)
+    target_qty = float(target_stock.quantity or 0.0) if target_stock is not None else 0.0
+    unassigned_qty = max(0.0, float(item.unassigned_quantity or 0.0))
+    desired_qty = max(1.0, moved_qty + target_qty + unassigned_qty)
+
+    prev_names: list[str] = []
+    for st in active_others:
+        old_q = float(st.quantity or 0.0)
+        prev_loc = await session.get(StorageLocation, st.storage_location_id)
+        if prev_loc is not None:
+            prev_names.append(f"{prev_loc.name} ({prev_loc.code})")
+        st.quantity = 0.0
+        st.updated_at = utcnow()
+        session.add(
+            StockTransaction(
+                item_id=item_id,
+                storage_location_id=st.storage_location_id,
+                user_id=current_user.id,
+                delta=-old_q,
+                reason=TransactionReason.USAGE,
+                note=f"[move] -> {target_loc.name} ({target_loc.code})"[:255],
+            )
+        )
+
+    if target_stock is None:
+        target_stock = ItemStock(
+            item_id=item_id,
+            storage_location_id=storage_location_id,
+            quantity=desired_qty,
+        )
+        session.add(target_stock)
+    else:
+        target_stock.quantity = desired_qty
+        target_stock.updated_at = utcnow()
+
+    delta_target = desired_qty - target_qty
+    if delta_target != 0.0:
+        note = (
+            f"[move] <- {', '.join(prev_names)}"
+            if prev_names
+            else f"[assign] -> {target_loc.name} ({target_loc.code})"
+        )
+        session.add(
+            StockTransaction(
+                item_id=item_id,
+                storage_location_id=storage_location_id,
+                user_id=current_user.id,
+                delta=delta_target,
+                reason=TransactionReason.INVENTORY,
+                note=note[:255],
+            )
+        )
+
+    item.unassigned_quantity = 0.0
+    item.updated_at = utcnow()
+    await session.flush()
+    await InventoryService.recalculate_restock_flag(session, item)
+    await session.commit()
     return await _respond(request, session, current_user, item_id)

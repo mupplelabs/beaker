@@ -18981,3 +18981,113 @@ body.kiosk-mode .assistant-chip {
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
 }
+
+/* =========================================================================
+   Literature Full-Page Detail Layout
+   ========================================================================= */
+.lit-meta-line {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+.lit-tag-chip {
+  cursor: pointer;
+  font-size: 0.76rem;
+  background: var(--bg-editor);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.lit-tag-chip:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.lit-location-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.lit-location-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lit-location-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-editor);
+}
+
+.lit-location-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.lit-location-icon {
+  color: var(--cyan);
+  display: inline-flex;
+  align-items: center;
+}
+
+.lit-location-link {
+  font-weight: 700;
+  color: var(--text-bright);
+  text-decoration: none;
+}
+
+.lit-location-link:hover {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+
+.lit-location-sep {
+  color: var(--text-muted);
+}
+
+.lit-location-code {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.lit-short-desc {
+  margin: 0 0 10px;
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.lit-summary-body {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.lit-history-summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  list-style: none;
+}
+
+.lit-history-summary::-webkit-details-marker {
+  display: none;
+}

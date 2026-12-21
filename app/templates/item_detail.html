@@ -3,6 +3,8 @@
 
 {% block content %}
 {% set attrs = item.attributes or {} %}
+{% set is_lit = (item.plugin_type == "literature") %}
+{% set _lit_user_names = user_names if (user_names is defined and user_names) else {} %}
 {% set ns_locs = namespace(assigned_ids=[], unassigned=[]) %}
 {% for _st, loc_used, _crumb in summary.stocks %}
   {% set ns_locs.assigned_ids = ns_locs.assigned_ids + [loc_used.id] %}
@@ -89,13 +91,31 @@
       </div>
       <h1>
         {{ item.name }}
-        {% if summary.is_low_stock %}
-          <span class="badge badge-warn" style="vertical-align: middle;">{{ icon("alert-triangle", size=14) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
+        {% if is_lit %}
+          {% if item.lent_to_user_id %}
+            <span class="badge badge-warn" style="vertical-align: middle;">{{ icon("user", size=14) }} <span>{{ t("plugins.literature.borrowed_by", name=_lit_user_names.get(item.lent_to_user_id, "#" ~ item.lent_to_user_id)) }}</span></span>
+          {% else %}
+            <span class="badge badge-ok" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ t("plugins.literature.on_shelf") }}</span></span>
+          {% endif %}
         {% else %}
-          <span class="badge badge-ok" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ summary.total_quantity | qty }} {{ item.unit }}</span></span>
+          {% if summary.is_low_stock %}
+            <span class="badge badge-warn" style="vertical-align: middle;">{{ icon("alert-triangle", size=14) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
+          {% else %}
+            <span class="badge badge-ok" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ summary.total_quantity | qty }} {{ item.unit }}</span></span>
+          {% endif %}
         {% endif %}
       </h1>
-      {% if item.description %}
+      {% if is_lit %}
+        {% set _lit_meta = namespace(parts=[]) %}
+        {% if attrs.get("author") %}{% set _lit_meta.parts = _lit_meta.parts + [attrs.get("author")] %}{% endif %}
+        {% if attrs.get("publisher") %}{% set _lit_meta.parts = _lit_meta.parts + [attrs.get("publisher")] %}{% endif %}
+        {% if attrs.get("year") %}{% set _lit_meta.parts = _lit_meta.parts + [attrs.get("year") | string] %}{% endif %}
+        {% if attrs.get("pages") %}{% set _lit_meta.parts = _lit_meta.parts + [(attrs.get("pages") | string) ~ " " ~ t("plugins.literature.pages_suffix")] %}{% endif %}
+        {% if attrs.get("language") %}{% set _lit_meta.parts = _lit_meta.parts + [attrs.get("language")] %}{% endif %}
+        {% if _lit_meta.parts %}
+          <p class="page-subtitle lit-meta-line">{{ _lit_meta.parts | join(" · ") }}</p>
+        {% endif %}
+      {% elif item.description %}
         <p class="page-subtitle">{{ item.description }}</p>
       {% endif %}
     </div>
@@ -143,19 +163,19 @@
   <div class="split-layout">
     <!-- Left Column: Permanently visible reference photo, footprint preview, specs & QR code -->
     <aside class="panel" id="item-detail-specs-card">
-      <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
+      <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("plugins.literature.details_title") if is_lit else t("item.specs_title") }}</h2>
 
       {% set cur_pm_hero = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
-      {% set hero_photo = (item.crop_image_path if (cur_pm_hero == "CROP" and item.crop_image_path) else (item.image_path or item.crop_image_path)) %}
+      {% set hero_photo = (item.image_path or item.crop_image_path or attrs.get("cover_url")) if is_lit else (item.crop_image_path if (cur_pm_hero == "CROP" and item.crop_image_path) else (item.image_path or item.crop_image_path)) %}
       {% if hero_photo %}
         <img
           src="{{ hero_photo }}"
           alt="{{ item.name }}"
-          style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+          style="width: 100%; max-height: {{ '280px' if is_lit else '220px' }}; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
         >
       {% endif %}
 
-      {% if fp_resolved and fp_resolved.get("image_url") %}
+      {% if not is_lit and fp_resolved and fp_resolved.get("image_url") %}
         <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
           <div class="footprint-preview-badge" style="width: 68px; height: 68px;">
             <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
@@ -167,29 +187,63 @@
         </div>
       {% endif %}
 
-      <dl style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 18px; font-size: 0.9rem;">
-        <dt style="color: var(--text-secondary);">{{ t("capture.field_min_qty") }}</dt>
-        <dd class="mono" style="margin: 0;">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
+      {% if is_lit %}
+        <dl class="lit-specs-grid" style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 16px; font-size: 0.9rem;">
+          {% for k, is_mono in [
+            ("isbn", true),
+            ("author", false),
+            ("publisher", false),
+            ("year", true),
+            ("edition", false),
+            ("pages", true),
+            ("language", false)
+          ] %}
+            {% if attrs.get(k) %}
+              <dt style="color: var(--text-secondary);">{{ t("plugins.literature.attributes." ~ k) }}</dt>
+              <dd class="{{ 'mono' if is_mono else '' }}" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+            {% endif %}
+          {% endfor %}
+        </dl>
 
-        {% for k, label in [
-          ("value", t("capture.field_value")),
-          ("package", t("capture.field_package")),
-          ("footprint", t("capture.field_footprint")),
-          ("mpn", t("capture.field_mpn")),
-          ("manufacturer", t("capture.field_manufacturer")),
-          ("voltage", t("capture.field_voltage"))
-        ] %}
-          {% if attrs.get(k) %}
-            <dt style="color: var(--text-secondary);">{{ label }}</dt>
-            <dd class="mono" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
-          {% endif %}
-        {% endfor %}
-
-        {% if attrs.get("datasheet_url") %}
-          <dt style="color: var(--text-secondary);">Datasheet</dt>
-          <dd style="margin: 0;"><a href="{{ attrs.get('datasheet_url') }}" target="_blank" rel="noopener" style="color: var(--cyan);">PDF / URL ↗</a></dd>
+        {% set _lit_tags = attrs.get("tags") if (attrs.get("tags") is iterable and attrs.get("tags") is not string) else [] %}
+        {% if _lit_tags %}
+          <div class="lit-tags-wrap" data-testid="literature-tags-list" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;">
+            {% for tag in _lit_tags %}
+              <button
+                type="button"
+                class="badge lit-tag-chip"
+                data-tag="{{ tag }}"
+                title="{{ t('plugins.literature.tag_search_tooltip', tag=tag) }}"
+                @click="searchOmni($el.dataset.tag)"
+              >{{ tag }}</button>
+            {% endfor %}
+          </div>
         {% endif %}
-      </dl>
+      {% else %}
+        <dl style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 18px; font-size: 0.9rem;">
+          <dt style="color: var(--text-secondary);">{{ t("capture.field_min_qty") }}</dt>
+          <dd class="mono" style="margin: 0;">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
+
+          {% for k, label in [
+            ("value", t("capture.field_value")),
+            ("package", t("capture.field_package")),
+            ("footprint", t("capture.field_footprint")),
+            ("mpn", t("capture.field_mpn")),
+            ("manufacturer", t("capture.field_manufacturer")),
+            ("voltage", t("capture.field_voltage"))
+          ] %}
+            {% if attrs.get(k) %}
+              <dt style="color: var(--text-secondary);">{{ label }}</dt>
+              <dd class="mono" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+            {% endif %}
+          {% endfor %}
+
+          {% if attrs.get("datasheet_url") %}
+            <dt style="color: var(--text-secondary);">Datasheet</dt>
+            <dd style="margin: 0;"><a href="{{ attrs.get('datasheet_url') }}" target="_blank" rel="noopener" style="color: var(--cyan);">PDF / URL ↗</a></dd>
+          {% endif %}
+        </dl>
+      {% endif %}
 
       {% if item.plugin_type == "electronics" %}
         {% set pp = "page" %}
@@ -279,6 +333,208 @@
         x-show="!isEditing"
         {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
       >
+        {% if is_lit %}
+          {% set _lit_active = namespace(stocks=[]) %}
+          {% for st, loc, crumb in summary.stocks %}
+            {% if st.quantity > 0 %}
+              {% set _lit_active.stocks = _lit_active.stocks + [(st, loc, crumb)] %}
+            {% endif %}
+          {% endfor %}
+
+          <!-- Literature Card 1: Lending & Location -->
+          <div class="panel" data-testid="literature-lending-location-card" style="margin-bottom: 20px;">
+            <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("plugins.literature.lending_location_title") }}</h2>
+
+            {% set _lending_full_page = true %}
+            {% include "partials/literature_lending.html" %}
+
+            <div class="lit-location-section">
+              {% if _lit_active.stocks %}
+                <div class="lit-location-list">
+                  {% for _st, loc, crumb in _lit_active.stocks %}
+                    {% set _hw = loc.hardware_config if (loc and loc.hardware_config) else {} %}
+                    {% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
+                    <div class="lit-location-row">
+                      <div class="lit-location-meta">
+                        <span class="lit-location-icon" aria-hidden="true">{{ icon("archive", size=15) }}</span>
+                        <a href="/locations/{{ loc.id }}" class="lit-location-link">{{ crumb }}</a>
+                        <span class="lit-location-sep" aria-hidden="true">·</span>
+                        <span class="mono lit-location-code">{{ loc.code }}</span>
+                      </div>
+                      {% if _pbl_mapped and can_trigger_hardware %}
+                        {% set _pbl_loc = loc %}
+                        {% set _pbl_scope = "lit-page-pbl" %}
+                        {% set _pbl_compact = true %}
+                        {% include "partials/pick_by_light_button.html" %}
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+
+                {% set _first_lit_loc = _lit_active.stocks[0][1] %}
+                {% set _first_lit_spot = stock_spotlights.get(_first_lit_loc.id) if (stock_spotlights is defined and stock_spotlights) else None %}
+                {% if _first_lit_spot %}
+                  <div style="margin-top: 12px;">
+                    {% set _spot = _first_lit_spot %}
+                    {% set _spot_compact = false %}
+                    {% set _spot_uid = "lit-page-" ~ item.id %}
+                    {% include "partials/location_spotlight.html" %}
+                  </div>
+                {% endif %}
+              {% else %}
+                <div class="lit-location-row">
+                  <span style="font-size: 0.9rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
+                </div>
+              {% endif %}
+
+              {% if can('stock:adjust') %}
+                <div style="margin-top: 12px;">
+                  <button
+                    type="button"
+                    class="btn"
+                    id="lit-assign-move-btn"
+                    x-show="!showAssignLocation"
+                    @click="showAssignLocation = true"
+                  >
+                    {{ t("plugins.literature.assign_move_btn") }}
+                  </button>
+
+                  <div
+                    x-show="showAssignLocation"
+                    x-cloak
+                    style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
+                  >
+                    {% if locations %}
+                      {% set _cur_loc_id = _lit_active.stocks[0][1].id if _lit_active.stocks else None %}
+                      <form action="/items/{{ item.id }}/literature/location" method="POST" class="field-row-2" style="align-items: end;">
+                        <div class="field-group" style="margin-block-end: 0;">
+                          <label for="lit-move-loc">{{ t("plugins.literature.target_location_label") }}</label>
+                          <select id="lit-move-loc" name="storage_location_id" required>
+                            {% for loc in locations %}
+                              <option value="{{ loc.id }}" {% if _cur_loc_id == loc.id %}selected{% endif %}>
+                                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                              </option>
+                            {% endfor %}
+                          </select>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+                          <button type="submit" class="btn btn-primary">{{ t("plugins.literature.move_confirm_btn") }}</button>
+                          <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+                        </div>
+                      </form>
+                    {% elif can('location:manage') %}
+                      <a href="/locations" class="btn btn-primary">{{ t("dashboard.cta_create_bin") }}</a>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
+            </div>
+          </div>
+
+          <!-- Literature Card 2: Summary / Blurb -->
+          {% set _toc_url = attrs.get("toc_url") %}
+          {% set _lit_isbn = attrs.get("isbn") %}
+          {% set _has_lit_cover = item.image_path or attrs.get("cover_url") %}
+          {% set _show_isbnsearch = _lit_isbn and not _has_lit_cover %}
+          {% set _has_toc_link = _toc_url and (_toc_url.startswith("http://") or _toc_url.startswith("https://")) %}
+          <div class="panel" data-testid="literature-summary-card" style="margin-bottom: 20px;">
+            <h2 style="margin-top: 0; font-size: 1.05rem; display: inline-flex; align-items: center; gap: 7px;">
+              {{ icon("book-open", size=16) }}
+              <span>{{ t("plugins.literature.attributes.summary") }}</span>
+            </h2>
+            {% if item.description and item.description != (attrs.get("summary") or "") %}
+              <p class="lit-short-desc">{{ item.description }}</p>
+            {% endif %}
+            {% if attrs.get("summary") %}
+              <p class="lit-summary-body">{{ attrs.get("summary") }}</p>
+            {% elif not item.description %}
+              <p style="margin: 0; color: var(--text-secondary);">{{ t("plugins.literature.no_summary") }}</p>
+            {% endif %}
+
+            {% if _has_toc_link or _show_isbnsearch %}
+              <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);">
+                {% if _has_toc_link %}
+                  <a
+                    href="{{ _toc_url }}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="literature-toc-link"
+                    class="btn btn-sm"
+                    style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;"
+                  >
+                    {{ icon("external-link", size=13) }}
+                    <span>{{ t("plugins.literature.attributes.toc_url") }}</span>
+                  </a>
+                {% endif %}
+                {% if _show_isbnsearch %}
+                  <a
+                    href="https://isbnsearch.org/isbn/{{ _lit_isbn }}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="literature-isbnsearch-link"
+                    style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.84rem; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px;"
+                  >
+                    {{ icon("external-link", size=13) }}
+                    <span>{{ t("plugins.literature.isbnsearch_link") }}</span>
+                  </a>
+                {% endif %}
+              </div>
+            {% endif %}
+          </div>
+
+          <!-- Literature Card 3: Lending & Location History (collapsed by default) -->
+          {% set _lit_events = namespace(rows=[]) %}
+          {% if recent_transactions %}
+            {% for tx, _it, loc, usr in recent_transactions %}
+              {% set _note = tx.note or "" %}
+              {% if _note.startswith("[move] -> ") %}
+                {# Skip the -1 source leg when paired with the +1 destination leg #}
+              {% else %}
+                {% set _loc_label = loc.name ~ " (" ~ loc.code ~ ")" %}
+                {% if _note.startswith("[lend] -> ") %}
+                  {% set _ev_text = t("plugins.literature.event_lent_to", name=_note[10:]) %}
+                {% elif _note.startswith("[return] <- ") %}
+                  {% set _ev_text = t("plugins.literature.event_returned_from", name=_note[12:]) %}
+                {% elif _note.startswith("[move] <- ") %}
+                  {% set _ev_text = t("plugins.literature.event_moved_to", location=_loc_label) %}
+                {% elif _note.startswith("[assign] -> ") or _note == "Initial stock" or tx.delta > 0 %}
+                  {% set _ev_text = t("plugins.literature.event_placed_at", location=_loc_label) %}
+                {% elif tx.delta < 0 %}
+                  {% set _ev_text = t("plugins.literature.event_removed_from", location=_loc_label) %}
+                {% else %}
+                  {% set _ev_text = _loc_label %}
+                {% endif %}
+                {% set _lit_events.rows = _lit_events.rows + [{"text": _ev_text, "user": usr.display_name, "ts": tx.timestamp}] %}
+              {% endif %}
+            {% endfor %}
+          {% endif %}
+
+          <details class="panel lit-history-details" data-testid="literature-history-details" style="margin-bottom: 20px;">
+            <summary class="lit-history-summary">
+              <span>{{ t("plugins.literature.history_title") }}</span>
+              <span class="badge mono">{{ _lit_events.rows | length }}</span>
+            </summary>
+            <div style="margin-top: 12px;">
+              {% if _lit_events.rows %}
+                <div style="display: flex; flex-direction: column; gap: 8px;">
+                  {% for ev in _lit_events.rows %}
+                    <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; flex-wrap: wrap;">
+                      <div>
+                        <strong>{{ ev.text }}</strong>
+                        <span style="color: var(--text-secondary);"> · {{ ev.user }}</span>
+                      </div>
+                      <div class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">
+                        {{ ev.ts.strftime("%Y-%m-%d %H:%M") if ev.ts else "" }}
+                      </div>
+                    </div>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <p style="color: var(--text-secondary); margin: 0;">{{ t("plugins.literature.no_history") }}</p>
+              {% endif %}
+            </div>
+          </details>
+        {% else %}
         <div class="panel" style="margin-bottom: 20px;">
           <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
 
@@ -545,6 +801,7 @@
             <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
           {% endif %}
         </div>
+        {% endif %}
 
         <div class="panel">
           {% set new_wiki_query = "item_id=" ~ item.id %}

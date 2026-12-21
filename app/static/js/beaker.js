@@ -1728,6 +1728,26 @@ document.addEventListener("alpine:init", () => {
       });
     },
 
+    searchOmni(query) {
+      const clean = String(query || "").trim();
+      if (!clean) return;
+      this.omniQuery = clean;
+      this.omniOpen = true;
+      if (window.innerWidth <= 960) {
+        this.mobileOmniOpen = true;
+      }
+      this.$nextTick(() => {
+        const input = document.getElementById("omni-search-input");
+        if (input) {
+          input.focus();
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          if (typeof htmx !== "undefined") {
+            htmx.trigger(input, "search");
+          }
+        }
+      });
+    },
+
     applyKioskBodyClass() {
       document.body.classList.toggle("kiosk-mode", Boolean(this.kioskMode));
       const pinBtn =
