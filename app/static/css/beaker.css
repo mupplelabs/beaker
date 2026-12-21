@@ -14535,11 +14535,11 @@ body.cabinet-fs-modal-open {
   }
 }
 
-/* Darkened-Background Cabinet Spotlight (Search & Item Detail Drawer) */
+/* Cabinet Spotlight (Search, Location Overview & Item Detail Drawer) */
 .cabinet-spotlight-card {
   border-radius: var(--radius-sm, 8px);
-  border: 1px solid var(--border);
-  background: #070b12;
+  border: 1px solid var(--border-faint);
+  background: var(--bg-surface);
   padding: 8px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -14556,7 +14556,9 @@ body.cabinet-fs-modal-open {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-faint);
 }
 
 .cabinet-spotlight-caption {
@@ -14565,7 +14567,21 @@ body.cabinet-fs-modal-open {
   gap: 5px;
   font-size: 0.75rem;
   font-weight: 700;
-  color: var(--text-bright);
+  color: var(--text-primary);
+}
+
+.cabinet-spotlight-link {
+  font-size: 0.74rem;
+  color: var(--accent-primary, #2563eb);
+  text-decoration: none;
+}
+
+.cabinet-spotlight-link:hover {
+  text-decoration: underline;
+}
+
+[data-theme="dark"] .cabinet-spotlight-link {
+  color: #60a5fa;
 }
 
 .cabinet-spotlight-viewport {
@@ -14576,8 +14592,8 @@ body.cabinet-fs-modal-open {
   inline-size: 100%;
   border-radius: 6px;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  background: #05080f;
+  border: 1px solid var(--border-faint);
+  background: var(--bg-secondary);
 }
 
 .cabinet-spotlight-img {
