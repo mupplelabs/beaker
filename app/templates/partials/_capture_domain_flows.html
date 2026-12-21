@@ -161,30 +161,26 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
 <!-- ===================== Literature: ISBN capture (no LLM) ===================== -->
 <div data-domain-section="literature" data-testid="capture-literature-section" x-show="captureDomain === 'literature'"
   {% if eff_dom !='literature' %}style="display: none;" {% endif %}>
-  <div x-data="literatureCapture()" class="capture-domain-flow">
+  <div x-data="literatureCapture()" class="capture-domain-flow capture-literature-flow">
     <div class="capture-domain-flow-step">
-      <div class="capture-domain-flow-label">1 · {{ t("plugins.literature.capture.scan_title") }}</div>
-      <div class="field-group" style="margin-block-end: 6px;">
-        <label for="literature-isbn-input">ISBN-10 / ISBN-13</label>
-        <div class="capture-inline-row">
+      <div class="field-group" style="margin-block-end: 4px;">
+        <label class="capture-domain-flow-label" for="literature-isbn-input">ISBN</label>
+        <div class="capture-inline-row capture-isbn-row">
           <input type="text" id="literature-isbn-input" class="mono" inputmode="text" autocapitalize="characters"
             autocorrect="off" autocomplete="off" spellcheck="false" x-model="isbnInput"
             @keydown.enter.prevent="lookupIsbn()" placeholder="978-3-16-148410-0">
-          <button type="button" class="btn btn-primary" data-testid="literature-isbn-lookup-btn" @click="lookupIsbn()"
+          <button type="button" class="btn btn-primary capture-isbn-lookup-btn" data-testid="literature-isbn-lookup-btn" @click="lookupIsbn()"
             :disabled="loading">
             <span class="spinner" x-show="loading" x-cloak aria-hidden="true"></span>
-            <span>{{ t("plugins.literature.capture.lookup_btn") }}</span>
+            <span class="capture-lookup-label-full">{{ t("plugins.literature.capture.lookup_btn") }}</span>
+            <span class="capture-lookup-label-compact">{{ icon("search", size=15) }}<span>Go</span></span>
           </button>
-          <button type="button" class="btn btn-icon-compact" data-testid="literature-isbn-refresh-btn"
-            @click="lookupIsbn(null, { refresh: true })" :disabled="loading || !isbnInput.trim()"
-            title="{{ t('plugins.literature.capture.refresh_btn') }}"
-            aria-label="{{ t('plugins.literature.capture.refresh_btn') }}">{{ icon("refresh-cw", size=17) }}</button>
-          <button type="button" class="btn btn-icon-compact" @click="toggleCamera()"
-            :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
-            aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
         </div>
-        <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
+        <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" :class="{ 'is-scanning': cameraActive }">
           <video class="beaker-scan-video" playsinline muted autoplay></video>
+          <div class="beaker-scan-idle" x-show="!cameraActive" aria-hidden="true">
+            {{ icon("camera", size=28) }}
+          </div>
           <div class="beaker-scan-overlay" aria-hidden="true">
             <div class="beaker-scan-box">
               <span class="beaker-scan-corner is-tl"></span>
@@ -193,8 +189,17 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
               <span class="beaker-scan-corner is-br"></span>
             </div>
           </div>
+          <div class="capture-barcode-overlay-actions">
+            <button type="button" class="capture-overlay-icon-btn" data-testid="literature-isbn-refresh-btn"
+              @click="lookupIsbn(null, { refresh: true })" :disabled="loading || !isbnInput.trim()"
+              title="{{ t('plugins.literature.capture.refresh_btn') }}"
+              aria-label="{{ t('plugins.literature.capture.refresh_btn') }}">{{ icon("refresh-cw", size=15) }}</button>
+            <button type="button" class="capture-overlay-icon-btn" :class="{ 'is-active': cameraActive }" @click="toggleCamera()"
+              :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
+              aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=15) }}</button>
+          </div>
         </div>
-        <p class="capture-domain-hint">{{ t("plugins.literature.capture.scan_hint") }}</p>
+        <p class="capture-domain-hint hide-on-mobile">{{ t("plugins.literature.capture.scan_hint") }}</p>
       </div>
       <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText"
         :class="statusError ? 'is-error' : ''" x-cloak></p>

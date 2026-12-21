@@ -886,13 +886,10 @@
   <div x-data="qrScannerModal()" class="no-print">
     <dialog x-ref="dialog" class="kiosk-dialog scanner-dialog" aria-labelledby="qr-modal-title" @close="stopCamera()">
       <div class="dialog-header">
-        <div>
-          <h2 id="qr-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);" x-text="modalTitle">
+        <div style="min-width: 0;">
+          <h2 id="qr-modal-title" style="margin: 0; font-size: 1.1rem; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" x-text="modalTitle">
             {{ t("scanner.modal_title") }}
           </h2>
-          <p style="margin: 2px 0 0; font-size: 0.82rem; color: var(--text-secondary);" x-text="modalSubtitle">
-            {{ t("scanner.modal_subtitle") }}
-          </p>
           <div
             class="segmented-pills scanner-mode-switch"
             role="group"
@@ -943,28 +940,32 @@
               <span class="beaker-scan-corner is-br"></span>
             </div>
           </div>
+          <span class="beaker-scan-live-badge" x-show="scanning" x-cloak>
+            <span class="beaker-scan-live-dot" aria-hidden="true"></span>
+            <span>Live</span>
+          </span>
+          <div class="beaker-scan-controls">
+            <button type="button" class="beaker-scan-cam-pill" x-show="!scanning" @click="startCamera()">
+              {{ icon("camera", size=14) }}
+              <span>{{ t("scanner.start_camera") }}</span>
+            </button>
+            <button type="button" class="beaker-scan-cam-pill is-active" x-show="scanning" x-cloak @click="stopCamera()">
+              <span class="beaker-scan-stop-dot" aria-hidden="true"></span>
+              <span>{{ t("scanner.stop_camera") }}</span>
+            </button>
+          </div>
         </div>
 
-        <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 16px;">
-          <button type="button" class="btn btn-primary" x-show="!scanning" @click="startCamera()">
-            {{ t("scanner.start_camera") }}
-          </button>
-          <button type="button" class="btn" x-show="scanning" x-cloak @click="stopCamera()">
-            {{ t("scanner.stop_camera") }}
-          </button>
-        </div>
+        <p role="alert" style="text-align: center; font-size: 0.82rem; color: var(--rose); font-weight: 600; margin: 0 0 8px;" x-show="errorText" x-text="errorText" x-cloak></p>
 
-        <p class="mono" style="text-align: center; font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 12px;" x-text="statusText"></p>
-        <p role="alert" style="text-align: center; font-size: 0.85rem; color: var(--rose); font-weight: 600;" x-show="errorText" x-text="errorText" x-cloak></p>
-
-        <form @submit.prevent="submitManual()" style="border-top: 1px solid var(--border); padding-top: 16px; margin-top: 12px;">
-          <div class="field-group" style="margin-block-end: 12px;">
-            <label for="manual-qr-code">{{ t("scanner.manual_label") }}</label>
+        <form @submit.prevent="submitManual()" class="scanner-manual-form">
+          <div class="field-group" style="margin-block-end: 8px;">
             <input
               type="text"
               id="manual-qr-code"
               class="mono"
               x-model="manualCode"
+              aria-label="{{ t('scanner.manual_label') }}"
               placeholder="{{ t('scanner.manual_placeholder') }}"
               autocorrect="off"
               autocapitalize="characters"

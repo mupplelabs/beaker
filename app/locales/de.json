@@ -469,11 +469,11 @@
     "error_bom_stage_expired": "BOM-Vorschau abgelaufen. Bitte Datei erneut hochladen."
   },
   "scanner": {
-    "modal_title": "Lagerfach- oder Bauteil-QR scannen",
+    "modal_title": "QR scannen",
     "modal_subtitle": "Kamera auf ein BKR:LOC:<id>- oder BKR:ITEM:<id>-Etikett richten oder Code direkt eingeben.",
-    "modal_title_qr": "Lagerfach- oder Bauteil-QR scannen",
+    "modal_title_qr": "QR scannen",
     "modal_subtitle_qr": "Kamera auf einen BKR:LOC- / BKR:ITEM-QR-Code richten oder Code unten eingeben.",
-    "modal_title_barcode": "Barcode / ISBN scannen",
+    "modal_title_barcode": "Barcode scannen",
     "modal_subtitle_barcode": "ISBN- / EAN-Barcode waagerecht im Rahmen ausrichten.",
     "mode_switch_label": "Scanner-Modus",
     "mode_qr": "QR",
@@ -481,7 +481,7 @@
     "start_camera": "Kamera starten",
     "stop_camera": "Kamera stoppen",
     "manual_label": "Manueller QR- / Fach-Code",
-    "manual_placeholder": "z. B. BKR:LOC:1 oder BKR:ITEM:1",
+    "manual_placeholder": "BKR:LOC:1 / BKR:ITEM:1",
     "open_btn": "Ziel öffnen",
     "status_idle": "Kamera bereit. Erfordert localhost oder HTTPS im LAN.",
     "status_scanning": "Scanne nach QR- und Barcodes ...",

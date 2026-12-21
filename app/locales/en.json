@@ -469,11 +469,11 @@
     "error_bom_stage_expired": "BOM preview session expired. Please upload the file again."
   },
   "scanner": {
-    "modal_title": "Scan Bin or Component QR",
+    "modal_title": "Scan QR",
     "modal_subtitle": "Point the camera at a BKR:LOC:<id> or BKR:ITEM:<id> label, or enter the code below.",
-    "modal_title_qr": "Scan Bin or Component QR",
+    "modal_title_qr": "Scan QR",
     "modal_subtitle_qr": "Point the camera at a BKR:LOC / BKR:ITEM QR code, or enter the code below.",
-    "modal_title_barcode": "Scan Barcode / ISBN",
+    "modal_title_barcode": "Scan Barcode",
     "modal_subtitle_barcode": "Align the ISBN / EAN barcode horizontally inside the box.",
     "mode_switch_label": "Scanner Mode",
     "mode_qr": "QR",
@@ -481,7 +481,7 @@
     "start_camera": "Start Camera",
     "stop_camera": "Stop Camera",
     "manual_label": "Manual QR / Location Code",
-    "manual_placeholder": "e.g. BKR:LOC:1 or BKR:ITEM:1",
+    "manual_placeholder": "BKR:LOC:1 / BKR:ITEM:1",
     "open_btn": "Open Target",
     "status_idle": "Camera ready. Requires localhost or HTTPS on LAN.",
     "status_scanning": "Scanning for QR & barcodes...",

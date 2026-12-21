@@ -25,7 +25,7 @@
       "isbnsearch_link": "Auf isbnsearch.org öffnen",
       "capture": {
         "scan_title": "ISBN scannen oder eingeben",
-        "lookup_btn": "ISBN nachschlagen",
+        "lookup_btn": "Suchen",
         "refresh_btn": "Neu von APIs laden (Cache umgehen)",
         "cover_upload_btn": "Cover ersetzen",
         "cover_paste_btn": "Bild einfügen",
