@@ -934,6 +934,7 @@
   },
   "item": {
     "drawer_label": "Bauteil-Details",
+    "drawer_label_literature": "Buch- / Dokumentdetails",
     "filter_by_category_tooltip": "Bestand nach Kategorie filtern: {name}",
     "edit_btn": "Edit Item",
     "edit_card_title": "Bauteil bearbeiten",

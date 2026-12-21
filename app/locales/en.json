@@ -934,6 +934,7 @@
   },
   "item": {
     "drawer_label": "Component Detail",
+    "drawer_label_literature": "Book / Document Detail",
     "filter_by_category_tooltip": "Filter inventory by category: {name}",
     "edit_btn": "Edit Item",
     "edit_card_title": "Edit Component",

@@ -1172,7 +1172,7 @@
       <div class="slide-drawer-header">
         <h2 id="item-detail-drawer-title" style="margin: 0; font-size: 1.02rem; color: var(--text-bright); display: inline-flex; align-items: center; gap: 8px;">
           {{ icon("package", size=18) }}
-          <span>{{ t("item.drawer_label") }}</span>
+          <span id="item-detail-drawer-label">{{ t("item.drawer_label") }}</span>
         </h2>
         <button type="button" class="btn btn-icon-compact" @click="closeItemDrawer()" aria-label="{{ t('common.close') }}">
           {{ icon("x", size=18) }}

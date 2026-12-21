@@ -11,6 +11,8 @@
 {% set volt_str = attrs.get("voltage", "") %}
 {% set val_volt_combined = (val_str ~ " · " ~ volt_str) if (val_str and volt_str) else (val_str or volt_str) %}
 
+<span id="item-detail-drawer-label" hx-swap-oob="true">{{ t("item.drawer_label_literature") if item.plugin_type == "literature" else t("item.drawer_label") }}</span>
+
 <div
   class="drawer-detail-root"
   x-data="{ drawerTab: 'details' }"
@@ -71,7 +73,7 @@
       </div>
     </div>
 
-    {% if can_update_items and (fp_img or item.crop_image_path or item.image_path) %}
+    {% if can_update_items and item.plugin_type != "literature" and (fp_img or item.crop_image_path or item.image_path) %}
       <!-- Selectable Item Preview Mode Switcher (FOOTPRINT / CROP / UPLOAD — Issue #13) -->
       <div class="preview-mode-switcher" role="group" aria-label="{{ t('preview_mode.label') }}">
         <span class="preview-mode-caption">{{ t("preview_mode.label") }}:</span>
@@ -430,10 +432,12 @@
       {% set _toc_url = attrs.get("toc_url") %}
       {% set _lit_isbn = attrs.get("isbn") %}
       {% set _lit_tags = attrs.get("tags") if attrs.get("tags") is iterable and attrs.get("tags") is not string else [] %}
-      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _lit_isbn or _lit_tags) %}
+      {% set _has_lit_cover = item.image_path or attrs.get("cover_url") %}
+      {% set _show_isbnsearch = _lit_isbn and not _has_lit_cover %}
+      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _show_isbnsearch or _lit_tags) %}
         <div class="panel" data-testid="literature-summary-block" style="margin-bottom: 12px; padding: 10px 12px;">
           {% if _lit_tags %}
-            <div data-testid="literature-tags-list" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: {{ '8px' if (attrs.get('short_description') or attrs.get('summary') or _toc_url or _lit_isbn) else '0' }};">
+            <div data-testid="literature-tags-list" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: {{ '8px' if (attrs.get('short_description') or attrs.get('summary') or _toc_url or _show_isbnsearch) else '0' }};">
               {% for tag in _lit_tags %}
                 <span class="badge" style="font-size: 0.72rem;">{{ tag }}</span>
               {% endfor %}
@@ -454,8 +458,8 @@
             {% endif %}
           {% endif %}
           {% set _has_toc_link = _toc_url and (_toc_url.startswith("http://") or _toc_url.startswith("https://")) %}
-          {% if _has_toc_link or _lit_isbn %}
-            <div style="display: flex; flex-wrap: wrap; gap: 8px; {% if attrs.get('short_description') or attrs.get('summary') %}margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);{% endif %}">
+          {% if _has_toc_link or _show_isbnsearch %}
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; {% if attrs.get('short_description') or attrs.get('summary') %}margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);{% endif %}">
               {% if _has_toc_link %}
                 <a
                   href="{{ _toc_url }}"
@@ -469,16 +473,15 @@
                   <span>{{ t("plugins.literature.attributes.toc_url") }}</span>
                 </a>
               {% endif %}
-              {% if _lit_isbn %}
+              {% if _show_isbnsearch %}
                 <a
                   href="https://isbnsearch.org/isbn/{{ _lit_isbn }}"
                   target="_blank"
                   rel="noopener noreferrer"
                   data-testid="literature-isbnsearch-link"
-                  class="btn btn-sm"
-                  style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;"
+                  style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 2px;"
                 >
-                  {{ icon("external-link", size=13) }}
+                  {{ icon("external-link", size=12) }}
                   <span>{{ t("plugins.literature.isbnsearch_link") }}</span>
                 </a>
               {% endif %}
