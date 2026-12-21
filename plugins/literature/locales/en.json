@@ -11,7 +11,8 @@
         "pages": "Pages",
         "language": "Language",
         "short_description": "Short Description",
-        "summary": "Summary / Blurb"
+        "summary": "Summary / Blurb",
+        "toc_url": "Table of Contents (DNB)"
       },
       "on_shelf": "On the shelf",
       "lent_to": "Lent to {name}",

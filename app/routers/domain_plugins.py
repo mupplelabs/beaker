@@ -284,6 +284,7 @@ async def capture_literature_book(
     language: str = Form(default=""),
     short_description: str = Form(default=""),
     summary: str = Form(default=""),
+    toc_url: str = Form(default=""),
     cover_path: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
@@ -309,6 +310,9 @@ async def capture_literature_book(
     pages_int = int(pages) if pages.strip().isdigit() else None
     clean_short = short_description.strip() or None
     clean_summary = summary.strip() or None
+    clean_toc = toc_url.strip()
+    if clean_toc and not clean_toc.startswith(("http://", "https://")):
+        clean_toc = ""
     attrs = {
         "isbn": norm_isbn,
         "author": author.strip() or None,
@@ -318,6 +322,7 @@ async def capture_literature_book(
         "language": language.strip() or None,
         "short_description": clean_short,
         "summary": clean_summary,
+        "toc_url": clean_toc or None,
     }
     item_desc = clean_short or (f"{author.strip()} ({year.strip()})" if author.strip() and year.strip() else author.strip() or None)
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None

@@ -357,7 +357,7 @@ class EffectiveLiteratureConfig:
     google_books_api_key: str
     has_google_books_api_key: bool
     masked_google_books_api_key: str
-    preferred_provider: Literal["openlibrary", "google_books"]
+    preferred_provider: Literal["openlibrary", "google_books", "dnb"]
     merge_fallback: bool
 
 
@@ -1046,8 +1046,8 @@ class SettingsService:
         )
         has_key = bool(api_key)
         raw_pref = cls._pick_setting_str(rows, ("literature.preferred_provider",), "").strip().lower()
-        if raw_pref in ("openlibrary", "google_books"):
-            preferred_provider: Literal["openlibrary", "google_books"] = raw_pref  # type: ignore[assignment]
+        if raw_pref in ("openlibrary", "google_books", "dnb"):
+            preferred_provider: Literal["openlibrary", "google_books", "dnb"] = raw_pref  # type: ignore[assignment]
         else:
             preferred_provider = "google_books" if has_key else "openlibrary"
 
@@ -1095,7 +1095,7 @@ class SettingsService:
         updates["literature.google_books_api_key"] = new_key
 
         pref = (preferred_provider or "").strip().lower()
-        if pref not in ("openlibrary", "google_books"):
+        if pref not in ("openlibrary", "google_books", "dnb"):
             pref = "google_books" if new_key else "openlibrary"
         updates["literature.preferred_provider"] = pref
 

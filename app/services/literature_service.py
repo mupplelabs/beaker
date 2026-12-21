@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -19,7 +20,13 @@ from app.models.entities import utcnow
 logger = logging.getLogger(__name__)
 
 JsonFetcher = Callable[[str, dict[str, str]], Awaitable[Any]]
+TextFetcher = Callable[[str, dict[str, str]], Awaitable[str]]
 BytesFetcher = Callable[[str], Awaitable[bytes | None]]
+
+_DNB_SRU_URL = "https://services.dnb.de/sru/dnb"
+_DNB_USER_AGENT = "BEAKER-Inventory/1.0 (+https://github.com/mupplelabs/beaker)"
+_SRW_NS = "http://www.loc.gov/zing/srw/"
+_MARC_NS = "http://www.loc.gov/MARC21/slim"
 
 
 # --------------------------------------------------------------------------- ISBN helpers
@@ -44,6 +51,13 @@ async def _http_json(url: str, params: dict[str, str], headers: dict[str, str] |
         resp = await client.get(url, params=params, headers=headers or {})
         resp.raise_for_status()
         return resp.json()
+
+
+async def _http_text(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> str:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        resp = await client.get(url, params=params, headers=headers or {})
+        resp.raise_for_status()
+        return resp.text
 
 
 async def _http_bytes(url: str) -> bytes | None:
@@ -99,11 +113,12 @@ _MERGE_FIELDS = (
     "authors",
     "subjects",
     "categories",
+    "toc_url",
 )
 
 
 class LiteratureLookupService:
-    """ISBN -> metadata via OpenLibrary and Google Books with configurable priority and field-level merge.
+    """ISBN -> metadata via OpenLibrary, Google Books, and DNB with configurable priority and field-level merge.
 
     Results are cached on disk (`<data_dir>/cache/isbn/<isbn13>.json`). Fetchers are injectable
     so tests run fully offline.
@@ -113,6 +128,7 @@ class LiteratureLookupService:
         self,
         *,
         fetch_json: JsonFetcher | None = None,
+        fetch_text: TextFetcher | None = None,
         fetch_bytes: BytesFetcher | None = None,
         cache_dir: Path | None = None,
         covers_dir: Path | None = None,
@@ -121,6 +137,17 @@ class LiteratureLookupService:
         merge_fallback: bool = True,
     ) -> None:
         self._fetch_json = fetch_json or _http_json
+        if fetch_text is not None:
+            self._fetch_text = fetch_text
+        elif fetch_json is not None:
+            async def _offline_empty_text(
+                _url: str, _params: dict[str, str], _headers: dict[str, str] | None = None
+            ) -> str:
+                return ""
+
+            self._fetch_text = _offline_empty_text
+        else:
+            self._fetch_text = _http_text
         self._fetch_bytes = fetch_bytes or _http_bytes
         self._cache_dir = cache_dir
         self._covers_dir = covers_dir
@@ -128,14 +155,15 @@ class LiteratureLookupService:
         self._preferred_provider = preferred_provider
         self._merge_fallback = merge_fallback
 
-    async def _get_json(
+    async def _call_fetcher(
         self,
+        fetcher: Callable[..., Awaitable[Any]],
         url: str,
         params: dict[str, str],
         headers: dict[str, str] | None = None,
     ) -> Any:
         try:
-            sig = inspect.signature(self._fetch_json)
+            sig = inspect.signature(fetcher)
             params_spec = list(sig.parameters.values())
             accepts_headers = (
                 "headers" in sig.parameters
@@ -146,8 +174,24 @@ class LiteratureLookupService:
             accepts_headers = False
 
         if accepts_headers:
-            return await self._fetch_json(url, params, headers or {})  # type: ignore[call-arg]
-        return await self._fetch_json(url, params)
+            return await fetcher(url, params, headers or {})
+        return await fetcher(url, params)
+
+    async def _get_json(
+        self,
+        url: str,
+        params: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> Any:
+        return await self._call_fetcher(self._fetch_json, url, params, headers)
+
+    async def _get_text(
+        self,
+        url: str,
+        params: dict[str, str],
+        headers: dict[str, str] | None = None,
+    ) -> str:
+        return str(await self._call_fetcher(self._fetch_text, url, params, headers))
 
     @property
     def cache_dir(self) -> Path:
@@ -183,21 +227,21 @@ class LiteratureLookupService:
         ) or ""
         pref = (preferred_provider if preferred_provider is not None else self._preferred_provider) or ""
         pref = pref.strip().lower()
-        if pref not in ("openlibrary", "google_books"):
+        if pref not in ("openlibrary", "google_books", "dnb"):
             pref = "google_books" if api_key else "openlibrary"
         do_merge = self._merge_fallback if merge_fallback is None else bool(merge_fallback)
 
-        providers: list[tuple[str, Callable[[], Awaitable[dict[str, Any] | None]]]] = (
-            [
-                ("googlebooks", lambda: self._googlebooks(isbn, api_key=api_key)),
-                ("openlibrary", lambda: self._openlibrary(isbn)),
-            ]
-            if pref == "google_books"
-            else [
-                ("openlibrary", lambda: self._openlibrary(isbn)),
-                ("googlebooks", lambda: self._googlebooks(isbn, api_key=api_key)),
-            ]
-        )
+        provider_map: dict[str, tuple[str, Callable[[], Awaitable[dict[str, Any] | None]]]] = {
+            "openlibrary": ("openlibrary", lambda: self._openlibrary(isbn)),
+            "google_books": ("googlebooks", lambda: self._googlebooks(isbn, api_key=api_key)),
+            "dnb": ("dnb", lambda: self._dnb(isbn)),
+        }
+        order_map = {
+            "dnb": ("dnb", "openlibrary", "google_books"),
+            "google_books": ("google_books", "openlibrary", "dnb"),
+            "openlibrary": ("openlibrary", "google_books", "dnb"),
+        }
+        providers = [provider_map[key] for key in order_map[pref]]
 
         meta: dict[str, Any] | None = None
         primary_idx: int | None = None
@@ -219,29 +263,38 @@ class LiteratureLookupService:
         if meta is None:
             return None
 
-        secondary_cover_url: str | None = None
-        if do_merge and primary_idx == 0 and any(not meta.get(f) for f in _MERGE_FIELDS):
-            sec_source, sec_fn = providers[1]
-            try:
-                secondary = await sec_fn()
-            except Exception as exc:
-                if _is_rate_limit_error(exc):
-                    logger.warning("Secondary ISBN lookup via %s hit HTTP 429 quota limit", sec_source)
-                else:
-                    logger.info("Secondary ISBN lookup via %s failed: %s", sec_source, exc)
-                secondary = None
-            if secondary:
-                secondary_cover_url = secondary.get("cover_url")
-                for field in _MERGE_FIELDS:
-                    if not meta.get(field) and secondary.get(field):
-                        meta[field] = secondary[field]
+        fallback_cover_urls: list[str] = []
+        if do_merge and primary_idx is not None:
+            for sec_source, sec_fn in providers[primary_idx + 1 :]:
+                if not any(not meta.get(f) for f in _MERGE_FIELDS):
+                    break
+                try:
+                    secondary = await sec_fn()
+                except Exception as exc:
+                    if _is_rate_limit_error(exc):
+                        logger.warning("Secondary ISBN lookup via %s hit HTTP 429 quota limit", sec_source)
+                    else:
+                        logger.info("Secondary ISBN lookup via %s failed: %s", sec_source, exc)
+                    secondary = None
+                if secondary:
+                    sec_cover = secondary.get("cover_url")
+                    if sec_cover and sec_cover not in fallback_cover_urls:
+                        fallback_cover_urls.append(sec_cover)
+                    for field in _MERGE_FIELDS:
+                        if not meta.get(field) and secondary.get(field):
+                            meta[field] = secondary[field]
 
         meta["isbn"] = isbn
         cover_path = await self._cache_cover(isbn, meta.get("cover_url"))
-        if cover_path is None and secondary_cover_url and secondary_cover_url != meta.get("cover_url"):
-            cover_path = await self._cache_cover(isbn, secondary_cover_url)
-            if cover_path is not None or (meta.get("cover_url") or "").endswith("?default=false"):
-                meta["cover_url"] = secondary_cover_url
+        if cover_path is None:
+            for sec_cover in fallback_cover_urls:
+                if sec_cover != meta.get("cover_url"):
+                    cover_path = await self._cache_cover(isbn, sec_cover)
+                    if cover_path is not None:
+                        meta["cover_url"] = sec_cover
+                        break
+                    if (meta.get("cover_url") or "").endswith("?default=false"):
+                        meta["cover_url"] = sec_cover
         meta["cover_path"] = cover_path
         meta["cached"] = False
         try:
@@ -411,6 +464,27 @@ class LiteratureLookupService:
             "industry_identifiers": industry_identifiers,
         }
 
+    async def _dnb(self, isbn: str) -> dict[str, Any] | None:
+        """Query the German National Library (DNB) SRU API (MARC21-xml)."""
+        try:
+            xml_text = await self._get_text(
+                _DNB_SRU_URL,
+                {
+                    "version": "1.1",
+                    "operation": "searchRetrieve",
+                    "query": f"isbn={isbn}",
+                    "recordSchema": "MARC21-xml",
+                },
+                headers={"User-Agent": _DNB_USER_AGENT},
+            )
+        except Exception as exc:
+            logger.info("DNB SRU lookup failed for %s: %s", isbn, exc)
+            return None
+
+        if not xml_text or not xml_text.strip():
+            return None
+        return _parse_dnb_marc21_xml(xml_text)
+
     async def _cache_cover(self, isbn: str, url: str | None) -> str | None:
         if not url:
             return None
@@ -437,7 +511,138 @@ class LiteratureLookupService:
             "cover_url": meta.get("cover_url"),
             "short_description": meta.get("short_description"),
             "summary": meta.get("summary"),
+            "toc_url": meta.get("toc_url"),
         }
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _marc_subfields(record: ET.Element, target_tag: str) -> list[list[tuple[str, str]]]:
+    """Return lists of (code, text) pairs for all MARC21 datafields matching `target_tag`."""
+    results: list[list[tuple[str, str]]] = []
+    for elem in record.iter():
+        if _local_name(elem.tag) == "datafield" and elem.attrib.get("tag") == target_tag:
+            subs: list[tuple[str, str]] = []
+            for child in elem:
+                if _local_name(child.tag) == "subfield":
+                    code = child.attrib.get("code", "")
+                    val = (child.text or "").strip()
+                    if code and val:
+                        subs.append((code, val))
+            if subs:
+                results.append(subs)
+    return results
+
+
+def _first_subfield(datafields: list[list[tuple[str, str]]], code: str) -> str | None:
+    for subs in datafields:
+        for c, val in subs:
+            if c == code and val:
+                return val
+    return None
+
+
+def _parse_dnb_marc21_xml(xml_text: str) -> dict[str, Any] | None:
+    """Parse a DNB SRU MARC21-xml response into normalized book metadata."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        logger.warning("DNB SRU XML parse error: %s", exc)
+        return None
+
+    for elem in root.iter():
+        if _local_name(elem.tag) == "numberOfRecords":
+            raw_count = (elem.text or "").strip()
+            if raw_count == "0":
+                return None
+            break
+
+    marc_record: ET.Element | None = None
+    for elem in root.iter():
+        if _local_name(elem.tag) == "record":
+            if any(_local_name(child.tag) == "datafield" for child in elem):
+                marc_record = elem
+                break
+    if marc_record is None:
+        return None
+
+    # Title & subtitle: 245$a (+ 245$b)
+    f245 = _marc_subfields(marc_record, "245")
+    raw_a = (_first_subfield(f245, "a") or "").rstrip(" /:").strip()
+    raw_b = (_first_subfield(f245, "b") or "").rstrip(" /").strip()
+    title = f"{raw_a}: {raw_b}" if (raw_a and raw_b) else (raw_a or raw_b or None)
+    if not title:
+        return None
+
+    # Authors: 100$a and 700$a (deduplicated, preserving order)
+    authors: list[str] = []
+    for tag in ("100", "700"):
+        for subs in _marc_subfields(marc_record, tag):
+            for c, val in subs:
+                if c == "a":
+                    cleaned = val.strip(" ,;/")
+                    if cleaned and cleaned not in authors:
+                        authors.append(cleaned)
+
+    # Publisher & year: 264$b/$c with fallback to 260$b/$c
+    f264 = _marc_subfields(marc_record, "264")
+    f260 = _marc_subfields(marc_record, "260")
+    raw_pub = _first_subfield(f264, "b") or _first_subfield(f260, "b")
+    publisher = raw_pub.strip(" ,;:/") if raw_pub else None
+
+    raw_year = _first_subfield(f264, "c") or _first_subfield(f260, "c") or ""
+    year_match = re.search(r"(\d{4})", raw_year)
+    year = year_match.group(1) if year_match else None
+
+    # Pages: first integer in 300$a
+    f300 = _marc_subfields(marc_record, "300")
+    raw_pages = _first_subfield(f300, "a") or ""
+    pages_match = re.search(r"(\d+)", raw_pages)
+    pages = int(pages_match.group(1)) if pages_match else None
+
+    # Summary: 520$a
+    summary_parts: list[str] = []
+    for subs in _marc_subfields(marc_record, "520"):
+        for c, val in subs:
+            if c == "a":
+                cleaned_520 = _clean_html(val)
+                if cleaned_520:
+                    summary_parts.append(cleaned_520)
+    summary = "\n\n".join(summary_parts) or None
+    short_description = summary
+
+    # Language: 041$a
+    f041 = _marc_subfields(marc_record, "041")
+    language = _first_subfield(f041, "a")
+
+    # Table of Contents URL: 856$u (d-nb.info/.../04 or Inhaltsverzeichnis in 856$3 / 856$z)
+    toc_url: str | None = None
+    for subs in _marc_subfields(marc_record, "856"):
+        urls = [val for c, val in subs if c == "u" and val.startswith(("http://", "https://"))]
+        if not urls:
+            continue
+        desc = " ".join(val for c, val in subs if c in ("3", "z")).lower()
+        for u in urls:
+            if ("d-nb.info/" in u and "/04" in u) or "inhaltsverzeichnis" in desc or "table of contents" in desc:
+                toc_url = u
+                break
+        if toc_url:
+            break
+
+    return {
+        "title": title,
+        "authors": authors,
+        "publisher": publisher,
+        "year": year,
+        "pages": pages,
+        "language": language,
+        "cover_url": None,
+        "short_description": short_description,
+        "summary": summary,
+        "toc_url": toc_url,
+    }
 
 
 # --------------------------------------------------------------------------- Lending

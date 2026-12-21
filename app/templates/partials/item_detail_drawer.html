@@ -427,19 +427,37 @@
         {% endif %}
       </div>
 
-      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary")) %}
+      {% set _toc_url = attrs.get("toc_url") %}
+      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url) %}
         <div class="panel" data-testid="literature-summary-block" style="margin-bottom: 12px; padding: 10px 12px;">
-          <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 6px; display: inline-flex; align-items: center; gap: 5px;">
-            {{ icon("book-open", size=13) }}
-            <span>{{ t("plugins.literature.attributes.summary") }}</span>
-          </div>
-          {% if attrs.get("short_description") and attrs.get("short_description") != item.description %}
-            <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.45;">
-              {{ attrs.get("short_description") }}
-            </p>
+          {% if attrs.get("short_description") or attrs.get("summary") %}
+            <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 6px; display: inline-flex; align-items: center; gap: 5px;">
+              {{ icon("book-open", size=13) }}
+              <span>{{ t("plugins.literature.attributes.summary") }}</span>
+            </div>
+            {% if attrs.get("short_description") and attrs.get("short_description") != item.description %}
+              <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.45;">
+                {{ attrs.get("short_description") }}
+              </p>
+            {% endif %}
+            {% if attrs.get("summary") %}
+              <p style="margin: 0; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5; white-space: pre-line;">{{ attrs.get("summary") }}</p>
+            {% endif %}
           {% endif %}
-          {% if attrs.get("summary") %}
-            <p style="margin: 0; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5; white-space: pre-line;">{{ attrs.get("summary") }}</p>
+          {% if _toc_url and (_toc_url.startswith("http://") or _toc_url.startswith("https://")) %}
+            <div style="{% if attrs.get('short_description') or attrs.get('summary') %}margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);{% endif %}">
+              <a
+                href="{{ _toc_url }}"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="literature-toc-link"
+                class="btn btn-sm"
+                style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none;"
+              >
+                {{ icon("external-link", size=13) }}
+                <span>{{ t("plugins.literature.attributes.toc_url") }}</span>
+              </a>
+            </div>
           {% endif %}
         </div>
       {% endif %}

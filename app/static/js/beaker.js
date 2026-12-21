@@ -2026,7 +2026,7 @@ document.addEventListener("alpine:init", () => {
     manualOpen: false,
     cameraActive: false,
     _cam: null,
-    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "" },
+    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "", toc_url: "" },
 
     async lookupIsbn(code) {
       const raw = String(code || this.isbnInput || "").trim();
@@ -2064,6 +2064,7 @@ document.addEventListener("alpine:init", () => {
           cover_url: data.cover_local_url || "",
           short_description: a.short_description || data.short_description || "",
           summary: a.summary || data.summary || "",
+          toc_url: a.toc_url || data.toc_url || "",
         };
         this.found = true;
         this.statusText = window.beakerT("plugins.literature.capture.found", { source: data.source || "" });

@@ -13,3 +13,4 @@ class LiteratureAttributes(BaseModel):
     cover_url: str | None = None
     short_description: str | None = None
     summary: str | None = None
+    toc_url: str | None = None

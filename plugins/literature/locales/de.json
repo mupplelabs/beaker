@@ -11,7 +11,8 @@
         "pages": "Seiten",
         "language": "Sprache",
         "short_description": "Kurzbeschreibung",
-        "summary": "Inhaltsangabe / Klappentext"
+        "summary": "Inhaltsangabe / Klappentext",
+        "toc_url": "Inhaltsverzeichnis (DNB)"
       },
       "on_shelf": "Im Regal",
       "lent_to": "Verliehen an {name}",

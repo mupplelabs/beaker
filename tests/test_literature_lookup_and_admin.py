@@ -302,7 +302,7 @@ async def test_admin_literature_settings_and_drawer_summary(lit_env) -> None:
         assert cfg.preferred_provider == "openlibrary"
         assert cfg.merge_fallback is False
 
-    # Capture a book with short_description & summary and verify drawer renders summary block
+    # Capture a book with short_description, summary & toc_url and verify drawer renders them
     r_cap = await c.post(
         "/items/capture/literature",
         data={
@@ -311,6 +311,7 @@ async def test_admin_literature_settings_and_drawer_summary(lit_env) -> None:
             "author": "R. Jacob Baker",
             "short_description": "Practical CMOS layout and design.",
             "summary": "Comprehensive textbook covering submicron CMOS circuits.",
+            "toc_url": "https://d-nb.info/1234567890/04",
         },
     )
     assert r_cap.status_code == 303
@@ -320,9 +321,255 @@ async def test_admin_literature_settings_and_drawer_summary(lit_env) -> None:
         assert it.description == "Practical CMOS layout and design."
         assert it.attributes["short_description"] == "Practical CMOS layout and design."
         assert it.attributes["summary"] == "Comprehensive textbook covering submicron CMOS circuits."
+        assert it.attributes["toc_url"] == "https://d-nb.info/1234567890/04"
 
     drawer = await c.get(f"/items/{item_id}/drawer")
     assert drawer.status_code == 200
     assert 'data-testid="literature-summary-block"' in drawer.text
     assert "Inhaltsangabe / Klappentext" in drawer.text
     assert "Comprehensive textbook covering submicron CMOS circuits." in drawer.text
+    assert 'data-testid="literature-toc-link"' in drawer.text
+    assert 'href="https://d-nb.info/1234567890/04"' in drawer.text
+    assert "Inhaltsverzeichnis (DNB)" in drawer.text
+
+    # Save preferred_provider=dnb via /admin/settings/literature
+    r3 = await c.post(
+        "/admin/settings/literature",
+        data={
+            "preferred_provider": "dnb",
+            "merge_fallback_present": "1",
+            "merge_fallback": "true",
+            "google_books_api_key": SECRET_MASK,
+        },
+        headers={"HX-Request": "true"},
+    )
+    assert r3.status_code == 200
+    async with factory() as s:
+        cfg = await SettingsService.get_effective_literature_config(s)
+        assert cfg.preferred_provider == "dnb"
+        assert cfg.merge_fallback is True
+
+
+# --------------------------------------------------------------------------- Unit: DNB SRU (MARC21-XML)
+_DNB_SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+  <version>1.1</version>
+  <numberOfRecords>1</numberOfRecords>
+  <records>
+    <record>
+      <recordSchema>MARC21-xml</recordSchema>
+      <recordPacking>xml</recordPacking>
+      <recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <leader>00000nam a2200000 c 4500</leader>
+          <datafield tag="041" ind1=" " ind2=" ">
+            <subfield code="a">ger</subfield>
+          </datafield>
+          <datafield tag="100" ind1="1" ind2=" ">
+            <subfield code="a">Tietze, Ulrich</subfield>
+          </datafield>
+          <datafield tag="245" ind1="1" ind2="0">
+            <subfield code="a">Halbleiter-Schaltungstechnik :</subfield>
+            <subfield code="b">mit 1648 Abbildungen /</subfield>
+          </datafield>
+          <datafield tag="264" ind1=" " ind2="1">
+            <subfield code="a">Berlin :</subfield>
+            <subfield code="b">Springer Vieweg,</subfield>
+            <subfield code="c">[2019]</subfield>
+          </datafield>
+          <datafield tag="300" ind1=" " ind2=" ">
+            <subfield code="a">XXII, 1732 Seiten : Illustrationen</subfield>
+          </datafield>
+          <datafield tag="520" ind1=" " ind2=" ">
+            <subfield code="a">Standardwerk der analogen und digitalen Schaltungstechnik.</subfield>
+          </datafield>
+          <datafield tag="700" ind1="1" ind2=" ">
+            <subfield code="a">Schenk, Christoph</subfield>
+          </datafield>
+          <datafield tag="700" ind1="1" ind2=" ">
+            <subfield code="a">Gamm, Eberhard</subfield>
+          </datafield>
+          <datafield tag="856" ind1="4" ind2="2">
+            <subfield code="3">Inhaltsverzeichnis</subfield>
+            <subfield code="u">https://d-nb.info/1175123456/04</subfield>
+          </datafield>
+        </record>
+      </recordData>
+    </record>
+  </records>
+</searchRetrieveResponse>
+"""
+
+_DNB_EMPTY_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+  <version>1.1</version>
+  <numberOfRecords>0</numberOfRecords>
+</searchRetrieveResponse>
+"""
+
+
+async def test_dnb_sru_marc21_extraction(tmp_path: Path) -> None:
+    calls: list[tuple[str, dict[str, str], dict[str, str]]] = []
+
+    async def fetch_text(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> str:
+        calls.append((url, dict(params), dict(headers or {})))
+        return _DNB_SAMPLE_XML
+
+    svc = LiteratureLookupService(
+        fetch_text=fetch_text,
+        cache_dir=tmp_path / "cache",
+        covers_dir=tmp_path / "covers",
+        preferred_provider="dnb",
+        merge_fallback=False,
+    )
+    meta = await svc.lookup("978-3-662-48553-8")
+    assert meta is not None
+    assert meta["source"] == "dnb"
+    assert meta["title"] == "Halbleiter-Schaltungstechnik: mit 1648 Abbildungen"
+    assert meta["authors"] == ["Tietze, Ulrich", "Schenk, Christoph", "Gamm, Eberhard"]
+    assert meta["publisher"] == "Springer Vieweg"
+    assert meta["year"] == "2019"
+    assert meta["pages"] == 1732
+    assert meta["language"] == "ger"
+    assert meta["summary"] == "Standardwerk der analogen und digitalen Schaltungstechnik."
+    assert meta["short_description"] == "Standardwerk der analogen und digitalen Schaltungstechnik."
+    assert meta["toc_url"] == "https://d-nb.info/1175123456/04"
+
+    attrs = LiteratureLookupService.to_item_attributes(meta)
+    assert attrs["toc_url"] == "https://d-nb.info/1175123456/04"
+
+    assert len(calls) == 1
+    url, params, headers = calls[0]
+    assert url == "https://services.dnb.de/sru/dnb"
+    assert params["operation"] == "searchRetrieve"
+    assert params["recordSchema"] == "MARC21-xml"
+    assert params["query"] == "isbn=9783662485538"
+    assert "User-Agent" in headers and headers["User-Agent"]
+
+
+async def test_dnb_empty_result_and_parse_error_return_none(tmp_path: Path) -> None:
+    async def fetch_empty(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> str:
+        return _DNB_EMPTY_XML
+
+    async def fetch_bad_xml(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> str:
+        return "<broken><xml"
+
+    async def no_json(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> Any:
+        return {}
+
+    svc_empty = LiteratureLookupService(
+        fetch_json=no_json,
+        fetch_text=fetch_empty,
+        cache_dir=tmp_path / "c1",
+        covers_dir=tmp_path / "cv1",
+        preferred_provider="dnb",
+        merge_fallback=False,
+    )
+    assert await svc_empty.lookup("9783662485538") is None
+
+    svc_bad = LiteratureLookupService(
+        fetch_json=no_json,
+        fetch_text=fetch_bad_xml,
+        cache_dir=tmp_path / "c2",
+        covers_dir=tmp_path / "cv2",
+        preferred_provider="dnb",
+        merge_fallback=False,
+    )
+    assert await svc_bad.lookup("9783662485538") is None
+
+
+async def test_dnb_preferred_provider_and_field_level_merge(tmp_path: Path) -> None:
+    dnb_minimal_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+      <numberOfRecords>1</numberOfRecords>
+      <records><record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <datafield tag="100"><subfield code="a">DNB Author</subfield></datafield>
+          <datafield tag="245"><subfield code="a">DNB Title</subfield></datafield>
+          <datafield tag="260">
+            <subfield code="b">DNB Verlag</subfield>
+            <subfield code="c">c2021</subfield>
+          </datafield>
+          <datafield tag="856">
+            <subfield code="u">https://d-nb.info/999999999/04</subfield>
+          </datafield>
+        </record>
+      </recordData></record></records>
+    </searchRetrieveResponse>
+    """
+
+    order_called: list[str] = []
+
+    async def fetch_text(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> str:
+        order_called.append("dnb")
+        return dnb_minimal_xml
+
+    async def fetch_json(url: str, params: dict[str, str], headers: dict[str, str] | None = None) -> Any:
+        if "openlibrary.org/api/books" in url:
+            order_called.append("openlibrary")
+            return {
+                "ISBN:9783662485538": {
+                    "title": "OL Title",
+                    "authors": [{"name": "OL Author"}],
+                    "publishers": [{"name": "OL Publisher"}],
+                    "publish_date": "2018",
+                    "number_of_pages": 420,
+                }
+            }
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            order_called.append("google_books")
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "GB Title",
+                            "publisher": "GB Publisher",
+                            "description": "GB summary text.",
+                            "imageLinks": {"thumbnail": "http://example.test/gb-cover.jpg"},
+                        },
+                        "searchInfo": {"textSnippet": "GB short teaser."},
+                    }
+                ]
+            }
+        return {}
+
+    # 1. merge_fallback=True with preferred_provider="dnb": DNB runs first, fills missing pages from OL and summary/cover from GB
+    svc_merge = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        cache_dir=tmp_path / "c1",
+        covers_dir=tmp_path / "cv1",
+        preferred_provider="dnb",
+        merge_fallback=True,
+    )
+    merged = await svc_merge.lookup("9783662485538")
+    assert merged is not None
+    assert order_called[0] == "dnb"
+    assert merged["source"] == "dnb"
+    assert merged["title"] == "DNB Title"
+    assert merged["authors"] == ["DNB Author"]
+    assert merged["publisher"] == "DNB Verlag"
+    assert merged["year"] == "2021"
+    assert merged["toc_url"] == "https://d-nb.info/999999999/04"
+    # Filled from OpenLibrary / Google Books without overwriting DNB fields
+    assert merged["pages"] == 420
+    assert merged["summary"] == "GB summary text."
+    assert merged["short_description"] == "GB short teaser."
+    assert merged["cover_url"] == "https://example.test/gb-cover.jpg"
+
+    # 2. merge_fallback=False with preferred_provider="dnb": only DNB is queried
+    order_called.clear()
+    svc_nomerge = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        cache_dir=tmp_path / "c2",
+        covers_dir=tmp_path / "cv2",
+        preferred_provider="dnb",
+        merge_fallback=False,
+    )
+    nomerge = await svc_nomerge.lookup("9783662485538")
+    assert nomerge is not None
+    assert order_called == ["dnb"]
+    assert nomerge["pages"] is None
+    assert nomerge["summary"] is None
+    assert nomerge["toc_url"] == "https://d-nb.info/999999999/04"
