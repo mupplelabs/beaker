@@ -3,7 +3,7 @@
    fullscreen editor overlay (75% zoom/pan canvas + 25% properties & compartments sidebar). #}
 {% set _cab_children = cabinet_child_boxes if cabinet_child_boxes is defined else [] %}
 {% set _cur_parent_ht = selected_hierarchy_type | default("cabinet") %}
-{% set _default_child_ht = "cabinet" if _cur_parent_ht == "room" else ("drawer" if _cur_parent_ht == "cabinet" else "bin") %}
+{% set _default_child_ht = "cabinet" if _cur_parent_ht == "room" else ("drawer" if _cur_parent_ht == "cabinet" else ("compartment" if _cur_parent_ht in ["drawer", "bin", "compartment"] else "bin")) %}
 {% set _default_prefix = t("locations.cabinet_default_drawer_prefix") if _default_child_ht == "drawer" else t("locations.cabinet_default_bin_prefix") %}
 {% set _preview_mask_id = "cab-preview-spot-" ~ location.id %}
 {% set _fs_mask_id = "cab-fs-spot-" ~ location.id %}
@@ -57,24 +57,34 @@
 
   {% if location.image_path %}
     <!-- Calm Preview Viewport: Click compartment directly to open, hover for spotlight -->
-    <div
-      class="collection-photo-viewport cabinet-photo-viewport cabinet-preview-viewport"
-      x-ref="viewport"
-    >
-      <img
-        src="{{ location.image_path }}"
-        alt="{{ location.name }}"
-        class="collection-photo-img"
-        draggable="false"
+    <div class="collection-photo-viewport cabinet-photo-viewport cabinet-preview-viewport flex justify-center items-center">
+      <!-- Floating Fullscreen Icon Trigger on Photo Corner -->
+      <button
+        type="button"
+        class="cabinet-photo-expand-btn"
+        @click.stop="openFullscreenEditor({{ 'true' if can('location:manage') else 'false' }})"
+        aria-label="{{ t('locations.cabinet_fullscreen_btn') }}"
+        title="{{ t('locations.cabinet_fullscreen_btn') }}"
+        data-testid="cabinet-fullscreen-icon-btn"
       >
+        {{ icon("maximize", size=16) }}
+      </button>
 
-      <!-- Hover Spotlight Dimmer SVG -->
-      <svg
-        class="collection-bbox-svg cabinet-spotlight-overlay-svg"
-        viewBox="0 0 1000 1000"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-      >
+      <div class="location-photo-stage-wrap relative inline-block max-w-full" x-ref="viewport">
+        <img
+          src="{{ location.image_path }}"
+          alt="{{ location.name }}"
+          class="collection-photo-img block w-auto h-auto max-w-full max-h-[420px] object-contain"
+          draggable="false"
+        >
+
+        <!-- Hover Spotlight Dimmer SVG -->
+        <svg
+          class="collection-bbox-svg cabinet-spotlight-overlay-svg absolute inset-0 w-full h-full"
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
         <defs>
           <mask id="{{ _preview_mask_id }}" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
             <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
@@ -101,17 +111,7 @@
         ></rect>
       </svg>
 
-      <!-- Floating Fullscreen Icon Trigger on Photo Corner -->
-      <button
-        type="button"
-        class="cabinet-photo-expand-btn"
-        @click.stop="openFullscreenEditor({{ 'true' if can('location:manage') else 'false' }})"
-        aria-label="{{ t('locations.cabinet_fullscreen_btn') }}"
-        title="{{ t('locations.cabinet_fullscreen_btn') }}"
-        data-testid="cabinet-fullscreen-icon-btn"
-      >
-        {{ icon("maximize", size=16) }}
-      </button>
+        <!-- Floating Fullscreen Icon Trigger moved to outer viewport -->
 
       <template x-for="(child, cIdx) in mappedChildren" :key="'cab-preview-' + child.id">
         <div
@@ -159,6 +159,7 @@
           </div>
         </div>
       </template>
+      </div>
     </div>
 
     <!-- ===================================================================
@@ -727,17 +728,13 @@
                       x-model="activeBox.hierarchy_type"
                       @change="markDirty()"
                     >
-                      {% if _cur_parent_ht == "room" %}
-                        <option value="cabinet">{{ t("locations.badge_cabinet") }}</option>
-                        <option value="shelf">{{ t("locations.badge_shelf") }}</option>
-                        <option value="collection">{{ t("locations.badge_collection") }}</option>
-                      {% elif _cur_parent_ht in ["cabinet", "shelf"] %}
-                        <option value="drawer">{{ t("locations.badge_drawer") }}</option>
-                        <option value="bin">{{ t("locations.badge_bin") }}</option>
-                        <option value="collection">{{ t("locations.badge_collection") }}</option>
-                      {% else %}
-                        <option value="bin">{{ t("locations.badge_bin") }}</option>
-                      {% endif %}
+                      <option value="room">{{ t("locations.badge_room") }}</option>
+                      <option value="cabinet">{{ t("locations.badge_cabinet") }}</option>
+                      <option value="shelf">{{ t("locations.badge_shelf") }}</option>
+                      <option value="collection">{{ t("locations.badge_collection") }}</option>
+                      <option value="drawer">{{ t("locations.badge_drawer") }}</option>
+                      <option value="bin">{{ t("locations.badge_bin") }}</option>
+                      <option value="compartment">{{ t("locations.badge_compartment") }}</option>
                     </select>
                   </div>
                 {% endif %}

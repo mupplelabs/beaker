@@ -134,6 +134,10 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
                     "ELSE 'bin' END"
                 )
             )
+        if "custom_type_label" not in loc_cols:
+            sync_conn.execute(
+                text("ALTER TABLE storage_locations ADD COLUMN custom_type_label VARCHAR(64)")
+            )
     if inspector.has_table("categories"):
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:

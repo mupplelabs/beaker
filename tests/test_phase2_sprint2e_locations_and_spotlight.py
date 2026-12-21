@@ -125,34 +125,38 @@ async def test_strict_3tier_hierarchy_types_reparenting_and_cycle_guard(
     assert organizer["hierarchy_type"] == "collection"
     assert organizer["location_type"] == "COLLECTION"
 
-    # 2. Invalid hierarchy placements must return 400
-    # Room inside another room or cabinet
-    bad_room = await client.post(
+    # 2. Decoupled types & arbitrary depth (4+ levels) are all allowed
+    sub_room = await client.post(
         "/api/locations",
         json={"name": "Sub-Raum", "parent_id": room_a["id"], "hierarchy_type": "room"},
     )
-    assert bad_room.status_code == 400
+    assert sub_room.status_code == 201
 
-    # Cabinet inside another cabinet
-    bad_cab = await client.post(
+    sub_cab = await client.post(
         "/api/locations",
         json={"name": "Sub-Schrank", "parent_id": cab_1["id"], "hierarchy_type": "cabinet"},
     )
-    assert bad_cab.status_code == 400
+    assert sub_cab.status_code == 201
 
-    # Drawer directly inside a room (skipping cabinet/shelf)
-    bad_drawer = await client.post(
+    loose_drawer = await client.post(
         "/api/locations",
         json={"name": "Lose Schublade", "parent_id": room_a["id"], "hierarchy_type": "drawer"},
     )
-    assert bad_drawer.status_code == 400
+    assert loose_drawer.status_code == 201
 
-    # Leaf drawer/bin cannot contain sub-compartments (4th tier blocked)
-    bad_fourth = await client.post(
+    # 4th tier under drawer: bin + compartment with custom_type_label
+    fourth_bin = await client.post(
         "/api/locations",
-        json={"name": "Unterfach Tiefe 4", "parent_id": drawer_1["id"], "hierarchy_type": "bin"},
+        json={
+            "name": "Gridfinity-Bin 1",
+            "parent_id": drawer_1["id"],
+            "hierarchy_type": "bin",
+            "custom_type_label": "Gridfinity 2x3",
+        },
     )
-    assert bad_fourth.status_code == 400
+    assert fourth_bin.status_code == 201
+    assert fourth_bin.json()["hierarchy_type"] == "bin"
+    assert fourth_bin.json()["custom_type_label"] == "Gridfinity 2x3"
 
     # 3. Cycle prevention: cannot move room_a under itself, cab_1, or drawer_1
     for invalid_parent in (room_a["id"], cab_1["id"], drawer_1["id"]):
@@ -311,13 +315,15 @@ async def test_one_click_grid_generator_creates_visual_bboxes_and_qr_codes(
     assert qr_check.status_code == 200
     assert qr_check.json()["redirect_url"] == f"/locations/{created[5]['id']}"
 
-    # Grid generator must reject Room or Leaf Bin
+    # Grid generator also works on any container (including room/drawer/bin)
     room = (await client.post("/api/locations", json={"name": "Testraum", "hierarchy_type": "room"})).json()
-    bad_grid = await client.post(
+    room_grid = await client.post(
         f"/api/locations/{room['id']}/generate-grid",
-        json={"rows": 2, "cols": 2},
+        json={"rows": 2, "cols": 2, "child_hierarchy_type": "compartment"},
     )
-    assert bad_grid.status_code == 400
+    assert room_grid.status_code == 201
+    assert room_grid.json()["count"] == 4
+    assert all(c["hierarchy_type"] == "compartment" for c in room_grid.json()["created"])
 
 
 async def test_accordion_tree_tabs_visual_cabinet_editor_and_spotlight_search(
@@ -628,3 +634,116 @@ async def test_fullscreen_cabinet_editor_markup_and_batch_bbox_api(
     assert bad_dup.status_code == 400
 
 
+
+
+async def test_arbitrary_depth_4plus_decoupled_types_custom_labels_and_undistorted_photo_layout(
+    client: AsyncClient,
+) -> None:
+    # 4-level hierarchy: room -> cabinet -> drawer -> bin, plus compartment & custom_type_label
+    room = (
+        await client.post("/api/locations", json={"name": "Werkstatt EG", "hierarchy_type": "room"})
+    ).json()
+    cab = (
+        await client.post(
+            "/api/locations",
+            json={"name": "IKEA Alex", "parent_id": room["id"], "hierarchy_type": "cabinet"},
+        )
+    ).json()
+    drawer = (
+        await client.post(
+            "/api/locations",
+            json={"name": "Schublade 3", "parent_id": cab["id"], "hierarchy_type": "drawer"},
+        )
+    ).json()
+    gf_bin = (
+        await client.post(
+            "/api/locations",
+            json={
+                "name": "Widerstands-Bin",
+                "parent_id": drawer["id"],
+                "hierarchy_type": "bin",
+                "custom_type_label": "Gridfinity 2×3",
+                "visual_bbox": {"x": 0.1, "y": 0.1, "w": 0.35, "h": 0.4},
+            },
+        )
+    ).json()
+    comp = (
+        await client.post(
+            "/api/locations",
+            json={
+                "name": "Festfach Rechts",
+                "parent_id": drawer["id"],
+                "hierarchy_type": "compartment",
+                "custom_type_label": "Festfach",
+                "visual_bbox": {"x": 0.55, "y": 0.1, "w": 0.35, "h": 0.4},
+            },
+        )
+    ).json()
+    assert gf_bin["breadcrumb"] == "Werkstatt EG › IKEA Alex › Schublade 3 › Widerstands-Bin"
+    assert comp["hierarchy_type"] == "compartment"
+    assert comp["custom_type_label"] == "Festfach"
+
+    # Also test room -> cabinet -> bin directly
+    direct_bin = (
+        await client.post(
+            "/api/locations",
+            json={"name": "Direkt-Bin", "parent_id": cab["id"], "hierarchy_type": "bin"},
+        )
+    ).json()
+    assert direct_bin["breadcrumb"] == "Werkstatt EG › IKEA Alex › Direkt-Bin"
+
+    # Upload a portrait photo (300x450) to level-3 drawer so level-3 visual_bbox & spotlight work
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (300, 450), color=(24, 48, 80)).save(buf, format="PNG")
+    buf.seek(0)
+    up_resp = await client.post(
+        f"/locations/{drawer['id']}/update",
+        data={
+            "name": drawer["name"],
+            "parent_id": str(cab["id"]),
+            "hierarchy_type": "drawer",
+            "custom_type_label": "",
+        },
+        files={"photo": ("drawer_portrait.png", buf.getvalue(), "image/png")},
+        follow_redirects=False,
+    )
+    assert up_resp.status_code == 303
+
+    # Level-3 drawer page must render visual-cabinet-stage with undistorted wrapper classes
+    drawer_page = await client.get(f"/locations/{drawer['id']}")
+    assert drawer_page.status_code == 200
+    d_html = drawer_page.text
+    assert 'data-testid="visual-cabinet-stage"' in d_html
+    assert "location-photo-stage-wrap" in d_html
+    assert "object-contain" in d_html
+    assert "max-h-[420px]" in d_html
+    assert "flex justify-center items-center" in d_html
+    assert 'data-depth="3"' in d_html
+    assert "Gridfinity 2×3" in d_html
+    assert "Festfach" in d_html
+
+    # Level-4 compartment page must render Position in <Drawer> spotlight with undistorted wrapper
+    comp_page = await client.get(f"/locations/{comp['id']}")
+    assert comp_page.status_code == 200
+    c_html = comp_page.text
+    assert "cabinet-spotlight-viewport" in c_html
+    assert "location-photo-stage-wrap" in c_html
+    assert "spotlight-svg-overlay" in c_html
+    assert "object-contain" in c_html
+    assert "max-h-[420px]" in c_html
+
+    # Re-parenting across multiple levels: move gf_bin directly under cab, then back under drawer
+    move_to_cab = await client.post(
+        f"/locations/{gf_bin['id']}/reparent",
+        data={"parent_id": str(cab["id"])},
+        follow_redirects=False,
+    )
+    assert move_to_cab.status_code == 303
+    locs_after = (await client.get("/api/locations")).json()
+    by_id = {x["id"]: x for x in locs_after}
+    assert by_id[gf_bin["id"]]["parent_id"] == cab["id"]
+    assert by_id[gf_bin["id"]]["breadcrumb"] == "Werkstatt EG › IKEA Alex › Widerstands-Bin"
+    assert by_id[gf_bin["id"]]["visual_bbox"] is None

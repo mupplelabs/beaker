@@ -57,6 +57,7 @@ class LocationHierarchyType(str, Enum):
     SHELF = "shelf"
     DRAWER = "drawer"
     BIN = "bin"
+    COMPARTMENT = "compartment"
     COLLECTION = "collection"
 
 
@@ -118,6 +119,7 @@ class StorageLocation(SQLModel, table=True):
             default=LocationHierarchyType.CABINET,
         ),
     )
+    custom_type_label: str | None = Field(default=None, max_length=64)
     collection_annotations: list[dict[str, Any]] = Field(
         default_factory=list,
         sa_column=Column(JSON, nullable=False),

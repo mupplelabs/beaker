@@ -82,7 +82,7 @@
 
           <div class="field-group">
             <label for="loc-hierarchy-type">{{ t("locations.hierarchy_type_label") }}</label>
-            {% set _default_create_ht = "cabinet" if not location else ("cabinet" if selected_hierarchy_type == "room" else ("bin" if selected_hierarchy_type in ["cabinet", "shelf", "collection"] else "cabinet")) %}
+            {% set _default_create_ht = "cabinet" if not location else ("cabinet" if selected_hierarchy_type == "room" else ("compartment" if selected_hierarchy_type in ["drawer", "bin", "compartment"] else ("bin" if selected_hierarchy_type in ["cabinet", "shelf", "collection"] else "cabinet"))) %}
             <select id="loc-hierarchy-type" name="hierarchy_type">
               <option value="room" {% if not location %}selected{% endif %}>{{ t("locations.htype_room") }}</option>
               <option value="cabinet" {% if location and _default_create_ht == "cabinet" %}selected{% endif %}>{{ t("locations.htype_cabinet") }}</option>
@@ -90,6 +90,7 @@
               <option value="collection">{{ t("locations.htype_collection") }}</option>
               <option value="drawer">{{ t("locations.htype_drawer") }}</option>
               <option value="bin" {% if location and _default_create_ht == "bin" %}selected{% endif %}>{{ t("locations.htype_bin") }}</option>
+              <option value="compartment" {% if location and _default_create_ht == "compartment" %}selected{% endif %}>{{ t("locations.htype_compartment") }}</option>
             </select>
           </div>
         </div>
@@ -100,25 +101,33 @@
             <select id="loc-parent" name="parent_id">
               <option value="">{{ t("locations.parent_none") }}</option>
               {% for loc in locations %}
-                {% set _cand_ht = (loc.hierarchy_type.value if (loc.hierarchy_type and loc.hierarchy_type.value is defined) else (loc.hierarchy_type or "cabinet")) %}
-                {% if _cand_ht not in ["drawer", "bin"] %}
-                  <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
-                    {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                  </option>
-                {% endif %}
+                <option value="{{ loc.id }}" {% if selected_location_id == loc.id %}selected{% endif %}>
+                  {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                </option>
               {% endfor %}
             </select>
           </div>
 
           <div class="field-group">
-            <label for="loc-desc">{{ t("locations.desc_label") }}</label>
+            <label for="loc-custom-type-label">{{ t("locations.custom_type_label") }}</label>
             <input
               type="text"
-              id="loc-desc"
-              name="description"
-              placeholder="{{ t('locations.desc_placeholder') }}"
+              id="loc-custom-type-label"
+              name="custom_type_label"
+              maxlength="64"
+              placeholder="{{ t('locations.custom_type_placeholder') }}"
             >
           </div>
+        </div>
+
+        <div class="field-group">
+          <label for="loc-desc">{{ t("locations.desc_label") }}</label>
+          <input
+            type="text"
+            id="loc-desc"
+            name="description"
+            placeholder="{{ t('locations.desc_placeholder') }}"
+          >
         </div>
 
         <div style="display: flex; gap: 10px; align-items: flex-end; justify-content: flex-end; flex-wrap: wrap;">
@@ -201,7 +210,7 @@
               data-hierarchy-type="{{ n_ht }}"
               data-depth="{{ node.depth }}"
               x-show="isNodeVisible({{ loc.id }})"
-              style="padding-inline-start: {{ (node.depth * 18) if node.depth < 5 else 72 }}px;"
+              style="padding-inline-start: {{ (node.depth * 16) if node.depth <= 8 else 128 }}px;"
               role="treeitem"
               :aria-expanded="{{ 'isExpanded(' ~ loc.id ~ ').toString()' if node.has_children else 'undefined' }}"
               :aria-selected="(activeLocId === {{ loc.id }}).toString()"
@@ -235,8 +244,14 @@
                       {{ icon("home", size=15) }}
                     {% elif n_ht == "collection" %}
                       {{ icon("toolbox", size=15) }}
-                    {% elif n_ht in ["cabinet", "shelf"] %}
+                    {% elif n_ht == "cabinet" %}
                       {{ icon("archive", size=15) }}
+                    {% elif n_ht == "shelf" %}
+                      {{ icon("table", size=15) }}
+                    {% elif n_ht == "drawer" %}
+                      {{ icon("package", size=15) }}
+                    {% elif n_ht == "compartment" %}
+                      {{ icon("square-dashed", size=15) }}
                     {% else %}
                       {{ icon("box", size=15) }}
                     {% endif %}
@@ -244,7 +259,7 @@
                   </div>
                   <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                     <span>{{ loc.code }}</span>
-                    <span>· {{ t("locations.badge_" ~ n_ht) }}</span>
+                    <span>· {{ node.custom_type_label or t("locations.badge_" ~ n_ht) }}</span>
                   </div>
                 </div>
 

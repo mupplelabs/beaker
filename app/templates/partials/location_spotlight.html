@@ -72,20 +72,21 @@
         </div>
       </div>
 
-      <div class="cabinet-spotlight-viewport">
-        <img
-          src="{{ _spot.image_path }}"
-          alt="{{ _spot.parent_name }} — {{ _spot.location_name }}"
-          class="cabinet-spotlight-img"
-          loading="lazy"
-        >
-        <svg
-          class="spotlight-svg-overlay"
-          viewBox="0 0 1000 1000"
-          preserveAspectRatio="none"
-          role="img"
-          aria-label="{{ t('locations.spotlight_title') }}: {{ _spot.location_name }}"
-        >
+      <div class="cabinet-spotlight-viewport flex justify-center items-center">
+        <div class="location-photo-stage-wrap relative inline-block max-w-full">
+          <img
+            src="{{ _spot.image_path }}"
+            alt="{{ _spot.parent_name }} — {{ _spot.location_name }}"
+            class="cabinet-spotlight-img block w-auto h-auto max-w-full max-h-[420px] object-contain"
+            loading="lazy"
+          >
+          <svg
+            class="spotlight-svg-overlay absolute inset-0 w-full h-full"
+            viewBox="0 0 1000 1000"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="{{ t('locations.spotlight_title') }}: {{ _spot.location_name }}"
+          >
           <defs>
             <mask id="{{ _mask_id }}">
               <rect x="0" y="0" width="1000" height="1000" fill="white"></rect>
@@ -122,6 +123,7 @@
           style="left: {{ (_bx.x * 100) | round(2) }}%; top: {{ ([0, (_bx.y * 100) - 1] | max) | round(2) }}%;"
         >
           {{ _spot.location_name }} · {{ _spot.location_code }}
+        </div>
         </div>
       </div>
     </div>

@@ -520,6 +520,7 @@ async def _build_location_master_detail_data(
                     "direct_item_count": counts_by_loc.get(node.id, 0),
                     "item_count": agg_cnt,
                     "hierarchy_type": ht.value,
+                    "custom_type_label": node.custom_type_label,
                     "filter_group": fgroup,
                     "breadcrumb": crumb_str,
                     "search_text": search_hay,
@@ -560,6 +561,7 @@ async def _build_location_master_detail_data(
                     "direct_item_count": counts_by_loc.get(loc.id, 0),
                     "item_count": agg_cnt,
                     "hierarchy_type": ht.value,
+                    "custom_type_label": node.custom_type_label,
                     "filter_group": fgroup,
                     "breadcrumb": crumb_str,
                     "search_text": search_hay,
@@ -625,16 +627,14 @@ async def _build_location_master_detail_data(
                 LocationHierarchyType.ROOM,
                 LocationHierarchyType.CABINET,
                 LocationHierarchyType.SHELF,
+                LocationHierarchyType.DRAWER,
                 LocationHierarchyType.COLLECTION,
             )
             or selected_loc.location_type == LocationType.COLLECTION
             or bool(child_locs)
+            or bool(selected_loc.image_path)
         )
-        can_generate_grid = sel_ht_enum in (
-            LocationHierarchyType.CABINET,
-            LocationHierarchyType.SHELF,
-            LocationHierarchyType.COLLECTION,
-        ) or selected_loc.location_type == LocationType.COLLECTION
+        can_generate_grid = True
 
         stock_rows = await InventoryService.get_location_stocks(
             session,
@@ -661,6 +661,7 @@ async def _build_location_master_detail_data(
                     "name": ch.name,
                     "code": ch.code or f"BKR:LOC:{ch.id}",
                     "hierarchy_type": ch_ht.value,
+                    "custom_type_label": ch.custom_type_label,
                     "visual_bbox": ch.visual_bbox,
                     "item_count": aggregate_counts_by_loc.get(ch.id, counts_by_loc.get(ch.id, 0)),
                     "pbl_mapped": bool(ch_hw.get("box") or ch_hw.get("leds")),
@@ -674,28 +675,11 @@ async def _build_location_master_detail_data(
                     border=1,
                 )
 
-        for cand in locations:
-            if cand.id is None or cand.id in excluded_parent_ids:
-                continue
-            try:
-                InventoryService._validate_single_parent_pair(sel_ht_enum, cand)
-                if child_locs:
-                    temp_self = StorageLocation(
-                        id=sid,
-                        name=selected_loc.name,
-                        parent_id=cand.id,
-                        hierarchy_type=sel_ht_enum,
-                    )
-                    for sub_ch in child_locs:
-                        sub_ht = InventoryService.coerce_hierarchy_type(sub_ch.hierarchy_type) or LocationHierarchyType.BIN
-                        InventoryService._validate_single_parent_pair(
-                            sub_ht,
-                            temp_self,
-                            parent_effective_parent_id=cand.id,
-                        )
-                valid_parent_candidates.append(cand)
-            except ValueError:
-                continue
+        valid_parent_candidates = [
+            cand
+            for cand in locations
+            if cand.id is not None and cand.id not in excluded_parent_ids
+        ]
 
     linkable_items: list[dict[str, Any]] = []
     if selected_loc is not None and (
@@ -1126,6 +1110,7 @@ async def create_location_form(
     description: str = Form(default=""),
     location_type: str = Form(default="STANDARD"),
     hierarchy_type: str = Form(default=""),
+    custom_type_label: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     _current_user: CurrentUserContext = Depends(require_permission("location:manage")),
@@ -1149,6 +1134,7 @@ async def create_location_form(
             image_path=img_path,
             location_type=loc_type,
             hierarchy_type=raw_ht or None,
+            custom_type_label=custom_type_label,
         )
     except ValueError as exc:
         target = f"/locations/{p_id}?error={quote(str(exc))}" if p_id else f"/locations?error={quote(str(exc))}"
@@ -1200,6 +1186,7 @@ async def update_location_form(
     description: str = Form(default=""),
     location_type: str = Form(default=""),
     hierarchy_type: str = Form(default=""),
+    custom_type_label: str = Form(default=""),
     clear_photo: str = Form(default=""),
     clear_visual_bbox: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
@@ -1227,6 +1214,7 @@ async def update_location_form(
             clear_image=should_clear,
             location_type=loc_type,
             hierarchy_type=raw_ht,
+            custom_type_label=custom_type_label,
             clear_visual_bbox=should_clear_bbox,
         )
     except ValueError as exc:

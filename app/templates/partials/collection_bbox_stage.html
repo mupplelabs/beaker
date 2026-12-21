@@ -39,26 +39,29 @@
 
   {% if location.image_path %}
     <div
-      class="collection-photo-viewport"
+      class="collection-photo-viewport flex justify-center items-center"
       :class="{ 'is-drawing': drawMode }"
-      x-ref="viewport"
-      @pointerdown="onPointerDown($event)"
-      @pointermove="onPointerMove($event)"
-      @pointerup="onPointerUp($event)"
     >
-      <img
-        src="{{ location.image_path }}"
-        alt="{{ location.name }}"
-        class="collection-photo-img"
-        draggable="false"
+      <div
+        class="location-photo-stage-wrap relative inline-block max-w-full"
+        x-ref="viewport"
+        @pointerdown="onPointerDown($event)"
+        @pointermove="onPointerMove($event)"
+        @pointerup="onPointerUp($event)"
       >
+        <img
+          src="{{ location.image_path }}"
+          alt="{{ location.name }}"
+          class="collection-photo-img block w-auto h-auto max-w-full max-h-[420px] object-contain"
+          draggable="false"
+        >
 
-      <svg
-        class="collection-bbox-svg"
-        viewBox="0 0 1000 1000"
-        preserveAspectRatio="none"
-        aria-label="{{ t('collections.stage_title') }}"
-      >
+        <svg
+          class="collection-bbox-svg absolute inset-0 w-full h-full"
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          aria-label="{{ t('collections.stage_title') }}"
+        >
         <!-- Live Rubber-Band Draft Box While Annotating -->
         <rect
           class="collection-bbox-draft"
@@ -110,6 +113,7 @@
           {% endif %}
         </div>
       </template>
+      </div>
     </div>
 
     {% if can('location:manage') %}

@@ -27,6 +27,7 @@ class LocationCreate(BaseModel):
     description: str | None = None
     location_type: LocationType = LocationType.STANDARD
     hierarchy_type: LocationHierarchyType | None = None
+    custom_type_label: str | None = Field(default=None, max_length=64)
     visual_bbox: VisualBBoxPayload | None = None
 
 
@@ -36,6 +37,7 @@ class LocationUpdate(BaseModel):
     description: str | None = None
     location_type: LocationType | None = None
     hierarchy_type: LocationHierarchyType | None = None
+    custom_type_label: str | None = Field(default=None, max_length=64)
     visual_bbox: VisualBBoxPayload | None = None
     clear_visual_bbox: bool = False
 
@@ -53,6 +55,7 @@ class CabinetBBoxBatchItem(BaseModel):
     child_id: int | None = None
     name: str | None = Field(default=None, max_length=120)
     hierarchy_type: LocationHierarchyType | None = None
+    custom_type_label: str | None = Field(default=None, max_length=64)
     visual_bbox: VisualBBoxPayload | None = None
 
 

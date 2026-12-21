@@ -393,6 +393,13 @@ class InventoryService:
             valid = ", ".join(m.value for m in LocationHierarchyType)
             raise ValueError(f"Invalid hierarchy_type '{value}'. Expected one of: {valid}.") from exc
 
+    @staticmethod
+    def normalize_custom_type_label(value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = str(value).strip()
+        return clean[:64] if clean else None
+
     @classmethod
     def _infer_hierarchy_type(
         cls,
@@ -409,6 +416,8 @@ class InventoryService:
         shelf_kw = {"shelf", "rack", "regal", "ebene", "boden"}
         drawer_kw = {"drawer", "schublade", "auszug"}
         coll_kw = {"collection", "sortiment", "sortimentskasten", "organizer", "assortment"}
+        comp_kw = {"compartment", "fach", "unterteilung", "divider", "slot"}
+        bin_kw = {"bin", "box", "kiste", "behälter", "gridfinity", "tray", "einsatz"}
 
         if parent is None:
             if words & room_kw:
@@ -425,30 +434,38 @@ class InventoryService:
                 return LocationHierarchyType.COLLECTION
             if words & shelf_kw:
                 return LocationHierarchyType.SHELF
+            if words & drawer_kw:
+                return LocationHierarchyType.DRAWER
+            if words & comp_kw:
+                return LocationHierarchyType.COMPARTMENT
+            if words & bin_kw:
+                return LocationHierarchyType.BIN
             return LocationHierarchyType.CABINET
 
-        if p_ht == LocationHierarchyType.CABINET:
-            if parent.parent_id is None and (words & shelf_kw):
-                return LocationHierarchyType.SHELF
+        if p_ht in (LocationHierarchyType.CABINET, LocationHierarchyType.SHELF):
             if words & coll_kw:
                 return LocationHierarchyType.COLLECTION
             if words & drawer_kw:
                 return LocationHierarchyType.DRAWER
+            if words & comp_kw:
+                return LocationHierarchyType.COMPARTMENT
             return LocationHierarchyType.BIN
 
-        if p_ht == LocationHierarchyType.SHELF:
+        if p_ht in (
+            LocationHierarchyType.DRAWER,
+            LocationHierarchyType.BIN,
+            LocationHierarchyType.COMPARTMENT,
+            LocationHierarchyType.COLLECTION,
+        ):
             if words & coll_kw:
                 return LocationHierarchyType.COLLECTION
+            if words & bin_kw:
+                return LocationHierarchyType.BIN
             if words & drawer_kw:
                 return LocationHierarchyType.DRAWER
-            return LocationHierarchyType.BIN
+            return LocationHierarchyType.COMPARTMENT if p_ht != LocationHierarchyType.COLLECTION else LocationHierarchyType.BIN
 
-        if p_ht == LocationHierarchyType.COLLECTION:
-            return LocationHierarchyType.BIN
-
-        raise ValueError(
-            f"Cannot create a sub-location under {p_ht.value} '{parent.name}' (strict 3-tier hierarchy)."
-        )
+        return LocationHierarchyType.BIN
 
     @classmethod
     def _validate_single_parent_pair(
@@ -458,60 +475,8 @@ class InventoryService:
         *,
         parent_effective_parent_id: int | None = None,
     ) -> None:
-        if parent is None:
-            return
-
-        p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
-        p_parent_id = parent.parent_id if parent_effective_parent_id is None else parent_effective_parent_id
-        if p_parent_id == -1:
-            p_parent_id = None
-
-        if p_ht in (LocationHierarchyType.DRAWER, LocationHierarchyType.BIN):
-            raise ValueError(
-                f"Cannot place '{child_ht.value}' inside '{p_ht.value}' ('{parent.name}'): drawers and bins are leaf compartments."
-            )
-
-        if child_ht == LocationHierarchyType.ROOM:
-            raise ValueError("A room must be a top-level location and cannot have a parent.")
-
-        if child_ht == LocationHierarchyType.CABINET:
-            if p_ht != LocationHierarchyType.ROOM:
-                raise ValueError("A cabinet can only be placed at top level or inside a room.")
-            return
-
-        if child_ht == LocationHierarchyType.SHELF:
-            if p_ht == LocationHierarchyType.ROOM:
-                return
-            if p_ht == LocationHierarchyType.CABINET and p_parent_id is None:
-                return
-            raise ValueError("A shelf can only be placed at top level, inside a room, or inside a top-level cabinet.")
-
-        if child_ht == LocationHierarchyType.COLLECTION:
-            if p_ht not in (
-                LocationHierarchyType.ROOM,
-                LocationHierarchyType.CABINET,
-                LocationHierarchyType.SHELF,
-            ):
-                raise ValueError(
-                    "An organizer / assortment box can only be placed at top level or under a room, cabinet, or shelf."
-                )
-            return
-
-        if child_ht == LocationHierarchyType.DRAWER:
-            if p_ht not in (LocationHierarchyType.CABINET, LocationHierarchyType.SHELF):
-                raise ValueError("A drawer must be placed inside a cabinet or shelf (or at top level).")
-            return
-
-        if child_ht == LocationHierarchyType.BIN:
-            if p_ht not in (
-                LocationHierarchyType.CABINET,
-                LocationHierarchyType.SHELF,
-                LocationHierarchyType.COLLECTION,
-            ):
-                raise ValueError(
-                    "A bin / compartment must be placed inside a cabinet, shelf, or assortment box (or at top level)."
-                )
-            return
+        # Hierarchy depth and location types are decoupled: every type may be placed at any level.
+        return None
 
     @classmethod
     async def create_location(
@@ -523,6 +488,7 @@ class InventoryService:
         image_path: str | None = None,
         location_type: LocationType = LocationType.STANDARD,
         hierarchy_type: LocationHierarchyType | str | None = None,
+        custom_type_label: str | None = None,
         visual_bbox: dict[str, Any] | Any | None = None,
     ) -> StorageLocation:
         clean_name = (name or "").strip()
@@ -561,6 +527,7 @@ class InventoryService:
             image_path=image_path,
             location_type=eff_loc_type,
             hierarchy_type=resolved_ht,
+            custom_type_label=cls.normalize_custom_type_label(custom_type_label),
             visual_bbox=norm_bbox,
         )
         session.add(loc)
@@ -600,6 +567,7 @@ class InventoryService:
         clear_image: bool = False,
         location_type: LocationType | None = None,
         hierarchy_type: LocationHierarchyType | str | None = None,
+        custom_type_label: str | None = None,
         visual_bbox: dict[str, Any] | Any | None = None,
         clear_visual_bbox: bool = False,
     ) -> StorageLocation:
@@ -635,40 +603,13 @@ class InventoryService:
 
         cls._validate_single_parent_pair(resolved_ht, parent_obj)
 
-        # Ensure existing direct children remain valid after type change or re-parenting
-        direct_children = list(
-            (
-                await session.execute(
-                    select(StorageLocation).where(StorageLocation.parent_id == location_id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        if direct_children:
-            if resolved_ht in (LocationHierarchyType.DRAWER, LocationHierarchyType.BIN):
-                raise ValueError(
-                    f"Cannot change '{clean_name}' to '{resolved_ht.value}' while it still contains sub-locations."
-                )
-            temp_self = StorageLocation(
-                id=loc.id,
-                name=clean_name,
-                parent_id=eff_parent,
-                hierarchy_type=resolved_ht,
-            )
-            for ch in direct_children:
-                ch_ht = cls.coerce_hierarchy_type(ch.hierarchy_type) or LocationHierarchyType.BIN
-                cls._validate_single_parent_pair(
-                    ch_ht,
-                    temp_self,
-                    parent_effective_parent_id=-1 if eff_parent is None else eff_parent,
-                )
-
         old_parent_id = loc.parent_id
         loc.name = clean_name
         loc.parent_id = eff_parent
         loc.description = description.strip() if description and description.strip() else None
         loc.hierarchy_type = resolved_ht
+        if custom_type_label is not None:
+            loc.custom_type_label = cls.normalize_custom_type_label(custom_type_label)
 
         if resolved_ht == LocationHierarchyType.COLLECTION:
             loc.location_type = LocationType.COLLECTION
@@ -753,6 +694,12 @@ class InventoryService:
             default_child_ht = LocationHierarchyType.CABINET
         elif p_ht == LocationHierarchyType.CABINET:
             default_child_ht = LocationHierarchyType.DRAWER
+        elif p_ht in (
+            LocationHierarchyType.DRAWER,
+            LocationHierarchyType.BIN,
+            LocationHierarchyType.COMPARTMENT,
+        ):
+            default_child_ht = LocationHierarchyType.COMPARTMENT
         else:
             default_child_ht = LocationHierarchyType.BIN
 
@@ -761,6 +708,7 @@ class InventoryService:
             raw_cid = data.get("child_id")
             raw_name = data.get("name")
             raw_ht = data.get("hierarchy_type")
+            raw_custom_lbl = data.get("custom_type_label")
             raw_bbox = data.get("visual_bbox")
             norm_bbox = cls.normalize_visual_bbox(raw_bbox) if raw_bbox is not None else None
 
@@ -826,6 +774,7 @@ class InventoryService:
                     parent_id=parent_id,
                     location_type=loc_type,
                     hierarchy_type=resolved_ht,
+                    custom_type_label=cls.normalize_custom_type_label(raw_custom_lbl),
                     visual_bbox=norm_bbox,
                 )
                 session.add(new_child)
@@ -880,20 +829,15 @@ class InventoryService:
             raise ValueError("Grid dimensions must be between 1×1 and 20×24.")
 
         p_ht = cls.coerce_hierarchy_type(parent.hierarchy_type) or LocationHierarchyType.CABINET
-        if p_ht not in (
-            LocationHierarchyType.CABINET,
-            LocationHierarchyType.SHELF,
-            LocationHierarchyType.COLLECTION,
-        ):
-            raise ValueError(
-                "Grid generator is supported on cabinets, shelves, and organizers / assortment boxes."
-            )
-
         explicit_child_ht = cls.coerce_hierarchy_type(child_hierarchy_type)
         if explicit_child_ht is not None:
             resolved_child_ht = explicit_child_ht
-        elif p_ht == LocationHierarchyType.COLLECTION:
-            resolved_child_ht = LocationHierarchyType.BIN
+        elif p_ht in (
+            LocationHierarchyType.DRAWER,
+            LocationHierarchyType.BIN,
+            LocationHierarchyType.COMPARTMENT,
+        ):
+            resolved_child_ht = LocationHierarchyType.COMPARTMENT
         else:
             resolved_child_ht = LocationHierarchyType.BIN
 

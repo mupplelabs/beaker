@@ -448,6 +448,7 @@ def _serialize_location(loc: StorageLocation, crumbs: dict[int, str]) -> dict[st
         "image_path": loc.image_path,
         "location_type": (loc.location_type or LocationType.STANDARD).value,
         "hierarchy_type": ht.value,
+        "custom_type_label": loc.custom_type_label,
         "visual_bbox": loc.visual_bbox,
         "pbl_mapped": bool(hw.get("box") or hw.get("leds")),
         "led_color": hw.get("color") or "#00e5ff",
@@ -479,6 +480,7 @@ async def create_location_api(
             description=body.description,
             location_type=body.location_type,
             hierarchy_type=body.hierarchy_type,
+            custom_type_label=body.custom_type_label,
             visual_bbox=body.visual_bbox,
         )
     except ValueError as exc:
@@ -504,6 +506,7 @@ async def update_location_api(
             description=body.description,
             location_type=body.location_type,
             hierarchy_type=body.hierarchy_type,
+            custom_type_label=body.custom_type_label,
             visual_bbox=body.visual_bbox,
             clear_visual_bbox=body.clear_visual_bbox,
         )
