@@ -637,15 +637,15 @@ window.BeakerShortcuts = (function () {
   function _getSections(ctx) {
     const isCabinet = ctx === "cabinet";
     const common = [
-      { keys: ["Ctrl/Cmd", "Z"], label: _tr("shortcuts.common_undo", "Undo last box action") },
-      { keys: ["←", "→"], label: _tr("shortcuts.common_prev_next", "Previous / next item") },
+      { keys: ["Ctrl/Cmd", "Z"], sep: "+", label: _tr("shortcuts.common_undo", "Undo last box action") },
+      { keys: ["←", "→"], sep: "/", label: _tr("shortcuts.common_prev_next", "Previous / next item") },
       isCabinet
-        ? { keys: ["Shift", "←/→/↑/↓"], label: _tr("shortcuts.common_nudge_box", "Fine-nudge active box") }
-        : { keys: ["Shift+←/→", "[ / ]"], label: _tr("shortcuts.common_cycle_crops", "Cycle crops within group") },
+        ? { keys: ["Shift", "←/→/↑/↓"], sep: "+", label: _tr("shortcuts.common_nudge_box", "Fine-nudge active box") }
+        : { keys: ["Shift+←/→", "[ / ]"], sep: "/", label: _tr("shortcuts.common_cycle_crops", "Cycle crops within group") },
       { keys: ["N"], label: _tr("shortcuts.common_draw_box", "Draw new box") },
-      { keys: ["0", "F"], label: _tr("shortcuts.common_fit", "Fit to screen") },
-      { keys: ["+", "-"], label: _tr("shortcuts.common_zoom", "Zoom in / out") },
-      { keys: ["Space", "Drag"], label: _tr("shortcuts.common_pan", "Hold & drag to pan image") },
+      { keys: ["0", "F"], sep: "/", label: _tr("shortcuts.common_fit", "Fit to screen") },
+      { keys: ["+", "-"], sep: "/", label: _tr("shortcuts.common_zoom", "Zoom in / out") },
+      { keys: ["Space", "Drag"], sep: "+", label: _tr("shortcuts.common_pan", "Hold & drag to pan image") },
     ];
     if (!isCabinet) {
       common.push(
@@ -655,7 +655,7 @@ window.BeakerShortcuts = (function () {
       );
     }
     common.push(
-      { keys: ["Del", "⌫"], label: _tr("shortcuts.common_delete", "Delete active box") },
+      { keys: ["Del", "⌫"], sep: "/", label: _tr("shortcuts.common_delete", "Delete active box") },
       { keys: ["Esc"], label: _tr("shortcuts.common_esc", "Cancel tool / close modal / deselect") },
       { keys: ["?"], label: _tr("shortcuts.common_help", "Show / hide this shortcut cheatsheet") }
     );
@@ -668,7 +668,7 @@ window.BeakerShortcuts = (function () {
           { keys: ["A"], label: _tr("shortcuts.review_ai", "Run AI analysis on crop") },
           { keys: ["I"], label: _tr("shortcuts.review_ignore", "Ignore / include current part") },
           { keys: ["1–9"], label: _tr("shortcuts.review_ocr", "Apply OCR token pill 1–9") },
-          { keys: ["Ctrl/Cmd", "Enter"], label: _tr("shortcuts.review_confirm", "Confirm & save parts") },
+          { keys: ["Ctrl/Cmd", "Enter"], sep: "+", label: _tr("shortcuts.review_confirm", "Confirm & save parts") },
         ],
       },
       pcb: {
@@ -678,19 +678,19 @@ window.BeakerShortcuts = (function () {
           { keys: ["A"], label: _tr("shortcuts.pcb_analyze", "Analyze zoom region / board") },
           { keys: ["L"], label: _tr("shortcuts.pcb_layers", "Cycle overlay layers") },
           { keys: ["T"], label: _tr("shortcuts.pcb_trace", "Draw trace / net overlay") },
-          { keys: ["Ctrl/Cmd", "S"], label: _tr("shortcuts.pcb_save", "Save analysis") },
+          { keys: ["Ctrl/Cmd", "S"], sep: "+", label: _tr("shortcuts.pcb_save", "Save analysis") },
         ],
       },
       cabinet: {
         title: _tr("shortcuts.section_cabinet", "Cabinet & Compartments"),
         rows: [
-          { keys: ["D", "Ctrl/Cmd+D"], label: _tr("shortcuts.cabinet_duplicate", "Duplicate active compartment box") },
+          { keys: ["D", "Ctrl/Cmd+D"], sep: "/", label: _tr("shortcuts.cabinet_duplicate", "Duplicate active compartment box") },
           { keys: ["G"], label: _tr("shortcuts.cabinet_grid", "Open Grid Generator") },
           { keys: ["L"], label: _tr("shortcuts.cabinet_led", "Test Pick-by-Light LED") },
           { keys: ["H"], label: _tr("shortcuts.cabinet_overlay", "Toggle status overlay") },
           { keys: ["P"], label: _tr("shortcuts.cabinet_print", "Print child QR label") },
           { keys: ["Enter"], label: _tr("shortcuts.cabinet_open", "Open compartment dashboard") },
-          { keys: ["Ctrl/Cmd", "S"], label: _tr("shortcuts.cabinet_save", "Save compartment layout") },
+          { keys: ["Ctrl/Cmd", "S"], sep: "+", label: _tr("shortcuts.cabinet_save", "Save compartment layout") },
         ],
       },
     };
@@ -702,8 +702,22 @@ window.BeakerShortcuts = (function () {
     return sections;
   }
 
+  let _escBound = false;
+  function _bindEscHandler() {
+    if (_escBound || typeof document === "undefined") return;
+    _escBound = true;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && isOpen()) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    });
+  }
+
   function _renderModal(ctx) {
     if (typeof document === "undefined") return null;
+    _bindEscHandler();
     if (!_modalEl) {
       _modalEl = document.createElement("div");
       _modalEl.id = "beaker-shortcut-cheatsheet-modal";
@@ -728,17 +742,19 @@ window.BeakerShortcuts = (function () {
         (sec) => `
         <section class="beaker-shortcut-section">
           <h4 class="beaker-shortcut-section-title">${sec.title}</h4>
-          <ul class="beaker-shortcut-list">
+          <div class="beaker-shortcut-list">
             ${sec.rows
-              .map(
-                (row) => `
-              <li class="beaker-shortcut-row">
+              .map((row) => {
+                const sepHtml = `<span class="beaker-kbd-sep">${row.sep || "+"}</span>`;
+                const keysHtml = row.keys.map((k) => `<kbd class="beaker-kbd">${k}</kbd>`).join(sepHtml);
+                return `
+              <div class="beaker-shortcut-row">
                 <span class="beaker-shortcut-label">${row.label}</span>
-                <span class="beaker-shortcut-keys">${row.keys.map((k) => `<kbd class="beaker-kbd">${k}</kbd>`).join('<span class="beaker-kbd-sep"></span>')}</span>
-              </li>`
-              )
+                <span class="beaker-shortcut-keys">${keysHtml}</span>
+              </div>`;
+              })
               .join("")}
-          </ul>
+          </div>
         </section>`
       )
       .join("");
@@ -752,7 +768,7 @@ window.BeakerShortcuts = (function () {
             <p class="beaker-shortcut-subtitle">${subtitle}</p>
           </div>
           <div class="beaker-shortcut-header-actions">
-            <span class="beaker-shortcut-esc-hint">${escHint}</span>
+            <kbd class="beaker-kbd beaker-shortcut-esc-badge" title="${escHint}">Esc</kbd>
             <button type="button" class="btn btn-icon-compact beaker-shortcut-close-btn" aria-label="${closeLbl}" data-testid="shortcut-cheatsheet-close">
               <svg class="beaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>

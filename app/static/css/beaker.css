@@ -18545,7 +18545,7 @@ body.kiosk-mode .assistant-chip {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(9, 13, 20, 0.72);
+  background: rgba(2, 6, 23, 0.65);
   backdrop-filter: blur(4px);
 }
 
@@ -18554,15 +18554,15 @@ body.kiosk-mode .assistant-chip {
 }
 
 .beaker-shortcut-card {
-  width: min(760px, 100%);
-  max-height: min(84vh, 720px);
+  width: min(680px, 100%);
+  max-height: 85vh;
   overflow-y: auto;
-  border-radius: var(--radius-lg, 12px);
-  background: var(--bg-panel, #111827);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
-  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.55);
-  padding: 18px 20px;
-  color: var(--text-main, #e5e7eb);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+  padding: 24px;
+  color: var(--text-primary);
 }
 
 .beaker-shortcut-header {
@@ -18571,69 +18571,86 @@ body.kiosk-mode .assistant-chip {
   justify-content: space-between;
   gap: 12px;
   padding-bottom: 12px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--border-faint, rgba(255, 255, 255, 0.08));
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .beaker-shortcut-title {
   margin: 0;
-  font-size: 1rem;
+  font-size: 1.05rem;
   font-weight: 700;
-  color: var(--text-bright, #f9fafb);
+  color: var(--text-heading);
 }
 
 .beaker-shortcut-subtitle {
   margin: 2px 0 0;
   font-size: 0.8rem;
-  color: var(--text-muted, #9ca3af);
+  color: var(--text-muted);
 }
 
 .beaker-shortcut-header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
-.beaker-shortcut-esc-hint {
-  font-size: 0.75rem;
-  color: var(--text-muted, #9ca3af);
+.beaker-shortcut-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.beaker-shortcut-close-btn:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-heading);
 }
 
 .beaker-shortcut-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 16px 22px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 18px 24px;
 }
 
 .beaker-shortcut-section-title {
   margin: 0 0 8px;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--accent-cyan, #22d3ee);
+  letter-spacing: 0.06em;
+  color: var(--accent-primary);
 }
 
 .beaker-shortcut-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
 .beaker-shortcut-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-subtle);
   font-size: 0.82rem;
   line-height: 1.35;
 }
 
+.beaker-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
 .beaker-shortcut-label {
-  color: var(--text-main, #e5e7eb);
+  color: var(--text-primary);
 }
 
 .beaker-shortcut-keys {
@@ -18643,17 +18660,23 @@ body.kiosk-mode .assistant-chip {
   flex-shrink: 0;
 }
 
+.beaker-kbd-sep {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  user-select: none;
+}
+
 .beaker-kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 22px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 5px;
   font-family: var(--font-mono, monospace);
   font-size: 0.72rem;
   font-weight: 600;
-  color: var(--text-bright, #f9fafb);
-  background: var(--bg-elevated, rgba(255, 255, 255, 0.08));
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.16));
+  color: var(--text-heading);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
 }

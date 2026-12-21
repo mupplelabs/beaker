@@ -213,3 +213,31 @@ async def test_all_three_canvas_templates_render_with_shortcut_triggers(client: 
     # 3. Locations / Cabinet Editor (/locations)
     loc_resp = await client.get("/locations")
     assert loc_resp.status_code == 200
+
+
+def test_shortcut_cheatsheet_modal_overlay_styling_and_cache_busting() -> None:
+    beaker_src = BEAKER_JS.read_text(encoding="utf-8")
+    css_src = (ROOT / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    base_html = (ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
+
+    # Asset versions bumped in base.html so cached browsers load modal CSS + JS
+    assert "/static/css/beaker.css?v=80" in base_html
+    assert "/static/js/beaker.js?v=71" in base_html
+    assert "/static/js/pcb_inspector.js?v=8" in base_html
+
+    # Modal uses flex rows (no raw <ul>/<li> bullets), key separators, and Esc badge
+    assert '<div class="beaker-shortcut-list">' in beaker_src
+    assert '<div class="beaker-shortcut-row">' in beaker_src
+    assert '<ul class="beaker-shortcut-list">' not in beaker_src
+    assert "beaker-kbd-sep" in beaker_src
+    assert "beaker-shortcut-esc-badge" in beaker_src
+    assert "_bindEscHandler" in beaker_src
+
+    # CSS defines fixed full-viewport overlay backdrop and theme-aware card/row/kbd styles
+    css_block = css_src[css_src.index(".beaker-shortcut-backdrop") :]
+    assert "position: fixed;" in css_block
+    assert "inset: 0;" in css_block
+    assert "background: var(--bg-surface);" in css_block
+    assert ".beaker-shortcut-row:last-child" in css_block
+    assert ".beaker-kbd-sep" in css_block
+    assert ".beaker-kbd" in css_block
