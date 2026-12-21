@@ -33,8 +33,8 @@ _DNB_USER_AGENT = "BEAKER-Inventory/1.0 (+https://github.com/mupplelabs/beaker)"
 _SRW_NS = "http://www.loc.gov/zing/srw/"
 _MARC_NS = "http://www.loc.gov/MARC21/slim"
 
-WEB_FALLBACK_ALLOWLIST = frozenset({"isbn.de", "isbnsearch.org"})
-ALLOWED_WEB_SCRAPER_HOSTS = frozenset({"isbn.de", "www.isbn.de", "isbnsearch.org", "www.isbnsearch.org"})
+WEB_FALLBACK_ALLOWLIST = frozenset({"isbn.de"})
+ALLOWED_WEB_SCRAPER_HOSTS = frozenset({"isbn.de", "www.isbn.de"})
 _TIER4_KEY_FIELDS = ("short_description", "summary", "publisher", "edition")
 _TIER4_LLM_FIELDS = ("short_description", "summary", "publisher", "year", "edition")
 
@@ -176,9 +176,7 @@ def _resolve_web_fallback_order(
             if domain not in resolved:
                 resolved.append(domain)
         return resolved
-    if _is_german_book(isbn, lang):
-        return ["isbn.de", "isbnsearch.org"]
-    return ["isbnsearch.org", "isbn.de"]
+    return ["isbn.de"]
 
 
 def _title_from_isbn_de_url(url: str, isbn: str) -> str | None:
@@ -207,7 +205,7 @@ def _title_from_isbn_de_url(url: str, isbn: str) -> str | None:
 
 
 class _BookPageHTMLParser(HTMLParser):
-    """Lightweight deterministic HTML parser for isbn.de and isbnsearch.org."""
+    """Lightweight deterministic HTML parser for isbn.de."""
 
     _SKIP_TAGS = frozenset({"script", "style", "noscript", "svg"})
     _BLOCK_TAGS = frozenset({"p", "div", "li", "br", "h1", "h2", "h3", "h4", "tr", "dd", "dt"})
@@ -847,7 +845,6 @@ class LiteratureLookupService:
         order = _resolve_web_fallback_order(isbn, lang=lang, configured_order=configured_order)
         scraper_map: dict[str, Callable[[str], Awaitable[dict[str, Any] | None]]] = {
             "isbn.de": self._scrape_isbn_de,
-            "isbnsearch.org": self._scrape_isbnsearch_org,
         }
         cover_urls: list[str] = []
         raw_texts: list[str] = []
@@ -949,51 +946,6 @@ class LiteratureLookupService:
             "short_description": desc,
             "summary": desc,
             "_raw_text": body_text[:6000] if body_text else None,
-        }
-
-    async def _scrape_isbnsearch_org(self, isbn: str) -> dict[str, Any] | None:
-        url = f"https://isbnsearch.org/isbn/{isbn}"
-        final_url, html_text = await self.fetch_allowlisted_html(url)
-        if not html_text.strip():
-            return None
-
-        parser = _BookPageHTMLParser()
-        parser.feed(html_text)
-        parser.close()
-
-        raw_cover: str | None = None
-        img_alt: str | None = None
-        if parser.book_image_img:
-            raw_cover = (parser.book_image_img.get("src") or "").strip() or None
-            img_alt = (parser.book_image_img.get("alt") or "").strip() or None
-        if not raw_cover:
-            raw_cover = (parser.meta.get("og:image") or "").strip() or None
-        cover_url = urljoin(final_url, raw_cover) if raw_cover else None
-
-        bookinfo_text = parser.cleaned_bookinfo()
-        kv = _parse_bookinfo_fields(bookinfo_text)
-        title = (
-            kv.get("title")
-            or (parser.h1_texts[0] if parser.h1_texts else None)
-            or parser.meta.get("og:title")
-            or img_alt
-            or None
-        )
-        desc = _clean_html(kv.get("summary") or parser.meta.get("og:description") or parser.meta.get("description"))
-        raw_text = bookinfo_text or parser.cleaned_body()
-
-        return {
-            "title": title,
-            "authors": kv.get("authors", []),
-            "publisher": kv.get("publisher"),
-            "year": kv.get("year"),
-            "edition": kv.get("edition"),
-            "pages": kv.get("pages"),
-            "language": kv.get("language"),
-            "cover_url": cover_url,
-            "short_description": desc,
-            "summary": desc,
-            "_raw_text": raw_text[:6000] if raw_text else None,
         }
 
     async def _llm_enrich_from_text(

@@ -630,107 +630,53 @@ async def test_tier4_isbn_de_redirect_cover_and_download(tmp_path: Path) -> None
     assert meta["summary"] == "Das Standardwerk zu Python 3."
 
 
-async def test_tier4_isbnsearch_org_parsing_and_alt_fallback(tmp_path: Path) -> None:
+async def test_tier4_isbnsearch_org_removed_and_uses_isbn_de_exclusively(tmp_path: Path) -> None:
+    from app.services.literature_service import (
+        ALLOWED_WEB_SCRAPER_HOSTS,
+        WEB_FALLBACK_ALLOWLIST,
+        WebScraperAllowlistError,
+        _resolve_web_fallback_order,
+    )
+
+    assert "isbnsearch.org" not in WEB_FALLBACK_ALLOWLIST
+    assert "isbnsearch.org" not in ALLOWED_WEB_SCRAPER_HOSTS
+    assert "www.isbnsearch.org" not in ALLOWED_WEB_SCRAPER_HOSTS
+
+    calls: list[str] = []
+
     async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
         return {}
 
     async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
-        if "isbnsearch.org" in url:
+        calls.append(url)
+        if "isbn.de" in url:
             return (
                 url,
-                """
-                <html><body>
-                  <div id="book">
-                    <div class="image">
-                      <img src="https://images.isbndb.com/covers/12/9780134685991.jpg" alt="Effective Java" />
-                    </div>
-                    <div class="bookinfo">
-                      <p><strong>Author:</strong> Joshua Bloch</p>
-                      <p><strong>Publisher:</strong> Addison-Wesley</p>
-                      <p><strong>Edition:</strong> 3rd Edition</p>
-                      <p><strong>Published:</strong> 2018</p>
-                      <p><strong>Pages:</strong> 416</p>
-                    </div>
-                  </div>
-                </body></html>
-                """,
+                '<img id="ISBNcover" src="https://buch.isbn.de/cover/x.jpg" alt="Intl Book" />'
+                '<meta property="og:description" content="Desc" />'
+                '<span itemprop="publisher">Pub</span>'
+                '<span itemprop="bookEdition">1st</span>',
             )
         return url, ""
-
-    async def fetch_bytes(url: str) -> bytes | None:
-        if "images.isbndb.com" in url:
-            return b"\xff\xd8\xff\xe0" + b"1" * 700
-        return None
 
     svc = LiteratureLookupService(
         fetch_json=fetch_json,
         fetch_html=fetch_html,
-        fetch_bytes=fetch_bytes,
-        cache_dir=tmp_path / "cache",
-        covers_dir=tmp_path / "covers",
-    )
-    meta = await svc.lookup("9780134685991")
-    assert meta is not None
-    assert meta["source"] == "isbnsearch.org"
-    assert meta["title"] == "Effective Java"
-    assert meta["authors"] == ["Joshua Bloch"]
-    assert meta["publisher"] == "Addison-Wesley"
-    assert meta["edition"] == "3rd Edition"
-    assert meta["year"] == "2018"
-    assert meta["pages"] == 416
-    assert meta["cover_url"] == "https://images.isbndb.com/covers/12/9780134685991.jpg"
-    assert meta["cover_path"] == "covers/9780134685991.jpg"
-
-
-async def test_tier4_automatic_order_by_isbn_region(tmp_path: Path) -> None:
-    calls_de: list[str] = []
-    calls_intl: list[str] = []
-
-    async def fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
-        return {}
-
-    async def make_html_fetcher(log: list[str]):
-        async def _fetch(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
-            log.append(url)
-            if "isbn.de" in url:
-                return (
-                    url,
-                    '<img id="ISBNcover" src="https://buch.isbn.de/cover/x.jpg" alt="DE Book" />'
-                    '<meta property="og:description" content="Desc" />'
-                    '<span itemprop="publisher">Pub</span>'
-                    '<span itemprop="bookEdition">1. Aufl.</span>',
-                )
-            return (
-                url,
-                '<div id="book"><div class="image"><img src="https://images.isbndb.com/covers/x.jpg" alt="Intl Book" /></div>'
-                '<div class="bookinfo"><h1>Intl Book</h1><p>Publisher: OReilly</p><p>Edition: 2nd</p><p>Description: Great book</p></div></div>',
-            )
-
-        return _fetch
-
-    # German ISBN (9783...) -> isbn.de first (and stops because all key fields are filled)
-    svc_de = LiteratureLookupService(
-        fetch_json=fetch_json,
-        fetch_html=await make_html_fetcher(calls_de),
-        fetch_bytes=lambda _u: __import__("asyncio").sleep(0, result=b"x" * 700),
-        cache_dir=tmp_path / "c1",
-        covers_dir=tmp_path / "cv1",
-    )
-    await svc_de.lookup("9783836287456")
-    assert len(calls_de) == 1
-    assert "isbn.de" in calls_de[0]
-
-    # International ISBN (9780...) -> isbnsearch.org first
-    svc_intl = LiteratureLookupService(
-        fetch_json=fetch_json,
-        fetch_html=await make_html_fetcher(calls_intl),
         fetch_bytes=lambda _u: __import__("asyncio").sleep(0, result=b"x" * 700),
         cache_dir=tmp_path / "c2",
         covers_dir=tmp_path / "cv2",
     )
-    await svc_intl.lookup("9780134685991")
-    assert len(calls_intl) == 1
-    assert "isbnsearch.org" in calls_intl[0]
+    with pytest.raises(WebScraperAllowlistError):
+        await svc.fetch_allowlisted_html("https://isbnsearch.org/isbn/9780134685991")
+
+    assert _resolve_web_fallback_order("9780134685991") == ["isbn.de"]
+    assert _resolve_web_fallback_order("9783836287456") == ["isbn.de"]
+
+    meta = await svc.lookup("9780134685991")
+    assert meta is not None
+    assert len(calls) == 1
+    assert "isbn.de" in calls[0]
+    assert not any("isbnsearch.org" in c for c in calls)
 
 
 async def test_tier4_allowlist_blocks_unlisted_domains(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -757,10 +703,10 @@ async def test_tier4_allowlist_blocks_unlisted_domains(tmp_path: Path, caplog: p
     with pytest.raises(WebScraperAllowlistError):
         await svc.fetch_allowlisted_html("https://www.isbn.de/buch/9783836287456")
 
-    # Configured order filters out unlisted domains
+    # Configured order filters out unlisted domains (including removed isbnsearch.org)
     order = _resolve_web_fallback_order(
         "9783836287456",
-        configured_order=["evil.example.org", "amazon.de", "isbn.de"],
+        configured_order=["evil.example.org", "isbnsearch.org", "isbn.de"],
     )
     assert order == ["isbn.de"]
     assert any("Blocked non-allowlisted Tier-4 domain" in rec.message for rec in caplog.records)
@@ -864,4 +810,51 @@ async def test_admin_literature_web_fallback_settings_persistence(lit_env) -> No
     async with factory() as s:
         cfg = await SettingsService.get_effective_literature_config(s)
         assert cfg.web_fallback == "always"
-        assert cfg.web_fallback_order == ["isbnsearch.org", "isbn.de"]
+        assert cfg.web_fallback_order == ["isbn.de"]
+
+
+async def test_literature_drawer_optional_isbnsearch_browser_link(lit_env) -> None:
+    from app.models import Item, ItemStock, StorageLocation
+
+    c, factory, _tmp = lit_env
+    async with factory() as s:
+        loc = StorageLocation(name="Shelf A", code="SH-A")
+        s.add(loc)
+        await s.flush()
+        incomplete = Item(
+            code="LIT-INC-1",
+            name="Incomplete Book",
+            plugin_type="literature",
+            attributes={"isbn": "9780134685991"},
+        )
+        complete = Item(
+            code="LIT-CMP-1",
+            name="Complete Book",
+            plugin_type="literature",
+            image_path="/uploads/covers/9780134685991.jpg",
+            attributes={
+                "isbn": "9780134685991",
+                "author": "Joshua Bloch",
+                "publisher": "Addison-Wesley",
+                "short_description": "Best practices for Java.",
+                "summary": "Comprehensive guide to Java programming.",
+            },
+        )
+        s.add_all([incomplete, complete])
+        await s.flush()
+        s.add_all([
+            ItemStock(item_id=incomplete.id, storage_location_id=loc.id, quantity=1),
+            ItemStock(item_id=complete.id, storage_location_id=loc.id, quantity=1),
+        ])
+        await s.commit()
+        inc_id = incomplete.id
+        cmp_id = complete.id
+
+    r_inc = await c.get(f"/items/{inc_id}/drawer")
+    assert r_inc.status_code == 200
+    assert 'data-testid="literature-isbnsearch-link"' in r_inc.text
+    assert 'href="https://isbnsearch.org/isbn/9780134685991"' in r_inc.text
+
+    r_cmp = await c.get(f"/items/{cmp_id}/drawer")
+    assert r_cmp.status_code == 200
+    assert 'data-testid="literature-isbnsearch-link"' not in r_cmp.text

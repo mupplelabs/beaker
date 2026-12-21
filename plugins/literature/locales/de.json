@@ -22,6 +22,7 @@
       "return_btn": "Zurückgeben",
       "isbn_lookup": "ISBN-Lookup",
       "isbn_not_found": "Zu dieser ISBN wurde kein Buch gefunden.",
+      "isbnsearch_link": "Auf isbnsearch.org öffnen",
       "capture": {
         "scan_title": "ISBN scannen oder eingeben",
         "lookup_btn": "ISBN nachschlagen",

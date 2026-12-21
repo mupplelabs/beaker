@@ -193,6 +193,18 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             x-text="[b.author, b.publisher, b.year].filter(Boolean).join(' · ')"></span>
           <span class="mono" style="display: block; font-size: 0.76rem; color: var(--text-secondary);"
             x-text="b.isbn + (b.pages ? ' · ' + b.pages + ' S.' : '')"></span>
+          <template x-if="b.isbn && (!b.cover_url || !b.summary || !b.short_description || !b.publisher || !b.author)">
+            <a
+              :href="'https://isbnsearch.org/isbn/' + encodeURIComponent(b.isbn)"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="capture-literature-isbnsearch-link"
+              style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; color: var(--cyan); text-decoration: none; margin-top: 4px;"
+            >
+              {{ icon("external-link", size=12) }}
+              <span>{{ t("plugins.literature.isbnsearch_link") }}</span>
+            </a>
+          </template>
         </div>
       </div>
       <div class="field-group">

@@ -1098,7 +1098,7 @@ class SettingsService:
                 items = [part.strip().lower() for part in s.split(",")]
         else:
             return []
-        allowed = ("isbn.de", "isbnsearch.org")
+        allowed = ("isbn.de",)
         result: list[str] = []
         for item in items:
             if item in allowed and item not in result:

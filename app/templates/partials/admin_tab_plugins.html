@@ -407,11 +407,8 @@
             <option value="" {% if not _wf_order %}selected{% endif %}>
               {{ t("admin.literature_web_fallback_order_auto") }}
             </option>
-            <option value="isbn.de,isbnsearch.org" {% if _wf_order == "isbn.de,isbnsearch.org" %}selected{% endif %}>
-              isbn.de → isbnsearch.org
-            </option>
-            <option value="isbnsearch.org,isbn.de" {% if _wf_order == "isbnsearch.org,isbn.de" %}selected{% endif %}>
-              isbnsearch.org → isbn.de
+            <option value="isbn.de" {% if _wf_order == "isbn.de" %}selected{% endif %}>
+              isbn.de
             </option>
           </select>
         </div>
