@@ -100,11 +100,11 @@
   </script>
 
   <script src="/static/vendor/htmx.min.js" defer></script>
-  <script src="/static/vendor/html5-qrcode.min.js" defer></script>
+  <script src="/static/js/scanner.js?v=1" defer></script>
   <script src="/static/js/resistor_scanner.js?v=37" defer></script>
   <script src="/static/js/studio_canvas.js?v=1" defer></script>
   <script src="/static/js/beaker_confirm.js?v=1" defer></script>
-  <script src="/static/js/beaker.js?v=71" defer></script>
+  <script src="/static/js/beaker.js?v=72" defer></script>
   <script src="/static/js/resistor_tool.js?v=27" defer></script>
   <script src="/static/js/pcb_inspector.js?v=8" defer></script>
   <script src="/static/vendor/alpine.min.js" defer></script>
@@ -898,7 +898,9 @@
       </div>
 
       <div class="dialog-body">
-        <div id="beaker-qr-reader" style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);"></div>
+        <div id="beaker-qr-reader" class="beaker-scan-viewport" style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);">
+          <video class="beaker-scan-video" playsinline muted autoplay></video>
+        </div>
 
         <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 16px;">
           <button type="button" class="btn btn-primary" x-show="!scanning" @click="startCamera()">

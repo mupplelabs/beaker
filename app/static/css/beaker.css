@@ -18072,6 +18072,10 @@ body.cabinet-fs-modal-open {
 .capture-domain-status { margin: 0; font-size: 0.82rem; color: var(--cyan); }
 .capture-domain-status.is-error { color: var(--amber); }
 .capture-barcode-reader { margin-top: 8px; max-inline-size: 420px; border-radius: 8px; overflow: hidden; }
+.beaker-scan-viewport { position: relative; width: 100%; background: var(--bg-editor, #0f1117); overflow: hidden; }
+.beaker-scan-video { display: block; width: 100%; height: auto; max-height: 320px; object-fit: cover; }
+.beaker-scan-overlay { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; }
+.beaker-scan-box { width: 85%; height: 28%; border: 2px solid var(--cyan, #38bdf8); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42); }
 .capture-net-readout { min-inline-size: 80px; font-size: 1.05rem; color: var(--text-bright); }
 .capture-domain-details summary { cursor: pointer; font-size: 0.84rem; color: var(--text-secondary); min-block-size: 32px; }
 .capture-book-preview { display: flex; gap: 12px; align-items: flex-start; }

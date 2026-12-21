@@ -222,7 +222,7 @@ def test_shortcut_cheatsheet_modal_overlay_styling_and_cache_busting() -> None:
 
     # Asset versions bumped in base.html so cached browsers load modal CSS + JS
     assert "/static/css/beaker.css?v=80" in base_html
-    assert "/static/js/beaker.js?v=71" in base_html
+    assert "/static/js/beaker.js?v=72" in base_html
     assert "/static/js/pcb_inspector.js?v=8" in base_html
 
     # Modal uses flex rows (no raw <ul>/<li> bullets), key separators, and Esc badge

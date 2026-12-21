@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import json
 import logging
+import mimetypes
 
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -456,6 +457,7 @@ def create_app() -> FastAPI:
 
         return response
 
+    mimetypes.add_type("application/wasm", ".wasm")
     static_dir = settings.repo_root / "app" / "static"
     static_dir.mkdir(parents=True, exist_ok=True)
     application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")

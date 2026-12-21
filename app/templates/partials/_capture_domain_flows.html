@@ -30,7 +30,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
             aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
         </div>
-        <div id="filament-barcode-reader" class="capture-barcode-reader" x-show="cameraActive" x-cloak></div>
+        <div id="filament-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
+          <video class="beaker-scan-video" playsinline muted autoplay></video>
+        </div>
       </div>
       <div class="field-group" style="margin-block-end: 6px;">
         <label for="filament-rfid-input">{{ t("plugins.filament.capture.rfid_label") }}</label>
@@ -173,7 +175,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             :aria-pressed="cameraActive.toString()" title="{{ t('plugins.filament.capture.camera_btn') }}"
             aria-label="{{ t('plugins.filament.capture.camera_btn') }}">{{ icon("camera", size=17) }}</button>
         </div>
-        <div id="literature-barcode-reader" class="capture-barcode-reader" x-show="cameraActive" x-cloak></div>
+        <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
+          <video class="beaker-scan-video" playsinline muted autoplay></video>
+        </div>
         <p class="capture-domain-hint">{{ t("plugins.literature.capture.scan_hint") }}</p>
       </div>
       <p class="capture-domain-status" role="status" aria-live="polite" x-show="statusText" x-text="statusText"

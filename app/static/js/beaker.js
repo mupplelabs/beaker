@@ -1975,7 +1975,7 @@ document.addEventListener("alpine:init", () => {
   }));
 
   // -----------------------------------------------------------------------
-  // In-Browser QR & Barcode Scanner Modal Controller (html5-qrcode)
+  // In-Browser QR & Barcode Scanner Modal Controller (BarcodeDetector + WASM)
   // -----------------------------------------------------------------------
   Alpine.data("qrScannerModal", () => ({
     scanning: false,
@@ -2006,24 +2006,21 @@ document.addEventListener("alpine:init", () => {
 
     async startCamera() {
       this.errorText = "";
-      if (typeof Html5Qrcode === "undefined") {
+      if (!window.BeakerScanner) {
         this.errorText = window.beakerT("scanner.error_camera");
         return;
       }
       try {
         if (!this.qrInstance) {
-          this.qrInstance = new Html5Qrcode("beaker-qr-reader");
+          this.qrInstance = window.BeakerScanner.createSession("beaker-qr-reader", {
+            onDetected: async (decodedText) => {
+              await this.resolveCode(decodedText);
+            },
+          });
         }
         this.scanning = true;
         this.statusText = window.beakerT("scanner.status_scanning");
-        await this.qrInstance.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 230, height: 230 } },
-          async (decodedText) => {
-            await this.resolveCode(decodedText);
-          },
-          () => {}
-        );
+        await this.qrInstance.start();
       } catch (_err) {
         this.scanning = false;
         this.errorText = window.beakerT("scanner.error_camera");
@@ -2070,29 +2067,21 @@ document.addEventListener("alpine:init", () => {
   const beakerBarcodeCamera = {
     async start(ctx, elementId, onCode) {
       ctx.statusError = false;
-      if (typeof Html5Qrcode === "undefined") {
+      if (!window.BeakerScanner) {
         ctx.statusError = true;
         ctx.statusText = window.beakerT("scanner.error_camera");
         return;
       }
       try {
-        const fmts = typeof Html5QrcodeSupportedFormats !== "undefined"
-          ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8,
-             Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.CODE_128,
-             Html5QrcodeSupportedFormats.QR_CODE]
-          : undefined;
         ctx.cameraActive = true;
         await ctx.$nextTick();
-        ctx._cam = new Html5Qrcode(elementId, fmts ? { formatsToSupport: fmts, verbose: false } : undefined);
-        await ctx._cam.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 260, height: 130 } },
-          async (text) => {
+        ctx._cam = window.BeakerScanner.createSession(elementId, {
+          onDetected: async (text) => {
             await beakerBarcodeCamera.stop(ctx);
             await onCode(String(text || "").trim());
           },
-          () => {}
-        );
+        });
+        await ctx._cam.start();
       } catch (_err) {
         ctx.cameraActive = false;
         ctx.statusError = true;
@@ -2102,7 +2091,6 @@ document.addEventListener("alpine:init", () => {
     async stop(ctx) {
       if (ctx._cam) {
         try { await ctx._cam.stop(); } catch (_e) { /* ignore stop race */ }
-        try { ctx._cam.clear(); } catch (_e) { /* ignore */ }
       }
       ctx._cam = null;
       ctx.cameraActive = false;

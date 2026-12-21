@@ -74,7 +74,7 @@ async def test_bilingual_kiosk_ui_and_offline_assets(client: AsyncClient) -> Non
     assert "https://cdn." not in html_en
     assert "/static/vendor/htmx.min.js" in html_en
     assert "/static/vendor/alpine.min.js" in html_en
-    assert "/static/vendor/html5-qrcode.min.js" in html_en
+    assert "/static/js/scanner.js" in html_en
 
     # Switch to German via cookie endpoint
     lang_resp = await client.get("/lang/de?next=/", follow_redirects=False)
@@ -94,7 +94,7 @@ async def test_bilingual_kiosk_ui_and_offline_assets(client: AsyncClient) -> Non
         "/static/js/resistor_tool.js",
         "/static/vendor/htmx.min.js",
         "/static/vendor/alpine.min.js",
-        "/static/vendor/html5-qrcode.min.js",
+        "/static/js/scanner.js",
         "/locations",
         "/items/capture",
         "/restock",
