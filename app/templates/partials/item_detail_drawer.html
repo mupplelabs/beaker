@@ -145,70 +145,72 @@
         </p>
       {% endif %}
 
-      <!-- 2. Compact Stock Bar with Direct >=44x44px -1 / +1 HTMX Buttons -->
-      <div class="drawer-stock-bar">
-        <div class="drawer-stock-metrics">
-          <div>
-            <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">
-              {{ t("inventory.col_stock") }}
+      {% if item.plugin_type != "literature" %}
+        <!-- 2. Compact Stock Bar with Direct >=44x44px -1 / +1 HTMX Buttons -->
+        <div class="drawer-stock-bar">
+          <div class="drawer-stock-metrics">
+            <div>
+              <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">
+                {{ t("inventory.col_stock") }}
+              </div>
+              <div class="mono" style="font-size: 1.35rem; font-weight: 800; color: var(--text-bright); line-height: 1.15;">
+                <span>{{ summary.total_quantity | qty }}</span>
+                <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">{{ item.unit }}</span>
+              </div>
             </div>
-            <div class="mono" style="font-size: 1.35rem; font-weight: 800; color: var(--text-bright); line-height: 1.15;">
-              <span>{{ summary.total_quantity | qty }}</span>
-              <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">{{ item.unit }}</span>
+
+            <div>
+              <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">
+                {{ t("item.min_stock_short") }}
+              </div>
+              <div class="mono" style="font-size: 1.05rem; font-weight: 700; color: {{ 'var(--amber)' if summary.is_low_stock else 'var(--text-secondary)' }}; line-height: 1.25;">
+                {{ item.min_quantity | qty }} {{ item.unit }}
+              </div>
             </div>
           </div>
 
-          <div>
-            <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">
-              {{ t("item.min_stock_short") }}
+          {% if can('stock:adjust') and (summary.stocks or summary.unassigned_quantity > 0) %}
+            {% set primary_loc_id = summary.stocks[0][1].id if summary.stocks else "" %}
+            <div class="drawer-stock-quick">
+              <form
+                method="POST"
+                action="/stocks/adjust"
+                hx-post="/stocks/adjust"
+                hx-target="#item-detail-drawer-body"
+                hx-swap="innerHTML"
+              >
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
+                <input type="hidden" name="delta" value="-1">
+                <input type="hidden" name="view_mode" value="item_drawer">
+                <button
+                  type="submit"
+                  class="btn btn-stepper btn-stepper-minus drawer-stepper-btn"
+                  aria-label="-1 {{ item.name }}"
+                >−1</button>
+              </form>
+
+              <form
+                method="POST"
+                action="/stocks/adjust"
+                hx-post="/stocks/adjust"
+                hx-target="#item-detail-drawer-body"
+                hx-swap="innerHTML"
+              >
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
+                <input type="hidden" name="delta" value="1">
+                <input type="hidden" name="view_mode" value="item_drawer">
+                <button
+                  type="submit"
+                  class="btn btn-stepper btn-stepper-plus drawer-stepper-btn"
+                  aria-label="+1 {{ item.name }}"
+                >+1</button>
+              </form>
             </div>
-            <div class="mono" style="font-size: 1.05rem; font-weight: 700; color: {{ 'var(--amber)' if summary.is_low_stock else 'var(--text-secondary)' }}; line-height: 1.25;">
-              {{ item.min_quantity | qty }} {{ item.unit }}
-            </div>
-          </div>
+          {% endif %}
         </div>
-
-        {% if can('stock:adjust') and (summary.stocks or summary.unassigned_quantity > 0) %}
-          {% set primary_loc_id = summary.stocks[0][1].id if summary.stocks else "" %}
-          <div class="drawer-stock-quick">
-            <form
-              method="POST"
-              action="/stocks/adjust"
-              hx-post="/stocks/adjust"
-              hx-target="#item-detail-drawer-body"
-              hx-swap="innerHTML"
-            >
-              <input type="hidden" name="item_id" value="{{ item.id }}">
-              <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
-              <input type="hidden" name="delta" value="-1">
-              <input type="hidden" name="view_mode" value="item_drawer">
-              <button
-                type="submit"
-                class="btn btn-stepper btn-stepper-minus drawer-stepper-btn"
-                aria-label="-1 {{ item.name }}"
-              >−1</button>
-            </form>
-
-            <form
-              method="POST"
-              action="/stocks/adjust"
-              hx-post="/stocks/adjust"
-              hx-target="#item-detail-drawer-body"
-              hx-swap="innerHTML"
-            >
-              <input type="hidden" name="item_id" value="{{ item.id }}">
-              <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
-              <input type="hidden" name="delta" value="1">
-              <input type="hidden" name="view_mode" value="item_drawer">
-              <button
-                type="submit"
-                class="btn btn-stepper btn-stepper-plus drawer-stepper-btn"
-                aria-label="+1 {{ item.name }}"
-              >+1</button>
-            </form>
-          </div>
-        {% endif %}
-      </div>
+      {% endif %}
 
       {% if (item.plugin_type == "fasteners" or summary.primary_fill_level) and summary.stocks %}
         <div style="margin-bottom: 12px;">

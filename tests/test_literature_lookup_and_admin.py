@@ -854,6 +854,7 @@ async def test_literature_drawer_optional_isbnsearch_browser_link(lit_env) -> No
     assert r_inc.status_code == 200
     assert "Book / Document Detail" in r_inc.text or "Buch- / Dokumentdetails" in r_inc.text
     assert 'class="preview-mode-switcher"' not in r_inc.text
+    assert 'class="drawer-stock-bar"' not in r_inc.text
     assert 'data-testid="literature-isbnsearch-link"' in r_inc.text
     assert 'href="https://isbnsearch.org/isbn/9780134685991"' in r_inc.text
 
@@ -861,6 +862,7 @@ async def test_literature_drawer_optional_isbnsearch_browser_link(lit_env) -> No
     assert r_cmp.status_code == 200
     assert "Book / Document Detail" in r_cmp.text or "Buch- / Dokumentdetails" in r_cmp.text
     assert 'class="preview-mode-switcher"' not in r_cmp.text
+    assert 'class="drawer-stock-bar"' not in r_cmp.text
     assert 'data-testid="literature-isbnsearch-link"' not in r_cmp.text
     assert 'href="https://isbnsearch.org/isbn/9780134685991"' not in r_cmp.text
 
