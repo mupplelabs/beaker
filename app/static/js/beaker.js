@@ -2358,9 +2358,14 @@ document.addEventListener("alpine:init", () => {
     _cam: null,
     _coverObjectUrl: null,
     coverPasteStatus: "",
-    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "", toc_url: "" },
+    _defaultCategoryId: "",
+    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", category_id: "", short_description: "", summary: "", toc_url: "" },
 
     init() {
+      this._defaultCategoryId = (this.$el && this.$el.dataset && this.$el.dataset.defaultCategoryId) ? String(this.$el.dataset.defaultCategoryId) : "";
+      if (this._defaultCategoryId && !this.b.category_id) {
+        this.b.category_id = this._defaultCategoryId;
+      }
       this._onModalBarcode = (event) => {
         const code = event && event.detail ? String(event.detail.code || "").trim() : "";
         const section = this.$el && this.$el.closest('[data-domain-section="literature"]');
@@ -2471,6 +2476,7 @@ document.addEventListener("alpine:init", () => {
           isbn: data.isbn || "",
           cover_path: data.cover_path || "",
           cover_url: data.cover_local_url || "",
+          category_id: data.category_id ? String(data.category_id) : this._defaultCategoryId,
           short_description: a.short_description || data.short_description || "",
           summary: a.summary || data.summary || "",
           toc_url: a.toc_url || data.toc_url || "",

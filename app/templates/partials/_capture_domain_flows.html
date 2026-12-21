@@ -161,7 +161,8 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
 <!-- ===================== Literature: ISBN capture (no LLM) ===================== -->
 <div data-domain-section="literature" data-testid="capture-literature-section" x-show="captureDomain === 'literature'"
   {% if eff_dom !='literature' %}style="display: none;" {% endif %}>
-  <div x-data="literatureCapture()" class="capture-domain-flow capture-literature-flow">
+  <div x-data="literatureCapture()" class="capture-domain-flow capture-literature-flow"
+    data-default-category-id="{{ literature_default_category_id if (literature_default_category_id is defined and literature_default_category_id) else '' }}">
     <div class="capture-domain-flow-step">
       <div class="field-group" style="margin-block-end: 4px;">
         <label class="capture-domain-flow-label" for="literature-isbn-input">ISBN</label>
@@ -274,6 +275,15 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
           <label for="literature-pages">{{ t("plugins.literature.attributes.pages") }}</label>
           <input type="number" id="literature-pages" name="pages" class="mono" min="0" x-model="b.pages">
         </div>
+      </div>
+      <div class="field-group">
+        <label for="literature-category">{{ t("inventory.col_category") }}</label>
+        <select id="literature-category" name="category_id" x-model="b.category_id">
+          <option value="">{{ t("item.category_select_placeholder") }}</option>
+          {% for cid, parts in eff_lit_cats.items() | sort(attribute='1') %}
+            <option value="{{ cid }}">{{ parts | join(" › ") }}</option>
+          {% endfor %}
+        </select>
       </div>
       <div class="field-group">
         <label for="literature-short-description">{{ t("plugins.literature.attributes.short_description") }}</label>

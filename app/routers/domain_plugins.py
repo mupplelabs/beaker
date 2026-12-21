@@ -268,9 +268,17 @@ async def literature_isbn_lookup(
     )
     if meta is None:
         raise HTTPException(status_code=404, detail="ISBN not found")
+    lit_categories = await InventoryService.list_categories(session, plugin_type="literature")
+    suggested_cat = LiteratureLookupService.resolve_category(lit_categories, meta)
     cover_local = f"/uploads/{meta['cover_path']}" if meta.get("cover_path") else None
     return JSONResponse(
-        {**meta, "cover_local_url": cover_local, "attributes": LiteratureLookupService.to_item_attributes(meta)},
+        {
+            **meta,
+            "cover_local_url": cover_local,
+            "category_id": suggested_cat.id if suggested_cat is not None else None,
+            "category_slug": suggested_cat.slug if suggested_cat is not None else "literature",
+            "attributes": LiteratureLookupService.to_item_attributes(meta),
+        },
         headers={"Cache-Control": "no-store"},
     )
 
@@ -292,6 +300,8 @@ async def capture_literature_book(
     summary: str = Form(default=""),
     toc_url: str = Form(default=""),
     cover_path: str = Form(default=""),
+    category_id: str = Form(default=""),
+    category_slug: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
     photo: UploadFile | None = File(default=None),
@@ -332,13 +342,27 @@ async def capture_literature_book(
     }
     item_desc = clean_short or (f"{author.strip()} ({year.strip()})" if author.strip() and year.strip() else author.strip() or None)
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
+    clean_cat_slug = category_slug.strip() or None
+    if cat_int is not None:
+        lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        if not any(c.id == cat_int for c in lit_cats):
+            raise HTTPException(status_code=422, detail="Category does not belong to literature domain")
+    elif clean_cat_slug:
+        lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        if not any((c.slug or "").strip().lower() == clean_cat_slug.lower() for c in lit_cats):
+            clean_cat_slug = "literature"
+    else:
+        clean_cat_slug = "literature"
+
     item = await InventoryService.create_item(
         session,
         name=title.strip()[:200],
         description=item_desc,
         user_id=current_user.id,
         plugin_type="literature",
-        category_slug="literature",
+        category_id=cat_int,
+        category_slug=None if cat_int is not None else (clean_cat_slug or "literature"),
         allow_create_category=False,
         unit="pcs",
         storage_location_id=loc_int,

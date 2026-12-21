@@ -900,6 +900,14 @@ async def kiosk_dashboard(
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    literature_cat_paths = await InventoryService.build_category_paths(
+        session, locale=locale, plugin_type="literature"
+    )
+    lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+    literature_default_category_id = next(
+        (c.id for c in lit_cats if (c.slug or "").strip().lower() == "literature"),
+        None,
+    )
     restock_entries = await RestockService.list_restock_items(session, locale=locale)
     ai_total_tokens_raw = (
         await session.execute(select(func.coalesce(func.sum(AiUsageLog.total_tokens), 0)))
@@ -952,6 +960,8 @@ async def kiosk_dashboard(
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
+        literature_cat_paths=literature_cat_paths,
+        literature_default_category_id=literature_default_category_id,
         q=q,
         selected_category_id=cat_int,
         selected_location_id=loc_int,
@@ -1371,6 +1381,14 @@ async def capture_item_view(
         default_locale_override=kiosk_cfg.kiosk_default_locale,
     )
     cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    literature_cat_paths = await InventoryService.build_category_paths(
+        session, locale=locale, plugin_type="literature"
+    )
+    lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+    literature_default_category_id = next(
+        (c.id for c in lit_cats if (c.slug or "").strip().lower() == "literature"),
+        None,
+    )
     t_fn = i18n.make_translator(locale)
 
     explicit_location_id = location_id
@@ -1462,6 +1480,8 @@ async def capture_item_view(
         locations=locations,
         loc_crumbs=loc_crumbs,
         cat_paths=cat_paths,
+        literature_cat_paths=literature_cat_paths,
+        literature_default_category_id=literature_default_category_id,
         preselected_location_id=location_id,
         prefill_value=prefill_value,
         footprint_total=fp_service.total_count,
@@ -3541,12 +3561,14 @@ async def update_item_form(
             else:
                 attrs[sub_key] = val
 
-    if eff_domain == "literature" and "lent_to_user_id" in form_data:
-        raw_lent = str(form_data.get("lent_to_user_id") or "").strip()
-        if raw_lent == "":
-            existing_item.lent_to_user_id = None
-        elif raw_lent.isdigit():
-            existing_item.lent_to_user_id = int(raw_lent)
+    if eff_domain == "literature":
+        attrs["short_description"] = description.strip()
+        if "lent_to_user_id" in form_data:
+            raw_lent = str(form_data.get("lent_to_user_id") or "").strip()
+            if raw_lent == "":
+                existing_item.lent_to_user_id = None
+            elif raw_lent.isdigit():
+                existing_item.lent_to_user_id = int(raw_lent)
 
     if eff_domain == "fasteners" and "fill_level" in form_data:
         raw_fill = str(form_data.get("fill_level") or "").strip().upper()

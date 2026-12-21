@@ -11,12 +11,22 @@
 </div>
 
 <div class="field-group">
-  <label for="detail-edit-desc-{{ item.id }}">{{ t("plugins.literature.field_blurb") }}</label>
-  <textarea
+  <label for="detail-edit-desc-{{ item.id }}">{{ t("plugins.literature.attributes.short_description") }}</label>
+  <input
+    type="text"
     id="detail-edit-desc-{{ item.id }}"
     name="description"
-    rows="3"
-  >{{ item.description or attrs.get('summary') or attrs.get('short_description') or '' }}</textarea>
+    value="{{ item.description or attrs.get('short_description') or '' }}"
+  >
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-summary-{{ item.id }}">{{ t("plugins.literature.attributes.summary") }}</label>
+  <textarea
+    id="detail-edit-summary-{{ item.id }}"
+    name="attr_summary"
+    rows="4"
+  >{{ attrs.get('summary') or '' }}</textarea>
 </div>
 
 {% include "partials/edit_forms/_category_select.html" %}

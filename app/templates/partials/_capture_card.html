@@ -4,6 +4,7 @@
 {% set eff_locs = locations if (locations is defined and locations) else [] %}
 {% set eff_crumbs = loc_crumbs if (loc_crumbs is defined and loc_crumbs) else {} %}
 {% set eff_cats = cat_paths if (cat_paths is defined and cat_paths) else {} %}
+{% set eff_lit_cats = literature_cat_paths if (literature_cat_paths is defined and literature_cat_paths) else {} %}
 {% set eff_preselected_loc = preselected_location_id if (preselected_location_id is defined and preselected_location_id is not none) else (selected_location_id if (selected_location_id is defined and selected_location_id is not none) else none) %}
 {% set has_initial_note = true if (eff_prompt or eff_prefill) else false %}
 {% set eff_has_staged = true if (staged_image_url is defined and staged_image_url) else false %}

@@ -1,4 +1,4 @@
-# Bilingual starter taxonomy for the Literature domain plugin (SPEC.md Section 8 #4)
+# Bilingual taxonomy for the Literature domain plugin
 plugin_type: literature
 categories:
   - slug: literature
@@ -6,18 +6,208 @@ categories:
     name_en: Literature
     name_de: Literatur
     aliases: [Books, Bücher, Docs, Dokumente, Literatur]
+
+  - slug: literature.science
+    parent_slug: literature
+    name_en: Science & Nature
+    name_de: Wissenschaft & Natur
+    aliases:
+      - science
+      - natural science
+      - physics
+      - mathematics
+      - biology
+      - chemistry
+      - astronomy
+      - wissenschaft
+      - naturwissenschaft
+      - physik
+      - mathematik
+
   - slug: literature.technical
     parent_slug: literature
-    name_en: Technical Books
-    name_de: Fachbücher
-    aliases: [Textbook, Handbook, Fachbuch]
-  - slug: literature.fiction
+    name_en: Technical & Engineering
+    name_de: Fachbücher & Technik
+    aliases:
+      - technology
+      - engineering
+      - technik
+      - Textbook
+      - Handbook
+      - Fachbuch
+
+  - slug: literature.technical.electronics
+    parent_slug: literature.technical
+    name_en: Electronics & Electrical Engineering
+    name_de: Elektrotechnik & Elektronik
+    aliases:
+      - electronics
+      - electrical engineering
+      - circuits
+      - microcontrollers
+      - pcb
+      - elektronik
+      - elektrotechnik
+      - schaltungstechnik
+
+  - slug: literature.technical.cs
+    parent_slug: literature.technical
+    name_en: Computer Science & IT
+    name_de: Informatik & Programmierung
+    aliases:
+      - computer science
+      - computers
+      - programming
+      - software
+      - networking
+      - databases
+      - informatik
+      - programmierung
+      - it
+
+  - slug: literature.technical.mechanics
+    parent_slug: literature.technical
+    name_en: Mechanics & Mechanical Engineering
+    name_de: Mechanik & Maschinenbau
+    aliases:
+      - mechanics
+      - mechanical engineering
+      - cad
+      - mechanik
+      - maschinenbau
+      - konstruktion
+
+  - slug: literature.technical.maker
+    parent_slug: literature.technical
+    name_en: Maker & DIY
+    name_de: Maker & DIY
+    aliases:
+      - maker
+      - diy
+      - do it yourself
+      - arduino
+      - raspberry pi
+      - 3d printing
+      - woodworking
+      - basteln
+      - heimwerken
+
+  - slug: literature.manuals
     parent_slug: literature
-    name_en: Fiction
-    name_de: Belletristik
-    aliases: [Novel, Roman]
+    name_en: Manuals & Guides
+    name_de: Handbücher & Anleitungen
+    aliases:
+      - manual
+      - manuals
+      - guide
+      - guides
+      - handbuch
+      - handbücher
+      - anleitung
+      - anleitungen
+
+  - slug: literature.education
+    parent_slug: literature
+    name_en: Education & Coursework
+    name_de: Ausbildung & Skripte
+    aliases:
+      - education
+      - coursework
+      - study
+      - ausbildung
+      - skript
+      - skripte
+      - lehrbuch
+
+  - slug: literature.non_fiction
+    parent_slug: literature
+    name_en: Non-Fiction
+    name_de: Sachbuch
+    aliases:
+      - non-fiction
+      - nonfiction
+      - sachbuch
+      - sachbücher
+
+  - slug: literature.travel
+    parent_slug: literature
+    name_en: Travel & Adventure
+    name_de: Reise & Abenteuer
+    aliases:
+      - travel
+      - adventure
+      - reise
+      - abenteuer
+      - reiseführer
+
   - slug: literature.magazines
     parent_slug: literature
-    name_en: Magazines & Manuals
-    name_de: Zeitschriften & Handbücher
-    aliases: [Magazine, Manual, Zeitschrift]
+    name_en: Magazines & Periodicals
+    name_de: Zeitschriften & Magazine
+    aliases:
+      - magazine
+      - magazines
+      - periodical
+      - periodicals
+      - zeitschrift
+      - zeitschriften
+      - Magazine
+      - Manual
+      - Zeitschrift
+
+  - slug: literature.fiction
+    parent_slug: literature
+    name_en: Fiction & Novels
+    name_de: Belletristik & Romane
+    aliases:
+      - fiction
+      - novel
+      - novels
+      - belletristik
+      - roman
+      - romane
+
+  - slug: literature.fiction.scifi
+    parent_slug: literature.fiction
+    name_en: Science Fiction
+    name_de: Science-Fiction
+    aliases:
+      - sci-fi
+      - scifi
+      - science fiction
+      - sf
+      - dystopian
+      - cyberpunk
+
+  - slug: literature.fiction.fantasy
+    parent_slug: literature.fiction
+    name_en: Fantasy
+    name_de: Fantasy
+    aliases:
+      - fantasy
+      - epic fantasy
+      - urban fantasy
+      - sword and sorcery
+
+  - slug: literature.fiction.crime
+    parent_slug: literature.fiction
+    name_en: Crime & Thriller
+    name_de: Krimi & Thriller
+    aliases:
+      - crime
+      - mystery
+      - detective
+      - thriller
+      - krimi
+      - kriminalroman
+
+  - slug: literature.fiction.classics
+    parent_slug: literature.fiction
+    name_en: Classics
+    name_de: Klassiker
+    aliases:
+      - classics
+      - classic literature
+      - literary classics
+      - klassiker
+      - weltliteratur

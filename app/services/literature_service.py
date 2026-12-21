@@ -510,6 +510,11 @@ class LiteratureLookupService:
                     "language": langs[0] if langs else None,
                     "cover_url": cover or f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false",
                     "summary": _extract_ol_text(book.get("description")),
+                    "subjects": [
+                        str(s.get("name")).strip()
+                        for s in (book.get("subjects") or [])
+                        if isinstance(s, dict) and s.get("name")
+                    ],
                 }
         except Exception as exc:
             logger.info("OpenLibrary /api/books failed for %s: %s", isbn, exc)
@@ -553,7 +558,8 @@ class LiteratureLookupService:
                                 result["summary"] = w_desc
                             subjects = [str(s) for s in (work.get("subjects") or []) if s]
                             if subjects:
-                                result["subjects"] = subjects
+                                existing_subj = list(result.get("subjects") or [])
+                                result["subjects"] = list(dict.fromkeys([*existing_subj, *subjects]))
 
         return result if (result and result.get("title")) else None
 
@@ -890,6 +896,91 @@ class LiteratureLookupService:
         return await self.download_image(isbn, url)
 
     @staticmethod
+    def resolve_category(
+        categories: list[Any],
+        meta: dict[str, Any] | None,
+    ) -> Any | None:
+        """Map Google Books categories, OpenLibrary subjects, and DNB GND headings onto `plugin_type='literature'`, preferring the deepest match."""
+        from app.services.category_resolver_service import CategoryResolverService
+
+        lit_cats = [
+            c
+            for c in categories
+            if getattr(c, "id", None) is not None
+            and (getattr(c, "plugin_type", None) or "").strip().lower() == "literature"
+        ]
+        if not lit_cats:
+            return None
+
+        by_id = {c.id: c for c in lit_cats if c.id is not None}
+        root_cat = next((c for c in lit_cats if (c.slug or "").strip().lower() == "literature"), None)
+
+        raw_values: list[str] = []
+        if meta:
+            for key in ("categories", "subjects"):
+                val = meta.get(key)
+                if isinstance(val, (list, tuple)):
+                    raw_values.extend(str(x).strip() for x in val if x and str(x).strip())
+                elif isinstance(val, str) and val.strip():
+                    raw_values.append(val.strip())
+
+        if not raw_values:
+            return root_cat
+
+        candidate_paths: list[list[str]] = []
+        seen_paths: set[tuple[str, ...]] = set()
+        for raw in raw_values:
+            parts = [p.strip() for p in re.split(r"[/>,;]|--", raw) if p.strip()]
+            if len(parts) > 1:
+                t_parts = tuple(parts)
+                if t_parts not in seen_paths:
+                    seen_paths.add(t_parts)
+                    candidate_paths.append(parts)
+            for seg in parts or [raw]:
+                t_seg = (seg,)
+                if t_seg not in seen_paths:
+                    seen_paths.add(t_seg)
+                    candidate_paths.append([seg])
+
+        def _depth(cat: Any) -> int:
+            return len(CategoryResolverService.build_localized_chain(cat, by_id, locale="en"))
+
+        best_cat: Any | None = None
+        best_score: tuple[int, int, int] = (-1, -1, -1)
+
+        for path in candidate_paths:
+            leaf = path[-1]
+            res = CategoryResolverService.resolve_llm_category(
+                lit_cats,
+                category_path=path,
+                suggested_category_en=leaf,
+                suggested_category_de=leaf,
+                plugin_type="literature",
+            )
+            matched = res.matched_category
+            if res.is_new_category or matched is None:
+                continue
+            if (matched.plugin_type or "").strip().lower() != "literature":
+                continue
+
+            slug_low = (matched.slug or "").strip().lower()
+            depth = _depth(matched)
+            # Prefer specific topical categories over generic non_fiction / root at equal depth
+            topical_rank = 0 if slug_low in ("literature", "literature.non_fiction") else 1
+            prim_vars = (
+                CategoryResolverService.expand_norm_variants(matched.name_en)
+                | CategoryResolverService.expand_norm_variants(matched.name_de)
+            )
+            leaf_vars = CategoryResolverService.expand_norm_variants(leaf)
+            primary_rank = 1 if (prim_vars & leaf_vars) else 0
+            score = (depth, topical_rank, primary_rank)
+            if score > best_score:
+                best_score = score
+                best_cat = matched
+
+        return best_cat or root_cat
+
+    @staticmethod
     def to_item_attributes(meta: dict[str, Any]) -> dict[str, Any]:
         return {
             "isbn": meta.get("isbn"),
@@ -1008,6 +1099,16 @@ def _parse_dnb_marc21_xml(xml_text: str) -> dict[str, Any] | None:
     f041 = _marc_subfields(marc_record, "041")
     language = _first_subfield(f041, "a")
 
+    # GND / Subject headings: 650$a, 653$a, 655$a
+    subjects: list[str] = []
+    for tag in ("650", "653", "655"):
+        for subs in _marc_subfields(marc_record, tag):
+            for c, val in subs:
+                if c == "a":
+                    cleaned_subj = val.strip(" ,;/")
+                    if cleaned_subj and cleaned_subj not in subjects:
+                        subjects.append(cleaned_subj)
+
     # Table of Contents URL: 856$u (d-nb.info/.../04 or Inhaltsverzeichnis in 856$3 / 856$z)
     toc_url: str | None = None
     for subs in _marc_subfields(marc_record, "856"):
@@ -1032,6 +1133,7 @@ def _parse_dnb_marc21_xml(xml_text: str) -> dict[str, Any] | None:
         "cover_url": None,
         "short_description": short_description,
         "summary": summary,
+        "subjects": subjects,
         "toc_url": toc_url,
     }
 

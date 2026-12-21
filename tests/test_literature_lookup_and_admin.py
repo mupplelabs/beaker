@@ -910,3 +910,152 @@ async def test_literature_isbn_api_no_store_and_refresh_bypasses_cache(lit_env, 
     assert r3.json()["title"] != r1.json()["title"]
     assert r3.json()["cached"] is False
     assert api_calls > calls_after_r1
+
+
+@pytest.mark.asyncio
+async def test_literature_category_mapping_specificity_and_domain_isolation(lit_env) -> None:
+    """Resolve Google Books categories, OpenLibrary subjects, and DNB headings onto literature subcategories only."""
+    from app.services import CategoryResolverService, InventoryService
+
+    _c, session_maker, _tmp = lit_env
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        all_cats = await InventoryService.list_categories(session)
+
+    cases = [
+        (["Fiction", "Science fiction"], "literature.fiction.scifi"),
+        (["Fiction / Science Fiction / Cyberpunk"], "literature.fiction.scifi"),
+        (["Physics", "Science"], "literature.science"),
+        (["Non-Fiction", "Science"], "literature.science"),
+        (["Technology", "Arduino", "DIY"], "literature.technical.maker"),
+        (["Computers", "Programming"], "literature.technical.cs"),
+        (["Electrical engineering", "Electronics"], "literature.technical.electronics"),
+        (["Resistors", "Capacitors"], "literature"),  # strict domain isolation: never electronics.*
+        (["Unknown Obscure Topic"], "literature"),
+    ]
+    for terms, expected_slug in cases:
+        cat = LiteratureLookupService.resolve_category(all_cats, {"categories": terms})
+        assert cat is not None
+        assert cat.plugin_type == "literature"
+        assert cat.slug == expected_slug, f"Expected {expected_slug} for {terms}, got {cat.slug}"
+
+
+@pytest.mark.asyncio
+async def test_literature_isbn_lookup_returns_suggested_category_and_capture_dropdown(lit_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ISBN lookup returns domain-resolved category_id/category_slug and /items/capture renders literature-only category select."""
+    from app.routers import domain_plugins
+    from app.services import CategoryResolverService
+
+    c, session_maker, tmp = lit_env
+
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+
+    async def fake_fetch_json(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if "googleapis.com" in url:
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "Dune",
+                            "authors": ["Frank Herbert"],
+                            "categories": ["Fiction / Science Fiction / General"],
+                            "description": "Desert planet Arrakis.",
+                        },
+                        "searchInfo": {"textSnippet": "Classic sci-fi epic."},
+                    }
+                ]
+            }
+        return {}
+
+    svc = LiteratureLookupService(
+        fetch_json=fake_fetch_json,
+        cache_dir=tmp / "cat_cache",
+        covers_dir=tmp / "cat_covers",
+        preferred_provider="google_books",
+        merge_fallback=False,
+        web_fallback="disabled",
+    )
+    monkeypatch.setattr(domain_plugins, "get_literature_lookup_service", lambda: svc)
+
+    resp = await c.get("/api/v1/literature/isbn/9780441172719")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["category_slug"] == "literature.fiction.scifi"
+    assert isinstance(payload["category_id"], int)
+
+    cap = await c.get("/items/capture?domain=literature")
+    assert cap.status_code == 200
+    assert 'id="literature-category"' in cap.text
+    lit_select = cap.text.split('id="literature-category"', 1)[1].split("</select>", 1)[0]
+    assert "Science Fiction" in lit_select or "Science-Fiction" in lit_select
+    assert "Resistors" not in lit_select
+
+
+@pytest.mark.asyncio
+async def test_literature_short_description_and_summary_roundtrip_capture_and_edit(lit_env) -> None:
+    """Capture and edit forms preserve short_description (Item.description) and summary (attributes.summary) independently."""
+    from app.models import Item
+    from app.services import CategoryResolverService, InventoryService
+
+    c, session_maker, _tmp = lit_env
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        cs_cat = next(cat for cat in lit_cats if cat.slug == "literature.technical.cs")
+
+    short_txt = "Concise one-line teaser for Python."
+    long_summary = "First paragraph of the full book blurb.\n\nSecond paragraph with detailed chapter overview."
+
+    res = await c.post(
+        "/items/capture/literature",
+        data={
+            "title": "Fluent Python",
+            "isbn": "9781492056355",
+            "author": "Luciano Ramalho",
+            "category_id": str(cs_cat.id),
+            "short_description": short_txt,
+            "summary": long_summary,
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code in (200, 303)
+    loc = res.headers.get("location", "")
+    item_id = int(loc.rsplit("/", 1)[-1].split("?")[0])
+
+    async with session_maker() as session:
+        it = await session.get(Item, item_id)
+        assert it is not None
+        assert it.category_id == cs_cat.id
+        assert it.description == short_txt
+        assert it.attributes["short_description"] == short_txt
+        assert it.attributes["summary"] == long_summary
+
+    edit_page = await c.get(f"/items/{item_id}?edit=1")
+    assert edit_page.status_code == 200
+    assert 'name="description"' in edit_page.text
+    assert short_txt in edit_page.text
+    assert 'name="attr_summary"' in edit_page.text
+    assert "Second paragraph with detailed chapter overview." in edit_page.text
+
+    new_short = "Updated concise teaser."
+    new_summary = "Updated full blurb.\n\nWith multiple paragraphs preserved."
+    upd = await c.post(
+        f"/items/{item_id}/update",
+        data={
+            "name": "Fluent Python (2nd Ed.)",
+            "description": new_short,
+            "category_id": str(cs_cat.id),
+            "attr_summary": new_summary,
+            "attr_author": "Luciano Ramalho",
+        },
+        follow_redirects=False,
+    )
+    assert upd.status_code in (200, 303)
+
+    async with session_maker() as session:
+        it2 = await session.get(Item, item_id)
+        assert it2 is not None
+        assert it2.description == new_short
+        assert it2.attributes["short_description"] == new_short
+        assert it2.attributes["summary"] == new_summary

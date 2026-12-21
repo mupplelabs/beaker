@@ -166,7 +166,7 @@ async def test_category_filters_strictly_isolated_per_domain(domain_env) -> None
     resp_lit = await client.get("/inventory?domain=literature")
     assert resp_lit.status_code == 200
     html_lit = resp_lit.text
-    assert "Technical Books" in html_lit
+    assert "Technical &amp; Engineering" in html_lit or "Technical & Engineering" in html_lit
     assert "Analog ICs" not in html_lit
     assert "Machine Screws" not in html_lit
     assert "PLA" not in html_lit
