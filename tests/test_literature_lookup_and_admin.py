@@ -858,3 +858,54 @@ async def test_literature_drawer_optional_isbnsearch_browser_link(lit_env) -> No
     r_cmp = await c.get(f"/items/{cmp_id}/drawer")
     assert r_cmp.status_code == 200
     assert 'data-testid="literature-isbnsearch-link"' not in r_cmp.text
+
+
+async def test_literature_isbn_api_no_store_and_refresh_bypasses_cache(lit_env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.routers import domain_plugins
+    from app.services.literature_service import LiteratureLookupService
+
+    c, _factory, tmp = lit_env
+    api_calls = 0
+
+    async def fake_fetch_json(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        nonlocal api_calls
+        api_calls += 1
+        return {
+            "ISBN:9780134685991": {
+                "title": f"Effective Java v{api_calls}",
+                "authors": [{"name": "Joshua Bloch"}],
+                "publishers": [{"name": "Addison-Wesley"}],
+                "publish_date": "2018",
+            }
+        }
+
+    svc = LiteratureLookupService(
+        fetch_json=fake_fetch_json,
+        cache_dir=tmp / "isbn_cache",
+        covers_dir=tmp / "isbn_covers",
+        preferred_provider="openlibrary",
+        merge_fallback=False,
+        web_fallback="disabled",
+    )
+    monkeypatch.setattr(domain_plugins, "get_literature_lookup_service", lambda: svc)
+
+    r1 = await c.get("/api/v1/literature/isbn/9780134685991")
+    assert r1.status_code == 200
+    assert r1.headers.get("cache-control") == "no-store"
+    assert r1.json()["cached"] is False
+    calls_after_r1 = api_calls
+    assert calls_after_r1 >= 1
+
+    r2 = await c.get("/api/v1/literature/isbn/9780134685991")
+    assert r2.status_code == 200
+    assert r2.headers.get("cache-control") == "no-store"
+    assert r2.json()["title"] == r1.json()["title"]
+    assert r2.json()["cached"] is True
+    assert api_calls == calls_after_r1
+
+    r3 = await c.get("/api/v1/literature/isbn/9780134685991?refresh=true")
+    assert r3.status_code == 200
+    assert r3.headers.get("cache-control") == "no-store"
+    assert r3.json()["title"] != r1.json()["title"]
+    assert r3.json()["cached"] is False
+    assert api_calls > calls_after_r1

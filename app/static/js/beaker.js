@@ -2028,7 +2028,7 @@ document.addEventListener("alpine:init", () => {
     _cam: null,
     b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "", toc_url: "" },
 
-    async lookupIsbn(code) {
+    async lookupIsbn(code, opts = {}) {
       const raw = String(code || this.isbnInput || "").trim();
       if (!raw) return;
       this.isbnInput = raw;
@@ -2036,7 +2036,8 @@ document.addEventListener("alpine:init", () => {
       this.statusError = false;
       this.statusText = "";
       try {
-        const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}`);
+        const qs = opts && opts.refresh ? "?refresh=true" : "";
+        const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}${qs}`, { cache: "no-store" });
         if (resp.status === 422) {
           this.statusError = true;
           this.statusText = window.beakerT("plugins.literature.capture.isbn_invalid");

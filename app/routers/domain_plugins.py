@@ -245,6 +245,7 @@ async def filament_quick_grams(
 @router.get("/api/v1/literature/isbn/{isbn}")
 async def literature_isbn_lookup(
     isbn: str,
+    refresh: bool = False,
     session: AsyncSession = Depends(get_session),
     _user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> JSONResponse:
@@ -257,6 +258,7 @@ async def literature_isbn_lookup(
     lit_cfg = await SettingsService.get_effective_literature_config(session)
     meta = await svc.lookup(
         isbn,
+        use_cache=not refresh,
         google_books_api_key=lit_cfg.google_books_api_key,
         preferred_provider=lit_cfg.preferred_provider,
         merge_fallback=lit_cfg.merge_fallback,
@@ -268,7 +270,8 @@ async def literature_isbn_lookup(
         raise HTTPException(status_code=404, detail="ISBN not found")
     cover_local = f"/uploads/{meta['cover_path']}" if meta.get("cover_path") else None
     return JSONResponse(
-        {**meta, "cover_local_url": cover_local, "attributes": LiteratureLookupService.to_item_attributes(meta)}
+        {**meta, "cover_local_url": cover_local, "attributes": LiteratureLookupService.to_item_attributes(meta)},
+        headers={"Cache-Control": "no-store"},
     )
 
 
