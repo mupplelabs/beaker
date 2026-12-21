@@ -1,7 +1,11 @@
 <!-- Shared Interactive Beaker Workshop Assistant Panel (Global Drawer & Workbench Tools Tab) -->
 <div
   class="assistant-panel"
+  :class="{ 'is-drag-over': dragOver }"
   x-data="beakerAssistant()"
+  @dragover.prevent="dragOver = true"
+  @dragleave.prevent="dragOver = false"
+  @drop.prevent="handleDrop($event)"
   data-testid="ask-beaker-panel"
 >
   <div class="assistant-toolbar">
@@ -59,7 +63,8 @@
     </div>
   </div>
 
-  <div class="assistant-messages" x-ref="scrollBox">
+  <div class="assistant-messages-wrap">
+    <div class="assistant-messages" x-ref="scrollBox" @scroll.passive="onMessagesScroll()">
     <template x-if="messages.length === 0">
       <div class="assistant-empty-state">
         <div class="assistant-empty-icon">
@@ -130,6 +135,18 @@
                 <div class="assistant-action-card" data-testid="assistant-action-card">
                   <div class="assistant-action-title" x-text="act.title"></div>
                   <div class="assistant-action-desc" x-text="act.description"></div>
+                  <template x-if="act.params_preview && act.params_preview.diff && act.params_preview.diff.length > 0">
+                    <div class="assistant-action-diff" data-testid="assistant-action-diff">
+                      <template x-for="(d, dIdx) in act.params_preview.diff" :key="dIdx">
+                        <div class="assistant-action-diff-row mono">
+                          <span class="assistant-diff-field" x-text="d.field + ':'"></span>
+                          <span class="assistant-diff-old" x-text="d.old"></span>
+                          <span aria-hidden="true">→</span>
+                          <span class="assistant-diff-new" x-text="d.new"></span>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
 
                   <template x-if="!act.status || act.status === 'pending'">
                     <div class="assistant-action-buttons">
@@ -187,9 +204,53 @@
         <span>{{ t("assistant.thinking") }}</span>
       </div>
     </div>
+    </div>
+    <button
+      type="button"
+      class="btn btn-icon-compact assistant-scroll-bottom-btn"
+      x-show="showScrollToBottom"
+      x-cloak
+      @click="scrollToBottom()"
+      title="Ans Ende springen"
+      aria-label="{{ t('assistant.scroll_to_bottom') }}"
+      data-testid="assistant-scroll-bottom-btn"
+    >
+      ↓
+    </button>
+  </div>
+
+  <div class="assistant-attachments-bar" x-show="attachments.length > 0" x-cloak data-testid="assistant-attachments-bar">
+    <template x-for="(att, aIdx) in attachments" :key="att.id || aIdx">
+      <span class="assistant-attachment-chip mono" :class="{ 'is-error': att.error }">
+        <span class="assistant-att-kind" x-text="(att.kind || 'file').toUpperCase()"></span>
+        <span class="assistant-att-name" x-text="att.filename"></span>
+        <span x-show="att.uploading" class="spinner" aria-hidden="true"></span>
+        <button type="button" class="assistant-att-remove" @click="removeAttachment(aIdx)" aria-label="{{ t('common.remove') }}">×</button>
+      </span>
+    </template>
   </div>
 
   <form class="assistant-composer" x-id="['ask-beaker-input']" @submit.prevent="sendMessage()">
+    <input
+      type="file"
+      x-ref="fileInput"
+      class="sr-only"
+      multiple
+      accept="image/*,.pdf,.csv,.tsv,.txt,.bom"
+      @change="handleFileSelect($event)"
+      data-testid="assistant-file-input"
+    >
+    <button
+      type="button"
+      class="btn btn-icon-compact wb-touch-btn-icon hide-on-mobile"
+      :disabled="sending"
+      @click="$refs.fileInput && $refs.fileInput.click()"
+      title="{{ t('assistant.attach_file') }}"
+      aria-label="{{ t('assistant.attach_file') }}"
+      data-testid="assistant-upload-btn"
+    >
+      {{ icon("paperclip", size=16) }}
+    </button>
     <label class="sr-only" :for="$id('ask-beaker-input')">{{ t("assistant.input_placeholder") }}</label>
     <input
       :id="$id('ask-beaker-input')"
@@ -202,9 +263,22 @@
       autocomplete="off"
     >
     <button
+      type="button"
+      class="btn btn-danger wb-touch-btn"
+      x-show="sending"
+      x-cloak
+      @click="abortRequest()"
+      aria-label="{{ t('assistant.stop_btn') }}"
+      data-testid="assistant-stop-btn"
+    >
+      {{ icon("square", size=14) }}
+      <span>{{ t("assistant.stop_btn") }}</span>
+    </button>
+    <button
       type="submit"
       class="btn btn-primary wb-touch-btn"
-      :disabled="sending || !draft.trim()"
+      x-show="!sending"
+      :disabled="sending || (!draft.trim() && attachments.length === 0)"
       aria-label="{{ t('assistant.send_btn') }}"
     >
       {{ icon("arrow-up", size=16) }}

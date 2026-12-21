@@ -301,6 +301,16 @@ ICON_PATHS: dict[str, str] = {
         '<path d="M3 16v3a2 2 0 0 0 2 2h3"/>'
         '<path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'
     ),
+    "minimize": (
+        '<path d="M8 3v3a2 2 0 0 1-2 2H3"/>'
+        '<path d="M21 8h-3a2 2 0 0 1-2-2V3"/>'
+        '<path d="M3 16h3a2 2 0 0 1 2 2v3"/>'
+        '<path d="M16 21v-3a2 2 0 0 1 2-2h3"/>'
+    ),
+    "paperclip": (
+        '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'
+    ),
+    "square": '<rect width="14" height="14" x="5" y="5" rx="2"/>',
     "square-dashed": (
         '<path d="M5 3a2 2 0 0 0-2 2"/>'
         '<path d="M19 3a2 2 0 0 1 2 2"/>'

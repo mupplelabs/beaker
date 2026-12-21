@@ -1611,6 +1611,7 @@ document.addEventListener("alpine:init", () => {
     inventoryMenuOpen: true,
     toolsDrawerOpen: false,
     assistantDrawerOpen: false,
+    assistantExpanded: false,
     activeWorkbenchToolId: "resistor_decoder",
     itemDrawerOpen: false,
     itemDrawerLoading: false,
@@ -1810,9 +1811,24 @@ document.addEventListener("alpine:init", () => {
       this.omniOpen = false;
       this.mobileOmniOpen = false;
       this.assistantDrawerOpen = true;
-      if (typeof window !== "undefined" && typeof window.beakerEnsureAssistantHistory === "function") {
-        window.beakerEnsureAssistantHistory();
+      if (typeof window !== "undefined") {
+        const dispatchOpened = () => {
+          if (typeof window.dispatchEvent === "function") {
+            const evt = typeof CustomEvent === "function"
+              ? new CustomEvent("beaker-assistant-opened")
+              : { type: "beaker-assistant-opened" };
+            window.dispatchEvent(evt);
+          }
+        };
+        dispatchOpened();
+        if (typeof window.beakerEnsureAssistantHistory === "function") {
+          Promise.resolve(window.beakerEnsureAssistantHistory()).then(dispatchOpened);
+        }
       }
+    },
+
+    toggleAssistantExpanded() {
+      this.assistantExpanded = !this.assistantExpanded;
     },
 
     closeAssistantDrawer() {
@@ -14322,6 +14338,7 @@ document.addEventListener("alpine:init", () => {
   const rawAssistantStore = {
     messages: [],
     draft: "",
+    attachments: [],
     sending: false,
     clearConfirmOpen: false,
     historyLoaded: false,
@@ -14334,6 +14351,7 @@ document.addEventListener("alpine:init", () => {
       : rawAssistantStore;
 
   let assistantHistoryPromise = null;
+  let activeAssistantAbortController = null;
 
   function detectCurrentAssistantUserKey() {
     if (
@@ -14432,12 +14450,20 @@ document.addEventListener("alpine:init", () => {
   }
 
   Alpine.data("beakerAssistant", () => ({
+    showScrollToBottom: false,
+    dragOver: false,
+
     init() {
       this.loadHistory().then(() => {
         if (sharedAssistantStore.messages.length > 0) {
           this.scrollToBottom();
         }
       });
+      if (typeof window !== "undefined") {
+        window.addEventListener("beaker-assistant-opened", () => {
+          this.scrollToBottom();
+        });
+      }
     },
 
     get messages() {
@@ -14449,7 +14475,13 @@ document.addEventListener("alpine:init", () => {
     set draft(val) {
       sharedAssistantStore.draft = val;
     },
+    get attachments() {
+      return sharedAssistantStore.attachments;
+    },
     get sending() {
+      return sharedAssistantStore.sending;
+    },
+    get isLoading() {
       return sharedAssistantStore.sending;
     },
     set sending(val) {
@@ -14528,16 +14560,88 @@ document.addEventListener("alpine:init", () => {
       return ctx;
     },
 
+    onMessagesScroll() {
+      const box = this.$refs && this.$refs.scrollBox;
+      if (!box) return;
+      const distance = box.scrollHeight - box.scrollTop - box.clientHeight;
+      this.showScrollToBottom = distance > 120;
+    },
+
     scrollToBottom() {
       this.$nextTick(() => {
         const box = this.$refs && this.$refs.scrollBox;
-        if (box) box.scrollTop = box.scrollHeight;
+        if (box) {
+          box.scrollTop = box.scrollHeight;
+          this.showScrollToBottom = false;
+        }
       });
+    },
+
+    abortRequest() {
+      if (activeAssistantAbortController) {
+        activeAssistantAbortController.abort();
+        activeAssistantAbortController = null;
+      }
+      this.sending = false;
+    },
+
+    handleFileSelect(evt) {
+      const files = evt && evt.target && evt.target.files ? Array.from(evt.target.files) : [];
+      if (files.length > 0) {
+        this.uploadFiles(files);
+      }
+      if (evt && evt.target) evt.target.value = "";
+    },
+
+    handleDrop(evt) {
+      this.dragOver = false;
+      const files = evt && evt.dataTransfer && evt.dataTransfer.files ? Array.from(evt.dataTransfer.files) : [];
+      if (files.length > 0) {
+        this.uploadFiles(files);
+      }
+    },
+
+    async uploadFiles(files) {
+      for (const file of files.slice(0, 5)) {
+        if (sharedAssistantStore.attachments.length >= 5) break;
+        const placeholder = {
+          id: `tmp-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+          filename: file.name || "file",
+          kind: (file.type || "").startsWith("image/") ? "image" : (file.name || "").toLowerCase().endsWith(".pdf") ? "pdf" : "csv",
+          uploading: true,
+          error: false,
+        };
+        sharedAssistantStore.attachments.push(placeholder);
+        const idx = sharedAssistantStore.attachments.indexOf(placeholder);
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const resp = await fetch("/api/assistant/upload", {
+            method: "POST",
+            body: fd,
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.attachment) {
+            if (idx >= 0) sharedAssistantStore.attachments[idx] = { ...placeholder, uploading: false, error: true };
+          } else if (idx >= 0) {
+            sharedAssistantStore.attachments[idx] = { ...data.attachment, uploading: false, error: false };
+          }
+        } catch (_err) {
+          if (idx >= 0) sharedAssistantStore.attachments[idx] = { ...placeholder, uploading: false, error: true };
+        }
+      }
+    },
+
+    removeAttachment(idx) {
+      if (idx >= 0 && idx < sharedAssistantStore.attachments.length) {
+        sharedAssistantStore.attachments.splice(idx, 1);
+      }
     },
 
     async sendMessage() {
       const text = String(this.draft || "").trim();
-      if (!text || this.sending) return;
+      const readyAttachments = sharedAssistantStore.attachments.filter((a) => !a.uploading && !a.error);
+      if ((!text && readyAttachments.length === 0) || this.sending) return;
 
       sharedAssistantStore.loadedForUser = detectCurrentAssistantUserKey();
       sharedAssistantStore.historyLoaded = true;
@@ -14545,21 +14649,31 @@ document.addEventListener("alpine:init", () => {
         role: m.role,
         content: m.content,
       }));
-      sharedAssistantStore.messages.push({ role: "user", content: text });
+      const displayMsg = text || readyAttachments.map((a) => `[${a.filename}]`).join(" ");
+      sharedAssistantStore.messages.push({ role: "user", content: displayMsg });
       this.draft = "";
+      sharedAssistantStore.attachments.splice(0, sharedAssistantStore.attachments.length);
       this.sending = true;
       this.scrollToBottom();
 
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      activeAssistantAbortController = controller;
+
       try {
-        const resp = await fetch("/api/assistant/chat", {
+        const fetchOpts = {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             message: text,
             history,
             context: this.detectUiContext(),
+            attachments: readyAttachments,
           }),
-        });
+        };
+        if (controller) {
+          fetchOpts.signal = controller.signal;
+        }
+        const resp = await fetch("/api/assistant/chat", fetchOpts);
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           sharedAssistantStore.messages.push({
@@ -14579,11 +14693,17 @@ document.addEventListener("alpine:init", () => {
           });
         }
       } catch (err) {
+        if (err && err.name === "AbortError") {
+          return;
+        }
         sharedAssistantStore.messages.push({
           role: "assistant",
           content: String(err || "Network error"),
         });
       } finally {
+        if (activeAssistantAbortController === controller) {
+          activeAssistantAbortController = null;
+        }
         this.sending = false;
         this.scrollToBottom();
       }

@@ -25,7 +25,16 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import AiUsageLog, AssistantMessage, Item, RestockStatus, StorageLocation, User
+from app.models import (
+    AiUsageLog,
+    AssistantMessage,
+    Item,
+    ItemStock,
+    RestockStatus,
+    StorageLocation,
+    TransactionReason,
+    User,
+)
 from app.services.auth_service import CurrentUserContext
 from app.services.eseries_stock_service import ESeriesStockService
 from app.services.hardware_service import LocationHardwareService
@@ -392,6 +401,90 @@ class AssistantService:
                         },
                     },
                     "required": ["slug", "title", "markdown_content"],
+                },
+            },
+            {
+                "name": "propose_create_item",
+                "description": (
+                    "Propose creating a new inventory item/component via InventoryService. "
+                    "Creates a confirmation card in chat; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Component or item name."},
+                        "description": {"type": "string", "description": "Optional short description."},
+                        "plugin_type": {
+                            "type": "string",
+                            "description": "Domain plugin type (default 'electronics').",
+                        },
+                        "category_path": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional category hierarchy, e.g. ['Passives', 'Resistors'].",
+                        },
+                        "unit": {"type": "string", "description": "Unit of measure (default 'pcs')."},
+                        "min_quantity": {"type": "number", "description": "Minimum stock threshold (default 0)."},
+                        "initial_quantity": {"type": "number", "description": "Initial stock quantity (default 0)."},
+                        "storage_location_id": {
+                            "type": "integer",
+                            "description": "Optional storage location ID for initial stock.",
+                        },
+                        "attributes": {
+                            "type": "object",
+                            "description": "Optional domain-specific attributes (e.g. package, resistance_ohm).",
+                        },
+                    },
+                    "required": ["name"],
+                },
+            },
+            {
+                "name": "propose_update_item",
+                "description": (
+                    "Propose updating fields on an existing inventory item (`item_id`) via InventoryService. "
+                    "Creates a confirmation card with a diff preview in chat; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": {"type": "integer", "description": "Existing inventory item ID."},
+                        "name": {"type": "string", "description": "Updated item name."},
+                        "description": {"type": "string", "description": "Updated description."},
+                        "unit": {"type": "string", "description": "Updated unit of measure."},
+                        "min_quantity": {"type": "number", "description": "Updated minimum stock threshold."},
+                        "category_path": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Updated category hierarchy.",
+                        },
+                        "attributes": {
+                            "type": "object",
+                            "description": "Updated domain-specific attributes.",
+                        },
+                    },
+                    "required": ["item_id"],
+                },
+            },
+            {
+                "name": "propose_adjust_stock",
+                "description": (
+                    "Propose adjusting stock quantity (`delta` or `set_quantity`) for an item at a storage location. "
+                    "Creates a confirmation card with old/new quantity preview; never writes without user confirmation."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "item_id": {"type": "integer", "description": "Inventory item ID."},
+                        "storage_location_id": {"type": "integer", "description": "Storage location ID."},
+                        "delta": {"type": "number", "description": "Relative stock change (e.g. +10 or -2)."},
+                        "set_quantity": {"type": "number", "description": "Absolute target quantity (overrides delta)."},
+                        "reason": {
+                            "type": "string",
+                            "description": "Reason: usage, restock, correction, project, damaged, or initial.",
+                        },
+                        "note": {"type": "string", "description": "Optional transaction note."},
+                    },
+                    "required": ["item_id", "storage_location_id"],
                 },
             },
         ]
@@ -1019,6 +1112,270 @@ class AssistantService:
                 "message": f"Prepared LMWiki draft confirmation button for '[[{safe_slug}]]'.",
             }
 
+        # ---- 12. propose_create_item
+        if tool_name == "propose_create_item":
+            if not current_user.has_permission("item:create"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "item:create",
+                }
+            name = str(args.get("name") or "").strip()[:200]
+            if not name:
+                return {"ok": False, "error": "item_name_required"}
+            plugin_type = str(args.get("plugin_type") or "electronics").strip().lower() or "electronics"
+            if not current_user.can_access_plugin(plugin_type):
+                return {"ok": False, "error": "plugin_access_denied"}
+            description = str(args.get("description") or "").strip()[:1000] or None
+            unit = str(args.get("unit") or "pcs").strip()[:32] or "pcs"
+            try:
+                min_qty = max(0.0, float(args.get("min_quantity") or 0.0))
+                init_qty = max(0.0, float(args.get("initial_quantity") or 0.0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_quantity"}
+            loc_id: int | None = None
+            loc_name = ""
+            if args.get("storage_location_id") is not None:
+                try:
+                    loc_id = int(args.get("storage_location_id"))  # type: ignore[arg-type]
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "invalid_location_id"}
+                loc = await InventoryService.get_location(session, loc_id)
+                if loc is None:
+                    return {"ok": False, "error": "location_not_found"}
+                loc_name = loc.name
+            raw_cat = args.get("category_path")
+            cat_path = [str(p).strip()[:80] for p in raw_cat if str(p).strip()] if isinstance(raw_cat, list) else None
+            attrs = args.get("attributes") if isinstance(args.get("attributes"), dict) else None
+
+            params = {
+                "name": name,
+                "description": description,
+                "plugin_type": plugin_type,
+                "category_path": cat_path,
+                "unit": unit,
+                "min_quantity": min_qty,
+                "initial_quantity": init_qty,
+                "storage_location_id": loc_id,
+                "attributes": attrs,
+            }
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="propose_create_item",
+                params=params,
+            )
+            diff_rows = [
+                {"field": "Name", "old": "—", "new": name},
+                {"field": "Qty", "old": "0", "new": f"{init_qty:g} {unit}"},
+            ]
+            if loc_name:
+                diff_rows.append({"field": "Location", "old": "—", "new": loc_name})
+            if cat_path:
+                diff_rows.append({"field": "Category", "old": "—", "new": " / ".join(cat_path)})
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="propose_create_item",
+                    title=f"Create Item: {name}",
+                    description=f"Create '{name}' ({init_qty:g} {unit}, plugin: {plugin_type}).",
+                    confirm_token=token,
+                    params_preview={
+                        "name": name,
+                        "plugin_type": plugin_type,
+                        "unit": unit,
+                        "initial_quantity": init_qty,
+                        "storage_location_name": loc_name,
+                        "diff": diff_rows,
+                    },
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared confirmation card to create item '{name}'.",
+            }
+
+        # ---- 13. propose_update_item
+        if tool_name == "propose_update_item":
+            if not current_user.has_permission("item:update"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "item:update",
+                }
+            try:
+                item_id = int(args.get("item_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_item_id"}
+            item = await session.get(Item, item_id)
+            if item is None or item.id is None:
+                return {"ok": False, "error": "item_not_found"}
+            if not current_user.can_access_plugin(item.plugin_type):
+                return {"ok": False, "error": "plugin_access_denied"}
+
+            new_name = str(args["name"]).strip()[:200] if args.get("name") is not None else item.name
+            if not new_name:
+                return {"ok": False, "error": "item_name_required"}
+            new_desc = (
+                (str(args["description"]).strip()[:1000] or None)
+                if "description" in args
+                else item.description
+            )
+            new_unit = (
+                (str(args["unit"]).strip()[:32] or item.unit)
+                if args.get("unit") is not None
+                else item.unit
+            )
+            try:
+                new_min_qty = (
+                    max(0.0, float(args["min_quantity"]))
+                    if args.get("min_quantity") is not None
+                    else float(item.min_quantity or 0.0)
+                )
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_quantity"}
+            raw_cat = args.get("category_path")
+            cat_path = (
+                [str(p).strip()[:80] for p in raw_cat if str(p).strip()]
+                if isinstance(raw_cat, list)
+                else None
+            )
+            attrs = args.get("attributes") if isinstance(args.get("attributes"), dict) else None
+
+            diff_rows: list[dict[str, str]] = []
+            if new_name != item.name:
+                diff_rows.append({"field": "Name", "old": item.name, "new": new_name})
+            if new_desc != item.description:
+                diff_rows.append({"field": "Description", "old": item.description or "—", "new": new_desc or "—"})
+            if new_unit != item.unit:
+                diff_rows.append({"field": "Unit", "old": item.unit, "new": new_unit})
+            if new_min_qty != float(item.min_quantity or 0.0):
+                diff_rows.append({"field": "Min Qty", "old": f"{float(item.min_quantity or 0.0):g}", "new": f"{new_min_qty:g}"})
+            if cat_path is not None:
+                diff_rows.append({"field": "Category", "old": "current", "new": " / ".join(cat_path) or "—"})
+            if attrs is not None:
+                diff_rows.append({"field": "Attributes", "old": "current", "new": f"{len(attrs)} field(s)"})
+
+            params = {
+                "item_id": item.id,
+                "name": new_name,
+                "description": new_desc,
+                "unit": new_unit,
+                "min_quantity": new_min_qty,
+                "category_path": cat_path,
+                "attributes": attrs,
+            }
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="propose_update_item",
+                params=params,
+            )
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="propose_update_item",
+                    title=f"Update Item: {item.name}",
+                    description=f"Update #{item.id} ({item.name}) with {len(diff_rows) or 1} change(s).",
+                    confirm_token=token,
+                    params_preview={"item_id": item.id, "diff": diff_rows},
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared update confirmation card for '{item.name}'.",
+            }
+
+        # ---- 14. propose_adjust_stock
+        if tool_name == "propose_adjust_stock":
+            if not current_user.has_permission("stock:adjust"):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": "stock:adjust",
+                }
+            try:
+                item_id = int(args.get("item_id"))  # type: ignore[arg-type]
+                loc_id = int(args.get("storage_location_id"))  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_item_or_location_id"}
+
+            item = await session.get(Item, item_id)
+            if item is None or item.id is None:
+                return {"ok": False, "error": "item_not_found"}
+            if not current_user.can_access_plugin(item.plugin_type):
+                return {"ok": False, "error": "plugin_access_denied"}
+            loc = await InventoryService.get_location(session, loc_id)
+            if loc is None or loc.id is None:
+                return {"ok": False, "error": "location_not_found"}
+
+            set_qty: float | None = None
+            delta = 0.0
+            try:
+                if args.get("set_quantity") is not None:
+                    set_qty = max(0.0, float(args.get("set_quantity")))  # type: ignore[arg-type]
+                elif args.get("delta") is not None:
+                    delta = float(args.get("delta"))  # type: ignore[arg-type]
+                else:
+                    return {"ok": False, "error": "delta_or_set_quantity_required"}
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "invalid_quantity"}
+
+            raw_reason = str(args.get("reason") or "usage").strip().lower()
+            valid_reasons = {r.value for r in TransactionReason}
+            reason_val = raw_reason if raw_reason in valid_reasons else TransactionReason.USAGE.value
+            note = str(args.get("note") or "").strip()[:300] or None
+
+            stock_stmt = select(ItemStock).where(
+                ItemStock.item_id == item.id,
+                ItemStock.storage_location_id == loc.id,
+            )
+            existing_stock = (await session.execute(stock_stmt)).scalar_one_or_none()
+            old_qty = float(existing_stock.quantity) if existing_stock is not None else 0.0
+            new_qty = set_qty if set_qty is not None else max(0.0, old_qty + delta)
+
+            params = {
+                "item_id": item.id,
+                "storage_location_id": loc.id,
+                "delta": delta,
+                "set_quantity": set_qty,
+                "reason": reason_val,
+                "note": note,
+            }
+            token = cls.sign_action_token(
+                user_id=current_user.id,
+                action_type="propose_adjust_stock",
+                params=params,
+            )
+            actions_out.append(
+                ProposedAssistantAction(
+                    action_id=f"act-{uuid.uuid4().hex[:8]}",
+                    action_type="propose_adjust_stock",
+                    title=f"Adjust Stock: {item.name}",
+                    description=f"At {loc.name}: {old_qty:g} → {new_qty:g} {item.unit} ({reason_val}).",
+                    confirm_token=token,
+                    params_preview={
+                        "item_id": item.id,
+                        "storage_location_id": loc.id,
+                        "old_qty": old_qty,
+                        "new_qty": new_qty,
+                        "unit": item.unit,
+                        "diff": [
+                            {
+                                "field": f"Stock @ {loc.name}",
+                                "old": f"{old_qty:g} {item.unit}",
+                                "new": f"{new_qty:g} {item.unit}",
+                            }
+                        ],
+                    },
+                )
+            )
+            return {
+                "ok": True,
+                "status": "awaiting_user_confirmation",
+                "message": f"Prepared stock adjustment card for '{item.name}' at '{loc.name}'.",
+            }
+
         return {"ok": False, "error": f"unknown_tool:{tool_name}"}
 
     # -------------------------------------------------------- Confirmed Action Execution
@@ -1132,6 +1489,94 @@ class AssistantService:
                 "url": f"/wiki/{page.slug}",
             }
 
+        if action_type == "propose_create_item":
+            if not current_user.has_permission("item:create"):
+                raise AssistantPermissionError("Missing required permission: item:create")
+            plugin_type = str(params.get("plugin_type") or "electronics")
+            if not current_user.can_access_plugin(plugin_type):
+                raise AssistantPermissionError(f"Plugin access denied: {plugin_type}")
+            created = await InventoryService.create_item(
+                session,
+                name=str(params["name"]),
+                user_id=int(current_user.id or 1),
+                plugin_type=plugin_type,
+                description=params.get("description"),
+                category_path=params.get("category_path"),
+                unit=str(params.get("unit") or "pcs"),
+                min_quantity=float(params.get("min_quantity") or 0.0),
+                initial_quantity=float(params.get("initial_quantity") or 0.0),
+                storage_location_id=params.get("storage_location_id"),
+                attributes=params.get("attributes"),
+            )
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "item_id": created.id,
+                "message": f"Created item '{created.name}' (#{created.id}).",
+                "url": f"/items/{created.id}",
+            }
+
+        if action_type == "propose_update_item":
+            if not current_user.has_permission("item:update"):
+                raise AssistantPermissionError("Missing required permission: item:update")
+            item_id = int(params["item_id"])
+            item = await session.get(Item, item_id)
+            if item is None:
+                raise AssistantActionError("Item not found")
+            if not current_user.can_access_plugin(item.plugin_type):
+                raise AssistantPermissionError(f"Plugin access denied: {item.plugin_type}")
+            updated = await InventoryService.update_item(
+                session,
+                item_id,
+                name=str(params["name"]),
+                description=params.get("description"),
+                category_path=params.get("category_path"),
+                unit=str(params.get("unit") or item.unit),
+                min_quantity=float(params.get("min_quantity") if params.get("min_quantity") is not None else item.min_quantity),
+                attributes=params.get("attributes"),
+            )
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "item_id": updated.id,
+                "message": f"Updated item '{updated.name}' (#{updated.id}).",
+                "url": f"/items/{updated.id}",
+            }
+
+        if action_type == "propose_adjust_stock":
+            if not current_user.has_permission("stock:adjust"):
+                raise AssistantPermissionError("Missing required permission: stock:adjust")
+            item_id = int(params["item_id"])
+            loc_id = int(params["storage_location_id"])
+            item = await session.get(Item, item_id)
+            if item is None:
+                raise AssistantActionError("Item not found")
+            if not current_user.can_access_plugin(item.plugin_type):
+                raise AssistantPermissionError(f"Plugin access denied: {item.plugin_type}")
+            reason_str = str(params.get("reason") or TransactionReason.USAGE.value)
+            try:
+                reason_enum = TransactionReason(reason_str)
+            except ValueError:
+                reason_enum = TransactionReason.USAGE
+            stock = await InventoryService.adjust_stock(
+                session,
+                item_id=item_id,
+                storage_location_id=loc_id,
+                user_id=int(current_user.id or 1),
+                delta=float(params.get("delta") or 0.0),
+                set_quantity=params.get("set_quantity"),
+                reason=reason_enum,
+                note=params.get("note"),
+            )
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "item_id": item.id,
+                "quantity": stock.quantity,
+                "message": f"Adjusted stock for '{item.name}' to {stock.quantity:g} {item.unit}.",
+                "url": f"/items/{item.id}",
+            }
+
         raise AssistantActionError(f"Unsupported action type: {action_type}")
 
     # -------------------------------------------------------- Dual-Mode Chat Orchestrator
@@ -1154,7 +1599,8 @@ class AssistantService:
             f"- Respond in {lang_hint} unless the user asks in another language.\n"
             "- Always query tools (`search_inventory`, `get_location_contents`, `check_project_bom`, "
             "`search_knowledge`, `get_beaker_help`, `find_matching_parts_for_spec`) instead of guessing stock levels, bin locations, or datasheet ratings.\n"
-            "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`) "
+            "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`, "
+            "`propose_create_item`, `propose_update_item`, `propose_adjust_stock`) "
             "create confirmation buttons in the UI—never claim an action was already executed before the user confirms it.\n"
             f"- {web_line}"
             f"{ctx_line}"
@@ -1279,6 +1725,82 @@ class AssistantService:
         await session.commit()
 
     @classmethod
+    async def process_uploaded_file(
+        cls,
+        *,
+        filename: str,
+        content_type: str,
+        data: bytes,
+    ) -> dict[str, Any]:
+        """Validate and extract context from an uploaded image, PDF, or CSV/BOM file."""
+        clean_name = (filename or "attachment").strip()[:160] or "attachment"
+        ext = clean_name.rsplit(".", 1)[-1].lower() if "." in clean_name else ""
+        ctype = (content_type or "").split(";")[0].strip().lower()
+
+        max_bytes = 10 * 1024 * 1024
+        if not data:
+            raise AssistantActionError("Uploaded file is empty")
+        if len(data) > max_bytes:
+            raise AssistantActionError("Uploaded file exceeds 10 MB limit")
+
+        is_image = ctype.startswith("image/") or ext in {"png", "jpg", "jpeg", "webp", "gif"}
+        is_pdf = ctype == "application/pdf" or ext == "pdf"
+        is_csv_bom = (
+            ctype in {"text/csv", "text/tab-separated-values", "text/plain", "application/csv"}
+            or ext in {"csv", "tsv", "txt", "bom"}
+        )
+
+        if not (is_image or is_pdf or is_csv_bom):
+            raise AssistantActionError(
+                f"Unsupported file type '{clean_name}'. Allowed: images, PDF, CSV/BOM."
+            )
+
+        att_id = f"att-{uuid.uuid4().hex[:10]}"
+        if is_image:
+            mime = ctype if ctype.startswith("image/") else f"image/{'jpeg' if ext in ('jpg', 'jpeg') else (ext or 'png')}"
+            b64_preview = ""
+            if len(data) <= 2 * 1024 * 1024:
+                b64_preview = f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+            return {
+                "id": att_id,
+                "filename": clean_name,
+                "content_type": mime,
+                "kind": "image",
+                "size": len(data),
+                "extracted_text": "",
+                "data_url": b64_preview,
+            }
+
+        if is_pdf:
+            from app.services.document_extract_service import extract_pdf_document
+
+            extracted = extract_pdf_document(data)
+            text = (extracted.text or "").strip()[:12000]
+            return {
+                "id": att_id,
+                "filename": clean_name,
+                "content_type": "application/pdf",
+                "kind": "pdf",
+                "size": len(data),
+                "page_count": extracted.page_count,
+                "extracted_text": text,
+            }
+
+        # CSV / BOM / TSV / TXT
+        try:
+            decoded = data.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded = data.decode("latin-1", errors="replace")
+        return {
+            "id": att_id,
+            "filename": clean_name,
+            "content_type": ctype or "text/csv",
+            "kind": "csv",
+            "size": len(data),
+            "extracted_text": decoded.strip()[:12000],
+        }
+
+    @classmethod
     async def chat(
         cls,
         session: AsyncSession,
@@ -1287,12 +1809,30 @@ class AssistantService:
         message: str,
         history: list[dict[str, str]] | None = None,
         context: dict[str, Any] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
         locale: str = "en",
         persist_history: bool = True,
     ) -> AssistantReply:
+        clean_atts = [a for a in (attachments or []) if isinstance(a, dict)][:5]
         clean_msg = (message or "").strip()
+        if not clean_msg and clean_atts:
+            names = ", ".join(str(a.get("filename") or "file") for a in clean_atts)
+            clean_msg = f"Analyze attached file(s): {names}"
         if not clean_msg:
             raise ValueError("Message must not be empty")
+
+        llm_prompt_msg = clean_msg[:4000]
+        if clean_atts:
+            att_blocks: list[str] = []
+            for att in clean_atts:
+                fname = str(att.get("filename") or "attachment")[:120]
+                kind = str(att.get("kind") or "file")
+                ext_text = str(att.get("extracted_text") or "").strip()[:6000]
+                if ext_text:
+                    att_blocks.append(f"[Attachment: {fname} ({kind})]\n{ext_text}")
+                else:
+                    att_blocks.append(f"[Attachment: {fname} ({kind}, {att.get('size', 0)} bytes)]")
+            llm_prompt_msg = f"{llm_prompt_msg}\n\n" + "\n\n".join(att_blocks)
 
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         assistant_cfg = await SettingsService.get_effective_assistant_config(session)
@@ -1318,7 +1858,7 @@ class AssistantService:
             c = str(turn.get("content") or "").strip()
             if r in ("user", "assistant") and c:
                 messages.append({"role": r, "content": c[:4000]})
-        messages.append({"role": "user", "content": clean_msg[:4000]})
+        messages.append({"role": "user", "content": llm_prompt_msg[:16000]})
 
         tool_trace: list[dict[str, Any]] = []
         proposed_actions: list[ProposedAssistantAction] = []

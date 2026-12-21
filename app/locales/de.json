@@ -1912,7 +1912,12 @@
     "confirm_action_btn": "Bestätigen & Ausführen",
     "action_confirmed": "Aktion ausgeführt.",
     "action_dismissed": "Aktion verworfen.",
-    "open_resource": "Öffnen"
+    "open_resource": "Öffnen",
+    "scroll_to_bottom": "Ans Ende springen",
+    "stop_btn": "Stop",
+    "expand_drawer": "Ansicht vergrößern",
+    "collapse_drawer": "Ansicht verkleinern",
+    "attach_file": "Bild, PDF oder CSV/BOM anhängen"
   },
   "shortcuts": {
     "action_undone": "Aktion rückgängig gemacht",

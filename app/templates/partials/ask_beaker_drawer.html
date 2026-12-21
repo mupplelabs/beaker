@@ -11,6 +11,7 @@
 <aside
   id="ask-beaker-drawer"
   class="slide-drawer slide-drawer-wide"
+  :class="{ 'slide-drawer-expanded': assistantExpanded }"
   role="dialog"
   aria-modal="true"
   aria-labelledby="ask-beaker-drawer-title"
@@ -44,6 +45,18 @@
       >
         {{ icon("trash", size=14) }}
         <span>{{ t("assistant.clear_chat") }}</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-icon-compact wb-touch-btn-icon hide-on-mobile"
+        @click="toggleAssistantExpanded()"
+        :aria-pressed="assistantExpanded ? 'true' : 'false'"
+        :title="assistantExpanded ? '{{ t('assistant.collapse_drawer') }}' : '{{ t('assistant.expand_drawer') }}'"
+        :aria-label="assistantExpanded ? '{{ t('assistant.collapse_drawer') }}' : '{{ t('assistant.expand_drawer') }}'"
+        data-testid="assistant-expand-btn"
+      >
+        <span x-show="!assistantExpanded">{{ icon("maximize", size=16) }}</span>
+        <span x-show="assistantExpanded" x-cloak>{{ icon("minimize", size=16) }}</span>
       </button>
       <button type="button" class="btn btn-icon-compact wb-touch-btn-icon" @click="closeAssistantDrawer()" aria-label="{{ t('common.close') }}">
         {{ icon("x", size=18) }}

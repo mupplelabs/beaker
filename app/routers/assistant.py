@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,9 +29,10 @@ router = APIRouter(tags=["assistant"])
 
 
 class AssistantChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=4000)
+    message: str = Field(default="", max_length=4000)
     history: list[dict[str, str]] = Field(default_factory=list)
     context: dict[str, Any] | None = None
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
     locale: str | None = None
 
 
@@ -67,6 +68,24 @@ async def assistant_history_clear_api(
     return JSONResponse(content={"ok": True, "deleted": deleted})
 
 
+@router.post("/api/assistant/upload")
+async def assistant_upload_api(
+    file: UploadFile = File(...),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    raw_bytes = await file.read()
+    try:
+        attachment = await AssistantService.process_uploaded_file(
+            filename=file.filename or "attachment",
+            content_type=file.content_type or "",
+            data=raw_bytes,
+        )
+    except AssistantActionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return JSONResponse(content={"ok": True, "attachment": attachment})
+
+
 @router.post("/api/assistant/chat")
 async def assistant_chat_api(
     body: AssistantChatRequest,
@@ -83,6 +102,7 @@ async def assistant_chat_api(
             message=body.message,
             history=body.history,
             context=body.context,
+            attachments=body.attachments,
             locale=locale,
         )
     except ValueError as exc:

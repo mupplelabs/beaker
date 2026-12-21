@@ -1912,7 +1912,12 @@
     "confirm_action_btn": "Confirm & Execute",
     "action_confirmed": "Action executed.",
     "action_dismissed": "Action dismissed.",
-    "open_resource": "Open"
+    "open_resource": "Open",
+    "scroll_to_bottom": "Jump to bottom",
+    "stop_btn": "Stop",
+    "expand_drawer": "Expand view",
+    "collapse_drawer": "Collapse view",
+    "attach_file": "Attach image, PDF, or CSV/BOM"
   },
   "shortcuts": {
     "action_undone": "Action undone",
