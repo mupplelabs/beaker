@@ -9894,8 +9894,8 @@ body.kiosk-mode .theme-file-chip-delete {
   inline-size: 100%;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  border: 1px solid var(--border);
-  background: #0b0e14;
+  border: 1px solid var(--border-faint);
+  background: var(--bg-secondary);
   user-select: none;
 }
 
