@@ -887,19 +887,54 @@
     <dialog x-ref="dialog" class="kiosk-dialog" aria-labelledby="qr-modal-title" @close="stopCamera()">
       <div class="dialog-header">
         <div>
-          <h2 id="qr-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);">
+          <h2 id="qr-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);" x-text="modalTitle">
             {{ t("scanner.modal_title") }}
           </h2>
-          <p style="margin: 2px 0 0; font-size: 0.82rem; color: var(--text-secondary);">
+          <p style="margin: 2px 0 0; font-size: 0.82rem; color: var(--text-secondary);" x-text="modalSubtitle">
             {{ t("scanner.modal_subtitle") }}
           </p>
+          <div
+            class="segmented-pills scanner-mode-switch"
+            role="group"
+            data-testid="scanner-mode-switch"
+            aria-label="{{ t('scanner.mode_switch_label') }}"
+          >
+            <button
+              type="button"
+              class="segmented-pill"
+              data-testid="scanner-mode-qr"
+              :class="{ 'is-active': mode === 'qr' }"
+              :aria-pressed="(mode === 'qr').toString()"
+              @click="setMode('qr')"
+            >
+              {{ t("scanner.mode_qr") }}
+            </button>
+            <button
+              type="button"
+              class="segmented-pill"
+              data-testid="scanner-mode-barcode"
+              :class="{ 'is-active': mode === 'barcode' }"
+              :aria-pressed="(mode === 'barcode').toString()"
+              @click="setMode('barcode')"
+            >
+              {{ t("scanner.mode_barcode") }}
+            </button>
+          </div>
         </div>
         <button type="button" class="btn" @click="closeModal()">{{ t("common.close") }}</button>
       </div>
 
       <div class="dialog-body">
-        <div id="beaker-qr-reader" class="beaker-scan-viewport" style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);">
+        <div
+          id="beaker-qr-reader"
+          class="beaker-scan-viewport beaker-qr-modal-viewport"
+          :data-scan-mode="mode"
+          style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);"
+        >
           <video class="beaker-scan-video" playsinline muted autoplay></video>
+          <div class="beaker-scan-overlay" aria-hidden="true">
+            <div class="beaker-scan-box" :class="{ 'is-qr': mode === 'qr' }"></div>
+          </div>
         </div>
 
         <div style="display: flex; gap: 10px; justify-content: center; margin-bottom: 16px;">

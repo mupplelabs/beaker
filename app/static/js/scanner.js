@@ -13,11 +13,27 @@
   const WASM_URL = "/static/vendor/barcode-detector/zxing_reader.wasm";
   const REQUIRED_FORMATS = ["qr_code", "ean_13", "ean_8"];
   const DESIRED_FORMATS = ["qr_code", "ean_13", "ean_8", "upc_a", "code_128"];
+  const QR_FORMATS = ["qr_code"];
+  const BARCODE_FORMATS = ["ean_13", "ean_8"];
   const DEFAULT_ROI_WIDTH_RATIO = 0.85;
   const DEFAULT_ROI_HEIGHT_RATIO = 0.28;
+  const QR_ROI_SIZE_RATIO = 0.64;
   const DEFAULT_CONSENSUS_WINDOW_MS = 800;
 
-  let cachedDetectorPromise = null;
+  const detectorCache = new Map();
+
+  function normalizeMode(mode) {
+    if (mode === "qr") return "qr";
+    if (mode === "auto") return "auto";
+    return "barcode";
+  }
+
+  function getFormatsForMode(mode) {
+    const normalized = normalizeMode(mode);
+    if (normalized === "qr") return QR_FORMATS.slice();
+    if (normalized === "barcode") return BARCODE_FORMATS.slice();
+    return DESIRED_FORMATS.slice();
+  }
 
   /**
    * Validate a 13-digit EAN-13 / ISBN-13 string using the standard modulo-10 check digit.
@@ -59,6 +75,50 @@
     const sx = Math.max(0, Math.round((w - sw) / 2));
     const sy = Math.max(0, Math.round((h - sh) / 2));
     return { sx, sy, sw, sh };
+  }
+
+  /**
+   * Compute centered square ROI crop rectangle (~64% of smaller video edge) for QR mode.
+   * @param {number} videoWidth
+   * @param {number} videoHeight
+   * @param {number} [sizeRatio=0.64]
+   * @returns {{ sx: number, sy: number, sw: number, sh: number }}
+   */
+  function computeSquareCropRect(
+    videoWidth,
+    videoHeight,
+    sizeRatio = QR_ROI_SIZE_RATIO
+  ) {
+    const w = Math.max(1, Number(videoWidth) || 0);
+    const h = Math.max(1, Number(videoHeight) || 0);
+    const side = Math.max(1, Math.round(Math.min(w, h) * sizeRatio));
+    const sx = Math.max(0, Math.round((w - side) / 2));
+    const sy = Math.max(0, Math.round((h - side) / 2));
+    return { sx, sy, sw: side, sh: side };
+  }
+
+  /**
+   * Compute centered ROI crop rectangle for a given scanner mode ("qr" | "barcode").
+   * @param {number} videoWidth
+   * @param {number} videoHeight
+   * @param {string} [mode="barcode"]
+   * @param {{ widthRatio?: number, heightRatio?: number, qrSizeRatio?: number }} [options]
+   * @returns {{ sx: number, sy: number, sw: number, sh: number }}
+   */
+  function computeCropRectForMode(videoWidth, videoHeight, mode = "barcode", options = {}) {
+    if (normalizeMode(mode) === "qr") {
+      return computeSquareCropRect(
+        videoWidth,
+        videoHeight,
+        options.qrSizeRatio || QR_ROI_SIZE_RATIO
+      );
+    }
+    return computeCropRect(
+      videoWidth,
+      videoHeight,
+      options.widthRatio || DEFAULT_ROI_WIDTH_RATIO,
+      options.heightRatio || DEFAULT_ROI_HEIGHT_RATIO
+    );
   }
 
   /**
@@ -109,15 +169,19 @@
   }
 
   /**
-   * Initialize native BarcodeDetector if it supports all required formats,
+   * Initialize native BarcodeDetector if it supports all requested formats,
    * otherwise load the locally hosted zxing-wasm ponyfill.
+   * @param {string[]} [formats]
    * @returns {Promise<any>}
    */
-  async function getDetector() {
-    if (cachedDetectorPromise) {
-      return cachedDetectorPromise;
+  async function getDetector(formats) {
+    const requested =
+      Array.isArray(formats) && formats.length > 0 ? formats.slice() : DESIRED_FORMATS.slice();
+    const cacheKey = requested.join(",");
+    if (detectorCache.has(cacheKey)) {
+      return detectorCache.get(cacheKey);
     }
-    cachedDetectorPromise = (async () => {
+    const promise = (async () => {
       if (
         typeof window !== "undefined" &&
         typeof window.BarcodeDetector === "function" &&
@@ -125,10 +189,9 @@
       ) {
         try {
           const supported = await window.BarcodeDetector.getSupportedFormats();
-          const hasRequired = REQUIRED_FORMATS.every((f) => supported.includes(f));
-          if (hasRequired) {
-            const formats = DESIRED_FORMATS.filter((f) => supported.includes(f));
-            return new window.BarcodeDetector({ formats });
+          const hasRequested = requested.every((f) => supported.includes(f));
+          if (hasRequested) {
+            return new window.BarcodeDetector({ formats: requested });
           }
         } catch (_err) {
           // Fall through to local WASM ponyfill
@@ -146,13 +209,14 @@
           },
         });
       }
-      return new mod.BarcodeDetector({ formats: DESIRED_FORMATS });
+      return new mod.BarcodeDetector({ formats: requested });
     })().catch((err) => {
-      cachedDetectorPromise = null;
+      detectorCache.delete(cacheKey);
       throw err;
     });
 
-    return cachedDetectorPromise;
+    detectorCache.set(cacheKey, promise);
+    return promise;
   }
 
   function createOffscreenCropCanvas(width, height) {
@@ -165,7 +229,17 @@
     return canvas;
   }
 
-  function ensureScanElements(containerEl) {
+  function syncOverlayMode(containerEl, mode) {
+    if (!containerEl) return;
+    const normalized = normalizeMode(mode);
+    containerEl.dataset.scanMode = normalized;
+    const box = containerEl.querySelector(".beaker-scan-box");
+    if (box) {
+      box.classList.toggle("is-qr", normalized === "qr");
+    }
+  }
+
+  function ensureScanElements(containerEl, mode) {
     containerEl.classList.add("beaker-scan-viewport");
     let video = containerEl.querySelector("video");
     if (!video) {
@@ -189,6 +263,7 @@
       overlay.appendChild(box);
       containerEl.appendChild(overlay);
     }
+    syncOverlayMode(containerEl, mode);
 
     return { video, overlay };
   }
@@ -196,14 +271,17 @@
   /**
    * Create and manage a camera barcode scanner session inside a DOM container.
    * @param {string|HTMLElement} container
-   * @param {{ onDetected: (code: string, format: string) => void | Promise<void>, widthRatio?: number, heightRatio?: number, consensusWindowMs?: number }} options
+   * @param {{ onDetected: (code: string, format: string) => void | Promise<void>, mode?: "qr" | "barcode" | "auto", widthRatio?: number, heightRatio?: number, qrSizeRatio?: number, consensusWindowMs?: number }} options
    */
   function createSession(container, options) {
     const opts = options || {};
     const widthRatio = opts.widthRatio || DEFAULT_ROI_WIDTH_RATIO;
     const heightRatio = opts.heightRatio || DEFAULT_ROI_HEIGHT_RATIO;
+    const qrSizeRatio = opts.qrSizeRatio || QR_ROI_SIZE_RATIO;
     const tracker = createConsensusTracker(opts.consensusWindowMs || DEFAULT_CONSENSUS_WINDOW_MS);
 
+    let currentMode = normalizeMode(opts.mode || "barcode");
+    let currentDetectorPromise = null;
     let active = false;
     let rafId = null;
     let stream = null;
@@ -211,10 +289,29 @@
     let cropCanvas = null;
     let cropCtx = null;
 
+    function resolveContainerEl() {
+      return typeof container === "string" ? document.getElementById(container) : container;
+    }
+
+    function setMode(nextMode) {
+      const normalized = normalizeMode(nextMode);
+      const changed = normalized !== currentMode;
+      currentMode = normalized;
+      if (changed || !currentDetectorPromise) {
+        tracker.reset();
+        currentDetectorPromise = getDetector(getFormatsForMode(currentMode));
+      }
+      syncOverlayMode(resolveContainerEl(), currentMode);
+      return currentMode;
+    }
+
+    function getMode() {
+      return currentMode;
+    }
+
     async function start() {
       if (active) return;
-      const containerEl =
-        typeof container === "string" ? document.getElementById(container) : container;
+      const containerEl = resolveContainerEl();
       if (!containerEl) {
         throw new Error("Scanner container not found");
       }
@@ -222,8 +319,9 @@
         throw new Error("Camera API unavailable");
       }
 
-      const detector = await getDetector();
-      const { video } = ensureScanElements(containerEl);
+      currentDetectorPromise = getDetector(getFormatsForMode(currentMode));
+      await currentDetectorPromise;
+      const { video } = ensureScanElements(containerEl, currentMode);
       videoEl = video;
 
       try {
@@ -249,13 +347,21 @@
 
       const scanFrame = async () => {
         if (!active || !videoEl) return;
+        const frameMode = currentMode;
+        const allowedFormats = getFormatsForMode(frameMode);
+        const detectorPromise = currentDetectorPromise || getDetector(allowedFormats);
         try {
+          const detector = await detectorPromise;
+          if (!active || !videoEl || frameMode !== currentMode) {
+            if (active) rafId = window.requestAnimationFrame(scanFrame);
+            return;
+          }
           if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
-            const { sx, sy, sw, sh } = computeCropRect(
+            const { sx, sy, sw, sh } = computeCropRectForMode(
               videoEl.videoWidth,
               videoEl.videoHeight,
-              widthRatio,
-              heightRatio
+              frameMode,
+              { widthRatio, heightRatio, qrSizeRatio }
             );
             if (!cropCanvas) {
               cropCanvas = createOffscreenCropCanvas(sw, sh);
@@ -267,9 +373,11 @@
             if (cropCtx) {
               cropCtx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, sw, sh);
               const barcodes = await detector.detect(cropCanvas);
-              if (active && Array.isArray(barcodes) && barcodes.length > 0) {
+              if (active && frameMode === currentMode && Array.isArray(barcodes) && barcodes.length > 0) {
                 for (const item of barcodes) {
-                  const match = tracker.evaluate(item.rawValue, item.format);
+                  const fmt = String(item.format || "").toLowerCase();
+                  if (!allowedFormats.includes(fmt)) continue;
+                  const match = tracker.evaluate(item.rawValue, fmt);
                   if (match && typeof opts.onDetected === "function") {
                     await opts.onDetected(match.code, match.format);
                     break;
@@ -316,18 +424,24 @@
       tracker.reset();
     }
 
-    return { start, stop };
+    return { start, stop, setMode, getMode };
   }
 
   return {
     PONYFILL_URL,
     WASM_URL,
     REQUIRED_FORMATS,
+    QR_FORMATS,
+    BARCODE_FORMATS,
     DEFAULT_ROI_WIDTH_RATIO,
     DEFAULT_ROI_HEIGHT_RATIO,
+    QR_ROI_SIZE_RATIO,
     DEFAULT_CONSENSUS_WINDOW_MS,
     isValidEan13,
+    getFormatsForMode,
     computeCropRect,
+    computeSquareCropRect,
+    computeCropRectForMode,
     createConsensusTracker,
     getDetector,
     createSession,

@@ -471,6 +471,13 @@
   "scanner": {
     "modal_title": "Scan Bin or Component QR",
     "modal_subtitle": "Point the camera at a BKR:LOC:<id> or BKR:ITEM:<id> label, or enter the code below.",
+    "modal_title_qr": "Scan Bin or Component QR",
+    "modal_subtitle_qr": "Point the camera at a BKR:LOC / BKR:ITEM QR code, or enter the code below.",
+    "modal_title_barcode": "Scan Barcode / ISBN",
+    "modal_subtitle_barcode": "Align the ISBN / EAN barcode horizontally inside the box.",
+    "mode_switch_label": "Scanner Mode",
+    "mode_qr": "QR",
+    "mode_barcode": "Barcode / ISBN",
     "start_camera": "Start Camera",
     "stop_camera": "Stop Camera",
     "manual_label": "Manual QR / Location Code",
@@ -478,6 +485,8 @@
     "open_btn": "Open Target",
     "status_idle": "Camera ready. Requires localhost or HTTPS on LAN.",
     "status_scanning": "Scanning for QR & barcodes...",
+    "status_scanning_qr": "Scanning for QR codes...",
+    "status_scanning_barcode": "Scanning for EAN / ISBN barcodes...",
     "status_found": "Detected {code} — opening...",
     "error_camera": "Camera access unavailable in this browser context. Use manual code entry below or HTTPS via Caddy.",
     "error_not_found": "Code not found in database. Please verify the ID."

@@ -18071,11 +18071,16 @@ body.cabinet-fs-modal-open {
 .capture-domain-hint { margin: 4px 0 0; font-size: 0.76rem; color: var(--text-secondary); }
 .capture-domain-status { margin: 0; font-size: 0.82rem; color: var(--cyan); }
 .capture-domain-status.is-error { color: var(--amber); }
-.capture-barcode-reader { margin-top: 8px; max-inline-size: 420px; border-radius: 8px; overflow: hidden; }
+.capture-barcode-reader { position: relative; width: 100%; max-inline-size: 420px; max-height: 220px; aspect-ratio: 16 / 7; margin-top: 8px; border-radius: 0.75rem; overflow: hidden; background: #000; }
 .beaker-scan-viewport { position: relative; width: 100%; background: var(--bg-editor, #0f1117); overflow: hidden; }
-.beaker-scan-video { display: block; width: 100%; height: auto; max-height: 320px; object-fit: cover; }
+.beaker-qr-modal-viewport { aspect-ratio: 4 / 3; min-height: 220px; }
+.beaker-scan-video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .beaker-scan-overlay { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; }
-.beaker-scan-box { width: 85%; height: 28%; border: 2px solid var(--cyan, #38bdf8); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.42); }
+.beaker-scan-box { width: 85%; height: 28%; border: 2px solid var(--cyan, #38bdf8); border-radius: 6px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45); transition: width 160ms ease, height 160ms ease; }
+.beaker-scan-box.is-qr { width: auto; height: 64%; max-width: 64%; aspect-ratio: 1 / 1; }
+.scanner-mode-switch { margin-top: 8px; }
+.scanner-mode-switch .segmented-pill { min-block-size: 32px; padding: 4px 10px; font-size: 0.78rem; }
+body.kiosk-mode .scanner-mode-switch .segmented-pill { min-block-size: 48px; padding: 8px 14px; font-size: 0.88rem; }
 .capture-net-readout { min-inline-size: 80px; font-size: 1.05rem; color: var(--text-bright); }
 .capture-domain-details summary { cursor: pointer; font-size: 0.84rem; color: var(--text-secondary); min-block-size: 32px; }
 .capture-book-preview { display: flex; gap: 12px; align-items: flex-start; }

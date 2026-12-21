@@ -1978,17 +1978,64 @@ document.addEventListener("alpine:init", () => {
   // In-Browser QR & Barcode Scanner Modal Controller (BarcodeDetector + WASM)
   // -----------------------------------------------------------------------
   Alpine.data("qrScannerModal", () => ({
+    mode: "qr",
     scanning: false,
     manualCode: "",
     statusText: window.beakerT("scanner.status_idle"),
     errorText: "",
     qrInstance: null,
 
-    init() {
-      window.addEventListener("open-qr-modal", () => this.openModal());
+    get modalTitle() {
+      return window.beakerT(
+        this.mode === "barcode" ? "scanner.modal_title_barcode" : "scanner.modal_title_qr"
+      );
     },
 
-    openModal() {
+    get modalSubtitle() {
+      return window.beakerT(
+        this.mode === "barcode" ? "scanner.modal_subtitle_barcode" : "scanner.modal_subtitle_qr"
+      );
+    },
+
+    init() {
+      window.addEventListener("open-qr-modal", (event) => this.openModal(event));
+    },
+
+    detectDefaultMode() {
+      if (window.location && window.location.pathname.startsWith("/items/capture")) {
+        const litActive = Boolean(
+          document.querySelector('[data-testid="capture-step1-domain-literature"].is-active')
+        );
+        const filActive = Boolean(
+          document.querySelector('[data-testid="capture-step1-domain-filament"].is-active')
+        );
+        if (litActive || filActive) {
+          return "barcode";
+        }
+      }
+      return "qr";
+    },
+
+    setMode(nextMode) {
+      const normalized = nextMode === "barcode" ? "barcode" : "qr";
+      this.mode = normalized;
+      this.errorText = "";
+      if (this.qrInstance && typeof this.qrInstance.setMode === "function") {
+        this.qrInstance.setMode(normalized);
+      }
+      if (this.scanning) {
+        this.statusText = window.beakerT(
+          normalized === "barcode" ? "scanner.status_scanning_barcode" : "scanner.status_scanning_qr"
+        );
+      }
+    },
+
+    openModal(event) {
+      const requestedMode =
+        event && event.detail && (event.detail.mode === "qr" || event.detail.mode === "barcode")
+          ? event.detail.mode
+          : this.detectDefaultMode();
+      this.setMode(requestedMode);
       const dlg = this.$refs.dialog;
       if (dlg && !dlg.open) {
         dlg.showModal();
@@ -2013,18 +2060,40 @@ document.addEventListener("alpine:init", () => {
       try {
         if (!this.qrInstance) {
           this.qrInstance = window.BeakerScanner.createSession("beaker-qr-reader", {
-            onDetected: async (decodedText) => {
-              await this.resolveCode(decodedText);
+            mode: this.mode,
+            onDetected: async (decodedText, format) => {
+              await this.handleDetected(decodedText, format);
             },
           });
+        } else if (typeof this.qrInstance.setMode === "function") {
+          this.qrInstance.setMode(this.mode);
         }
         this.scanning = true;
-        this.statusText = window.beakerT("scanner.status_scanning");
+        this.statusText = window.beakerT(
+          this.mode === "barcode" ? "scanner.status_scanning_barcode" : "scanner.status_scanning_qr"
+        );
         await this.qrInstance.start();
       } catch (_err) {
         this.scanning = false;
         this.errorText = window.beakerT("scanner.error_camera");
       }
+    },
+
+    async handleDetected(decodedText, format) {
+      if (
+        this.mode === "barcode" &&
+        window.location &&
+        window.location.pathname.startsWith("/items/capture") &&
+        this.detectDefaultMode() === "barcode"
+      ) {
+        this.statusText = window.beakerT("scanner.status_found", { code: decodedText });
+        await this.closeModal();
+        window.dispatchEvent(
+          new CustomEvent("beaker:scanner-barcode", { detail: { code: decodedText, format } })
+        );
+        return;
+      }
+      await this.resolveCode(decodedText);
     },
 
     async stopCamera() {
@@ -2120,6 +2189,14 @@ document.addEventListener("alpine:init", () => {
     init() {
       this.$watch("f.gross_weight_g", () => this.recalcNet());
       this.$watch("f.tare_weight_g", () => this.recalcNet());
+      this._onModalBarcode = (event) => {
+        const code = event && event.detail ? String(event.detail.code || "").trim() : "";
+        const section = this.$el && this.$el.closest('[data-domain-section="filament"]');
+        if (code && section && section.style.display !== "none") {
+          this.lookupEan(code);
+        }
+      };
+      window.addEventListener("beaker:scanner-barcode", this._onModalBarcode);
     },
 
     recalcNet() {
@@ -2242,6 +2319,10 @@ document.addEventListener("alpine:init", () => {
     },
 
     destroy() {
+      if (this._onModalBarcode) {
+        window.removeEventListener("beaker:scanner-barcode", this._onModalBarcode);
+        this._onModalBarcode = null;
+      }
       if (this._coverObjectUrl) {
         URL.revokeObjectURL(this._coverObjectUrl);
         this._coverObjectUrl = null;
@@ -2262,6 +2343,17 @@ document.addEventListener("alpine:init", () => {
     _coverObjectUrl: null,
     coverPasteStatus: "",
     b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "", toc_url: "" },
+
+    init() {
+      this._onModalBarcode = (event) => {
+        const code = event && event.detail ? String(event.detail.code || "").trim() : "";
+        const section = this.$el && this.$el.closest('[data-domain-section="literature"]');
+        if (code && section && section.style.display !== "none") {
+          this.lookupIsbn(code);
+        }
+      };
+      window.addEventListener("beaker:scanner-barcode", this._onModalBarcode);
+    },
 
     _setCoverFile(file) {
       if (!file) return;
@@ -2383,6 +2475,10 @@ document.addEventListener("alpine:init", () => {
     },
 
     destroy() {
+      if (this._onModalBarcode) {
+        window.removeEventListener("beaker:scanner-barcode", this._onModalBarcode);
+        this._onModalBarcode = null;
+      }
       if (this._coverObjectUrl) {
         URL.revokeObjectURL(this._coverObjectUrl);
         this._coverObjectUrl = null;

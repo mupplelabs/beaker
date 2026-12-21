@@ -45,7 +45,29 @@ async def test_barcode_scanner_wasm_mime_and_template_playsinline(
         assert "/static/js/scanner.js" in html
         assert "html5-qrcode" not in html
         assert 'id="beaker-qr-reader"' in html
+        assert 'data-testid="scanner-mode-switch"' in html
+        assert 'data-testid="scanner-mode-qr"' in html
+        assert 'data-testid="scanner-mode-barcode"' in html
         assert "playsinline" in html
+
+        capture_resp = await client.get("/items/capture")
+        assert capture_resp.status_code == 200
+        capture_html = capture_resp.text
+        for reader_id in ("filament-barcode-reader", "literature-barcode-reader"):
+            assert f'id="{reader_id}"' in capture_html
+        assert capture_html.count('class="beaker-scan-overlay"') >= 2
+        assert capture_html.count('class="beaker-scan-box"') >= 2
+
+        css_resp = await client.get("/static/css/beaker.css")
+        assert css_resp.status_code == 200
+        css_text = css_resp.text
+        assert "aspect-ratio: 16 / 7" in css_text
+        assert "max-height: 220px" in css_text
+        assert "object-fit: cover" in css_text
+        assert "pointer-events: none" in css_text
+        assert "rgba(0, 0, 0, 0.45)" in css_text
+        assert ".beaker-scan-box.is-qr" in css_text
+        assert "aspect-ratio: 1 / 1" in css_text
 
     await dispose_engine()
     get_settings.cache_clear()
@@ -75,9 +97,19 @@ def test_scanner_js_no_cdn_and_helper_logic() -> None:
     assert.strictEqual(S.isValidEan13("123456789012"), false);
     assert.strictEqual(S.isValidEan13("978013468599X"), false);
 
-    // 2. Centered 85% x 28% ROI crop rectangle
+    // 2. Centered 85% x 28% ROI crop rectangle (barcode) & centered square (qr)
     const rect = S.computeCropRect(1920, 1080);
     assert.deepStrictEqual(rect, { sx: 144, sy: 389, sw: 1632, sh: 302 });
+    const barcodeRect = S.computeCropRectForMode(1920, 1080, "barcode");
+    assert.deepStrictEqual(barcodeRect, rect);
+    const qrRect = S.computeCropRectForMode(1920, 1080, "qr");
+    assert.strictEqual(qrRect.sw, qrRect.sh);
+    assert.strictEqual(qrRect.sw, Math.round(1080 * 0.64));
+    assert.deepStrictEqual(qrRect, { sx: 615, sy: 195, sw: 691, sh: 691 });
+
+    // 2b. Mode-specific BarcodeDetector formats
+    assert.deepStrictEqual(S.getFormatsForMode("qr"), ["qr_code"]);
+    assert.deepStrictEqual(S.getFormatsForMode("barcode"), ["ean_13", "ean_8"]);
 
     // 3. Consensus tracker: 1-frame QR, 2-frame (<=800ms) 1D, invalid EAN-13 rejected
     const tracker = S.createConsensusTracker(800);

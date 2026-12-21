@@ -471,6 +471,13 @@
   "scanner": {
     "modal_title": "Lagerfach- oder Bauteil-QR scannen",
     "modal_subtitle": "Kamera auf ein BKR:LOC:<id>- oder BKR:ITEM:<id>-Etikett richten oder Code direkt eingeben.",
+    "modal_title_qr": "Lagerfach- oder Bauteil-QR scannen",
+    "modal_subtitle_qr": "Kamera auf einen BKR:LOC- / BKR:ITEM-QR-Code richten oder Code unten eingeben.",
+    "modal_title_barcode": "Barcode / ISBN scannen",
+    "modal_subtitle_barcode": "ISBN- / EAN-Barcode waagerecht im Rahmen ausrichten.",
+    "mode_switch_label": "Scanner-Modus",
+    "mode_qr": "QR",
+    "mode_barcode": "Barcode / ISBN",
     "start_camera": "Kamera starten",
     "stop_camera": "Kamera stoppen",
     "manual_label": "Manueller QR- / Fach-Code",
@@ -478,6 +485,8 @@
     "open_btn": "Ziel öffnen",
     "status_idle": "Kamera bereit. Erfordert localhost oder HTTPS im LAN.",
     "status_scanning": "Scanne nach QR- und Barcodes ...",
+    "status_scanning_qr": "Scanne nach QR-Codes ...",
+    "status_scanning_barcode": "Scanne nach EAN- / ISBN-Barcodes ...",
     "status_found": "{code} erkannt — wird geöffnet ...",
     "error_camera": "Kamerazugriff in diesem Browser-Kontext nicht verfügbar. Bitte Code unten eingeben oder HTTPS (Caddy) nutzen.",
     "error_not_found": "Code wurde in der Datenbank nicht gefunden."

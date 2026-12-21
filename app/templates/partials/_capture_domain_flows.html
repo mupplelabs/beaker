@@ -32,6 +32,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
         </div>
         <div id="filament-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
           <video class="beaker-scan-video" playsinline muted autoplay></video>
+          <div class="beaker-scan-overlay" aria-hidden="true">
+            <div class="beaker-scan-box"></div>
+          </div>
         </div>
       </div>
       <div class="field-group" style="margin-block-end: 6px;">
@@ -177,6 +180,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
         </div>
         <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
           <video class="beaker-scan-video" playsinline muted autoplay></video>
+          <div class="beaker-scan-overlay" aria-hidden="true">
+            <div class="beaker-scan-box"></div>
+          </div>
         </div>
         <p class="capture-domain-hint">{{ t("plugins.literature.capture.scan_hint") }}</p>
       </div>
