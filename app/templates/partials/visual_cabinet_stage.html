@@ -147,15 +147,17 @@
             x-cloak
           >
             <span class="cabinet-callout-title mono" x-text="child.name"></span>
-            <span class="cabinet-callout-meta mono" x-show="child.item_count > 0" x-text="'· ' + child.item_count"></span>
+            <span class="cabinet-callout-code mono" x-text="child.code || ('BKR:LOC:' + child.id)"></span>
+            <span class="cabinet-callout-meta mono" x-text="(child.item_count ?? 0) + ' part(s)'"></span>
             <button
               type="button"
               class="cabinet-callout-icon-btn"
+              x-show="Boolean(child.pbl_mapped)"
               @click.stop="triggerLedTest(child)"
               :title="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
               :aria-label="child.name + ' — ' + '{{ t("locations.cabinet_pbl_test_btn") }}'"
               data-testid="cabinet-pbl-test-btn"
-            >{{ icon("lightbulb", size=13) }}</button>
+            >{{ icon("lightbulb", size=13) }}<span>LED</span></button>
           </div>
         </div>
       </template>
@@ -510,15 +512,16 @@
                   >
                     <span class="cabinet-callout-title mono" x-text="box.name"></span>
                     <span class="cabinet-callout-code mono" x-text="box.childId ? boxCode(box) : '{{ t("locations.cabinet_status_new") }}'"></span>
+                    <span class="cabinet-callout-meta mono" x-show="box.childId" x-text="boxItemCount(box) + ' part(s)'"></span>
 
-                    <template x-if="box.childId">
+                    <template x-if="box.childId && isBoxPblMapped(box)">
                       <button
                         type="button"
                         class="cabinet-callout-icon-btn"
                         @click.stop="triggerLedTestById(box.childId)"
                         title="{{ t('locations.cabinet_pbl_test_btn') }}"
                         aria-label="{{ t('locations.cabinet_pbl_test_btn') }}"
-                      >{{ icon("lightbulb", size=13) }}</button>
+                      >{{ icon("lightbulb", size=13) }}<span>LED</span></button>
                     </template>
 
                     {% if can('location:manage') %}

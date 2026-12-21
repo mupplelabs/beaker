@@ -13906,14 +13906,24 @@ body.cabinet-fs-modal-open {
   z-index: 14;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
+  gap: 6px;
+  padding: 4px 8px;
   border-radius: 6px;
-  background: rgba(9, 14, 26, 0.95);
-  border: 1px solid var(--cyan);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  line-height: 1.35;
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  border: 1px solid var(--border-faint, #e2e8f0);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+  opacity: 1;
   white-space: nowrap;
-  pointer-events: auto;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .cabinet-floating-callout {
+  background: var(--bg-surface, #1e293b);
+  color: var(--text-primary, #f8fafc);
+  border: 1px solid var(--border-faint, #334155);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
 }
 
 .cabinet-floating-callout.is-above {
@@ -13929,29 +13939,39 @@ body.cabinet-fs-modal-open {
 }
 
 .cabinet-callout-title {
-  font-size: 0.73rem;
+  font-size: 0.74rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--text-primary);
   max-inline-size: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.cabinet-callout-code,
+.cabinet-callout-code {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
 .cabinet-callout-meta {
-  font-size: 0.67rem;
+  font-size: 0.68rem;
+  font-weight: 600;
   color: var(--cyan);
 }
 
 .cabinet-callout-icon-btn {
   appearance: none;
-  min-inline-size: 26px;
-  min-block-size: 26px;
-  padding: 3px;
+  pointer-events: auto;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 2px 6px;
+  gap: 4px;
   border-radius: 4px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(30, 41, 59, 0.85);
-  color: var(--text-bright);
+  border: 1px solid var(--border-faint);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;

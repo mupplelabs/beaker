@@ -9963,6 +9963,18 @@ document.addEventListener("alpine:init", () => {
         return (ch && ch.code) || `BKR:LOC:${box.childId}`;
       },
 
+      boxItemCount(box) {
+        if (!box || !box.childId) return 0;
+        const ch = this.editorChildren.find((c) => Number(c.id) === Number(box.childId));
+        return Number(ch && ch.item_count) || 0;
+      },
+
+      isBoxPblMapped(box) {
+        if (!box || !box.childId) return false;
+        const ch = this.editorChildren.find((c) => Number(c.id) === Number(box.childId));
+        return Boolean(ch && ch.pbl_mapped);
+      },
+
       boxScreenSize(bbox, isFs = false) {
         if (!bbox) return { w: 0, h: 0 };
         const m = isFs ? this.fsMetrics : this.previewMetrics;
