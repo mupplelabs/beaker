@@ -260,6 +260,11 @@
       overlay.className = "beaker-scan-overlay";
       const box = document.createElement("div");
       box.className = "beaker-scan-box";
+      for (const pos of ["is-tl", "is-tr", "is-bl", "is-br"]) {
+        const corner = document.createElement("span");
+        corner.className = `beaker-scan-corner ${pos}`;
+        box.appendChild(corner);
+      }
       overlay.appendChild(box);
       containerEl.appendChild(overlay);
     }

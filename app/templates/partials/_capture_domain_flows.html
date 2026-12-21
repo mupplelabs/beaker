@@ -33,7 +33,12 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
         <div id="filament-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
           <video class="beaker-scan-video" playsinline muted autoplay></video>
           <div class="beaker-scan-overlay" aria-hidden="true">
-            <div class="beaker-scan-box"></div>
+            <div class="beaker-scan-box">
+              <span class="beaker-scan-corner is-tl"></span>
+              <span class="beaker-scan-corner is-tr"></span>
+              <span class="beaker-scan-corner is-bl"></span>
+              <span class="beaker-scan-corner is-br"></span>
+            </div>
           </div>
         </div>
       </div>
@@ -181,7 +186,12 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
         <div id="literature-barcode-reader" class="capture-barcode-reader beaker-scan-viewport" x-show="cameraActive" x-cloak>
           <video class="beaker-scan-video" playsinline muted autoplay></video>
           <div class="beaker-scan-overlay" aria-hidden="true">
-            <div class="beaker-scan-box"></div>
+            <div class="beaker-scan-box">
+              <span class="beaker-scan-corner is-tl"></span>
+              <span class="beaker-scan-corner is-tr"></span>
+              <span class="beaker-scan-corner is-bl"></span>
+              <span class="beaker-scan-corner is-br"></span>
+            </div>
           </div>
         </div>
         <p class="capture-domain-hint">{{ t("plugins.literature.capture.scan_hint") }}</p>

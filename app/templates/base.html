@@ -884,7 +884,7 @@
        Global QR Scanner Modal (<dialog>, triggered via 'open-qr-modal' event)
        ======================================================================= -->
   <div x-data="qrScannerModal()" class="no-print">
-    <dialog x-ref="dialog" class="kiosk-dialog" aria-labelledby="qr-modal-title" @close="stopCamera()">
+    <dialog x-ref="dialog" class="kiosk-dialog scanner-dialog" aria-labelledby="qr-modal-title" @close="stopCamera()">
       <div class="dialog-header">
         <div>
           <h2 id="qr-modal-title" style="margin: 0; font-size: 1.15rem; color: var(--text-bright);" x-text="modalTitle">
@@ -929,11 +929,19 @@
           id="beaker-qr-reader"
           class="beaker-scan-viewport beaker-qr-modal-viewport"
           :data-scan-mode="mode"
-          style="width: 100%; max-width: 420px; margin: 0 auto 14px; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-editor);"
+          :class="{ 'is-scanning': scanning }"
         >
           <video class="beaker-scan-video" playsinline muted autoplay></video>
+          <div class="beaker-scan-idle" x-show="!scanning" aria-hidden="true">
+            {{ icon("camera", size=34) }}
+          </div>
           <div class="beaker-scan-overlay" aria-hidden="true">
-            <div class="beaker-scan-box" :class="{ 'is-qr': mode === 'qr' }"></div>
+            <div class="beaker-scan-box" :class="{ 'is-qr': mode === 'qr' }">
+              <span class="beaker-scan-corner is-tl"></span>
+              <span class="beaker-scan-corner is-tr"></span>
+              <span class="beaker-scan-corner is-bl"></span>
+              <span class="beaker-scan-corner is-br"></span>
+            </div>
           </div>
         </div>
 

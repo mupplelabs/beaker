@@ -8,20 +8,28 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.config import get_settings
-from app.database import dispose_engine, init_db
+from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.main import create_app
+from app.services import AiJobService, AuthService
 
 
 @pytest.mark.asyncio
 async def test_barcode_scanner_wasm_mime_and_template_playsinline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    db_path = tmp_path / "beaker_scanner_test.db"
-    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "beaker_scanner_test.db"
+    db_url = f"sqlite+aiosqlite:///{db_path}"
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("DATABASE_URL", db_url)
     monkeypatch.setenv("AUTH_MODE", "disabled")
     get_settings.cache_clear()
-    await dispose_engine()
+    await AiJobService.clear_all_jobs()
+    await configure_engine(db_url)
     await init_db()
+    factory = get_session_factory()
+    async with factory() as session:
+        await AuthService.bootstrap_defaults(session)
 
     app = create_app()
     transport = ASGITransport(app=app)
@@ -62,13 +70,14 @@ async def test_barcode_scanner_wasm_mime_and_template_playsinline(
         assert css_resp.status_code == 200
         css_text = css_resp.text
         assert "aspect-ratio: 16 / 7" in css_text
-        assert "max-height: 220px" in css_text
+        assert "max-height: 200px" in css_text
         assert "object-fit: cover" in css_text
         assert "pointer-events: none" in css_text
         assert "rgba(0, 0, 0, 0.45)" in css_text
         assert ".beaker-scan-box.is-qr" in css_text
         assert "aspect-ratio: 1 / 1" in css_text
 
+    await AiJobService.clear_all_jobs()
     await dispose_engine()
     get_settings.cache_clear()
 
