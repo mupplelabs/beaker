@@ -1107,8 +1107,9 @@ class InventoryService:
     @staticmethod
     async def list_categories(session: AsyncSession, plugin_type: str | None = None) -> list[Category]:
         stmt = select(Category)
-        if plugin_type:
-            stmt = stmt.where(or_(Category.plugin_type == plugin_type, Category.plugin_type.is_(None)))
+        if plugin_type and plugin_type.strip():
+            norm_plugin = plugin_type.strip().lower()
+            stmt = stmt.where(func.lower(Category.plugin_type) == norm_plugin)
         stmt = stmt.order_by(Category.parent_id.is_not(None), Category.name_en, Category.slug)
         return list((await session.execute(stmt)).scalars().all())
 
@@ -1118,8 +1119,9 @@ class InventoryService:
         session: AsyncSession,
         *,
         locale: str = "en",
+        plugin_type: str | None = None,
     ) -> dict[int, list[str]]:
-        cats = await cls.list_categories(session)
+        cats = await cls.list_categories(session, plugin_type=plugin_type)
         by_id = {c.id: c for c in cats if c.id is not None}
         paths: dict[int, list[str]] = {}
         for cat_id in by_id:
@@ -1192,7 +1194,7 @@ class InventoryService:
         clean = [p.strip() for p in path_parts if p and p.strip()]
         if not clean and not category_slug:
             return None
-        cats = await cls.list_categories(session)
+        cats = await cls.list_categories(session, plugin_type=plugin_type)
         resolution = CategoryResolverService.resolve_llm_category(
             cats,
             category_slug=category_slug,
@@ -1219,7 +1221,13 @@ class InventoryService:
         if not clean:
             return None
 
-        cats = await cls.list_categories(session)
+        norm_plugin = (plugin_type or "electronics").strip().lower()
+        all_cats = await cls.list_categories(session)
+        cats = [
+            c
+            for c in all_cats
+            if (c.plugin_type or "electronics").strip().lower() == norm_plugin
+        ]
         if not strict_hierarchy:
             resolution = CategoryResolverService.resolve_llm_category(
                 cats,
@@ -1227,12 +1235,12 @@ class InventoryService:
                 category_path=clean,
                 suggested_category_en=suggested_category_en,
                 suggested_category_de=suggested_category_de,
-                plugin_type=plugin_type,
+                plugin_type=norm_plugin,
             )
             if not resolution.is_new_category and resolution.matched_category is not None:
                 return resolution.matched_category
 
-        taken_slugs = {c.slug.strip().lower() for c in cats if c.slug and c.slug.strip()}
+        taken_slugs = {c.slug.strip().lower() for c in all_cats if c.slug and c.slug.strip()}
         parent_cat: Category | None = None
         current: Category | None = None
 
@@ -1243,7 +1251,7 @@ class InventoryService:
                 c
                 for c in cats
                 if c.parent_id == parent_id
-                and (not plugin_type or (c.plugin_type or plugin_type) == plugin_type or parent_id is not None)
+                and (c.plugin_type or "electronics").strip().lower() == norm_plugin
             ]
 
             found: Category | None = None
@@ -1620,6 +1628,37 @@ class InventoryService:
     # ------------------------------------------------------------------
     # Items & Multi-Location Stock
     # ------------------------------------------------------------------
+    @staticmethod
+    async def _validate_category_domain(
+        session: AsyncSession,
+        *,
+        plugin_type: str,
+        category_id: int | None = None,
+        category_slug: str | None = None,
+    ) -> None:
+        norm_plugin = (plugin_type or "electronics").strip().lower()
+        if category_id is not None:
+            cat = await session.get(Category, category_id)
+            if cat is None:
+                raise ValueError(f"Category {category_id} not found.")
+            cat_domain = (cat.plugin_type or "electronics").strip().lower()
+            if cat_domain != norm_plugin:
+                raise ValueError(
+                    f"Category '{cat.slug}' belongs to domain '{cat_domain}', not '{norm_plugin}'."
+                )
+        if category_slug and category_slug.strip():
+            slug_cat = (
+                await session.execute(
+                    select(Category).where(func.lower(Category.slug) == category_slug.strip().lower())
+                )
+            ).scalar_one_or_none()
+            if slug_cat is not None:
+                cat_domain = (slug_cat.plugin_type or "electronics").strip().lower()
+                if cat_domain != norm_plugin:
+                    raise ValueError(
+                        f"Category '{slug_cat.slug}' belongs to domain '{cat_domain}', not '{norm_plugin}'."
+                    )
+
     @classmethod
     async def create_item(
         cls,
@@ -1645,6 +1684,12 @@ class InventoryService:
         crop_image_path: str | None = None,
         preview_mode: ItemPreviewMode = ItemPreviewMode.FOOTPRINT,
     ) -> Item:
+        await cls._validate_category_domain(
+            session,
+            plugin_type=plugin_type,
+            category_id=category_id,
+            category_slug=category_slug,
+        )
         resolved_cat_id = category_id
         if resolved_cat_id is None and (category_path or category_slug):
             existing_id = await cls.category_path_exists(
@@ -1744,6 +1789,12 @@ class InventoryService:
         item = await session.get(Item, item_id)
         if item is None:
             raise ValueError(f"Item {item_id} not found.")
+        await cls._validate_category_domain(
+            session,
+            plugin_type=item.plugin_type or "electronics",
+            category_id=category_id,
+            category_slug=category_slug,
+        )
         clean_name = (name or "").strip()
         if not clean_name:
             raise ValueError("Component name must not be empty.")

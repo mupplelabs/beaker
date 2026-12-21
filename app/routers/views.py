@@ -1043,7 +1043,11 @@ async def inventory_master_view(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    cat_paths = await InventoryService.build_category_paths(
+        session,
+        locale=locale,
+        plugin_type=clean_domain,
+    )
     t_domain = get_i18n_service().make_translator(locale)
     plugin_table_columns = get_plugin_loader_service().get_table_columns(
         clean_domain,
@@ -3492,17 +3496,11 @@ async def update_item_form(
     request: Request,
     name: str = Form(...),
     description: str = Form(default=""),
+    category_id: str = Form(default=""),
     category_path_str: str = Form(default=""),
     approve_new_category: str = Form(default="true"),
-    unit: str = Form(default="pcs"),
-    min_quantity: float = Form(default=0.0),
-    attr_value: str = Form(default=""),
-    attr_footprint: str = Form(default=""),
-    attr_package: str = Form(default=""),
-    attr_mpn: str = Form(default=""),
-    attr_manufacturer: str = Form(default=""),
-    attr_voltage: str = Form(default=""),
-    attr_datasheet_url: str = Form(default=""),
+    unit: str | None = Form(default=None),
+    min_quantity: str = Form(default=""),
     preview_mode: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
@@ -3511,7 +3509,12 @@ async def update_item_form(
     ),
 ) -> Response:
     await _enforce_view_item_write(session, current_user, item_id)
+    existing_item = await session.get(Item, item_id)
+    if existing_item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+
     form_data = await request.form()
+    cat_int = int(category_id) if category_id.strip().isdigit() else None
     cat_parts = [
         p.strip()
         for p in category_path_str.replace("›", ">").replace("/", ">").split(">")
@@ -3522,20 +3525,49 @@ async def update_item_form(
         and current_user.has_permission("ai:approve_category")
     )
     img_path = await _save_upload(photo, prefix=f"item{item_id}")
-    attrs: dict[str, Any] = {
-        "value": attr_value.strip(),
-        "footprint": attr_footprint.strip(),
-        "package": attr_package.strip(),
-        "mpn": attr_mpn.strip(),
-        "manufacturer": attr_manufacturer.strip(),
-        "voltage": attr_voltage.strip(),
-        "datasheet_url": attr_datasheet_url.strip(),
-    }
+    eff_domain = (existing_item.plugin_type or "electronics").strip().lower()
+    attrs: dict[str, Any] = {}
     for k, v in form_data.items():
         if k.startswith("attr_") and isinstance(v, str):
             sub_key = k.removeprefix("attr_")
-            if sub_key not in attrs or v.strip():
-                attrs[sub_key] = v.strip()
+            val = v.strip()
+            if eff_domain == "literature" and sub_key == "pages" and val.isdigit():
+                attrs[sub_key] = int(val)
+            elif eff_domain == "filament" and sub_key in ("diameter_mm", "tare_weight_g", "gross_weight_g", "net_weight_g") and val:
+                try:
+                    attrs[sub_key] = float(val.replace(",", "."))
+                except ValueError:
+                    attrs[sub_key] = val
+            else:
+                attrs[sub_key] = val
+
+    if eff_domain == "literature" and "lent_to_user_id" in form_data:
+        raw_lent = str(form_data.get("lent_to_user_id") or "").strip()
+        if raw_lent == "":
+            existing_item.lent_to_user_id = None
+        elif raw_lent.isdigit():
+            existing_item.lent_to_user_id = int(raw_lent)
+
+    if eff_domain == "fasteners" and "fill_level" in form_data:
+        raw_fill = str(form_data.get("fill_level") or "").strip().upper()
+        if raw_fill in ("FULL", "MEDIUM", "LOW", "EMPTY"):
+            stock_row = (
+                await session.execute(
+                    select(ItemStock).where(ItemStock.item_id == item_id).order_by(ItemStock.id.asc())
+                )
+            ).scalars().first()
+            if stock_row is not None:
+                stock_row.fill_level = FillLevel(raw_fill)
+            else:
+                attrs["fill_level"] = raw_fill
+
+    parsed_min_qty = existing_item.min_quantity
+    if min_quantity.strip():
+        try:
+            parsed_min_qty = max(0.0, float(min_quantity.replace(",", ".")))
+        except ValueError:
+            pass
+    eff_unit = unit.strip() if (unit is not None and unit.strip()) else existing_item.unit
 
     parsed_pm: ItemPreviewMode | None = None
     if preview_mode.strip().upper() in ("FOOTPRINT", "CROP", "UPLOAD"):
@@ -3547,10 +3579,11 @@ async def update_item_form(
             item_id,
             name=name,
             description=description,
-            category_path=cat_parts,
+            category_id=cat_int,
+            category_path=cat_parts if (cat_int is None and category_path_str.strip()) else None,
             allow_create_category=can_approve,
-            unit=unit,
-            min_quantity=min_quantity,
+            unit=eff_unit,
+            min_quantity=parsed_min_qty,
             attributes=attrs,
             image_path=img_path,
             preview_mode=parsed_pm,
@@ -3590,7 +3623,11 @@ async def item_detail_view(
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
-    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+    cat_paths = await InventoryService.build_category_paths(
+        session,
+        locale=locale,
+        plugin_type=summary.item.plugin_type,
+    )
     category_path = await InventoryService.resolve_category_chain(
         session,
         summary.item.category_id,
@@ -3667,6 +3704,9 @@ async def item_detail_view(
         can_write_wiki=can_write_wiki,
         stock_spotlights=stock_spotlights,
         primary_spotlight=primary_spotlight,
+        user_names=(
+            await _active_user_names(session) if summary.item.plugin_type == "literature" else {}
+        ),
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
 

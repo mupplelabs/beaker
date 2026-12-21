@@ -566,10 +566,8 @@ class CategoryResolverService:
         domain_cats = [
             c
             for c in categories
-            if c.id is not None and (not plugin_type or (c.plugin_type or "electronics") == plugin_type)
+            if c.id is not None and (not plugin_type or (c.plugin_type or "electronics").strip().lower() == plugin_type.strip().lower())
         ]
-        if not domain_cats:
-            domain_cats = [c for c in categories if c.id is not None]
 
         by_id: dict[int, Category] = {c.id: c for c in domain_cats if c.id is not None}
         by_slug: dict[str, Category] = {

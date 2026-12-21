@@ -1,0 +1,13 @@
+<div class="field-group">
+  <label for="detail-edit-cat-{{ item.id }}">{{ t("inventory.col_category") }}</label>
+  <select id="detail-edit-cat-{{ item.id }}" name="category_id">
+    <option value="">{{ t("item.category_select_placeholder") }}</option>
+    {% if cat_paths is defined and cat_paths %}
+      {% for cid, parts in cat_paths.items() | sort(attribute='1') %}
+        <option value="{{ cid }}" {% if item.category_id == cid %}selected{% endif %}>
+          {{ parts | join(" › ") }}
+        </option>
+      {% endfor %}
+    {% endif %}
+  </select>
+</div>

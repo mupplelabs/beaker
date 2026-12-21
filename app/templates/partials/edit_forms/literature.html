@@ -1,0 +1,131 @@
+<div class="field-group">
+  <label for="detail-edit-name-{{ item.id }}">{{ t("plugins.literature.field_title") }} *</label>
+  <input
+    type="text"
+    x-ref="detailNameInput"
+    id="detail-edit-name-{{ item.id }}"
+    name="name"
+    required
+    value="{{ item.name }}"
+  >
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-desc-{{ item.id }}">{{ t("plugins.literature.field_blurb") }}</label>
+  <textarea
+    id="detail-edit-desc-{{ item.id }}"
+    name="description"
+    rows="3"
+  >{{ item.description or attrs.get('summary') or attrs.get('short_description') or '' }}</textarea>
+</div>
+
+{% include "partials/edit_forms/_category_select.html" %}
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-isbn-{{ item.id }}">{{ t("plugins.literature.attributes.isbn") }}</label>
+    <input
+      type="text"
+      id="detail-edit-isbn-{{ item.id }}"
+      name="attr_isbn"
+      value="{{ attrs.get('isbn', '') }}"
+      class="mono"
+      autocorrect="off"
+      spellcheck="false"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-author-{{ item.id }}">{{ t("plugins.literature.attributes.author") }}</label>
+    <input
+      type="text"
+      id="detail-edit-author-{{ item.id }}"
+      name="attr_author"
+      value="{{ attrs.get('author', '') }}"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-publisher-{{ item.id }}">{{ t("plugins.literature.attributes.publisher") }}</label>
+    <input
+      type="text"
+      id="detail-edit-publisher-{{ item.id }}"
+      name="attr_publisher"
+      value="{{ attrs.get('publisher', '') }}"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-year-{{ item.id }}">{{ t("plugins.literature.attributes.year") }}</label>
+    <input
+      type="text"
+      id="detail-edit-year-{{ item.id }}"
+      name="attr_year"
+      value="{{ attrs.get('year', '') }}"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-edition-{{ item.id }}">{{ t("plugins.literature.attributes.edition") }}</label>
+    <input
+      type="text"
+      id="detail-edit-edition-{{ item.id }}"
+      name="attr_edition"
+      value="{{ attrs.get('edition', '') }}"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-lang-{{ item.id }}">{{ t("plugins.literature.attributes.language") }}</label>
+    <input
+      type="text"
+      id="detail-edit-lang-{{ item.id }}"
+      name="attr_language"
+      value="{{ attrs.get('language', '') }}"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-pages-{{ item.id }}">{{ t("plugins.literature.attributes.pages") }}</label>
+    <input
+      type="number"
+      min="1"
+      step="1"
+      id="detail-edit-pages-{{ item.id }}"
+      name="attr_pages"
+      value="{{ attrs.get('pages', '') }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-lent-{{ item.id }}">{{ t("plugins.literature.field_lending_status") }}</label>
+    <select id="detail-edit-lent-{{ item.id }}" name="lent_to_user_id">
+      <option value="" {% if not item.lent_to_user_id %}selected{% endif %}>{{ t("plugins.literature.on_shelf") }}</option>
+      {% if user_names is defined and user_names %}
+        {% for uid, uname in user_names.items() %}
+          <option value="{{ uid }}" {% if item.lent_to_user_id == uid %}selected{% endif %}>
+            {{ t("plugins.literature.lent_to", name=uname) }}
+          </option>
+        {% endfor %}
+      {% elif item.lent_to_user_id %}
+        <option value="{{ item.lent_to_user_id }}" selected>{{ t("plugins.literature.lent_to", name="#" ~ item.lent_to_user_id) }}</option>
+      {% endif %}
+    </select>
+  </div>
+</div>
+
+<div class="field-group" style="margin-block-end: 14px;">
+  <label for="detail-edit-photo-{{ item.id }}">
+    {{ t("plugins.literature.field_cover_replace") if item.image_path else t("plugins.literature.field_cover") }}
+  </label>
+  <input
+    type="file"
+    id="detail-edit-photo-{{ item.id }}"
+    name="photo"
+    accept="image/*"
+  >
+</div>

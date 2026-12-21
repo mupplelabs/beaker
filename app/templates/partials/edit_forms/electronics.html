@@ -1,0 +1,152 @@
+<div class="field-group">
+  <label for="detail-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
+  <input
+    type="text"
+    x-ref="detailNameInput"
+    id="detail-edit-name-{{ item.id }}"
+    name="name"
+    required
+    value="{{ item.name }}"
+  >
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
+  <input
+    type="text"
+    id="detail-edit-desc-{{ item.id }}"
+    name="description"
+    value="{{ item.description or '' }}"
+  >
+</div>
+
+{% include "partials/edit_forms/_category_select.html" %}
+
+{% set cur_pm_edit = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
+<div class="field-group">
+  <label for="detail-edit-pm-{{ item.id }}">{{ t("preview_mode.label") }}</label>
+  <select id="detail-edit-pm-{{ item.id }}" name="preview_mode">
+    <option value="FOOTPRINT" {% if cur_pm_edit == "FOOTPRINT" %}selected{% endif %}>{{ t("preview_mode.FOOTPRINT") }}</option>
+    <option value="CROP" {% if cur_pm_edit == "CROP" %}selected{% endif %}>{{ t("preview_mode.CROP") }}</option>
+    <option value="UPLOAD" {% if cur_pm_edit == "UPLOAD" %}selected{% endif %}>{{ t("preview_mode.UPLOAD") }}</option>
+  </select>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-min-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
+    <input
+      type="number"
+      inputmode="decimal"
+      step="any"
+      min="0"
+      id="detail-edit-min-{{ item.id }}"
+      name="min_quantity"
+      value="{{ item.min_quantity | qty }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
+    <input
+      type="text"
+      id="detail-edit-unit-{{ item.id }}"
+      name="unit"
+      value="{{ item.unit }}"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-val-{{ item.id }}">{{ t("capture.field_value") }}</label>
+    <input
+      type="text"
+      id="detail-edit-val-{{ item.id }}"
+      name="attr_value"
+      value="{{ attrs.get('value', '') }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-pkg-{{ item.id }}">{{ t("capture.field_package") }}</label>
+    <input
+      type="text"
+      id="detail-edit-pkg-{{ item.id }}"
+      name="attr_package"
+      value="{{ attrs.get('package', '') }}"
+      class="mono"
+      autocorrect="off"
+      spellcheck="false"
+    >
+  </div>
+</div>
+
+{% with
+  fp_input_id="detail-edit-fp-" ~ item.id,
+  fp_initial_val=attrs.get("footprint", ""),
+  fp_initial_img=(fp_resolved.get("image_url", "") if fp_resolved else ""),
+  fp_initial_lib=(fp_resolved.get("library", "") if fp_resolved else "")
+%}
+  {% include "partials/footprint_picker_field.html" %}
+{% endwith %}
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-mpn-{{ item.id }}">{{ t("capture.field_mpn") }}</label>
+    <input
+      type="text"
+      id="detail-edit-mpn-{{ item.id }}"
+      name="attr_mpn"
+      value="{{ attrs.get('mpn', '') }}"
+      class="mono"
+      autocorrect="off"
+      spellcheck="false"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-mfr-{{ item.id }}">{{ t("capture.field_manufacturer") }}</label>
+    <input
+      type="text"
+      id="detail-edit-mfr-{{ item.id }}"
+      name="attr_manufacturer"
+      value="{{ attrs.get('manufacturer', '') }}"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-volt-{{ item.id }}">{{ t("capture.field_voltage") }}</label>
+    <input
+      type="text"
+      id="detail-edit-volt-{{ item.id }}"
+      name="attr_voltage"
+      value="{{ attrs.get('voltage', '') }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-ds-{{ item.id }}">{{ t("capture.field_datasheet") }}</label>
+    <input
+      type="url"
+      id="detail-edit-ds-{{ item.id }}"
+      name="attr_datasheet_url"
+      value="{{ attrs.get('datasheet_url', '') }}"
+      placeholder="https://..."
+    >
+  </div>
+</div>
+
+<div class="field-group" style="margin-block-end: 14px;">
+  <label for="detail-edit-photo-{{ item.id }}">
+    {{ t("capture.field_photo_replace") if item.image_path else t("capture.field_photo") }}
+  </label>
+  <input
+    type="file"
+    id="detail-edit-photo-{{ item.id }}"
+    name="photo"
+    accept="image/*"
+  >
+</div>

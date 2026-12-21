@@ -1,0 +1,165 @@
+<div class="field-group">
+  <label for="detail-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
+  <input
+    type="text"
+    x-ref="detailNameInput"
+    id="detail-edit-name-{{ item.id }}"
+    name="name"
+    required
+    value="{{ item.name }}"
+  >
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
+  <input
+    type="text"
+    id="detail-edit-desc-{{ item.id }}"
+    name="description"
+    value="{{ item.description or '' }}"
+  >
+</div>
+
+{% include "partials/edit_forms/_category_select.html" %}
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-mat-{{ item.id }}">{{ t("plugins.filament.attributes.material") }}</label>
+    <input
+      type="text"
+      id="detail-edit-mat-{{ item.id }}"
+      name="attr_material"
+      list="filament-materials-list-{{ item.id }}"
+      value="{{ attrs.get('material', '') }}"
+      class="mono"
+    >
+    <datalist id="filament-materials-list-{{ item.id }}">
+      {% for mat in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}
+        <option value="{{ mat }}"></option>
+      {% endfor %}
+    </datalist>
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-brand-{{ item.id }}">{{ t("plugins.filament.attributes.brand") }}</label>
+    <input
+      type="text"
+      id="detail-edit-brand-{{ item.id }}"
+      name="attr_brand"
+      value="{{ attrs.get('brand', '') }}"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-color-name-{{ item.id }}">{{ t("plugins.filament.attributes.color_name") }}</label>
+    <input
+      type="text"
+      id="detail-edit-color-name-{{ item.id }}"
+      name="attr_color_name"
+      value="{{ attrs.get('color_name', '') }}"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-color-hex-{{ item.id }}">{{ t("plugins.filament.attributes.color_hex") }}</label>
+    <input
+      type="text"
+      id="detail-edit-color-hex-{{ item.id }}"
+      name="attr_color_hex"
+      value="{{ attrs.get('color_hex', '') }}"
+      placeholder="#RRGGBB"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-dia-{{ item.id }}">{{ t("plugins.filament.attributes.diameter_mm") }}</label>
+    <input
+      type="number"
+      step="0.05"
+      min="0.5"
+      id="detail-edit-dia-{{ item.id }}"
+      name="attr_diameter_mm"
+      value="{{ attrs.get('diameter_mm', 1.75) }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-tare-{{ item.id }}">{{ t("plugins.filament.attributes.tare_weight_g") }}</label>
+    <input
+      type="number"
+      step="any"
+      min="0"
+      id="detail-edit-tare-{{ item.id }}"
+      name="attr_tare_weight_g"
+      value="{{ attrs.get('tare_weight_g', '') }}"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-gross-{{ item.id }}">{{ t("plugins.filament.attributes.gross_weight_g") }}</label>
+    <input
+      type="number"
+      step="any"
+      min="0"
+      id="detail-edit-gross-{{ item.id }}"
+      name="attr_gross_weight_g"
+      value="{{ attrs.get('gross_weight_g', '') }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-net-{{ item.id }}">{{ t("plugins.filament.attributes.net_weight_g") }}</label>
+    <input
+      type="number"
+      step="any"
+      min="0"
+      id="detail-edit-net-{{ item.id }}"
+      name="attr_net_weight_g"
+      value="{{ attrs.get('net_weight_g', '') }}"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-nozzle-{{ item.id }}">{{ t("plugins.filament.attributes.temp_nozzle") }}</label>
+    <input
+      type="text"
+      id="detail-edit-nozzle-{{ item.id }}"
+      name="attr_temp_nozzle"
+      value="{{ attrs.get('temp_nozzle', '') }}"
+      placeholder="200-220"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-bed-{{ item.id }}">{{ t("plugins.filament.attributes.temp_bed") }}</label>
+    <input
+      type="text"
+      id="detail-edit-bed-{{ item.id }}"
+      name="attr_temp_bed"
+      value="{{ attrs.get('temp_bed', '') }}"
+      placeholder="60"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-group" style="margin-block-end: 14px;">
+  <label for="detail-edit-photo-{{ item.id }}">
+    {{ t("capture.field_photo_replace") if item.image_path else t("capture.field_photo") }}
+  </label>
+  <input
+    type="file"
+    id="detail-edit-photo-{{ item.id }}"
+    name="photo"
+    accept="image/*"
+  >
+</div>

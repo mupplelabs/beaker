@@ -782,28 +782,31 @@ async def create_item_api(
             w=max(0.02, xmax - xmin),
             h=max(0.02, ymax - ymin),
         )
-    item = await InventoryService.create_item(
-        session,
-        name=body.name,
-        user_id=current_user.id,
-        plugin_type=eff_plugin,
-        description=body.description,
-        category_id=body.category_id,
-        category_slug=body.category_slug,
-        category_path=body.category_path,
-        suggested_category_en=body.suggested_category_en,
-        suggested_category_de=body.suggested_category_de,
-        allow_create_category=can_approve_cat,
-        unit=body.unit,
-        min_quantity=body.min_quantity,
-        storage_location_id=body.storage_location_id,
-        initial_quantity=body.initial_quantity,
-        fill_level=body.fill_level,
-        attributes=body.attributes,
-        image_path=final_image_path,
-        crop_image_path=crop_path,
-        preview_mode=body.preview_mode,
-    )
+    try:
+        item = await InventoryService.create_item(
+            session,
+            name=body.name,
+            user_id=current_user.id,
+            plugin_type=eff_plugin,
+            description=body.description,
+            category_id=body.category_id,
+            category_slug=body.category_slug,
+            category_path=body.category_path,
+            suggested_category_en=body.suggested_category_en,
+            suggested_category_de=body.suggested_category_de,
+            allow_create_category=can_approve_cat,
+            unit=body.unit,
+            min_quantity=body.min_quantity,
+            storage_location_id=body.storage_location_id,
+            initial_quantity=body.initial_quantity,
+            fill_level=body.fill_level,
+            attributes=body.attributes,
+            image_path=final_image_path,
+            crop_image_path=crop_path,
+            preview_mode=body.preview_mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     summary = await InventoryService.get_item_summary(session, item.id or 0)
 
     eff_partlens = await SettingsService.get_effective_partlens_config(session)
@@ -851,6 +854,7 @@ async def create_item_api(
 
 
 @router.put("/items/{item_id}")
+@router.patch("/items/{item_id}")
 async def update_item_api(
     item_id: int,
     body: ItemUpdateRequest,
