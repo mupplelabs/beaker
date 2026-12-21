@@ -185,9 +185,9 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
     </div>
 
     <form id="capture-literature-form" class="capture-domain-flow-step" action="/items/capture/literature" method="POST"
-      enctype="multipart/form-data" x-show="found || manualOpen" x-cloak>
+      enctype="multipart/form-data" x-show="found || manualOpen" x-cloak @paste="onCoverPaste($event)">
       <div class="capture-domain-flow-label">2 · {{ t("plugins.literature.capture.preview_title") }}</div>
-      <div class="capture-book-preview" x-show="found" x-cloak>
+      <div class="capture-book-preview" x-show="found || b.cover_url || b.isbn" x-cloak>
         <template x-if="b.cover_url">
           <img :src="b.cover_url" alt="" class="capture-book-cover" loading="lazy">
         </template>
@@ -197,7 +197,7 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
             x-text="[b.author, b.publisher, b.year].filter(Boolean).join(' · ')"></span>
           <span class="mono" style="display: block; font-size: 0.76rem; color: var(--text-secondary);"
             x-text="b.isbn + (b.pages ? ' · ' + b.pages + ' S.' : '')"></span>
-          <template x-if="b.isbn && (!b.cover_url || !b.summary || !b.short_description || !b.publisher || !b.author)">
+          <template x-if="b.isbn">
             <a
               :href="'https://isbnsearch.org/isbn/' + encodeURIComponent(b.isbn)"
               target="_blank"
@@ -209,6 +209,21 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
               <span>{{ t("plugins.literature.isbnsearch_link") }}</span>
             </a>
           </template>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center;">
+            <input type="file" id="literature-cover-file" name="photo" accept="image/*"
+              x-ref="coverFileInput" @change="onCoverFileChange($event)" style="display: none;">
+            <button type="button" class="btn btn-sm" data-testid="literature-cover-upload-btn"
+              @click="$refs.coverFileInput && $refs.coverFileInput.click()">
+              {{ icon("upload", size=13) }}
+              <span>{{ t("plugins.literature.capture.cover_upload_btn") }}</span>
+            </button>
+            <button type="button" class="btn btn-sm" data-testid="literature-cover-paste-btn"
+              @click="pasteCoverFromClipboard()">
+              {{ icon("clipboard", size=13) }}
+              <span>{{ t("plugins.literature.capture.cover_paste_btn") }}</span>
+            </button>
+            <span style="font-size: 0.74rem; color: var(--text-secondary);" x-show="coverPasteStatus" x-text="coverPasteStatus"></span>
+          </div>
         </div>
       </div>
       <div class="field-group">

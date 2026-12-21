@@ -857,7 +857,8 @@ async def test_literature_drawer_optional_isbnsearch_browser_link(lit_env) -> No
 
     r_cmp = await c.get(f"/items/{cmp_id}/drawer")
     assert r_cmp.status_code == 200
-    assert 'data-testid="literature-isbnsearch-link"' not in r_cmp.text
+    assert 'data-testid="literature-isbnsearch-link"' in r_cmp.text
+    assert 'href="https://isbnsearch.org/isbn/9780134685991"' in r_cmp.text
 
 
 async def test_literature_isbn_api_no_store_and_refresh_bypasses_cache(lit_env, monkeypatch: pytest.MonkeyPatch) -> None:

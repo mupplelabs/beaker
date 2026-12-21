@@ -429,8 +429,7 @@
 
       {% set _toc_url = attrs.get("toc_url") %}
       {% set _lit_isbn = attrs.get("isbn") %}
-      {% set _lit_missing_info = _lit_isbn and (not item.image_path or not attrs.get("summary") or not attrs.get("short_description") or not attrs.get("publisher") or not attrs.get("author")) %}
-      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _lit_missing_info) %}
+      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _lit_isbn) %}
         <div class="panel" data-testid="literature-summary-block" style="margin-bottom: 12px; padding: 10px 12px;">
           {% if attrs.get("short_description") or attrs.get("summary") %}
             <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 6px; display: inline-flex; align-items: center; gap: 5px;">
@@ -447,7 +446,7 @@
             {% endif %}
           {% endif %}
           {% set _has_toc_link = _toc_url and (_toc_url.startswith("http://") or _toc_url.startswith("https://")) %}
-          {% if _has_toc_link or _lit_missing_info %}
+          {% if _has_toc_link or _lit_isbn %}
             <div style="display: flex; flex-wrap: wrap; gap: 8px; {% if attrs.get('short_description') or attrs.get('summary') %}margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);{% endif %}">
               {% if _has_toc_link %}
                 <a
@@ -462,7 +461,7 @@
                   <span>{{ t("plugins.literature.attributes.toc_url") }}</span>
                 </a>
               {% endif %}
-              {% if _lit_missing_info %}
+              {% if _lit_isbn %}
                 <a
                   href="https://isbnsearch.org/isbn/{{ _lit_isbn }}"
                   target="_blank"

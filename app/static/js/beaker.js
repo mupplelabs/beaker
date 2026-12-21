@@ -2014,7 +2014,13 @@ document.addEventListener("alpine:init", () => {
       return beakerBarcodeCamera.start(this, "filament-barcode-reader", (code) => this.lookupEan(code));
     },
 
-    destroy() { beakerBarcodeCamera.stop(this); },
+    destroy() {
+      if (this._coverObjectUrl) {
+        URL.revokeObjectURL(this._coverObjectUrl);
+        this._coverObjectUrl = null;
+      }
+      beakerBarcodeCamera.stop(this);
+    },
   }));
 
   Alpine.data("literatureCapture", () => ({
@@ -2026,7 +2032,68 @@ document.addEventListener("alpine:init", () => {
     manualOpen: false,
     cameraActive: false,
     _cam: null,
+    _coverObjectUrl: null,
+    coverPasteStatus: "",
     b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", short_description: "", summary: "", toc_url: "" },
+
+    _setCoverFile(file) {
+      if (!file) return;
+      if (this._coverObjectUrl) {
+        URL.revokeObjectURL(this._coverObjectUrl);
+        this._coverObjectUrl = null;
+      }
+      if (this.$refs.coverFileInput && typeof DataTransfer !== "undefined") {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        this.$refs.coverFileInput.files = dt.files;
+      }
+      this._coverObjectUrl = URL.createObjectURL(file);
+      this.b.cover_url = this._coverObjectUrl;
+      this.b.cover_path = "";
+      this.coverPasteStatus = file.name || "Cover";
+    },
+
+    onCoverFileChange(event) {
+      const file = event && event.target && event.target.files ? event.target.files[0] : null;
+      if (file) this._setCoverFile(file);
+    },
+
+    onCoverPaste(event) {
+      const cd = event && event.clipboardData;
+      if (!cd) return;
+      const items = Array.from(cd.items || []);
+      const imgItem = items.find((it) => it.type && it.type.startsWith("image/"));
+      if (!imgItem) return;
+      const blob = imgItem.getAsFile();
+      if (!blob) return;
+      event.preventDefault();
+      const ext = (blob.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png";
+      const file = new File([blob], `cover-paste.${ext}`, { type: blob.type || "image/png" });
+      this._setCoverFile(file);
+    },
+
+    async pasteCoverFromClipboard() {
+      if (!navigator.clipboard || !navigator.clipboard.read) {
+        this.coverPasteStatus = window.beakerT("plugins.literature.capture.cover_paste_hint");
+        return;
+      }
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = (item.types || []).find((t) => t.startsWith("image/"));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = (imgType.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png";
+            const file = new File([blob], `cover-paste.${ext}`, { type: imgType });
+            this._setCoverFile(file);
+            return;
+          }
+        }
+        this.coverPasteStatus = window.beakerT("plugins.literature.capture.cover_paste_empty");
+      } catch (_err) {
+        this.coverPasteStatus = window.beakerT("plugins.literature.capture.cover_paste_hint");
+      }
+    },
 
     async lookupIsbn(code, opts = {}) {
       const raw = String(code || this.isbnInput || "").trim();
@@ -2035,6 +2102,12 @@ document.addEventListener("alpine:init", () => {
       this.loading = true;
       this.statusError = false;
       this.statusText = "";
+      this.coverPasteStatus = "";
+      if (this._coverObjectUrl) {
+        URL.revokeObjectURL(this._coverObjectUrl);
+        this._coverObjectUrl = null;
+      }
+      if (this.$refs.coverFileInput) this.$refs.coverFileInput.value = "";
       try {
         const qs = opts && opts.refresh ? "?refresh=true" : "";
         const resp = await fetch(`/api/v1/literature/isbn/${encodeURIComponent(raw)}${qs}`, { cache: "no-store" });
@@ -2082,7 +2155,13 @@ document.addEventListener("alpine:init", () => {
       return beakerBarcodeCamera.start(this, "literature-barcode-reader", (code) => this.lookupIsbn(code));
     },
 
-    destroy() { beakerBarcodeCamera.stop(this); },
+    destroy() {
+      if (this._coverObjectUrl) {
+        URL.revokeObjectURL(this._coverObjectUrl);
+        this._coverObjectUrl = null;
+      }
+      beakerBarcodeCamera.stop(this);
+    },
   }));
 
   // -----------------------------------------------------------------------
