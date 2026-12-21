@@ -341,97 +341,7 @@
             {% endif %}
           {% endfor %}
 
-          <!-- Literature Card 1: Lending & Location -->
-          <div class="panel" data-testid="literature-lending-location-card" style="margin-bottom: 20px;">
-            <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("plugins.literature.lending_location_title") }}</h2>
-
-            {% set _lending_full_page = true %}
-            {% include "partials/literature_lending.html" %}
-
-            <div class="lit-location-section">
-              {% if _lit_active.stocks %}
-                <div class="lit-location-list">
-                  {% for _st, loc, crumb in _lit_active.stocks %}
-                    {% set _hw = loc.hardware_config if (loc and loc.hardware_config) else {} %}
-                    {% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
-                    <div class="lit-location-row">
-                      <div class="lit-location-meta">
-                        <span class="lit-location-icon" aria-hidden="true">{{ icon("archive", size=15) }}</span>
-                        <a href="/locations/{{ loc.id }}" class="lit-location-link">{{ crumb }}</a>
-                        <span class="lit-location-sep" aria-hidden="true">·</span>
-                        <span class="mono lit-location-code">{{ loc.code }}</span>
-                      </div>
-                      {% if _pbl_mapped and can_trigger_hardware %}
-                        {% set _pbl_loc = loc %}
-                        {% set _pbl_scope = "lit-page-pbl" %}
-                        {% set _pbl_compact = true %}
-                        {% include "partials/pick_by_light_button.html" %}
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
-
-                {% set _first_lit_loc = _lit_active.stocks[0][1] %}
-                {% set _first_lit_spot = stock_spotlights.get(_first_lit_loc.id) if (stock_spotlights is defined and stock_spotlights) else None %}
-                {% if _first_lit_spot %}
-                  <div style="margin-top: 12px;">
-                    {% set _spot = _first_lit_spot %}
-                    {% set _spot_compact = false %}
-                    {% set _spot_uid = "lit-page-" ~ item.id %}
-                    {% include "partials/location_spotlight.html" %}
-                  </div>
-                {% endif %}
-              {% else %}
-                <div class="lit-location-row">
-                  <span style="font-size: 0.9rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
-                </div>
-              {% endif %}
-
-              {% if can('stock:adjust') %}
-                <div style="margin-top: 12px;">
-                  <button
-                    type="button"
-                    class="btn"
-                    id="lit-assign-move-btn"
-                    x-show="!showAssignLocation"
-                    @click="showAssignLocation = true"
-                  >
-                    {{ t("plugins.literature.assign_move_btn") }}
-                  </button>
-
-                  <div
-                    x-show="showAssignLocation"
-                    x-cloak
-                    style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
-                  >
-                    {% if locations %}
-                      {% set _cur_loc_id = _lit_active.stocks[0][1].id if _lit_active.stocks else None %}
-                      <form action="/items/{{ item.id }}/literature/location" method="POST" class="field-row-2" style="align-items: end;">
-                        <div class="field-group" style="margin-block-end: 0;">
-                          <label for="lit-move-loc">{{ t("plugins.literature.target_location_label") }}</label>
-                          <select id="lit-move-loc" name="storage_location_id" required>
-                            {% for loc in locations %}
-                              <option value="{{ loc.id }}" {% if _cur_loc_id == loc.id %}selected{% endif %}>
-                                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                              </option>
-                            {% endfor %}
-                          </select>
-                        </div>
-                        <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
-                          <button type="submit" class="btn btn-primary">{{ t("plugins.literature.move_confirm_btn") }}</button>
-                          <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
-                        </div>
-                      </form>
-                    {% elif can('location:manage') %}
-                      <a href="/locations" class="btn btn-primary">{{ t("dashboard.cta_create_bin") }}</a>
-                    {% endif %}
-                  </div>
-                </div>
-              {% endif %}
-            </div>
-          </div>
-
-          <!-- Literature Card 2: Summary / Blurb -->
+          <!-- Literature Card 1: Summary / Blurb -->
           {% set _toc_url = attrs.get("toc_url") %}
           {% set _lit_isbn = attrs.get("isbn") %}
           {% set _has_lit_cover = item.image_path or attrs.get("cover_url") %}
@@ -480,6 +390,108 @@
                 {% endif %}
               </div>
             {% endif %}
+          </div>
+
+          <!-- Literature Card 2: Lending & Location -->
+          <div class="panel" data-testid="literature-lending-location-card" style="margin-bottom: 20px;">
+            <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("plugins.literature.lending_location_title") }}</h2>
+
+            {% set _lending_full_page = true %}
+            {% include "partials/literature_lending.html" %}
+
+            <div class="lit-location-section">
+              {% if _lit_active.stocks %}
+                <div class="lit-location-list">
+                  {% for _st, loc, crumb in _lit_active.stocks %}
+                    {% set _hw = loc.hardware_config if (loc and loc.hardware_config) else {} %}
+                    {% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
+                    <div class="lit-location-row">
+                      <div class="lit-location-meta">
+                        <span class="lit-location-icon" aria-hidden="true">{{ icon("archive", size=15) }}</span>
+                        <a href="/locations/{{ loc.id }}" class="lit-location-link">{{ crumb }}</a>
+                        <span class="lit-location-sep" aria-hidden="true">·</span>
+                        <span class="mono lit-location-code">{{ loc.code }}</span>
+                      </div>
+                      {% if _pbl_mapped and can_trigger_hardware %}
+                        {% set _pbl_loc = loc %}
+                        {% set _pbl_scope = "lit-page-pbl" %}
+                        {% set _pbl_compact = true %}
+                        {% include "partials/pick_by_light_button.html" %}
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              {% else %}
+                <div class="lit-location-row">
+                  <span style="font-size: 0.9rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
+                </div>
+              {% endif %}
+
+              {% if can('stock:adjust') %}
+                <div style="margin-top: 12px;">
+                  <button
+                    type="button"
+                    class="btn"
+                    id="lit-assign-move-btn"
+                    x-show="!showAssignLocation"
+                    @click="showAssignLocation = true"
+                  >
+                    {{ t("plugins.literature.assign_move_btn") }}
+                  </button>
+
+                  <div
+                    x-show="showAssignLocation"
+                    x-cloak
+                    style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
+                  >
+                    {% if locations %}
+                      {% set _cur_loc_id = _lit_active.stocks[0][1].id if _lit_active.stocks else None %}
+                      <form action="/items/{{ item.id }}/literature/location" method="POST" class="field-row-2" style="align-items: end;">
+                        <div class="field-group" style="margin-block-end: 0;">
+                          <label for="lit-move-loc">{{ t("plugins.literature.target_location_label") }}</label>
+                          <select id="lit-move-loc" name="storage_location_id" required>
+                            {% for loc in locations %}
+                              <option value="{{ loc.id }}" {% if _cur_loc_id == loc.id %}selected{% endif %}>
+                                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+                              </option>
+                            {% endfor %}
+                          </select>
+                        </div>
+                        <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+                          <button type="submit" class="btn btn-primary">{{ t("plugins.literature.move_confirm_btn") }}</button>
+                          <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+                        </div>
+                      </form>
+                    {% elif can('location:manage') %}
+                      <a href="/locations" class="btn btn-primary">{{ t("dashboard.cta_create_bin") }}</a>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endif %}
+
+              {% if _lit_active.stocks %}
+                {% set _first_lit_loc = _lit_active.stocks[0][1] %}
+                {% set _first_lit_spot = stock_spotlights.get(_first_lit_loc.id) if (stock_spotlights is defined and stock_spotlights) else None %}
+                {% if _first_lit_spot %}
+                  <details class="lit-shelf-map-details" data-testid="literature-shelf-map-details">
+                    <summary class="lit-shelf-map-summary">
+                      <span class="lit-shelf-map-summary-label">
+                        {{ icon("eye", size=14) }}
+                        <span>{{ t("plugins.literature.show_shelf_map") }}</span>
+                        <span class="mono" style="font-size: 0.78rem; font-weight: 400; color: var(--text-secondary);">({{ _first_lit_spot.parent_name }})</span>
+                      </span>
+                      <span class="lit-shelf-map-chevron" aria-hidden="true">{{ icon("chevron-down", size=15) }}</span>
+                    </summary>
+                    <div class="lit-shelf-map-body">
+                      {% set _spot = _first_lit_spot %}
+                      {% set _spot_compact = false %}
+                      {% set _spot_uid = "lit-page-" ~ item.id %}
+                      {% include "partials/location_spotlight.html" %}
+                    </div>
+                  </details>
+                {% endif %}
+              {% endif %}
+            </div>
           </div>
 
           <!-- Literature Card 3: Lending & Location History (collapsed by default) -->

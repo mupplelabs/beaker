@@ -24,6 +24,7 @@
       "field_cover_replace": "Replace Cover Image",
       "details_title": "Book / Document Details",
       "lending_location_title": "Lending & Location",
+      "show_shelf_map": "Show shelf map",
       "assign_move_btn": "+ Assign / Move",
       "move_confirm_btn": "Assign / Move",
       "target_location_label": "Shelf / Storage Location",

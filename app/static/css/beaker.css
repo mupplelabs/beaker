@@ -19091,3 +19091,53 @@ body.kiosk-mode .assistant-chip {
 .lit-history-summary::-webkit-details-marker {
   display: none;
 }
+
+.lit-shelf-map-details {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-editor);
+}
+
+.lit-shelf-map-summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  list-style: none;
+  user-select: none;
+}
+
+.lit-shelf-map-summary::-webkit-details-marker {
+  display: none;
+}
+
+.lit-shelf-map-summary:hover {
+  color: var(--cyan);
+}
+
+.lit-shelf-map-summary-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.lit-shelf-map-chevron {
+  color: var(--text-secondary);
+  transition: transform 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lit-shelf-map-details[open] .lit-shelf-map-chevron {
+  transform: rotate(180deg);
+}
+
+.lit-shelf-map-body {
+  padding: 0 12px 12px;
+}

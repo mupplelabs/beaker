@@ -1303,6 +1303,11 @@ async def test_literature_full_page_layout_lending_move_and_electronics_unchange
     assert "Full blurb about electronic music instruments." in html
     assert "Verleih- &amp; Standortverlauf" in html or "Lending &amp; Location History" in html
     assert '<details class="panel lit-history-details"' in html
+    # Summary / Blurb must be first in the right column, followed by Lending & Location, then History
+    pos_summary = right_col.index('data-testid="literature-summary-card"')
+    pos_lending = right_col.index('data-testid="literature-lending-location-card"')
+    pos_history = right_col.index('data-testid="literature-history-details"')
+    assert pos_summary < pos_lending < pos_history
     assert "searchOmni($el.dataset.tag)" in html
     assert "Mark Vail · Oxford University Press · 2014 · 410 " in html
 
