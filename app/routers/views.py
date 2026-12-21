@@ -3553,6 +3553,10 @@ async def update_item_form(
             val = v.strip()
             if eff_domain == "literature" and sub_key == "pages" and val.isdigit():
                 attrs[sub_key] = int(val)
+            elif eff_domain == "literature" and sub_key == "tags":
+                from app.services.literature_service import normalize_literature_tags
+
+                attrs[sub_key] = normalize_literature_tags(val)
             elif eff_domain == "filament" and sub_key in ("diameter_mm", "tare_weight_g", "gross_weight_g", "net_weight_g") and val:
                 try:
                     attrs[sub_key] = float(val.replace(",", "."))

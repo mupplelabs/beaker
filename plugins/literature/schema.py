@@ -15,6 +15,7 @@ class LiteratureAttributes(BaseModel):
     short_description: str | None = None
     summary: str | None = None
     toc_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
 
 
 class BookEnrichment(BaseModel):

@@ -13,7 +13,9 @@
         "language": "Language",
         "short_description": "Short Description",
         "summary": "Summary / Blurb",
-        "toc_url": "Table of Contents (DNB)"
+        "toc_url": "Table of Contents (DNB)",
+        "tags": "Tags / Topics",
+        "tags_placeholder": "e.g. synthesizer, audio, electronics"
       },
       "field_title": "Title",
       "field_blurb": "Description / Blurb",

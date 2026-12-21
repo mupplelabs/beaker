@@ -3,9 +3,9 @@ plugin_type: literature
 categories:
   - slug: literature
     parent_slug: null
-    name_en: Literature
-    name_de: Literatur
-    aliases: [Books, Bücher, Docs, Dokumente, Literatur]
+    name_en: Literature & Docs
+    name_de: Literatur & Dokumente
+    aliases: [Books, Bücher, Docs, Dokumente, Literature, Literatur]
 
   - slug: literature.science
     parent_slug: literature
@@ -14,15 +14,43 @@ categories:
     aliases:
       - science
       - natural science
-      - physics
-      - mathematics
-      - biology
-      - chemistry
-      - astronomy
       - wissenschaft
       - naturwissenschaft
+
+  - slug: literature.science.physics
+    parent_slug: literature.science
+    name_en: Physics & Astronomy
+    name_de: Physik & Astronomie
+    aliases:
+      - physics
+      - astronomy
+      - astrophysics
+      - quantum
       - physik
+      - astronomie
+
+  - slug: literature.science.math
+    parent_slug: literature.science
+    name_en: Mathematics
+    name_de: Mathematik
+    aliases:
+      - mathematics
+      - math
+      - algebra
+      - calculus
+      - statistics
       - mathematik
+
+  - slug: literature.science.chemistry_bio
+    parent_slug: literature.science
+    name_en: Chemistry & Biology
+    name_de: Chemie & Biologie
+    aliases:
+      - chemistry
+      - biology
+      - biochemistry
+      - chemie
+      - biologie
 
   - slug: literature.technical
     parent_slug: literature
@@ -91,6 +119,35 @@ categories:
       - woodworking
       - basteln
       - heimwerken
+
+  - slug: literature.music
+    parent_slug: literature
+    name_en: Music & Audio
+    name_de: Musik & Audio
+    aliases:
+      - music
+      - music theory
+      - audio
+      - sound
+      - musik
+      - musiktheorie
+      - tontechnik
+
+  - slug: literature.music.synth_audio_tech
+    parent_slug: literature.music
+    name_en: Synthesizers & Audio Electronics
+    name_de: Synthesizer & Audio-Elektronik
+    aliases:
+      - synthesizer
+      - synthesizers
+      - synth
+      - eurorack
+      - modular synth
+      - audio electronics
+      - midi
+      - sound synthesis
+      - electronic music
+      - musik-elektronik
 
   - slug: literature.manuals
     parent_slug: literature

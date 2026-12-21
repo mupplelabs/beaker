@@ -2218,7 +2218,10 @@ class InventoryService:
                 continue
 
             if parsed_q.free_terms:
-                attrs_blob = " ".join(str(v) for v in (item.attributes or {}).values())
+                attrs_blob = " ".join(
+                    " ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
+                    for v in (item.attributes or {}).values()
+                )
                 haystack = " ".join(
                     [
                         item.name,

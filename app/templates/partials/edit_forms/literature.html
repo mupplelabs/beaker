@@ -31,6 +31,19 @@
 
 {% include "partials/edit_forms/_category_select.html" %}
 
+{% set _raw_tags = attrs.get('tags', []) %}
+{% set _tags_val = (_raw_tags | join(', ')) if (_raw_tags is iterable and _raw_tags is not string) else (_raw_tags or '') %}
+<div class="field-group">
+  <label for="detail-edit-tags-{{ item.id }}">{{ t("plugins.literature.attributes.tags") }}</label>
+  <input
+    type="text"
+    id="detail-edit-tags-{{ item.id }}"
+    name="attr_tags"
+    value="{{ _tags_val }}"
+    placeholder="{{ t('plugins.literature.attributes.tags_placeholder') }}"
+  >
+</div>
+
 <div class="field-row-2">
   <div class="field-group">
     <label for="detail-edit-isbn-{{ item.id }}">{{ t("plugins.literature.attributes.isbn") }}</label>

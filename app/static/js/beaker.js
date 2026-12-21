@@ -2359,7 +2359,7 @@ document.addEventListener("alpine:init", () => {
     _coverObjectUrl: null,
     coverPasteStatus: "",
     _defaultCategoryId: "",
-    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", category_id: "", short_description: "", summary: "", toc_url: "" },
+    b: { title: "", author: "", publisher: "", year: "", pages: "", language: "", isbn: "", cover_path: "", cover_url: "", category_id: "", tags: "", short_description: "", summary: "", toc_url: "" },
 
     init() {
       this._defaultCategoryId = (this.$el && this.$el.dataset && this.$el.dataset.defaultCategoryId) ? String(this.$el.dataset.defaultCategoryId) : "";
@@ -2477,6 +2477,7 @@ document.addEventListener("alpine:init", () => {
           cover_path: data.cover_path || "",
           cover_url: data.cover_local_url || "",
           category_id: data.category_id ? String(data.category_id) : this._defaultCategoryId,
+          tags: Array.isArray(a.tags) ? a.tags.join(", ") : (a.tags || ""),
           short_description: a.short_description || data.short_description || "",
           summary: a.summary || data.summary || "",
           toc_url: a.toc_url || data.toc_url || "",

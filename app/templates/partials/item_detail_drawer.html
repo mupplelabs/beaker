@@ -429,8 +429,16 @@
 
       {% set _toc_url = attrs.get("toc_url") %}
       {% set _lit_isbn = attrs.get("isbn") %}
-      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _lit_isbn) %}
+      {% set _lit_tags = attrs.get("tags") if attrs.get("tags") is iterable and attrs.get("tags") is not string else [] %}
+      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary") or _toc_url or _lit_isbn or _lit_tags) %}
         <div class="panel" data-testid="literature-summary-block" style="margin-bottom: 12px; padding: 10px 12px;">
+          {% if _lit_tags %}
+            <div data-testid="literature-tags-list" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: {{ '8px' if (attrs.get('short_description') or attrs.get('summary') or _toc_url or _lit_isbn) else '0' }};">
+              {% for tag in _lit_tags %}
+                <span class="badge" style="font-size: 0.72rem;">{{ tag }}</span>
+              {% endfor %}
+            </div>
+          {% endif %}
           {% if attrs.get("short_description") or attrs.get("summary") %}
             <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 6px; display: inline-flex; align-items: center; gap: 5px;">
               {{ icon("book-open", size=13) }}

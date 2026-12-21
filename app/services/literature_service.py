@@ -117,6 +117,32 @@ def _extract_ol_text(raw: Any) -> str | None:
     return None
 
 
+def normalize_literature_tags(raw: Any) -> list[str]:
+    """Normalize, lowercase, trim, and deduplicate literature tags/subjects."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        candidates = raw.split(",")
+    elif isinstance(raw, (list, tuple, set)):
+        candidates = []
+        for item in raw:
+            if item is None:
+                continue
+            if isinstance(item, str):
+                candidates.append(item)
+            else:
+                candidates.append(str(item))
+    else:
+        candidates = [str(raw)]
+
+    seen: dict[str, None] = {}
+    for entry in candidates:
+        cleaned = re.sub(r"\s+", " ", entry.strip().lower())
+        if cleaned:
+            seen.setdefault(cleaned, None)
+    return list(seen.keys())
+
+
 def _is_rate_limit_error(exc: Exception) -> bool:
     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
         return True
@@ -945,8 +971,19 @@ class LiteratureLookupService:
         def _depth(cat: Any) -> int:
             return len(CategoryResolverService.build_localized_chain(cat, by_id, locale="en"))
 
+        def _ancestor_ids(cat: Any) -> set[int]:
+            ids: set[int] = set()
+            curr = cat
+            while curr is not None and getattr(curr, "id", None) is not None and curr.id not in ids:
+                ids.add(curr.id)
+                pid = getattr(curr, "parent_id", None)
+                curr = by_id.get(pid) if pid else None
+            return ids
+
         best_cat: Any | None = None
-        best_score: tuple[int, int, int] = (-1, -1, -1)
+        best_score: tuple[int, int, int, int] = (-1, -1, -1, -1)
+        matched_cat_ids: set[int] = set()
+        candidates_found: list[tuple[Any, str]] = []
 
         for path in candidate_paths:
             leaf = path[-1]
@@ -962,18 +999,23 @@ class LiteratureLookupService:
                 continue
             if (matched.plugin_type or "").strip().lower() != "literature":
                 continue
+            if matched.id is not None:
+                matched_cat_ids.add(matched.id)
+            candidates_found.append((matched, leaf))
 
+        for matched, leaf in candidates_found:
             slug_low = (matched.slug or "").strip().lower()
             depth = _depth(matched)
             # Prefer specific topical categories over generic non_fiction / root at equal depth
             topical_rank = 0 if slug_low in ("literature", "literature.non_fiction") else 1
+            chain_hits = len(_ancestor_ids(matched) & matched_cat_ids)
             prim_vars = (
                 CategoryResolverService.expand_norm_variants(matched.name_en)
                 | CategoryResolverService.expand_norm_variants(matched.name_de)
             )
             leaf_vars = CategoryResolverService.expand_norm_variants(leaf)
             primary_rank = 1 if (prim_vars & leaf_vars) else 0
-            score = (depth, topical_rank, primary_rank)
+            score = (depth, topical_rank, chain_hits, primary_rank)
             if score > best_score:
                 best_score = score
                 best_cat = matched
@@ -981,7 +1023,18 @@ class LiteratureLookupService:
         return best_cat or root_cat
 
     @staticmethod
+    def normalize_tags(raw: Any) -> list[str]:
+        return normalize_literature_tags(raw)
+
+    @staticmethod
     def to_item_attributes(meta: dict[str, Any]) -> dict[str, Any]:
+        raw_tags: list[str] = []
+        for key in ("tags", "categories", "subjects"):
+            val = meta.get(key)
+            if isinstance(val, (list, tuple, set)):
+                raw_tags.extend(str(x) for x in val if x is not None)
+            elif isinstance(val, str) and val.strip():
+                raw_tags.extend(val.split(","))
         return {
             "isbn": meta.get("isbn"),
             "author": ", ".join(meta.get("authors") or []) or None,
@@ -994,6 +1047,7 @@ class LiteratureLookupService:
             "short_description": meta.get("short_description"),
             "summary": meta.get("summary"),
             "toc_url": meta.get("toc_url"),
+            "tags": normalize_literature_tags(raw_tags),
         }
 
 

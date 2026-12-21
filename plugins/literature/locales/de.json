@@ -13,7 +13,9 @@
         "language": "Sprache",
         "short_description": "Kurzbeschreibung",
         "summary": "Inhaltsangabe / Klappentext",
-        "toc_url": "Inhaltsverzeichnis (DNB)"
+        "toc_url": "Inhaltsverzeichnis (DNB)",
+        "tags": "Tags / Themen",
+        "tags_placeholder": "z. B. synthesizer, audio, elektronik"
       },
       "field_title": "Titel",
       "field_blurb": "Beschreibung / Klappentext",

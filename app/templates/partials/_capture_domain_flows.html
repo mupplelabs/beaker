@@ -286,6 +286,16 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
         </select>
       </div>
       <div class="field-group">
+        <label for="literature-tags">{{ t("plugins.literature.attributes.tags") }}</label>
+        <input
+          type="text"
+          id="literature-tags"
+          name="tags"
+          x-model="b.tags"
+          placeholder="{{ t('plugins.literature.attributes.tags_placeholder') }}"
+        >
+      </div>
+      <div class="field-group">
         <label for="literature-short-description">{{ t("plugins.literature.attributes.short_description") }}</label>
         <input type="text" id="literature-short-description" name="short_description" x-model="b.short_description">
       </div>

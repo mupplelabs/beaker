@@ -299,6 +299,7 @@ async def capture_literature_book(
     short_description: str = Form(default=""),
     summary: str = Form(default=""),
     toc_url: str = Form(default=""),
+    tags: str = Form(default=""),
     cover_path: str = Form(default=""),
     category_id: str = Form(default=""),
     category_slug: str = Form(default=""),
@@ -310,7 +311,7 @@ async def capture_literature_book(
 ) -> Response:
     """Save a book from ISBN lookup or manual entry without any LLM call (Issue #30)."""
     from app.config import get_settings
-    from app.services.literature_service import normalize_isbn
+    from app.services.literature_service import normalize_isbn, normalize_literature_tags
 
     await enforce_plugin_write_access(session, current_user, "literature")
     if not title.strip():
@@ -329,6 +330,7 @@ async def capture_literature_book(
     clean_toc = toc_url.strip()
     if clean_toc and not clean_toc.startswith(("http://", "https://")):
         clean_toc = ""
+    clean_tags = normalize_literature_tags(tags)
     attrs = {
         "isbn": norm_isbn,
         "author": author.strip() or None,
@@ -339,6 +341,7 @@ async def capture_literature_book(
         "short_description": clean_short,
         "summary": clean_summary,
         "toc_url": clean_toc or None,
+        "tags": clean_tags or None,
     }
     item_desc = clean_short or (f"{author.strip()} ({year.strip()})" if author.strip() and year.strip() else author.strip() or None)
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None

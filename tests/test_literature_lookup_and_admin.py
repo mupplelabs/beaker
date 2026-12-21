@@ -925,8 +925,13 @@ async def test_literature_category_mapping_specificity_and_domain_isolation(lit_
     cases = [
         (["Fiction", "Science fiction"], "literature.fiction.scifi"),
         (["Fiction / Science Fiction / Cyberpunk"], "literature.fiction.scifi"),
-        (["Physics", "Science"], "literature.science"),
+        (["Physics", "Science"], "literature.science.physics"),
+        (["Mathematics", "Algebra"], "literature.science.math"),
+        (["Chemistry", "Biology"], "literature.science.chemistry_bio"),
         (["Non-Fiction", "Science"], "literature.science"),
+        (["Music", "Synthesizer", "Electronics"], "literature.music.synth_audio_tech"),
+        (["Electronics", "Synthesizer", "Music"], "literature.music.synth_audio_tech"),
+        (["Music", "Music Theory"], "literature.music"),
         (["Technology", "Arduino", "DIY"], "literature.technical.maker"),
         (["Computers", "Programming"], "literature.technical.cs"),
         (["Electrical engineering", "Electronics"], "literature.technical.electronics"),
@@ -1059,3 +1064,150 @@ async def test_literature_short_description_and_summary_roundtrip_capture_and_ed
         assert it2.description == new_short
         assert it2.attributes["short_description"] == new_short
         assert it2.attributes["summary"] == new_summary
+
+
+@pytest.mark.asyncio
+async def test_literature_taxonomy_seed_idempotent(lit_env) -> None:
+    """Seeding plugins/literature/categories.yaml is idempotent and loads all science/technical/music/fiction nodes."""
+    from app.services import CategoryResolverService, InventoryService
+
+    _c, session_maker, _tmp = lit_env
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        first_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        touched_second = await CategoryResolverService.seed_all_plugins(session)
+        second_cats = await InventoryService.list_categories(session, plugin_type="literature")
+
+    assert touched_second == 0
+    assert len(first_cats) == len(second_cats)
+
+    by_slug = {c.slug: c for c in second_cats}
+    expected_parents = {
+        "literature": None,
+        "literature.science": "literature",
+        "literature.science.physics": "literature.science",
+        "literature.science.math": "literature.science",
+        "literature.science.chemistry_bio": "literature.science",
+        "literature.technical": "literature",
+        "literature.technical.electronics": "literature.technical",
+        "literature.technical.cs": "literature.technical",
+        "literature.technical.mechanics": "literature.technical",
+        "literature.technical.maker": "literature.technical",
+        "literature.music": "literature",
+        "literature.music.synth_audio_tech": "literature.music",
+        "literature.manuals": "literature",
+        "literature.education": "literature",
+        "literature.non_fiction": "literature",
+        "literature.travel": "literature",
+        "literature.magazines": "literature",
+        "literature.fiction": "literature",
+        "literature.fiction.scifi": "literature.fiction",
+        "literature.fiction.fantasy": "literature.fiction",
+        "literature.fiction.crime": "literature.fiction",
+        "literature.fiction.classics": "literature.fiction",
+    }
+    by_id = {c.id: c for c in second_cats}
+    for slug, parent_slug in expected_parents.items():
+        assert slug in by_slug, f"Missing seeded category {slug}"
+        cat = by_slug[slug]
+        assert cat.plugin_type == "literature"
+        if parent_slug is None:
+            assert cat.parent_id is None
+        else:
+            assert cat.parent_id is not None and by_id[cat.parent_id].slug == parent_slug
+
+
+@pytest.mark.asyncio
+async def test_literature_tags_auto_populate_save_edit_and_omni_search(
+    lit_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ISBN lookup normalizes/deduplicates tags; capture, edit, and omni-search all support attributes.tags."""
+    from app.models import Item
+    from app.routers import domain_plugins
+    from app.services import CategoryResolverService, InventoryService
+
+    c, session_maker, tmp = lit_env
+    async with session_maker() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        lit_cats = await InventoryService.list_categories(session, plugin_type="literature")
+        synth_cat = next(cat for cat in lit_cats if cat.slug == "literature.music.synth_audio_tech")
+
+    async def fake_fetch_json(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if "googleapis.com" in url:
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "Patch & Tweak",
+                            "authors": ["Kim Bjørn"],
+                            "categories": ["  Music ", "Synthesizer", "music", "Electronics"],
+                            "description": "Exploring modular synthesis.",
+                        }
+                    }
+                ]
+            }
+        return {}
+
+    svc = LiteratureLookupService(
+        fetch_json=fake_fetch_json,
+        cache_dir=tmp / "tags_cache",
+        covers_dir=tmp / "tags_covers",
+        preferred_provider="google_books",
+        merge_fallback=False,
+        web_fallback="disabled",
+    )
+    monkeypatch.setattr(domain_plugins, "get_literature_lookup_service", lambda: svc)
+
+    lookup_resp = await c.get("/api/v1/literature/isbn/9788799999507")
+    assert lookup_resp.status_code == 200
+    payload = lookup_resp.json()
+    assert payload["category_slug"] == "literature.music.synth_audio_tech"
+    assert payload["attributes"]["tags"] == ["music", "synthesizer", "electronics"]
+
+    cap = await c.get("/items/capture?domain=literature")
+    assert cap.status_code == 200
+    assert 'id="literature-tags"' in cap.text
+
+    res = await c.post(
+        "/items/capture/literature",
+        data={
+            "title": "Patch & Tweak",
+            "isbn": "9788799999507",
+            "author": "Kim Bjørn",
+            "category_id": str(synth_cat.id),
+            "tags": " Music , Synthesizer, music, Eurorack ",
+        },
+        follow_redirects=False,
+    )
+    assert res.status_code in (200, 303)
+    item_id = int(res.headers["location"].rsplit("/", 1)[-1].split("?")[0])
+
+    async with session_maker() as session:
+        it = await session.get(Item, item_id)
+        assert it is not None
+        assert it.attributes["tags"] == ["music", "synthesizer", "eurorack"]
+
+    edit_page = await c.get(f"/items/{item_id}?edit=1")
+    assert edit_page.status_code == 200
+    assert 'name="attr_tags"' in edit_page.text
+    assert "music, synthesizer, eurorack" in edit_page.text
+
+    upd = await c.post(
+        f"/items/{item_id}/update",
+        data={
+            "name": "Patch & Tweak",
+            "category_id": str(synth_cat.id),
+            "attr_tags": "Modular Synth, Eurorack, modular synth, Audio Electronics",
+        },
+        follow_redirects=False,
+    )
+    assert upd.status_code in (200, 303)
+
+    async with session_maker() as session:
+        it2 = await session.get(Item, item_id)
+        assert it2 is not None
+        assert it2.attributes["tags"] == ["modular synth", "eurorack", "audio electronics"]
+
+    omni = await c.get("/omni-search?q=eurorack")
+    assert omni.status_code == 200
+    assert "Patch &amp; Tweak" in omni.text or "Patch & Tweak" in omni.text
