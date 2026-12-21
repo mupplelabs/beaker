@@ -569,6 +569,229 @@ window.showBeakerErrorToast = function showBeakerErrorToast(message, options = {
   return toast;
 };
 
+window.showBeakerToast = function showBeakerToast(message, options = {}) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") {
+    return null;
+  }
+  const text = String(message || "").trim();
+  if (!text) return null;
+
+  let region =
+    typeof document.getElementById === "function"
+      ? document.getElementById("beaker-toast-region")
+      : null;
+  if (!region && document.body) {
+    region = document.createElement("div");
+    region.id = "beaker-toast-region";
+    region.setAttribute("data-testid", "beaker-toast-region");
+    region.className = "beaker-toast-region no-print";
+    region.setAttribute("aria-live", "polite");
+    region.setAttribute("aria-atomic", "false");
+    document.body.appendChild(region);
+  }
+  if (!region) return null;
+
+  const toast = document.createElement("div");
+  toast.className = "beaker-info-toast";
+  toast.setAttribute("role", "status");
+  toast.setAttribute("data-testid", options.testId || "beaker-info-toast");
+
+  const iconWrap = document.createElement("span");
+  iconWrap.className = "beaker-info-toast-icon";
+  iconWrap.setAttribute("aria-hidden", "true");
+  iconWrap.innerHTML =
+    '<svg class="beaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+
+  const body = document.createElement("div");
+  body.className = "beaker-error-toast-body";
+  body.textContent = text;
+
+  const removeToast = () => {
+    if (toast.parentNode) {
+      toast.parentNode.removeChild(toast);
+    }
+  };
+  toast.appendChild(iconWrap);
+  toast.appendChild(body);
+  region.appendChild(toast);
+
+  const durationMs = typeof options.durationMs === "number" ? options.durationMs : 2400;
+  if (durationMs > 0) {
+    setTimeout(removeToast, durationMs);
+  }
+  return toast;
+};
+
+window.BeakerShortcuts = (function () {
+  let _activeContext = null;
+  let _modalEl = null;
+
+  function _tr(key, fallback) {
+    if (typeof window.beakerT === "function") {
+      const val = window.beakerT(key);
+      if (val && val !== key) return val;
+    }
+    return fallback;
+  }
+
+  function _getSections(ctx) {
+    const isCabinet = ctx === "cabinet";
+    const common = [
+      { keys: ["Ctrl/Cmd", "Z"], label: _tr("shortcuts.common_undo", "Undo last box action") },
+      { keys: ["←", "→"], label: _tr("shortcuts.common_prev_next", "Previous / next item") },
+      isCabinet
+        ? { keys: ["Shift", "←/→/↑/↓"], label: _tr("shortcuts.common_nudge_box", "Fine-nudge active box") }
+        : { keys: ["Shift+←/→", "[ / ]"], label: _tr("shortcuts.common_cycle_crops", "Cycle crops within group") },
+      { keys: ["N"], label: _tr("shortcuts.common_draw_box", "Draw new box") },
+      { keys: ["0", "F"], label: _tr("shortcuts.common_fit", "Fit to screen") },
+      { keys: ["+", "-"], label: _tr("shortcuts.common_zoom", "Zoom in / out") },
+      { keys: ["Space", "Drag"], label: _tr("shortcuts.common_pan", "Hold & drag to pan image") },
+    ];
+    if (!isCabinet) {
+      common.push(
+        { keys: ["M"], label: _tr("shortcuts.common_loupe", "Toggle Overview / Marking Loupe") },
+        { keys: ["R"], label: _tr("shortcuts.common_rotate", "Rotate active crop 90°") },
+        { keys: ["C"], label: _tr("shortcuts.common_contrast", "Toggle contrast / invert filter") }
+      );
+    }
+    common.push(
+      { keys: ["Del", "⌫"], label: _tr("shortcuts.common_delete", "Delete active box") },
+      { keys: ["Esc"], label: _tr("shortcuts.common_esc", "Cancel tool / close modal / deselect") },
+      { keys: ["?"], label: _tr("shortcuts.common_help", "Show / hide this shortcut cheatsheet") }
+    );
+
+    const specificMap = {
+      review: {
+        title: _tr("shortcuts.section_review", "Component Review"),
+        rows: [
+          { keys: ["S"], label: _tr("shortcuts.review_split", "Split / extract active box") },
+          { keys: ["A"], label: _tr("shortcuts.review_ai", "Run AI analysis on crop") },
+          { keys: ["I"], label: _tr("shortcuts.review_ignore", "Ignore / include current part") },
+          { keys: ["1–9"], label: _tr("shortcuts.review_ocr", "Apply OCR token pill 1–9") },
+          { keys: ["Ctrl/Cmd", "Enter"], label: _tr("shortcuts.review_confirm", "Confirm & save parts") },
+        ],
+      },
+      pcb: {
+        title: _tr("shortcuts.section_pcb", "PCB Inspector"),
+        rows: [
+          { keys: ["S"], label: _tr("shortcuts.pcb_extract", "Extract selected part to inventory") },
+          { keys: ["A"], label: _tr("shortcuts.pcb_analyze", "Analyze zoom region / board") },
+          { keys: ["L"], label: _tr("shortcuts.pcb_layers", "Cycle overlay layers") },
+          { keys: ["T"], label: _tr("shortcuts.pcb_trace", "Draw trace / net overlay") },
+          { keys: ["Ctrl/Cmd", "S"], label: _tr("shortcuts.pcb_save", "Save analysis") },
+        ],
+      },
+      cabinet: {
+        title: _tr("shortcuts.section_cabinet", "Cabinet & Compartments"),
+        rows: [
+          { keys: ["D", "Ctrl/Cmd+D"], label: _tr("shortcuts.cabinet_duplicate", "Duplicate active compartment box") },
+          { keys: ["G"], label: _tr("shortcuts.cabinet_grid", "Open Grid Generator") },
+          { keys: ["L"], label: _tr("shortcuts.cabinet_led", "Test Pick-by-Light LED") },
+          { keys: ["H"], label: _tr("shortcuts.cabinet_overlay", "Toggle status overlay") },
+          { keys: ["P"], label: _tr("shortcuts.cabinet_print", "Print child QR label") },
+          { keys: ["Enter"], label: _tr("shortcuts.cabinet_open", "Open compartment dashboard") },
+          { keys: ["Ctrl/Cmd", "S"], label: _tr("shortcuts.cabinet_save", "Save compartment layout") },
+        ],
+      },
+    };
+
+    const sections = [{ title: _tr("shortcuts.section_common", "Canvas & Navigation"), rows: common }];
+    if (specificMap[ctx]) {
+      sections.push(specificMap[ctx]);
+    }
+    return sections;
+  }
+
+  function _renderModal(ctx) {
+    if (typeof document === "undefined") return null;
+    if (!_modalEl) {
+      _modalEl = document.createElement("div");
+      _modalEl.id = "beaker-shortcut-cheatsheet-modal";
+      _modalEl.className = "beaker-shortcut-backdrop";
+      _modalEl.setAttribute("role", "dialog");
+      _modalEl.setAttribute("aria-modal", "true");
+      _modalEl.setAttribute("data-testid", "shortcut-cheatsheet-modal");
+      _modalEl.addEventListener("click", (e) => {
+        if (e.target === _modalEl) close();
+      });
+      document.body.appendChild(_modalEl);
+    }
+
+    const sections = _getSections(ctx);
+    const title = _tr("shortcuts.modal_title", "Keyboard Shortcuts");
+    const subtitle = _tr("shortcuts.modal_subtitle", "Shortcuts available in this canvas view");
+    const escHint = _tr("shortcuts.esc_hint", "Esc to close");
+    const closeLbl = _tr("common.close", "Close");
+
+    const sectionsHtml = sections
+      .map(
+        (sec) => `
+        <section class="beaker-shortcut-section">
+          <h4 class="beaker-shortcut-section-title">${sec.title}</h4>
+          <ul class="beaker-shortcut-list">
+            ${sec.rows
+              .map(
+                (row) => `
+              <li class="beaker-shortcut-row">
+                <span class="beaker-shortcut-label">${row.label}</span>
+                <span class="beaker-shortcut-keys">${row.keys.map((k) => `<kbd class="beaker-kbd">${k}</kbd>`).join('<span class="beaker-kbd-sep"></span>')}</span>
+              </li>`
+              )
+              .join("")}
+          </ul>
+        </section>`
+      )
+      .join("");
+
+    _modalEl.setAttribute("data-context", ctx);
+    _modalEl.innerHTML = `
+      <div class="beaker-shortcut-card">
+        <div class="beaker-shortcut-header">
+          <div>
+            <h3 class="beaker-shortcut-title">${title}</h3>
+            <p class="beaker-shortcut-subtitle">${subtitle}</p>
+          </div>
+          <div class="beaker-shortcut-header-actions">
+            <span class="beaker-shortcut-esc-hint">${escHint}</span>
+            <button type="button" class="btn btn-icon-compact beaker-shortcut-close-btn" aria-label="${closeLbl}" data-testid="shortcut-cheatsheet-close">
+              <svg class="beaker-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="beaker-shortcut-grid">${sectionsHtml}</div>
+      </div>`;
+
+    const closeBtn = _modalEl.querySelector(".beaker-shortcut-close-btn");
+    if (closeBtn) closeBtn.addEventListener("click", close);
+    return _modalEl;
+  }
+
+  function open(ctx) {
+    _activeContext = ctx || "review";
+    const el = _renderModal(_activeContext);
+    if (el) el.classList.add("is-open");
+  }
+
+  function close() {
+    if (_modalEl) _modalEl.classList.remove("is-open");
+    _activeContext = null;
+  }
+
+  function isOpen() {
+    return Boolean(_modalEl && _modalEl.classList.contains("is-open"));
+  }
+
+  function toggle(ctx) {
+    if (isOpen() && _activeContext === ctx) {
+      close();
+    } else {
+      open(ctx);
+    }
+  }
+
+  return { open, close, isOpen, toggle };
+})();
+
 window.handleBeakerForbiddenResponse = function handleBeakerForbiddenResponse(rawDetail, options = {}) {
   window.resetBeakerLoadingStates();
   const permission = window.extractBeakerPermissionFromDetail(rawDetail);
@@ -3095,6 +3318,7 @@ document.addEventListener("alpine:init", () => {
     stageViewMode: "overview",
     drawBoxMode: false,
     clearedBoxesUndoSnapshot: null,
+    _boxUndoSnapshot: null,
     boxTransformInFlight: false,
     boxModifiedBeforeDrag: false,
     macroRotation: 0,
@@ -5393,6 +5617,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     beginInspectorBoxTransform(itemIdx = this.currentIndex) {
+      this.pushBoxUndoSnapshot();
       this.boxModifiedBeforeDrag = this.hasBoxDivergedFromOriginal(itemIdx);
       this.boxTransformInFlight = true;
     },
@@ -5734,6 +5959,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     commitDrawnBox(rect) {
+      this.pushBoxUndoSnapshot();
       const curIdx = this.currentIndex;
       const curItem = this.items[curIdx] || null;
       const refItem = curItem || this.items[0] || null;
@@ -5860,6 +6086,7 @@ document.addEventListener("alpine:init", () => {
       const idx = this.currentIndex;
       const src = this.items[idx];
       if (!src || !Array.isArray(src.boxes) || src.boxes.length <= 1) return;
+      this.pushBoxUndoSnapshot();
 
       const bIdx = this.activeBoxIndexFor(idx);
       const detached = src.boxes[bIdx];
@@ -5949,6 +6176,7 @@ document.addEventListener("alpine:init", () => {
       const idx = this.currentIndex;
       const src = this.items[idx];
       if (!src || this.drawBoxMode || !this.isIncluded(idx)) return;
+      this.pushBoxUndoSnapshot();
       this.endInspectorBoxTransform();
 
       const boxes = Array.isArray(src.boxes) ? src.boxes : [];
@@ -6009,7 +6237,45 @@ document.addEventListener("alpine:init", () => {
       this.scheduleSaveState(true);
     },
 
+    pushBoxUndoSnapshot() {
+      try {
+        this._boxUndoSnapshot = {
+          items: JSON.parse(JSON.stringify(this.items || [])),
+          excludedMap: { ...(this.excludedMap || {}) },
+          boxCursorByUid: { ...(this.boxCursorByUid || {}) },
+          currentIndex: this.currentIndex,
+          fullImageSelected: Boolean(this.fullImageSelected),
+          batchTotal: this.batchTotal,
+        };
+      } catch (_e) {}
+    },
+
+    showUndoToast() {
+      if (typeof window.showBeakerToast === "function") {
+        const msg =
+          (typeof window.beakerT === "function" && window.beakerT("shortcuts.action_undone")) ||
+          "Action undone";
+        window.showBeakerToast(msg, { testId: "beaker-undo-toast" });
+      }
+    },
+
     undoDeleteActiveBox() {
+      const snap = this._boxUndoSnapshot;
+      if (snap) {
+        this.items = snap.items;
+        this.excludedMap = { ...snap.excludedMap };
+        this.boxCursorByUid = { ...snap.boxCursorByUid };
+        this.batchTotal = snap.batchTotal || this.items.length;
+        this.fullImageSelected = Boolean(snap.fullImageSelected);
+        this._boxUndoSnapshot = null;
+        this._lastDeletedBoxUndo = null;
+        const safeIdx = Math.max(0, Math.min(Number(snap.currentIndex) || 0, Math.max(0, this.items.length - 1)));
+        this.selectItem(safeIdx);
+        this.$nextTick(() => this.renderMacroCrop());
+        this.scheduleSaveState(true);
+        this.showUndoToast();
+        return true;
+      }
       const u = this._lastDeletedBoxUndo;
       if (!u) return false;
       const itemIdx = this.items.findIndex((it) => it && it.uid === u.itemUid);
@@ -6030,6 +6296,7 @@ document.addEventListener("alpine:init", () => {
       this.selectItem(itemIdx);
       this.$nextTick(() => this.renderMacroCrop());
       this.scheduleSaveState(true);
+      this.showUndoToast();
       return true;
     },
 
@@ -6972,6 +7239,32 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    toggleCurrentItemIgnore() {
+      if (this.items.length > 1) {
+        this.toggleBatchItem(this.currentIndex);
+        return;
+      }
+      const btn =
+        this.$el &&
+        this.$el.querySelector('button[hx-post="/items/capture/jobs/dismiss"].btn-danger');
+      if (btn && typeof btn.click === "function") {
+        btn.click();
+      }
+    },
+
+    submitReviewForm() {
+      if (this.selectedBatchCount === 0 || this.aiJobRunning) return;
+      const form = this.$el && this.$el.querySelector("form");
+      if (form) {
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          const btn = form.querySelector('button[type="submit"]');
+          if (btn) btn.click();
+        }
+      }
+    },
+
     onInspectorKeydown(event) {
       if (this.isAiAnalyzing()) {
         return;
@@ -6979,6 +7272,11 @@ document.addEventListener("alpine:init", () => {
       const isTyping = window.beakerIsTypingFocused(event);
 
       if (event.key === "Escape") {
+        if (window.BeakerShortcuts && window.BeakerShortcuts.isOpen()) {
+          event.preventDefault();
+          window.BeakerShortcuts.close();
+          return;
+        }
         if (this.drawBoxMode) {
           event.preventDefault();
           this.drawBoxMode = false;
@@ -7017,6 +7315,18 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
+      const modalOpen = Boolean(
+        this.$refs &&
+          ((this.$refs.fpDialog && this.$refs.fpDialog.open) ||
+            (this.$refs.reanalyzeConfirmDialog && this.$refs.reanalyzeConfirmDialog.open))
+      );
+
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !modalOpen) {
+        event.preventDefault();
+        this.submitReviewForm();
+        return;
+      }
+
       if (isTyping) {
         return;
       }
@@ -7043,11 +7353,7 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      if (
-        this.$refs &&
-        ((this.$refs.fpDialog && this.$refs.fpDialog.open) ||
-          (this.$refs.reanalyzeConfirmDialog && this.$refs.reanalyzeConfirmDialog.open))
-      ) {
+      if (modalOpen) {
         return;
       }
 
@@ -7057,6 +7363,23 @@ document.addEventListener("alpine:init", () => {
         if (tag !== "button") {
           event.preventDefault();
         }
+        return;
+      }
+
+      if (event.key === "?" && window.BeakerShortcuts) {
+        event.preventDefault();
+        window.BeakerShortcuts.toggle("review");
+        return;
+      }
+
+      if ((event.shiftKey && event.key === "ArrowLeft") || event.key === "[") {
+        event.preventDefault();
+        this.stepMacroBox(-1);
+        return;
+      }
+      if ((event.shiftKey && event.key === "ArrowRight") || event.key === "]") {
+        event.preventDefault();
+        this.stepMacroBox(1);
         return;
       }
 
@@ -7079,24 +7402,63 @@ document.addEventListener("alpine:init", () => {
         return;
       }
 
-      if (event.key === "m" || event.key === "M") {
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        this.stepStageZoom(1);
+        return;
+      }
+      if (event.key === "-") {
+        event.preventDefault();
+        this.stepStageZoom(-1);
+        return;
+      }
+
+      if (/^[1-9]$/.test(event.key)) {
+        const toks = typeof this.ocrTokensFor === "function" ? this.ocrTokensFor(this.currentIndex) : [];
+        const tok = toks[Number(event.key) - 1];
+        if (tok) {
+          event.preventDefault();
+          this.applyOcrToken(this.currentIndex, tok.value);
+        }
+        return;
+      }
+
+      const k = event.key.toLowerCase();
+      if (k === "m") {
         event.preventDefault();
         this.toggleStageViewMode();
-      } else if (event.key === "n" || event.key === "N") {
+      } else if (k === "n") {
         event.preventDefault();
         this.toggleDrawBoxMode();
-      } else if (event.key === "z" || event.key === "Z") {
+      } else if (k === "z") {
         event.preventDefault();
         this.focusMacroInStage(true);
-      } else if (event.key === "r" || event.key === "R") {
+      } else if (k === "r") {
         event.preventDefault();
         this.rotateMacroCrop();
-      } else if (event.key === "c" || event.key === "C") {
+      } else if (k === "c") {
         event.preventDefault();
         this.toggleMacroContrast();
-      } else if (event.key === "0") {
+      } else if (k === "0" || k === "f") {
         event.preventDefault();
         this.resetStageZoom();
+      } else if (k === "s") {
+        if (!this.drawBoxMode && this.itemBoxCount(this.currentIndex) > 1 && this.isIncluded(this.currentIndex)) {
+          event.preventDefault();
+          this.splitActiveBox();
+        }
+      } else if (k === "a") {
+        if (
+          this.canAnalyzeCrop(this.currentIndex) &&
+          !this.fullImageSelected &&
+          !this.itemField(this.currentIndex, "analyzingCrop")
+        ) {
+          event.preventDefault();
+          this.analyzeActiveCrop(this.currentIndex);
+        }
+      } else if (k === "i") {
+        event.preventDefault();
+        this.toggleCurrentItemIgnore();
       }
     },
 
@@ -9301,6 +9663,8 @@ document.addEventListener("alpine:init", () => {
       // Right sidebar search & filter
       sidebarSearch: "",
       sidebarFilter: "all",
+      showStatusOverlay: true,
+      _cabinetUndoSnapshot: null,
 
       init() {
         this.activePointers = new Map();
@@ -9948,7 +10312,8 @@ document.addEventListener("alpine:init", () => {
           if (!target || !act.origBox) return;
           const dx = pt.x - act.startPt.x;
           const dy = pt.y - act.startPt.y;
-          if (Math.abs(dx) > 0.0008 || Math.abs(dy) > 0.0008) {
+          if (!act.moved && (Math.abs(dx) > 0.0008 || Math.abs(dy) > 0.0008)) {
+            this.pushCabinetUndoSnapshot();
             act.moved = true;
           }
 
@@ -10077,6 +10442,7 @@ document.addEventListener("alpine:init", () => {
       },
 
       _commitDrawnSingleBox(rect) {
+        this.pushCabinetUndoSnapshot();
         let assignedChildId = null;
         let boxName = "";
         let boxHt = this.defaultChildType;
@@ -10188,6 +10554,7 @@ document.addEventListener("alpine:init", () => {
           });
         });
 
+        this.pushCabinetUndoSnapshot();
         this.editorBoxes = [...this.editorBoxes, ...createdBoxes];
         this.selectedBoxUid = createdBoxes[0].uid;
         this.regionGridPopover.open = false;
@@ -10198,6 +10565,7 @@ document.addEventListener("alpine:init", () => {
 
       duplicateSelectedBox() {
         if (!this.canManage || !this.activeBox) return;
+        this.pushCabinetUndoSnapshot();
         const src = this.activeBox;
         const stepRight = src.x + src.w + 0.006 + src.w <= 1 ? src.w + 0.006 : 0.018;
         const stepDown = stepRight === src.w + 0.006 ? 0 : 0.018;
@@ -10224,6 +10592,7 @@ document.addEventListener("alpine:init", () => {
         if (!this.canManage || !uid) return;
         const idx = this.editorBoxes.findIndex((b) => b.uid === uid);
         if (idx < 0) return;
+        this.pushCabinetUndoSnapshot();
         const [removed] = this.editorBoxes.splice(idx, 1);
         if (removed) {
           this._lastDeletedCabinetBoxUndo = {
@@ -10239,15 +10608,69 @@ document.addEventListener("alpine:init", () => {
         this.markDirty();
       },
 
+      pushCabinetUndoSnapshot() {
+        try {
+          this._cabinetUndoSnapshot = {
+            editorBoxes: JSON.parse(JSON.stringify(this.editorBoxes || [])),
+            selectedBoxUid: this.selectedBoxUid || "",
+          };
+        } catch (_e) {}
+      },
+
+      showCabinetUndoToast() {
+        if (typeof window.showBeakerToast === "function") {
+          const msg =
+            (typeof window.beakerT === "function" && window.beakerT("shortcuts.action_undone")) ||
+            "Action undone";
+          window.showBeakerToast(msg, { testId: "beaker-undo-toast" });
+        }
+      },
+
       undoDeleteCabinetBox() {
-        if (!this.canManage || !this._lastDeletedCabinetBoxUndo) return false;
+        if (!this.canManage) return false;
+        const snap = this._cabinetUndoSnapshot;
+        if (snap) {
+          this.editorBoxes = snap.editorBoxes;
+          this.selectedBoxUid = snap.selectedBoxUid || "";
+          this._cabinetUndoSnapshot = null;
+          this._lastDeletedCabinetBoxUndo = null;
+          this.markDirty();
+          this.showCabinetUndoToast();
+          return true;
+        }
+        if (!this._lastDeletedCabinetBoxUndo) return false;
         const u = this._lastDeletedCabinetBoxUndo;
         const insertAt = Math.max(0, Math.min(u.idx, this.editorBoxes.length));
         this.editorBoxes.splice(insertAt, 0, u.box);
         this.selectedBoxUid = u.box.uid || "";
         this._lastDeletedCabinetBoxUndo = null;
         this.markDirty();
+        this.showCabinetUndoToast();
         return true;
+      },
+
+      stepActiveCabinetBox(delta) {
+        if (!Array.isArray(this.editorBoxes) || this.editorBoxes.length === 0) return;
+        const curIdx = this.editorBoxes.findIndex((b) => b.uid === this.selectedBoxUid);
+        const nextIdx =
+          curIdx < 0
+            ? delta >= 0
+              ? 0
+              : this.editorBoxes.length - 1
+            : (curIdx + delta + this.editorBoxes.length) % this.editorBoxes.length;
+        const nextBox = this.editorBoxes[nextIdx];
+        if (nextBox) {
+          this.selectedBoxUid = nextBox.uid;
+        }
+      },
+
+      printActiveChildLabel() {
+        const targetId =
+          this.activeBox && this.activeBox.childId
+            ? this.activeBox.childId
+            : this.locationId || "";
+        if (!targetId || typeof window === "undefined") return;
+        window.location.href = `/labels/print?type=location&id=${encodeURIComponent(targetId)}`;
       },
 
       deleteSelectedBox() {
@@ -10257,6 +10680,7 @@ document.addEventListener("alpine:init", () => {
 
       nudgeSelectedBox(dxPx, dyPx) {
         if (!this.canManage || !this.activeBox) return;
+        this.pushCabinetUndoSnapshot();
         this.refreshStageMetrics();
         const { w, h } = this.fsBaseDimensions();
         const normDx = dxPx / Math.max(200, w);
@@ -10272,6 +10696,11 @@ document.addEventListener("alpine:init", () => {
         const isInput = window.beakerIsTypingFocused(evt);
 
         if (evt.key === "Escape") {
+          if (window.BeakerShortcuts && window.BeakerShortcuts.isOpen()) {
+            evt.preventDefault();
+            window.BeakerShortcuts.close();
+            return;
+          }
           if (this.regionGridPopover.open) {
             evt.preventDefault();
             this.cancelRegionGridPopover();
@@ -10307,10 +10736,69 @@ document.addEventListener("alpine:init", () => {
 
         if (isInput) return;
 
-        if (evt.code === "Space") {
+        if (evt.code === "Space" || evt.key === " ") {
           evt.preventDefault();
           this.spacePressed = true;
           return;
+        }
+
+        if (evt.key === "?" && window.BeakerShortcuts) {
+          evt.preventDefault();
+          window.BeakerShortcuts.toggle("cabinet");
+          return;
+        }
+
+        if (!evt.metaKey && !evt.ctrlKey && !evt.altKey) {
+          const k = evt.key.toLowerCase();
+          if (evt.key === "+" || evt.key === "=") {
+            evt.preventDefault();
+            this.stepZoom(1);
+            return;
+          }
+          if (evt.key === "-") {
+            evt.preventDefault();
+            this.stepZoom(-1);
+            return;
+          }
+          if (k === "0" || k === "f") {
+            evt.preventDefault();
+            this.fitZoom();
+            return;
+          }
+          if (k === "h") {
+            evt.preventDefault();
+            this.showStatusOverlay = !this.showStatusOverlay;
+            return;
+          }
+          if (k === "l") {
+            if (this.activeBox && this.activeBox.childId) {
+              evt.preventDefault();
+              this.triggerLedTestById(this.activeBox.childId);
+            }
+            return;
+          }
+          if (k === "p") {
+            evt.preventDefault();
+            this.printActiveChildLabel();
+            return;
+          }
+          if (evt.key === "Enter") {
+            if (this.activeBox && this.activeBox.childId) {
+              evt.preventDefault();
+              this.openCompartment({ id: this.activeBox.childId });
+            }
+            return;
+          }
+          if (!evt.shiftKey && evt.key === "ArrowLeft") {
+            evt.preventDefault();
+            this.stepActiveCabinetBox(-1);
+            return;
+          }
+          if (!evt.shiftKey && evt.key === "ArrowRight") {
+            evt.preventDefault();
+            this.stepActiveCabinetBox(1);
+            return;
+          }
         }
 
         if (!this.canManage) return;
@@ -10318,6 +10806,14 @@ document.addEventListener("alpine:init", () => {
         if ((evt.metaKey || evt.ctrlKey) && !evt.shiftKey && evt.key.toLowerCase() === "z") {
           if (this.undoDeleteCabinetBox()) {
             evt.preventDefault();
+          }
+          return;
+        }
+
+        if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "s") {
+          evt.preventDefault();
+          if (!this.saving) {
+            this.saveBatch();
           }
           return;
         }
@@ -10337,14 +10833,19 @@ document.addEventListener("alpine:init", () => {
             this.setTool("select");
             return;
           }
-          if (k === "b") {
+          if (k === "b" || k === "n") {
             evt.preventDefault();
-            this.setTool("draw");
+            this.setTool(this.tool === "draw" ? "select" : "draw");
             return;
           }
           if (k === "g") {
             evt.preventDefault();
             this.setTool("grid");
+            return;
+          }
+          if (k === "d" && this.activeBox) {
+            evt.preventDefault();
+            this.duplicateSelectedBox();
             return;
           }
         }
@@ -10355,9 +10856,9 @@ document.addEventListener("alpine:init", () => {
           return;
         }
 
-        if (this.activeBox && evt.key.startsWith("Arrow")) {
+        if (this.activeBox && evt.shiftKey && evt.key.startsWith("Arrow")) {
           evt.preventDefault();
-          const step = evt.shiftKey ? 5 : 1;
+          const step = 5;
           if (evt.key === "ArrowLeft") this.nudgeSelectedBox(-step, 0);
           else if (evt.key === "ArrowRight") this.nudgeSelectedBox(step, 0);
           else if (evt.key === "ArrowUp") this.nudgeSelectedBox(0, -step);
@@ -10366,7 +10867,7 @@ document.addEventListener("alpine:init", () => {
       },
 
       onFullscreenKeyup(evt) {
-        if (evt.code === "Space") {
+        if (evt.code === "Space" || evt.key === " ") {
           this.spacePressed = false;
         }
       },

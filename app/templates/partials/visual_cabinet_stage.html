@@ -291,8 +291,21 @@
           </div>
         {% endif %}
 
-        <!-- Right Completion Group: Cancel & Batch Save -->
+        <!-- Right Completion Group: Shortcuts, Cancel & Batch Save -->
         <div class="cabinet-fs-toolbar-end">
+          <button
+            type="button"
+            class="btn cabinet-tb-btn"
+            @click="window.BeakerShortcuts && window.BeakerShortcuts.toggle('cabinet')"
+            aria-label="{{ t('shortcuts.trigger_title') }}"
+            title="{{ t('shortcuts.trigger_title') }}"
+            data-testid="cabinet-shortcuts-btn"
+          >
+            <svg class="toolbar-outline-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="6" width="20" height="12" rx="2"></rect>
+              <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"></path>
+            </svg>
+          </button>
           <button
             type="button"
             class="btn cabinet-tb-btn"
@@ -483,7 +496,7 @@
                   <!-- Compact Resting Micro-Badge (never obscures tiny drawer photos) -->
                   <span
                     class="cabinet-micro-badge cabinet-fs-micro-badge mono"
-                    x-show="selectedBoxUid !== box.uid && hoveredBoxUid !== box.uid && !isBoxUltraTiny(box, true)"
+                    x-show="showStatusOverlay && selectedBoxUid !== box.uid && hoveredBoxUid !== box.uid && !isBoxUltraTiny(box, true)"
                     x-text="shortBoxLabel(box.name, boxCode(box), bIdx + 1, box, true)"
                   ></span>
 

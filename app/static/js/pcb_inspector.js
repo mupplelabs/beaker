@@ -102,6 +102,7 @@
       showComponents: true,
       showSilkscreen: true,
       showTraces: true,
+      _boxUndoSnapshot: null,
 
       // Manual Trace / Net & Silkscreen Pin tools
       tracePalette: TRACE_PALETTE,
@@ -540,6 +541,7 @@
 
       beginInspectorBoxTransform(itemIdx) {
         if (!this.canEdit) return;
+        this.pushBoxUndoSnapshot();
         this.fullImageSelected = false;
         this.selectedCompIdx = itemIdx;
       },
@@ -1873,6 +1875,7 @@
       },
 
       createManualBox(xmin, ymin, xmax, ymax) {
+        this.pushBoxUndoSnapshot();
         var tpIdx = 1;
         var existingDes = {};
         for (var i = 0; i < this.components.length; i++) {
@@ -1919,6 +1922,7 @@
 
       deleteBox(idx) {
         if (this.isAnalyzing || idx === null || idx < 0 || idx >= this.components.length) return;
+        this.pushBoxUndoSnapshot();
         var removed = this.components.splice(idx, 1)[0];
         if (removed) {
           this._lastDeletedCompUndo = {
@@ -1935,8 +1939,43 @@
         this.scheduleAutoSave();
       },
 
+      pushBoxUndoSnapshot() {
+        try {
+          this._boxUndoSnapshot = {
+            components: JSON.parse(JSON.stringify(this.components || [])),
+            selectedCompIdx: this.selectedCompIdx,
+            selectedSilkIdx: this.selectedSilkIdx,
+            fullImageSelected: Boolean(this.fullImageSelected),
+          };
+        } catch (_e) {}
+      },
+
+      showUndoToast() {
+        if (typeof window.showBeakerToast === "function") {
+          var msg =
+            (typeof window.beakerT === "function" && window.beakerT("shortcuts.action_undone")) ||
+            "Action undone";
+          window.showBeakerToast(msg, { testId: "beaker-undo-toast" });
+        }
+      },
+
       undoDeleteBox() {
-        if (this.isAnalyzing || !this.canEdit || !this._lastDeletedCompUndo) return false;
+        if (this.isAnalyzing || !this.canEdit) return false;
+        var snap = this._boxUndoSnapshot;
+        if (snap) {
+          this.components = snap.components;
+          this.selectedCompIdx = snap.selectedCompIdx;
+          this.selectedSilkIdx = snap.selectedSilkIdx;
+          this.fullImageSelected = Boolean(snap.fullImageSelected);
+          this._boxUndoSnapshot = null;
+          this._lastDeletedCompUndo = null;
+          this.renderMiniCrop();
+          if (this.stageViewMode === "loupe") this.renderLoupeCanvas();
+          this.scheduleAutoSave();
+          this.showUndoToast();
+          return true;
+        }
+        if (!this._lastDeletedCompUndo) return false;
         var u = this._lastDeletedCompUndo;
         var insertAt = Math.max(0, Math.min(u.idx, this.components.length));
         this.components.splice(insertAt, 0, u.comp);
@@ -1945,7 +1984,31 @@
         this.selectedCompIdx = insertAt;
         this._lastDeletedCompUndo = null;
         this.scheduleAutoSave();
+        this.showUndoToast();
         return true;
+      },
+
+      cycleOverlayLayers() {
+        if (this.showComponents && this.showSilkscreen && this.showTraces) {
+          this.showComponents = true;
+          this.showSilkscreen = false;
+          this.showTraces = false;
+        } else if (this.showComponents && !this.showSilkscreen && !this.showTraces) {
+          this.showComponents = false;
+          this.showSilkscreen = true;
+          this.showTraces = false;
+        } else if (!this.showComponents && this.showSilkscreen && !this.showTraces) {
+          this.showComponents = false;
+          this.showSilkscreen = false;
+          this.showTraces = true;
+        } else {
+          this.showComponents = true;
+          this.showSilkscreen = true;
+          this.showTraces = true;
+        }
+        if (typeof this.scheduleViewportSync === "function") {
+          this.scheduleViewportSync();
+        }
       },
 
       setBoxStatus(status) {
@@ -2046,6 +2109,11 @@
         if (!this.hasActiveBoard || this.isAnalyzing) return;
         var isTyping = this.isTypingFocused(evt);
         if (evt.code === "Escape" || evt.key === "Escape") {
+          if (window.BeakerShortcuts && window.BeakerShortcuts.isOpen()) {
+            evt.preventDefault();
+            window.BeakerShortcuts.close();
+            return;
+          }
           if (this.drawBoxMode) {
             evt.preventDefault();
             this.drawBoxMode = false;
@@ -2091,6 +2159,13 @@
           }
           return;
         }
+        if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "s") {
+          evt.preventDefault();
+          if (this.canEdit && typeof this.saveAnalysis === "function") {
+            this.saveAnalysis();
+          }
+          return;
+        }
         if (evt.metaKey || evt.ctrlKey) return;
         if (evt.key === "Delete" || evt.key === "Backspace") {
           if (
@@ -2109,6 +2184,22 @@
           }
           return;
         }
+        if (evt.key === "?" && window.BeakerShortcuts) {
+          evt.preventDefault();
+          window.BeakerShortcuts.toggle("pcb");
+          return;
+        }
+        if ((evt.shiftKey && evt.key === "ArrowLeft") || evt.key === "[") {
+          evt.preventDefault();
+          this.stepActivePart(-1);
+          return;
+        }
+        if ((evt.shiftKey && evt.key === "ArrowRight") || evt.key === "]") {
+          evt.preventDefault();
+          this.stepActivePart(1);
+          return;
+        }
+        var k = evt.key.toLowerCase();
         if (evt.code === "Space" || evt.key === " ") {
           if (evt.target && evt.target.tagName && evt.target.tagName.toLowerCase() !== "button") {
             evt.preventDefault();
@@ -2126,18 +2217,44 @@
         } else if (evt.key === "-") {
           evt.preventDefault();
           this.stepStageZoom(-1);
-        } else if (evt.key === "0") {
+        } else if (k === "0" || k === "f") {
           evt.preventDefault();
           this.resetStageZoom();
-        } else if (evt.key === "m" || evt.key === "M") {
+        } else if (k === "n") {
+          if (this.canEdit) {
+            evt.preventDefault();
+            this.toggleDrawBoxMode();
+          }
+        } else if (k === "m") {
           evt.preventDefault();
           this.toggleStageViewMode();
-        } else if (evt.key === "r" || evt.key === "R") {
+        } else if (k === "r") {
           evt.preventDefault();
           this.rotateStage();
-        } else if (evt.key === "c" || evt.key === "C") {
+        } else if (k === "c") {
           evt.preventDefault();
           this.toggleContrast();
+        } else if (k === "l") {
+          evt.preventDefault();
+          this.cycleOverlayLayers();
+        } else if (k === "t") {
+          if (this.canEdit) {
+            evt.preventDefault();
+            if (this.drawTraceMode) this.cancelTraceDraw();
+            else this.startTraceDraw();
+          }
+        } else if (k === "s") {
+          if (this.selectedCompIdx !== null && this.activeComponent && !this.actionBusy) {
+            evt.preventDefault();
+            this.addComponentToInventory(this.selectedCompIdx);
+          }
+        } else if (k === "a") {
+          evt.preventDefault();
+          if (this.stageViewMode === "overview" && (this.isZoomedIn || !this.fullImageSelected)) {
+            this.analyzeZoomRegion();
+          } else {
+            this.analyzeBoard();
+          }
         }
       },
 
