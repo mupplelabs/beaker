@@ -35,3 +35,11 @@ attributes:
     type: string
     label_key: plugins.literature.attributes.language
     example: "en"
+  - key: short_description
+    type: string
+    label_key: plugins.literature.attributes.short_description
+    example: "Comprehensive guide to analog and digital circuit design."
+  - key: summary
+    type: string
+    label_key: plugins.literature.attributes.summary
+    example: "The third edition of The Art of Electronics..."

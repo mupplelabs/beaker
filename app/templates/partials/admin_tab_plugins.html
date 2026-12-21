@@ -19,6 +19,13 @@
       <span>{{ t("admin.saved_kicad_updated") }}</span>
     </strong>
   </div>
+{% elif saved == "literature_updated" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-literature-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_literature_updated") }}</span>
+    </strong>
+  </div>
 {% endif %}
 {% if error_msg %}
   <div class="alert-banner alert-banner-amber" role="alert">
@@ -274,6 +281,118 @@
           <span id="kicad-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
           {{ icon("check", size=16) }}
           <span>{{ t("admin.kicad_save_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+{% endif %}
+
+{% if is_sys_admin and literature_cfg is defined %}
+  <!-- Literature ISBN Lookup Settings (Google Books API Key, Preferred Provider, Field-Level Fallback Merge) -->
+  <section
+    class="settings-card"
+    id="admin-literature-settings-card"
+    data-testid="admin-literature-settings-card"
+    aria-labelledby="admin-literature-heading"
+    style="margin-block-start: 18px;"
+  >
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-literature-heading" class="settings-card-title">
+          {{ icon("book-open", size=17) }}
+          <span>{{ t("admin.literature_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.literature_subheading") }}</p>
+      </div>
+      <div>
+        {% if literature_cfg.has_google_books_api_key %}
+          <span class="badge badge-ok">{{ icon("key", size=12) }} <span>{{ t("admin.literature_key_configured") }}</span></span>
+        {% else %}
+          <span class="badge">{{ icon("globe", size=12) }} <span>OpenLibrary</span></span>
+        {% endif %}
+      </div>
+    </div>
+
+    <form
+      action="/admin/settings/literature"
+      method="POST"
+      hx-post="/admin/settings/literature"
+      hx-target="#admin-pane-plugins"
+      hx-swap="innerHTML"
+      hx-indicator="#literature-save-spinner"
+    >
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="literature-preferred-provider" class="settings-row-title">{{ t("admin.literature_provider_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.literature_provider_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 240px; max-inline-size: 320px;">
+          <select
+            id="literature-preferred-provider"
+            name="preferred_provider"
+            data-testid="literature-preferred-provider"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+            <option value="openlibrary" {% if literature_cfg.preferred_provider == "openlibrary" %}selected{% endif %}>
+              OpenLibrary
+            </option>
+            <option value="google_books" {% if literature_cfg.preferred_provider == "google_books" %}selected{% endif %}>
+              Google Books
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="literature-merge-fallback-toggle" class="settings-row-title">{{ t("admin.literature_merge_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.literature_merge_desc") }}</p>
+        </div>
+        <div class="settings-row-control">
+          <input type="hidden" name="merge_fallback_present" value="1">
+          <label class="settings-switch" for="literature-merge-fallback-toggle" aria-label="{{ t('admin.literature_merge_label') }}">
+            <input
+              type="checkbox"
+              id="literature-merge-fallback-toggle"
+              name="merge_fallback"
+              value="true"
+              {% if literature_cfg.merge_fallback %}checked{% endif %}
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="literature-google-books-key" class="settings-row-title">GOOGLE_BOOKS_API_KEY</label>
+          <p class="settings-row-desc">{{ t("admin.literature_key_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;">
+          <input
+            type="password"
+            id="literature-google-books-key"
+            name="google_books_api_key"
+            class="mono"
+            value="{{ literature_cfg.masked_google_books_api_key }}"
+            autocomplete="new-password"
+            placeholder="{{ t('admin.literature_key_placeholder') }}"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+          {% if literature_cfg.has_google_books_api_key %}
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary);">
+              <input type="checkbox" name="clear_google_books_api_key" value="true">
+              <span>{{ t("admin.literature_clear_key_label") }}</span>
+            </label>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="settings-card-footer">
+        <button type="submit" id="save-literature-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+          <span id="literature-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=16) }}
+          <span>{{ t("admin.literature_save_btn") }}</span>
         </button>
       </div>
     </form>

@@ -219,6 +219,14 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
           <input type="number" id="literature-pages" name="pages" class="mono" min="0" x-model="b.pages">
         </div>
       </div>
+      <div class="field-group">
+        <label for="literature-short-description">{{ t("plugins.literature.attributes.short_description") }}</label>
+        <input type="text" id="literature-short-description" name="short_description" x-model="b.short_description">
+      </div>
+      <div class="field-group">
+        <label for="literature-summary">{{ t("plugins.literature.attributes.summary") }}</label>
+        <textarea id="literature-summary" name="summary" rows="4" x-model="b.summary"></textarea>
+      </div>
       <input type="hidden" name="isbn" :value="b.isbn">
       <input type="hidden" name="language" :value="b.language">
       <input type="hidden" name="cover_path" :value="b.cover_path">

@@ -68,6 +68,8 @@ SECRET_SETTING_KEYS = frozenset(
         "HA_MQTT_PASSWORD",
         "ha.webhook_secret",
         "HA_WEBHOOK_SECRET",
+        "literature.google_books_api_key",
+        "GOOGLE_BOOKS_API_KEY",
     }
 )
 
@@ -143,6 +145,10 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "kicad.api_token",
         "kicad.library_name",
         "KICAD_HTTPLIB_TOKEN",
+        "literature.google_books_api_key",
+        "GOOGLE_BOOKS_API_KEY",
+        "literature.preferred_provider",
+        "literature.merge_fallback",
         "bambu.enabled",
         "bambu.host",
         "bambu.port",
@@ -344,6 +350,15 @@ class EffectiveAssistantConfig:
     @property
     def can_web_search(self) -> bool:
         return bool(self.web_search_enabled and self.searxng_url.strip())
+
+
+@dataclass
+class EffectiveLiteratureConfig:
+    google_books_api_key: str
+    has_google_books_api_key: bool
+    masked_google_books_api_key: str
+    preferred_provider: Literal["openlibrary", "google_books"]
+    merge_fallback: bool
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -1022,6 +1037,71 @@ class SettingsService:
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_kicad_config(session)
 
+    @classmethod
+    async def get_effective_literature_config(cls, session: AsyncSession) -> EffectiveLiteratureConfig:
+        env = get_settings()
+        rows = await cls.get_all_db_rows(session)
+        api_key = cls._pick_setting_str(
+            rows, ("literature.google_books_api_key", "GOOGLE_BOOKS_API_KEY"), env.google_books_api_key
+        )
+        has_key = bool(api_key)
+        raw_pref = cls._pick_setting_str(rows, ("literature.preferred_provider",), "").strip().lower()
+        if raw_pref in ("openlibrary", "google_books"):
+            preferred_provider: Literal["openlibrary", "google_books"] = raw_pref  # type: ignore[assignment]
+        else:
+            preferred_provider = "google_books" if has_key else "openlibrary"
+
+        if "literature.merge_fallback" in rows:
+            merge_fallback = cls._coerce_bool(rows["literature.merge_fallback"].value_json, default=True)
+        else:
+            merge_fallback = True
+
+        return EffectiveLiteratureConfig(
+            google_books_api_key=api_key,
+            has_google_books_api_key=has_key,
+            masked_google_books_api_key=SECRET_MASK if has_key else "",
+            preferred_provider=preferred_provider,
+            merge_fallback=merge_fallback,
+        )
+
+    @classmethod
+    async def save_literature_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        preferred_provider: str | None = None,
+        merge_fallback: bool = True,
+        google_books_api_key: str | None = None,
+        clear_google_books_api_key: bool = False,
+        user_id: int | None = None,
+    ) -> EffectiveLiteratureConfig:
+        existing = await cls.get_effective_literature_config(session)
+        updates: dict[str, Any] = {
+            "literature.merge_fallback": bool(merge_fallback),
+        }
+        if clear_google_books_api_key:
+            new_key = ""
+        elif google_books_api_key is not None and google_books_api_key.strip() != "":
+            submitted = google_books_api_key.strip()
+            if submitted == SECRET_MASK:
+                new_key = existing.google_books_api_key if existing.has_google_books_api_key else ""
+            else:
+                new_key = submitted
+        elif existing.has_google_books_api_key:
+            new_key = existing.google_books_api_key
+        else:
+            new_key = ""
+
+        updates["literature.google_books_api_key"] = new_key
+
+        pref = (preferred_provider or "").strip().lower()
+        if pref not in ("openlibrary", "google_books"):
+            pref = "google_books" if new_key else "openlibrary"
+        updates["literature.preferred_provider"] = pref
+
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_literature_config(session)
+
     @staticmethod
     def _coerce_bool(raw: Any, default: bool = False) -> bool:
         if raw is None:
@@ -1358,6 +1438,7 @@ class SettingsService:
         partlens = await cls.get_effective_partlens_config(session)
         oidc = await cls.get_effective_oidc_config(session)
         kicad = await cls.get_effective_kicad_config(session)
+        literature = await cls.get_effective_literature_config(session)
         bambu = await cls.get_effective_bambu_config(session)
         ha = await cls.get_effective_ha_config(session)
         assistant = await cls.get_effective_assistant_config(session)
@@ -1398,6 +1479,10 @@ class SettingsService:
                 "kicad.enabled": kicad.enabled,
                 "kicad.library_name": kicad.library_name,
                 "kicad.api_token": kicad.masked_api_token,
+                "literature.preferred_provider": literature.preferred_provider,
+                "literature.merge_fallback": literature.merge_fallback,
+                "literature.google_books_api_key": literature.masked_google_books_api_key,
+                "literature.has_google_books_api_key": literature.has_google_books_api_key,
                 "kicad.has_api_token": kicad.has_api_token,
                 "bambu.enabled": bambu.enabled,
                 "bambu.host": bambu.host,

@@ -4202,6 +4202,7 @@ async def _admin_context(
     partlens_cfg = await SettingsService.get_effective_partlens_config(session)
     oidc_cfg = await SettingsService.get_effective_oidc_config(session)
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
+    literature_cfg = await SettingsService.get_effective_literature_config(session)
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     from app.services.integrations.bambu_service import BambuService
 
@@ -4264,6 +4265,7 @@ async def _admin_context(
         oidc_cfg=oidc_cfg,
         oidc_default_callback_url=oidc_default_callback_url,
         kicad_cfg=kicad_cfg,
+        literature_cfg=literature_cfg,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
@@ -5926,6 +5928,38 @@ async def update_admin_kicad_settings_form(
     return RedirectResponse(url="/admin?tab=plugins&saved=kicad_updated", status_code=303)
 
 
+@router.post("/admin/settings/literature")
+async def update_admin_literature_settings_form(
+    request: Request,
+    preferred_provider: str = Form(default=""),
+    merge_fallback: str = Form(default=""),
+    merge_fallback_present: str = Form(default=""),
+    google_books_api_key: str = Form(default=""),
+    clear_google_books_api_key: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    is_merge = (
+        merge_fallback.strip().lower() in ("1", "true", "on", "yes")
+        if merge_fallback_present
+        else True
+    )
+    await SettingsService.save_literature_settings(
+        session,
+        preferred_provider=preferred_provider,
+        merge_fallback=is_merge,
+        google_books_api_key=google_books_api_key if google_books_api_key else None,
+        clear_google_books_api_key=clear_google_books_api_key.strip().lower() in ("1", "true", "on", "yes"),
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="literature_updated"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=literature_updated", status_code=303)
+
+
 @router.get("/admin/kicad/beaker.kicad_httplib")
 async def download_kicad_httplib_file(
     request: Request,
@@ -5933,6 +5967,7 @@ async def download_kicad_httplib_file(
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
+    literature_cfg = await SettingsService.get_effective_literature_config(session)
     base_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
     payload = json.dumps(
         {

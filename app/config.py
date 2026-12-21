@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     # Workshop Assistant (Sprint 3E, #36) — offline-first, web search disabled by default
     web_search_enabled: bool = Field(default=False, alias="WEB_SEARCH_ENABLED")
 
+    # Literature ISBN Lookup (Google Books optional API key) — runtime-overridable via /admin
+    google_books_api_key: str = Field(default="", alias="GOOGLE_BOOKS_API_KEY")
+
     # Local plugin & asset paths
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
 

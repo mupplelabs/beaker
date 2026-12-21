@@ -245,14 +245,22 @@ async def filament_quick_grams(
 @router.get("/api/v1/literature/isbn/{isbn}")
 async def literature_isbn_lookup(
     isbn: str,
+    session: AsyncSession = Depends(get_session),
     _user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> JSONResponse:
     svc = get_literature_lookup_service()
     from app.services.literature_service import normalize_isbn
+    from app.services.settings_service import SettingsService
 
     if normalize_isbn(isbn) is None:
         raise HTTPException(status_code=422, detail="Invalid ISBN")
-    meta = await svc.lookup(isbn)
+    lit_cfg = await SettingsService.get_effective_literature_config(session)
+    meta = await svc.lookup(
+        isbn,
+        google_books_api_key=lit_cfg.google_books_api_key,
+        preferred_provider=lit_cfg.preferred_provider,
+        merge_fallback=lit_cfg.merge_fallback,
+    )
     if meta is None:
         raise HTTPException(status_code=404, detail="ISBN not found")
     cover_local = f"/uploads/{meta['cover_path']}" if meta.get("cover_path") else None
@@ -274,6 +282,8 @@ async def capture_literature_book(
     year: str = Form(default=""),
     pages: str = Form(default=""),
     language: str = Form(default=""),
+    short_description: str = Form(default=""),
+    summary: str = Form(default=""),
     cover_path: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     initial_quantity: float = Form(default=1.0),
@@ -297,6 +307,8 @@ async def capture_literature_book(
         if (get_settings().uploads_dir / clean_cover).exists():
             image_path = f"/uploads/{clean_cover}"
     pages_int = int(pages) if pages.strip().isdigit() else None
+    clean_short = short_description.strip() or None
+    clean_summary = summary.strip() or None
     attrs = {
         "isbn": norm_isbn,
         "author": author.strip() or None,
@@ -304,11 +316,15 @@ async def capture_literature_book(
         "year": year.strip() or None,
         "pages": pages_int,
         "language": language.strip() or None,
+        "short_description": clean_short,
+        "summary": clean_summary,
     }
+    item_desc = clean_short or (f"{author.strip()} ({year.strip()})" if author.strip() and year.strip() else author.strip() or None)
     loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
     item = await InventoryService.create_item(
         session,
         name=title.strip()[:200],
+        description=item_desc,
         user_id=current_user.id,
         plugin_type="literature",
         category_slug="literature",

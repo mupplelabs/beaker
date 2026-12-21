@@ -9,7 +9,9 @@
         "publisher": "Publisher",
         "year": "Year",
         "pages": "Pages",
-        "language": "Language"
+        "language": "Language",
+        "short_description": "Short Description",
+        "summary": "Summary / Blurb"
       },
       "on_shelf": "On the shelf",
       "lent_to": "Lent to {name}",

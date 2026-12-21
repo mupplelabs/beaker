@@ -9,7 +9,9 @@
         "publisher": "Verlag",
         "year": "Jahr",
         "pages": "Seiten",
-        "language": "Sprache"
+        "language": "Sprache",
+        "short_description": "Kurzbeschreibung",
+        "summary": "Inhaltsangabe / Klappentext"
       },
       "on_shelf": "Im Regal",
       "lent_to": "Verliehen an {name}",

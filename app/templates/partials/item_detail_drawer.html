@@ -427,6 +427,23 @@
         {% endif %}
       </div>
 
+      {% if item.plugin_type == "literature" and (attrs.get("short_description") or attrs.get("summary")) %}
+        <div class="panel" data-testid="literature-summary-block" style="margin-bottom: 12px; padding: 10px 12px;">
+          <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 6px; display: inline-flex; align-items: center; gap: 5px;">
+            {{ icon("book-open", size=13) }}
+            <span>{{ t("plugins.literature.attributes.summary") }}</span>
+          </div>
+          {% if attrs.get("short_description") and attrs.get("short_description") != item.description %}
+            <p style="margin: 0 0 6px 0; font-size: 0.84rem; color: var(--text-secondary); line-height: 1.45;">
+              {{ attrs.get("short_description") }}
+            </p>
+          {% endif %}
+          {% if attrs.get("summary") %}
+            <p style="margin: 0; font-size: 0.85rem; color: var(--text-primary); line-height: 1.5; white-space: pre-line;">{{ attrs.get("summary") }}</p>
+          {% endif %}
+        </div>
+      {% endif %}
+
       {% if item.plugin_type == "electronics" %}
         {% set pp = "drawer" %}
         {% include "partials/procurement_panel.html" %}

@@ -11,3 +11,5 @@ class LiteratureAttributes(BaseModel):
     pages: int | None = None
     language: str | None = None
     cover_url: str | None = None
+    short_description: str | None = None
+    summary: str | None = None

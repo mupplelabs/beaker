@@ -30,6 +30,7 @@ services:
       TME_API_SECRET: ${TME_API_SECRET:-}
       SHOP_COUNTRY: ${SHOP_COUNTRY:-DE}
       SHOP_CURRENCY: ${SHOP_CURRENCY:-EUR}
+      GOOGLE_BOOKS_API_KEY: ${GOOGLE_BOOKS_API_KEY:-}
     volumes:
       - ./data:/data
     #extra_hosts:
