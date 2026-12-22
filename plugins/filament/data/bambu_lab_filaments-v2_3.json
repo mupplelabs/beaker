@@ -3,6 +3,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -10,6 +11,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#00AE42",
+    "alt_hex": [],
     "name_en": "Bambu Green",
     "name_de": "Bambu-Grün"
   },
@@ -17,6 +19,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#789D4A",
+    "alt_hex": [],
     "name_en": "Olive",
     "name_de": "Olivgrün"
   },
@@ -24,6 +27,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#489FDF",
+    "alt_hex": [],
     "name_en": "Azure",
     "name_de": "Azurblau"
   },
@@ -31,6 +35,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#0C2340",
+    "alt_hex": [],
     "name_en": "Navy Blue",
     "name_de": "Marineblau"
   },
@@ -38,6 +43,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#0A2CA5",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -45,6 +51,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#FFC72C",
+    "alt_hex": [],
     "name_en": "Tangerine Yellow",
     "name_de": "Mandarinengelb"
   },
@@ -52,6 +59,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#FF6A13",
+    "alt_hex": [],
     "name_en": "Orange",
     "name_de": "Orange"
   },
@@ -59,6 +67,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#D32941",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -66,6 +75,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#AF1685",
+    "alt_hex": [],
     "name_en": "Purple",
     "name_de": "Lila"
   },
@@ -73,6 +83,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#87909A",
+    "alt_hex": [],
     "name_en": "Silver",
     "name_de": "Silber"
   },
@@ -80,6 +91,7 @@
     "brand": "Bambu Lab",
     "material": "ABS",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -87,6 +99,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -94,6 +107,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#C6C6C6",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -101,6 +115,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#F48438",
+    "alt_hex": [],
     "name_en": "Orange",
     "name_de": "Orange"
   },
@@ -108,6 +123,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#E83100",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -115,6 +131,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#0C3B95",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -122,6 +139,7 @@
     "brand": "Bambu Lab",
     "material": "ABS-GF",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -129,6 +147,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#FFFAF2",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -136,6 +155,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#8A949E",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -143,6 +163,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#E02928",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -150,6 +171,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#00A6A0",
+    "alt_hex": [],
     "name_en": "Green",
     "name_de": "Grün"
   },
@@ -157,6 +179,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#2140B4",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -164,6 +187,7 @@
     "brand": "Bambu Lab",
     "material": "ASA",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -171,6 +195,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#D6001C",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -178,6 +203,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#FF671F",
+    "alt_hex": [],
     "name_en": "Orange",
     "name_de": "Orange"
   },
@@ -185,6 +211,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#FCE300",
+    "alt_hex": [],
     "name_en": "Yellow",
     "name_de": "Gelb"
   },
@@ -192,6 +219,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#8A75D1",
+    "alt_hex": [],
     "name_en": "Purple",
     "name_de": "Lila"
   },
@@ -199,6 +227,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#001489",
+    "alt_hex": [],
     "name_en": "Reflex Blue",
     "name_de": "Reflexblau"
   },
@@ -206,6 +235,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#0086D6",
+    "alt_hex": [],
     "name_en": "Navy Blue",
     "name_de": "Marineblau"
   },
@@ -213,6 +243,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#688197",
+    "alt_hex": [],
     "name_en": "Misty Blue",
     "name_de": "Nebelblau"
   },
@@ -220,6 +251,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#FFB81C",
+    "alt_hex": [],
     "name_en": "Sunflower Yellow",
     "name_de": "Sonnenblumengelb"
   },
@@ -227,6 +259,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#009639",
+    "alt_hex": [],
     "name_en": "Green",
     "name_de": "Grün"
   },
@@ -234,6 +267,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#034638",
+    "alt_hex": [],
     "name_en": "Pine Green",
     "name_de": "Kieferngrün"
   },
@@ -241,6 +275,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#4F2C1D",
+    "alt_hex": [],
     "name_en": "Dark Brown",
     "name_de": "Dunkelbraun"
   },
@@ -248,6 +283,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#97D700",
+    "alt_hex": [],
     "name_en": "Bright Green",
     "name_de": "Hellgrün"
   },
@@ -255,6 +291,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#DBC8B6",
+    "alt_hex": [],
     "name_en": "Dark Beige",
     "name_de": "Dunkelbeige"
   },
@@ -262,6 +299,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -269,6 +307,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#7F7E83",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -276,6 +315,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#F277C6",
+    "alt_hex": [],
     "name_en": "Hot Pink",
     "name_de": "Pink"
   },
@@ -283,13 +323,129 @@
     "brand": "Bambu Lab",
     "material": "PETG Basic",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
   {
     "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#FFFFFF",
+    "alt_hex": [],
+    "name_en": "White",
+    "name_de": "Weiß"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#F9DFB9",
+    "alt_hex": [],
+    "name_en": "Cream",
+    "name_de": "Creme"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#FFD00B",
+    "alt_hex": [],
+    "name_en": "Yellow",
+    "name_de": "Gelb"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#F75403",
+    "alt_hex": [],
+    "name_en": "Orange",
+    "name_de": "Orange"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#EB3A3A",
+    "alt_hex": [
+      "#BC0900"
+    ],
+    "name_en": "Red",
+    "name_de": "Rot"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#6EE53C",
+    "alt_hex": [],
+    "name_en": "Lime Green",
+    "name_de": "Limettengrün"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#00AE42",
+    "alt_hex": [],
+    "name_en": "Green",
+    "name_de": "Grün"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#39541A",
+    "alt_hex": [],
+    "name_en": "Forest Green",
+    "name_de": "Waldgrün"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#1F79E5",
+    "alt_hex": [],
+    "name_en": "Lake Blue",
+    "name_de": "Seeblau"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#002E96",
+    "alt_hex": [],
+    "name_en": "Blue",
+    "name_de": "Blau"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#875718",
+    "alt_hex": [],
+    "name_en": "Peanut Brown",
+    "name_de": "Erdnussbraun"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#ADB1B2",
+    "alt_hex": [],
+    "name_en": "Gray",
+    "name_de": "Grau"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#515151",
+    "alt_hex": [],
+    "name_en": "Dark Gray",
+    "name_de": "Dunkelgrau"
+  },
+  {
+    "brand": "Bambu Lab",
+    "material": "PETG HF",
+    "color_hex": "#000000",
+    "alt_hex": [],
+    "name_en": "Black",
+    "name_de": "Schwarz"
+  },
+  {
+    "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -297,6 +453,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -304,6 +461,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#FABBCB",
+    "alt_hex": [],
     "name_en": "Pink",
     "name_de": "Rosa"
   },
@@ -311,6 +469,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#A7A4E0",
+    "alt_hex": [],
     "name_en": "Violet",
     "name_de": "Violett"
   },
@@ -318,6 +477,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#B9D9EB",
+    "alt_hex": [],
     "name_en": "Baby Blue",
     "name_de": "Babyblau"
   },
@@ -325,6 +485,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#BCE194",
+    "alt_hex": [],
     "name_en": "Avocado Green",
     "name_de": "Avocadogrün"
   },
@@ -332,6 +493,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#C0DF16",
+    "alt_hex": [],
     "name_en": "Lime",
     "name_de": "Limettengrün"
   },
@@ -339,6 +501,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Matte",
     "color_hex": "#7F7E83",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -346,6 +509,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#F9C1BD",
+    "alt_hex": [],
     "name_en": "Translucent Pink",
     "name_de": "Transluzent Rosa"
   },
@@ -353,6 +517,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#D6ABFF",
+    "alt_hex": [],
     "name_en": "Translucent Purple",
     "name_de": "Transluzent Lila"
   },
@@ -360,6 +525,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#FF911A",
+    "alt_hex": [],
     "name_en": "Translucent Orange",
     "name_de": "Transluzent Orange"
   },
@@ -367,6 +533,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#C9A381",
+    "alt_hex": [],
     "name_en": "Translucent Brown",
     "name_de": "Transluzent Braun"
   },
@@ -374,6 +541,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#77EDD7",
+    "alt_hex": [],
     "name_en": "Translucent Teal",
     "name_de": "Transluzent Petrol"
   },
@@ -381,6 +549,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#61B0FF",
+    "alt_hex": [],
     "name_en": "Translucent Light Blue",
     "name_de": "Transluzent Hellblau"
   },
@@ -388,6 +557,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#748C45",
+    "alt_hex": [],
     "name_en": "Translucent Olive",
     "name_de": "Transluzent Olivgrün"
   },
@@ -395,6 +565,7 @@
     "brand": "Bambu Lab",
     "material": "PETG Translucent",
     "color_hex": "#8E8E8E",
+    "alt_hex": [],
     "name_en": "Translucent Gray",
     "name_de": "Transluzent Grau"
   },
@@ -402,6 +573,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "Jade White",
     "name_de": "Jade-Weiß"
   },
@@ -409,6 +581,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#F7E6DE",
+    "alt_hex": [],
     "name_en": "Beige",
     "name_de": "Beige"
   },
@@ -416,6 +589,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#D1D3D5",
+    "alt_hex": [],
     "name_en": "Light Gray",
     "name_de": "Hellgrau"
   },
@@ -423,6 +597,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#A6A9AA",
+    "alt_hex": [],
     "name_en": "Silver",
     "name_de": "Silber"
   },
@@ -430,6 +605,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#8E9089",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -437,6 +613,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#EC008C",
+    "alt_hex": [],
     "name_en": "Magenta",
     "name_de": "Magenta"
   },
@@ -444,6 +621,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#F55A74",
+    "alt_hex": [],
     "name_en": "Pink",
     "name_de": "Rosa"
   },
@@ -451,6 +629,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#F5547C",
+    "alt_hex": [],
     "name_en": "Hot Pink",
     "name_de": "Pink"
   },
@@ -458,6 +637,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#FF6A13",
+    "alt_hex": [],
     "name_en": "Orange",
     "name_de": "Orange"
   },
@@ -465,6 +645,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#FF9016",
+    "alt_hex": [],
     "name_en": "Pumpkin Orange",
     "name_de": "Kürbisorange"
   },
@@ -472,6 +653,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#E4BD68",
+    "alt_hex": [],
     "name_en": "Gold",
     "name_de": "Gold"
   },
@@ -479,6 +661,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#FEC600",
+    "alt_hex": [],
     "name_en": "Sunflower Yellow",
     "name_de": "Sonnenblumengelb"
   },
@@ -486,6 +669,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#F4EE2A",
+    "alt_hex": [],
     "name_en": "Yellow",
     "name_de": "Gelb"
   },
@@ -493,6 +677,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#BECF00",
+    "alt_hex": [],
     "name_en": "Bright Green",
     "name_de": "Hellgrün"
   },
@@ -500,6 +685,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#00AE42",
+    "alt_hex": [],
     "name_en": "Bambu Green",
     "name_de": "Bambu-Grün"
   },
@@ -507,6 +693,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#3F8E43",
+    "alt_hex": [],
     "name_en": "Mistletoe Green",
     "name_de": "Mistelgrün"
   },
@@ -514,6 +701,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#847D48",
+    "alt_hex": [],
     "name_en": "Bronze",
     "name_de": "Bronze"
   },
@@ -521,6 +709,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#6F5034",
+    "alt_hex": [],
     "name_en": "Cocoa Brown",
     "name_de": "Kakaobraun"
   },
@@ -528,6 +717,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#9D432C",
+    "alt_hex": [],
     "name_en": "Brown",
     "name_de": "Braun"
   },
@@ -535,6 +725,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#9D2235",
+    "alt_hex": [],
     "name_en": "Maroon Red",
     "name_de": "Kastanienrot"
   },
@@ -542,6 +733,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#C12E1F",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -549,6 +741,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#00B1B7",
+    "alt_hex": [],
     "name_en": "Turquoise",
     "name_de": "Türkis"
   },
@@ -556,6 +749,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#0086D6",
+    "alt_hex": [],
     "name_en": "Cyan",
     "name_de": "Cyan"
   },
@@ -563,6 +757,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#0A2989",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -570,6 +765,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#0056B8",
+    "alt_hex": [],
     "name_en": "Cobalt Blue",
     "name_de": "Kobaltblau"
   },
@@ -577,6 +773,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#5E43B7",
+    "alt_hex": [],
     "name_en": "Purple",
     "name_de": "Lila"
   },
@@ -584,6 +781,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#482960",
+    "alt_hex": [],
     "name_en": "Indigo Purple",
     "name_de": "Indigolila"
   },
@@ -591,6 +789,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#5B6579",
+    "alt_hex": [],
     "name_en": "Blue Grey",
     "name_de": "Blaugrau"
   },
@@ -598,6 +797,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#545454",
+    "alt_hex": [],
     "name_en": "Dark Gray",
     "name_de": "Dunkelgrau"
   },
@@ -605,6 +805,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Basic",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -612,6 +813,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "Ivory White",
     "name_de": "Elfenbeinweiß"
   },
@@ -619,6 +821,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#CBC6B8",
+    "alt_hex": [],
     "name_en": "Bone White",
     "name_de": "Knochenweiß"
   },
@@ -626,6 +829,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#E8DBB7",
+    "alt_hex": [],
     "name_en": "Desert Tan",
     "name_de": "Wüstensand"
   },
@@ -633,6 +837,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#D3B7A7",
+    "alt_hex": [],
     "name_en": "Latte Brown",
     "name_de": "Latte-Braun"
   },
@@ -640,6 +845,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#AE835B",
+    "alt_hex": [],
     "name_en": "Caramel",
     "name_de": "Karamell"
   },
@@ -647,6 +853,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#B15533",
+    "alt_hex": [],
     "name_en": "Terracotta",
     "name_de": "Terrakotta"
   },
@@ -654,6 +861,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#7D6556",
+    "alt_hex": [],
     "name_en": "Dark Brown",
     "name_de": "Dunkelbraun"
   },
@@ -661,6 +869,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#4D3324",
+    "alt_hex": [],
     "name_en": "Dark Chocolate",
     "name_de": "Dunkle Schokolade"
   },
@@ -668,6 +877,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#AE96D4",
+    "alt_hex": [],
     "name_en": "Lilac Purple",
     "name_de": "Fliederlila"
   },
@@ -675,6 +885,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#E8AFCF",
+    "alt_hex": [],
     "name_en": "Sakura Pink",
     "name_de": "Kirschblütenrosa"
   },
@@ -682,6 +893,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#F99963",
+    "alt_hex": [],
     "name_en": "Mandarin Orange",
     "name_de": "Mandarinenorange"
   },
@@ -689,6 +901,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#F7D959",
+    "alt_hex": [],
     "name_en": "Lemon Yellow",
     "name_de": "Zitronengelb"
   },
@@ -696,6 +909,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#950051",
+    "alt_hex": [],
     "name_en": "Plum",
     "name_de": "Pflaume"
   },
@@ -703,6 +917,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#DE4343",
+    "alt_hex": [],
     "name_en": "Scarlet Red",
     "name_de": "Scharlachrot"
   },
@@ -710,6 +925,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#BB3D43",
+    "alt_hex": [],
     "name_en": "Dark Red",
     "name_de": "Dunkelrot"
   },
@@ -717,6 +933,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#68724D",
+    "alt_hex": [],
     "name_en": "Dark Green",
     "name_de": "Dunkelgrün"
   },
@@ -724,6 +941,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#61C680",
+    "alt_hex": [],
     "name_en": "Grass Green",
     "name_de": "Grasgrün"
   },
@@ -731,6 +949,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#C2E189",
+    "alt_hex": [],
     "name_en": "Apple Green",
     "name_de": "Apfelgrün"
   },
@@ -738,6 +957,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#A3D8E1",
+    "alt_hex": [],
     "name_en": "Ice Blue",
     "name_de": "Eisblau"
   },
@@ -745,6 +965,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#56B7E6",
+    "alt_hex": [],
     "name_en": "Sky Blue",
     "name_de": "Himmelblau"
   },
@@ -752,6 +973,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#0078BF",
+    "alt_hex": [],
     "name_en": "Marine Blue",
     "name_de": "Marineblau"
   },
@@ -759,6 +981,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#042F56",
+    "alt_hex": [],
     "name_en": "Dark Blue",
     "name_de": "Dunkelblau"
   },
@@ -766,6 +989,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#9B9EA0",
+    "alt_hex": [],
     "name_en": "Ash Gray",
     "name_de": "Aschgrau"
   },
@@ -773,6 +997,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#757575",
+    "alt_hex": [],
     "name_en": "Nardo Gray",
     "name_de": "Nardograu"
   },
@@ -780,6 +1005,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Matte",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Charcoal",
     "name_de": "Anthrazit"
   },
@@ -787,6 +1013,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Palette",
     "color_hex": "#E24585",
+    "alt_hex": [],
     "name_en": "Magenta",
     "name_de": "Magenta"
   },
@@ -794,6 +1021,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Palette",
     "color_hex": "#0090DA",
+    "alt_hex": [],
     "name_en": "Cyan",
     "name_de": "Cyan"
   },
@@ -801,6 +1029,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Palette",
     "color_hex": "#FCE300",
+    "alt_hex": [],
     "name_en": "Yellow",
     "name_de": "Gelb"
   },
@@ -808,6 +1037,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Palette",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Key",
     "name_de": "Schwarz"
   },
@@ -815,6 +1045,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Palette",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -822,6 +1053,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Pure",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "Pure White",
     "name_de": "Reinweiß"
   },
@@ -829,6 +1061,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Pure",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Absolute Black",
     "name_de": "Tiefschwarz"
   },
@@ -836,6 +1069,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Pure",
     "color_hex": "#A4DBE8",
+    "alt_hex": [],
     "name_en": "Baby Blue",
     "name_de": "Babyblau"
   },
@@ -843,6 +1077,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Pure",
     "color_hex": "#F7CED7",
+    "alt_hex": [],
     "name_en": "Milky Pink",
     "name_de": "Milchrosa"
   },
@@ -850,6 +1085,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Pure",
     "color_hex": "#FFB673",
+    "alt_hex": [],
     "name_en": "Apricot",
     "name_de": "Aprikose"
   },
@@ -857,6 +1093,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -864,6 +1101,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#C8C8C8",
+    "alt_hex": [],
     "name_en": "Silver",
     "name_de": "Silber"
   },
@@ -871,6 +1109,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#F3CFB2",
+    "alt_hex": [],
     "name_en": "Champagne",
     "name_de": "Champagner"
   },
@@ -878,6 +1117,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#F7ADA6",
+    "alt_hex": [],
     "name_en": "Pink",
     "name_de": "Rosa"
   },
@@ -885,6 +1125,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#BA9594",
+    "alt_hex": [],
     "name_en": "Rose Gold",
     "name_de": "Roségold"
   },
@@ -892,6 +1133,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#D02727",
+    "alt_hex": [],
     "name_en": "Candy Red",
     "name_de": "Bonbonrot"
   },
@@ -899,6 +1141,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#F4A925",
+    "alt_hex": [],
     "name_en": "Gold",
     "name_de": "Gold"
   },
@@ -906,6 +1149,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#96DCB9",
+    "alt_hex": [],
     "name_en": "Mint",
     "name_de": "Minze"
   },
@@ -913,6 +1157,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#018814",
+    "alt_hex": [],
     "name_en": "Candy Green",
     "name_de": "Bonbongrün"
   },
@@ -920,6 +1165,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#A8C6EE",
+    "alt_hex": [],
     "name_en": "Baby Blue",
     "name_de": "Babyblau"
   },
@@ -927,6 +1173,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#008BDA",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -934,6 +1181,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#8671CB",
+    "alt_hex": [],
     "name_en": "Purple",
     "name_de": "Lila"
   },
@@ -941,6 +1189,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Silk+",
     "color_hex": "#5F6367",
+    "alt_hex": [],
     "name_en": "Titan Gray",
     "name_de": "Titangrau"
   },
@@ -948,6 +1197,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#009FA1",
+    "alt_hex": [],
     "name_en": "Teal",
     "name_de": "Petrol"
   },
@@ -955,6 +1205,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#96D8AF",
+    "alt_hex": [],
     "name_en": "Light Jade",
     "name_de": "Helljade"
   },
@@ -962,6 +1213,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#0047BB",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -969,6 +1221,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#F5DBAB",
+    "alt_hex": [],
     "name_en": "Mellow Yellow",
     "name_de": "Pastellgelb"
   },
@@ -976,6 +1229,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#8344B0",
+    "alt_hex": [],
     "name_en": "Purple",
     "name_de": "Lila"
   },
@@ -983,6 +1237,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#F5B6CD",
+    "alt_hex": [],
     "name_en": "Cherry Pink",
     "name_de": "Kirschrosa"
   },
@@ -990,6 +1245,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#F74E02",
+    "alt_hex": [],
     "name_en": "Orange",
     "name_de": "Orange"
   },
@@ -997,6 +1253,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#B8CDE9",
+    "alt_hex": [],
     "name_en": "Ice Blue",
     "name_de": "Eisblau"
   },
@@ -1004,6 +1261,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#B50011",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -1011,6 +1269,7 @@
     "brand": "Bambu Lab",
     "material": "PLA Translucent",
     "color_hex": "#B8ACD6",
+    "alt_hex": [],
     "name_en": "Lavender",
     "name_de": "Lavendel"
   },
@@ -1018,6 +1277,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#951E23",
+    "alt_hex": [],
     "name_en": "Burgundy Red",
     "name_de": "Burgunderrot"
   },
@@ -1025,6 +1285,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#69398E",
+    "alt_hex": [],
     "name_en": "Iris Purple",
     "name_de": "Irislila"
   },
@@ -1032,6 +1293,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#5C9748",
+    "alt_hex": [],
     "name_en": "Matcha Green",
     "name_de": "Matchagrün"
   },
@@ -1039,6 +1301,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#6E88BC",
+    "alt_hex": [],
     "name_en": "Jeans Blue",
     "name_de": "Jeansblau"
   },
@@ -1046,6 +1309,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#2842AD",
+    "alt_hex": [],
     "name_en": "Royal Blue",
     "name_de": "Königsblau"
   },
@@ -1053,6 +1317,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#4D5054",
+    "alt_hex": [],
     "name_en": "Lava Gray",
     "name_de": "Lavagrau"
   },
@@ -1060,6 +1325,7 @@
     "brand": "Bambu Lab",
     "material": "PLA-CF",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   },
@@ -1067,6 +1333,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#FFFFFF",
+    "alt_hex": [],
     "name_en": "White",
     "name_de": "Weiß"
   },
@@ -1074,6 +1341,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#939393",
+    "alt_hex": [],
     "name_en": "Gray",
     "name_de": "Grau"
   },
@@ -1081,6 +1349,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#F9EF41",
+    "alt_hex": [],
     "name_en": "Yellow",
     "name_de": "Gelb"
   },
@@ -1088,6 +1357,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#90FF1A",
+    "alt_hex": [],
     "name_en": "Neon Green",
     "name_de": "Neongrün"
   },
@@ -1095,6 +1365,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#ED0000",
+    "alt_hex": [],
     "name_en": "Red",
     "name_de": "Rot"
   },
@@ -1102,6 +1373,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#5898DD",
+    "alt_hex": [],
     "name_en": "Blue",
     "name_de": "Blau"
   },
@@ -1109,6 +1381,7 @@
     "brand": "Bambu Lab",
     "material": "TPU for AMS",
     "color_hex": "#000000",
+    "alt_hex": [],
     "name_en": "Black",
     "name_de": "Schwarz"
   }

@@ -12,7 +12,7 @@ MATERIALS = ("PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC")
 DEFAULT_DIAMETER_MM = 1.75
 QUICK_CONSUME_GRAMS = (10, 25, 50)
 _DB_PATH = Path(__file__).parent / "data" / "filament_db.json"
-_BAMBU_FILAMENTS_V2_PATH = Path(__file__).parent / "data" / "bambu_lab_filaments-v2.json"
+_BAMBU_FILAMENTS_V2_PATH = Path(__file__).parent / "data" / "bambu_lab_filaments-v2_3.json"
 
 
 class FilamentAttributes(BaseModel):
@@ -199,13 +199,13 @@ def resolve_color_name(
 
 
 @lru_cache
-def load_bambu_filaments_v2() -> tuple[dict[str, str], ...]:
-    """Load and cache the Bambu Lab v2 filament catalog (without tray_info_idx)."""
+def load_bambu_filaments_v2() -> tuple[dict[str, Any], ...]:
+    """Load and cache the Bambu Lab v2_3 filament catalog (with alt_hex support)."""
     try:
         raw = json.loads(_BAMBU_FILAMENTS_V2_PATH.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
             return ()
-        entries: list[dict[str, str]] = []
+        entries: list[dict[str, Any]] = []
         for row in raw:
             if not isinstance(row, dict):
                 continue
@@ -213,11 +213,19 @@ def load_bambu_filaments_v2() -> tuple[dict[str, str], ...]:
             mat = str(row.get("material") or "").strip()
             if not hx or not mat:
                 continue
+            raw_alt = row.get("alt_hex") or []
+            alt_hexes: list[str] = []
+            if isinstance(raw_alt, list):
+                for alt in raw_alt:
+                    norm_alt = normalize_hex(str(alt or ""))
+                    if norm_alt and norm_alt not in alt_hexes:
+                        alt_hexes.append(norm_alt)
             entries.append(
                 {
                     "brand": str(row.get("brand") or "Bambu Lab").strip(),
                     "material": mat,
                     "color_hex": hx,
+                    "alt_hex": tuple(alt_hexes),
                     "name_en": str(row.get("name_en") or "").strip(),
                     "name_de": str(row.get("name_de") or "").strip(),
                 }
@@ -261,8 +269,9 @@ def lookup_bambu_filament_color(
     color_hex: str | None = None,
     locale: str = "en",
 ) -> tuple[str, bool]:
-    """Match (tray_type, tray_sub_brands, normalized_hex) against bambu_lab_filaments-v2.json.
+    """Match (tray_type, tray_sub_brands, normalized_hex) against bambu_lab_filaments-v2_3.json.
 
+    Checks both `color_hex` and `alt_hex` entries.
     Returns `(localized_name, True)` on an exact catalog match, or `(normalized_hex, False)` as fallback.
     """
     hx = normalize_hex(color_hex)
@@ -279,7 +288,9 @@ def lookup_bambu_filament_color(
     catalog = load_bambu_filaments_v2()
     for cand in candidates:
         for entry in catalog:
-            if entry["material"].lower() == cand and entry["color_hex"] == hx:
+            if entry["material"].lower() == cand and (
+                entry["color_hex"] == hx or hx in entry.get("alt_hex", ())
+            ):
                 name = (entry["name_de"] if use_de else entry["name_en"]) or entry["name_en"] or hx
                 return name, True
 

@@ -597,7 +597,7 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
                                     "tray_info_idx": "GFG02",
                                     "tray_type": "PETG",
                                     "tray_sub_brands": "PETG HF",
-                                    "tray_color": "BC0900FF",
+                                    "tray_color": "123456FF",
                                     "tray_diameter": "1.75",
                                     "tray_weight": "1000",
                                     "total_len": "330000",
@@ -625,8 +625,8 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             assert slot1.vendor == "Bambu Lab"
             assert slot1.material == "PETG"
             assert slot1.material_label == "PETG HF"
-            assert slot1.color_hex == "#BC0900"
-            assert slot1.color_name == "#BC0900"
+            assert slot1.color_hex == "#123456"
+            assert slot1.color_name == "#123456"
             assert slot1.color_is_fallback is True
             assert slot1.estimated_remaining_g == 620.0
             assert slot1.nozzle_temp_min == 230
@@ -637,7 +637,7 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
 
             evt = (await session.execute(select(AmsEventQueue))).scalar_one()
             evt_id = evt.id
-            assert evt.color_name == "#BC0900"
+            assert evt.color_name == "#123456"
             assert (evt.metadata_json or {}).get("drying_temp") == 65
             assert (evt.metadata_json or {}).get("drying_time") == 8
 
@@ -645,7 +645,7 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             admin_resp = await client.get("/admin?tab=hardware")
             assert admin_resp.status_code == 200
             assert "Bambu Lab PETG HF" in admin_resp.text
-            assert "#BC0900" in admin_resp.text
+            assert "#123456" in admin_resp.text
             assert "230–260 °C" in admin_resp.text
             assert "65 °C/8h" in admin_resp.text
             assert "RFID: E57F8BE600000100" in admin_resp.text
@@ -667,7 +667,7 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             assert attrs.get("material") == "PETG"
             assert attrs.get("sub_brand") == "PETG HF"
             assert attrs.get("color_name") == "Crimson Red"
-            assert attrs.get("color_hex") == "#BC0900"
+            assert attrs.get("color_hex") == "#123456"
             assert attrs.get("rfid_uid") == "E57F8BE600000100"
             assert attrs.get("tray_uuid") == "42A1B2C3D4E5F600"
             assert attrs.get("tray_id_name") == "G02-R0"
@@ -940,6 +940,107 @@ async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypa
             # Slot 2 has NO RFID -> no toggle, direct Link select
             assert 'data-testid="ams-slot-link-toggle-2"' not in html
             assert 'id="ams-slot-link-item-2"' in html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_v2_3_alt_hex_lookup_and_preserves_reported_color_hex(tmp_path: Path, monkeypatch):
+    """Verify v2_3 catalog: (a) color_hex match, (b) alt_hex match, (c) reported hex preserved, (d) empty alt_hex."""
+    from plugins.filament.schema import load_bambu_filaments_v2, lookup_bambu_filament_color
+
+    catalog = load_bambu_filaments_v2()
+    assert len(catalog) > 0
+    # (d) Entries with empty alt_hex: [] are loaded cleanly as empty tuple
+    assert any(e["material"] == "PLA Basic" and e["color_hex"] == "#FFFFFF" and e["alt_hex"] == () for e in catalog)
+
+    # (a) Primary color_hex match still works
+    name_pla, matched_pla = lookup_bambu_filament_color(
+        material="PLA",
+        sub_brand="PLA Basic",
+        color_hex="#FFFFFF",
+        locale="en",
+    )
+    assert matched_pla is True
+    assert name_pla == "Jade White"
+
+    # (b) alt_hex match works with 8-char / lowercase / missing-# normalization
+    for raw_hex in ("BC0900FF", "bc0900ff", "#bc0900", "bc0900"):
+        name_en, matched_en = lookup_bambu_filament_color(
+            material="PETG",
+            sub_brand="PETG HF",
+            color_hex=raw_hex,
+            locale="en",
+        )
+        assert matched_en is True
+        assert name_en == "Red"
+
+        name_de, matched_de = lookup_bambu_filament_color(
+            material="PETG",
+            sub_brand="Bambu Lab PETG HF",
+            color_hex=raw_hex,
+            locale="de",
+        )
+        assert matched_de is True
+        assert name_de == "Rot"
+
+    # (c) Reported tray_color (#BC0900) is preserved in AmsEventQueue and Import Spool (not overwritten by #EB3A3A)
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        payload = {
+            "print": {
+                "gcode_state": "IDLE",
+                "ams": {
+                    "ams": [
+                        {
+                            "id": "0",
+                            "tray": [
+                                {
+                                    "id": "0",
+                                    "tag_uid": "AA11BB22CC33DD44",
+                                    "tray_info_idx": "GFG02",
+                                    "tray_type": "PETG",
+                                    "tray_sub_brands": "PETG HF",
+                                    "tray_color": "BC0900FF",
+                                    "remain": 80,
+                                }
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+        async with factory() as session:
+            snapshot = await BambuService.process_event(
+                session, payload, debounce_seconds=0.0, locale="de"
+            )
+            slot1 = snapshot.slots[0]
+            assert slot1.color_name == "Rot"
+            assert slot1.color_hex == "#BC0900"
+            assert slot1.color_is_fallback is False
+
+            evt = (await session.execute(select(AmsEventQueue))).scalar_one()
+            evt_id = evt.id
+            assert evt.color_name == "Rot"
+            assert evt.color_hex == "#BC0900"
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            create_resp = await client.post(
+                f"/admin/integrations/bambu/queue/{evt_id}/create",
+                data={},
+                headers={"HX-Request": "true"},
+            )
+            assert create_resp.status_code == 200
+
+        async with factory() as session:
+            updated_evt = await session.get(AmsEventQueue, evt_id)
+            assert updated_evt is not None and updated_evt.matched_item_id is not None
+            item = await session.get(Item, updated_evt.matched_item_id)
+            assert item is not None
+            attrs = item.attributes or {}
+            assert attrs.get("color_name") == "Rot"
+            assert attrs.get("color_hex") == "#BC0900"
     finally:
         await dispose_engine()
         get_settings.cache_clear()
