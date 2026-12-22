@@ -274,12 +274,18 @@ async def test_ams_known_spool_rfid_sync_and_unload_restore(tmp_path: Path, monk
             slot2 = next(s for s in snap.slots if s.slot == 2)
             assert slot2.matched_item_id == spool.id
 
-            ams_loc = (
+            ams_parent = (
                 await session.execute(
-                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-slot-2")
+                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-01p00a123456")
                 )
             ).scalar_one()
-            assert ams_loc.name == "Bambu AMS Slot 2"
+            ams_loc = (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-01p00a123456-slot-2")
+                )
+            ).scalar_one()
+            assert ams_loc.name == "AMS Slot 2"
+            assert ams_loc.parent_id == ams_parent.id
             stock = (
                 await session.execute(select(ItemStock).where(ItemStock.item_id == spool.id))
             ).scalar_one()
@@ -2886,6 +2892,251 @@ async def test_bambu_ams_slot_import_updates_snapshot_prevents_double_import_and
             assert 'data-testid="ams-slot-import-btn-2"' not in reload_resp.text
             assert f"#{created_item.id}" in reload_resp.text
             assert "In Inventory ↗" in reload_resp.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_hierarchical_location_creation_and_multi_ams_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(a) New AMS sync creates an AMS parent container + 4 child slots with parent_id and isolates multi-printer/multi-AMS."""
+    _app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A123456",
+                access_code="12345678",
+                tls=True,
+                unknown_spool_mode="queue_confirm",
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {"id": "0", "tray": []},
+                            {"id": "1", "tray": []},
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload)
+            await session.commit()
+
+            ams_a = (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-00m09a123456")
+                )
+            ).scalar_one()
+            assert ams_a.parent_id is None
+            assert ams_a.custom_type_label == "AMS"
+            assert ams_a.hierarchy_type.value == "cabinet"
+
+            ams_a_slots = list(
+                (
+                    await session.execute(
+                        select(StorageLocation)
+                        .where(StorageLocation.parent_id == ams_a.id)
+                        .order_by(StorageLocation.code.asc())
+                    )
+                ).scalars()
+            )
+            assert [s.name for s in ams_a_slots] == [
+                "AMS Slot 1",
+                "AMS Slot 2",
+                "AMS Slot 3",
+                "AMS Slot 4",
+            ]
+            assert [s.code for s in ams_a_slots] == [
+                "bambu-ams-00m09a123456-slot-1",
+                "bambu-ams-00m09a123456-slot-2",
+                "bambu-ams-00m09a123456-slot-3",
+                "bambu-ams-00m09a123456-slot-4",
+            ]
+            assert all(s.custom_type_label == "AMS Slot" for s in ams_a_slots)
+            assert all(s.hierarchy_type.value == "bin" for s in ams_a_slots)
+
+            ams_b = (
+                await session.execute(
+                    select(StorageLocation).where(
+                        StorageLocation.code == "bambu-ams-00m09a123456-ams-1"
+                    )
+                )
+            ).scalar_one()
+            assert ams_b.parent_id is None
+            ams_b_slots = list(
+                (
+                    await session.execute(
+                        select(StorageLocation)
+                        .where(StorageLocation.parent_id == ams_b.id)
+                        .order_by(StorageLocation.code.asc())
+                    )
+                ).scalars()
+            )
+            assert len(ams_b_slots) == 4
+            assert ams_b_slots[0].code == "bambu-ams-00m09a123456-ams-1-slot-1"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_legacy_flat_slots_migration_preserves_ids_stocks_and_qr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(b) Legacy flat bambu-ams-slot-1..4 locations are migrated under AMS parent without duplicates or data loss."""
+    _app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A999000",
+                access_code="12345678",
+                tls=True,
+                unknown_spool_mode="queue_confirm",
+            )
+            legacy_ids: dict[int, int] = {}
+            for idx in range(1, 5):
+                loc = StorageLocation(
+                    name=f"Bambu AMS Slot {idx}",
+                    code=f"bambu-ams-slot-{idx}",
+                    parent_id=None,
+                    custom_type_label="AMS Slot",
+                )
+                session.add(loc)
+                await session.flush()
+                assert loc.id is not None
+                legacy_ids[idx] = loc.id
+
+            spool = await InventoryService.create_item(
+                session,
+                user_id=1,
+                name="Bambu PLA Basic Blue",
+                plugin_type="filament",
+                unit="g",
+                initial_quantity=850.0,
+                storage_location_id=legacy_ids[2],
+                attributes={
+                    "material": "PLA",
+                    "rfid_uid": "CAFEBABE0002",
+                    "net_weight_g": 850.0,
+                },
+            )
+            assert spool.id is not None
+            await session.commit()
+
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "1",
+                                        "tag_uid": "CAFEBABE0002",
+                                        "tray_type": "PLA",
+                                        "tray_color": "0000FFFF",
+                                        "remain": 85,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload)
+            # Second sync must be idempotent
+            await BambuService.process_event(session, payload)
+            await session.commit()
+
+            ams_parent = (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-00m09a999000")
+                )
+            ).scalar_one()
+            all_locs = list((await session.execute(select(StorageLocation))).scalars())
+            # Exactly 1 parent + 4 migrated slots (no duplicates)
+            assert len(all_locs) == 5
+
+            for idx in range(1, 5):
+                migrated = await session.get(StorageLocation, legacy_ids[idx])
+                assert migrated is not None
+                assert migrated.id == legacy_ids[idx]
+                assert migrated.parent_id == ams_parent.id
+                assert migrated.code == f"bambu-ams-00m09a999000-slot-{idx}"
+                assert migrated.name == f"AMS Slot {idx}"
+
+            stock = (
+                await session.execute(select(ItemStock).where(ItemStock.item_id == spool.id))
+            ).scalar_one()
+            assert stock.storage_location_id == legacy_ids[2]
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_parent_manual_reparent_preserved_across_syncs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(c) Manually re-parenting the AMS container under a room (e.g. Dadcave) is preserved on subsequent syncs."""
+    _app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A777888",
+                access_code="12345678",
+                tls=True,
+                unknown_spool_mode="queue_confirm",
+            )
+            dadcave = await InventoryService.create_location(
+                session,
+                name="Dadcave",
+                hierarchy_type="room",
+            )
+            assert dadcave.id is not None
+
+            payload = {"print": {"gcode_state": "IDLE", "ams": {"ams": [{"id": "0", "tray": []}]}}}
+            await BambuService.process_event(session, payload)
+
+            ams_parent = (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.code == "bambu-ams-00m09a777888")
+                )
+            ).scalar_one()
+            assert ams_parent.id is not None
+
+            # Simulate user moving AMS container under Dadcave via InventoryService
+            await InventoryService.update_location(
+                session,
+                location_id=ams_parent.id,
+                name=ams_parent.name,
+                parent_id=dadcave.id,
+            )
+            await session.commit()
+
+            # Re-sync must NOT overwrite ams_parent.parent_id
+            await BambuService.process_event(session, payload)
+            await session.commit()
+
+            refreshed = await session.get(StorageLocation, ams_parent.id)
+            assert refreshed is not None
+            assert refreshed.parent_id == dadcave.id
     finally:
         await dispose_engine()
         get_settings.cache_clear()

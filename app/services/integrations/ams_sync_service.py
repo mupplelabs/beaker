@@ -103,45 +103,150 @@ class AmsSyncService:
 
     # ------------------------------------------------------------------ Virtual AMS Locations
     @staticmethod
+    def _ams_unit_slug(printer_id: str, ams_id: int = 0) -> str:
+        clean_pid = (printer_id or "default").strip() or "default"
+        slug = re.sub(r"[^a-z0-9-]+", "-", clean_pid.lower()).strip("-") or "default"
+        slug = slug[:36].rstrip("-") or "default"
+        ams_idx = max(0, int(ams_id or 0))
+        if ams_idx > 0:
+            return f"bambu-ams-{slug}-ams-{ams_idx}"
+        return f"bambu-ams-{slug}"
+
+    @staticmethod
+    def _ams_unit_name(printer_id: str, ams_id: int = 0) -> str:
+        clean_pid = (printer_id or "default").strip() or "default"
+        ams_idx = max(0, int(ams_id or 0))
+        letter = chr(65 + ams_idx) if 0 <= ams_idx < 26 else str(ams_idx)
+        if clean_pid == "default":
+            return "Bambu AMS" if ams_idx == 0 else f"Bambu AMS-{letter}"
+        return (
+            f"Bambu AMS ({clean_pid})"
+            if ams_idx == 0
+            else f"Bambu AMS ({clean_pid} · AMS-{letter})"
+        )
+
+    @classmethod
+    async def ensure_ams_unit_locations(
+        cls,
+        session: AsyncSession,
+        printer_id: str,
+        *,
+        ams_id: int = 0,
+        slot_count: int = 4,
+    ) -> tuple[StorageLocation, dict[int, StorageLocation]]:
+        clean_pid = (printer_id or "default").strip() or "default"
+        ams_idx = max(0, int(ams_id or 0))
+        ams_code = cls._ams_unit_slug(clean_pid, ams_idx)
+        ams_name = cls._ams_unit_name(clean_pid, ams_idx)
+
+        ams_parent = (
+            await session.execute(
+                select(StorageLocation).where(StorageLocation.code == ams_code)
+            )
+        ).scalar_one_or_none()
+        if ams_parent is None:
+            ams_parent = StorageLocation(
+                name=ams_name,
+                code=ams_code,
+                description=f"Virtual container for {ams_name}",
+                location_type=LocationType.STANDARD,
+                hierarchy_type=LocationHierarchyType.CABINET,
+                custom_type_label="AMS",
+                hardware_config={
+                    "kind": "bambu_ams_unit",
+                    "printer_id": clean_pid,
+                    "ams_id": ams_idx,
+                },
+            )
+            session.add(ams_parent)
+            await session.flush()
+
+        slots_by_index: dict[int, StorageLocation] = {}
+        total_slots = max(4, int(slot_count))
+        for idx in range(1, total_slots + 1):
+            slot_code = f"{ams_code}-slot-{idx}"
+            slot_name = f"AMS Slot {idx}"
+            slot_loc = (
+                await session.execute(
+                    select(StorageLocation).where(StorageLocation.code == slot_code)
+                )
+            ).scalar_one_or_none()
+
+            if slot_loc is None and ams_idx == 0:
+                legacy_code = f"bambu-ams-slot-{idx}"
+                legacy_name = f"Bambu AMS Slot {idx}"
+                legacy_loc = (
+                    await session.execute(
+                        select(StorageLocation)
+                        .where(
+                            (StorageLocation.code == legacy_code)
+                            | (
+                                (StorageLocation.name == legacy_name)
+                                & StorageLocation.parent_id.is_(None)
+                            )
+                        )
+                        .order_by(StorageLocation.id.asc())
+                    )
+                ).scalars().first()
+                if legacy_loc is not None and legacy_loc.parent_id is None:
+                    legacy_loc.parent_id = ams_parent.id
+                    legacy_loc.code = slot_code
+                    if legacy_loc.name == legacy_name:
+                        legacy_loc.name = slot_name
+                    legacy_loc.hierarchy_type = LocationHierarchyType.BIN
+                    legacy_loc.custom_type_label = "AMS Slot"
+                    legacy_loc.hardware_config = {
+                        "kind": "bambu_ams_slot",
+                        "printer_id": clean_pid,
+                        "ams_id": ams_idx,
+                        "slot_index": idx,
+                    }
+                    session.add(legacy_loc)
+                    slot_loc = legacy_loc
+
+            if slot_loc is None:
+                slot_loc = StorageLocation(
+                    parent_id=ams_parent.id,
+                    name=slot_name,
+                    code=slot_code,
+                    description=f"Virtual location for {ams_name} Slot {idx}",
+                    location_type=LocationType.STANDARD,
+                    hierarchy_type=LocationHierarchyType.BIN,
+                    custom_type_label="AMS Slot",
+                    hardware_config={
+                        "kind": "bambu_ams_slot",
+                        "printer_id": clean_pid,
+                        "ams_id": ams_idx,
+                        "slot_index": idx,
+                    },
+                )
+                session.add(slot_loc)
+            elif slot_loc.parent_id is None:
+                slot_loc.parent_id = ams_parent.id
+                session.add(slot_loc)
+
+            slots_by_index[idx] = slot_loc
+
+        await session.flush()
+        return ams_parent, slots_by_index
+
+    @classmethod
     async def ensure_ams_slot_location(
+        cls,
         session: AsyncSession,
         printer_id: str,
         slot_index: int,
+        *,
+        ams_id: int = 0,
     ) -> StorageLocation:
-        code = f"bambu-ams-slot-{int(slot_index)}"
-        existing = (
-            await session.execute(
-                select(StorageLocation).where(StorageLocation.code == code)
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            return existing
-
-        name = f"Bambu AMS Slot {int(slot_index)}"
-        by_name = (
-            await session.execute(
-                select(StorageLocation).where(StorageLocation.name == name)
-            )
-        ).scalar_one_or_none()
-        if by_name is not None:
-            return by_name
-
-        loc = StorageLocation(
-            name=name,
-            code=code,
-            description=f"Virtual location for Bambu Lab AMS Slot {int(slot_index)}",
-            location_type=LocationType.STANDARD,
-            hierarchy_type=LocationHierarchyType.BIN,
-            custom_type_label="AMS Slot",
-            hardware_config={
-                "kind": "bambu_ams_slot",
-                "printer_id": printer_id or "default",
-                "slot_index": int(slot_index),
-            },
+        idx = max(1, int(slot_index))
+        _, slots_by_index = await cls.ensure_ams_unit_locations(
+            session,
+            printer_id,
+            ams_id=ams_id,
+            slot_count=max(4, idx),
         )
-        session.add(loc)
-        await session.flush()
-        return loc
+        return slots_by_index[idx]
 
     @classmethod
     async def move_spool_to_ams_slot(
@@ -151,8 +256,11 @@ class AmsSyncService:
         *,
         printer_id: str,
         slot_index: int,
+        ams_id: int = 0,
     ) -> StorageLocation:
-        ams_loc = await cls.ensure_ams_slot_location(session, printer_id, slot_index)
+        ams_loc = await cls.ensure_ams_slot_location(
+            session, printer_id, slot_index, ams_id=ams_id
+        )
         assert ams_loc.id is not None
         assert item.id is not None
 
@@ -197,6 +305,7 @@ class AmsSyncService:
             session.add(stock)
 
         attrs["ams_slot"] = int(slot_index)
+        attrs["ams_id"] = int(ams_id or 0)
         attrs["ams_printer_id"] = printer_id or "default"
         attrs["ams_location_id"] = ams_loc.id
         item.attributes = attrs
@@ -394,10 +503,11 @@ class AmsSyncService:
         material_label: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Item:
-        ams_loc = await cls.ensure_ams_slot_location(session, printer_id, slot_index)
-        assert ams_loc.id is not None
-
         meta = dict(metadata or {})
+        ams_loc = await cls.ensure_ams_slot_location(
+            session, printer_id, slot_index, ams_id=int(meta.get("ams_id", 0) or 0)
+        )
+        assert ams_loc.id is not None
         mat_base = material or "Filament"
         resolved_color = (color_name or "").strip() or (
             (color_hex or "") if rfid_uid else ""
@@ -843,8 +953,13 @@ class AmsSyncService:
                 item.attributes = attrs
                 session.add(item)
 
+        meta = dict(entry.metadata_json or {})
         await cls.move_spool_to_ams_slot(
-            session, item, printer_id=printer_id, slot_index=slot_idx
+            session,
+            item,
+            printer_id=printer_id,
+            slot_index=slot_idx,
+            ams_id=int(meta.get("ams_id", 0) or 0),
         )
         from app.services.integrations.bambu_service import BambuService
 
@@ -915,7 +1030,11 @@ class AmsSyncService:
                 item.attributes = attrs
                 session.add(item)
         await cls.move_spool_to_ams_slot(
-            session, item, printer_id=printer_id or "default", slot_index=slot_index
+            session,
+            item,
+            printer_id=printer_id or "default",
+            slot_index=slot_index,
+            ams_id=int(ams_id or 0),
         )
         from app.services.integrations.bambu_service import BambuService
 

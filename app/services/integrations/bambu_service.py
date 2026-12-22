@@ -767,7 +767,14 @@ class BambuService:
         deducted_item_ids: set[int] = set()
         active_matched_ids: set[int] = set()
 
+        ensured_ams_ids: set[int] = set()
         for slot in snapshot.slots:
+            if slot.ams_id not in ensured_ams_ids:
+                await AmsSyncService.ensure_ams_unit_locations(
+                    session, printer_id=printer_id, ams_id=slot.ams_id
+                )
+                ensured_ams_ids.add(slot.ams_id)
+
             prev_slot = prev_slots_by_num.get((slot.ams_id, slot.slot))
             prev_sig = AmsSyncService._slot_signature(prev_slot) if prev_slot else None
             curr_sig = AmsSyncService._slot_signature(slot)
@@ -843,7 +850,11 @@ class BambuService:
             slot.current_net_g = current_net
 
             await AmsSyncService.move_spool_to_ams_slot(
-                session, item, printer_id=printer_id, slot_index=slot.slot
+                session,
+                item,
+                printer_id=printer_id,
+                slot_index=slot.slot,
+                ams_id=slot.ams_id,
             )
 
             consumed_g = 0.0
