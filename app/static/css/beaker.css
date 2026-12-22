@@ -19674,6 +19674,25 @@ body.kiosk-mode .assistant-chip {
   min-inline-size: 180px;
 }
 
+.ams-queue-spool-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ams-queue-spool-trigger:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .ams-queue-actions-row {
   display: flex;
   flex-wrap: nowrap;
@@ -19688,7 +19707,8 @@ body.kiosk-mode .assistant-chip {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
-.ams-queue-import-btn {
+.ams-queue-import-btn,
+.ams-queue-ignore-btn {
   block-size: 28px;
   min-block-size: 28px;
   padding: 0 12px;
@@ -19698,15 +19718,8 @@ body.kiosk-mode .assistant-chip {
   white-space: nowrap;
 }
 
-.ams-queue-details-btn {
-  block-size: 28px;
-  min-block-size: 28px;
-  padding: 0 8px;
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1;
+.ams-queue-ignore-btn {
   color: var(--text-secondary);
-  white-space: nowrap;
 }
 
 .ams-slot-color-name {

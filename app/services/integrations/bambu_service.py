@@ -1185,6 +1185,7 @@ class BambuService:
             ams_letter = chr(65 + evt_ams_id) if 0 <= evt_ams_id < 26 else str(evt_ams_id)
             slot_num = evt.last_slot_index or evt.slot_index
             is_inserted = False
+            matched_detail_key = ""
             for slot_pid, slot in active_slots:
                 rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
                 no_rfid_match = (
@@ -1197,6 +1198,8 @@ class BambuService:
                 )
                 if rfid_match or no_rfid_match:
                     is_inserted = True
+                    safe_slot_pid = re.sub(r"[^A-Za-z0-9_-]", "_", slot_pid)
+                    matched_detail_key = f"{safe_slot_pid}_ams_{int(slot.ams_id or 0)}:{slot.slot}"
                     break
 
             raw_serial = "" if evt_pid == "default" else str(evt_pid).strip()
@@ -1225,6 +1228,7 @@ class BambuService:
                     "slot_code": f"{ams_letter}{slot_num}",
                     "is_inserted": is_inserted,
                     "status_label": "eingelegt" if is_inserted else "entnommen",
+                    "detail_key": matched_detail_key if is_inserted else f"queue:{evt.id}",
                 }
             )
         return rows

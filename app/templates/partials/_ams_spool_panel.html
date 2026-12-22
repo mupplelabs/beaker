@@ -459,30 +459,22 @@
                 {% else %}
                   {% set evt_full_mat = evt_mat %}
                 {% endif %}
-                <tr data-testid="ams-queue-row-{{ evt.id }}" x-data="{ showDetails: false, menuOpen: false, showLink: false }">
+                <tr data-testid="ams-queue-row-{{ evt.id }}">
                   <td>
                     <div class="ams-queue-spool-cell">
-                      {% if evt.color_hex %}<span class="ams-spool-dot ams-queue-color-dot" style="background: {{ evt.color_hex }};" title="{{ evt.color_name or evt.color_hex }}"></span>{% endif %}
-                      <div>
-                        <strong>{{ evt_full_mat }}</strong>
-                        {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
-                      </div>
-                    </div>
-                    <div x-show="showDetails" x-cloak class="mono" style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
-                      <div>
-                        {% if evt.accumulated_consumed_g and evt.accumulated_consumed_g > 0 %}Used −{{ evt.accumulated_consumed_g | round(1) }} g · {% endif %}
-                        {% if evt.last_seen_at %}{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}
-                      </div>
-                      {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') or meta.get('drying_temp') %}
-                        <div>
-                          {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') %}{{ meta['nozzle_temp_min'] }}–{{ meta['nozzle_temp_max'] }} °C{% endif %}
-                          {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') and meta.get('drying_temp') %} · {% endif %}
-                          {% if meta.get('drying_temp') %}{{ meta['drying_temp'] }} °C{% if meta.get('drying_time') %}/{{ meta['drying_time'] }}h{% endif %}{% endif %}
-                        </div>
-                      {% endif %}
-                      <div>
-                        {% if evt.rfid_uid %}RFID: {{ evt.rfid_uid }}{% else %}No RFID{% if meta.get('tray_info_idx') %} · Preset {{ meta['tray_info_idx'] }}{% endif %}{% endif %}
-                      </div>
+                      <button
+                        type="button"
+                        class="ams-queue-spool-trigger"
+                        @click="activeDetailSlot = (activeDetailSlot === '{{ row.detail_key }}' ? null : '{{ row.detail_key }}')"
+                        data-testid="ams-queue-spool-trigger-{{ evt.id }}"
+                        title="Spulen-Details öffnen"
+                      >
+                        {% if evt.color_hex %}<span class="ams-spool-dot ams-queue-color-dot" style="background: {{ evt.color_hex }};" title="{{ evt.color_name or evt.color_hex }}"></span>{% endif %}
+                        <span>
+                          <strong>{{ evt_full_mat }}</strong>
+                          {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
+                        </span>
+                      </button>
                     </div>
                   </td>
                   <td>
@@ -536,65 +528,12 @@
                       </form>
                       <button
                         type="button"
-                        class="btn btn-ghost ams-queue-details-btn"
-                        @click="showDetails = !showDetails"
-                      >
-                        Details
-                      </button>
-                      <button
-                        type="button"
-                        class="btn btn-ghost ams-slot-more-btn"
-                        @click="menuOpen = !menuOpen"
-                        aria-label="More actions for event {{ evt.id }}"
-                        title="Link existing… / Ignore"
-                      >
-                        …
-                      </button>
-                    </div>
-                    <div x-show="menuOpen" x-cloak style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px;">
-                      {% if ams_filament_spools %}
-                        <button
-                          type="button"
-                          class="btn btn-sm btn-ghost"
-                          style="color: var(--text-secondary); padding: 2px 6px;"
-                          @click="showLink = !showLink"
-                          x-show="!showLink"
-                          data-testid="ams-queue-link-toggle-{{ evt.id }}"
-                        >
-                          {{ t("admin.ams_link_existing_toggle") }}
-                        </button>
-                        <div x-show="showLink" x-cloak style="display: inline-flex; gap: 6px; align-items: center;">
-                          <select
-                            name="item_id"
-                            id="ams-queue-link-item-{{ evt.id }}"
-                            style="font-size: 0.75rem; max-inline-size: 160px;"
-                            aria-label="Link existing spool to event {{ evt.id }}"
-                          >
-                            {% for sp in ams_filament_spools %}
-                              <option value="{{ sp.id }}">{{ sp.name }}</option>
-                            {% endfor %}
-                          </select>
-                          <button
-                            type="button"
-                            class="btn btn-sm"
-                            @click="activeDetailSlot = null"
-                            hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link?source=inventory"
-                            hx-include="#ams-queue-link-item-{{ evt.id }}"
-                            hx-target="#capture-ams-panel"
-                            hx-swap="outerHTML"
-                          >
-                            {{ t("admin.ams_link_btn") }}
-                          </button>
-                        </div>
-                      {% endif %}
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-ghost"
-                        style="color: var(--text-secondary);"
+                        class="btn ams-queue-ignore-btn"
                         @click="activeDetailSlot = null"
                         hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/ignore?source=inventory"
                         hx-target="#capture-ams-panel"
                         hx-swap="outerHTML"
+                        data-testid="ams-queue-ignore-btn-{{ evt.id }}"
                       >
                         {{ t("admin.ams_ignore_btn") }}
                       </button>
@@ -614,7 +553,7 @@
   </div>
 
   <!-- ===================== DRAWER: SLOT TECHNICAL DETAILS ===================== -->
-  {% if ams_units %}
+  {% if ams_units or ams_queue_rows %}
     <div
       class="slide-drawer-backdrop"
       x-show="Boolean(activeDetailSlot)"
@@ -764,6 +703,44 @@
                         </form>
                       {% endif %}
                     </div>
+                    {% if not slot.matched_item_id and ams_filament_spools %}
+                      {% set drawer_link_id = 'ams-drawer-link-item-' ~ unit.unit_key ~ '-' ~ slot.slot %}
+                      <div x-data="{ showDrawerLink: false }" style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-ghost"
+                          style="color: var(--text-secondary); padding: 2px 6px;"
+                          @click="showDrawerLink = !showDrawerLink"
+                          x-show="!showDrawerLink"
+                          data-testid="ams-drawer-link-toggle-{{ slot.slot }}"
+                        >
+                          {{ t("admin.ams_link_existing_toggle") }}
+                        </button>
+                        <div x-show="showDrawerLink" x-cloak style="display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                          <select
+                            name="item_id"
+                            id="{{ drawer_link_id }}"
+                            class="ams-slot-link-select"
+                            aria-label="Link spool to slot {{ slot.slot }}"
+                          >
+                            {% for sp in ams_filament_spools %}
+                              <option value="{{ sp.id }}">{{ sp.name }}</option>
+                            {% endfor %}
+                          </select>
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            @click="activeDetailSlot = null"
+                            hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/link?source=inventory&printer_id={{ unit.printer_id | urlencode }}&ams_id={{ unit.ams_id }}"
+                            hx-include="#{{ drawer_link_id }}"
+                            hx-target="#capture-ams-panel"
+                            hx-swap="outerHTML"
+                          >
+                            {{ t("admin.ams_link_btn") }}
+                          </button>
+                        </div>
+                      </div>
+                    {% endif %}
                   </div>
                 </div>
 
@@ -840,6 +817,180 @@
               </div>
             {% endif %}
           {% endfor %}
+        {% endfor %}
+        {% for row in ams_queue_rows %}
+          {% if not row.is_inserted %}
+            {% set evt = row.event %}
+            {% set meta = evt.metadata_json or {} %}
+            {% set evt_mat = evt.material_label or evt.material or 'Unknown' %}
+            <div
+              class="ams-slot-details-drawer-body"
+              x-show="activeDetailSlot === 'queue:{{ evt.id }}'"
+              x-cloak
+              data-testid="ams-queue-details-panel-{{ evt.id }}"
+            >
+              <div class="ams-slot-spool-row" style="cursor: default; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
+                {{ ams_spool_svg(evt.color_hex) }}
+                <div class="ams-slot-material-col" style="gap: 4px;">
+                  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span class="ams-spool-dot" style="width: 12px; height: 12px; background: {{ evt.color_hex or 'transparent' }};" aria-hidden="true"></span>
+                    <strong style="font-size: 1.02rem; color: var(--text-bright);">
+                      {{ evt.color_name or evt.color_hex or evt_mat }}
+                    </strong>
+                  </div>
+                  <div class="ams-slot-material-name" style="font-size: 0.86rem; color: var(--text-secondary);">
+                    {{ evt_mat }}{% if evt.vendor %} · {{ evt.vendor }}{% endif %}
+                  </div>
+                  <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                    {{ row.printer_label }} · {{ row.ams_label }} · {{ row.slot_code }}
+                  </div>
+                </div>
+              </div>
+
+              <div class="ams-slot-details-grid mono" style="margin-top: 12px;">
+                <div class="drawer-spec-cell">
+                  <div class="drawer-spec-label">Volles Spulengewicht</div>
+                  <div class="drawer-spec-value">
+                    {% if meta.get('nominal_weight_g') %}{{ meta['nominal_weight_g'] | round(0) | int }} g{% else %}—{% endif %}
+                  </div>
+                </div>
+                <div class="drawer-spec-cell">
+                  <div class="drawer-spec-label">Aktuelles Gewicht</div>
+                  <div class="drawer-spec-value">
+                    {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
+                      {% set q_raw_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
+                      {{ q_raw_g if q_raw_g >= 0 else 0 }} g ({{ meta['remain_pct'] }}%)
+                    {% elif not evt.rfid_uid and meta.get('remain_pct') is none %}
+                      ?
+                    {% else %}
+                      —
+                    {% endif %}
+                  </div>
+                </div>
+                <div class="drawer-spec-cell" style="grid-column: 1 / -1;">
+                  <div class="drawer-spec-label">Status</div>
+                  <div class="drawer-spec-value" style="font-family: var(--font-sans); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                    <span class="badge badge-warn">{{ row.status_label }}</span>
+                    <div style="display: inline-flex; gap: 6px; align-items: center;">
+                      <form
+                        hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create?source=inventory"
+                        hx-target="#capture-ams-panel"
+                        hx-swap="outerHTML"
+                        hx-disabled-elt="find button[type='submit']"
+                        @submit="activeDetailSlot = null"
+                        style="margin: 0;"
+                      >
+                        {% if meta.get('color_is_fallback') or not evt.rfid_uid %}
+                          <input type="hidden" name="color_name" value="{{ evt.color_name or meta.get('suggested_color_name') or evt.color_hex or '' }}" />
+                        {% endif %}
+                        {% if not evt.rfid_uid %}
+                          <input type="hidden" name="vendor" value="{{ evt.vendor or meta.get('suggested_vendor') or '' }}" />
+                          <input type="hidden" name="material_label" value="{{ evt.material_label or meta.get('suggested_material_label') or '' }}" />
+                        {% endif %}
+                        {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
+                          {% set q_init_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
+                          <input type="hidden" name="initial_weight_g" value="{{ q_init_g if q_init_g >= 0 else 0 }}" />
+                        {% endif %}
+                        <button type="submit" class="btn btn-sm btn-primary" @click.stop="activeDetailSlot = null">Import</button>
+                      </form>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        @click="activeDetailSlot = null"
+                        hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/ignore?source=inventory"
+                        hx-target="#capture-ams-panel"
+                        hx-swap="outerHTML"
+                      >
+                        {{ t("admin.ams_ignore_btn") }}
+                      </button>
+                    </div>
+                  </div>
+                  {% if ams_filament_spools %}
+                    <div x-data="{ showQueueDrawerLink: false }" style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-ghost"
+                        style="color: var(--text-secondary); padding: 2px 6px;"
+                        @click="showQueueDrawerLink = !showQueueDrawerLink"
+                        x-show="!showQueueDrawerLink"
+                        data-testid="ams-queue-drawer-link-toggle-{{ evt.id }}"
+                      >
+                        {{ t("admin.ams_link_existing_toggle") }}
+                      </button>
+                      <div x-show="showQueueDrawerLink" x-cloak style="display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                        <select
+                          name="item_id"
+                          id="ams-queue-drawer-link-item-{{ evt.id }}"
+                          class="ams-slot-link-select"
+                          aria-label="Link existing spool to event {{ evt.id }}"
+                        >
+                          {% for sp in ams_filament_spools %}
+                            <option value="{{ sp.id }}">{{ sp.name }}</option>
+                          {% endfor %}
+                        </select>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          @click="activeDetailSlot = null"
+                          hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link?source=inventory"
+                          hx-include="#ams-queue-drawer-link-item-{{ evt.id }}"
+                          hx-target="#capture-ams-panel"
+                          hx-swap="outerHTML"
+                        >
+                          {{ t("admin.ams_link_btn") }}
+                        </button>
+                      </div>
+                    </div>
+                  {% endif %}
+                </div>
+              </div>
+
+              <details class="ams-drawer-advanced" data-testid="ams-queue-drawer-advanced-options-{{ evt.id }}" style="margin-top: 14px; border-top: 1px solid var(--border); padding-top: 10px;">
+                <summary style="cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); list-style: none; display: flex; align-items: center; justify-content: space-between;">
+                  <span>Erweiterte Optionen</span>
+                  <span style="font-size: 0.72rem;">▾</span>
+                </summary>
+                <div class="ams-slot-details-grid mono" style="margin-top: 10px;">
+                  <div class="drawer-spec-cell">
+                    <div class="drawer-spec-label">Nozzle °C</div>
+                    <div class="drawer-spec-value">
+                      {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') %}
+                        {{ meta['nozzle_temp_min'] }}–{{ meta['nozzle_temp_max'] }} °C
+                      {% else %}
+                        —
+                      {% endif %}
+                    </div>
+                  </div>
+                  <div class="drawer-spec-cell">
+                    <div class="drawer-spec-label">Drying</div>
+                    <div class="drawer-spec-value">
+                      {% if meta.get('drying_temp') %}
+                        {{ meta['drying_temp'] }} °C{% if meta.get('drying_time') %} / {{ meta['drying_time'] }}h{% endif %}
+                      {% else %}
+                        —
+                      {% endif %}
+                    </div>
+                  </div>
+                  <div class="drawer-spec-cell">
+                    <div class="drawer-spec-label">RFID UID</div>
+                    <div class="drawer-spec-value">
+                      {% if evt.rfid_uid %}{{ evt.rfid_uid }}{% else %}No RFID (3rd-party){% endif %}
+                    </div>
+                  </div>
+                  <div class="drawer-spec-cell">
+                    <div class="drawer-spec-label">seen_count</div>
+                    <div class="drawer-spec-value">×{{ evt.seen_count }}</div>
+                  </div>
+                  <div class="drawer-spec-cell">
+                    <div class="drawer-spec-label">last_seen_at</div>
+                    <div class="drawer-spec-value">
+                      {% if evt.last_seen_at %}{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+          {% endif %}
         {% endfor %}
       </div>
     </aside>

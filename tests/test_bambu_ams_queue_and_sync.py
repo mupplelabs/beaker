@@ -3276,6 +3276,12 @@ async def test_bambu_ams_queue_view_polish(
             assert "AMS-A · Slot 4" not in queue_table
             assert "ams-queue-color-dot" in queue_table
             assert "ams-queue-import-btn" in queue_table
+            assert "ams-queue-ignore-btn" in queue_table
+            assert "ams-queue-spool-trigger-" in queue_table
+            assert "ams-queue-details-btn" not in queue_table
+            assert "ams-slot-more-btn" not in queue_table
+            assert "showDetails" not in queue_table
+            assert "menuOpen" not in queue_table
             assert "+ Import" not in queue_table
 
         async with factory() as session:
