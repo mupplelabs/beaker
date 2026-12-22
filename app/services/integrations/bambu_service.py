@@ -34,12 +34,14 @@ from app.services.integrations.home_assistant_service import HomeAssistantServic
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SettingsService
 from plugins.filament.schema import (
+    _strip_bambu_brand_prefix,
     apply_consumption,
     format_ams_material_display,
+    lookup_bambu_filament_color,
     normalize_hex,
     normalize_material,
     parse_tray_metadata,
-    resolve_color_name,
+    suggest_third_party_metadata,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,25 +60,64 @@ def _clean_rfid_uid(raw: Any) -> str:
     return clean
 
 
+def _opt_int(raw: Any, *, positive_only: bool = False) -> int | None:
+    if raw in (None, ""):
+        return None
+    try:
+        val = int(float(raw))
+        if positive_only and val <= 0:
+            return None
+        return val
+    except (TypeError, ValueError):
+        return None
+
+
+def _opt_float(raw: Any, *, positive_only: bool = False) -> float | None:
+    if raw in (None, ""):
+        return None
+    try:
+        val = float(raw)
+        if positive_only and val <= 0:
+            return None
+        return val
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass
 class AmsSlotStatus:
     slot: int  # 1..4
     ams_id: int = 0
     tray_id: int = 0
     empty: bool = True
+    has_rfid: bool = False
     rfid_uid: str = ""
     material: str = ""
     material_label: str = ""
     tray_info_idx: str = ""
+    tray_uuid: str = ""
+    tray_id_name: str = ""
     color_hex: str = ""
     color_name: str = ""
+    color_is_fallback: bool = False
     vendor: str = ""
+    diameter_mm: float | None = None
+    nominal_weight_g: float | None = None
+    total_len_mm: float | None = None
     remain_pct: int | None = None
     spool_capacity_g: float = DEFAULT_SPOOL_CAPACITY_G
     estimated_remaining_g: float | None = None
     used_g: float | None = None
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
+    bed_temp: int | None = None
+    drying_temp: int | None = None
+    drying_time: int | None = None
     temp_nozzle: str = ""
     temp_bed: str = ""
+    suggested_vendor: str = ""
+    suggested_material_label: str = ""
+    suggested_color_name: str = ""
     matched_item_id: int | None = None
     matched_item_code: str = ""
     matched_item_name: str = ""
@@ -84,6 +125,33 @@ class AmsSlotStatus:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def to_metadata_dict(self) -> dict[str, Any]:
+        meta: dict[str, Any] = {
+            "has_rfid": self.has_rfid,
+            "color_is_fallback": self.color_is_fallback,
+        }
+        for key in (
+            "tray_info_idx",
+            "tray_uuid",
+            "tray_id_name",
+            "diameter_mm",
+            "nominal_weight_g",
+            "total_len_mm",
+            "remain_pct",
+            "nozzle_temp_min",
+            "nozzle_temp_max",
+            "bed_temp",
+            "drying_temp",
+            "drying_time",
+            "suggested_vendor",
+            "suggested_material_label",
+            "suggested_color_name",
+        ):
+            val = getattr(self, key)
+            if val not in (None, ""):
+                meta[key] = val
+        return meta
 
     @property
     def display_material(self) -> str:
@@ -131,13 +199,20 @@ class AmsStatusSnapshot:
                         ams_id=int(s.get("ams_id", 0)),
                         tray_id=int(s.get("tray_id", 0)),
                         empty=bool(s.get("empty", False)),
+                        has_rfid=bool(s.get("has_rfid", bool(s.get("rfid_uid")))),
                         rfid_uid=str(s.get("rfid_uid") or ""),
                         material=str(s.get("material") or ""),
                         material_label=str(s.get("material_label") or s.get("sub_brand") or ""),
                         tray_info_idx=str(s.get("tray_info_idx") or ""),
+                        tray_uuid=str(s.get("tray_uuid") or ""),
+                        tray_id_name=str(s.get("tray_id_name") or ""),
                         color_hex=str(s.get("color_hex") or ""),
                         color_name=str(s.get("color_name") or ""),
+                        color_is_fallback=bool(s.get("color_is_fallback", False)),
                         vendor=str(s.get("vendor") or ""),
+                        diameter_mm=_opt_float(s.get("diameter_mm")),
+                        nominal_weight_g=_opt_float(s.get("nominal_weight_g")),
+                        total_len_mm=_opt_float(s.get("total_len_mm")),
                         remain_pct=(
                             int(s["remain_pct"]) if s.get("remain_pct") is not None else None
                         ),
@@ -150,8 +225,16 @@ class AmsStatusSnapshot:
                             else None
                         ),
                         used_g=float(s["used_g"]) if s.get("used_g") is not None else None,
+                        nozzle_temp_min=_opt_int(s.get("nozzle_temp_min")),
+                        nozzle_temp_max=_opt_int(s.get("nozzle_temp_max")),
+                        bed_temp=_opt_int(s.get("bed_temp")),
+                        drying_temp=_opt_int(s.get("drying_temp")),
+                        drying_time=_opt_int(s.get("drying_time")),
                         temp_nozzle=str(s.get("temp_nozzle") or ""),
                         temp_bed=str(s.get("temp_bed") or ""),
+                        suggested_vendor=str(s.get("suggested_vendor") or ""),
+                        suggested_material_label=str(s.get("suggested_material_label") or ""),
+                        suggested_color_name=str(s.get("suggested_color_name") or ""),
                         matched_item_id=(
                             int(s["matched_item_id"])
                             if s.get("matched_item_id") is not None
@@ -192,7 +275,12 @@ class BambuService:
         cls._mqtt_poller_override = mqtt_poller
 
     @staticmethod
-    def parse_ams_report(payload: str | bytes | dict[str, Any], *, serial: str = "") -> AmsStatusSnapshot:
+    def parse_ams_report(
+        payload: str | bytes | dict[str, Any],
+        *,
+        serial: str = "",
+        locale: str = "en",
+    ) -> AmsStatusSnapshot:
         """Parse a Bambu Lab MQTT `print` report or simplified AMS JSON event into Slots 1–4."""
         if isinstance(payload, (str, bytes)):
             text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
@@ -296,6 +384,7 @@ class BambuService:
             uid = _clean_rfid_uid(
                 tray.get("tag_uid") or tray.get("tray_uid") or tray.get("rfid_uid")
             )
+            has_rfid = bool(uid)
             raw_type = str(tray.get("tray_type") or tray.get("material") or "").strip()
             mat = normalize_material(raw_type) or raw_type.upper()
             raw_sub_brand = str(
@@ -307,18 +396,7 @@ class BambuService:
             tray_info_idx = str(tray.get("tray_info_idx") or "").strip()
             hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
             raw_vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
-            vendor, mat_label = parse_tray_metadata(
-                raw_sub_brand=raw_sub_brand,
-                raw_material=mat,
-                raw_vendor=raw_vendor,
-                tray_info_idx=tray_info_idx,
-            )
             explicit_color_name = str(tray.get("color_name") or "").strip()
-            c_name = explicit_color_name or resolve_color_name(
-                hx,
-                sub_brand=raw_sub_brand or mat_label,
-                material=mat,
-            )
 
             remain_pct: int | None = None
             raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
@@ -330,20 +408,6 @@ class BambuService:
                 except (TypeError, ValueError):
                     remain_pct = None
 
-            capacity_g = DEFAULT_SPOOL_CAPACITY_G
-            raw_cap = tray.get("tray_weight") or tray.get("spool_capacity_g")
-            if raw_cap is not None:
-                try:
-                    c_val = float(raw_cap)
-                    if 50.0 <= c_val <= 10000.0:
-                        capacity_g = c_val
-                except (TypeError, ValueError):
-                    pass
-
-            est_rem_g = (
-                round(capacity_g * (remain_pct / 100.0), 1) if remain_pct is not None else None
-            )
-
             slot_used_g: float | None = None
             if tray.get("used_g") is not None:
                 try:
@@ -353,14 +417,81 @@ class BambuService:
                 except (TypeError, ValueError):
                     slot_used_g = None
 
-            noz_min = str(tray.get("nozzle_temp_min") or "").strip()
-            noz_max = str(tray.get("nozzle_temp_max") or "").strip()
-            temp_nozzle = (
-                f"{noz_min}-{noz_max}"
-                if (noz_min and noz_max)
-                else str(tray.get("temp_nozzle") or "")
+            tray_uuid = ""
+            tray_id_name = ""
+            diameter_mm: float | None = None
+            nominal_weight_g: float | None = None
+            total_len_mm: float | None = None
+            nozzle_temp_min: int | None = None
+            nozzle_temp_max: int | None = None
+            bed_temp: int | None = None
+            drying_temp: int | None = None
+            drying_time: int | None = None
+            temp_nozzle = ""
+            temp_bed = ""
+            color_is_fallback = False
+            suggested_vendor = ""
+            suggested_material_label = ""
+            suggested_color_name = ""
+            capacity_g = DEFAULT_SPOOL_CAPACITY_G
+
+            if has_rfid:
+                vendor = raw_vendor or "Bambu Lab"
+                mat_label = _strip_bambu_brand_prefix(raw_sub_brand) or raw_sub_brand or mat
+                if explicit_color_name:
+                    c_name = explicit_color_name
+                    color_is_fallback = False
+                else:
+                    c_name, matched_catalog = lookup_bambu_filament_color(
+                        material=mat,
+                        sub_brand=raw_sub_brand or mat_label,
+                        color_hex=hx,
+                        locale=locale,
+                    )
+                    color_is_fallback = not matched_catalog and bool(hx)
+
+                tray_uuid = str(tray.get("tray_uuid") or "").strip()
+                tray_id_name = str(tray.get("tray_id_name") or "").strip()
+                diameter_mm = _opt_float(tray.get("tray_diameter"), positive_only=True)
+                nominal_weight_g = _opt_float(
+                    tray.get("tray_weight") or tray.get("spool_capacity_g"),
+                    positive_only=True,
+                )
+                if nominal_weight_g is not None and 50.0 <= nominal_weight_g <= 10000.0:
+                    capacity_g = nominal_weight_g
+                total_len_mm = _opt_float(tray.get("total_len"), positive_only=True)
+                nozzle_temp_min = _opt_int(tray.get("nozzle_temp_min"), positive_only=True)
+                nozzle_temp_max = _opt_int(tray.get("nozzle_temp_max"), positive_only=True)
+                bed_temp = _opt_int(tray.get("bed_temp"), positive_only=True)
+                drying_temp = _opt_int(tray.get("drying_temp"), positive_only=True)
+                drying_time = _opt_int(tray.get("drying_time"), positive_only=True)
+                temp_nozzle = (
+                    f"{nozzle_temp_min}-{nozzle_temp_max}"
+                    if (nozzle_temp_min and nozzle_temp_max)
+                    else str(tray.get("temp_nozzle") or "")
+                )
+                temp_bed = str(bed_temp) if bed_temp else str(tray.get("temp_bed") or "").strip()
+            else:
+                vendor, mat_label = parse_tray_metadata(
+                    raw_sub_brand=raw_sub_brand,
+                    raw_material=mat,
+                    raw_vendor=raw_vendor,
+                    tray_info_idx=None,
+                )
+                c_name = explicit_color_name
+                suggestions = suggest_third_party_metadata(
+                    tray_info_idx=tray_info_idx,
+                    material=mat,
+                    sub_brand=raw_sub_brand,
+                    color_hex=hx,
+                )
+                suggested_vendor = suggestions["suggested_brand"]
+                suggested_material_label = suggestions["suggested_material_label"]
+                suggested_color_name = suggestions["suggested_color_name"]
+
+            est_rem_g = (
+                float(round(capacity_g * (remain_pct / 100.0))) if remain_pct is not None else None
             )
-            temp_bed = str(tray.get("bed_temp") or tray.get("temp_bed") or "").strip()
 
             is_empty = not bool(uid or mat or hx)
             slots.append(
@@ -369,19 +500,34 @@ class BambuService:
                     ams_id=ams_id,
                     tray_id=tray_id,
                     empty=is_empty,
+                    has_rfid=has_rfid,
                     rfid_uid=uid,
                     material=mat,
                     material_label=mat_label,
                     tray_info_idx=tray_info_idx,
+                    tray_uuid=tray_uuid,
+                    tray_id_name=tray_id_name,
                     color_hex=hx,
                     color_name=c_name,
+                    color_is_fallback=color_is_fallback,
                     vendor=vendor,
+                    diameter_mm=diameter_mm,
+                    nominal_weight_g=nominal_weight_g,
+                    total_len_mm=total_len_mm,
                     remain_pct=remain_pct,
                     spool_capacity_g=capacity_g,
                     estimated_remaining_g=est_rem_g,
                     used_g=slot_used_g,
+                    nozzle_temp_min=nozzle_temp_min,
+                    nozzle_temp_max=nozzle_temp_max,
+                    bed_temp=bed_temp,
+                    drying_temp=drying_temp,
+                    drying_time=drying_time,
                     temp_nozzle=temp_nozzle,
                     temp_bed=temp_bed,
+                    suggested_vendor=suggested_vendor,
+                    suggested_material_label=suggested_material_label,
+                    suggested_color_name=suggested_color_name,
                 )
             )
 
@@ -539,6 +685,7 @@ class BambuService:
         actor_user_id: int | None = None,
         force_enabled: bool = False,
         debounce_seconds: float | None = None,
+        locale: str = "en",
     ) -> AmsStatusSnapshot:
         """Parse an AMS report, match spools, sync AMS locations/queue, deduct consumption, and persist snapshot."""
         from app.services.integrations.ams_sync_service import AmsSyncService
@@ -547,7 +694,7 @@ class BambuService:
         if not cfg.enabled and not force_enabled:
             raise RuntimeError("Bambu Lab integration is disabled")
 
-        snapshot = cls.parse_ams_report(payload, serial=cfg.serial)
+        snapshot = cls.parse_ams_report(payload, serial=cfg.serial, locale=locale)
         user_id = await cls._resolve_actor_user_id(session, actor_user_id)
         printer_id = snapshot.serial or cfg.serial or "default"
 
@@ -639,10 +786,13 @@ class BambuService:
                         color_hex=slot.color_hex,
                         color_name=slot.color_name,
                         vendor=slot.vendor,
-                        spool_capacity_g=slot.spool_capacity_g,
+                        spool_capacity_g=slot.estimated_remaining_g
+                        if (slot.has_rfid and slot.estimated_remaining_g is not None)
+                        else slot.spool_capacity_g,
                         consumed_g=unknown_consumed,
                         mode=cfg.unknown_spool_mode,
                         user_id=user_id,
+                        metadata=slot.to_metadata_dict(),
                     )
                     if created_item is not None and created_item.id is not None:
                         net_g, _ = await cls._current_item_net(session, created_item)

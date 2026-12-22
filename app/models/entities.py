@@ -300,6 +300,7 @@ class AmsEventQueue(SQLModel, table=True):
     last_seen_at: datetime = Field(default_factory=utcnow, index=True)
     created_at: datetime = Field(default_factory=utcnow, index=True)
     accumulated_consumed_g: float = Field(default=0.0)
+    metadata_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
 
 
 class SystemSetting(SQLModel, table=True):

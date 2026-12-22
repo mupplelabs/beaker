@@ -12,19 +12,32 @@ MATERIALS = ("PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC")
 DEFAULT_DIAMETER_MM = 1.75
 QUICK_CONSUME_GRAMS = (10, 25, 50)
 _DB_PATH = Path(__file__).parent / "data" / "filament_db.json"
+_BAMBU_FILAMENTS_V2_PATH = Path(__file__).parent / "data" / "bambu_lab_filaments-v2.json"
 
 
 class FilamentAttributes(BaseModel):
     material: str | None = Field(default=None, description="PLA, PETG, ASA, ABS, TPU, PA or PC")
     brand: str | None = None
+    sub_brand: str | None = None
+    material_label: str | None = None
     color_name: str | None = None
     color_hex: str | None = Field(default=None, description="#RRGGBB")
     diameter_mm: float = DEFAULT_DIAMETER_MM
     tare_weight_g: float | None = None
     gross_weight_g: float | None = None
     net_weight_g: float | None = None
+    nominal_weight_g: float | None = None
+    total_len_mm: float | None = None
+    remain_pct: int | None = None
     temp_nozzle: str | None = None
     temp_bed: str | None = None
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
+    bed_temp: int | None = None
+    drying_temp: int | None = None
+    drying_time: int | None = None
+    tray_uuid: str | None = None
+    tray_id_name: str | None = None
     ean: str | None = None
     rfid_uid: str | None = None
 
@@ -183,6 +196,109 @@ def resolve_color_name(
             best_dist = dist
             best_name = name
     return best_name
+
+
+@lru_cache
+def load_bambu_filaments_v2() -> tuple[dict[str, str], ...]:
+    """Load and cache the Bambu Lab v2 filament catalog (without tray_info_idx)."""
+    try:
+        raw = json.loads(_BAMBU_FILAMENTS_V2_PATH.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            return ()
+        entries: list[dict[str, str]] = []
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            hx = normalize_hex(str(row.get("color_hex") or ""))
+            mat = str(row.get("material") or "").strip()
+            if not hx or not mat:
+                continue
+            entries.append(
+                {
+                    "brand": str(row.get("brand") or "Bambu Lab").strip(),
+                    "material": mat,
+                    "color_hex": hx,
+                    "name_en": str(row.get("name_en") or "").strip(),
+                    "name_de": str(row.get("name_de") or "").strip(),
+                }
+            )
+        return tuple(entries)
+    except Exception:
+        return ()
+
+
+def _strip_bambu_brand_prefix(value: str | None) -> str:
+    s = (value or "").strip()
+    for prefix in ("Bambu Lab ", "Bambu "):
+        if s.lower().startswith(prefix.lower()):
+            return s[len(prefix) :].strip()
+    return s
+
+
+def lookup_bambu_filament_color(
+    *,
+    material: str | None = None,
+    sub_brand: str | None = None,
+    color_hex: str | None = None,
+    locale: str = "en",
+) -> tuple[str, bool]:
+    """Match (tray_type, tray_sub_brands, normalized_hex) against bambu_lab_filaments-v2.json.
+
+    Returns `(localized_name, True)` on an exact catalog match, or `(normalized_hex, False)` as fallback.
+    """
+    hx = normalize_hex(color_hex)
+    if not hx:
+        return "", False
+
+    candidates: list[str] = []
+    for raw_cand in (_strip_bambu_brand_prefix(sub_brand), (sub_brand or "").strip(), (material or "").strip()):
+        low = raw_cand.lower()
+        if low and low not in candidates:
+            candidates.append(low)
+
+    use_de = (locale or "en").strip().lower().startswith("de")
+    catalog = load_bambu_filaments_v2()
+    for cand in candidates:
+        for entry in catalog:
+            if entry["material"].lower() == cand and entry["color_hex"] == hx:
+                name = (entry["name_de"] if use_de else entry["name_en"]) or entry["name_en"] or hx
+                return name, True
+
+    return hx, False
+
+
+def suggest_third_party_metadata(
+    *,
+    tray_info_idx: str | None = None,
+    material: str | None = None,
+    sub_brand: str | None = None,
+    color_hex: str | None = None,
+) -> dict[str, str]:
+    """Optional suggestion for non-RFID spools in review/create dialogs using tray_info_idx + RGB distance."""
+    idx = (tray_info_idx or "").strip().upper()
+    mat = normalize_material(material) or (material or "").strip()
+    sub = (sub_brand or "").strip()
+
+    suggested_brand = ""
+    suggested_label = sub
+    if idx:
+        if idx.startswith("GF") and idx.endswith("99"):
+            suggested_brand = "Generic"
+            if not suggested_label and mat:
+                suggested_label = mat
+        elif idx.startswith("GF"):
+            suggested_brand = "Bambu Lab"
+            if not suggested_label and mat:
+                suggested_label = mat
+
+    hx = normalize_hex(color_hex)
+    suggested_color = resolve_color_name(hx) if hx else ""
+
+    return {
+        "suggested_brand": suggested_brand,
+        "suggested_material_label": suggested_label,
+        "suggested_color_name": suggested_color,
+    }
 
 
 def parse_tray_metadata(

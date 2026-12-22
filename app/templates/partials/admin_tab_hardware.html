@@ -261,17 +261,29 @@
               <div style="display: flex; align-items: center; gap: 5px; margin-bottom: 3px; line-height: 1.3;">
                 {% if slot.color_hex %}<span class="color-dot" style="background: {{ slot.color_hex }}; flex-shrink: 0;"></span>{% endif %}
                 <span>
-                  <strong>{{ slot.display_material }}</strong>{% if slot.color_name %} <span style="color: var(--text-secondary);">· {{ slot.color_name }}</span>{% endif %}
+                  <strong>{{ slot.display_material }}</strong>{% if slot.color_name or slot.color_hex %} <span style="color: var(--text-secondary);">· {{ slot.color_name or slot.color_hex }}</span>{% endif %}
                 </span>
               </div>
-              <div class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
+              <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">
                 {% if slot.current_net_g is not none %}
-                  {{ slot.current_net_g | round(1) }} g
+                  {{ slot.current_net_g | round(0) | int }} g{% if slot.nominal_weight_g %} / {{ slot.nominal_weight_g | round(0) | int }} g{% endif %}
                 {% elif slot.estimated_remaining_g is not none %}
-                  ~{{ slot.estimated_remaining_g | round(0) | int }} g
+                  ~{{ slot.estimated_remaining_g | round(0) | int }} g{% if slot.nominal_weight_g or slot.spool_capacity_g %} / {{ (slot.nominal_weight_g or slot.spool_capacity_g) | round(0) | int }} g{% endif %}
                 {% endif %}
                 {% if slot.remain_pct is not none %}({{ slot.remain_pct }}%){% endif %}
               </div>
+              {% if slot.nozzle_temp_min and slot.nozzle_temp_max or slot.drying_temp %}
+                <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                  {% if slot.nozzle_temp_min and slot.nozzle_temp_max %}{{ slot.nozzle_temp_min }}–{{ slot.nozzle_temp_max }} °C{% endif %}
+                  {% if slot.nozzle_temp_min and slot.nozzle_temp_max and slot.drying_temp %} · {% endif %}
+                  {% if slot.drying_temp %}{{ slot.drying_temp }} °C{% if slot.drying_time %}/{{ slot.drying_time }}h{% endif %}{% endif %}
+                </div>
+              {% endif %}
+              {% if slot.rfid_uid %}
+                <div class="mono" style="font-size: 0.7rem; color: var(--text-secondary);">RFID: {{ slot.rfid_uid }}</div>
+              {% else %}
+                <div class="mono" style="font-size: 0.7rem; color: var(--text-secondary);">No RFID (3rd-party)</div>
+              {% endif %}
               {% if slot.matched_item_id %}
                 <a href="/items/{{ slot.matched_item_id }}" style="font-size: 0.76rem; display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                   {{ slot.matched_item_name }}
@@ -279,15 +291,47 @@
               {% else %}
                 <div style="margin-top: 4px; font-size: 0.74rem; color: var(--amber);">Unknown</div>
                 <div style="margin-top: 5px; display: flex; flex-direction: column; gap: 4px;">
-                  <button
-                    type="button"
-                    class="btn btn-sm"
+                  <form
                     hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/create"
                     hx-target="#admin-pane-hardware"
                     hx-swap="innerHTML"
+                    style="display: flex; flex-direction: column; gap: 4px;"
                   >
-                    Create Spool
-                  </button>
+                    {% if slot.color_is_fallback or not slot.rfid_uid %}
+                      <input
+                        type="text"
+                        name="color_name"
+                        value="{{ slot.color_name or slot.suggested_color_name or slot.color_hex }}"
+                        placeholder="Color name (e.g. {{ slot.color_hex or 'Red' }})"
+                        style="font-size: 0.72rem; padding: 2px 5px;"
+                        aria-label="Color name for slot {{ slot.slot }}"
+                      />
+                    {% endif %}
+                    {% if not slot.rfid_uid %}
+                      <input
+                        type="text"
+                        name="vendor"
+                        value="{{ slot.vendor or slot.suggested_vendor }}"
+                        placeholder="Brand / Vendor"
+                        style="font-size: 0.72rem; padding: 2px 5px;"
+                        aria-label="Vendor for slot {{ slot.slot }}"
+                      />
+                      <input
+                        type="text"
+                        name="material_label"
+                        value="{{ slot.material_label or slot.suggested_material_label }}"
+                        placeholder="Material / Preset"
+                        style="font-size: 0.72rem; padding: 2px 5px;"
+                        aria-label="Material label for slot {{ slot.slot }}"
+                      />
+                    {% endif %}
+                    {% if slot.estimated_remaining_g is not none %}
+                      <input type="hidden" name="initial_weight_g" value="{{ slot.estimated_remaining_g | round(0) | int }}" />
+                    {% endif %}
+                    <button type="submit" class="btn btn-sm">
+                      Create Spool
+                    </button>
+                  </form>
                   {% if ams_filament_spools %}
                     <div style="display: flex; gap: 4px; align-items: center;">
                       <select
@@ -371,6 +415,7 @@
           {% for evt in ams_pending_events %}
             <tr data-testid="ams-queue-row-{{ evt.id }}">
               <td>
+                {% set meta = evt.metadata_json or {} %}
                 {% set evt_mat = evt.material_label or evt.material or 'Unknown' %}
                 {% if evt.vendor and evt.vendor.lower() not in evt_mat.lower() %}
                   {% set evt_full_mat = evt.vendor ~ ' ' ~ evt_mat %}
@@ -380,10 +425,27 @@
                 <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   {% if evt.color_hex %}<span class="color-dot" style="background: {{ evt.color_hex }}; flex-shrink: 0;"></span>{% endif %}
                   <strong>{{ evt_full_mat }}</strong>
-                  {% if evt.color_name %}<span style="color: var(--text-secondary);">· {{ evt.color_name }}</span>{% endif %}
+                  {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
                 </div>
+                {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
+                  {% set evt_est_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
+                  <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                    ~{{ evt_est_g }} g / {{ meta['nominal_weight_g'] | round(0) | int }} g ({{ meta['remain_pct'] }}%)
+                  </div>
+                {% endif %}
+                {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') or meta.get('drying_temp') %}
+                  <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                    {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') %}{{ meta['nozzle_temp_min'] }}–{{ meta['nozzle_temp_max'] }} °C{% endif %}
+                    {% if meta.get('nozzle_temp_min') and meta.get('nozzle_temp_max') and meta.get('drying_temp') %} · {% endif %}
+                    {% if meta.get('drying_temp') %}{{ meta['drying_temp'] }} °C{% if meta.get('drying_time') %}/{{ meta['drying_time'] }}h{% endif %}{% endif %}
+                  </div>
+                {% endif %}
                 {% if evt.rfid_uid %}
                   <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">RFID: {{ evt.rfid_uid }}</div>
+                {% else %}
+                  <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+                    No RFID{% if meta.get('tray_info_idx') %} · Preset {{ meta['tray_info_idx'] }}{% endif %}
+                  </div>
                 {% endif %}
               </td>
               <td class="mono">Slot {{ evt.last_slot_index or evt.slot_index }}</td>
@@ -398,15 +460,51 @@
               <td class="mono" style="font-size: 0.75rem;">{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') if evt.last_seen_at else '—' }}</td>
               <td>
                 <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
-                  <button
-                    type="button"
-                    class="btn btn-sm btn-primary"
+                  <form
                     hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create"
                     hx-target="#admin-pane-hardware"
                     hx-swap="innerHTML"
+                    style="display: flex; flex-wrap: wrap; gap: 4px; align-items: center;"
                   >
-                    Create Spool
-                  </button>
+                    {% if meta.get('color_is_fallback') or not evt.rfid_uid %}
+                      <input
+                        type="text"
+                        name="color_name"
+                        value="{{ evt.color_name or meta.get('suggested_color_name') or evt.color_hex or '' }}"
+                        placeholder="Color name"
+                        style="font-size: 0.74rem; max-inline-size: 120px; padding: 2px 5px;"
+                        aria-label="Color name for event {{ evt.id }}"
+                      />
+                    {% endif %}
+                    {% if not evt.rfid_uid %}
+                      <input
+                        type="text"
+                        name="vendor"
+                        value="{{ evt.vendor or meta.get('suggested_vendor') or '' }}"
+                        placeholder="Brand"
+                        style="font-size: 0.74rem; max-inline-size: 100px; padding: 2px 5px;"
+                        aria-label="Brand for event {{ evt.id }}"
+                      />
+                      <input
+                        type="text"
+                        name="material_label"
+                        value="{{ evt.material_label or meta.get('suggested_material_label') or '' }}"
+                        placeholder="Material"
+                        style="font-size: 0.74rem; max-inline-size: 110px; padding: 2px 5px;"
+                        aria-label="Material for event {{ evt.id }}"
+                      />
+                    {% endif %}
+                    {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
+                      <input
+                        type="hidden"
+                        name="initial_weight_g"
+                        value="{{ (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int }}"
+                      />
+                    {% endif %}
+                    <button type="submit" class="btn btn-sm btn-primary">
+                      Create Spool
+                    </button>
+                  </form>
                   {% if ams_filament_spools %}
                     <select
                       name="item_id"

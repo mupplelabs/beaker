@@ -354,15 +354,15 @@ class AmsSyncService:
         user_id: int,
         auto_created: bool,
         material_label: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Item:
         ams_loc = await cls.ensure_ams_slot_location(session, printer_id, slot_index)
         assert ams_loc.id is not None
 
+        meta = dict(metadata or {})
         mat_base = material or "Filament"
         resolved_color = (color_name or "").strip() or (
-            resolve_color_name(color_hex, sub_brand=material_label, material=material)
-            if color_hex
-            else ""
+            (color_hex or "") if rfid_uid else ""
         )
         display_mat = format_ams_material_display(
             vendor=vendor,
@@ -373,24 +373,47 @@ class AmsSyncService:
         name = f"{display_mat} {color_label}".strip() or f"AMS {mat_base} (Slot {slot_index})"
 
         start_g = max(0.0, round(float(initial_weight_g), 1))
+        nominal_w = meta.get("nominal_weight_g")
+        cap_g = float(nominal_w) if nominal_w not in (None, "") else start_g
         attrs: dict[str, Any] = {
             "material": mat_base,
             "net_weight_g": start_g,
-            "spool_capacity_g": start_g,
+            "spool_capacity_g": cap_g,
             "ams_slot": int(slot_index),
             "ams_printer_id": printer_id or "default",
             "ams_location_id": ams_loc.id,
         }
         if material_label:
             attrs["material_label"] = material_label
+            attrs["sub_brand"] = material_label
         if color_hex:
             attrs["color_hex"] = color_hex
         if resolved_color:
             attrs["color_name"] = resolved_color
         if vendor:
             attrs["vendor"] = vendor
+            attrs["brand"] = vendor
         if rfid_uid:
             attrs["rfid_uid"] = rfid_uid
+        for key in (
+            "tray_uuid",
+            "tray_id_name",
+            "diameter_mm",
+            "nominal_weight_g",
+            "total_len_mm",
+            "remain_pct",
+            "nozzle_temp_min",
+            "nozzle_temp_max",
+            "bed_temp",
+            "drying_temp",
+            "drying_time",
+        ):
+            if meta.get(key) not in (None, ""):
+                attrs[key] = meta[key]
+        if meta.get("nozzle_temp_min") and meta.get("nozzle_temp_max"):
+            attrs["temp_nozzle"] = f"{meta['nozzle_temp_min']}-{meta['nozzle_temp_max']}"
+        if meta.get("bed_temp") and int(meta["bed_temp"]) > 0:
+            attrs["temp_bed"] = str(meta["bed_temp"])
         if auto_created:
             attrs["needs_weight"] = True
             attrs["unverified"] = True
@@ -438,20 +461,18 @@ class AmsSyncService:
         mode: str,
         user_id: int,
         material_label: str = "",
+        metadata: dict[str, Any] | None = None,
     ) -> tuple[AmsEventQueue, Item | None]:
         now = utcnow()
         clean_uid = _clean_uid(rfid_uid) or None
         clean_mat = _norm_opt(normalize_material(material) or material, upper=True)
         clean_mat_label = _norm_opt(material_label)
         clean_hex = _norm_opt(normalize_hex(color_hex) or color_hex, upper=True)
-        clean_color_name = _norm_opt(color_name) or (
-            resolve_color_name(clean_hex, sub_brand=clean_mat_label, material=clean_mat)
-            if clean_hex
-            else None
-        )
+        clean_color_name = _norm_opt(color_name) or (clean_hex if clean_uid else None)
         clean_vendor = _norm_opt(vendor)
+        meta_payload = dict(metadata) if metadata else None
 
-        if mode == "auto_create":
+        if mode == "auto_create" and clean_uid:
             item = await cls._create_filament_item_for_slot(
                 session,
                 printer_id=printer_id,
@@ -466,6 +487,7 @@ class AmsSyncService:
                 consumed_g=consumed_g,
                 user_id=user_id,
                 auto_created=True,
+                metadata=meta_payload,
             )
             entry = AmsEventQueue(
                 printer_id=printer_id or "default",
@@ -486,12 +508,13 @@ class AmsSyncService:
                 last_seen_at=now,
                 created_at=now,
                 accumulated_consumed_g=round(float(consumed_g or 0.0), 1),
+                metadata_json=meta_payload,
             )
             session.add(entry)
             await session.flush()
             return entry, item
 
-        # review_queue mode: Upsert into pending entry if present
+        # review_queue mode (or non-RFID third-party spool: never auto-create)
         existing = await cls._find_pending_queue_entry(
             session,
             printer_id=printer_id or "default",
@@ -515,6 +538,10 @@ class AmsSyncService:
                 existing.color_name = clean_color_name
             if not existing.vendor and clean_vendor:
                 existing.vendor = clean_vendor
+            if meta_payload:
+                merged = dict(existing.metadata_json or {})
+                merged.update(meta_payload)
+                existing.metadata_json = merged
             if consumed_g > 0:
                 existing.accumulated_consumed_g = round(
                     float(existing.accumulated_consumed_g or 0.0) + float(consumed_g), 1
@@ -542,6 +569,7 @@ class AmsSyncService:
             last_seen_at=now,
             created_at=now,
             accumulated_consumed_g=round(float(consumed_g or 0.0), 1),
+            metadata_json=meta_payload,
         )
         session.add(entry)
         await session.flush()
@@ -570,8 +598,11 @@ class AmsSyncService:
         *,
         event_id: int,
         user_id: int,
-        initial_weight_g: float = DEFAULT_INITIAL_SPOOL_G,
+        initial_weight_g: float | None = None,
         name_override: str | None = None,
+        color_name_override: str | None = None,
+        vendor_override: str | None = None,
+        material_label_override: str | None = None,
     ) -> Item:
         entry = await session.get(AmsEventQueue, event_id)
         if entry is None:
@@ -580,6 +611,20 @@ class AmsSyncService:
         slot_idx = int(entry.last_slot_index or entry.slot_index or 1)
         printer_id = entry.last_printer_id or entry.printer_id or "default"
         consumed = float(entry.accumulated_consumed_g or 0.0)
+        meta = dict(entry.metadata_json or {})
+
+        if initial_weight_g is not None:
+            resolved_weight = max(0.0, float(initial_weight_g))
+        elif meta.get("nominal_weight_g") and meta.get("remain_pct") is not None:
+            resolved_weight = float(
+                round(float(meta["nominal_weight_g"]) * float(meta["remain_pct"]) / 100.0)
+            )
+        else:
+            resolved_weight = DEFAULT_INITIAL_SPOOL_G
+
+        eff_color_name = (color_name_override or "").strip() or entry.color_name
+        eff_vendor = (vendor_override or "").strip() or entry.vendor
+        eff_mat_label = (material_label_override or "").strip() or entry.material_label
 
         item = await cls._create_filament_item_for_slot(
             session,
@@ -587,14 +632,15 @@ class AmsSyncService:
             slot_index=slot_idx,
             rfid_uid=entry.rfid_uid,
             material=entry.material,
-            material_label=entry.material_label,
+            material_label=eff_mat_label,
             color_hex=entry.color_hex,
-            color_name=entry.color_name,
-            vendor=entry.vendor,
-            initial_weight_g=initial_weight_g,
+            color_name=eff_color_name,
+            vendor=eff_vendor,
+            initial_weight_g=resolved_weight,
             consumed_g=consumed,
             user_id=user_id,
             auto_created=False,
+            metadata=meta if entry.rfid_uid else None,
         )
         if name_override and name_override.strip():
             item.name = name_override.strip()[:200]

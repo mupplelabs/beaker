@@ -260,10 +260,12 @@ async def ingest_bambu_ams_event_api(
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Invalid JSON payload") from exc
     try:
+        locale = getattr(request.state, "lang", None) or "en"
         snapshot = await BambuService.process_event(
             session,
             payload,
             actor_user_id=current_user.id,
+            locale=locale,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -274,7 +276,10 @@ async def ingest_bambu_ams_event_api(
 async def create_spool_from_ams_queue(
     event_id: int,
     request: Request,
-    initial_weight_g: float = Form(default=1000.0),
+    initial_weight_g: float | None = Form(default=None),
+    color_name: str | None = Form(default=None),
+    vendor: str | None = Form(default=None),
+    material_label: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
 ) -> Response:
@@ -285,7 +290,12 @@ async def create_spool_from_ams_queue(
             session,
             event_id=event_id,
             user_id=current_user.id,
-            initial_weight_g=max(0.0, float(initial_weight_g)),
+            initial_weight_g=max(0.0, float(initial_weight_g))
+            if initial_weight_g is not None
+            else None,
+            color_name_override=color_name,
+            vendor_override=vendor,
+            material_label_override=material_label,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -380,7 +390,10 @@ async def link_ams_slot_to_spool(
 async def create_spool_from_ams_slot(
     slot_index: int,
     request: Request,
-    initial_weight_g: float = Form(default=1000.0),
+    initial_weight_g: float | None = Form(default=None),
+    color_name: str | None = Form(default=None),
+    vendor: str | None = Form(default=None),
+    material_label: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
 ) -> Response:
@@ -408,23 +421,40 @@ async def create_spool_from_ams_slot(
             session,
             event_id=matching_evt.id,
             user_id=current_user.id,
-            initial_weight_g=max(0.0, float(initial_weight_g)),
+            initial_weight_g=max(0.0, float(initial_weight_g))
+            if initial_weight_g is not None
+            else None,
+            color_name_override=color_name,
+            vendor_override=vendor,
+            material_label_override=material_label,
         )
     else:
+        resolved_weight = (
+            max(0.0, float(initial_weight_g))
+            if initial_weight_g is not None
+            else (
+                float(slot_obj.estimated_remaining_g)
+                if (slot_obj and slot_obj.estimated_remaining_g is not None)
+                else 1000.0
+            )
+        )
         item = await AmsSyncService._create_filament_item_for_slot(
             session,
             printer_id=printer_id,
             slot_index=slot_index,
             rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
             material=(slot_obj.material or None) if slot_obj else None,
-            material_label=(slot_obj.material_label or None) if slot_obj else None,
+            material_label=(material_label or "").strip()
+            or ((slot_obj.material_label or None) if slot_obj else None),
             color_hex=(slot_obj.color_hex or None) if slot_obj else None,
-            color_name=(slot_obj.color_name or None) if slot_obj else None,
-            vendor=(slot_obj.vendor or None) if slot_obj else None,
-            initial_weight_g=max(0.0, float(initial_weight_g)),
+            color_name=(color_name or "").strip()
+            or ((slot_obj.color_name or None) if slot_obj else None),
+            vendor=(vendor or "").strip() or ((slot_obj.vendor or None) if slot_obj else None),
+            initial_weight_g=resolved_weight,
             consumed_g=0.0,
             user_id=current_user.id,
             auto_created=False,
+            metadata=slot_obj.to_metadata_dict() if (slot_obj and slot_obj.has_rfid) else None,
         )
         await AmsSyncService.set_slot_mapping(
             session,
