@@ -3221,3 +3221,81 @@ async def test_ams_ui_polish_header_sync_badges_and_printer_name(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_queue_view_polish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Queue view shows friendly printer name (or shortened serial) + compact slot code, larger dot, and compact Import button."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A3B0500378",
+                printer_name="",
+                tls=True,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "3",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_color": "00AE42FF",
+                                        "tray_uuid": "QUEUEPOLISH0004",
+                                        "remain": 75,
+                                        "tray_weight": "1000",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/inventory?domain=filament&tab=queue")
+            assert resp.status_code == 200
+            html = resp.text
+            queue_table = html.split('data-testid="ams-event-queue-table"', 1)[1].split("</table>", 1)[0]
+            assert "00M0…0378 · AMS-A · A4" in queue_table
+            assert 'title="00M09A3B0500378"' in queue_table
+            assert "AMS-A · Slot 4" not in queue_table
+            assert "ams-queue-color-dot" in queue_table
+            assert "ams-queue-import-btn" in queue_table
+            assert "+ Import" not in queue_table
+
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A3B0500378",
+                printer_name="X1C-Werkbank",
+                tls=True,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp2 = await client.get("/inventory?domain=filament&tab=queue")
+            assert resp2.status_code == 200
+            html2 = resp2.text
+            assert "X1C-Werkbank · AMS-A · A4" in html2
+            assert 'title="X1C-Werkbank · 00M09A3B0500378"' in html2
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

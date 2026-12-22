@@ -1141,7 +1141,7 @@ async def inventory_master_view(
                 bambu_ams_snapshots, ams_pending_events, printer_names=printer_names
             )
             ams_queue_rows = BambuService.build_ams_queue_rows(
-                bambu_ams_snapshots, ams_pending_events
+                bambu_ams_snapshots, ams_pending_events, printer_names=printer_names
             )
 
     ctx = await _base_context(

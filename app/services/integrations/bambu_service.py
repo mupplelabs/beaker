@@ -1161,10 +1161,13 @@ class BambuService:
 
         return units, printers
 
-    @staticmethod
+    @classmethod
     def build_ams_queue_rows(
+        cls,
         snapshots: list[AmsStatusSnapshot],
         pending_events: list[Any],
+        *,
+        printer_names: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Build Queue tab rows with live inserted (`eingelegt`) vs unloaded (`entnommen`) status."""
         active_slots: list[tuple[str, AmsSlotStatus]] = []
@@ -1180,6 +1183,7 @@ class BambuService:
             evt_pid = evt.last_printer_id or evt.printer_id or "default"
             evt_ams_id = int(meta.get("ams_id", 0) or 0)
             ams_letter = chr(65 + evt_ams_id) if 0 <= evt_ams_id < 26 else str(evt_ams_id)
+            slot_num = evt.last_slot_index or evt.slot_index
             is_inserted = False
             for slot_pid, slot in active_slots:
                 rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
@@ -1195,13 +1199,30 @@ class BambuService:
                     is_inserted = True
                     break
 
+            raw_serial = "" if evt_pid == "default" else str(evt_pid).strip()
+            friendly_name = (
+                (printer_names or {}).get(evt_pid)
+                or (printer_names or {}).get("default")
+                or ""
+            ).strip()
+            short_serial = cls._shorten_serial(raw_serial)
+            printer_label = friendly_name or short_serial or "Printer"
+            printer_title = (
+                f"{friendly_name} · {raw_serial}"
+                if (friendly_name and raw_serial)
+                else (raw_serial or friendly_name or "Printer")
+            )
+
             rows.append(
                 {
                     "event": evt,
                     "printer_id": evt_pid,
+                    "printer_label": printer_label,
+                    "printer_title": printer_title,
                     "ams_id": evt_ams_id,
                     "ams_label": f"AMS-{ams_letter}",
-                    "slot_num": evt.last_slot_index or evt.slot_index,
+                    "slot_num": slot_num,
+                    "slot_code": f"{ams_letter}{slot_num}",
                     "is_inserted": is_inserted,
                     "status_label": "eingelegt" if is_inserted else "entnommen",
                 }

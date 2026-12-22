@@ -234,7 +234,9 @@ async def _capture_ams_context(
     ams_units, ams_printers = BambuService.build_ams_units_view(
         snapshots, pending_events, printer_names=printer_names
     )
-    ams_queue_rows = BambuService.build_ams_queue_rows(snapshots, pending_events)
+    ams_queue_rows = BambuService.build_ams_queue_rows(
+        snapshots, pending_events, printer_names=printer_names
+    )
 
     return await _base_context(
         request,

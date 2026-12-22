@@ -461,10 +461,12 @@
                 {% endif %}
                 <tr data-testid="ams-queue-row-{{ evt.id }}" x-data="{ showDetails: false, menuOpen: false, showLink: false }">
                   <td>
-                    <div style="display: flex; align-items: center; gap: 6px;">
-                      {% if evt.color_hex %}<span class="ams-spool-dot" style="background: {{ evt.color_hex }};"></span>{% endif %}
-                      <strong>{{ evt_full_mat }}</strong>
-                      {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
+                    <div class="ams-queue-spool-cell">
+                      {% if evt.color_hex %}<span class="ams-spool-dot ams-queue-color-dot" style="background: {{ evt.color_hex }};" title="{{ evt.color_name or evt.color_hex }}"></span>{% endif %}
+                      <div>
+                        <strong>{{ evt_full_mat }}</strong>
+                        {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
+                      </div>
                     </div>
                     <div x-show="showDetails" x-cloak class="mono" style="font-size: 0.72rem; color: var(--text-secondary); margin-top: 4px; display: flex; flex-direction: column; gap: 2px;">
                       <div>
@@ -491,8 +493,8 @@
                       {{ row.status_label }}
                     </span>
                   </td>
-                  <td class="mono" style="font-size: 0.76rem; white-space: nowrap;">
-                    {{ row.printer_id }} · {{ row.ams_label }} · Slot {{ row.slot_num }}
+                  <td class="mono" style="font-size: 0.76rem; white-space: nowrap;" title="{{ row.printer_title }}">
+                    {{ row.printer_label }} · {{ row.ams_label }} · {{ row.slot_code }}
                   </td>
                   <td class="mono" style="font-size: 0.76rem; white-space: nowrap;">
                     ×{{ evt.seen_count }}
@@ -509,7 +511,7 @@
                     {% endif %}
                   </td>
                   <td>
-                    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                    <div class="ams-queue-actions-row">
                       <form
                         hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create?source=inventory"
                         hx-target="#capture-ams-panel"
@@ -528,21 +530,20 @@
                           {% set raw_init_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
                           <input type="hidden" name="initial_weight_g" value="{{ raw_init_g if raw_init_g >= 0 else 0 }}" />
                         {% endif %}
-                        <button type="submit" class="btn btn-sm btn-primary" title="{{ t('admin.ams_import_spool_btn') }}" @click.stop="activeDetailSlot = null">
-                          + Import
+                        <button type="submit" class="btn btn-primary ams-queue-import-btn" title="{{ t('admin.ams_import_spool_btn') }}" @click.stop="activeDetailSlot = null">
+                          Import
                         </button>
                       </form>
                       <button
                         type="button"
-                        class="btn btn-sm btn-ghost"
-                        style="color: var(--text-secondary); padding: 2px 6px;"
+                        class="btn btn-ghost ams-queue-details-btn"
                         @click="showDetails = !showDetails"
                       >
                         Details
                       </button>
                       <button
                         type="button"
-                        class="btn btn-sm btn-ghost ams-slot-more-btn"
+                        class="btn btn-ghost ams-slot-more-btn"
                         @click="menuOpen = !menuOpen"
                         aria-label="More actions for event {{ evt.id }}"
                         title="Link existing… / Ignore"
