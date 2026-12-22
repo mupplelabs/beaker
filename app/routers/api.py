@@ -936,16 +936,123 @@ async def set_item_preview_mode_api(
 @router.delete("/items/{item_id}")
 async def delete_item_api(
     item_id: int,
+    reason: str | None = Query(default=None),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(
-        require_any_permission("item:update", "location:manage")
-    ),
+    current_user: CurrentUserContext = Depends(require_permission("item:delete")),
 ) -> dict[str, object]:
-    await _enforce_existing_item_write_access(session, current_user, item_id)
+    item = await _enforce_existing_item_write_access(session, current_user, item_id)
+    if item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail=f"Item #{item_id} not found.")
     try:
-        return await InventoryService.delete_item(session, item_id)
+        res = await InventoryService.soft_delete_item(
+            session,
+            item_id,
+            user_id=current_user.id,
+            reason=reason,
+        )
+        return {"ok": True, **res}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/items/{item_id}/restore")
+async def restore_item_api(
+    item_id: int,
+    reason: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:restore")),
+) -> dict[str, object]:
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is None:
+        raise HTTPException(status_code=404, detail=f"Deleted item #{item_id} not found.")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Missing required permission: plugin:{item.plugin_type}",
+        )
+    restored = await InventoryService.restore_item(
+        session,
+        item_id,
+        user_id=current_user.id,
+        reason=reason,
+    )
+    return {
+        "ok": True,
+        "id": restored.id,
+        "code": restored.code,
+        "name": restored.name,
+        "plugin_type": restored.plugin_type,
+    }
+
+
+@router.delete("/items/{item_id}/purge")
+async def purge_item_api(
+    item_id: int,
+    reason: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:purge")),
+) -> dict[str, object]:
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is None:
+        raise HTTPException(status_code=404, detail=f"Deleted item #{item_id} not found.")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Missing required permission: plugin:{item.plugin_type}",
+        )
+    try:
+        res = await InventoryService.purge_item(
+            session,
+            item_id,
+            user_id=current_user.id,
+            reason=reason,
+        )
+        return {"ok": True, **res}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/admin/trash")
+async def list_admin_trash_api(
+    plugin_type: str | None = Query(default=None),
+    action: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:restore", "item:purge", "system:admin")
+    ),
+) -> dict[str, object]:
+    allowed: set[str] | None = None
+    if not current_user.has_permission("system:admin") and current_user.role.allowed_plugin_types:
+        allowed = {str(p).strip().lower() for p in current_user.role.allowed_plugin_types if str(p).strip()}
+    deleted_items = await InventoryService.list_deleted_items(
+        session,
+        plugin_type=plugin_type,
+        allowed_plugins=allowed,
+    )
+    audit_logs = await InventoryService.list_audit_logs(
+        session,
+        plugin_type=plugin_type,
+        action=action,
+        allowed_plugins=allowed,
+        limit=limit,
+    )
+    return {
+        "deleted_items": [
+            {
+                **row,
+                "deleted_at": row["deleted_at"].isoformat() if row["deleted_at"] else None,
+            }
+            for row in deleted_items
+        ],
+        "audit_logs": [
+            {
+                **row,
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+            }
+            for row in audit_logs
+        ],
+    }
 
 
 @router.post("/items/{item_id}/stock")
@@ -1765,7 +1872,8 @@ async def get_workshop_statistics_api(
         (
             await session.execute(
                 select(func.count(Item.id)).where(
-                    Item.restock_status != RestockStatus.OK
+                    Item.deleted_at.is_(None),
+                    Item.restock_status != RestockStatus.OK,
                 )
             )
         ).scalar_one()
@@ -2313,9 +2421,9 @@ async def list_admin_plugins_api(
     states = await SettingsService.get_plugin_states(session)
     item_counts_raw = (
         await session.execute(
-            select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
-                func.lower(Item.plugin_type)
-            )
+            select(func.lower(Item.plugin_type), func.count(Item.id))
+            .where(Item.deleted_at.is_(None))
+            .group_by(func.lower(Item.plugin_type))
         )
     ).all()
     counts_map = {str(k or "").lower(): int(v or 0) for k, v in item_counts_raw}

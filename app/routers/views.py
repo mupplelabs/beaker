@@ -123,6 +123,36 @@ def _jinja_user_avatar(*args: Any, **kwargs: Any) -> Any:
     return templates.env.get_template("macros/avatar.html").module.user_avatar(*args, **kwargs)
 
 
+def _serialize_picker_locations(
+    locations: list[Any] | None,
+    loc_crumbs: dict[int, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Serialize StorageLocation models into compact JSON dicts for location_picker.html."""
+    if not locations:
+        return []
+    crumbs = loc_crumbs or {}
+    out: list[dict[str, Any]] = []
+    for loc in locations:
+        lid = getattr(loc, "id", None)
+        if lid is None:
+            continue
+        ht = getattr(loc, "hierarchy_type", None)
+        ht_val = ht.value if hasattr(ht, "value") else (str(ht) if ht else "cabinet")
+        out.append(
+            {
+                "id": int(lid),
+                "parent_id": int(loc.parent_id) if getattr(loc, "parent_id", None) is not None else None,
+                "name": getattr(loc, "name", "") or "",
+                "code": getattr(loc, "code", None) or "",
+                "hierarchy_type": ht_val.lower(),
+                "image_path": getattr(loc, "image_path", None) or None,
+                "visual_bbox": getattr(loc, "visual_bbox", None) or None,
+                "crumb": crumbs.get(int(lid), getattr(loc, "name", "") or ""),
+            }
+        )
+    return out
+
+
 templates.env.filters["qty"] = _format_qty
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
@@ -134,6 +164,7 @@ templates.env.globals["avatar_uploaded_svg"] = AvatarService.render_uploaded_svg
 templates.env.globals["avatar_presets"] = AvatarService.list_presets
 templates.env.globals["avatar_color_swatches"] = AvatarService.list_color_swatches
 templates.env.globals["user_avatar"] = _jinja_user_avatar
+templates.env.globals["serialize_picker_locations"] = _serialize_picker_locations
 
 
 async def _resolve_view_locale(
@@ -170,12 +201,14 @@ async def _base_context(
     )
     t_fn = i18n.make_translator(locale)
     restock_entries = await RestockService.list_restock_items(session, locale=locale)
-    total_items_q = (await session.execute(select(func.count(Item.id)))).scalar_one()
+    total_items_q = (
+        await session.execute(select(func.count(Item.id)).where(Item.deleted_at.is_(None)))
+    ).scalar_one()
     domain_rows = (
         await session.execute(
-            select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
-                func.lower(Item.plugin_type)
-            )
+            select(func.lower(Item.plugin_type), func.count(Item.id))
+            .where(Item.deleted_at.is_(None))
+            .group_by(func.lower(Item.plugin_type))
         )
     ).all()
     domain_counts: dict[str, int] = {
@@ -234,9 +267,14 @@ async def _base_context(
         "user:manage",
         "role:manage",
         "dataset:contribute",
+        "item:restore",
+        "item:purge",
     )
     can_manage_locations = current_user.has_permission("location:manage")
     can_update_items = current_user.has_any_permission("item:update", "location:manage")
+    can_delete_items = current_user.has_permission("item:delete")
+    can_restore_items = current_user.has_permission("item:restore")
+    can_purge_items = current_user.has_permission("item:purge")
     can_create_items = current_user.has_permission("item:create")
     can_adjust_stock = current_user.has_permission("stock:adjust")
     can_trigger_hardware = current_user.has_permission("hardware:trigger")
@@ -304,6 +342,9 @@ async def _base_context(
         "can_access_admin": can_access_admin,
         "can_manage_locations": can_manage_locations,
         "can_update_items": can_update_items,
+        "can_delete_items": can_delete_items,
+        "can_restore_items": can_restore_items,
+        "can_purge_items": can_purge_items,
         "can_create_items": can_create_items,
         "can_adjust_stock": can_adjust_stock,
         "can_trigger_hardware": can_trigger_hardware,
@@ -3468,7 +3509,19 @@ async def _render_item_drawer_response(
     is_on_item_detail_page = current_path == f"/items/{item_id}"
     from app.services.distributors.config import get_effective_distributor_config
 
+    loc_crumbs: dict[int, str] = {}
+    for lid in by_loc_id:
+        parts: list[str] = []
+        visited: set[int] = set()
+        curr = by_loc_id.get(lid)
+        while curr is not None and curr.id is not None and curr.id not in visited:
+            visited.add(curr.id)
+            parts.append(curr.name)
+            curr = by_loc_id.get(curr.parent_id) if curr.parent_id else None
+        loc_crumbs[lid] = " › ".join(reversed(parts))
+
     distributor_cfg = await get_effective_distributor_config(session)
+    item_delete_impact = await InventoryService.get_item_delete_impact(session, item_id)
     ctx = await _base_context(
         request,
         session,
@@ -3476,6 +3529,7 @@ async def _render_item_drawer_response(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        item_delete_impact=item_delete_impact,
         category_path=category_path,
         contextual_tools=contextual_tools,
         fp_resolved=fp_resolved,
@@ -3488,6 +3542,8 @@ async def _render_item_drawer_response(
         can_write_wiki=can_write_wiki,
         stock_spotlights=stock_spotlights,
         primary_spotlight=primary_spotlight,
+        locations=all_locs,
+        loc_crumbs=loc_crumbs,
         user_names=(
             await _active_user_names(session) if summary.item.plugin_type == "literature" else {}
         ),
@@ -3708,6 +3764,7 @@ async def item_detail_view(
     from app.services.distributors.config import get_effective_distributor_config
 
     distributor_cfg = await get_effective_distributor_config(session)
+    item_delete_impact = await InventoryService.get_item_delete_impact(session, item_id)
     ctx = await _base_context(
         request,
         session,
@@ -3715,6 +3772,7 @@ async def item_detail_view(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        item_delete_impact=item_delete_impact,
         category_path=category_path,
         contextual_tools=contextual_tools,
         locations=locations,
@@ -3985,6 +4043,9 @@ def _build_admin_permission_groups(
         "item:read",
         "item:create",
         "item:update",
+        "item:delete",
+        "item:restore",
+        "item:purge",
         "item:lend",
         "stock:adjust",
         "restock:manage",
@@ -4077,6 +4138,7 @@ async def _admin_context(
     open_create_role_modal: bool = False,
     edit_user_id: int | None = None,
     open_role_id: int | None = None,
+    trash_domain: str = "",
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -4087,6 +4149,7 @@ async def _admin_context(
     can_manage_users = current_user.has_any_permission("user:manage", "system:admin")
     can_manage_roles = current_user.has_any_permission("role:manage", "system:admin")
     can_view_partlens = current_user.has_any_permission("dataset:contribute", "system:admin")
+    can_view_trash = current_user.has_any_permission("item:restore", "item:purge", "system:admin")
 
     allowed_tabs: list[str] = []
     if is_sys_admin:
@@ -4105,6 +4168,8 @@ async def _admin_context(
         allowed_tabs.append("users")
     if is_sys_admin:
         allowed_tabs.append("plugins")
+    if can_view_trash:
+        allowed_tabs.append("trash")
 
     allowed_users_subtabs: list[str] = []
     if can_manage_users:
@@ -4139,6 +4204,9 @@ async def _admin_context(
         "modules": "plugins",
         "domain-plugins": "plugins",
         "kicad": "plugins",
+        "papierkorb": "trash",
+        "audit": "trash",
+        "audit-log": "trash",
     }
     raw_tab = (tab or "").strip().lower()
     norm_tab = tab_aliases.get(raw_tab, raw_tab)
@@ -4201,9 +4269,9 @@ async def _admin_context(
     if is_sys_admin or can_manage_roles:
         item_counts_raw = (
             await session.execute(
-                select(func.lower(Item.plugin_type), func.count(Item.id)).group_by(
-                    func.lower(Item.plugin_type)
-                )
+                select(func.lower(Item.plugin_type), func.count(Item.id))
+                .where(Item.deleted_at.is_(None))
+                .group_by(func.lower(Item.plugin_type))
             )
         ).all()
         p_counts = {str(k or "").lower(): int(v or 0) for k, v in item_counts_raw}
@@ -4290,6 +4358,38 @@ async def _admin_context(
         if can_view_partlens
         else {"scope": "own", "counts": {"pending": 0, "sent": 0, "failed": 0, "total": 0}, "retryable_count": 0, "entries": []}
     )
+    trash_allowed_plugins: set[str] | None = None
+    if not is_sys_admin and current_user.role.allowed_plugin_types:
+        trash_allowed_plugins = {
+            str(p).strip().lower() for p in current_user.role.allowed_plugin_types if str(p).strip()
+        }
+    norm_trash_domain = (trash_domain or "").strip().lower()
+    if norm_trash_domain == "all":
+        norm_trash_domain = ""
+    trash_items = (
+        await InventoryService.list_deleted_items(
+            session,
+            plugin_type=norm_trash_domain or None,
+            allowed_plugins=trash_allowed_plugins,
+        )
+        if can_view_trash
+        else []
+    )
+    audit_logs = (
+        await InventoryService.list_audit_logs(
+            session,
+            plugin_type=norm_trash_domain or None,
+            allowed_plugins=trash_allowed_plugins,
+            limit=100,
+        )
+        if can_view_trash
+        else []
+    )
+    trash_domains = [
+        p.name
+        for p in all_plugins
+        if trash_allowed_plugins is None or p.name.lower() in trash_allowed_plugins
+    ]
 
     return await _base_context(
         request,
@@ -4354,6 +4454,11 @@ async def _admin_context(
         open_create_role_modal=open_create_role_modal,
         edit_user_id=edit_user_id,
         open_role_id=open_role_id,
+        can_view_trash=can_view_trash,
+        trash_items=trash_items,
+        audit_logs=audit_logs,
+        trash_domain_filter=norm_trash_domain,
+        trash_domains=trash_domains,
     )
 
 
@@ -4365,6 +4470,7 @@ async def admin_dialog_view(
     saved: str = Query(default=""),
     error: str = Query(default=""),
     create_modal: str = Query(default=""),
+    domain: str = Query(default=""),
     merged: int | None = Query(default=None),
     translated: int | None = Query(default=None),
     imported: int | None = Query(default=None),
@@ -4380,6 +4486,8 @@ async def admin_dialog_view(
             "user:manage",
             "role:manage",
             "dataset:contribute",
+            "item:restore",
+            "item:purge",
         )
     ),
 ) -> HTMLResponse:
@@ -4398,6 +4506,7 @@ async def admin_dialog_view(
         backup_created=backup_created,
         open_create_user_modal=(create_modal == "user"),
         open_create_role_modal=(create_modal == "role"),
+        trash_domain=domain,
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
 
@@ -6292,3 +6401,119 @@ async def retry_partlens_exports_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_partlens.html", ctx)
     return RedirectResponse(url="/admin?tab=partlens&saved=partlens_retried", status_code=303)
+
+
+@router.post("/items/{item_id}/delete")
+async def soft_delete_item_form(
+    item_id: int,
+    request: Request,
+    reason: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:delete")),
+) -> Response:
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail=f"Item #{item_id} not found.")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+    await InventoryService.soft_delete_item(
+        session,
+        item_id,
+        user_id=current_user.id,
+        reason=reason,
+    )
+    if request.headers.get("HX-Request") == "true":
+        return Response(status_code=200, headers={"HX-Redirect": "/inventory"})
+    return RedirectResponse(url="/inventory", status_code=303)
+
+
+@router.get("/admin/trash/filter", response_class=HTMLResponse)
+async def filter_admin_trash_htmx(
+    request: Request,
+    domain: str = Query(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:restore", "item:purge", "system:admin")
+    ),
+) -> HTMLResponse:
+    ctx = await _admin_context(
+        request,
+        session,
+        current_user,
+        tab="trash",
+        trash_domain=domain,
+    )
+    return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+
+
+@router.post("/admin/trash/{item_id}/restore")
+async def restore_item_form(
+    item_id: int,
+    request: Request,
+    domain: str = Form(default=""),
+    reason: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:restore")),
+) -> Response:
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is None:
+        raise HTTPException(status_code=404, detail=f"Deleted item #{item_id} not found.")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Missing required permission: plugin:{item.plugin_type}",
+        )
+    await InventoryService.restore_item(
+        session,
+        item_id,
+        user_id=current_user.id,
+        reason=reason,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="trash",
+            saved="item_restored",
+            trash_domain=domain,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+    qs = f"&domain={quote(domain)}" if domain else ""
+    return RedirectResponse(url=f"/admin?tab=trash&saved=item_restored{qs}", status_code=303)
+
+
+@router.post("/admin/trash/{item_id}/purge")
+async def purge_item_form(
+    item_id: int,
+    request: Request,
+    domain: str = Form(default=""),
+    reason: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:purge")),
+) -> Response:
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is None:
+        raise HTTPException(status_code=404, detail=f"Deleted item #{item_id} not found.")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Missing required permission: plugin:{item.plugin_type}",
+        )
+    await InventoryService.purge_item(
+        session,
+        item_id,
+        user_id=current_user.id,
+        reason=reason,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="trash",
+            saved="item_purged",
+            trash_domain=domain,
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+    qs = f"&domain={quote(domain)}" if domain else ""
+    return RedirectResponse(url=f"/admin?tab=trash&saved=item_purged{qs}", status_code=303)

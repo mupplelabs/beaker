@@ -227,6 +227,26 @@
           <span>{{ t("admin.tab_plugins") }}</span>
         </button>
       {% endif %}
+
+      {% if "trash" in allowed_tabs %}
+        <button
+          type="button"
+          role="tab"
+          id="admin-tab-trash"
+          aria-controls="admin-tabpanel-trash"
+          data-tab-key="trash"
+          class="admin-nav-item"
+          :class="activeTab === 'trash' ? 'is-active' : ''"
+          aria-selected="{{ 'true' if active_tab == 'trash' else 'false' }}"
+          :aria-selected="activeTab === 'trash' ? 'true' : 'false'"
+          tabindex="{{ '0' if active_tab == 'trash' else '-1' }}"
+          :tabindex="activeTab === 'trash' ? '0' : '-1'"
+          @click.prevent="selectTab('trash', false)"
+        >
+          {{ icon("trash", size=16) }}
+          <span>{{ t("admin.tab_trash") }}</span>
+        </button>
+      {% endif %}
     </aside>
 
     <!-- Right Column: Active Settings Panel (Uniform Setting Rows, HTMX In-Place Save) -->
@@ -536,6 +556,23 @@
             {% set saved = full_saved if active_tab == "plugins" else "" %}
             {% set error_msg = full_error if active_tab == "plugins" else "" %}
             {% include "partials/admin_tab_plugins.html" %}
+          </div>
+        </div>
+      {% endif %}
+
+      {% if "trash" in allowed_tabs %}
+        <div
+          id="admin-tabpanel-trash"
+          role="tabpanel"
+          aria-labelledby="admin-tab-trash"
+          data-tab-key="trash"
+          x-show="activeTab === 'trash'"
+          {% if active_tab != "trash" %}x-cloak{% endif %}
+        >
+          <div id="admin-pane-trash">
+            {% set saved = full_saved if active_tab == "trash" else "" %}
+            {% set error_msg = full_error if active_tab == "trash" else "" %}
+            {% include "partials/admin_tab_trash.html" %}
           </div>
         </div>
       {% endif %}

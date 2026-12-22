@@ -20,6 +20,7 @@
   x-data="{
     isEditing: {{ 'true' if (edit_mode is defined and edit_mode and can_update_items) else 'false' }} || ({{ 'true' if can_update_items else 'false' }} && ['1', 'true'].includes((new URLSearchParams(window.location.search).get('edit') || '').toLowerCase())),
     showAssignLocation: false,
+    deleteConfirmOpen: false,
     init() {
       if (this.isEditing) {
         this.$nextTick(() => {
@@ -157,8 +158,50 @@
       >
         {{ t("item.print_label") }}
       </a>
+
+      {% if can_delete_items %}
+        <button
+          type="button"
+          class="btn btn-danger"
+          id="detail-item-delete-btn"
+          @click="deleteConfirmOpen = !deleteConfirmOpen"
+        >
+          {{ icon("trash", size=16) }}
+          <span>{{ t("item.delete_btn") }}</span>
+        </button>
+      {% endif %}
     </div>
   </div>
+
+  {% if can_delete_items %}
+    {% set _impact_stock = (item_delete_impact.total_stock if (item_delete_impact is defined and item_delete_impact) else summary.total_quantity) %}
+    {% set _impact_stock_fmt = (_impact_stock | int) if (_impact_stock == (_impact_stock | int)) else (_impact_stock | round(2)) %}
+    {% set _impact_bom = (item_delete_impact.bom_count if (item_delete_impact is defined and item_delete_impact) else 0) %}
+    <div
+      class="beaker-confirm-inline"
+      data-testid="item-delete-confirm-banner"
+      x-show="deleteConfirmOpen"
+      x-cloak
+      style="margin-bottom: 14px;"
+    >
+      <div style="font-weight: 600; margin-bottom: 4px;">{{ t("item.delete_confirm_title") }}</div>
+      <div class="muted" style="font-size: 0.9rem; margin-bottom: 8px;">{{ t("item.delete_confirm_desc") }}</div>
+      {% if _impact_stock and _impact_stock > 0 %}
+        <div class="alert-banner alert-banner-amber" style="padding: 8px 12px; font-size: 0.88rem; margin-bottom: 8px;">
+          {{ t("item.delete_confirm_stock_warn", qty=_impact_stock_fmt, unit=item.unit) }}
+        </div>
+      {% endif %}
+      {% if _impact_bom and _impact_bom > 0 %}
+        <div class="alert-banner alert-banner-amber" style="padding: 8px 12px; font-size: 0.88rem; margin-bottom: 8px;">
+          {{ t("item.delete_confirm_bom_warn", count=_impact_bom) }}
+        </div>
+      {% endif %}
+      <form method="post" action="/items/{{ item.id }}/delete" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <button type="button" class="btn btn-sm" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
+        <button type="submit" class="btn btn-sm btn-danger" id="item-delete-confirm-btn">{{ t("item.delete_confirm_btn") }}</button>
+      </form>
+    </div>
+  {% endif %}
 
   <div class="split-layout">
     <!-- Left Column: Permanently visible reference photo, footprint preview, specs & QR code -->
@@ -446,16 +489,18 @@
                   >
                     {% if locations %}
                       {% set _cur_loc_id = _lit_active.stocks[0][1].id if _lit_active.stocks else None %}
-                      <form action="/items/{{ item.id }}/literature/location" method="POST" class="field-row-2" style="align-items: end;">
+                      <form action="/items/{{ item.id }}/literature/location" method="POST" style="display: flex; flex-direction: column; gap: 12px;">
                         <div class="field-group" style="margin-block-end: 0;">
                           <label for="lit-move-loc">{{ t("plugins.literature.target_location_label") }}</label>
-                          <select id="lit-move-loc" name="storage_location_id" required>
-                            {% for loc in locations %}
-                              <option value="{{ loc.id }}" {% if _cur_loc_id == loc.id %}selected{% endif %}>
-                                {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                              </option>
-                            {% endfor %}
-                          </select>
+                          {% set lp_id = "lit-move-loc" %}
+                          {% set lp_name = "storage_location_id" %}
+                          {% set lp_locations = locations %}
+                          {% set lp_all_locations = locations %}
+                          {% set lp_crumbs = loc_crumbs %}
+                          {% set lp_selected_id = _cur_loc_id %}
+                          {% set lp_allow_empty = false %}
+                          {% set lp_required = true %}
+                          {% include "partials/location_picker.html" %}
                         </div>
                         <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
                           <button type="submit" class="btn btn-primary">{{ t("plugins.literature.move_confirm_btn") }}</button>
@@ -699,15 +744,19 @@
                   style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
                 >
                   {% if ns_locs.unassigned %}
-                    <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
+                    <form action="/stocks/adjust" method="POST" style="display: flex; flex-direction: column; gap: 12px;">
                       <input type="hidden" name="item_id" value="{{ item.id }}">
                       <div class="field-group" style="margin-block-end: 0;">
                         <label for="add-stock-loc">{{ t("capture.field_location") }}</label>
-                        <select id="add-stock-loc" name="storage_location_id" required>
-                          {% for loc in ns_locs.unassigned %}
-                            <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-                          {% endfor %}
-                        </select>
+                        {% set lp_id = "add-stock-loc" %}
+                        {% set lp_name = "storage_location_id" %}
+                        {% set lp_locations = ns_locs.unassigned %}
+                        {% set lp_all_locations = locations %}
+                        {% set lp_crumbs = loc_crumbs %}
+                        {% set lp_selected_id = ns_locs.unassigned[0].id if ns_locs.unassigned else "" %}
+                        {% set lp_allow_empty = false %}
+                        {% set lp_required = true %}
+                        {% include "partials/location_picker.html" %}
                       </div>
                       <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
                         <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">
@@ -753,15 +802,19 @@
                 </p>
 
                 {% if locations %}
-                  <form action="/stocks/adjust" method="POST" class="field-row-2" style="align-items: end;">
+                  <form action="/stocks/adjust" method="POST" style="display: flex; flex-direction: column; gap: 12px;">
                     <input type="hidden" name="item_id" value="{{ item.id }}">
                     <div class="field-group" style="margin-block-end: 0;">
                       <label for="assign-first-loc">{{ t("capture.field_location") }}</label>
-                      <select id="assign-first-loc" name="storage_location_id" required>
-                        {% for loc in locations %}
-                          <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-                        {% endfor %}
-                      </select>
+                      {% set lp_id = "assign-first-loc" %}
+                      {% set lp_name = "storage_location_id" %}
+                      {% set lp_locations = locations %}
+                      {% set lp_all_locations = locations %}
+                      {% set lp_crumbs = loc_crumbs %}
+                      {% set lp_selected_id = locations[0].id if locations else "" %}
+                      {% set lp_allow_empty = false %}
+                      {% set lp_required = true %}
+                      {% include "partials/location_picker.html" %}
                     </div>
                     <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
                       <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">

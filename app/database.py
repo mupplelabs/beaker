@@ -138,6 +138,13 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE storage_locations ADD COLUMN custom_type_label VARCHAR(64)")
             )
+    if inspector.has_table("items"):
+        item_cols = {col["name"] for col in inspector.get_columns("items")}
+        if "deleted_at" not in item_cols:
+            sync_conn.execute(text("ALTER TABLE items ADD COLUMN deleted_at DATETIME"))
+            sync_conn.execute(text("CREATE INDEX IF NOT EXISTS ix_items_deleted_at ON items (deleted_at)"))
+        if "deleted_by_user_id" not in item_cols:
+            sync_conn.execute(text("ALTER TABLE items ADD COLUMN deleted_by_user_id INTEGER"))
     if inspector.has_table("categories"):
         cat_cols = {col["name"] for col in inspector.get_columns("categories")}
         if "slug" not in cat_cols or "name_en" not in cat_cols or "name" in cat_cols:

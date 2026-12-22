@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    AuditLog,
     Category,
     FillLevel,
     Item,
@@ -1344,7 +1345,7 @@ class InventoryService:
         item_counts_rows = (
             await session.execute(
                 select(Item.category_id, func.count(Item.id))
-                .where(Item.category_id.is_not(None))
+                .where(Item.deleted_at.is_(None), Item.category_id.is_not(None))
                 .group_by(Item.category_id)
             )
         ).all()
@@ -1787,7 +1788,7 @@ class InventoryService:
         preview_mode: ItemPreviewMode | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or item.deleted_at is not None:
             raise ValueError(f"Item {item_id} not found.")
         await cls._validate_category_domain(
             session,
@@ -1863,7 +1864,7 @@ class InventoryService:
         preview_mode: ItemPreviewMode,
     ) -> Item:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or item.deleted_at is not None:
             raise ValueError(f"Item {item_id} not found.")
         item.preview_mode = preview_mode
         item.updated_at = utcnow()
@@ -1872,20 +1873,368 @@ class InventoryService:
         return item
 
     @classmethod
-    async def delete_item(cls, session: AsyncSession, item_id: int) -> dict[str, Any]:
+    async def get_item_delete_impact(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+    ) -> dict[str, Any]:
+        """Return stock total and active BOM reference count before deleting an item."""
+        item = await session.get(Item, item_id)
+        if item is None:
+            return {"total_stock": 0.0, "bom_count": 0}
+        stock_sum = (
+            await session.execute(
+                select(func.coalesce(func.sum(ItemStock.quantity), 0.0)).where(
+                    ItemStock.item_id == item_id
+                )
+            )
+        ).scalar_one()
+        total_stock = float(stock_sum or 0.0) + max(0.0, float(item.unassigned_quantity or 0.0))
+        bom_count = int(
+            (
+                await session.execute(
+                    select(func.count(ProjectBomItem.id)).where(
+                        ProjectBomItem.item_id == item_id
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        return {"total_stock": total_stock, "bom_count": bom_count}
+
+    @classmethod
+    async def _build_item_snapshot(
+        cls,
+        session: AsyncSession,
+        item: Item,
+    ) -> dict[str, Any]:
+        stocks = (
+            await session.execute(
+                select(ItemStock).where(ItemStock.item_id == item.id).order_by(ItemStock.id.asc())
+            )
+        ).scalars().all()
+        bom_count = int(
+            (
+                await session.execute(
+                    select(func.count(ProjectBomItem.id)).where(
+                        ProjectBomItem.item_id == item.id
+                    )
+                )
+            ).scalar_one()
+            or 0
+        )
+        return {
+            "id": item.id,
+            "code": item.code,
+            "name": item.name,
+            "plugin_type": item.plugin_type,
+            "description": item.description,
+            "category_id": item.category_id,
+            "unit": item.unit,
+            "min_quantity": item.min_quantity,
+            "unassigned_quantity": item.unassigned_quantity,
+            "attributes": dict(item.attributes or {}),
+            "image_path": item.image_path,
+            "crop_image_path": item.crop_image_path,
+            "attachments": list(item.attachments or []),
+            "deleted_at": item.deleted_at.isoformat() if item.deleted_at else None,
+            "deleted_by_user_id": item.deleted_by_user_id,
+            "bom_count": bom_count,
+            "stocks": [
+                {
+                    "storage_location_id": st.storage_location_id,
+                    "quantity": st.quantity,
+                    "fill_level": st.fill_level.value if st.fill_level else None,
+                }
+                for st in stocks
+            ],
+        }
+
+    @staticmethod
+    async def _cleanup_item_files(
+        session: AsyncSession,
+        file_urls: list[str],
+    ) -> list[str]:
+        """Unlink upload/attachment files on disk when no other DB entity references them."""
+        from app.config import get_settings
+        from app.services.image_service import ImageService
+
+        removed: list[str] = []
+        attachments_root = get_settings().attachments_dir.resolve()
+
+        for raw_url in dict.fromkeys(u for u in file_urls if isinstance(u, str) and u.strip()):
+            url = raw_url.strip()
+            still_referenced = False
+            if url.startswith("/uploads/"):
+                item_ref = (
+                    await session.execute(
+                        select(Item.id).where(
+                            or_(Item.image_path == url, Item.crop_image_path == url)
+                        )
+                    )
+                ).first()
+                loc_ref = (
+                    await session.execute(
+                        select(StorageLocation.id).where(StorageLocation.image_path == url)
+                    )
+                ).first()
+                still_referenced = item_ref is not None or loc_ref is not None
+                if not still_referenced:
+                    path = ImageService.resolve_upload_url(url)
+                    if path is not None and path.is_file():
+                        path.unlink(missing_ok=True)
+                        removed.append(url)
+            elif url.startswith("/attachments/"):
+                rel = url.removeprefix("/attachments/").strip()
+                if rel:
+                    candidate = (attachments_root / rel).resolve()
+                    if candidate.is_relative_to(attachments_root) and candidate.is_file():
+                        candidate.unlink(missing_ok=True)
+                        removed.append(url)
+        return removed
+
+    @classmethod
+    async def soft_delete_item(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        user_id: int | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Soft-delete an item and record a `soft_delete` AuditLog entry."""
+        item = await session.get(Item, item_id)
+        if item is None or item.deleted_at is not None:
+            raise ValueError(f"Item {item_id} not found.")
+        assert item.id is not None
+        snapshot = await cls._build_item_snapshot(session, item)
+        code = item.code or f"BKR:ITEM:{item_id}"
+        name = item.name
+        item.deleted_at = utcnow()
+        item.deleted_by_user_id = user_id
+        item.updated_at = utcnow()
+        audit = AuditLog(
+            entity_type="item",
+            entity_id=item.id,
+            entity_label=f"{code} — {name}"[:255],
+            plugin_type=item.plugin_type,
+            action="soft_delete",
+            user_id=user_id,
+            snapshot_json=snapshot,
+            reason=(reason or "").strip() or None,
+        )
+        session.add(audit)
+        await session.commit()
+        await session.refresh(item)
+        return {"deleted_id": item_id, "code": code, "name": name, "soft_deleted": True}
+
+    @classmethod
+    async def restore_item(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        user_id: int | None = None,
+        reason: str | None = None,
+    ) -> Item:
+        """Restore a soft-deleted item and record a `restore` AuditLog entry."""
+        item = await session.get(Item, item_id)
+        if item is None or item.deleted_at is None:
+            raise ValueError(f"Deleted item {item_id} not found.")
+        assert item.id is not None
+        snapshot = await cls._build_item_snapshot(session, item)
+        code = item.code or f"BKR:ITEM:{item_id}"
+        item.deleted_at = None
+        item.deleted_by_user_id = None
+        item.updated_at = utcnow()
+        audit = AuditLog(
+            entity_type="item",
+            entity_id=item.id,
+            entity_label=f"{code} — {item.name}"[:255],
+            plugin_type=item.plugin_type,
+            action="restore",
+            user_id=user_id,
+            snapshot_json=snapshot,
+            reason=(reason or "").strip() or None,
+        )
+        session.add(audit)
+        await session.commit()
+        await session.refresh(item)
+        return item
+
+    @classmethod
+    async def purge_item(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        user_id: int | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Permanently delete a soft-deleted item, its dependent rows and files, and log `hard_delete`."""
         item = await session.get(Item, item_id)
         if item is None:
             raise ValueError(f"Item {item_id} not found.")
+        if item.deleted_at is None:
+            raise ValueError(f"Item {item_id} must be soft-deleted before purging.")
+        assert item.id is not None
+        snapshot = await cls._build_item_snapshot(session, item)
+        code = item.code or f"BKR:ITEM:{item_id}"
+        name = item.name
+        plugin_type = item.plugin_type
+        file_urls: list[str] = []
+        if item.image_path:
+            file_urls.append(item.image_path)
+        if item.crop_image_path:
+            file_urls.append(item.crop_image_path)
+        for att in item.attachments or []:
+            if isinstance(att, str) and att:
+                file_urls.append(att)
+
         await session.execute(delete(StockTransaction).where(StockTransaction.item_id == item_id))
         await session.execute(delete(ItemStock).where(ItemStock.item_id == item_id))
         await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == item_id))
         await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == item_id))
         await session.flush()
-        code = item.code or f"BKR:ITEM:{item_id}"
-        name = item.name
         await session.delete(item)
+        audit = AuditLog(
+            entity_type="item",
+            entity_id=item_id,
+            entity_label=f"{code} — {name}"[:255],
+            plugin_type=plugin_type,
+            action="hard_delete",
+            user_id=user_id,
+            snapshot_json=snapshot,
+            reason=(reason or "").strip() or None,
+        )
+        session.add(audit)
         await session.commit()
-        return {"deleted_id": item_id, "code": code, "name": name}
+        removed_files = await cls._cleanup_item_files(session, file_urls)
+        return {
+            "purged_id": item_id,
+            "code": code,
+            "name": name,
+            "removed_files": removed_files,
+        }
+
+    @classmethod
+    async def delete_item(
+        cls,
+        session: AsyncSession,
+        item_id: int,
+        *,
+        user_id: int | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        return await cls.soft_delete_item(session, item_id, user_id=user_id, reason=reason)
+
+    @classmethod
+    async def list_deleted_items(
+        cls,
+        session: AsyncSession,
+        *,
+        plugin_type: str | None = None,
+        allowed_plugins: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = (
+            select(Item, User)
+            .outerjoin(User, Item.deleted_by_user_id == User.id)
+            .where(Item.deleted_at.is_not(None))
+            .order_by(Item.deleted_at.desc(), Item.id.desc())
+        )
+        if plugin_type and plugin_type.strip().lower() not in ("", "all"):
+            norm = plugin_type.strip().lower()
+            stmt = stmt.where(func.lower(Item.plugin_type) == norm)
+
+        rows = (await session.execute(stmt)).all()
+        item_ids = [item.id for item, _ in rows if item.id is not None]
+        stock_totals: dict[int, float] = {}
+        bom_counts: dict[int, int] = {}
+        if item_ids:
+            for iid, qty in (
+                await session.execute(
+                    select(ItemStock.item_id, func.coalesce(func.sum(ItemStock.quantity), 0.0))
+                    .where(ItemStock.item_id.in_(item_ids))
+                    .group_by(ItemStock.item_id)
+                )
+            ).all():
+                stock_totals[int(iid)] = float(qty or 0.0)
+            for iid, cnt in (
+                await session.execute(
+                    select(ProjectBomItem.item_id, func.count(ProjectBomItem.id))
+                    .where(ProjectBomItem.item_id.in_(item_ids))
+                    .group_by(ProjectBomItem.item_id)
+                )
+            ).all():
+                bom_counts[int(iid)] = int(cnt or 0)
+
+        out: list[dict[str, Any]] = []
+        for item, del_user in rows:
+            assert item.id is not None
+            norm_p = (item.plugin_type or "electronics").strip().lower()
+            if allowed_plugins is not None and norm_p not in allowed_plugins:
+                continue
+            total_stock = stock_totals.get(item.id, 0.0) + max(0.0, float(item.unassigned_quantity or 0.0))
+            out.append(
+                {
+                    "id": item.id,
+                    "code": item.code or f"BKR:ITEM:{item.id}",
+                    "name": item.name,
+                    "plugin_type": norm_p,
+                    "unit": item.unit,
+                    "total_stock": total_stock,
+                    "bom_count": bom_counts.get(item.id, 0),
+                    "deleted_at": item.deleted_at,
+                    "deleted_by_username": del_user.username if del_user else None,
+                    "deleted_by_display": del_user.display_name if del_user else None,
+                }
+            )
+        return out
+
+    @classmethod
+    async def list_audit_logs(
+        cls,
+        session: AsyncSession,
+        *,
+        plugin_type: str | None = None,
+        action: str | None = None,
+        allowed_plugins: set[str] | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        stmt = (
+            select(AuditLog, User)
+            .outerjoin(User, AuditLog.user_id == User.id)
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+            .limit(max(1, min(limit, 500)))
+        )
+        if plugin_type and plugin_type.strip().lower() not in ("", "all"):
+            stmt = stmt.where(func.lower(AuditLog.plugin_type) == plugin_type.strip().lower())
+        if action and action.strip().lower() not in ("", "all"):
+            stmt = stmt.where(AuditLog.action == action.strip().lower())
+
+        rows = (await session.execute(stmt)).all()
+        out: list[dict[str, Any]] = []
+        for log, actor in rows:
+            norm_p = (log.plugin_type or "electronics").strip().lower()
+            if allowed_plugins is not None and norm_p not in allowed_plugins:
+                continue
+            out.append(
+                {
+                    "id": log.id,
+                    "entity_type": log.entity_type,
+                    "entity_id": log.entity_id,
+                    "entity_label": log.entity_label,
+                    "plugin_type": norm_p,
+                    "action": log.action,
+                    "user_id": log.user_id,
+                    "username": actor.username if actor else None,
+                    "user_display": actor.display_name if actor else None,
+                    "reason": log.reason,
+                    "snapshot_json": log.snapshot_json,
+                    "created_at": log.created_at,
+                }
+            )
+        return out
 
     @classmethod
     async def adjust_stock(
@@ -1902,7 +2251,7 @@ class InventoryService:
         note: str | None = None,
     ) -> ItemStock:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or item.deleted_at is not None:
             raise ValueError(f"Item {item_id} not found")
         location = await session.get(StorageLocation, storage_location_id)
         if location is None:
@@ -1969,7 +2318,7 @@ class InventoryService:
         set_quantity: float | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or item.deleted_at is not None:
             raise ValueError(f"Item {item_id} not found")
         old_qty = max(0.0, float(item.unassigned_quantity or 0.0))
         if set_quantity is not None:
@@ -2033,9 +2382,10 @@ class InventoryService:
         item_id: int,
         *,
         locale: str = "en",
+        include_deleted: bool = False,
     ) -> ItemSummaryView | None:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or (not include_deleted and item.deleted_at is not None):
             return None
         loc_crumbs = await cls.build_location_breadcrumbs(session)
         cat_paths = await cls.build_category_paths(session, locale=locale)
@@ -2161,7 +2511,11 @@ class InventoryService:
                 )
         parsed_q = cls.parse_search_query(query)
 
-        items_stmt = select(Item).order_by(Item.updated_at.desc(), Item.id.desc())
+        items_stmt = (
+            select(Item)
+            .where(Item.deleted_at.is_(None))
+            .order_by(Item.updated_at.desc(), Item.id.desc())
+        )
         if category_id is not None:
             subtree_ids = {category_id} | await cls.get_descendant_category_ids(session, category_id)
             items_stmt = items_stmt.where(Item.category_id.in_(subtree_ids))
@@ -2289,13 +2643,15 @@ class InventoryService:
             select(ItemStock, Item, StorageLocation)
             .join(Item, ItemStock.item_id == Item.id)
             .join(StorageLocation, ItemStock.storage_location_id == StorageLocation.id)
-            .where(ItemStock.storage_location_id.in_(target_loc_ids))
+            .where(Item.deleted_at.is_(None), ItemStock.storage_location_id.in_(target_loc_ids))
             .order_by(StorageLocation.id, Item.name)
         )
         rows = (await session.execute(stmt)).all()
 
         totals_stmt = (
             select(ItemStock.item_id, func.sum(ItemStock.quantity))
+            .join(Item, ItemStock.item_id == Item.id)
+            .where(Item.deleted_at.is_(None))
             .group_by(ItemStock.item_id)
         )
         totals = dict((await session.execute(totals_stmt)).all())
@@ -2328,6 +2684,7 @@ class InventoryService:
             .join(Item, StockTransaction.item_id == Item.id)
             .join(StorageLocation, StockTransaction.storage_location_id == StorageLocation.id)
             .join(User, StockTransaction.user_id == User.id)
+            .where(Item.deleted_at.is_(None))
             .order_by(StockTransaction.timestamp.desc(), StockTransaction.id.desc())
             .limit(limit)
         )

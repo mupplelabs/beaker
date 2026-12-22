@@ -1,6 +1,7 @@
 from app.models.entities import (
     AiUsageLog,
     AssistantMessage,
+    AuditLog,
     Category,
     ExportStatus,
     FillLevel,
@@ -38,6 +39,7 @@ from app.models.entities import (
 __all__ = [
     "AiUsageLog",
     "AssistantMessage",
+    "AuditLog",
     "Category",
     "ExportStatus",
     "FillLevel",

@@ -1,0 +1,151 @@
+<div id="admin-trash-panel" class="panel" style="padding: 20px;">
+  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px;">
+    <div>
+      <h2 style="margin: 0 0 4px;">{{ t("admin.trash_heading") }}</h2>
+      <p class="muted" style="margin: 0;">{{ t("admin.trash_subheading") }}</p>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <select
+        class="input"
+        name="domain"
+        aria-label="Domain filter"
+        hx-get="/admin/trash/filter"
+        hx-target="#admin-pane-trash"
+        hx-swap="innerHTML"
+      >
+        <option value="" {% if not trash_domain_filter %}selected{% endif %}>{{ t("admin.trash_filter_all") }}</option>
+        {% for dom in trash_domains %}
+          <option value="{{ dom }}" {% if trash_domain_filter == dom %}selected{% endif %}>{{ dom }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  {% if saved == "item_restored" %}
+    <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 14px;">
+      {{ t("admin.saved_item_restored") }}
+    </div>
+  {% elif saved == "item_purged" %}
+    <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 14px;">
+      {{ t("admin.saved_item_purged") }}
+    </div>
+  {% endif %}
+
+  {% if error_msg %}
+    <div class="alert-banner alert-banner-red" role="alert" style="margin-bottom: 14px;">
+      {{ error_msg }}
+    </div>
+  {% endif %}
+
+  {% if trash_items %}
+    <div class="table-wrap" style="margin-bottom: 24px;">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Domain</th>
+            <th>{{ t("admin.trash_deleted_at") }}</th>
+            <th>{{ t("admin.trash_deleted_by") }}</th>
+            <th style="text-align: right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in trash_items %}
+            <tr x-data="{ confirmPurge: false }">
+              <td>
+                <div style="font-weight: 600;">{{ row.name }}</div>
+                <div class="mono muted" style="font-size: 0.8rem;">{{ row.code }}</div>
+              </td>
+              <td><span class="badge">{{ row.plugin_type }}</span></td>
+              <td class="mono" style="font-size: 0.82rem;">{{ row.deleted_at.strftime("%Y-%m-%d %H:%M") if row.deleted_at else "—" }}</td>
+              <td>{{ row.deleted_by_display or row.deleted_by_username or "—" }}</td>
+              <td style="text-align: right;">
+                <div style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+                  {% if can_restore_items %}
+                    <form
+                      method="post"
+                      action="/admin/trash/{{ row.id }}/restore"
+                      hx-post="/admin/trash/{{ row.id }}/restore"
+                      hx-target="#admin-pane-trash"
+                      hx-swap="innerHTML"
+                      style="display: inline;"
+                    >
+                      <input type="hidden" name="domain" value="{{ trash_domain_filter }}">
+                      <button type="submit" class="btn btn-sm">{{ t("admin.trash_restore_btn") }}</button>
+                    </form>
+                  {% endif %}
+                  {% if can_purge_items %}
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-danger"
+                      x-show="!confirmPurge"
+                      @click="confirmPurge = true"
+                    >
+                      {{ t("admin.trash_purge_btn") }}
+                    </button>
+                    <div x-show="confirmPurge" x-cloak class="beaker-confirm-inline beaker-confirm-inline--compact" style="display: inline-flex; gap: 6px; align-items: center; padding: 4px 8px;">
+                      <span style="font-size: 0.8rem;">{{ t("admin.trash_purge_confirm") }}</span>
+                      <button type="button" class="btn btn-sm" @click="confirmPurge = false">{{ t("common.cancel") }}</button>
+                      <form
+                        method="post"
+                        action="/admin/trash/{{ row.id }}/purge"
+                        hx-post="/admin/trash/{{ row.id }}/purge"
+                        hx-target="#admin-pane-trash"
+                        hx-swap="innerHTML"
+                        style="display: inline;"
+                      >
+                        <input type="hidden" name="domain" value="{{ trash_domain_filter }}">
+                        <button type="submit" class="btn btn-sm btn-danger">{{ t("admin.trash_purge_btn") }}</button>
+                      </form>
+                    </div>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state" style="padding: 20px; margin-bottom: 24px; border: 1px dashed var(--border); border-radius: var(--radius-md); text-align: center;">
+      <p class="muted" style="margin: 0;">{{ t("admin.trash_empty") }}</p>
+    </div>
+  {% endif %}
+
+  <h3 style="margin: 0 0 10px;">{{ t("admin.trash_audit_heading") }}</h3>
+  {% if audit_logs %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Action</th>
+            <th>Entity</th>
+            <th>Domain</th>
+            <th>User</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in audit_logs %}
+            <tr>
+              <td class="mono" style="font-size: 0.82rem;">{{ log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "—" }}</td>
+              <td>
+                <span class="badge {% if log.action == 'hard_delete' %}badge-danger{% elif log.action == 'restore' %}badge-emerald{% else %}badge-amber{% endif %}">
+                  {{ log.action }}
+                </span>
+              </td>
+              <td>{{ log.entity_label }}</td>
+              <td><span class="badge">{{ log.plugin_type }}</span></td>
+              <td>{{ log.user_display or log.username or "—" }}</td>
+              <td class="muted">{{ log.reason or "—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">{{ t("admin.trash_audit_empty") }}</p>
+  {% endif %}
+</div>

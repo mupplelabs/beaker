@@ -15,7 +15,7 @@
 
 <div
   class="drawer-detail-root"
-  x-data="{ drawerTab: 'details' }"
+  x-data="{ drawerTab: 'details', deleteConfirmOpen: false }"
 >
   <div class="drawer-detail-scroll">
     {% if item_saved is defined and item_saved %}
@@ -402,25 +402,60 @@
             </div>
           {% endif %}
         {% else %}
-          <div class="drawer-location-row">
-            <span style="font-size: 0.84rem; color: var(--text-secondary);">
-              {{ t("dashboard.unassigned_bin") }}
-              {% if can('stock:adjust') %}
-                — <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
-              {% endif %}
-            </span>
+          <div x-data="{ showDrawerAssign: false }">
+            <div class="drawer-location-row">
+              <span style="font-size: 0.84rem; color: var(--text-secondary);">
+                {{ t("dashboard.unassigned_bin") }}
+                {% if can('stock:adjust') and locations is defined and locations %}
+                  — <button
+                    type="button"
+                    class="btn-link"
+                    style="background: none; border: none; padding: 0; color: var(--cyan); font-weight: 600; cursor: pointer; font: inherit;"
+                    @click="showDrawerAssign = !showDrawerAssign"
+                  >{{ t("item.add_location_stock") }}</button>
+                {% elif can('stock:adjust') %}
+                  — <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
+                {% endif %}
+              </span>
 
-            {% if can_trigger_hardware %}
-              <button
-                type="button"
-                class="btn"
-                disabled
-                title="{{ t('hardware.no_bin_hint') }} (Pick-by-Light)"
-                style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
+              {% if can_trigger_hardware %}
+                <button
+                  type="button"
+                  class="btn"
+                  disabled
+                  title="{{ t('hardware.no_bin_hint') }} (Pick-by-Light)"
+                  style="padding: 8px 12px; min-block-size: var(--touch-min); font-size: 0.78rem; flex-shrink: 0;"
+                >
+                  {{ icon("lightbulb", size=15) }}
+                  <span>{{ t("hardware.illuminate_btn") }}</span>
+                </button>
+              {% endif %}
+            </div>
+
+            {% if can('stock:adjust') and locations is defined and locations %}
+              <form
+                action="/stocks/adjust"
+                method="POST"
+                x-show="showDrawerAssign"
+                x-cloak
+                style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 10px;"
               >
-                {{ icon("lightbulb", size=15) }}
-                <span>{{ t("hardware.illuminate_btn") }}</span>
-              </button>
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <input type="hidden" name="delta" value="{{ (summary.unassigned_quantity | qty) if summary.unassigned_quantity > 0 else '1' }}">
+                {% set lp_id = "drawer-assign-loc-" ~ item.id %}
+                {% set lp_name = "storage_location_id" %}
+                {% set lp_locations = locations %}
+                {% set lp_all_locations = locations %}
+                {% set lp_crumbs = loc_crumbs if loc_crumbs is defined else {} %}
+                {% set lp_selected_id = locations[0].id if locations else "" %}
+                {% set lp_allow_empty = false %}
+                {% set lp_required = true %}
+                {% include "partials/location_picker.html" %}
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button type="submit" class="btn btn-primary" style="font-size: 0.82rem;">{{ t("item.store_in_location_btn") }}</button>
+                  <button type="button" class="btn" style="font-size: 0.82rem;" @click="showDrawerAssign = false">{{ t("common.cancel") }}</button>
+                </div>
+              </form>
             {% endif %}
           </div>
         {% endif %}
@@ -668,6 +703,18 @@
     </div>
 
     <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      {% if can_delete_items %}
+        <button
+          type="button"
+          class="btn btn-danger drawer-footer-btn"
+          id="drawer-item-delete-btn"
+          @click="deleteConfirmOpen = !deleteConfirmOpen"
+        >
+          {{ icon("trash", size=15) }}
+          <span>{{ t("item.delete_btn") }}</span>
+        </button>
+      {% endif %}
+
       {% if can_update_items %}
         <a
           href="/items/{{ item.id }}?edit=1"
@@ -689,4 +736,34 @@
       {% endif %}
     </div>
   </div>
+
+  {% if can_delete_items %}
+    {% set _impact_stock = (item_delete_impact.total_stock if (item_delete_impact is defined and item_delete_impact) else summary.total_quantity) %}
+    {% set _impact_stock_fmt = (_impact_stock | int) if (_impact_stock == (_impact_stock | int)) else (_impact_stock | round(2)) %}
+    {% set _impact_bom = (item_delete_impact.bom_count if (item_delete_impact is defined and item_delete_impact) else 0) %}
+    <div
+      class="beaker-confirm-inline beaker-confirm-inline--compact"
+      data-testid="drawer-item-delete-confirm-banner"
+      x-show="deleteConfirmOpen"
+      x-cloak
+      style="margin: 8px 16px 12px;"
+    >
+      <div style="font-weight: 600; margin-bottom: 4px;">{{ t("item.delete_confirm_title") }}</div>
+      <div class="muted" style="font-size: 0.85rem; margin-bottom: 6px;">{{ t("item.delete_confirm_desc") }}</div>
+      {% if _impact_stock and _impact_stock > 0 %}
+        <div class="alert-banner alert-banner-amber" style="padding: 6px 10px; font-size: 0.82rem; margin-bottom: 6px;">
+          {{ t("item.delete_confirm_stock_warn", qty=_impact_stock_fmt, unit=item.unit) }}
+        </div>
+      {% endif %}
+      {% if _impact_bom and _impact_bom > 0 %}
+        <div class="alert-banner alert-banner-amber" style="padding: 6px 10px; font-size: 0.82rem; margin-bottom: 6px;">
+          {{ t("item.delete_confirm_bom_warn", count=_impact_bom) }}
+        </div>
+      {% endif %}
+      <form method="post" action="/items/{{ item.id }}/delete" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <button type="button" class="btn btn-sm" @click="deleteConfirmOpen = false">{{ t("common.cancel") }}</button>
+        <button type="submit" class="btn btn-sm btn-danger" id="drawer-item-delete-confirm-btn">{{ t("item.delete_confirm_btn") }}</button>
+      </form>
+    </div>
+  {% endif %}
 </div>

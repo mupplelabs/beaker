@@ -191,6 +191,8 @@ class Item(SQLModel, table=True):
     )
     created_by_user_id: int | None = Field(default=None, foreign_key="users.id")
     lent_to_user_id: int | None = Field(default=None, foreign_key="users.id")
+    deleted_at: datetime | None = Field(default=None, index=True)
+    deleted_by_user_id: int | None = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -509,4 +511,22 @@ class AssistantMessage(SQLModel, table=True):
         default=None,
         sa_column=Column(JSON, nullable=True),
     )
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class AuditLog(SQLModel, table=True):
+    __tablename__ = "audit_logs"
+
+    id: int | None = Field(default=None, primary_key=True)
+    entity_type: str = Field(default="item", max_length=64, index=True)
+    entity_id: int = Field(index=True)
+    entity_label: str = Field(default="", max_length=255)
+    plugin_type: str | None = Field(default=None, max_length=64, index=True)
+    action: str = Field(max_length=32, index=True)
+    user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    snapshot_json: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False),
+    )
+    reason: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     created_at: datetime = Field(default_factory=utcnow, index=True)

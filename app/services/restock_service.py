@@ -63,7 +63,7 @@ class RestockService:
         restock_note: str | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
-        if item is None:
+        if item is None or item.deleted_at is not None:
             raise ValueError(f"Item {item_id} not found")
         item.restock_status = restock_status
         if restock_note is not None:
