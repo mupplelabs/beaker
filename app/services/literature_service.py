@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import inspect
 import json
@@ -423,42 +424,78 @@ class LiteratureLookupService:
         providers = [provider_map[key] for key in order_map[pref]]
 
         meta: dict[str, Any] | None = None
-        primary_idx: int | None = None
-        for idx, (source, fn) in enumerate(providers):
-            try:
-                candidate = await fn()
-            except Exception as exc:  # network/offline: fall through to next provider
-                if _is_rate_limit_error(exc):
-                    logger.warning("ISBN lookup via %s hit HTTP 429 quota limit; falling back", source)
-                else:
-                    logger.info("ISBN lookup via %s failed: %s", source, exc)
-                candidate = None
-            if candidate and candidate.get("title"):
-                meta = candidate
-                meta["source"] = source
-                primary_idx = idx
-                break
-
         fallback_cover_urls: list[str] = []
-        if meta is not None and do_merge and primary_idx is not None:
-            for sec_source, sec_fn in providers[primary_idx + 1 :]:
-                if not any(not meta.get(f) for f in _MERGE_FIELDS):
-                    break
-                try:
-                    secondary = await sec_fn()
-                except Exception as exc:
-                    if _is_rate_limit_error(exc):
-                        logger.warning("Secondary ISBN lookup via %s hit HTTP 429 quota limit", sec_source)
-                    else:
-                        logger.info("Secondary ISBN lookup via %s failed: %s", sec_source, exc)
-                    secondary = None
-                if secondary:
+
+        if do_merge:
+            raw_results = await asyncio.gather(
+                *(fn() for _source, fn in providers),
+                return_exceptions=True,
+            )
+            successful: list[tuple[str, dict[str, Any]]] = []
+            for (source, _fn), res in zip(providers, raw_results):
+                if isinstance(res, BaseException):
+                    if isinstance(res, asyncio.CancelledError):
+                        raise res
+                    if isinstance(res, Exception):
+                        if _is_rate_limit_error(res):
+                            logger.warning("ISBN lookup via %s hit HTTP 429 quota limit; skipping", source)
+                        elif isinstance(res, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+                            logger.warning("ISBN lookup via %s timed out; skipping", source)
+                        else:
+                            logger.info("ISBN lookup via %s failed: %s", source, res)
+                    continue
+                if isinstance(res, dict) and res:
+                    successful.append((source, res))
+
+            primary_entry = next(((src, cand) for src, cand in successful if cand.get("title")), None)
+            if primary_entry is not None:
+                primary_source, primary_data = primary_entry
+                meta = dict(primary_data)
+                meta["source"] = primary_source
+                for sec_source, secondary in successful:
+                    if sec_source == primary_source and secondary is primary_data:
+                        continue
                     sec_cover = secondary.get("cover_url")
-                    if sec_cover and sec_cover not in fallback_cover_urls:
+                    if sec_cover and sec_cover != meta.get("cover_url") and sec_cover not in fallback_cover_urls:
                         fallback_cover_urls.append(sec_cover)
                     for field in _MERGE_FIELDS:
-                        if not meta.get(field) and secondary.get(field):
-                            meta[field] = secondary[field]
+                        sec_val = secondary.get(field)
+                        if not sec_val:
+                            continue
+                        if field in ("categories", "subjects"):
+                            existing = list(meta.get(field) or [])
+                            merged_list = list(existing)
+                            seen_lower = {str(x).strip().lower() for x in existing if x}
+                            for item in (sec_val if isinstance(sec_val, (list, tuple)) else [sec_val]):
+                                s_item = str(item).strip()
+                                if s_item and s_item.lower() not in seen_lower:
+                                    seen_lower.add(s_item.lower())
+                                    merged_list.append(s_item)
+                            meta[field] = merged_list
+                        elif field == "cover_url":
+                            cur_cover = meta.get("cover_url")
+                            if (not cur_cover or str(cur_cover).endswith("?default=false")) and not str(sec_val).endswith("?default=false"):
+                                if cur_cover and cur_cover not in fallback_cover_urls:
+                                    fallback_cover_urls.append(cur_cover)
+                                meta["cover_url"] = sec_val
+                        elif not meta.get(field):
+                            meta[field] = sec_val
+        else:
+            for source, fn in providers:
+                try:
+                    candidate = await fn()
+                except Exception as exc:  # network/offline: fall through to next provider
+                    if _is_rate_limit_error(exc):
+                        logger.warning("ISBN lookup via %s hit HTTP 429 quota limit; falling back", source)
+                    elif isinstance(exc, (TimeoutError, asyncio.TimeoutError, httpx.TimeoutException)):
+                        logger.warning("ISBN lookup via %s timed out; falling back", source)
+                    else:
+                        logger.info("ISBN lookup via %s failed: %s", source, exc)
+                    candidate = None
+                if candidate and candidate.get("title"):
+                    meta = dict(candidate)
+                    meta["source"] = source
+                    break
 
         cover_path: str | None = None
         if meta is not None:
@@ -718,7 +755,7 @@ class LiteratureLookupService:
             return True
         if not meta.get("summary") and not meta.get("short_description"):
             return True
-        return any(not meta.get(f) for f in ("publisher", "edition"))
+        return not meta.get("publisher")
 
     async def fetch_allowlisted_html(self, url: str) -> tuple[str, str]:
         """Fetch HTML only from allowlisted Tier-4 domains and verify redirect targets."""

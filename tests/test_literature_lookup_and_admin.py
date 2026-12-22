@@ -1430,3 +1430,287 @@ async def test_literature_drawer_location_and_collapsed_shelf_map(lit_env) -> No
     assert "Bin E2" in e_html
     assert "lit-shelf-map-details" not in e_html
     assert f'data-spotlight-location-id="{elec_bin1_id}"' in e_html
+
+
+# --------------------------------------------------------------------------- Parallel Tier 1-3 Fan-Out & Conditional Tier 4
+async def test_parallel_tier1_to_3_fanout_handles_timeout_and_http_429(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import asyncio
+    import httpx
+
+    barrier = asyncio.Barrier(3)
+    in_flight = 0
+    max_in_flight = 0
+
+    async def fetch_text(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> str:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            await asyncio.wait_for(barrier.wait(), timeout=1.0)
+            raise httpx.ReadTimeout("DNB timed out")
+        finally:
+            in_flight -= 1
+
+    async def fetch_json(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        nonlocal in_flight, max_in_flight
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            try:
+                await asyncio.wait_for(barrier.wait(), timeout=1.0)
+                req = httpx.Request("GET", url)
+                resp = httpx.Response(429, request=req)
+                raise httpx.HTTPStatusError("429 Too Many Requests", request=req, response=resp)
+            finally:
+                in_flight -= 1
+        if "openlibrary.org/api/books" in url:
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            try:
+                await asyncio.wait_for(barrier.wait(), timeout=1.0)
+                return {
+                    "ISBN:9780134685991": {
+                        "title": "Effective Java",
+                        "authors": [{"name": "Joshua Bloch"}],
+                        "publishers": [{"name": "Addison-Wesley"}],
+                        "publish_date": "2018",
+                        "number_of_pages": 412,
+                        "description": "Best practices for the Java platform.",
+                        "cover": {"large": "https://example.test/ej.jpg"},
+                    }
+                }
+            finally:
+                in_flight -= 1
+        return {}
+
+    async def fetch_bytes(url: str) -> bytes | None:
+        return b"\xff\xd8\xff\xe0" + b"0" * 700 if "ej.jpg" in url else None
+
+    svc = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "c",
+        covers_dir=tmp_path / "cv",
+        preferred_provider="google_books",
+        merge_fallback=True,
+        web_fallback="disabled",
+    )
+    meta = await svc.lookup("9780134685991")
+    assert max_in_flight == 3
+    assert meta is not None
+    assert meta["source"] == "openlibrary"
+    assert meta["title"] == "Effective Java"
+    assert meta["authors"] == ["Joshua Bloch"]
+    assert meta["publisher"] == "Addison-Wesley"
+    assert meta["cover_path"] == "covers/9780134685991.jpg"
+    assert any("429" in rec.message for rec in caplog.records)
+
+
+async def test_parallel_merge_priority_and_lossless_categories_subjects(tmp_path: Path) -> None:
+    dnb_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/">
+      <numberOfRecords>1</numberOfRecords>
+      <records><record><recordData>
+        <record xmlns="http://www.loc.gov/MARC21/slim">
+          <datafield tag="100"><subfield code="a">DNB Author</subfield></datafield>
+          <datafield tag="245"><subfield code="a">DNB Title</subfield></datafield>
+          <datafield tag="264"><subfield code="b">DNB Verlag</subfield><subfield code="c">2023</subfield></datafield>
+          <datafield tag="650"><subfield code="a">Python</subfield></datafield>
+          <datafield tag="650"><subfield code="a">Softwarearchitektur</subfield></datafield>
+        </record>
+      </recordData></record></records>
+    </searchRetrieveResponse>
+    """
+
+    async def fetch_text(_url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> str:
+        return dnb_xml
+
+    async def fetch_json(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if "openlibrary.org/api/books" in url:
+            return {
+                "ISBN:9783836287456": {
+                    "title": "OL Title",
+                    "authors": [{"name": "OL Author"}],
+                    "publishers": [{"name": "OL Verlag"}],
+                    "number_of_pages": 512,
+                    "subjects": [{"name": "Python"}, {"name": "Clean Code"}],
+                }
+            }
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "GB Title",
+                            "authors": ["GB Author"],
+                            "publisher": "GB Verlag",
+                            "publishedDate": "2024",
+                            "description": "GB Summary",
+                            "categories": ["Computers / Programming"],
+                            "imageLinks": {"thumbnail": "http://example.test/gb.jpg"},
+                        }
+                    }
+                ]
+            }
+        return {}
+
+    svc_dnb = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        cache_dir=tmp_path / "c1",
+        covers_dir=tmp_path / "cv1",
+        preferred_provider="dnb",
+        merge_fallback=True,
+        web_fallback="disabled",
+    )
+    meta_dnb = await svc_dnb.lookup("9783836287456")
+    assert meta_dnb is not None
+    assert meta_dnb["source"] == "dnb"
+    assert meta_dnb["title"] == "DNB Title"
+    assert meta_dnb["authors"] == ["DNB Author"]
+    assert meta_dnb["publisher"] == "DNB Verlag"
+    assert meta_dnb["year"] == "2023"
+    assert meta_dnb["pages"] == 512
+    assert meta_dnb["summary"] == "GB Summary"
+    assert meta_dnb["cover_url"] == "https://example.test/gb.jpg"
+    assert meta_dnb["categories"] == ["Computers / Programming"]
+    assert meta_dnb["subjects"] == ["Python", "Softwarearchitektur", "Clean Code"]
+
+    svc_gb = LiteratureLookupService(
+        fetch_json=fetch_json,
+        fetch_text=fetch_text,
+        cache_dir=tmp_path / "c2",
+        covers_dir=tmp_path / "cv2",
+        preferred_provider="google_books",
+        merge_fallback=True,
+        web_fallback="disabled",
+    )
+    meta_gb = await svc_gb.lookup("9783836287456")
+    assert meta_gb is not None
+    assert meta_gb["source"] == "googlebooks"
+    assert meta_gb["title"] == "GB Title"
+    assert meta_gb["authors"] == ["GB Author"]
+    assert meta_gb["publisher"] == "GB Verlag"
+    assert meta_gb["year"] == "2024"
+    assert meta_gb["pages"] == 512
+    assert meta_gb["subjects"] == ["Python", "Clean Code", "Softwarearchitektur"]
+
+
+async def test_tier4_isbn_de_skipped_when_complete_and_triggered_on_missing_cover_or_summary(
+    tmp_path: Path,
+) -> None:
+    html_calls: list[str] = []
+
+    async def fetch_html(url: str, _headers: dict[str, str] | None = None) -> tuple[str, str]:
+        html_calls.append(url)
+        return (
+            url,
+            '<html><body>'
+            '<img id="ISBNcover" data-big="https://buch.isbn.de/cover/9780134685991.jpg" alt="Book" />'
+            '<meta property="og:description" content="Tier 4 scraped summary." />'
+            '<span itemprop="publisher">Tier 4 Pub</span>'
+            "</body></html>",
+        )
+
+    async def fetch_bytes(url: str) -> bytes | None:
+        return b"\xff\xd8\xff\xe0" + b"0" * 700 if "cover" in url else None
+
+    # 1. Complete Tier 1-3 result -> isbn.de is skipped
+    async def fetch_json_complete(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "Complete Book",
+                            "authors": ["Author A"],
+                            "publisher": "Pub A",
+                            "publishedDate": "2022",
+                            "pageCount": 300,
+                            "description": "Complete summary.",
+                            "imageLinks": {"thumbnail": "https://example.test/cover.jpg"},
+                        }
+                    }
+                ]
+            }
+        return {}
+
+    svc_complete = LiteratureLookupService(
+        fetch_json=fetch_json_complete,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "c1",
+        covers_dir=tmp_path / "cv1",
+        preferred_provider="google_books",
+    )
+    res_complete = await svc_complete.lookup("9780134685991")
+    assert res_complete is not None
+    assert res_complete["cover_path"] == "covers/9780134685991.jpg"
+    assert html_calls == []
+
+    # 2. Missing cover -> isbn.de is called
+    async def fetch_json_no_cover(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "No Cover Book",
+                            "authors": ["Author B"],
+                            "publisher": "Pub B",
+                            "description": "Has summary.",
+                        }
+                    }
+                ]
+            }
+        return {}
+
+    svc_no_cover = LiteratureLookupService(
+        fetch_json=fetch_json_no_cover,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "c2",
+        covers_dir=tmp_path / "cv2",
+        preferred_provider="google_books",
+    )
+    res_no_cover = await svc_no_cover.lookup("9780134685991")
+    assert res_no_cover is not None
+    assert len(html_calls) == 1
+    assert "isbn.de" in html_calls[0]
+    assert res_no_cover["cover_url"] == "https://buch.isbn.de/cover/9780134685991.jpg"
+
+    # 3. Missing summary -> isbn.de is called
+    html_calls.clear()
+
+    async def fetch_json_no_summary(url: str, _params: dict[str, str], _headers: dict[str, str] | None = None) -> Any:
+        if url == "https://www.googleapis.com/books/v1/volumes":
+            return {
+                "items": [
+                    {
+                        "volumeInfo": {
+                            "title": "No Summary Book",
+                            "authors": ["Author C"],
+                            "publisher": "Pub C",
+                            "imageLinks": {"thumbnail": "https://example.test/cover.jpg"},
+                        }
+                    }
+                ]
+            }
+        return {}
+
+    svc_no_summary = LiteratureLookupService(
+        fetch_json=fetch_json_no_summary,
+        fetch_html=fetch_html,
+        fetch_bytes=fetch_bytes,
+        cache_dir=tmp_path / "c3",
+        covers_dir=tmp_path / "cv3",
+        preferred_provider="google_books",
+    )
+    res_no_summary = await svc_no_summary.lookup("9780134685991")
+    assert res_no_summary is not None
+    assert len(html_calls) == 1
+    assert "isbn.de" in html_calls[0]
+    assert res_no_summary["summary"] == "Tier 4 scraped summary."
