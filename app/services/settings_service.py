@@ -157,6 +157,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.serial",
         "bambu.access_code",
         "bambu.tls",
+        "bambu.unknown_spool_mode",
+        "bambu.slot_mappings",
         "bambu.last_ams_state",
         "bambu.processed_jobs",
         "BAMBU_ENABLED",
@@ -311,6 +313,7 @@ class EffectiveBambuConfig:
     has_access_code: bool
     masked_access_code: str
     tls: bool
+    unknown_spool_mode: str = "review_queue"
 
     @property
     def is_configured(self) -> bool:
@@ -1182,6 +1185,14 @@ class SettingsService:
         except (TypeError, ValueError):
             port = 8883
         has_code = bool(access_code)
+        raw_mode = (
+            rows["bambu.unknown_spool_mode"].value_json
+            if "bambu.unknown_spool_mode" in rows
+            else "review_queue"
+        )
+        unknown_spool_mode = (
+            "auto_create" if str(raw_mode or "").strip().lower() == "auto_create" else "review_queue"
+        )
         return EffectiveBambuConfig(
             enabled=cls._coerce_bool(raw_en, env.bambu_enabled),
             host=host.strip(),
@@ -1191,6 +1202,7 @@ class SettingsService:
             has_access_code=has_code,
             masked_access_code=SECRET_MASK if has_code else "",
             tls=cls._coerce_bool(raw_tls, env.bambu_tls),
+            unknown_spool_mode=unknown_spool_mode,
         )
 
     @classmethod
@@ -1205,6 +1217,7 @@ class SettingsService:
         access_code: str | None = None,
         clear_access_code: bool = False,
         tls: bool = True,
+        unknown_spool_mode: str | None = None,
         user_id: int | None = None,
     ) -> EffectiveBambuConfig:
         existing = await cls.get_effective_bambu_config(session)
@@ -1212,12 +1225,18 @@ class SettingsService:
             clean_port = max(1, min(65535, int(port or 8883)))
         except (TypeError, ValueError):
             clean_port = 8883
+        resolved_mode = (
+            ("auto_create" if str(unknown_spool_mode).strip().lower() == "auto_create" else "review_queue")
+            if unknown_spool_mode is not None
+            else existing.unknown_spool_mode
+        )
         updates: dict[str, Any] = {
             "bambu.enabled": bool(enabled),
             "bambu.host": (host or "").strip()[:180],
             "bambu.port": clean_port,
             "bambu.serial": (serial or "").strip()[:80],
             "bambu.tls": bool(tls),
+            "bambu.unknown_spool_mode": resolved_mode,
         }
         if clear_access_code:
             updates["bambu.access_code"] = ""
@@ -1541,6 +1560,7 @@ class SettingsService:
                 "bambu.access_code": bambu.masked_access_code,
                 "bambu.has_access_code": bambu.has_access_code,
                 "bambu.tls": bambu.tls,
+                "bambu.unknown_spool_mode": bambu.unknown_spool_mode,
                 "ha.enabled": ha.enabled,
                 "ha.mqtt_host": ha.mqtt_host,
                 "ha.mqtt_port": ha.mqtt_port,

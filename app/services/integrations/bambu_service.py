@@ -61,6 +61,7 @@ class AmsSlotStatus:
     material: str = ""
     color_hex: str = ""
     color_name: str = ""
+    vendor: str = ""
     remain_pct: int | None = None
     spool_capacity_g: float = DEFAULT_SPOOL_CAPACITY_G
     estimated_remaining_g: float | None = None
@@ -117,6 +118,7 @@ class AmsStatusSnapshot:
                         material=str(s.get("material") or ""),
                         color_hex=str(s.get("color_hex") or ""),
                         color_name=str(s.get("color_name") or ""),
+                        vendor=str(s.get("vendor") or ""),
                         remain_pct=(
                             int(s["remain_pct"]) if s.get("remain_pct") is not None else None
                         ),
@@ -279,6 +281,7 @@ class BambuService:
             mat = normalize_material(raw_type) or raw_type.upper()
             hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
             c_name = str(tray.get("tray_sub_brands") or tray.get("color_name") or "").strip()
+            vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
 
             remain_pct: int | None = None
             raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
@@ -333,6 +336,7 @@ class BambuService:
                     material=mat,
                     color_hex=hx,
                     color_name=c_name,
+                    vendor=vendor,
                     remain_pct=remain_pct,
                     spool_capacity_g=capacity_g,
                     estimated_remaining_g=est_rem_g,
@@ -495,14 +499,18 @@ class BambuService:
         *,
         actor_user_id: int | None = None,
         force_enabled: bool = False,
+        debounce_seconds: float | None = None,
     ) -> AmsStatusSnapshot:
-        """Parse an AMS report, match spools, deduct filament consumption, and persist AMS snapshot."""
+        """Parse an AMS report, match spools, sync AMS locations/queue, deduct consumption, and persist snapshot."""
+        from app.services.integrations.ams_sync_service import AmsSyncService
+
         cfg = await SettingsService.get_effective_bambu_config(session)
         if not cfg.enabled and not force_enabled:
             raise RuntimeError("Bambu Lab integration is disabled")
 
         snapshot = cls.parse_ams_report(payload, serial=cfg.serial)
         user_id = await cls._resolve_actor_user_id(session, actor_user_id)
+        printer_id = snapshot.serial or cfg.serial or "default"
 
         rows = await SettingsService.get_all_db_rows(session)
         processed_jobs: list[str] = []
@@ -511,33 +519,113 @@ class BambuService:
         ):
             processed_jobs = [str(j) for j in rows["bambu.processed_jobs"].value_json if j]
 
+        previous_snapshot: AmsStatusSnapshot | None = None
+        if "bambu.last_ams_state" in rows and isinstance(
+            rows["bambu.last_ams_state"].value_json, dict
+        ):
+            previous_snapshot = AmsStatusSnapshot.from_dict(rows["bambu.last_ams_state"].value_json)
+        prev_slots_by_num = (
+            {s.slot: s for s in previous_snapshot.slots} if previous_snapshot else {}
+        )
+
+        slot_mappings = await AmsSyncService.get_slot_mappings(session)
+
         filament_items = list(
             (
                 await session.execute(
-                    select(Item).where(Item.plugin_type == "filament").order_by(Item.id.asc())
+                    select(Item)
+                    .where(Item.plugin_type == "filament", Item.deleted_at.is_(None))
+                    .order_by(Item.id.asc())
                 )
             )
             .scalars()
             .all()
         )
         candidates: list[tuple[Item, float]] = []
+        candidates_by_id: dict[int, tuple[Item, float]] = {}
         for it in filament_items:
             net_g, _ = await cls._current_item_net(session, it)
             candidates.append((it, net_g))
+            if it.id is not None:
+                candidates_by_id[it.id] = (it, net_g)
 
         job_already_done = bool(snapshot.job_id and snapshot.job_id in processed_jobs)
         deducted_item_ids: set[int] = set()
+        active_matched_ids: set[int] = set()
 
         for slot in snapshot.slots:
+            prev_slot = prev_slots_by_num.get(slot.slot)
+            prev_sig = AmsSyncService._slot_signature(prev_slot) if prev_slot else None
+            curr_sig = AmsSyncService._slot_signature(slot)
+            debounced = AmsSyncService.is_debounced(
+                printer_id=printer_id,
+                slot_index=slot.slot,
+                signature=curr_sig,
+                prev_signature=prev_sig,
+                debounce_seconds=debounce_seconds,
+            )
+
+            if slot.empty:
+                continue
+
             matched = cls.match_spool_to_item(slot, candidates)
             if matched is None:
+                mapped_id = AmsSyncService.resolve_mapped_item_id(
+                    slot_mappings, printer_id=printer_id, slot_index=slot.slot
+                )
+                if mapped_id is not None and mapped_id in candidates_by_id:
+                    matched = candidates_by_id[mapped_id]
+
+            if matched is None:
+                unknown_consumed = 0.0
+                if slot.used_g and slot.used_g > 0 and not job_already_done:
+                    unknown_consumed = slot.used_g
+                elif (
+                    snapshot.job_used_g
+                    and snapshot.job_used_g > 0
+                    and snapshot.gcode_state in ("FINISH", "FINISHED", "COMPLETED")
+                    and (snapshot.active_slot == slot.slot or snapshot.active_slot is None)
+                    and not job_already_done
+                ):
+                    unknown_consumed = snapshot.job_used_g
+
+                if not debounced or unknown_consumed >= MIN_DEDUCTION_THRESHOLD_G:
+                    _entry, created_item = await AmsSyncService.handle_unknown_spool(
+                        session,
+                        printer_id=printer_id,
+                        slot_index=slot.slot,
+                        rfid_uid=slot.rfid_uid,
+                        material=slot.material,
+                        color_hex=slot.color_hex,
+                        color_name=slot.color_name,
+                        vendor=slot.vendor,
+                        spool_capacity_g=slot.spool_capacity_g,
+                        consumed_g=unknown_consumed,
+                        mode=cfg.unknown_spool_mode,
+                        user_id=user_id,
+                    )
+                    if created_item is not None and created_item.id is not None:
+                        net_g, _ = await cls._current_item_net(session, created_item)
+                        slot.matched_item_id = created_item.id
+                        slot.matched_item_code = created_item.code or f"ITM-{created_item.id}"
+                        slot.matched_item_name = created_item.name
+                        slot.current_net_g = net_g
+                        active_matched_ids.add(created_item.id)
+                        candidates.append((created_item, net_g))
+                        candidates_by_id[created_item.id] = (created_item, net_g)
                 continue
+
             item, current_net = matched
             assert item.id is not None
+            active_matched_ids.add(item.id)
             slot.matched_item_id = item.id
             slot.matched_item_code = item.code or f"ITM-{item.id}"
             slot.matched_item_name = item.name
             slot.current_net_g = current_net
+
+            await AmsSyncService.move_spool_to_ams_slot(
+                session, item, printer_id=printer_id, slot_index=slot.slot
+            )
 
             consumed_g = 0.0
             # 1) Explicit per-slot or print-job completion weight deduction
@@ -575,6 +663,7 @@ class BambuService:
                     (cand_it, new_net if cand_it.id == item.id else cand_net)
                     for cand_it, cand_net in candidates
                 ]
+                candidates_by_id[item.id] = (item, new_net)
                 snapshot.deductions.append(
                     {
                         "slot": slot.slot,
@@ -584,6 +673,13 @@ class BambuService:
                         "remaining_net_g": new_net,
                     }
                 )
+
+        # Restore any spool that was in a slot previously and is no longer matched in any slot
+        for prev_slot in prev_slots_by_num.values():
+            if prev_slot.matched_item_id and prev_slot.matched_item_id not in active_matched_ids:
+                prev_pair = candidates_by_id.get(prev_slot.matched_item_id)
+                if prev_pair is not None:
+                    await AmsSyncService.restore_spool_from_ams(session, prev_pair[0])
 
         updates: dict[str, Any] = {"bambu.last_ams_state": snapshot.to_dict()}
         if snapshot.job_id and snapshot.deductions and not job_already_done:

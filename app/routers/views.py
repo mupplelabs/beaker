@@ -4326,10 +4326,23 @@ async def _admin_context(
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
     literature_cfg = await SettingsService.get_effective_literature_config(session)
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+    from app.services.integrations.ams_sync_service import AmsSyncService
     from app.services.integrations.bambu_service import BambuService
 
     bambu_ams_snapshot = await BambuService.get_last_ams_snapshot(
         session, include_when_disabled=True
+    )
+    ams_pending_events = await AmsSyncService.list_pending_events(session)
+    ams_filament_spools = list(
+        (
+            await session.execute(
+                select(Item)
+                .where(Item.plugin_type == "filament", Item.deleted_at.is_(None))
+                .order_by(Item.name.asc())
+            )
+        )
+        .scalars()
+        .all()
     )
     ha_cfg = await SettingsService.get_effective_ha_config(session)
     assistant_cfg = await SettingsService.get_effective_assistant_config(session)
@@ -4424,6 +4437,8 @@ async def _admin_context(
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
         bambu_ams_snapshot=bambu_ams_snapshot,
+        ams_pending_events=ams_pending_events,
+        ams_filament_spools=ams_filament_spools,
         ha_cfg=ha_cfg,
         assistant_cfg=assistant_cfg,
         partlens_queue=partlens_queue,

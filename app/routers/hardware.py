@@ -176,6 +176,7 @@ async def save_bambu_settings(
     clear_access_code: str = Form(default=""),
     tls: str = Form(default=""),
     tls_present: str = Form(default=""),
+    unknown_spool_mode: str = Form(default="review_queue"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
 ) -> Response:
@@ -189,6 +190,7 @@ async def save_bambu_settings(
         access_code=access_code if access_code else None,
         clear_access_code=_as_bool(clear_access_code),
         tls=use_tls,
+        unknown_spool_mode=unknown_spool_mode,
         user_id=current_user.id,
     )
     if _wants_html(request):
@@ -266,6 +268,176 @@ async def ingest_bambu_ams_event_api(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return JSONResponse(content={"ok": True, "ams": snapshot.to_dict()})
+
+
+@router.post("/admin/integrations/bambu/queue/{event_id}/create")
+async def create_spool_from_ams_queue(
+    event_id: int,
+    request: Request,
+    initial_weight_g: float = Form(default=1000.0),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    try:
+        item = await AmsSyncService.create_spool_from_event(
+            session,
+            event_id=event_id,
+            user_id=current_user.id,
+            initial_weight_g=max(0.0, float(initial_weight_g)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "item_id": item.id})
+
+
+@router.post("/admin/integrations/bambu/queue/{event_id}/link")
+async def link_spool_to_ams_queue(
+    event_id: int,
+    request: Request,
+    item_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    try:
+        item = await AmsSyncService.link_spool_to_event(
+            session,
+            event_id=event_id,
+            item_id=item_id,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "item_id": item.id})
+
+
+@router.post("/admin/integrations/bambu/queue/{event_id}/ignore")
+async def ignore_ams_queue_event(
+    event_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    try:
+        await AmsSyncService.ignore_event(session, event_id=event_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True})
+
+
+@router.post("/admin/integrations/bambu/slots/{slot_index}/link")
+async def link_ams_slot_to_spool(
+    slot_index: int,
+    request: Request,
+    item_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    if not 1 <= slot_index <= 4:
+        raise HTTPException(status_code=422, detail="slot_index must be 1..4")
+    cfg = await SettingsService.get_effective_bambu_config(session)
+    snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
+    printer_id = (snapshot.serial if snapshot else "") or cfg.serial or "default"
+    rfid_uid = ""
+    if snapshot:
+        slot_obj = next((s for s in snapshot.slots if s.slot == slot_index), None)
+        if slot_obj:
+            rfid_uid = slot_obj.rfid_uid
+    try:
+        item = await AmsSyncService.link_slot_to_item(
+            session,
+            printer_id=printer_id,
+            slot_index=slot_index,
+            item_id=item_id,
+            user_id=current_user.id,
+            rfid_uid=rfid_uid,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "item_id": item.id})
+
+
+@router.post("/admin/integrations/bambu/slots/{slot_index}/create")
+async def create_spool_from_ams_slot(
+    slot_index: int,
+    request: Request,
+    initial_weight_g: float = Form(default=1000.0),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    if not 1 <= slot_index <= 4:
+        raise HTTPException(status_code=422, detail="slot_index must be 1..4")
+    cfg = await SettingsService.get_effective_bambu_config(session)
+    snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
+    printer_id = (snapshot.serial if snapshot else "") or cfg.serial or "default"
+    slot_obj = next((s for s in snapshot.slots if s.slot == slot_index), None) if snapshot else None
+
+    pending = await AmsSyncService.list_pending_events(session)
+    matching_evt = next(
+        (
+            e
+            for e in pending
+            if (e.last_slot_index or e.slot_index) == slot_index
+            or (slot_obj and slot_obj.rfid_uid and e.rfid_uid == slot_obj.rfid_uid)
+        ),
+        None,
+    )
+    if matching_evt is not None and matching_evt.id is not None:
+        item = await AmsSyncService.create_spool_from_event(
+            session,
+            event_id=matching_evt.id,
+            user_id=current_user.id,
+            initial_weight_g=max(0.0, float(initial_weight_g)),
+        )
+    else:
+        item = await AmsSyncService._create_filament_item_for_slot(
+            session,
+            printer_id=printer_id,
+            slot_index=slot_index,
+            rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
+            material=(slot_obj.material or None) if slot_obj else None,
+            color_hex=(slot_obj.color_hex or None) if slot_obj else None,
+            color_name=(slot_obj.color_name or None) if slot_obj else None,
+            vendor=(slot_obj.vendor or None) if slot_obj else None,
+            initial_weight_g=max(0.0, float(initial_weight_g)),
+            consumed_g=0.0,
+            user_id=current_user.id,
+            auto_created=False,
+        )
+        await AmsSyncService.set_slot_mapping(
+            session,
+            printer_id=printer_id,
+            slot_index=slot_index,
+            item_id=int(item.id),  # type: ignore[arg-type]
+            user_id=current_user.id,
+        )
+        await session.commit()
+
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "item_id": item.id})
 
 
 @router.post("/admin/settings/home-assistant")

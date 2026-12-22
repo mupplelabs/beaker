@@ -7,9 +7,22 @@
       </h2>
       <p class="dash-widget-subtitle hide-on-mobile">{{ widget_description }}</p>
     </div>
-    <a href="/inventory?domain=filament" class="btn btn-icon-compact" title="{{ t('nav.domain_filaments') }}">
-      {{ icon("arrow-up-right", size=17) }}
-    </a>
+    <div style="display: flex; align-items: center; gap: 6px;">
+      {% if ams_pending_count and ams_pending_count > 0 %}
+        <a
+          href="/admin?tab=hardware#ams-event-queue-card"
+          class="badge badge-warn mono"
+          style="text-decoration: none; font-size: 0.72rem;"
+          data-testid="filament-ams-pending-badge"
+          title="Pending AMS spool reviews"
+        >
+          {{ ams_pending_count }} AMS
+        </a>
+      {% endif %}
+      <a href="/inventory?domain=filament" class="btn btn-icon-compact" title="{{ t('nav.domain_filaments') }}">
+        {{ icon("arrow-up-right", size=17) }}
+      </a>
+    </div>
   </div>
   <div class="dash-mini-metrics">
     <div class="dash-mini-stat"><span class="dash-mini-label">Spools</span><strong class="mono">{{ spool_total }}</strong></div>
@@ -53,7 +66,7 @@
             {% if a.get("color_hex") %}<span class="color-dot" style="background: {{ a.get('color_hex') }};"></span>{% endif %}
             {{ s.item.name }}
           </span>
-          <span class="badge badge-warn mono">{{ s.total_quantity | qty }} g</span>
+          <span class="badge badge-warn mono">{{ s.total_quantity | round(1) }} g</span>
         </a>
       {% endfor %}
     </div>

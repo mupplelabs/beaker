@@ -89,6 +89,44 @@ async def filament_consume(
     return await _respond(request, session, current_user, item_id)
 
 
+@router.post("/api/plugins/filament/spools/{spool_id}/consume")
+async def api_filament_spool_consume(
+    spool_id: int,
+    payload: dict[str, Any] = Body(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> JSONResponse:
+    await _item_for(session, current_user, spool_id, "filament")
+    raw_grams = payload.get("grams") if payload.get("grams") is not None else payload.get("used_g")
+    try:
+        grams = float(raw_grams)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="grams must be a valid number") from exc
+    if grams <= 0 or grams > 10000:
+        raise HTTPException(status_code=422, detail="grams must be between 0 and 10000")
+    note = str(payload.get("note") or "").strip() or None
+    try:
+        new_net = await FilamentService.consume(
+            session,
+            item_id=spool_id,
+            grams=grams,
+            user_id=current_user.id,
+            note=note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    item = await session.get(Item, spool_id)
+    return JSONResponse(
+        content={
+            "ok": True,
+            "item_id": spool_id,
+            "consumed_g": round(grams, 1),
+            "remaining_net_g": new_net,
+            "restock_status": item.restock_status.value if item else "OK",
+        }
+    )
+
+
 @router.post("/items/{item_id}/filament/weigh")
 async def filament_weigh(
     item_id: int,

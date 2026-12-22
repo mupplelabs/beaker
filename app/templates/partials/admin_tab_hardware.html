@@ -225,6 +225,23 @@
     </div>
   </div>
 
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="bambu-unknown-spool-mode" class="settings-row-title">Unknown Spool Handling</label>
+      <p class="settings-row-desc">Choose whether unrecognized AMS spools wait in the review queue or are auto-created as unverified filament items.</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="bambu-unknown-spool-mode" name="unknown_spool_mode" style="max-inline-size: 260px;">
+        <option value="review_queue" {% if bambu_cfg.unknown_spool_mode != 'auto_create' %}selected{% endif %}>
+          review_queue (Default · Human-in-the-Loop)
+        </option>
+        <option value="auto_create" {% if bambu_cfg.unknown_spool_mode == 'auto_create' %}selected{% endif %}>
+          auto_create (Opt-in · Unverified Spool)
+        </option>
+      </select>
+    </div>
+  </div>
+
   {% if bambu_ams_snapshot and bambu_ams_snapshot.slots %}
     <div class="settings-row" style="flex-direction: column; align-items: stretch; gap: 8px;">
       <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -258,6 +275,43 @@
                 <a href="/items/{{ slot.matched_item_id }}" style="font-size: 0.76rem; display: block; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                   {{ slot.matched_item_name }}
                 </a>
+              {% else %}
+                <div style="margin-top: 4px; font-size: 0.74rem; color: var(--amber);">Unknown</div>
+                <div style="margin-top: 5px; display: flex; flex-direction: column; gap: 4px;">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/create"
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                  >
+                    Create Spool
+                  </button>
+                  {% if ams_filament_spools %}
+                    <div style="display: flex; gap: 4px; align-items: center;">
+                      <select
+                        name="item_id"
+                        id="ams-slot-link-item-{{ slot.slot }}"
+                        style="font-size: 0.72rem; min-width: 0; flex: 1;"
+                        aria-label="Link spool to slot {{ slot.slot }}"
+                      >
+                        {% for sp in ams_filament_spools %}
+                          <option value="{{ sp.id }}">{{ sp.name }}</option>
+                        {% endfor %}
+                      </select>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/link"
+                        hx-include="#ams-slot-link-item-{{ slot.slot }}"
+                        hx-target="#admin-pane-hardware"
+                        hx-swap="innerHTML"
+                      >
+                        Link
+                      </button>
+                    </div>
+                  {% endif %}
+                </div>
               {% endif %}
             {% endif %}
           </div>
@@ -283,6 +337,110 @@
     </button>
   </div>
 </form>
+
+<!-- AMS Event Queue Review (#28 / #17) -->
+<section class="settings-card" id="ams-event-queue-card" data-testid="ams-event-queue-card">
+  <div class="settings-card-header">
+    <div>
+      <h2 class="settings-card-title">
+        {{ icon("inbox", size=17) }}
+        <span>AMS Event Queue (Pending Unknown Spools)</span>
+      </h2>
+      <p class="settings-card-subtitle">Deduplicated unknown spools detected by Bambu Lab AMS awaiting review.</p>
+    </div>
+    <span class="badge {{ 'badge-warn' if ams_pending_events else 'mono' }}" data-testid="ams-queue-pending-count">
+      {{ ams_pending_events | length }} pending
+    </span>
+  </div>
+
+  {% if ams_pending_events %}
+    <div style="overflow-x: auto;">
+      <table class="data-table" data-testid="ams-event-queue-table">
+        <thead>
+          <tr>
+            <th>Spool / Metadata</th>
+            <th>Last Slot</th>
+            <th>Seen</th>
+            <th>Used</th>
+            <th>Last Seen</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for evt in ams_pending_events %}
+            <tr data-testid="ams-queue-row-{{ evt.id }}">
+              <td>
+                <div style="display: flex; align-items: center; gap: 6px;">
+                  {% if evt.color_hex %}<span class="color-dot" style="background: {{ evt.color_hex }};"></span>{% endif %}
+                  <strong>{{ evt.vendor or '' }} {{ evt.material or 'Unknown' }}</strong>
+                </div>
+                {% if evt.rfid_uid %}
+                  <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">RFID: {{ evt.rfid_uid }}</div>
+                {% endif %}
+              </td>
+              <td class="mono">Slot {{ evt.last_slot_index or evt.slot_index }}</td>
+              <td><span class="badge mono">×{{ evt.seen_count }}</span></td>
+              <td class="mono">
+                {% if evt.accumulated_consumed_g and evt.accumulated_consumed_g > 0 %}
+                  <span class="badge badge-warn">−{{ evt.accumulated_consumed_g | round(1) }} g</span>
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td class="mono" style="font-size: 0.75rem;">{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') if evt.last_seen_at else '—' }}</td>
+              <td>
+                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-primary"
+                    hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create"
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                  >
+                    Create Spool
+                  </button>
+                  {% if ams_filament_spools %}
+                    <select
+                      name="item_id"
+                      id="ams-queue-link-item-{{ evt.id }}"
+                      style="font-size: 0.75rem; max-inline-size: 160px;"
+                      aria-label="Link existing spool to event {{ evt.id }}"
+                    >
+                      {% for sp in ams_filament_spools %}
+                        <option value="{{ sp.id }}">{{ sp.name }}</option>
+                      {% endfor %}
+                    </select>
+                    <button
+                      type="button"
+                      class="btn btn-sm"
+                      hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link"
+                      hx-include="#ams-queue-link-item-{{ evt.id }}"
+                      hx-target="#admin-pane-hardware"
+                      hx-swap="innerHTML"
+                    >
+                      Link
+                    </button>
+                  {% endif %}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/ignore"
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                  >
+                    Ignore
+                  </button>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;">No pending unknown spools in the AMS queue.</p>
+  {% endif %}
+</section>
 {% endif %}
 
 <!-- Home Assistant MQTT & Webhooks (#17) -->

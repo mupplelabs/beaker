@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Item, ItemStock, TransactionReason
+from app.models import Item, ItemStock, RestockStatus, TransactionReason
 from app.models.entities import utcnow
 from app.services.inventory_service import InventoryService
 from plugins.filament.schema import apply_consumption, compute_net_weight
@@ -60,17 +60,28 @@ class FilamentService:
         elif tare is not None:
             attrs["gross_weight_g"] = round(new_net + float(tare), 1)
         item.attributes = attrs
+        if new_net <= float(item.min_quantity or 0.0) and item.restock_status == RestockStatus.OK:
+            item.restock_status = RestockStatus.NEEDED
         item.updated_at = utcnow()
         session.add(item)
         await session.commit()
         return new_net
 
     @classmethod
-    async def consume(cls, session: AsyncSession, *, item_id: int, grams: float, user_id: int) -> float:
+    async def consume(
+        cls,
+        session: AsyncSession,
+        *,
+        item_id: int,
+        grams: float,
+        user_id: int,
+        note: str | None = None,
+    ) -> float:
         item = await session.get(Item, item_id)
         if item is None or item.plugin_type != "filament":
             raise ValueError("Filament item not found")
         current, _ = await cls._current_net(session, item)
+        clean_note = (note or "").strip()[:255] or f"filament -{grams:g} g"
         return await cls._set_net(
             session,
             item,
@@ -78,7 +89,7 @@ class FilamentService:
             user_id=user_id,
             reason=TransactionReason.USAGE,
             gross=None,
-            note=f"filament -{grams:g} g",
+            note=clean_note,
         )
 
     @classmethod

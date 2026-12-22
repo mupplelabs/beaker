@@ -278,6 +278,28 @@ class PartLensExportQueue(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class AmsEventQueue(SQLModel, table=True):
+    __tablename__ = "ams_event_queue"
+
+    id: int | None = Field(default=None, primary_key=True)
+    printer_id: str = Field(index=True, max_length=120)
+    slot_index: int = Field(index=True)
+    last_printer_id: str | None = Field(default=None, max_length=120)
+    last_slot_index: int | None = Field(default=None)
+    rfid_uid: str | None = Field(default=None, index=True, max_length=120)
+    material: str | None = Field(default=None, max_length=80)
+    color_hex: str | None = Field(default=None, max_length=32)
+    vendor: str | None = Field(default=None, max_length=120)
+    event_type: str = Field(default="unknown_spool", index=True, max_length=32)
+    status: str = Field(default="pending", index=True, max_length=32)
+    matched_item_id: int | None = Field(default=None, foreign_key="items.id", index=True)
+    seen_count: int = Field(default=1)
+    first_seen_at: datetime = Field(default_factory=utcnow)
+    last_seen_at: datetime = Field(default_factory=utcnow, index=True)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    accumulated_consumed_g: float = Field(default=0.0)
+
+
 class SystemSetting(SQLModel, table=True):
     __tablename__ = "system_settings"
 
