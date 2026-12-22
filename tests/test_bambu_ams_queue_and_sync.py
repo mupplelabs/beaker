@@ -3140,3 +3140,84 @@ async def test_ams_parent_manual_reparent_preserved_across_syncs(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_ui_polish_header_sync_badges_and_printer_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """AMS view renders compact Sync in unit header, A1..A4 badges, and friendly/short printer label."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A3B0500378",
+                access_code="12345678",
+                tls=True,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "PLA Basic",
+                                        "tray_color": "00AE42FF",
+                                        "remain": 80,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload)
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/inventory?domain=filament&tab=ams")
+            assert resp.status_code == 200
+            html = resp.text
+            # Shortened serial in chip, full serial in tooltip
+            assert "00M0…0378" in html
+            assert 'title="00M09A3B0500378"' in html
+            # Compact Sync button in unit header with stopPropagation, no Poll AMS Now in toolbar
+            assert 'data-testid="ams-poll-now-btn-00M09A3B0500378_ams_0"' in html
+            assert '@click.stop="activeDetailSlot = null"' in html
+            assert "<span>Poll AMS Now</span>" not in html
+            # Slot badges show A1..A4 without "· Slot"
+            assert '<span class="mono ams-slot-badge">A1</span>' in html
+            assert '<span class="mono ams-slot-badge">A2</span>' in html
+            assert "A1 · Slot 1" not in html
+
+        # Now configure a friendly printer name
+        async with factory() as session:
+            await SettingsService.save_bambu_settings(
+                session,
+                enabled=True,
+                host="192.168.1.50",
+                port=8883,
+                serial="00M09A3B0500378",
+                printer_name="X1C Werkstatt",
+                tls=True,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp2 = await client.get("/inventory?domain=filament&tab=ams")
+            assert resp2.status_code == 200
+            html2 = resp2.text
+            assert "X1C Werkstatt" in html2
+            assert 'title="X1C Werkstatt · 00M09A3B0500378"' in html2
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

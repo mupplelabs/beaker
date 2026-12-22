@@ -173,6 +173,7 @@ async def save_bambu_settings(
     host: str = Form(default=""),
     port: int = Form(default=8883),
     serial: str = Form(default=""),
+    printer_name: str = Form(default=""),
     access_code: str = Form(default=""),
     clear_access_code: str = Form(default=""),
     tls: str = Form(default=""),
@@ -188,6 +189,7 @@ async def save_bambu_settings(
         host=host,
         port=port,
         serial=serial,
+        printer_name=printer_name,
         access_code=access_code if access_code else None,
         clear_access_code=_as_bool(clear_access_code),
         tls=use_tls,
@@ -224,7 +226,14 @@ async def _capture_ams_context(
         else []
     )
     pending_events = await AmsSyncService.list_pending_events(session) if bambu_ams_enabled else []
-    ams_units, ams_printers = BambuService.build_ams_units_view(snapshots, pending_events)
+    printer_names = (
+        {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
+        if bambu_cfg.printer_name
+        else None
+    )
+    ams_units, ams_printers = BambuService.build_ams_units_view(
+        snapshots, pending_events, printer_names=printer_names
+    )
     ams_queue_rows = BambuService.build_ams_queue_rows(snapshots, pending_events)
 
     return await _base_context(

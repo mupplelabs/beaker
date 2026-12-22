@@ -80,20 +80,6 @@
           Live-Status der konfigurierten Bambu Lab AMS-Einheiten
         </div>
       {% endif %}
-
-      <button
-        type="button"
-        class="btn btn-sm"
-        @click="activeDetailSlot = null"
-        hx-post="/admin/integrations/bambu/sync?source=inventory"
-        hx-target="#capture-ams-panel"
-        hx-swap="outerHTML"
-        hx-disabled-elt="this"
-        data-testid="ams-poll-now-btn"
-      >
-        {{ icon("refresh-cw", size=14) }}
-        <span>Poll AMS Now</span>
-      </button>
     </div>
 
     {% if ams_units %}
@@ -128,7 +114,7 @@
               <span class="ams-unit-chevron" :class="{ 'is-collapsed': collapsed }" aria-hidden="true">▾</span>
               {{ icon("spool", size=16) }}
               <h2 class="settings-card-title" style="margin: 0;">{{ unit.ams_label }}</h2>
-              <span class="ams-printer-chip mono">{{ unit.printer_label }}</span>
+              <span class="ams-printer-chip mono" title="{{ unit.printer_title or unit.printer_serial or unit.printer_label }}">{{ unit.printer_label }}</span>
               <span class="ams-state-pill">
                 <span class="ams-state-dot" aria-hidden="true"></span>
                 {{ unit.gcode_state }}
@@ -147,14 +133,32 @@
               {% endif %}
             </div>
 
-            <div class="ams-mini-dots" data-testid="ams-mini-dots-{{ unit.unit_key }}" aria-label="Geladene Slot-Farben">
-              {% for dot in unit.mini_dots %}
-                <span
-                  class="ams-mini-dot {{ 'is-empty' if dot.empty else '' }}"
-                  {% if not dot.empty and dot.color_hex %}style="background: {{ dot.color_hex }};"{% endif %}
-                  title="Slot {{ dot.slot }}: {{ 'Leer' if dot.empty else dot.label }}"
-                ></span>
-              {% endfor %}
+            <div class="ams-unit-header-right">
+              <div class="ams-mini-dots" data-testid="ams-mini-dots-{{ unit.unit_key }}" aria-label="Geladene Slot-Farben">
+                {% for dot in unit.mini_dots %}
+                  <span
+                    class="ams-mini-dot {{ 'is-empty' if dot.empty else '' }}"
+                    {% if not dot.empty and dot.color_hex %}style="background: {{ dot.color_hex }};"{% endif %}
+                    title="Slot {{ dot.slot }}: {{ 'Leer' if dot.empty else dot.label }}"
+                  ></span>
+                {% endfor %}
+              </div>
+              <button
+                type="button"
+                class="btn btn-sm ams-sync-btn"
+                @click.stop="activeDetailSlot = null"
+                @keydown.enter.stop
+                @keydown.space.stop
+                hx-post="/admin/integrations/bambu/sync?source=inventory"
+                hx-target="#capture-ams-panel"
+                hx-swap="outerHTML"
+                hx-disabled-elt="this"
+                title="Poll AMS Now"
+                data-testid="ams-poll-now-btn-{{ unit.unit_key }}"
+              >
+                {{ icon("refresh-cw", size=13) }}
+                <span>Sync</span>
+              </button>
             </div>
           </div>
 
@@ -192,7 +196,7 @@
                 x-data="{ menuOpen: false, showLink: false }"
               >
                 <div class="ams-slot-header">
-                  <span class="mono ams-slot-badge">{{ unit.slot_prefix }}{{ slot.slot }} · Slot {{ slot.slot }}</span>
+                  <span class="mono ams-slot-badge">{{ unit.slot_prefix }}{{ slot.slot }}</span>
                   {% if slot.empty %}
                     <span style="font-size: 0.74rem; color: var(--text-secondary);">Empty</span>
                   {% else %}
@@ -398,10 +402,23 @@
         </section>
       {% endfor %}
     {% else %}
-      <section class="settings-card" id="ams-overview-card" data-testid="ams-overview-card" style="margin: 0; padding: 16px;">
+      <section class="settings-card" id="ams-overview-card" data-testid="ams-overview-card" style="margin: 0; padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
         <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;">
           No AMS snapshot available yet. Click <strong>Poll AMS Now</strong> after configuring your printer in <a href="/admin?tab=hardware">Admin → Hardware</a>.
         </p>
+        <button
+          type="button"
+          class="btn btn-sm"
+          @click="activeDetailSlot = null"
+          hx-post="/admin/integrations/bambu/sync?source=inventory"
+          hx-target="#capture-ams-panel"
+          hx-swap="outerHTML"
+          hx-disabled-elt="this"
+          data-testid="ams-poll-now-btn"
+        >
+          {{ icon("refresh-cw", size=14) }}
+          <span>Poll AMS Now</span>
+        </button>
       </section>
     {% endif %}
   </div>

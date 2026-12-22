@@ -155,6 +155,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.host",
         "bambu.port",
         "bambu.serial",
+        "bambu.printer_name",
         "bambu.access_code",
         "bambu.tls",
         "bambu.unknown_spool_mode",
@@ -315,6 +316,7 @@ class EffectiveBambuConfig:
     masked_access_code: str
     tls: bool
     unknown_spool_mode: str = "review_queue"
+    printer_name: str = ""
 
     @property
     def is_configured(self) -> bool:
@@ -1173,6 +1175,7 @@ class SettingsService:
         raw_tls = rows["bambu.tls"].value_json if "bambu.tls" in rows else env.bambu_tls
         host = cls._pick_setting_str(rows, ("bambu.host", "BAMBU_HOST"), env.bambu_host)
         serial = cls._pick_setting_str(rows, ("bambu.serial", "BAMBU_SERIAL"), env.bambu_serial)
+        printer_name = cls._pick_setting_str(rows, ("bambu.printer_name", "BAMBU_PRINTER_NAME"), "")
         access_code = cls._pick_setting_str(
             rows, ("bambu.access_code", "BAMBU_ACCESS_CODE"), env.bambu_access_code
         )
@@ -1204,6 +1207,7 @@ class SettingsService:
             masked_access_code=SECRET_MASK if has_code else "",
             tls=cls._coerce_bool(raw_tls, env.bambu_tls),
             unknown_spool_mode=unknown_spool_mode,
+            printer_name=printer_name.strip(),
         )
 
     @classmethod
@@ -1219,6 +1223,7 @@ class SettingsService:
         clear_access_code: bool = False,
         tls: bool = True,
         unknown_spool_mode: str | None = None,
+        printer_name: str | None = None,
         user_id: int | None = None,
     ) -> EffectiveBambuConfig:
         existing = await cls.get_effective_bambu_config(session)
@@ -1236,6 +1241,7 @@ class SettingsService:
             "bambu.host": (host or "").strip()[:180],
             "bambu.port": clean_port,
             "bambu.serial": (serial or "").strip()[:80],
+            "bambu.printer_name": (printer_name if printer_name is not None else existing.printer_name).strip()[:80],
             "bambu.tls": bool(tls),
             "bambu.unknown_spool_mode": resolved_mode,
         }
@@ -1558,6 +1564,7 @@ class SettingsService:
                 "bambu.host": bambu.host,
                 "bambu.port": bambu.port,
                 "bambu.serial": bambu.serial,
+                "bambu.printer_name": bambu.printer_name,
                 "bambu.access_code": bambu.masked_access_code,
                 "bambu.has_access_code": bambu.has_access_code,
                 "bambu.tls": bambu.tls,

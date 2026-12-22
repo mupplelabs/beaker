@@ -215,6 +215,7 @@
     </div>
     <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
       <input type="text" id="bambu-serial" name="serial" class="mono" value="{{ bambu_cfg.serial }}" placeholder="01P00A..." autocomplete="off" style="max-inline-size: 180px;">
+      <input type="text" id="bambu-printer-name" name="printer_name" value="{{ bambu_cfg.printer_name }}" placeholder="Printer Name (optional)" autocomplete="off" style="max-inline-size: 160px;" aria-label="Bambu Printer Name">
       <input type="password" id="bambu-access-code" name="access_code" class="mono" value="{{ bambu_cfg.masked_access_code }}" placeholder="Access Code" autocomplete="new-password" style="max-inline-size: 160px;" aria-label="Bambu Access Code">
       {% if bambu_cfg.has_access_code %}
         <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: var(--text-secondary);">

@@ -1059,11 +1059,20 @@ class BambuService:
             return raw.split(" ", 1)[1][:5]
         return raw[:5]
 
+    @staticmethod
+    def _shorten_serial(serial: str) -> str:
+        clean = (serial or "").strip()
+        if not clean or len(clean) <= 10:
+            return clean
+        return f"{clean[:4]}…{clean[-4:]}"
+
     @classmethod
     def build_ams_units_view(
         cls,
         snapshots: list[AmsStatusSnapshot],
         pending_events: list[Any],
+        *,
+        printer_names: dict[str, str] | None = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
         """Group printer snapshots into per-AMS-unit view dicts and sorted printer IDs."""
         units: list[dict[str, Any]] = []
@@ -1116,11 +1125,27 @@ class BambuService:
                                 slot_event_map[slot.slot] = evt
                                 break
 
+                raw_serial = (snap.serial or "").strip()
+                friendly_name = (
+                    (printer_names or {}).get(printer_id)
+                    or (printer_names or {}).get("default")
+                    or ""
+                ).strip()
+                short_serial = cls._shorten_serial(raw_serial)
+                printer_label = friendly_name or short_serial or "Printer"
+                printer_title = (
+                    f"{friendly_name} · {raw_serial}"
+                    if (friendly_name and raw_serial)
+                    else (raw_serial or friendly_name or "Printer")
+                )
+
                 units.append(
                     {
                         "unit_key": unit_key,
                         "printer_id": printer_id,
-                        "printer_label": snap.serial or "Printer",
+                        "printer_serial": raw_serial,
+                        "printer_label": printer_label,
+                        "printer_title": printer_title,
                         "ams_id": ams_id,
                         "ams_label": f"AMS-{letter}",
                         "slot_prefix": letter,

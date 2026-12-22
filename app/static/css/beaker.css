@@ -19511,8 +19511,14 @@ body.kiosk-mode .assistant-chip {
 
 .ams-overview-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.ams-overview-title-row .settings-card-title {
+  white-space: nowrap;
 }
 
 .ams-state-pill {
@@ -19726,7 +19732,7 @@ body.kiosk-mode .assistant-chip {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  min-block-size: 32px;
+  min-block-size: 28px;
 }
 
 .ams-slot-import-form {
@@ -19738,10 +19744,10 @@ body.kiosk-mode .assistant-chip {
 .ams-slot-import-btn {
   flex: 1;
   width: 100%;
-  block-size: 32px;
-  min-block-size: 32px;
+  block-size: 28px;
+  min-block-size: 28px;
   min-inline-size: 0;
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1;
@@ -19755,10 +19761,10 @@ body.kiosk-mode .assistant-chip {
 }
 
 .ams-slot-more-btn {
-  inline-size: 32px;
-  min-inline-size: 32px;
-  block-size: 32px;
-  min-block-size: 32px;
+  inline-size: 28px;
+  min-inline-size: 28px;
+  block-size: 28px;
+  min-block-size: 28px;
   padding: 0;
   flex-shrink: 0;
   display: inline-flex;
@@ -19825,6 +19831,7 @@ body.kiosk-mode .assistant-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-block-size: 28px;
   font-size: 0.75rem;
   font-weight: 500;
   color: #10b981;
@@ -20083,6 +20090,7 @@ body.kiosk-mode .assistant-chip {
   border-radius: 6px;
   background: rgba(148, 163, 184, 0.1);
   border: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 .ams-synced-pill {
@@ -20107,6 +20115,28 @@ body.kiosk-mode .assistant-chip {
   color: var(--amber, #f59e0b);
   background: rgba(245, 158, 11, 0.15);
   border: 1px solid rgba(245, 158, 11, 0.35);
+  white-space: nowrap;
+}
+
+.ams-unit-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.ams-sync-btn {
+  block-size: 26px;
+  min-block-size: 26px;
+  min-inline-size: 0;
+  padding: 0 8px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   white-space: nowrap;
 }
 

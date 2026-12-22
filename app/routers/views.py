@@ -1132,8 +1132,13 @@ async def inventory_master_view(
             bambu_ams_snapshot = bambu_ams_snapshots[0] if bambu_ams_snapshots else None
             ams_pending_events = await AmsSyncService.list_pending_events(session)
             ams_filament_spools = await AmsSyncService.list_filament_spools(session)
+            printer_names = (
+                {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
+                if bambu_cfg and bambu_cfg.printer_name
+                else None
+            )
             ams_units, ams_printers = BambuService.build_ams_units_view(
-                bambu_ams_snapshots, ams_pending_events
+                bambu_ams_snapshots, ams_pending_events, printer_names=printer_names
             )
             ams_queue_rows = BambuService.build_ams_queue_rows(
                 bambu_ams_snapshots, ams_pending_events
