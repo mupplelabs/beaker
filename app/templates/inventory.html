@@ -205,48 +205,57 @@
       setFilamentTab(tab) {
         this.filamentTab = tab;
         const url = new URL(window.location.href);
+        if (url.pathname === '/items') { url.pathname = '/inventory'; }
+        if (url.searchParams.has('plugin_type') && !url.searchParams.has('domain')) {
+          url.searchParams.set('domain', url.searchParams.get('plugin_type'));
+          url.searchParams.delete('plugin_type');
+        }
+        if (!url.searchParams.has('domain')) { url.searchParams.set('domain', 'filament'); }
         if (tab === 'library') { url.searchParams.delete('tab'); } else { url.searchParams.set('tab', tab); }
         window.history.replaceState({}, '', url.toString());
       }
     }"
   >
     <div class="filament-subtabs" role="tablist" aria-label="Filament views" data-testid="filament-subtabs">
-      <button
-        type="button"
+      <a
+        href="/inventory?domain=filament"
         role="tab"
         class="filament-subtab-btn"
+        style="text-decoration: none;"
         :class="{ 'is-active': filamentTab === 'library' }"
         :aria-selected="(filamentTab === 'library').toString()"
-        @click="setFilamentTab('library')"
+        @click.prevent="setFilamentTab('library')"
         data-testid="filament-subtab-library"
       >
         {{ icon("spool", size=15) }}
         <span>Bibliothek</span>
-      </button>
+      </a>
 
       {% if bambu_ams_enabled %}
-        <button
-          type="button"
+        <a
+          href="/inventory?domain=filament&tab=ams"
           role="tab"
           class="filament-subtab-btn"
+          style="text-decoration: none;"
           :class="{ 'is-active': filamentTab === 'ams' }"
           :aria-selected="(filamentTab === 'ams').toString()"
-          @click="setFilamentTab('ams')"
+          @click.prevent="setFilamentTab('ams')"
           data-testid="filament-subtab-ams"
         >
           <span>AMS</span>
           {% if ams_units %}
             <span class="filament-subtab-count mono">{{ ams_units | length }}</span>
           {% endif %}
-        </button>
+        </a>
 
-        <button
-          type="button"
+        <a
+          href="/inventory?domain=filament&tab=queue"
           role="tab"
           class="filament-subtab-btn"
+          style="text-decoration: none;"
           :class="{ 'is-active': filamentTab === 'queue' }"
           :aria-selected="(filamentTab === 'queue').toString()"
-          @click="setFilamentTab('queue')"
+          @click.prevent="setFilamentTab('queue')"
           data-testid="filament-subtab-queue"
         >
           <span>Queue</span>
@@ -255,7 +264,7 @@
             class="filament-subtab-badge mono {{ 'is-pending' if ams_pending_events else '' }}"
             data-testid="filament-queue-badge"
           >{{ ams_pending_events | length }}</span>
-        </button>
+        </a>
       {% endif %}
     </div>
 

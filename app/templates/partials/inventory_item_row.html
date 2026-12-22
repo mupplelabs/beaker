@@ -81,13 +81,15 @@
 
     <td class="td-card-bin">
       {% if f_ams_slot %}
-        {% set ams_chip_text = ((f_printer_id ~ ' · ') if (f_printer_id and f_printer_id != 'default') else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
+        {% set f_printer_name = attrs.get("ams_printer_name") or attrs.get("printer_name") or "" %}
+        {% set ams_chip_text = ((f_printer_name ~ ' · ') if f_printer_name else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
+        {% set ams_chip_title = ((f_printer_id ~ ' · ') if (f_printer_id and f_printer_id != 'default') else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
         {% if s.stocks %}
-          <a href="/locations/{{ s.stocks[0][1].id }}" class="bin-chip badge mono" style="text-decoration: none; color: var(--cyan);" data-testid="filament-location-chip-{{ s.item.id }}">
+          <a href="/locations/{{ s.stocks[0][1].id }}" class="bin-chip badge mono" style="text-decoration: none; color: var(--cyan); white-space: nowrap;" title="{{ ams_chip_title }}" data-testid="filament-location-chip-{{ s.item.id }}">
             {{ ams_chip_text }}
           </a>
         {% else %}
-          <span class="bin-chip badge mono" style="color: var(--cyan);" data-testid="filament-location-chip-{{ s.item.id }}">{{ ams_chip_text }}</span>
+          <span class="bin-chip badge mono" style="color: var(--cyan); white-space: nowrap;" title="{{ ams_chip_title }}" data-testid="filament-location-chip-{{ s.item.id }}">{{ ams_chip_text }}</span>
         {% endif %}
       {% elif s.stocks %}
         <a
@@ -119,7 +121,7 @@
     </td>
 
     <td class="td-card-actions">
-      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: nowrap;">
         {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
           {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
           <form

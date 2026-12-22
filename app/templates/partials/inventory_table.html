@@ -12,12 +12,21 @@
     <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
       <thead>
         <tr>
-          <th scope="col">{{ t("inventory.col_component") }}</th>
-          <th scope="col" class="th-card-cat">{{ t("inventory.col_category") }}</th>
-          <th scope="col" class="th-card-specs">{{ spec_col_label }}</th>
-          <th scope="col">{{ t("inventory.col_location") }}</th>
-          <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
-          <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+          {% if selected_domain == "filament" %}
+            <th scope="col">{{ t("inventory.col_spool_filament") }}</th>
+            <th scope="col" class="th-card-cat">{{ t("inventory.col_category") }}</th>
+            <th scope="col" class="th-card-specs">{{ t("inventory.col_fill_filament") }}</th>
+            <th scope="col">{{ t("inventory.col_location_filament") }}</th>
+            <th scope="col" class="num-col">{{ t("inventory.col_stock_filament") }}</th>
+            <th scope="col" style="text-align: right;">{{ t("inventory.col_actions_filament") }}</th>
+          {% else %}
+            <th scope="col">{{ t("inventory.col_component") }}</th>
+            <th scope="col" class="th-card-cat">{{ t("inventory.col_category") }}</th>
+            <th scope="col" class="th-card-specs">{{ spec_col_label }}</th>
+            <th scope="col">{{ t("inventory.col_location") }}</th>
+            <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
+            <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>

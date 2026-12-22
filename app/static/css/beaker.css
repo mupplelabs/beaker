@@ -20061,6 +20061,8 @@ body.kiosk-mode .assistant-chip {
   cursor: pointer;
   user-select: none;
   padding: 10px 16px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .ams-unit-chevron {

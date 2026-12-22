@@ -87,6 +87,9 @@ async def test_filament_disabled_shows_only_library_and_honest_unknown_weight(
                     "rfid_uid": "AA11BB22CC33",
                     "net_weight_g": 720.0,
                     "nominal_weight_g": 1000.0,
+                    "ams_slot": 1,
+                    "ams_id": 0,
+                    "ams_printer_id": "00M09A3B0500378",
                 },
             )
             await session.commit()
@@ -106,6 +109,14 @@ async def test_filament_disabled_shows_only_library_and_honest_unknown_weight(
             assert f'data-testid="filament-unknown-weight-{spool_unknown.id}"' in html
             assert f'data-testid="filament-rfid-badge-{spool_rfid.id}"' in html
             assert "720 / 1000 g" in html
+
+            # Filament library table headers & shortened AMS location chip with serial tooltip
+            assert '<th scope="col">Spool</th>' in html
+            assert '<th scope="col" class="th-card-specs">Fill Level</th>' in html
+            assert '<th scope="col">Component &amp; MPN</th>' not in html
+            assert "Color Hex · Ø" not in html
+            assert "AMS-A · A1" in html
+            assert 'title="00M09A3B0500378 · AMS-A · A1"' in html
 
             # Capture page banner is also hidden
             cap = await client.get("/items/capture?domain=filament")
@@ -189,10 +200,13 @@ async def test_multi_printer_multi_ams_rendering_and_filters(
             assert resp.status_code == 200
             html = resp.text
 
-            # All 3 sub-tabs visible
+            # All 3 sub-tabs visible with consistent /inventory?domain=filament URLs
             assert 'data-testid="filament-subtab-library"' in html
+            assert 'href="/inventory?domain=filament"' in html
             assert 'data-testid="filament-subtab-ams"' in html
+            assert 'href="/inventory?domain=filament&tab=ams"' in html
             assert 'data-testid="filament-subtab-queue"' in html
+            assert 'href="/inventory?domain=filament&tab=queue"' in html
 
             # Printer filter bar & "Nur mit offenen Spulen" checkbox
             assert 'data-testid="ams-filter-bar"' in html
