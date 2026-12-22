@@ -1,0 +1,230 @@
+{% from "macros/icons.html" import icon %}
+{# Shared Spool-Buddy-inspired filament color picker partial.
+   Expected context variables (with sensible defaults):
+   - cp_input_id: HTML id for the hex text input (default: "filament-color-hex")
+   - cp_input_name: form field name (default: "color_hex")
+   - cp_initial_hex: initial #RRGGBB value (default: "")
+   - cp_x_model: optional parent Alpine model expression (e.g. "f.color_hex")
+#}
+{% set _cp_id = cp_input_id | default("filament-color-hex") %}
+{% set _cp_name = cp_input_name | default("color_hex") %}
+{% set _cp_init = cp_initial_hex | default("") %}
+<div
+  class="fcp-root"
+  data-initial-hex="{{ _cp_init }}"
+  x-data="filamentColorPicker()"
+  x-modelable="hex"
+  {% if cp_x_model %}x-model="{{ cp_x_model }}"{% endif %}
+  @keydown.escape.window="if (isOpen) close()"
+  @click.outside="if (isOpen) close()"
+>
+  <div class="fcp-trigger-row">
+    <button
+      type="button"
+      class="fcp-swatch-btn"
+      :style="swatchStyle(hex)"
+      :aria-expanded="isOpen ? 'true' : 'false'"
+      aria-label="{{ t('plugins.filament.color_picker.open') }}"
+      title="{{ t('plugins.filament.color_picker.open') }}"
+      @click="toggle()"
+    ></button>
+    <input
+      type="text"
+      id="{{ _cp_id }}"
+      name="{{ _cp_name }}"
+      class="mono fcp-hex-field"
+      x-model="hexInput"
+      @input="onHexInput($event.target.value)"
+      @blur="onHexBlur()"
+      placeholder="#RRGGBB"
+      maxlength="7"
+      autocomplete="off"
+      spellcheck="false"
+      aria-label="{{ t('plugins.filament.attributes.color_hex') }}"
+    >
+  </div>
+
+  <div
+    class="fcp-popover-backdrop"
+    x-show="isOpen"
+    x-cloak
+    @click.self="close()"
+  >
+    <div
+      class="fcp-popover"
+      role="dialog"
+      aria-modal="true"
+      aria-label="{{ t('plugins.filament.color_picker.open') }}"
+      @click.stop
+    >
+      <div class="fcp-header">
+        <button
+          type="button"
+          class="fcp-icon-btn"
+          @click="close()"
+          aria-label="{{ t('plugins.filament.color_picker.close') }}"
+          title="{{ t('plugins.filament.color_picker.close') }}"
+        >{{ icon("x", size=14) }}</button>
+
+        <div class="fcp-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="fcp-tab"
+            :class="{ 'is-active': tab === 'grid' }"
+            :aria-selected="tab === 'grid' ? 'true' : 'false'"
+            @click="tab = 'grid'"
+          >{{ t("plugins.filament.color_picker.grid") }}</button>
+          <button
+            type="button"
+            role="tab"
+            class="fcp-tab"
+            :class="{ 'is-active': tab === 'spectrum' }"
+            :aria-selected="tab === 'spectrum' ? 'true' : 'false'"
+            @click="tab = 'spectrum'"
+          >{{ t("plugins.filament.color_picker.spectrum") }}</button>
+          <button
+            type="button"
+            role="tab"
+            class="fcp-tab"
+            :class="{ 'is-active': tab === 'sliders' }"
+            :aria-selected="tab === 'sliders' ? 'true' : 'false'"
+            @click="tab = 'sliders'"
+          >{{ t("plugins.filament.color_picker.sliders") }}</button>
+        </div>
+
+        <template x-if="eyeDropperSupported">
+          <button
+            type="button"
+            class="fcp-icon-btn"
+            @click="pickEyeDropper()"
+            aria-label="{{ t('plugins.filament.color_picker.eyedropper') }}"
+            title="{{ t('plugins.filament.color_picker.eyedropper') }}"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m2 22 1-1h3l9-9"></path>
+              <path d="M3 21v-3l9-9"></path>
+              <path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"></path>
+            </svg>
+          </button>
+        </template>
+        <template x-if="!eyeDropperSupported">
+          <span class="fcp-icon-spacer" aria-hidden="true"></span>
+        </template>
+      </div>
+
+      <div class="fcp-body">
+        <!-- Tab 1: 12x10 Grid -->
+        <div class="fcp-panel" x-show="tab === 'grid'">
+          <div class="fcp-grid" role="listbox" aria-label="{{ t('plugins.filament.color_picker.grid') }}">
+            <template x-for="(row, rIdx) in gridRows" :key="rIdx">
+              <template x-for="(cellHex, cIdx) in row" :key="rIdx + '-' + cIdx">
+                <button
+                  type="button"
+                  class="fcp-grid-cell"
+                  :class="{ 'is-selected': isSelected(cellHex) }"
+                  :style="'background-color:' + cellHex"
+                  :title="cellHex"
+                  :aria-label="cellHex"
+                  :aria-selected="isSelected(cellHex) ? 'true' : 'false'"
+                  @click="setFromHex(cellHex)"
+                ></button>
+              </template>
+            </template>
+          </div>
+        </div>
+
+        <!-- Tab 2: 2D Spectrum + Brightness Slider -->
+        <div class="fcp-panel" x-show="tab === 'spectrum'">
+          <div
+            class="fcp-spectrum-box"
+            x-ref="spectrumBox"
+            @pointerdown.prevent="startSpectrumDrag($event)"
+          >
+            <div class="fcp-spectrum-hue"></div>
+            <div class="fcp-spectrum-sat"></div>
+            <div class="fcp-spectrum-val" :style="'opacity:' + ((100 - v) / 100)"></div>
+            <div
+              class="fcp-spectrum-thumb"
+              :style="'left:' + (h / 360 * 100) + '%; top:' + (100 - s) + '%; background-color:' + previewHex()"
+            ></div>
+          </div>
+          <div class="fcp-slider-row" style="margin-top: 12px;">
+            <span class="fcp-slider-label">{{ t("plugins.filament.color_picker.brightness") }}</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              class="fcp-range"
+              x-model.number="v"
+              @input="setFromHsv()"
+              aria-label="{{ t('plugins.filament.color_picker.brightness') }}"
+            >
+            <span class="mono fcp-slider-val" x-text="Math.round(v) + '%'"></span>
+          </div>
+        </div>
+
+        <!-- Tab 3: RGB Sliders + Hex Input -->
+        <div class="fcp-panel fcp-sliders-panel" x-show="tab === 'sliders'">
+          <div class="fcp-slider-row">
+            <span class="fcp-slider-label fcp-ch-r">R</span>
+            <input type="range" min="0" max="255" class="fcp-range fcp-range-r" x-model.number="r" @input="setFromRgb()" aria-label="Red">
+            <input type="number" min="0" max="255" class="mono fcp-num-input" x-model.number="r" @input="setFromRgb()" aria-label="Red value">
+          </div>
+          <div class="fcp-slider-row">
+            <span class="fcp-slider-label fcp-ch-g">G</span>
+            <input type="range" min="0" max="255" class="fcp-range fcp-range-g" x-model.number="g" @input="setFromRgb()" aria-label="Green">
+            <input type="number" min="0" max="255" class="mono fcp-num-input" x-model.number="g" @input="setFromRgb()" aria-label="Green value">
+          </div>
+          <div class="fcp-slider-row">
+            <span class="fcp-slider-label fcp-ch-b">B</span>
+            <input type="range" min="0" max="255" class="fcp-range fcp-range-b" x-model.number="b" @input="setFromRgb()" aria-label="Blue">
+            <input type="number" min="0" max="255" class="mono fcp-num-input" x-model.number="b" @input="setFromRgb()" aria-label="Blue value">
+          </div>
+          <div class="fcp-slider-row">
+            <span class="fcp-slider-label">{{ t("plugins.filament.color_picker.hex") }}</span>
+            <input
+              type="text"
+              class="mono fcp-popover-hex-input"
+              x-model="hexInput"
+              @input="onHexInput($event.target.value)"
+              @blur="onHexBlur()"
+              placeholder="#RRGGBB"
+              maxlength="7"
+              spellcheck="false"
+              aria-label="{{ t('plugins.filament.attributes.color_hex') }}"
+            >
+          </div>
+        </div>
+      </div>
+
+      <div class="fcp-footer">
+        <div
+          class="fcp-preview-box"
+          :style="swatchStyle(hex)"
+          :title="previewHex()"
+        ></div>
+        <button
+          type="button"
+          class="fcp-add-btn"
+          @click="saveCurrentColor()"
+          aria-label="{{ t('plugins.filament.color_picker.add_saved') }}"
+          title="{{ t('plugins.filament.color_picker.add_saved') }}"
+        >+</button>
+        <div class="fcp-saved-list">
+          <template x-for="savedHex in savedColors" :key="savedHex">
+            <button
+              type="button"
+              class="fcp-saved-swatch"
+              :class="{ 'is-selected': isSelected(savedHex) }"
+              :style="'background-color:' + savedHex"
+              :title="savedHex"
+              :aria-label="savedHex"
+              @click="setFromHex(savedHex)"
+            ></button>
+          </template>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

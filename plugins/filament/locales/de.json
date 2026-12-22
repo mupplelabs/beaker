@@ -50,6 +50,17 @@
         "nfc_waiting": "Spulen-Tag an das Telefon halten…",
         "nfc_failed": "Web-NFC nicht verfügbar oder Berechtigung verweigert.",
         "label_parsed": "{count} Felder aus dem Etikett-Text vorbefüllt."
+      },
+      "color_picker": {
+        "open": "Farbauswahl öffnen",
+        "close": "Schließen",
+        "eyedropper": "Farbe vom Bildschirm aufnehmen",
+        "grid": "Gitter",
+        "spectrum": "Spektrum",
+        "sliders": "Regler",
+        "brightness": "Helligkeit",
+        "hex": "Hex",
+        "add_saved": "Aktuelle Farbe speichern"
       }
     }
   }

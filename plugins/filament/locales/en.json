@@ -50,6 +50,17 @@
         "nfc_waiting": "Hold the spool tag to the phone…",
         "nfc_failed": "Web-NFC not available or permission denied.",
         "label_parsed": "{count} fields prefilled from label text."
+      },
+      "color_picker": {
+        "open": "Open color picker",
+        "close": "Close",
+        "eyedropper": "Pick color from screen",
+        "grid": "Grid",
+        "spectrum": "Spectrum",
+        "sliders": "Sliders",
+        "brightness": "Brightness",
+        "hex": "Hex",
+        "add_saved": "Save current color"
       }
     }
   }

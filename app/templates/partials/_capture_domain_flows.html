@@ -93,21 +93,24 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       <div class="field-row-2">
         <div class="field-group">
           <label for="filament-color-name">{{ t("plugins.filament.attributes.color_name") }}</label>
-          <div class="capture-inline-row">
-            <input type="color" id="filament-color-hex" name="color_hex" x-model="f.color_hex"
-              aria-label="{{ t('plugins.filament.attributes.color_hex') }}"
-              style="inline-size: 48px; min-block-size: 44px; padding: 2px;">
-            <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name"
-              placeholder="Galaxy Black">
-          </div>
+          <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name"
+            placeholder="Galaxy Black">
         </div>
         <div class="field-group">
-          <label for="filament-diameter">{{ t("plugins.filament.attributes.diameter_mm") }}</label>
-          <select id="filament-diameter" name="diameter_mm" x-model="f.diameter_mm">
-            <option value="1.75">1.75 mm</option>
-            <option value="2.85">2.85 mm</option>
-          </select>
+          <label for="filament-color-hex">{{ t("plugins.filament.attributes.color_hex") }}</label>
+          {% set cp_input_id = "filament-color-hex" %}
+          {% set cp_input_name = "color_hex" %}
+          {% set cp_initial_hex = "#888888" %}
+          {% set cp_x_model = "f.color_hex" %}
+          {% include "partials/_color_picker.html" %}
         </div>
+      </div>
+      <div class="field-group">
+        <label for="filament-diameter">{{ t("plugins.filament.attributes.diameter_mm") }}</label>
+        <select id="filament-diameter" name="diameter_mm" x-model="f.diameter_mm">
+          <option value="1.75">1.75 mm</option>
+          <option value="2.85">2.85 mm</option>
+        </select>
       </div>
       <div class="field-row-2">
         <div class="field-group">

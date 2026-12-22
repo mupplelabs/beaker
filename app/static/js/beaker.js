@@ -14774,4 +14774,845 @@ document.addEventListener("alpine:init", () => {
       }
     },
   }));
+
+  const BEAKER_RECENT_LOCS_KEY = "beaker_recent_locations_v1";
+
+  function readRecentLocationIds() {
+    try {
+      const raw = localStorage.getItem(BEAKER_RECENT_LOCS_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.map(String).slice(0, 6) : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  function writeRecentLocationId(locId) {
+    const idStr = String(locId || "").trim();
+    if (!idStr) return;
+    try {
+      const prev = readRecentLocationIds().filter((x) => x !== idStr);
+      const next = [idStr, ...prev].slice(0, 3);
+      localStorage.setItem(BEAKER_RECENT_LOCS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent("beaker:recent-locations-updated"));
+    } catch (_e) {
+      // ignore storage errors
+    }
+  }
+
+  Alpine.data("beakerLocationPicker", (config = {}) => ({
+    mode: "cascade",
+    selectedLocationId: config.initialId ? String(config.initialId) : "",
+    allowEmpty: config.allowEmpty !== false,
+    required: Boolean(config.required),
+    i18n: config.i18n || {},
+
+    selectedRoomId: "",
+    selectedCabinetId: "",
+    selectedBinId: "",
+
+    roomSearch: "",
+    cabinetSearch: "",
+    roomDropdownOpen: false,
+    cabinetDropdownOpen: false,
+
+    visualRoomId: "",
+    visualCabinetId: "",
+    visualRoomSearch: "",
+    visualCabinetSearch: "",
+    visualRoomDropdownOpen: false,
+    visualCabinetDropdownOpen: false,
+    hoveredBoxId: null,
+
+    recentIds: readRecentLocationIds(),
+    _catalog: [],
+    _byId: {},
+    _childrenMap: {},
+    _allowedSet: null,
+    _syncing: false,
+
+    init() {
+      const rawCatalog = Array.isArray(config.locations) && config.locations.length
+        ? config.locations
+        : (Array.isArray(window.__beakerLocCatalog) ? window.__beakerLocCatalog : []);
+      this._catalog = rawCatalog;
+      this._byId = {};
+      this._childrenMap = {};
+      for (const loc of rawCatalog) {
+        const idStr = String(loc.id);
+        this._byId[idStr] = loc;
+        const pKey = loc.parent_id != null ? String(loc.parent_id) : "__root__";
+        if (!this._childrenMap[pKey]) this._childrenMap[pKey] = [];
+        this._childrenMap[pKey].push(loc);
+      }
+      if (Array.isArray(config.allowedIds)) {
+        this._allowedSet = new Set(config.allowedIds.map(String));
+      } else {
+        this._allowedSet = null;
+      }
+
+      this.$watch("selectedLocationId", (val) => {
+        const norm = val == null ? "" : String(val);
+        if (this.$refs.hiddenSelect && this.$refs.hiddenSelect.value !== norm) {
+          this.$refs.hiddenSelect.value = norm;
+          this.$refs.hiddenSelect.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        if (!this._syncing) {
+          this.syncFromLocationId(norm);
+        }
+      });
+
+      if (this.selectedLocationId) {
+        this.syncFromLocationId(this.selectedLocationId);
+      } else if (this.rooms.length === 1 && this.rooms[0].id === "__root__") {
+        this.selectedRoomId = "__root__";
+      }
+
+      this.initVisualDefaults();
+
+      window.addEventListener("beaker:recent-locations-updated", () => {
+        this.recentIds = readRecentLocationIds();
+      });
+
+      const form = this.$el.closest("form");
+      if (form) {
+        form.addEventListener("submit", () => {
+          if (this.selectedLocationId) {
+            writeRecentLocationId(this.selectedLocationId);
+          }
+        });
+      }
+    },
+
+    isAllowed(id) {
+      if (id == null || id === "" || String(id).startsWith("__")) return false;
+      const idStr = String(id);
+      if (!this._byId[idStr]) return false;
+      return this._allowedSet ? this._allowedSet.has(idStr) : true;
+    },
+
+    isContainerType(loc) {
+      if (!loc) return false;
+      const ht = (loc.hierarchy_type || "").toLowerCase();
+      if (ht === "cabinet" || ht === "shelf" || ht === "collection") return true;
+      const kids = this._childrenMap[String(loc.id)] || [];
+      return kids.length > 0 && ht !== "drawer" && ht !== "bin" && ht !== "compartment";
+    },
+
+    get rooms() {
+      const realRooms = this._catalog
+        .filter((l) => l.hierarchy_type === "room")
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const rootNonRooms = (this._childrenMap["__root__"] || []).filter(
+        (l) => l.hierarchy_type !== "room"
+      );
+      const list = realRooms.map((r) => ({
+        id: String(r.id),
+        name: r.name,
+        code: r.code,
+        isVirtual: false,
+      }));
+      if (rootNonRooms.length > 0 || list.length === 0) {
+        list.push({
+          id: "__root__",
+          name: this.i18n.roomNoneOpt || "— All / No room —",
+          code: "",
+          isVirtual: true,
+        });
+      }
+      return list;
+    },
+
+    get filteredRooms() {
+      const q = this.roomSearch.trim().toLowerCase();
+      if (!q) return this.rooms;
+      return this.rooms.filter(
+        (r) => r.name.toLowerCase().includes(q) || (r.code && r.code.toLowerCase().includes(q))
+      );
+    },
+
+    get selectedRoomLabel() {
+      const found = this.rooms.find((r) => r.id === this.selectedRoomId);
+      return found ? found.name : (this.i18n.roomNoneOpt || "—");
+    },
+
+    _collectCabinetsUnder(parentKey) {
+      const direct = this._childrenMap[parentKey] || [];
+      const out = [];
+      for (const child of direct) {
+        if (child.hierarchy_type === "room") continue;
+        if (this.isContainerType(child)) {
+          out.push(child);
+        }
+      }
+      return out.sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    get cabinets() {
+      if (!this.selectedRoomId) return [];
+      const out = [];
+      if (this.selectedRoomId === "__root__") {
+        const rootNonRooms = (this._childrenMap["__root__"] || []).filter(
+          (l) => l.hierarchy_type !== "room"
+        );
+        const containers = rootNonRooms
+          .filter((l) => this.isContainerType(l))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        const directLeaves = rootNonRooms.filter(
+          (l) => !this.isContainerType(l) && this.isAllowed(l.id)
+        );
+        if (directLeaves.length > 0) {
+          out.push({
+            id: "__direct_root__",
+            name: this.i18n.cabinetNoneOpt || "— Directly in room —",
+            code: "",
+            isVirtual: true,
+          });
+        }
+        for (const c of containers) {
+          out.push({ id: String(c.id), name: c.name, code: c.code, isVirtual: false });
+        }
+        return out;
+      }
+
+      const directKids = this._childrenMap[this.selectedRoomId] || [];
+      const containers = directKids
+        .filter((l) => this.isContainerType(l))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const directLeaves = directKids.filter(
+        (l) => !this.isContainerType(l) && this.isAllowed(l.id)
+      );
+      if (directLeaves.length > 0 || this.isAllowed(this.selectedRoomId)) {
+        out.push({
+          id: "__direct_room__",
+          name: this.i18n.cabinetNoneOpt || "— Directly in room —",
+          code: "",
+          isVirtual: true,
+        });
+      }
+      for (const c of containers) {
+        out.push({ id: String(c.id), name: c.name, code: c.code, isVirtual: false });
+      }
+      return out;
+    },
+
+    get filteredCabinets() {
+      const q = this.cabinetSearch.trim().toLowerCase();
+      if (!q) return this.cabinets;
+      return this.cabinets.filter(
+        (c) => c.name.toLowerCase().includes(q) || (c.code && c.code.toLowerCase().includes(q))
+      );
+    },
+
+    get selectedCabinetLabel() {
+      const found = this.cabinets.find((c) => c.id === this.selectedCabinetId);
+      return found ? found.name : (this.i18n.cabinetNoneOpt || "—");
+    },
+
+    get bins() {
+      if (!this.selectedCabinetId) return [];
+      const out = [];
+      if (this.selectedCabinetId === "__direct_root__") {
+        const rootLeaves = (this._childrenMap["__root__"] || []).filter(
+          (l) => l.hierarchy_type !== "room" && !this.isContainerType(l) && this.isAllowed(l.id)
+        );
+        return rootLeaves
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((l) => ({ id: String(l.id), label: l.code ? `${l.name} (${l.code})` : l.name }));
+      }
+      if (this.selectedCabinetId === "__direct_room__") {
+        const roomLeaves = (this._childrenMap[this.selectedRoomId] || []).filter(
+          (l) => !this.isContainerType(l) && this.isAllowed(l.id)
+        );
+        return roomLeaves
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((l) => ({ id: String(l.id), label: l.code ? `${l.name} (${l.code})` : l.name }));
+      }
+
+      const walk = (parentId, prefix) => {
+        const kids = (this._childrenMap[String(parentId)] || []).slice().sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+        for (const k of kids) {
+          const baseName = prefix ? `${prefix} › ${k.name}` : k.name;
+          if (this.isAllowed(k.id)) {
+            out.push({
+              id: String(k.id),
+              label: k.code ? `${baseName} (${k.code})` : baseName,
+            });
+          }
+          walk(k.id, baseName);
+        }
+      };
+      walk(this.selectedCabinetId, "");
+      return out;
+    },
+
+    onRoomChange(roomId) {
+      this.selectedRoomId = roomId || "";
+      this.selectedCabinetId = "";
+      this.selectedBinId = "";
+      this.cabinetSearch = "";
+      this.roomDropdownOpen = false;
+
+      this._syncing = true;
+      if (this.selectedRoomId && !this.selectedRoomId.startsWith("__") && this.isAllowed(this.selectedRoomId)) {
+        this.selectedLocationId = this.selectedRoomId;
+      } else if (this.allowEmpty) {
+        this.selectedLocationId = "";
+      }
+      this._syncing = false;
+    },
+
+    onCabinetChange(cabId) {
+      this.selectedCabinetId = cabId || "";
+      this.selectedBinId = "";
+      this.cabinetDropdownOpen = false;
+
+      this._syncing = true;
+      if (this.selectedCabinetId && !this.selectedCabinetId.startsWith("__")) {
+        if (this.isAllowed(this.selectedCabinetId)) {
+          this.selectedLocationId = this.selectedCabinetId;
+          writeRecentLocationId(this.selectedCabinetId);
+        } else if (this.allowEmpty) {
+          this.selectedLocationId = "";
+        }
+        const cabObj = this._byId[this.selectedCabinetId];
+        if (cabObj && cabObj.image_path) {
+          this.syncVisualToCabinet(this.selectedCabinetId);
+        }
+      } else if (this.selectedCabinetId === "__direct_room__" && this.isAllowed(this.selectedRoomId)) {
+        this.selectedLocationId = this.selectedRoomId;
+      } else if (this.selectedRoomId && !this.selectedRoomId.startsWith("__") && this.isAllowed(this.selectedRoomId)) {
+        this.selectedLocationId = this.selectedRoomId;
+      } else if (this.allowEmpty) {
+        this.selectedLocationId = "";
+      }
+      this._syncing = false;
+    },
+
+    onBinChange(binId) {
+      this.selectedBinId = binId || "";
+      this._syncing = true;
+      if (this.selectedBinId && this.isAllowed(this.selectedBinId)) {
+        this.selectedLocationId = this.selectedBinId;
+        writeRecentLocationId(this.selectedBinId);
+      } else if (this.selectedCabinetId && !this.selectedCabinetId.startsWith("__") && this.isAllowed(this.selectedCabinetId)) {
+        this.selectedLocationId = this.selectedCabinetId;
+      } else if (this.selectedRoomId && !this.selectedRoomId.startsWith("__") && this.isAllowed(this.selectedRoomId)) {
+        this.selectedLocationId = this.selectedRoomId;
+      } else if (this.allowEmpty) {
+        this.selectedLocationId = "";
+      }
+      this._syncing = false;
+    },
+
+    syncFromLocationId(locId) {
+      const idStr = String(locId || "").trim();
+      if (!idStr || !this._byId[idStr]) {
+        if (!idStr && this.allowEmpty) {
+          this.selectedBinId = "";
+        }
+        return;
+      }
+      const chain = [];
+      let curr = this._byId[idStr];
+      const seen = new Set();
+      while (curr && !seen.has(curr.id)) {
+        seen.add(curr.id);
+        chain.unshift(curr);
+        curr = curr.parent_id != null ? this._byId[String(curr.parent_id)] : null;
+      }
+
+      const roomNode = chain.find((n) => n.hierarchy_type === "room");
+      const cabNode = chain.find((n) => n !== roomNode && this.isContainerType(n));
+
+      if (roomNode) {
+        this.selectedRoomId = String(roomNode.id);
+      } else {
+        this.selectedRoomId = "__root__";
+      }
+
+      if (cabNode) {
+        this.selectedCabinetId = String(cabNode.id);
+        this.selectedBinId = String(cabNode.id) === idStr ? "" : idStr;
+        if (cabNode.image_path) {
+          this.syncVisualToCabinet(String(cabNode.id));
+        }
+      } else if (roomNode && String(roomNode.id) === idStr) {
+        this.selectedCabinetId = "";
+        this.selectedBinId = "";
+      } else {
+        this.selectedCabinetId = roomNode ? "__direct_room__" : "__direct_root__";
+        this.selectedBinId = idStr;
+      }
+    },
+
+    selectLocation(locId) {
+      const idStr = String(locId || "").trim();
+      if (!this.isAllowed(idStr)) return;
+      this.selectedLocationId = idStr;
+      this.syncFromLocationId(idStr);
+      writeRecentLocationId(idStr);
+    },
+
+    get recentLocations() {
+      const out = [];
+      for (const idStr of this.recentIds) {
+        if (this.isAllowed(idStr) && this._byId[idStr]) {
+          out.push(this._byId[idStr]);
+          if (out.length >= 3) break;
+        }
+      }
+      return out;
+    },
+
+    // --- Mode 2: Visual Cabinet Picker ---
+    _hasBboxChildren(cabId) {
+      const kids = this._childrenMap[String(cabId)] || [];
+      return kids.some((k) => k.visual_bbox && typeof k.visual_bbox === "object");
+    },
+
+    _findAncestorRoomId(loc) {
+      let curr = loc;
+      const seen = new Set();
+      while (curr && !seen.has(curr.id)) {
+        seen.add(curr.id);
+        if (curr.hierarchy_type === "room") return String(curr.id);
+        curr = curr.parent_id != null ? this._byId[String(curr.parent_id)] : null;
+      }
+      return "__root__";
+    },
+
+    get visualCabinetsAll() {
+      return this._catalog
+        .filter((l) => Boolean(l.image_path) && this._hasBboxChildren(l.id))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    },
+
+    get hasVisualMode() {
+      return this.visualCabinetsAll.length > 0;
+    },
+
+    get visualRooms() {
+      const roomIds = new Set();
+      for (const cab of this.visualCabinetsAll) {
+        roomIds.add(this._findAncestorRoomId(cab));
+      }
+      const list = [];
+      for (const rid of roomIds) {
+        if (rid === "__root__") continue;
+        const r = this._byId[rid];
+        if (r) list.push({ id: String(r.id), name: r.name, code: r.code });
+      }
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      if (roomIds.has("__root__")) {
+        list.push({
+          id: "__root__",
+          name: this.i18n.roomNoneOpt || "— All / No room —",
+          code: "",
+        });
+      }
+      return list;
+    },
+
+    get filteredVisualRooms() {
+      const q = this.visualRoomSearch.trim().toLowerCase();
+      if (!q) return this.visualRooms;
+      return this.visualRooms.filter(
+        (r) => r.name.toLowerCase().includes(q) || (r.code && r.code.toLowerCase().includes(q))
+      );
+    },
+
+    get selectedVisualRoomLabel() {
+      const found = this.visualRooms.find((r) => r.id === this.visualRoomId);
+      return found ? found.name : (this.i18n.roomNoneOpt || "—");
+    },
+
+    get visualCabinetsForRoom() {
+      if (!this.visualRoomId) return [];
+      return this.visualCabinetsAll.filter(
+        (cab) => this._findAncestorRoomId(cab) === this.visualRoomId
+      );
+    },
+
+    get filteredVisualCabinets() {
+      const q = this.visualCabinetSearch.trim().toLowerCase();
+      if (!q) return this.visualCabinetsForRoom;
+      return this.visualCabinetsForRoom.filter(
+        (c) => c.name.toLowerCase().includes(q) || (c.code && c.code.toLowerCase().includes(q))
+      );
+    },
+
+    get selectedVisualCabinetLabel() {
+      const found = this.visualCabinetsForRoom.find((c) => String(c.id) === this.visualCabinetId);
+      return found ? found.name : "—";
+    },
+
+    get activeVisualCabinet() {
+      return this.visualCabinetId ? (this._byId[this.visualCabinetId] || null) : null;
+    },
+
+    get activeVisualBoxes() {
+      if (!this.visualCabinetId) return [];
+      const kids = this._childrenMap[this.visualCabinetId] || [];
+      return kids.filter((k) => k.visual_bbox && typeof k.visual_bbox === "object");
+    },
+
+    initVisualDefaults() {
+      const vRooms = this.visualRooms;
+      if (!vRooms.length) return;
+      if (!this.visualRoomId || !vRooms.some((r) => r.id === this.visualRoomId)) {
+        this.visualRoomId = vRooms[0].id;
+      }
+      const vCabs = this.visualCabinetsForRoom;
+      if (vCabs.length && (!this.visualCabinetId || !vCabs.some((c) => String(c.id) === this.visualCabinetId))) {
+        this.visualCabinetId = String(vCabs[0].id);
+      }
+    },
+
+    onVisualRoomChange(roomId) {
+      this.visualRoomId = roomId || "";
+      this.visualRoomDropdownOpen = false;
+      this.visualCabinetSearch = "";
+      const vCabs = this.visualCabinetsForRoom;
+      this.visualCabinetId = vCabs.length ? String(vCabs[0].id) : "";
+    },
+
+    onVisualCabinetChange(cabId) {
+      this.visualCabinetId = cabId ? String(cabId) : "";
+      this.visualCabinetDropdownOpen = false;
+    },
+
+    syncVisualToCabinet(cabId) {
+      const cab = this._byId[String(cabId)];
+      if (!cab || !cab.image_path || !this._hasBboxChildren(cab.id)) return;
+      this.visualRoomId = this._findAncestorRoomId(cab);
+      this.visualCabinetId = String(cab.id);
+    },
+
+    pickVisualBox(box) {
+      if (!box || !this.isAllowed(box.id)) return;
+      this.selectLocation(box.id);
+    },
+  }));
+
+  Alpine.data("filamentColorPicker", () => ({
+    isOpen: false,
+    tab: "grid",
+    hex: "",
+    hexInput: "",
+    r: 136,
+    g: 136,
+    b: 136,
+    h: 0,
+    s: 0,
+    v: 53,
+    eyeDropperSupported: typeof window !== "undefined" && "EyeDropper" in window,
+    savedColors: [],
+    gridRows: [],
+    _internalUpdate: false,
+    _draggingSpectrum: false,
+    _storageKey: "beaker.filament.saved_colors",
+
+    init() {
+      this.gridRows = this.buildGrid();
+      this.loadSavedColors();
+      const initialHex = (this.$el && this.$el.dataset ? this.$el.dataset.initialHex : "") || "";
+      const norm = this.normalizeHex(initialHex);
+      if (norm) {
+        this.setFromHex(norm, false);
+      } else {
+        this.hex = "";
+        this.hexInput = "";
+      }
+      this.$watch("hex", (val) => {
+        if (this._internalUpdate) return;
+        const n = this.normalizeHex(val);
+        if (n) {
+          this.setFromHex(n, false);
+        } else if (!val || String(val).trim() === "") {
+          this.hexInput = "";
+        }
+      });
+    },
+
+    buildGrid() {
+      const grayRow = [
+        "#FFFFFF", "#EBEBEB", "#D6D6D6", "#C2C2C2", "#ADADAD", "#999999",
+        "#858585", "#707070", "#5C5C5C", "#474747", "#292929", "#000000",
+      ];
+      const hues = [0, 18, 34, 46, 56, 82, 130, 168, 195, 220, 265, 315];
+      const levels = [
+        [85, 18], [88, 26], [90, 34], [92, 42], [95, 50],
+        [92, 60], [88, 70], [85, 80], [80, 90],
+      ];
+      const rows = [grayRow];
+      for (const [sat, lig] of levels) {
+        rows.push(hues.map((hue) => this.hslToHex(hue, sat, lig)));
+      }
+      return rows;
+    },
+
+    hslToHex(h, s, l) {
+      const sn = s / 100;
+      const ln = l / 100;
+      const c = (1 - Math.abs(2 * ln - 1)) * sn;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = ln - c / 2;
+      let r1 = 0, g1 = 0, b1 = 0;
+      if (h < 60) { r1 = c; g1 = x; }
+      else if (h < 120) { r1 = x; g1 = c; }
+      else if (h < 180) { g1 = c; b1 = x; }
+      else if (h < 240) { g1 = x; b1 = c; }
+      else if (h < 300) { r1 = x; b1 = c; }
+      else { r1 = c; b1 = x; }
+      return this.rgbToHex(
+        Math.round((r1 + m) * 255),
+        Math.round((g1 + m) * 255),
+        Math.round((b1 + m) * 255),
+      );
+    },
+
+    normalizeHex(val) {
+      if (val === null || val === undefined) return "";
+      let s = String(val).trim();
+      if (!s) return "";
+      if (!s.startsWith("#")) s = "#" + s;
+      if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+        s = "#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3];
+      }
+      if (!/^#[0-9a-fA-F]{6}$/.test(s)) return "";
+      return s.toUpperCase();
+    },
+
+    hexToRgb(hex) {
+      const n = this.normalizeHex(hex);
+      if (!n) return { r: 136, g: 136, b: 136 };
+      return {
+        r: parseInt(n.slice(1, 3), 16),
+        g: parseInt(n.slice(3, 5), 16),
+        b: parseInt(n.slice(5, 7), 16),
+      };
+    },
+
+    rgbToHex(r, g, b) {
+      const toH = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0)))
+        .toString(16).padStart(2, "0").toUpperCase();
+      return "#" + toH(r) + toH(g) + toH(b);
+    },
+
+    rgbToHsv(r, g, b) {
+      const rn = r / 255, gn = g / 255, bn = b / 255;
+      const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+      const d = max - min;
+      let h = 0;
+      if (d !== 0) {
+        if (max === rn) h = ((gn - bn) / d) % 6;
+        else if (max === gn) h = (bn - rn) / d + 2;
+        else h = (rn - gn) / d + 4;
+        h = Math.round(h * 60);
+        if (h < 0) h += 360;
+      }
+      const s = max === 0 ? 0 : Math.round((d / max) * 100);
+      const v = Math.round(max * 100);
+      return { h, s, v };
+    },
+
+    hsvToRgb(h, s, v) {
+      const hn = ((h % 360) + 360) % 360;
+      const sn = Math.max(0, Math.min(100, s)) / 100;
+      const vn = Math.max(0, Math.min(100, v)) / 100;
+      const c = vn * sn;
+      const x = c * (1 - Math.abs(((hn / 60) % 2) - 1));
+      const m = vn - c;
+      let r1 = 0, g1 = 0, b1 = 0;
+      if (hn < 60) { r1 = c; g1 = x; }
+      else if (hn < 120) { r1 = x; g1 = c; }
+      else if (hn < 180) { g1 = c; b1 = x; }
+      else if (hn < 240) { g1 = x; b1 = c; }
+      else if (hn < 300) { r1 = x; b1 = c; }
+      else { r1 = c; b1 = x; }
+      return {
+        r: Math.round((r1 + m) * 255),
+        g: Math.round((g1 + m) * 255),
+        b: Math.round((b1 + m) * 255),
+      };
+    },
+
+    setFromHex(val, updateModel = true) {
+      const norm = this.normalizeHex(val);
+      if (!norm) return;
+      const rgb = this.hexToRgb(norm);
+      const hsv = this.rgbToHsv(rgb.r, rgb.g, rgb.b);
+      this.r = rgb.r;
+      this.g = rgb.g;
+      this.b = rgb.b;
+      this.h = hsv.h;
+      this.s = hsv.s;
+      this.v = hsv.v;
+      this.hexInput = norm;
+      if (updateModel) {
+        this._internalUpdate = true;
+        this.hex = norm;
+        this.$nextTick(() => { this._internalUpdate = false; });
+      } else {
+        this.hex = norm;
+      }
+    },
+
+    setFromRgb() {
+      this.r = Math.max(0, Math.min(255, Math.round(Number(this.r) || 0)));
+      this.g = Math.max(0, Math.min(255, Math.round(Number(this.g) || 0)));
+      this.b = Math.max(0, Math.min(255, Math.round(Number(this.b) || 0)));
+      const norm = this.rgbToHex(this.r, this.g, this.b);
+      const hsv = this.rgbToHsv(this.r, this.g, this.b);
+      this.h = hsv.h;
+      this.s = hsv.s;
+      this.v = hsv.v;
+      this.hexInput = norm;
+      this._internalUpdate = true;
+      this.hex = norm;
+      this.$nextTick(() => { this._internalUpdate = false; });
+    },
+
+    setFromHsv() {
+      const rgb = this.hsvToRgb(this.h, this.s, this.v);
+      this.r = rgb.r;
+      this.g = rgb.g;
+      this.b = rgb.b;
+      const norm = this.rgbToHex(this.r, this.g, this.b);
+      this.hexInput = norm;
+      this._internalUpdate = true;
+      this.hex = norm;
+      this.$nextTick(() => { this._internalUpdate = false; });
+    },
+
+    onHexInput(val) {
+      this.hexInput = val;
+      const trimmed = String(val || "").trim();
+      if (trimmed === "") {
+        this._internalUpdate = true;
+        this.hex = "";
+        this.$nextTick(() => { this._internalUpdate = false; });
+        return;
+      }
+      const norm = this.normalizeHex(trimmed);
+      if (norm) {
+        const rgb = this.hexToRgb(norm);
+        const hsv = this.rgbToHsv(rgb.r, rgb.g, rgb.b);
+        this.r = rgb.r;
+        this.g = rgb.g;
+        this.b = rgb.b;
+        this.h = hsv.h;
+        this.s = hsv.s;
+        this.v = hsv.v;
+        this._internalUpdate = true;
+        this.hex = norm;
+        this.$nextTick(() => { this._internalUpdate = false; });
+      }
+    },
+
+    onHexBlur() {
+      const norm = this.normalizeHex(this.hexInput);
+      if (norm) {
+        this.hexInput = norm;
+      } else if (String(this.hexInput || "").trim() === "") {
+        this.hex = "";
+        this.hexInput = "";
+      } else {
+        this.hexInput = this.hex || "";
+      }
+    },
+
+    previewHex() {
+      return this.normalizeHex(this.hex) || "#888888";
+    },
+
+    swatchStyle(val) {
+      const norm = this.normalizeHex(val);
+      if (!norm) return "background-color: transparent;";
+      return `background-color: ${norm};`;
+    },
+
+    isSelected(cellHex) {
+      return this.normalizeHex(this.hex) === this.normalizeHex(cellHex);
+    },
+
+    toggle() {
+      this.isOpen = !this.isOpen;
+    },
+
+    close() {
+      this.isOpen = false;
+    },
+
+    startSpectrumDrag(event) {
+      this._draggingSpectrum = true;
+      this.updateSpectrumFromEvent(event);
+      const onMove = (e) => {
+        if (this._draggingSpectrum) this.updateSpectrumFromEvent(e);
+      };
+      const onUp = () => {
+        this._draggingSpectrum = false;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+
+    updateSpectrumFromEvent(event) {
+      const box = this.$refs.spectrumBox;
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      const y = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+      this.h = Math.round(x * 360);
+      this.s = Math.round((1 - y) * 100);
+      if (this.v < 5) this.v = 100;
+      this.setFromHsv();
+    },
+
+    async pickEyeDropper() {
+      if (!this.eyeDropperSupported) return;
+      try {
+        const dropper = new window.EyeDropper();
+        const result = await dropper.open();
+        if (result && result.sRGBHex) {
+          this.setFromHex(result.sRGBHex);
+        }
+      } catch (_err) {
+        // User cancelled EyeDropper
+      }
+    },
+
+    loadSavedColors() {
+      try {
+        const raw = localStorage.getItem(this._storageKey);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          this.savedColors = parsed
+            .map((c) => this.normalizeHex(c))
+            .filter(Boolean)
+            .slice(0, 12);
+        }
+      } catch (_err) {
+        this.savedColors = [];
+      }
+    },
+
+    saveCurrentColor() {
+      const norm = this.normalizeHex(this.hex) || this.previewHex();
+      const next = [norm, ...this.savedColors.filter((c) => c !== norm)].slice(0, 12);
+      this.savedColors = next;
+      try {
+        localStorage.setItem(this._storageKey, JSON.stringify(next));
+      } catch (_err) {
+        // Ignore storage quota errors
+      }
+    },
+  }));
 });

@@ -62,14 +62,11 @@
   </div>
   <div class="field-group">
     <label for="detail-edit-color-hex-{{ item.id }}">{{ t("plugins.filament.attributes.color_hex") }}</label>
-    <input
-      type="text"
-      id="detail-edit-color-hex-{{ item.id }}"
-      name="attr_color_hex"
-      value="{{ attrs.get('color_hex', '') }}"
-      placeholder="#RRGGBB"
-      class="mono"
-    >
+    {% set cp_input_id = "detail-edit-color-hex-" ~ item.id %}
+    {% set cp_input_name = "attr_color_hex" %}
+    {% set cp_initial_hex = attrs.get('color_hex', '') %}
+    {% set cp_x_model = "" %}
+    {% include "partials/_color_picker.html" %}
   </div>
 </div>
 
