@@ -449,3 +449,111 @@
     </form>
   </section>
 {% endif %}
+
+{% if is_sys_admin and filament_cfg is defined %}
+  <section class="settings-card" aria-labelledby="admin-filament-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="admin-filament-heading" class="settings-card-title">
+          {{ icon("disc", size=17) }}
+          <span>{{ t("admin.filament_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.filament_subheading") }}</p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        {% if filament_cfg.openfilamentdb_last_version %}
+          <span class="badge badge-ok" data-testid="openfilamentdb-version-badge">
+            {{ icon("database", size=12) }}
+            <span>{{ filament_cfg.openfilamentdb_last_version }} ({{ filament_cfg.openfilamentdb_entry_count }})</span>
+          </span>
+        {% else %}
+          <span class="badge" data-testid="openfilamentdb-version-badge">
+            {{ icon("database", size=12) }}
+            <span>{{ t("admin.filament_not_synced") }}</span>
+          </span>
+        {% endif %}
+      </div>
+    </div>
+
+    <form
+      action="/admin/settings/filament"
+      method="POST"
+      hx-post="/admin/settings/filament"
+      hx-target="#admin-pane-plugins"
+      hx-swap="innerHTML"
+      hx-indicator="#filament-save-spinner"
+    >
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="filament-openfilamentdb-toggle" class="settings-row-title">{{ t("admin.filament_openfilamentdb_enabled_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.filament_openfilamentdb_enabled_desc") }}</p>
+        </div>
+        <div class="settings-row-control">
+          <input type="hidden" name="openfilamentdb_enabled_present" value="1">
+          <label class="settings-switch" for="filament-openfilamentdb-toggle" aria-label="{{ t('admin.filament_openfilamentdb_enabled_label') }}">
+            <input
+              type="checkbox"
+              id="filament-openfilamentdb-toggle"
+              name="openfilamentdb_enabled"
+              value="true"
+              data-testid="filament-openfilamentdb-toggle"
+              {% if filament_cfg.openfilamentdb_enabled %}checked{% endif %}
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="filament-openfilamentdb-base-url" class="settings-row-title">{{ t("admin.filament_openfilamentdb_base_url_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.filament_openfilamentdb_base_url_desc") }}</p>
+        </div>
+        <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px;">
+          <input
+            type="url"
+            id="filament-openfilamentdb-base-url"
+            name="openfilamentdb_base_url"
+            class="mono"
+            data-testid="filament-openfilamentdb-base-url"
+            value="{{ filament_cfg.openfilamentdb_base_url }}"
+            placeholder="https://api.openfilamentdatabase.org/api/v1"
+            style="width: 100%; min-block-size: var(--touch-min);"
+          >
+        </div>
+      </div>
+
+      {% if filament_cfg.openfilamentdb_last_synced_at %}
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">{{ t("admin.filament_last_sync_label") }}</span>
+            <p class="settings-row-desc mono">{{ filament_cfg.openfilamentdb_last_version }} · {{ filament_cfg.openfilamentdb_last_synced_at[:19] }} UTC · {{ filament_cfg.openfilamentdb_entry_count }} EANs</p>
+          </div>
+        </div>
+      {% endif %}
+
+      <div class="settings-card-footer" style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <button type="submit" id="save-filament-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+          <span id="filament-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("check", size=16) }}
+          <span>{{ t("admin.filament_save_btn") }}</span>
+        </button>
+        <button
+          type="button"
+          id="sync-openfilamentdb-btn"
+          class="btn"
+          data-testid="sync-openfilamentdb-btn"
+          hx-post="/admin/filament/openfilamentdb/sync"
+          hx-target="#admin-pane-plugins"
+          hx-swap="innerHTML"
+          hx-indicator="#filament-sync-spinner"
+          style="min-block-size: var(--touch-min);"
+        >
+          <span id="filament-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("refresh-cw", size=16) }}
+          <span>{{ t("admin.filament_sync_now_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+{% endif %}

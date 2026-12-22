@@ -28,13 +28,13 @@ from app.services.literature_service import (
 )
 from app.services import InventoryService
 from app.services.image_service import ImageService
+from plugins.filament.hooks import FilamentLookupChain, LocalCacheProvider
 from plugins.filament.schema import (
     DEFAULT_DIAMETER_MM,
     MATERIALS,
     QUICK_CONSUME_GRAMS,
     compute_net_weight,
     extract_filament_attributes_from_text,
-    lookup_ean,
     normalize_hex,
     normalize_material,
     parse_rfid_payload,
@@ -147,9 +147,21 @@ async def filament_weigh(
 async def filament_ean_lookup(
     ean: str,
     hint: str = "",
+    session: AsyncSession = Depends(get_session),
     _user: CurrentUserContext = Depends(require_permission("item:read")),
 ) -> JSONResponse:
-    return JSONResponse(lookup_ean(ean, hint_text=hint))
+    return JSONResponse(await FilamentLookupChain().lookup_ean(session, ean, hint_text=hint))
+
+
+@router.get("/api/v1/filament/catalog/search")
+async def filament_catalog_search(
+    q: str = "",
+    limit: int = 20,
+    session: AsyncSession = Depends(get_session),
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    items = await LocalCacheProvider().search(session, q, limit=limit)
+    return JSONResponse({"items": items, "count": len(items)})
 
 
 @router.post("/api/v1/filament/rfid/parse")

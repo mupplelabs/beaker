@@ -4398,6 +4398,7 @@ async def _admin_context(
     oidc_cfg = await SettingsService.get_effective_oidc_config(session)
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
     literature_cfg = await SettingsService.get_effective_literature_config(session)
+    filament_cfg = await SettingsService.get_effective_filament_config(session)
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
     from app.services.integrations.bambu_service import BambuService
@@ -4506,6 +4507,7 @@ async def _admin_context(
         oidc_default_callback_url=oidc_default_callback_url,
         kicad_cfg=kicad_cfg,
         literature_cfg=literature_cfg,
+        filament_cfg=filament_cfg,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
@@ -6213,6 +6215,58 @@ async def update_admin_literature_settings_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
     return RedirectResponse(url="/admin?tab=plugins&saved=literature_updated", status_code=303)
+
+
+@router.post("/admin/settings/filament")
+async def update_admin_filament_settings_form(
+    request: Request,
+    openfilamentdb_enabled: str = Form(default=""),
+    openfilamentdb_enabled_present: str = Form(default=""),
+    openfilamentdb_base_url: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    is_enabled = (
+        openfilamentdb_enabled.strip().lower() in ("1", "true", "on", "yes")
+        if openfilamentdb_enabled_present
+        else False
+    )
+    await SettingsService.save_filament_settings(
+        session,
+        openfilamentdb_enabled=is_enabled,
+        openfilamentdb_base_url=openfilamentdb_base_url,
+        user_id=current_user.id,
+    )
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="filament_updated"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=filament_updated", status_code=303)
+
+
+@router.post("/admin/filament/openfilamentdb/sync")
+async def sync_admin_openfilamentdb(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from plugins.filament.hooks import OpenFilamentDbProvider
+
+    cfg = await SettingsService.get_effective_filament_config(session)
+    res = await OpenFilamentDbProvider(base_url=cfg.openfilamentdb_base_url).sync_all(
+        session, user_id=current_user.id
+    )
+    saved_key = "openfilamentdb_synced" if res.ok else ""
+    err_msg = "" if res.ok else (res.error or "OpenFilamentDB sync failed")
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved=saved_key, error=err_msg
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    if res.ok:
+        return RedirectResponse(url="/admin?tab=plugins&saved=openfilamentdb_synced", status_code=303)
+    return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
 
 
 @router.get("/admin/kicad/beaker.kicad_httplib")

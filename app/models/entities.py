@@ -555,3 +555,29 @@ class AuditLog(SQLModel, table=True):
     )
     reason: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class FilamentCatalogCache(SQLModel, table=True):
+    """Local SQLite cache for Open Filament Database EAN/spool records."""
+
+    __tablename__ = "filament_catalog_cache"
+
+    id: int | None = Field(default=None, primary_key=True)
+    ean: str = Field(max_length=32, unique=True, index=True)
+    source: str = Field(default="openfilamentdb", max_length=32, index=True)
+    brand: str | None = Field(default=None, max_length=120, index=True)
+    material: str | None = Field(default=None, max_length=32, index=True)
+    color_name: str | None = Field(default=None, max_length=120)
+    color_hex: str | None = Field(default=None, max_length=16)
+    diameter_mm: float | None = Field(default=None)
+    tare_weight_g: float | None = Field(default=None)
+    net_weight_g: float | None = Field(default=None)
+    temp_nozzle: str | None = Field(default=None, max_length=32)
+    temp_bed: str | None = Field(default=None, max_length=32)
+    dataset_version: str | None = Field(default=None, max_length=64, index=True)
+    dataset_generated_at: str | None = Field(default=None, max_length=64)
+    raw_json: dict[str, Any] | None = Field(
+        default=None,
+        sa_column=Column(JSON, nullable=True),
+    )
+    updated_at: datetime = Field(default_factory=utcnow, index=True)

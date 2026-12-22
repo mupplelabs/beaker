@@ -151,6 +151,11 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "literature.merge_fallback",
         "literature.web_fallback",
         "literature.web_fallback_order",
+        "filament.openfilamentdb_enabled",
+        "filament.openfilamentdb_base_url",
+        "filament.openfilamentdb_last_version",
+        "filament.openfilamentdb_last_synced_at",
+        "filament.openfilamentdb_entry_count",
         "bambu.enabled",
         "bambu.host",
         "bambu.port",
@@ -369,6 +374,18 @@ class EffectiveLiteratureConfig:
     merge_fallback: bool
     web_fallback: Literal["auto", "always", "disabled"] = "auto"
     web_fallback_order: list[str] = field(default_factory=list)
+
+
+DEFAULT_OPENFILAMENTDB_BASE_URL = "https://api.openfilamentdatabase.org/api/v1"
+
+
+@dataclass
+class EffectiveFilamentConfig:
+    openfilamentdb_enabled: bool
+    openfilamentdb_base_url: str
+    openfilamentdb_last_version: str = ""
+    openfilamentdb_last_synced_at: str = ""
+    openfilamentdb_entry_count: int = 0
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -1155,6 +1172,83 @@ class SettingsService:
 
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_literature_config(session)
+
+    @staticmethod
+    def _normalize_openfilamentdb_base_url(raw: str | None) -> str:
+        clean = (raw or "").strip().rstrip("/")
+        if not clean:
+            return DEFAULT_OPENFILAMENTDB_BASE_URL
+        if not clean.startswith(("http://", "https://")):
+            return DEFAULT_OPENFILAMENTDB_BASE_URL
+        return clean
+
+    @classmethod
+    async def get_effective_filament_config(cls, session: AsyncSession) -> EffectiveFilamentConfig:
+        rows = await cls.get_all_db_rows(session)
+        enabled = (
+            cls._coerce_bool(rows["filament.openfilamentdb_enabled"].value_json, default=False)
+            if "filament.openfilamentdb_enabled" in rows
+            else False
+        )
+        base_url = cls._normalize_openfilamentdb_base_url(
+            cls._pick_setting_str(
+                rows, ("filament.openfilamentdb_base_url",), DEFAULT_OPENFILAMENTDB_BASE_URL
+            )
+        )
+        last_version = cls._pick_setting_str(rows, ("filament.openfilamentdb_last_version",), "")
+        last_synced_at = cls._pick_setting_str(rows, ("filament.openfilamentdb_last_synced_at",), "")
+        raw_count = (
+            rows["filament.openfilamentdb_entry_count"].value_json
+            if "filament.openfilamentdb_entry_count" in rows
+            else 0
+        )
+        try:
+            entry_count = max(0, int(raw_count or 0))
+        except (TypeError, ValueError):
+            entry_count = 0
+        return EffectiveFilamentConfig(
+            openfilamentdb_enabled=enabled,
+            openfilamentdb_base_url=base_url,
+            openfilamentdb_last_version=last_version,
+            openfilamentdb_last_synced_at=last_synced_at,
+            openfilamentdb_entry_count=entry_count,
+        )
+
+    @classmethod
+    async def save_filament_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        openfilamentdb_enabled: bool = False,
+        openfilamentdb_base_url: str | None = None,
+        user_id: int | None = None,
+    ) -> EffectiveFilamentConfig:
+        updates: dict[str, Any] = {
+            "filament.openfilamentdb_enabled": bool(openfilamentdb_enabled),
+            "filament.openfilamentdb_base_url": cls._normalize_openfilamentdb_base_url(
+                openfilamentdb_base_url
+            ),
+        }
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_filament_config(session)
+
+    @classmethod
+    async def save_filament_sync_metadata(
+        cls,
+        session: AsyncSession,
+        *,
+        version: str,
+        synced_at: str,
+        entry_count: int,
+        user_id: int | None = None,
+    ) -> EffectiveFilamentConfig:
+        updates: dict[str, Any] = {
+            "filament.openfilamentdb_last_version": (version or "").strip(),
+            "filament.openfilamentdb_last_synced_at": (synced_at or "").strip(),
+            "filament.openfilamentdb_entry_count": max(0, int(entry_count)),
+        }
+        await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_effective_filament_config(session)
 
     @staticmethod
     def _coerce_bool(raw: Any, default: bool = False) -> bool:
