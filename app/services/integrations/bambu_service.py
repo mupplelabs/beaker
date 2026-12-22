@@ -33,7 +33,14 @@ from app.services.integrations._mqtt import MqttTransportError, mqtt_poll_single
 from app.services.integrations.home_assistant_service import HomeAssistantService
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SettingsService
-from plugins.filament.schema import apply_consumption, normalize_hex, normalize_material
+from plugins.filament.schema import (
+    apply_consumption,
+    format_ams_material_display,
+    normalize_hex,
+    normalize_material,
+    parse_tray_metadata,
+    resolve_color_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,8 @@ class AmsSlotStatus:
     empty: bool = True
     rfid_uid: str = ""
     material: str = ""
+    material_label: str = ""
+    tray_info_idx: str = ""
     color_hex: str = ""
     color_name: str = ""
     vendor: str = ""
@@ -75,6 +84,14 @@ class AmsSlotStatus:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    @property
+    def display_material(self) -> str:
+        return format_ams_material_display(
+            vendor=self.vendor,
+            material_label=self.material_label,
+            material=self.material,
+        )
 
 
 @dataclass
@@ -116,6 +133,8 @@ class AmsStatusSnapshot:
                         empty=bool(s.get("empty", False)),
                         rfid_uid=str(s.get("rfid_uid") or ""),
                         material=str(s.get("material") or ""),
+                        material_label=str(s.get("material_label") or s.get("sub_brand") or ""),
+                        tray_info_idx=str(s.get("tray_info_idx") or ""),
                         color_hex=str(s.get("color_hex") or ""),
                         color_name=str(s.get("color_name") or ""),
                         vendor=str(s.get("vendor") or ""),
@@ -279,9 +298,27 @@ class BambuService:
             )
             raw_type = str(tray.get("tray_type") or tray.get("material") or "").strip()
             mat = normalize_material(raw_type) or raw_type.upper()
+            raw_sub_brand = str(
+                tray.get("tray_sub_brands")
+                or tray.get("material_label")
+                or tray.get("sub_brand")
+                or ""
+            ).strip()
+            tray_info_idx = str(tray.get("tray_info_idx") or "").strip()
             hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
-            c_name = str(tray.get("tray_sub_brands") or tray.get("color_name") or "").strip()
-            vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
+            raw_vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
+            vendor, mat_label = parse_tray_metadata(
+                raw_sub_brand=raw_sub_brand,
+                raw_material=mat,
+                raw_vendor=raw_vendor,
+                tray_info_idx=tray_info_idx,
+            )
+            explicit_color_name = str(tray.get("color_name") or "").strip()
+            c_name = explicit_color_name or resolve_color_name(
+                hx,
+                sub_brand=raw_sub_brand or mat_label,
+                material=mat,
+            )
 
             remain_pct: int | None = None
             raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
@@ -334,6 +371,8 @@ class BambuService:
                     empty=is_empty,
                     rfid_uid=uid,
                     material=mat,
+                    material_label=mat_label,
+                    tray_info_idx=tray_info_idx,
                     color_hex=hx,
                     color_name=c_name,
                     vendor=vendor,
@@ -596,6 +635,7 @@ class BambuService:
                         slot_index=slot.slot,
                         rfid_uid=slot.rfid_uid,
                         material=slot.material,
+                        material_label=slot.material_label,
                         color_hex=slot.color_hex,
                         color_name=slot.color_name,
                         vendor=slot.vendor,

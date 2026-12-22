@@ -411,3 +411,137 @@ async def test_ams_accumulated_consumption_and_spool_consume_endpoint(tmp_path: 
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+def test_resolve_color_name_bambu_table_and_rgb_fallback():
+    """Hex-to-color resolution uses Bambu Lab table (context-aware) and RGB distance fallback."""
+    from plugins.filament.schema import resolve_color_name
+
+    assert resolve_color_name("#FFFFFF", sub_brand="Bambu Lab PLA Basic", material="PLA") == "Jade-Weiß"
+    assert resolve_color_name("#FFFFFF", sub_brand="Bambu Lab PETG Matte", material="PETG") == "White"
+    assert resolve_color_name("#C12E1F", sub_brand="Bambu Lab PETG HF", material="PETG") == "Rot"
+    assert resolve_color_name("#000000") == "Schwarz"
+    assert resolve_color_name("#7D6556") == "Brown"
+    # Arbitrary hex codes not in exact table fall back to nearest basic color by RGB distance
+    assert resolve_color_name("#DC2628") == "Rot"
+    assert resolve_color_name("#7C5836") == "Brown"
+    assert resolve_color_name("") == ""
+
+
+@pytest.mark.asyncio
+async def test_ams_tray_sub_brands_ui_and_create_spool_metadata(tmp_path: Path, monkeypatch):
+    """Parse tray_sub_brands & tray_info_idx, render full labels in UI, and copy metadata on Create Spool."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        payload = {
+            "print": {
+                "gcode_state": "IDLE",
+                "ams": {
+                    "ams": [
+                        {
+                            "id": "0",
+                            "tray": [
+                                {
+                                    "id": "0",
+                                    "tag_uid": "AA11BB22CC33",
+                                    "tray_type": "PETG",
+                                    "tray_sub_brands": "Bambu Lab PETG Matte",
+                                    "tray_info_idx": "GFG01",
+                                    "tray_color": "FFFFFFFF",
+                                    "remain": 85,
+                                },
+                                {
+                                    "id": "1",
+                                    "tag_uid": "DD44EE55FF66",
+                                    "tray_type": "PETG",
+                                    "tray_sub_brands": "Bambu Lab PETG HF",
+                                    "tray_info_idx": "GFG02",
+                                    "tray_color": "C12E1FFF",
+                                    "remain": 70,
+                                },
+                                {
+                                    "id": "2",
+                                    "tray_type": "PLA",
+                                    "tray_sub_brands": "SUNLU Wood PLA",
+                                    "tray_color": "7C5836FF",
+                                    "remain": 60,
+                                },
+                                {
+                                    "id": "3",
+                                    "tag_uid": "1122AABB3344",
+                                    "tray_type": "PLA",
+                                    "tray_sub_brands": "Bambu Lab PLA Basic",
+                                    "tray_info_idx": "GFA00",
+                                    "tray_color": "FFFFFFFF",
+                                    "remain": 95,
+                                },
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+
+        async with factory() as session:
+            snapshot = await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            assert snapshot.slots[0].vendor == "Bambu Lab"
+            assert snapshot.slots[0].material_label == "PETG Matte"
+            assert snapshot.slots[0].tray_info_idx == "GFG01"
+            assert snapshot.slots[0].color_name == "White"
+            assert snapshot.slots[0].display_material == "Bambu Lab PETG Matte"
+
+            assert snapshot.slots[1].display_material == "Bambu Lab PETG HF"
+            assert snapshot.slots[1].color_name == "Rot"
+
+            assert snapshot.slots[2].vendor == "SUNLU"
+            assert snapshot.slots[2].material_label == "Wood PLA"
+            assert snapshot.slots[2].display_material == "SUNLU Wood PLA"
+            assert snapshot.slots[2].color_name == "Brown"
+
+            assert snapshot.slots[3].vendor == "Bambu Lab"
+            assert snapshot.slots[3].material_label == "PLA Basic"
+            assert snapshot.slots[3].display_material == "Bambu Lab PLA Basic"
+            assert snapshot.slots[3].color_name == "Jade-Weiß"
+
+            evts = (
+                await session.execute(select(AmsEventQueue).order_by(AmsEventQueue.slot_index.asc()))
+            ).scalars().all()
+            assert len(evts) == 4
+            assert evts[0].material_label == "PETG Matte"
+            assert evts[0].color_name == "White"
+            assert evts[3].material_label == "PLA Basic"
+            assert evts[3].color_name == "Jade-Weiß"
+            slot4_evt_id = evts[3].id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            admin_resp = await client.get("/admin?tab=hardware")
+            assert admin_resp.status_code == 200
+            assert "Bambu Lab PETG Matte" in admin_resp.text
+            assert "Bambu Lab PETG HF" in admin_resp.text
+            assert "SUNLU Wood PLA" in admin_resp.text
+            assert "Bambu Lab PLA Basic" in admin_resp.text
+            assert "Jade-Weiß" in admin_resp.text
+            assert "RFID: 1122AABB3344" in admin_resp.text
+
+            create_resp = await client.post(
+                f"/admin/integrations/bambu/queue/{slot4_evt_id}/create",
+                data={"initial_weight_g": "1000.0"},
+                headers={"HX-Request": "true"},
+            )
+            assert create_resp.status_code == 200
+
+        async with factory() as session:
+            updated_evt = await session.get(AmsEventQueue, slot4_evt_id)
+            assert updated_evt is not None
+            assert updated_evt.matched_item_id is not None
+            created_item = await session.get(Item, updated_evt.matched_item_id)
+            assert created_item is not None
+            attrs = created_item.attributes or {}
+            assert attrs.get("vendor") == "Bambu Lab"
+            assert attrs.get("material") == "PLA"
+            assert attrs.get("material_label") == "PLA Basic"
+            assert attrs.get("color_name") == "Jade-Weiß"
+            assert attrs.get("color_hex") == "#FFFFFF"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

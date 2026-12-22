@@ -248,21 +248,22 @@
         <span class="settings-row-title">AMS Overview (Slots 1–4 · {{ bambu_ams_snapshot.gcode_state }})</span>
         <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ bambu_ams_snapshot.serial }}</span>
       </div>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;">
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px;">
         {% for slot in bambu_ams_snapshot.slots %}
           <div style="padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-elevated); font-size: 0.8rem;">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
               <strong class="mono">Slot {{ slot.slot }}</strong>
-              {% if not slot.empty %}
-                <span style="display: inline-flex; align-items: center; gap: 5px;">
-                  {% if slot.color_hex %}<span class="color-dot" style="background: {{ slot.color_hex }};"></span>{% endif %}
-                  <span class="mono">{{ slot.material or "?" }}</span>
-                </span>
-              {% else %}
+              {% if slot.empty %}
                 <span style="color: var(--text-secondary);">Empty</span>
               {% endif %}
             </div>
             {% if not slot.empty %}
+              <div style="display: flex; align-items: center; gap: 5px; margin-bottom: 3px; line-height: 1.3;">
+                {% if slot.color_hex %}<span class="color-dot" style="background: {{ slot.color_hex }}; flex-shrink: 0;"></span>{% endif %}
+                <span>
+                  <strong>{{ slot.display_material }}</strong>{% if slot.color_name %} <span style="color: var(--text-secondary);">· {{ slot.color_name }}</span>{% endif %}
+                </span>
+              </div>
               <div class="mono" style="font-size: 0.76rem; color: var(--text-secondary);">
                 {% if slot.current_net_g is not none %}
                   {{ slot.current_net_g | round(1) }} g
@@ -370,9 +371,16 @@
           {% for evt in ams_pending_events %}
             <tr data-testid="ams-queue-row-{{ evt.id }}">
               <td>
-                <div style="display: flex; align-items: center; gap: 6px;">
-                  {% if evt.color_hex %}<span class="color-dot" style="background: {{ evt.color_hex }};"></span>{% endif %}
-                  <strong>{{ evt.vendor or '' }} {{ evt.material or 'Unknown' }}</strong>
+                {% set evt_mat = evt.material_label or evt.material or 'Unknown' %}
+                {% if evt.vendor and evt.vendor.lower() not in evt_mat.lower() %}
+                  {% set evt_full_mat = evt.vendor ~ ' ' ~ evt_mat %}
+                {% else %}
+                  {% set evt_full_mat = evt_mat %}
+                {% endif %}
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  {% if evt.color_hex %}<span class="color-dot" style="background: {{ evt.color_hex }}; flex-shrink: 0;"></span>{% endif %}
+                  <strong>{{ evt_full_mat }}</strong>
+                  {% if evt.color_name %}<span style="color: var(--text-secondary);">· {{ evt.color_name }}</span>{% endif %}
                 </div>
                 {% if evt.rfid_uid %}
                   <div class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">RFID: {{ evt.rfid_uid }}</div>

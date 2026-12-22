@@ -417,6 +417,7 @@ async def create_spool_from_ams_slot(
             slot_index=slot_index,
             rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
             material=(slot_obj.material or None) if slot_obj else None,
+            material_label=(slot_obj.material_label or None) if slot_obj else None,
             color_hex=(slot_obj.color_hex or None) if slot_obj else None,
             color_name=(slot_obj.color_name or None) if slot_obj else None,
             vendor=(slot_obj.vendor or None) if slot_obj else None,

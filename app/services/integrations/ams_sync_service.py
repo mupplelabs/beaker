@@ -24,7 +24,13 @@ from app.models.entities import utcnow
 from app.services.filament_service import FilamentService
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SettingsService
-from plugins.filament.schema import apply_consumption, normalize_hex, normalize_material
+from plugins.filament.schema import (
+    apply_consumption,
+    format_ams_material_display,
+    normalize_hex,
+    normalize_material,
+    resolve_color_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -347,28 +353,40 @@ class AmsSyncService:
         consumed_g: float,
         user_id: int,
         auto_created: bool,
+        material_label: str | None = None,
     ) -> Item:
         ams_loc = await cls.ensure_ams_slot_location(session, printer_id, slot_index)
         assert ams_loc.id is not None
 
-        mat_label = material or "Filament"
-        color_label = color_name or color_hex or ""
-        parts = [p for p in (vendor, mat_label, color_label) if p]
-        name = " ".join(parts).strip() or f"AMS {mat_label} (Slot {slot_index})"
+        mat_base = material or "Filament"
+        resolved_color = (color_name or "").strip() or (
+            resolve_color_name(color_hex, sub_brand=material_label, material=material)
+            if color_hex
+            else ""
+        )
+        display_mat = format_ams_material_display(
+            vendor=vendor,
+            material_label=material_label,
+            material=mat_base,
+        )
+        color_label = resolved_color or color_hex or ""
+        name = f"{display_mat} {color_label}".strip() or f"AMS {mat_base} (Slot {slot_index})"
 
         start_g = max(0.0, round(float(initial_weight_g), 1))
         attrs: dict[str, Any] = {
-            "material": mat_label,
+            "material": mat_base,
             "net_weight_g": start_g,
             "spool_capacity_g": start_g,
             "ams_slot": int(slot_index),
             "ams_printer_id": printer_id or "default",
             "ams_location_id": ams_loc.id,
         }
+        if material_label:
+            attrs["material_label"] = material_label
         if color_hex:
             attrs["color_hex"] = color_hex
-        if color_name:
-            attrs["color_name"] = color_name
+        if resolved_color:
+            attrs["color_name"] = resolved_color
         if vendor:
             attrs["vendor"] = vendor
         if rfid_uid:
@@ -419,11 +437,18 @@ class AmsSyncService:
         consumed_g: float,
         mode: str,
         user_id: int,
+        material_label: str = "",
     ) -> tuple[AmsEventQueue, Item | None]:
         now = utcnow()
         clean_uid = _clean_uid(rfid_uid) or None
         clean_mat = _norm_opt(normalize_material(material) or material, upper=True)
+        clean_mat_label = _norm_opt(material_label)
         clean_hex = _norm_opt(normalize_hex(color_hex) or color_hex, upper=True)
+        clean_color_name = _norm_opt(color_name) or (
+            resolve_color_name(clean_hex, sub_brand=clean_mat_label, material=clean_mat)
+            if clean_hex
+            else None
+        )
         clean_vendor = _norm_opt(vendor)
 
         if mode == "auto_create":
@@ -433,8 +458,9 @@ class AmsSyncService:
                 slot_index=slot_index,
                 rfid_uid=clean_uid,
                 material=clean_mat,
+                material_label=clean_mat_label,
                 color_hex=clean_hex,
-                color_name=_norm_opt(color_name),
+                color_name=clean_color_name,
                 vendor=clean_vendor,
                 initial_weight_g=spool_capacity_g or DEFAULT_INITIAL_SPOOL_G,
                 consumed_g=consumed_g,
@@ -448,7 +474,9 @@ class AmsSyncService:
                 last_slot_index=int(slot_index),
                 rfid_uid=clean_uid,
                 material=clean_mat,
+                material_label=clean_mat_label,
                 color_hex=clean_hex,
+                color_name=clean_color_name,
                 vendor=clean_vendor,
                 event_type="unknown_spool",
                 status="auto_created",
@@ -479,8 +507,12 @@ class AmsSyncService:
             existing.last_slot_index = int(slot_index)
             if not existing.material and clean_mat:
                 existing.material = clean_mat
+            if not existing.material_label and clean_mat_label:
+                existing.material_label = clean_mat_label
             if not existing.color_hex and clean_hex:
                 existing.color_hex = clean_hex
+            if not existing.color_name and clean_color_name:
+                existing.color_name = clean_color_name
             if not existing.vendor and clean_vendor:
                 existing.vendor = clean_vendor
             if consumed_g > 0:
@@ -498,7 +530,9 @@ class AmsSyncService:
             last_slot_index=int(slot_index),
             rfid_uid=clean_uid,
             material=clean_mat,
+            material_label=clean_mat_label,
             color_hex=clean_hex,
+            color_name=clean_color_name,
             vendor=clean_vendor,
             event_type="unknown_spool",
             status="pending",
@@ -553,8 +587,9 @@ class AmsSyncService:
             slot_index=slot_idx,
             rfid_uid=entry.rfid_uid,
             material=entry.material,
+            material_label=entry.material_label,
             color_hex=entry.color_hex,
-            color_name=None,
+            color_name=entry.color_name,
             vendor=entry.vendor,
             initial_weight_g=initial_weight_g,
             consumed_g=consumed,

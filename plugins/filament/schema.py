@@ -71,6 +71,173 @@ def normalize_hex(raw: str | None) -> str | None:
     return "#" + v.upper()
 
 
+# --------------------------------------------------------------------------- Color & Bambu metadata helpers
+_BAMBU_COLOR_HEX_MAP: dict[str, str] = {
+    "#FFFFFF": "White",
+    "#F4F4F4": "Ivory White",
+    "#E8E8E8": "Ivory White",
+    "#D9D9D9": "Light Gray",
+    "#000000": "Schwarz",
+    "#101010": "Schwarz",
+    "#161616": "Schwarz",
+    "#1B1B1B": "Schwarz",
+    "#8E9089": "Gray",
+    "#808080": "Gray",
+    "#A6A9AA": "Silver",
+    "#C0C0C0": "Silver",
+    "#C12E1F": "Rot",
+    "#DE4343": "Rot",
+    "#FF0000": "Rot",
+    "#D32F2F": "Rot",
+    "#B71C1C": "Rot",
+    "#00AE42": "Bambu Green",
+    "#008000": "Green",
+    "#3F8E43": "Green",
+    "#61C680": "Green",
+    "#0A2989": "Blue",
+    "#0056B8": "Blue",
+    "#0000FF": "Blue",
+    "#1565C0": "Blue",
+    "#0086D6": "Cyan",
+    "#00B0F0": "Cyan",
+    "#FF6A13": "Orange",
+    "#FF5500": "Orange",
+    "#F98C36": "Orange",
+    "#F4EE2A": "Yellow",
+    "#FFF144": "Yellow",
+    "#FFD700": "Yellow",
+    "#FFFF00": "Yellow",
+    "#5E43B7": "Purple",
+    "#800080": "Purple",
+    "#9565C4": "Purple",
+    "#E8AFCF": "Pink",
+    "#F55A74": "Pink",
+    "#FF69B4": "Pink",
+    "#7D6556": "Brown",
+    "#8D6E63": "Brown",
+    "#6D4C41": "Brown",
+    "#9D7856": "Brown",
+    "#8B5A2B": "Brown",
+    "#E4BD68": "Gold",
+    "#D4AF37": "Gold",
+    "#E8DBB7": "Beige",
+    "#F5F5DC": "Beige",
+}
+
+_BASIC_COLOR_PALETTE: tuple[tuple[tuple[int, int, int], str], ...] = (
+    ((255, 255, 255), "White"),
+    ((0, 0, 0), "Schwarz"),
+    ((128, 128, 128), "Gray"),
+    ((220, 38, 38), "Rot"),
+    ((22, 163, 74), "Green"),
+    ((37, 99, 235), "Blue"),
+    ((6, 182, 212), "Cyan"),
+    ((234, 179, 8), "Yellow"),
+    ((249, 115, 22), "Orange"),
+    ((147, 51, 234), "Purple"),
+    ((236, 72, 153), "Pink"),
+    ((139, 90, 43), "Brown"),
+    ((210, 180, 140), "Beige"),
+)
+
+_KNOWN_FILAMENT_VENDORS: tuple[str, ...] = (
+    "Bambu Lab",
+    "Bambu",
+    "Prusament",
+    "Polymaker",
+    "SUNLU",
+    "eSUN",
+    "Overture",
+    "Elegoo",
+    "Creality",
+    "Anycubic",
+    "Hatchbox",
+    "Eryone",
+    "3DJake",
+)
+
+
+def resolve_color_name(
+    color_hex: str | None,
+    sub_brand: str | None = None,
+    material: str | None = None,
+) -> str:
+    """Resolve a hex color to a human-readable color name (Bambu Lab table + RGB distance fallback)."""
+    hx = normalize_hex(color_hex)
+    if not hx:
+        return ""
+    ctx = f"{sub_brand or ''} {material or ''}".lower()
+    if hx == "#FFFFFF" and "bambu" in ctx and "pla" in ctx and "matte" not in ctx:
+        return "Jade-Weiß"
+    if hx in _BAMBU_COLOR_HEX_MAP:
+        return _BAMBU_COLOR_HEX_MAP[hx]
+
+    r = int(hx[1:3], 16)
+    g = int(hx[3:5], 16)
+    b = int(hx[5:7], 16)
+    best_name = "Gray"
+    best_dist = float("inf")
+    for (pr, pg, pb), name in _BASIC_COLOR_PALETTE:
+        dist = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
+        if dist < best_dist:
+            best_dist = dist
+            best_name = name
+    return best_name
+
+
+def parse_tray_metadata(
+    *,
+    raw_sub_brand: str | None = None,
+    raw_material: str | None = None,
+    raw_vendor: str | None = None,
+    tray_info_idx: str | None = None,
+) -> tuple[str, str]:
+    """Extract (vendor, material_label) from Bambu AMS tray_sub_brands / vendor / tray_info_idx."""
+    sub = (raw_sub_brand or "").strip()
+    vendor = (raw_vendor or "").strip()
+    idx = (tray_info_idx or "").strip().upper()
+
+    matched_brand = ""
+    mat_label = sub
+    if sub:
+        sub_low = sub.lower()
+        for brand in _KNOWN_FILAMENT_VENDORS:
+            prefix = brand.lower() + " "
+            if sub_low.startswith(prefix):
+                matched_brand = brand
+                mat_label = sub[len(brand) :].strip()
+                break
+
+    if not vendor:
+        if matched_brand:
+            vendor = matched_brand
+        elif idx.startswith("GF"):
+            vendor = "Bambu Lab"
+
+    if not mat_label and raw_material:
+        mat_label = (raw_material or "").strip()
+
+    return vendor, mat_label
+
+
+def format_ams_material_display(
+    vendor: str | None = None,
+    material_label: str | None = None,
+    material: str | None = None,
+) -> str:
+    """Format full material display string without duplicating vendor names."""
+    v = (vendor or "").strip()
+    ml = (material_label or "").strip()
+    m = (material or "").strip()
+    if ml:
+        if v and v.lower() not in ml.lower():
+            return f"{v} {ml}"
+        return ml
+    if v and m:
+        return f"{v} {m}"
+    return m or v or "Unknown"
+
+
 # --------------------------------------------------------------------------- EAN
 def is_valid_ean(code: str) -> bool:
     digits = re.sub(r"\D", "", code or "")
