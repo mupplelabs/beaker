@@ -7,12 +7,6 @@
     <h1>{{ t("inventory.heading") }}</h1>
     <p class="page-subtitle hide-on-mobile">{{ t("inventory.subheading") }}</p>
   </div>
-  {% if selected_domain == "filament" and can("item:create") %}
-    <a href="/items/capture?domain=filament&tab=ams" class="btn" data-testid="inventory-filament-ams-link">
-      {{ icon("spool", size=15) }}
-      <span>Bambu AMS</span>
-    </a>
-  {% endif %}
 </div>
 
 <!-- =========================================================================
@@ -201,6 +195,12 @@
     </div>
   </form>
 </section>
+
+{% if selected_domain == "filament" and bambu_ams_enabled %}
+<section class="inventory-ams-section" data-testid="inventory-filament-ams-section" style="margin-bottom: 18px;">
+  {% include "partials/_ams_spool_panel.html" %}
+</section>
+{% endif %}
 
 <section id="inventory-table-stage" aria-live="polite"
   hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"

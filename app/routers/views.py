@@ -1105,6 +1105,28 @@ async def inventory_master_view(
         t_domain,
     )
 
+    bambu_ams_enabled = False
+    bambu_cfg = None
+    bambu_ams_snapshot = None
+    ams_pending_events: list[Any] = []
+    ams_filament_spools: list[Any] = []
+    if (
+        clean_domain == "filament"
+        and await SettingsService.is_plugin_enabled(session, "filament")
+        and current_user.can_access_plugin("filament")
+    ):
+        bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+        bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
+        if bambu_ams_enabled:
+            from app.services.integrations.ams_sync_service import AmsSyncService
+            from app.services.integrations.bambu_service import BambuService
+
+            bambu_ams_snapshot = await BambuService.get_last_ams_snapshot(
+                session, include_when_disabled=False
+            )
+            ams_pending_events = await AmsSyncService.list_pending_events(session)
+            ams_filament_spools = await AmsSyncService.list_filament_spools(session)
+
     ctx = await _base_context(
         request,
         session,
@@ -1122,6 +1144,11 @@ async def inventory_master_view(
         selected_category_id=cat_int,
         selected_location_id=loc_int,
         low_only=only_low,
+        bambu_ams_enabled=bambu_ams_enabled,
+        bambu_cfg=bambu_cfg,
+        bambu_ams_snapshot=bambu_ams_snapshot,
+        ams_pending_events=ams_pending_events,
+        ams_filament_spools=ams_filament_spools,
     )
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-table-stage":
         return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
@@ -1434,13 +1461,14 @@ async def capture_item_view(
     t_fn = i18n.make_translator(locale)
 
     req_tab = (tab or "").strip().lower()
+    req_dom_raw = (domain or plugin_type or "").strip().lower()
     explicit_location_id = location_id
     job = (
         await AiJobService.get_or_restore_job(session, job_id.strip(), current_user.id)
         if job_id.strip()
         else (
             None
-            if req_tab == "ams"
+            if req_tab == "ams" or req_dom_raw in {"filament", "literature"}
             else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
         )
     )
@@ -1487,14 +1515,21 @@ async def capture_item_view(
     }
     if await SettingsService.is_plugin_enabled(session, "filament") and current_user.can_access_plugin("filament"):
         from app.services.integrations.ams_sync_service import AmsSyncService
-        from app.services.integrations.bambu_service import BambuService
 
-        extra_review_ctx["bambu_cfg"] = await SettingsService.get_effective_bambu_config(session)
-        extra_review_ctx["bambu_ams_snapshot"] = await BambuService.get_last_ams_snapshot(
-            session, include_when_disabled=True
-        )
-        extra_review_ctx["ams_pending_events"] = await AmsSyncService.list_pending_events(session)
-        extra_review_ctx["ams_filament_spools"] = await AmsSyncService.list_filament_spools(session)
+        bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+        bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
+        extra_review_ctx["bambu_cfg"] = bambu_cfg
+        extra_review_ctx["bambu_ams_enabled"] = bambu_ams_enabled
+        if bambu_ams_enabled:
+            pending_events = await AmsSyncService.list_pending_events(session)
+            extra_review_ctx["ams_pending_events"] = pending_events
+            extra_review_ctx["pending_ams_spools"] = len(pending_events)
+        else:
+            extra_review_ctx["ams_pending_events"] = []
+            extra_review_ctx["pending_ams_spools"] = 0
+    else:
+        extra_review_ctx["bambu_ams_enabled"] = False
+        extra_review_ctx["pending_ams_spools"] = 0
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
     elif error == "invalid_image":

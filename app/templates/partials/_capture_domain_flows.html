@@ -14,45 +14,24 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
 {% include "partials/location_picker.html" %}
 {% endmacro %}
 
-<!-- ===================== Filament: spool capture (no LLM) + Bambu AMS ===================== -->
+<!-- ===================== Filament: spool capture (no LLM) ===================== -->
 <div data-domain-section="filament" data-testid="capture-filament-section" x-show="captureDomain === 'filament'" {% if
-  eff_dom !='filament' %}style="display: none;" {% endif %}
-  x-data="{ filamentSubTab: '{{ 'ams' if (capture_tab is defined and capture_tab == 'ams') else 'scan' }}' }">
-  <div class="segmented-pills" role="tablist" aria-label="Filament capture mode" style="margin-bottom: 12px;">
-    <button
-      type="button"
-      role="tab"
-      class="segmented-pill"
-      :class="filamentSubTab === 'scan' ? 'is-active' : ''"
-      :aria-selected="(filamentSubTab === 'scan').toString()"
-      @click="filamentSubTab = 'scan'"
-      data-testid="filament-subtab-scan"
-    >
-      {{ icon("scan", size=14) }}
-      <span>{{ t("plugins.filament.capture.scan_title") }}</span>
-    </button>
-    <button
-      type="button"
-      role="tab"
-      class="segmented-pill"
-      :class="filamentSubTab === 'ams' ? 'is-active' : ''"
-      :aria-selected="(filamentSubTab === 'ams').toString()"
-      @click="filamentSubTab = 'ams'"
-      data-testid="filament-subtab-ams"
-    >
-      {{ icon("spool", size=14) }}
-      <span>Bambu AMS</span>
-      {% if ams_pending_events is defined and ams_pending_events %}
-        <span class="badge badge-warn" style="margin-inline-start: 4px;">{{ ams_pending_events | length }}</span>
-      {% endif %}
-    </button>
-  </div>
+  eff_dom !='filament' %}style="display: none;" {% endif %}>
+  {% if bambu_ams_enabled and pending_ams_spools is defined and pending_ams_spools > 0 %}
+    <div class="alert-banner alert-banner-amber" role="status" data-testid="capture-ams-pending-banner" style="margin-bottom: 12px;">
+      <div class="alert-banner-content" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; width: 100%;">
+        <span style="display: inline-flex; align-items: center; gap: 6px;">
+          {{ icon("spool", size=15) }}
+          <span><strong>{{ pending_ams_spools }}</strong> unbekannte Spule{{ '' if pending_ams_spools == 1 else 'n' }} im Bambu AMS erkannt.</span>
+        </span>
+        <a href="/inventory?domain=filament" class="btn btn-sm" data-testid="capture-ams-inventory-link">
+          Inventory → Filaments
+        </a>
+      </div>
+    </div>
+  {% endif %}
 
-  <div x-show="filamentSubTab === 'ams'" {% if not (capture_tab is defined and capture_tab == 'ams') %}x-cloak{% endif %} data-testid="filament-ams-tab-pane">
-    {% include "partials/_ams_spool_panel.html" %}
-  </div>
-
-  <div x-data="filamentCapture()" class="capture-domain-flow" x-show="filamentSubTab === 'scan'" {% if capture_tab is defined and capture_tab == 'ams' %}x-cloak{% endif %}>
+  <div x-data="filamentCapture()" class="capture-domain-flow">
     <div class="capture-domain-flow-step">
       <div class="capture-domain-flow-label">1 · {{ t("plugins.filament.capture.scan_title") }}</div>
       <div class="field-group" style="margin-block-end: 10px;">

@@ -98,6 +98,136 @@ async def test_ams_debounce_and_queue_event_creation(tmp_path: Path, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_ams_known_spool_rfid_sync_and_unload_restore(tmp_path: Path, monkeypatch):
     """(b) Known spool matched by rfid_uid moves to virtual Bambu AMS Slot location and restores on unload."""
     app, factory = await _setup_app(tmp_path, monkeypatch)
@@ -167,6 +297,136 @@ async def test_ams_known_spool_rfid_sync_and_unload_restore(tmp_path: Path, monk
 
 
 @pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_ams_review_queue_vs_auto_create_mode(tmp_path: Path, monkeypatch):
     """(c) Admin setting switches unknown spool handling between review_queue and auto_create."""
     app, factory = await _setup_app(tmp_path, monkeypatch)
@@ -226,6 +486,136 @@ async def test_ams_review_queue_vs_auto_create_mode(tmp_path: Path, monkeypatch)
             evt = (await session.execute(select(AmsEventQueue))).scalar_one()
             assert evt.status == "auto_created"
             assert evt.matched_item_id == created_item.id
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -310,6 +700,136 @@ async def test_ams_upsert_aggregation_with_and_without_rfid(tmp_path: Path, monk
             assert len(no_rfid_rows) == 1
             assert no_rfid_rows[0].seen_count == 2
             assert no_rfid_rows[0].last_slot_index == 4
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -408,6 +928,136 @@ async def test_ams_accumulated_consumption_and_spool_consume_endpoint(tmp_path: 
             ).scalars().all()
             assert len(txs) >= 2
             assert txs[-1].delta == pytest.approx(-750.0)
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -514,13 +1164,19 @@ async def test_ams_tray_sub_brands_ui_and_create_spool_metadata(tmp_path: Path, 
             assert evts[3].material_label == "PLA Basic"
             assert evts[3].color_name == "Jade White"
             slot4_evt_id = evts[3].id
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90"},
+                user_id=1,
+            )
+            await session.commit()
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             admin_resp = await client.get("/admin?tab=hardware")
             assert admin_resp.status_code == 200
             assert "AMS Overview (Slots 1–4" not in admin_resp.text
 
-            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            cap_resp = await client.get("/inventory?domain=filament")
             assert cap_resp.status_code == 200
             assert "Bambu Lab PETG Matte" in cap_resp.text
             assert "Bambu Lab PETG HF" in cap_resp.text
@@ -548,6 +1204,136 @@ async def test_ams_tray_sub_brands_ui_and_create_spool_metadata(tmp_path: Path, 
             assert attrs.get("material_label") == "PLA Basic"
             assert attrs.get("color_name") == "Jade White"
             assert attrs.get("color_hex") == "#FFFFFF"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -644,9 +1430,15 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             assert evt.color_name == "#123456"
             assert (evt.metadata_json or {}).get("drying_temp") == 65
             assert (evt.metadata_json or {}).get("drying_time") == 8
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90"},
+                user_id=1,
+            )
+            await session.commit()
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            cap_resp = await client.get("/inventory?domain=filament")
             assert cap_resp.status_code == 200
             assert "Bambu Lab PETG HF" in cap_resp.text
             assert "#123456" in cap_resp.text
@@ -685,6 +1477,136 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             assert attrs.get("bed_temp") == 70
             assert attrs.get("drying_temp") == 65
             assert attrs.get("drying_time") == 8
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -743,6 +1665,136 @@ async def test_third_party_spool_no_auto_create_and_suggestion_only(tmp_path: Pa
             assert evt.rfid_uid is None
             assert (evt.metadata_json or {}).get("suggested_vendor") == "Generic"
             assert (evt.metadata_json or {}).get("suggested_color_name") == "Bambu Green"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -879,6 +1931,136 @@ async def test_ams_queue_upsert_refreshes_fallback_color_and_preserves_user_colo
 
 
 @pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypatch):
     """AMS Overview & Queue show 'Import Spool', 'New RFID' badge, and hide Link dropdown behind toggle only for RFID spools."""
     app, factory = await _setup_app(tmp_path, monkeypatch)
@@ -893,7 +2075,11 @@ async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypa
             )
             await SettingsService.update_many(
                 session,
-                {"bambu.enabled": True, "bambu.unknown_spool_mode": "review_queue"},
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.90",
+                    "bambu.unknown_spool_mode": "review_queue",
+                },
                 user_id=1,
             )
             payload = {
@@ -932,18 +2118,153 @@ async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypa
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get("/items/capture?domain=filament&tab=ams")
+            resp = await client.get("/inventory?domain=filament")
             assert resp.status_code == 200
             html = resp.text
             assert "Create Spool" not in html
-            assert "Import Spool" in html
-            assert "New RFID" in html
+            assert "Import" in html
             assert "Link existing…" in html
-            # Slot 1 has RFID -> toggle present
+            # Both unknown slots hide Link existing… behind the … menu & toggle
             assert 'data-testid="ams-slot-link-toggle-1"' in html
-            # Slot 2 has NO RFID -> no toggle, direct Link select
-            assert 'data-testid="ams-slot-link-toggle-2"' not in html
+            assert 'data-testid="ams-slot-link-toggle-2"' in html
             assert 'id="ams-slot-link-item-2"' in html
+            # Inserted unknown spools are not duplicated in the queue table below
+            assert 'data-testid="ams-event-queue-card"' in html
+            assert "0 nicht eingelegte unbekannte Spulen" in html
+            assert 'data-testid="ams-event-queue-table"' not in html
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html
+            assert "Erweiterte Optionen" in html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()
@@ -1051,6 +2372,136 @@ async def test_bambu_v2_3_alt_hex_lookup_and_preserves_reported_color_hex(tmp_pa
 
 
 @pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
 async def test_ams_queue_upsert_color_refresh_and_full_item_persistence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -1096,6 +2547,11 @@ async def test_ams_queue_upsert_color_refresh_and_full_item_persistence(
                 metadata_json={"color_is_fallback": False},
             )
             session.add(stale_evt)
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90"},
+                user_id=1,
+            )
             await session.commit()
 
         # 2. Re-see the same RFID spool with 70% remain, bed_temp, drying_temp/time -> upsert updates to "Jade White"
@@ -1138,21 +2594,25 @@ async def test_ams_queue_upsert_color_refresh_and_full_item_persistence(
             evt_id = evt.id
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            # Verify /inventory?domain=filament links to /items/capture?domain=filament&tab=ams
+            # Verify /inventory?domain=filament renders AMS-A with positive ~700 / 1000 g (70%) and Jade White
             inv_resp = await client.get("/inventory?domain=filament")
             assert inv_resp.status_code == 200
-            assert "/items/capture?domain=filament&amp;tab=ams" in inv_resp.text or "/items/capture?domain=filament&tab=ams" in inv_resp.text
+            assert "AMS-A" in inv_resp.text
+            assert "Jade White" in inv_resp.text
+            assert "-700 g" not in inv_resp.text
+            assert "700 / 1000 g" in inv_resp.text
+            assert "70%" in inv_resp.text
 
-            # Verify /items/capture?domain=filament&tab=ams renders positive ~700 g / 1000 g (70%) and Jade White
-            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            # Verify /items/capture?domain=filament has no Bambu AMS sub-tab, but shows the compact banner
+            cap_resp = await client.get("/items/capture?domain=filament")
             assert cap_resp.status_code == 200
-            assert "Jade White" in cap_resp.text
-            assert "-700 g" not in cap_resp.text
-            assert "700 g / 1000 g (70%)" in cap_resp.text
+            assert 'data-testid="filament-subtab-ams"' not in cap_resp.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_resp.text
+            assert "/inventory?domain=filament" in cap_resp.text
 
-            # Import spool from queue with source=capture
+            # Import spool from queue with source=inventory
             create_resp = await client.post(
-                f"/admin/integrations/bambu/queue/{evt_id}/create?source=capture",
+                f"/admin/integrations/bambu/queue/{evt_id}/create?source=inventory",
                 data={},
                 headers={"HX-Request": "true"},
             )
@@ -1183,6 +2643,136 @@ async def test_ams_queue_upsert_color_refresh_and_full_item_persistence(
             assert "CE60769D00000100" in detail_resp.text
             assert "55 °C / 8h" in detail_resp.text
             assert "Slot 1" in detail_resp.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_gating_disabled_vs_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify bambu_ams_enabled=False hides all AMS/Queue/Banner UI and bambu_ams_enabled=True renders filtered AMS-A + Queue + Banner."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # Seed a pending unloaded spool event + an active AMS snapshot with a different RFID
+        async with factory() as session:
+            session.add(
+                AmsEventQueue(
+                    printer_id="01P00A39120001",
+                    slot_index=4,
+                    last_printer_id="01P00A39120001",
+                    last_slot_index=4,
+                    rfid_uid="UNLOADED998877",
+                    material="PETG",
+                    material_label="Bambu PETG HF",
+                    color_hex="#114488",
+                    color_name="Dark Blue",
+                    vendor="Bambu Lab",
+                    event_type="unknown_spool",
+                    status="pending",
+                    seen_count=2,
+                    metadata_json={"nominal_weight_g": 1000, "remain_pct": 65},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": False, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. Disabled (enabled=False, host="")
+            inv_off = await client.get("/inventory?domain=filament")
+            assert inv_off.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_off.text
+            assert 'data-testid="ams-overview-card"' not in inv_off.text
+            assert 'data-testid="ams-event-queue-card"' not in inv_off.text
+
+            cap_off = await client.get("/items/capture?domain=filament")
+            assert cap_off.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_off.text
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_off.text
+
+        # 2. Still disabled when enabled=True but host is empty
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": ""},
+                user_id=1,
+            )
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_no_host = await client.get("/inventory?domain=filament")
+            assert inv_no_host.status_code == 200
+            assert 'data-testid="capture-ams-panel"' not in inv_no_host.text
+            cap_no_host = await client.get("/items/capture?domain=filament")
+            assert cap_no_host.status_code == 200
+            assert 'data-testid="capture-ams-pending-banner"' not in cap_no_host.text
+
+        # 3. Enabled (enabled=True and host set) + process an active slot event
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.host": "192.168.1.90", "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "serial": "01P00A39120001",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDD11223344",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 80,
+                                        "tray_weight": "1000",
+                                        "nozzle_temp_min": "190",
+                                        "nozzle_temp_max": "230",
+                                        "bed_temp": "55",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            inv_on = await client.get("/inventory?domain=filament")
+            assert inv_on.status_code == 200
+            html_on = inv_on.text
+            assert 'data-testid="capture-ams-panel"' in html_on
+            assert "AMS-A" in html_on
+            assert 'data-testid="ams-slots-grid"' in html_on
+            assert 'data-testid="ams-event-queue-card"' in html_on
+            assert 'data-testid="ams-event-queue-table"' in html_on
+            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            assert "Dark Blue" in html_on
+            assert "AABBCCDD11223344" in html_on
+            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            # Drawer has collapsed Erweiterte Optionen
+            assert 'data-testid="ams-drawer-advanced-options"' in html_on
+            assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
+
+            # Capture page has no sub-tab, but shows the compact banner
+            cap_on = await client.get("/items/capture?domain=filament")
+            assert cap_on.status_code == 200
+            assert 'data-testid="filament-subtab-ams"' not in cap_on.text
+            assert 'data-testid="capture-ams-pending-banner"' in cap_on.text
+            assert 'href="/inventory?domain=filament"' in cap_on.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()

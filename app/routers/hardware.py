@@ -200,7 +200,7 @@ async def save_bambu_settings(
 
 
 def _wants_capture_ams_panel(request: Request, source: str = "") -> bool:
-    if (source or "").strip().lower() == "capture":
+    if (source or "").strip().lower() in {"capture", "inventory"}:
         return True
     return (request.headers.get("HX-Target") or "").strip() == "capture-ams-panel"
 
@@ -215,14 +215,18 @@ async def _capture_ams_context(
 ) -> dict[str, Any]:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
+    bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+    bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
+
     return await _base_context(
         request,
         session,
         current_user,
-        active_nav="capture",
-        bambu_cfg=await SettingsService.get_effective_bambu_config(session),
+        active_nav="inventory",
+        bambu_ams_enabled=bambu_ams_enabled,
+        bambu_cfg=bambu_cfg,
         bambu_ams_snapshot=await BambuService.get_last_ams_snapshot(
-            session, include_when_disabled=True
+            session, include_when_disabled=False
         ),
         ams_pending_events=await AmsSyncService.list_pending_events(session),
         ams_filament_spools=await AmsSyncService.list_filament_spools(session),
