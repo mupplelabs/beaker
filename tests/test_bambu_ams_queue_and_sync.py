@@ -2776,3 +2776,104 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bambu_ams_slot_import_updates_snapshot_prevents_double_import_and_keeps_drawer_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify slot Import updates snapshot+queue atomically, triggers table refresh, prevents double-import, and keeps drawer hidden."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.50",
+                    "bambu.serial": "01P00A39120001",
+                },
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "1",
+                                        "tray_type": "PLA",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_color": "00AE42FF",
+                                        "tray_uuid": "SLOT2RFID0001",
+                                        "remain": 70,
+                                        "tray_weight": "1000",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            await session.commit()
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            initial_resp = await client.get("/inventory?domain=filament")
+            assert initial_resp.status_code == 200
+            assert 'hx-disabled-elt="find button[type=\'submit\']"' in initial_resp.text
+            assert 'data-testid="ams-slot-import-btn-2"' in initial_resp.text
+
+            headers = {"HX-Request": "true", "HX-Target": "capture-ams-panel"}
+            resp = await client.post(
+                "/admin/integrations/bambu/slots/2/create?source=inventory",
+                data={"initial_weight_g": "700"},
+                headers=headers,
+            )
+            assert resp.status_code == 200
+            assert resp.headers.get("HX-Trigger") == "beakerItemUpdated"
+            html = resp.text
+
+            # Drawer stays hidden across HTMX settle
+            assert 'id="ams-slot-details-drawer"' in html
+            assert 'x-show="Boolean(activeDetailSlot)"' in html
+            assert 'style="display: none;"' in html
+            assert 'hx-disabled-elt="this"' in html
+
+            # Slot 2 immediately shows In Inventory + item id instead of Import button
+            assert 'data-testid="ams-slot-import-btn-2"' not in html
+            assert "In Inventory ↗" in html
+
+            # Double-click / second Import must NOT create a duplicate Item
+            resp2 = await client.post(
+                "/admin/integrations/bambu/slots/2/create?source=inventory",
+                data={"initial_weight_g": "700"},
+                headers=headers,
+            )
+            assert resp2.status_code == 200
+
+        async with factory() as session:
+            items = (
+                await session.execute(select(Item).where(Item.plugin_type == "filament"))
+            ).scalars().all()
+            assert len(items) == 1
+            created_item = items[0]
+
+            evts = (await session.execute(select(AmsEventQueue))).scalars().all()
+            assert len(evts) == 1
+            assert evts[0].status == "processed"
+            assert evts[0].matched_item_id == created_item.id
+
+        # Full page reload shows the same consistent state
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            reload_resp = await client.get("/inventory?domain=filament")
+            assert reload_resp.status_code == 200
+            assert 'data-testid="ams-slot-import-btn-2"' not in reload_resp.text
+            assert f"#{created_item.id}" in reload_resp.text
+            assert "In Inventory ↗" in reload_resp.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

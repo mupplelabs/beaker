@@ -727,6 +727,10 @@ class AmsSyncService:
         entry = await session.get(AmsEventQueue, event_id)
         if entry is None:
             raise ValueError("AMS queue event not found")
+        if entry.status == "processed" and entry.matched_item_id:
+            existing = await session.get(Item, entry.matched_item_id)
+            if existing is not None and existing.deleted_at is None:
+                return existing
 
         slot_idx = int(entry.last_slot_index or entry.slot_index or 1)
         printer_id = entry.last_printer_id or entry.printer_id or "default"
@@ -762,6 +766,8 @@ class AmsSyncService:
             auto_created=False,
             metadata=meta or None,
         )
+        from app.services.integrations.bambu_service import BambuService
+
         if name_override and name_override.strip():
             item.name = name_override.strip()[:200]
             session.add(item)
@@ -769,12 +775,36 @@ class AmsSyncService:
         entry.status = "processed"
         entry.matched_item_id = item.id
         session.add(entry)
+        # Also mark any duplicate pending queue entries for the same RFID or slot as processed
+        pending_dupes = (
+            await session.execute(
+                select(AmsEventQueue).where(
+                    AmsEventQueue.status == "pending",
+                    AmsEventQueue.id != entry.id,
+                )
+            )
+        ).scalars().all()
+        for dupe in pending_dupes:
+            dupe_slot = int(dupe.last_slot_index or dupe.slot_index or 0)
+            if (entry.rfid_uid and dupe.rfid_uid == entry.rfid_uid) or (
+                not entry.rfid_uid and not dupe.rfid_uid and dupe_slot == slot_idx
+            ):
+                dupe.status = "processed"
+                dupe.matched_item_id = item.id
+                session.add(dupe)
         await cls.set_slot_mapping(
             session,
             printer_id=printer_id,
             slot_index=slot_idx,
             item_id=int(item.id),  # type: ignore[arg-type]
             user_id=user_id,
+        )
+        await BambuService.mark_slot_matched_in_snapshot(
+            session,
+            slot_index=slot_idx,
+            item=item,
+            rfid_uid=entry.rfid_uid,
+            actor_user_id=user_id,
         )
         await session.commit()
         return item
@@ -791,6 +821,10 @@ class AmsSyncService:
         entry = await session.get(AmsEventQueue, event_id)
         if entry is None:
             raise ValueError("AMS queue event not found")
+        if entry.status == "processed" and entry.matched_item_id:
+            existing = await session.get(Item, entry.matched_item_id)
+            if existing is not None and existing.deleted_at is None:
+                return existing
         item = await session.get(Item, item_id)
         if item is None or item.plugin_type != "filament" or item.deleted_at is not None:
             raise ValueError("Filament item not found")
@@ -808,6 +842,8 @@ class AmsSyncService:
         await cls.move_spool_to_ams_slot(
             session, item, printer_id=printer_id, slot_index=slot_idx
         )
+        from app.services.integrations.bambu_service import BambuService
+
         if float(entry.accumulated_consumed_g or 0.0) > 0:
             await FilamentService.consume(
                 session,
@@ -827,6 +863,13 @@ class AmsSyncService:
             item_id=int(item.id),  # type: ignore[arg-type]
             user_id=user_id,
         )
+        await BambuService.mark_slot_matched_in_snapshot(
+            session,
+            slot_index=slot_idx,
+            item=item,
+            rfid_uid=entry.rfid_uid,
+            actor_user_id=user_id,
+        )
         await session.commit()
         return item
 
@@ -835,6 +878,10 @@ class AmsSyncService:
         entry = await session.get(AmsEventQueue, event_id)
         if entry is None:
             raise ValueError("AMS queue event not found")
+        if entry.status == "processed" and entry.matched_item_id:
+            existing = await session.get(Item, entry.matched_item_id)
+            if existing is not None and existing.deleted_at is None:
+                return existing
         entry.status = "ignored"
         session.add(entry)
         await session.commit()
@@ -864,12 +911,21 @@ class AmsSyncService:
         await cls.move_spool_to_ams_slot(
             session, item, printer_id=printer_id or "default", slot_index=slot_index
         )
+        from app.services.integrations.bambu_service import BambuService
+
         await cls.set_slot_mapping(
             session,
             printer_id=printer_id or "default",
             slot_index=slot_index,
             item_id=int(item.id),  # type: ignore[arg-type]
             user_id=user_id,
+        )
+        await BambuService.mark_slot_matched_in_snapshot(
+            session,
+            slot_index=slot_index,
+            item=item,
+            rfid_uid=clean_uid or None,
+            actor_user_id=user_id,
         )
         await session.commit()
         return item

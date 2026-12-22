@@ -886,6 +886,50 @@ class BambuService:
         return snapshot
 
     @classmethod
+    async def mark_slot_matched_in_snapshot(
+        cls,
+        session: AsyncSession,
+        *,
+        slot_index: int,
+        item: Item,
+        rfid_uid: str | None = None,
+        actor_user_id: int | None = None,
+    ) -> None:
+        """Stage `bambu.last_ams_state` update in the active transaction so slot shows matched item."""
+        rows = await SettingsService.get_all_db_rows(session)
+        if "bambu.last_ams_state" not in rows:
+            return
+        raw = rows["bambu.last_ams_state"].value_json
+        if not isinstance(raw, dict):
+            return
+        slots = raw.get("slots")
+        if not isinstance(slots, list):
+            return
+        updated = False
+        new_slots: list[Any] = []
+        for s in slots:
+            if isinstance(s, dict) and (
+                s.get("slot") == slot_index
+                or (rfid_uid and s.get("rfid_uid") == rfid_uid)
+            ):
+                s_copy = dict(s)
+                s_copy["matched_item_id"] = item.id
+                s_copy["matched_item_name"] = item.name
+                new_slots.append(s_copy)
+                updated = True
+            else:
+                new_slots.append(s)
+        if updated:
+            new_raw = dict(raw)
+            new_raw["slots"] = new_slots
+            await SettingsService.set_setting(
+                session,
+                key="bambu.last_ams_state",
+                value=new_raw,
+                user_id=actor_user_id,
+            )
+
+    @classmethod
     async def get_last_ams_snapshot(
         cls,
         session: AsyncSession,

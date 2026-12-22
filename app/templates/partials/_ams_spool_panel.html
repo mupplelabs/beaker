@@ -93,6 +93,7 @@
           hx-post="/admin/integrations/bambu/sync?source=inventory"
           hx-target="#capture-ams-panel"
           hx-swap="outerHTML"
+          hx-disabled-elt="this"
         >
           {{ icon("refresh-cw", size=14) }}
           <span>Poll AMS Now</span>
@@ -199,7 +200,7 @@
                       {{ cur_g | round(0) | int }}{% if slot.nominal_weight_g %} / {{ slot.nominal_weight_g | round(0) | int }}{% endif %} g
                     {% elif slot.estimated_remaining_g is not none %}
                       {% set est_g = slot.estimated_remaining_g if slot.estimated_remaining_g >= 0 else 0 %}
-                      <span style="font-family: var(--font-sans);">~</span>{{ est_g | round(0) | int }}{% if cap_g %} / {{ cap_g | round(0) | int }}{% endif %} g
+                      ~{{ est_g | round(0) | int }}{% if cap_g %} / {{ cap_g | round(0) | int }}{% endif %} g
                     {% endif %}
                   </span>
                   {% if raw_pct is not none %}
@@ -227,6 +228,7 @@
                       hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/create?source=inventory"
                       hx-target="#capture-ams-panel"
                       hx-swap="outerHTML"
+                      hx-disabled-elt="find button[type='submit']"
                       class="ams-slot-import-form"
                     >
                       {% if slot.color_is_fallback or not slot.rfid_uid %}
@@ -245,6 +247,7 @@
                         class="btn ams-slot-import-btn {{ 'btn-primary' if slot.rfid_uid else '' }}"
                         title="{{ t('admin.ams_import_spool_btn') }}"
                         data-testid="ams-slot-import-btn-{{ slot.slot }}"
+                        hx-disabled-elt="this"
                       >
                         Import
                       </button>
@@ -405,7 +408,7 @@
                       {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
                         {% set raw_est_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
                         {% set evt_est_g = raw_est_g if raw_est_g >= 0 else 0 %}
-                        <span style="font-family: var(--font-sans);">~</span>{{ evt_est_g }} / {{ meta['nominal_weight_g'] | round(0) | int }} g ({{ meta['remain_pct'] }}%)
+                        ~{{ evt_est_g }} / {{ meta['nominal_weight_g'] | round(0) | int }} g ({{ meta['remain_pct'] }}%)
                       {% else %}
                         —
                       {% endif %}
@@ -417,6 +420,7 @@
                           hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/create?source=inventory"
                           hx-target="#capture-ams-panel"
                           hx-swap="outerHTML"
+                          hx-disabled-elt="find button[type='submit']"
                         >
                           {% if meta.get('color_is_fallback') or not evt.rfid_uid %}
                             <input type="hidden" name="color_name" value="{{ evt.color_name or meta.get('suggested_color_name') or evt.color_hex or '' }}" />
@@ -515,11 +519,12 @@
   {% if bambu_ams_snapshot and bambu_ams_snapshot.slots %}
     <div
       class="slide-drawer-backdrop"
-      x-show="activeDetailSlot !== null"
+      x-show="Boolean(activeDetailSlot)"
       x-cloak
       x-transition.opacity
       @click="activeDetailSlot = null"
       aria-hidden="true"
+      style="display: none;"
     ></div>
     <aside
       id="ams-slot-details-drawer"
@@ -528,10 +533,11 @@
       aria-modal="true"
       aria-labelledby="ams-slot-details-drawer-title"
       data-testid="ams-slot-details-drawer"
-      x-show="activeDetailSlot !== null"
+      x-show="Boolean(activeDetailSlot)"
       x-cloak
       x-transition:enter="transition ease-out duration-150"
       x-transition:leave="transition ease-in duration-100"
+      style="display: none;"
     >
       <div class="slide-drawer-header">
         <div style="min-inline-size: 0;">
@@ -633,6 +639,7 @@
                         hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/create?source=inventory"
                         hx-target="#capture-ams-panel"
                         hx-swap="outerHTML"
+                        hx-disabled-elt="find button[type='submit']"
                         style="margin: 0;"
                       >
                         {% if slot.color_is_fallback or not slot.rfid_uid %}

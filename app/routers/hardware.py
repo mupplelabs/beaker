@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.models import Item
 from app.services import (
     CurrentUserContext,
     HardwareTriggerResult,
@@ -350,7 +351,9 @@ async def create_spool_from_ams_queue(
     if _wants_html(request):
         if _wants_capture_ams_panel(request, source):
             ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
-            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp.headers["HX-Trigger"] = "beakerItemUpdated"
+            return resp
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -381,7 +384,9 @@ async def link_spool_to_ams_queue(
     if _wants_html(request):
         if _wants_capture_ams_panel(request, source):
             ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
-            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp.headers["HX-Trigger"] = "beakerItemUpdated"
+            return resp
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -449,7 +454,9 @@ async def link_ams_slot_to_spool(
     if _wants_html(request):
         if _wants_capture_ams_panel(request, source):
             ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
-            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp.headers["HX-Trigger"] = "beakerItemUpdated"
+            return resp
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -477,6 +484,20 @@ async def create_spool_from_ams_slot(
     snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
     printer_id = (snapshot.serial if snapshot else "") or cfg.serial or "default"
     slot_obj = next((s for s in snapshot.slots if s.slot == slot_index), None) if snapshot else None
+
+    # Idempotency guard: prevent duplicate Item creation on double-click / race
+    if slot_obj and slot_obj.matched_item_id:
+        existing_item = await session.get(Item, slot_obj.matched_item_id)
+        if existing_item is not None and existing_item.deleted_at is None:
+            if _wants_html(request):
+                if _wants_capture_ams_panel(request, source):
+                    ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+                    resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+                    resp.headers["HX-Trigger"] = "beakerItemUpdated"
+                    return resp
+                ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
+                return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+            return JSONResponse(content={"ok": True, "item_id": existing_item.id})
 
     pending = await AmsSyncService.list_pending_events(session)
     matching_evt = next(
@@ -535,12 +556,21 @@ async def create_spool_from_ams_slot(
             item_id=int(item.id),  # type: ignore[arg-type]
             user_id=current_user.id,
         )
+        await BambuService.mark_slot_matched_in_snapshot(
+            session,
+            slot_index=slot_index,
+            item=item,
+            rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
+            actor_user_id=current_user.id,
+        )
         await session.commit()
 
     if _wants_html(request):
         if _wants_capture_ams_panel(request, source):
             ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
-            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp = templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
+            resp.headers["HX-Trigger"] = "beakerItemUpdated"
+            return resp
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
