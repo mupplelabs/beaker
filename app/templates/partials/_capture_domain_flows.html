@@ -2,21 +2,57 @@
 Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_loc #}
 
 {% macro loc_select(field_id) %}
-<select id="{{ field_id }}" name="storage_location_id">
-  <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-  {% for loc in eff_locs %}
-  <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc==loc.id %}selected{% endif
-    %}>
-    {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-  </option>
-  {% endfor %}
-</select>
+{% set lp_id = field_id %}
+{% set lp_name = "storage_location_id" %}
+{% set lp_locations = eff_locs %}
+{% set lp_all_locations = eff_locs %}
+{% set lp_crumbs = eff_crumbs %}
+{% set lp_selected_id = eff_preselected_loc %}
+{% set lp_allow_empty = true %}
+{% set lp_required = false %}
+{% set lp_emit_catalog = false %}
+{% include "partials/location_picker.html" %}
 {% endmacro %}
 
-<!-- ===================== Filament: spool capture (no LLM) ===================== -->
+<!-- ===================== Filament: spool capture (no LLM) + Bambu AMS ===================== -->
 <div data-domain-section="filament" data-testid="capture-filament-section" x-show="captureDomain === 'filament'" {% if
-  eff_dom !='filament' %}style="display: none;" {% endif %}>
-  <div x-data="filamentCapture()" class="capture-domain-flow">
+  eff_dom !='filament' %}style="display: none;" {% endif %}
+  x-data="{ filamentSubTab: '{{ 'ams' if (capture_tab is defined and capture_tab == 'ams') else 'scan' }}' }">
+  <div class="segmented-pills" role="tablist" aria-label="Filament capture mode" style="margin-bottom: 12px;">
+    <button
+      type="button"
+      role="tab"
+      class="segmented-pill"
+      :class="filamentSubTab === 'scan' ? 'is-active' : ''"
+      :aria-selected="(filamentSubTab === 'scan').toString()"
+      @click="filamentSubTab = 'scan'"
+      data-testid="filament-subtab-scan"
+    >
+      {{ icon("scan", size=14) }}
+      <span>{{ t("plugins.filament.capture.scan_title") }}</span>
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="segmented-pill"
+      :class="filamentSubTab === 'ams' ? 'is-active' : ''"
+      :aria-selected="(filamentSubTab === 'ams').toString()"
+      @click="filamentSubTab = 'ams'"
+      data-testid="filament-subtab-ams"
+    >
+      {{ icon("spool", size=14) }}
+      <span>Bambu AMS</span>
+      {% if ams_pending_events is defined and ams_pending_events %}
+        <span class="badge badge-warn" style="margin-inline-start: 4px;">{{ ams_pending_events | length }}</span>
+      {% endif %}
+    </button>
+  </div>
+
+  <div x-show="filamentSubTab === 'ams'" {% if not (capture_tab is defined and capture_tab == 'ams') %}x-cloak{% endif %} data-testid="filament-ams-tab-pane">
+    {% include "partials/_ams_spool_panel.html" %}
+  </div>
+
+  <div x-data="filamentCapture()" class="capture-domain-flow" x-show="filamentSubTab === 'scan'" {% if capture_tab is defined and capture_tab == 'ams' %}x-cloak{% endif %}>
     <div class="capture-domain-flow-step">
       <div class="capture-domain-flow-label">1 · {{ t("plugins.filament.capture.scan_title") }}</div>
       <div class="field-group" style="margin-block-end: 10px;">
@@ -156,6 +192,7 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       </button>
     </form>
   </div>
+</div>
 </div>
 
 <!-- ===================== Literature: ISBN capture (no LLM) ===================== -->

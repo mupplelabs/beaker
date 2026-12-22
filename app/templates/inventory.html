@@ -2,11 +2,17 @@
 {% block title %}{{ t("inventory.heading") }} | {{ t("app.title") }}{% endblock %}
 
 {% block content %}
-<div class="page-header inventory-page-header">
+<div class="page-header inventory-page-header" style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
   <div>
     <h1>{{ t("inventory.heading") }}</h1>
     <p class="page-subtitle hide-on-mobile">{{ t("inventory.subheading") }}</p>
   </div>
+  {% if selected_domain == "filament" and can("item:create") %}
+    <a href="/items/capture?domain=filament&tab=ams" class="btn" data-testid="inventory-filament-ams-link">
+      {{ icon("spool", size=15) }}
+      <span>Bambu AMS</span>
+    </a>
+  {% endif %}
 </div>
 
 <!-- =========================================================================

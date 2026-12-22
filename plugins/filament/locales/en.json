@@ -15,7 +15,9 @@
         "temp_nozzle": "Nozzle °C",
         "temp_bed": "Bed °C",
         "ean": "EAN",
-        "rfid_uid": "RFID UID"
+        "rfid_uid": "RFID / Tag UID",
+        "drying": "Drying (°C / h)",
+        "ams_slot": "AMS Slot"
       },
       "consume_title": "Quick consume",
       "weigh_title": "Weigh spool",

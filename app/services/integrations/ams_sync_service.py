@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     AmsEventQueue,
+    Category,
     Item,
     ItemStock,
     LocationHierarchyType,
@@ -339,6 +340,41 @@ class AmsSyncService:
         )
         return (await session.execute(stmt)).scalars().first()
 
+    @staticmethod
+    async def _resolve_filament_category_id(
+        session: AsyncSession, material: str | None
+    ) -> int | None:
+        """Resolve the default Filament category (material-specific sub-category or root)."""
+        cats = list(
+            (
+                await session.execute(
+                    select(Category).where(Category.plugin_type == "filament")
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if not cats:
+            return None
+        by_slug = {(c.slug or "").strip().lower(): c.id for c in cats if c.id is not None}
+        mat = (material or "").strip().upper()
+        slug_candidates: list[str] = []
+        if mat == "PLA" or mat.startswith("PLA"):
+            slug_candidates.append("filament.pla")
+        elif mat == "PETG" or mat.startswith("PETG"):
+            slug_candidates.append("filament.petg")
+        elif mat in ("ABS", "ASA") or mat.startswith(("ABS", "ASA")):
+            slug_candidates.append("filament.abs_asa")
+        elif mat == "TPU" or mat.startswith("TPU"):
+            slug_candidates.append("filament.tpu")
+        elif mat in ("PA", "PC", "PAHT", "NYLON") or mat.startswith(("PA", "PC")):
+            slug_candidates.append("filament.engineering")
+        slug_candidates.append("filament")
+        for slug in slug_candidates:
+            if slug in by_slug:
+                return by_slug[slug]
+        return cats[0].id
+
     @classmethod
     async def _create_filament_item_for_slot(
         cls,
@@ -376,7 +412,15 @@ class AmsSyncService:
 
         start_g = max(0.0, round(float(initial_weight_g), 1))
         nominal_w = meta.get("nominal_weight_g")
-        cap_g = float(nominal_w) if nominal_w not in (None, "") else start_g
+        cap_g = (
+            float(nominal_w)
+            if nominal_w not in (None, "")
+            else (
+                float(meta["spool_capacity_g"])
+                if meta.get("spool_capacity_g") not in (None, "")
+                else start_g
+            )
+        )
         attrs: dict[str, Any] = {
             "material": mat_base,
             "net_weight_g": start_g,
@@ -385,6 +429,16 @@ class AmsSyncService:
             "ams_printer_id": printer_id or "default",
             "ams_location_id": ams_loc.id,
         }
+        if meta.get("spool_weight_g") not in (None, ""):
+            attrs["spool_weight_g"] = float(meta["spool_weight_g"])
+        elif cap_g > 0:
+            attrs["spool_weight_g"] = cap_g
+        if meta.get("tare_weight_g") not in (None, ""):
+            attrs["tare_weight_g"] = float(meta["tare_weight_g"])
+        if meta.get("gross_weight_g") not in (None, ""):
+            attrs["gross_weight_g"] = float(meta["gross_weight_g"])
+        elif "tare_weight_g" in attrs:
+            attrs["gross_weight_g"] = round(start_g + float(attrs["tare_weight_g"]), 1)
         if material_label:
             attrs["material_label"] = material_label
             attrs["sub_brand"] = material_label
@@ -412,19 +466,34 @@ class AmsSyncService:
         ):
             if meta.get(key) not in (None, ""):
                 attrs[key] = meta[key]
+        if meta.get("drying_temp") not in (None, ""):
+            attrs["drying_temp_c"] = int(meta["drying_temp"])
+        elif meta.get("drying_temp_c") not in (None, ""):
+            attrs["drying_temp_c"] = int(meta["drying_temp_c"])
+        if meta.get("drying_time") not in (None, ""):
+            attrs["drying_time_h"] = int(meta["drying_time"])
+        elif meta.get("drying_time_h") not in (None, ""):
+            attrs["drying_time_h"] = int(meta["drying_time_h"])
         if meta.get("nozzle_temp_min") and meta.get("nozzle_temp_max"):
             attrs["temp_nozzle"] = f"{meta['nozzle_temp_min']}-{meta['nozzle_temp_max']}"
+        elif meta.get("temp_nozzle"):
+            attrs["temp_nozzle"] = str(meta["temp_nozzle"])
         if meta.get("bed_temp") and int(meta["bed_temp"]) > 0:
             attrs["temp_bed"] = str(meta["bed_temp"])
+        elif meta.get("temp_bed"):
+            attrs["temp_bed"] = str(meta["temp_bed"])
         if auto_created:
             attrs["needs_weight"] = True
             attrs["unverified"] = True
             attrs["tags"] = ["needs_weight", "unverified"]
 
+        category_id = await cls._resolve_filament_category_id(session, mat_base)
+
         item = await InventoryService.create_item(
             session,
             name=name[:200],
             plugin_type="filament",
+            category_id=category_id,
             unit="g",
             initial_quantity=start_g,
             min_quantity=200.0,
@@ -552,22 +621,28 @@ class AmsSyncService:
             existing.last_slot_index = int(slot_index)
             existing_meta = dict(existing.metadata_json or {})
             new_is_fallback = bool((meta_payload or {}).get("color_is_fallback", False))
-            user_set_color = bool(existing_meta.get("color_name_user_set")) or (
-                bool(existing.color_name)
-                and not bool(existing_meta.get("color_is_fallback"))
-                and not is_generic_color_fallback(existing.color_name, existing.color_hex)
-            )
-            if not existing.material and clean_mat:
+            user_set_color = bool(existing_meta.get("color_name_user_set"))
+            if not user_set_color and not clean_uid:
+                user_set_color = (
+                    bool(existing.color_name)
+                    and not bool(existing_meta.get("color_is_fallback"))
+                    and not is_generic_color_fallback(existing.color_name, existing.color_hex)
+                )
+            if clean_mat and (not existing.material or clean_uid):
                 existing.material = clean_mat
             if clean_mat_label and (
                 not existing.material_label
                 or (clean_uid and not existing_meta.get("material_label_user_set"))
             ):
                 existing.material_label = clean_mat_label
-            if not existing.color_hex and clean_hex:
+            if clean_hex and (not existing.color_hex or clean_uid):
                 existing.color_hex = clean_hex
             if clean_color_name and not user_set_color:
-                if not existing.color_name or not new_is_fallback:
+                if (
+                    not existing.color_name
+                    or not new_is_fallback
+                    or is_generic_color_fallback(existing.color_name, existing.color_hex)
+                ):
                     existing.color_name = clean_color_name
             if clean_vendor and (
                 not existing.vendor
@@ -617,6 +692,16 @@ class AmsSyncService:
             select(AmsEventQueue)
             .where(AmsEventQueue.status == "pending")
             .order_by(AmsEventQueue.last_seen_at.desc(), AmsEventQueue.id.desc())
+            .limit(limit)
+        )
+        return list((await session.execute(stmt)).scalars().all())
+
+    @staticmethod
+    async def list_filament_spools(session: AsyncSession, limit: int = 200) -> list[Item]:
+        stmt = (
+            select(Item)
+            .where(Item.plugin_type == "filament", Item.deleted_at.is_(None))
+            .order_by(Item.name.asc())
             .limit(limit)
         )
         return list((await session.execute(stmt)).scalars().all())
@@ -675,7 +760,7 @@ class AmsSyncService:
             consumed_g=consumed,
             user_id=user_id,
             auto_created=False,
-            metadata=meta if entry.rfid_uid else None,
+            metadata=meta or None,
         )
         if name_override and name_override.strip():
             item.name = name_override.strip()[:200]

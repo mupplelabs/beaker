@@ -518,12 +518,16 @@ async def test_ams_tray_sub_brands_ui_and_create_spool_metadata(tmp_path: Path, 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             admin_resp = await client.get("/admin?tab=hardware")
             assert admin_resp.status_code == 200
-            assert "Bambu Lab PETG Matte" in admin_resp.text
-            assert "Bambu Lab PETG HF" in admin_resp.text
-            assert "SUNLU Wood PLA" in admin_resp.text
-            assert "Bambu Lab PLA Basic" in admin_resp.text
-            assert "Jade White" in admin_resp.text
-            assert "RFID: 1122AABB3344" in admin_resp.text
+            assert "AMS Overview (Slots 1–4" not in admin_resp.text
+
+            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            assert cap_resp.status_code == 200
+            assert "Bambu Lab PETG Matte" in cap_resp.text
+            assert "Bambu Lab PETG HF" in cap_resp.text
+            assert "SUNLU Wood PLA" in cap_resp.text
+            assert "Bambu Lab PLA Basic" in cap_resp.text
+            assert "Jade White" in cap_resp.text
+            assert "RFID: 1122AABB3344" in cap_resp.text
 
             create_resp = await client.post(
                 f"/admin/integrations/bambu/queue/{slot4_evt_id}/create",
@@ -642,13 +646,13 @@ async def test_bambu_unknown_color_fallback_to_hex_and_full_metadata_create(tmp_
             assert (evt.metadata_json or {}).get("drying_time") == 8
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            admin_resp = await client.get("/admin?tab=hardware")
-            assert admin_resp.status_code == 200
-            assert "Bambu Lab PETG HF" in admin_resp.text
-            assert "#123456" in admin_resp.text
-            assert "230–260 °C" in admin_resp.text
-            assert "65 °C/8h" in admin_resp.text
-            assert "RFID: E57F8BE600000100" in admin_resp.text
+            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            assert cap_resp.status_code == 200
+            assert "Bambu Lab PETG HF" in cap_resp.text
+            assert "#123456" in cap_resp.text
+            assert "230–260 °C" in cap_resp.text
+            assert "65 °C/8h" in cap_resp.text
+            assert "RFID: E57F8BE600000100" in cap_resp.text
 
             create_resp = await client.post(
                 f"/admin/integrations/bambu/queue/{evt_id}/create",
@@ -928,7 +932,7 @@ async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypa
 
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            resp = await client.get("/admin?tab=hardware")
+            resp = await client.get("/items/capture?domain=filament&tab=ams")
             assert resp.status_code == 200
             html = resp.text
             assert "Create Spool" not in html
@@ -1041,6 +1045,144 @@ async def test_bambu_v2_3_alt_hex_lookup_and_preserves_reported_color_hex(tmp_pa
             attrs = item.attributes or {}
             assert attrs.get("color_name") == "Rot"
             assert attrs.get("color_hex") == "#BC0900"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_queue_upsert_color_refresh_and_full_item_persistence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Queue upsert updates stale color_name; Import Spool persists all RFID/drying/bed/category fields and renders on /items/{id}."""
+    from app.models import Category
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        # 1. Seed an existing pending queue entry with old generic color "White"
+        async with factory() as session:
+            pla_cat = (
+                await session.execute(
+                    select(Category).where(Category.slug == "filament.pla")
+                )
+            ).scalar_one_or_none()
+            if pla_cat is None:
+                pla_cat = Category(
+                    plugin_type="filament",
+                    slug="filament.pla",
+                    name_en="PLA",
+                    name_de="PLA",
+                    aliases=["PLA"],
+                    is_system=True,
+                )
+                session.add(pla_cat)
+                await session.flush()
+            expected_cat_id = pla_cat.id
+
+            stale_evt = AmsEventQueue(
+                printer_id="00M09A3B0500378",
+                slot_index=1,
+                last_printer_id="00M09A3B0500378",
+                last_slot_index=1,
+                rfid_uid="CE60769D00000100",
+                material="PLA",
+                material_label="PLA Basic",
+                color_hex="#FFFFFF",
+                color_name="White",
+                vendor="Bambu Lab",
+                event_type="unknown_spool",
+                status="pending",
+                seen_count=1,
+                metadata_json={"color_is_fallback": False},
+            )
+            session.add(stale_evt)
+            await session.commit()
+
+        # 2. Re-see the same RFID spool with 70% remain, bed_temp, drying_temp/time -> upsert updates to "Jade White"
+        payload = {
+            "print": {
+                "gcode_state": "IDLE",
+                "serial": "00M09A3B0500378",
+                "ams": {
+                    "ams": [
+                        {
+                            "id": "0",
+                            "tray": [
+                                {
+                                    "id": "0",
+                                    "tag_uid": "CE60769D00000100",
+                                    "tray_type": "PLA",
+                                    "tray_sub_brands": "Bambu Lab PLA Basic",
+                                    "tray_info_idx": "GFA00",
+                                    "tray_color": "FFFFFFFF",
+                                    "tray_diameter": "1.75",
+                                    "tray_weight": "1000",
+                                    "remain": 70,
+                                    "nozzle_temp_min": "190",
+                                    "nozzle_temp_max": "230",
+                                    "bed_temp": "55",
+                                    "drying_temp": "55",
+                                    "drying_time": "8",
+                                }
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+        async with factory() as session:
+            await BambuService.process_event(session, payload, debounce_seconds=0.0, locale="en")
+            evt = (await session.execute(select(AmsEventQueue))).scalar_one()
+            assert evt.seen_count == 2
+            assert evt.color_name == "Jade White"
+            evt_id = evt.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # Verify /inventory?domain=filament links to /items/capture?domain=filament&tab=ams
+            inv_resp = await client.get("/inventory?domain=filament")
+            assert inv_resp.status_code == 200
+            assert "/items/capture?domain=filament&amp;tab=ams" in inv_resp.text or "/items/capture?domain=filament&tab=ams" in inv_resp.text
+
+            # Verify /items/capture?domain=filament&tab=ams renders positive ~700 g / 1000 g (70%) and Jade White
+            cap_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            assert cap_resp.status_code == 200
+            assert "Jade White" in cap_resp.text
+            assert "-700 g" not in cap_resp.text
+            assert "700 g / 1000 g (70%)" in cap_resp.text
+
+            # Import spool from queue with source=capture
+            create_resp = await client.post(
+                f"/admin/integrations/bambu/queue/{evt_id}/create?source=capture",
+                data={},
+                headers={"HX-Request": "true"},
+            )
+            assert create_resp.status_code == 200
+            assert 'id="capture-ams-panel"' in create_resp.text
+
+        # Verify all attributes & category_id in DB
+        async with factory() as session:
+            updated_evt = await session.get(AmsEventQueue, evt_id)
+            assert updated_evt is not None and updated_evt.matched_item_id is not None
+            item_id = updated_evt.matched_item_id
+            item = await session.get(Item, item_id)
+            assert item is not None
+            assert item.category_id == expected_cat_id
+            attrs = item.attributes or {}
+            assert attrs.get("rfid_uid") == "CE60769D00000100"
+            assert attrs.get("temp_nozzle") == "190-230"
+            assert attrs.get("temp_bed") == "55"
+            assert attrs.get("drying_temp_c") == 55
+            assert attrs.get("drying_time_h") == 8
+            assert attrs.get("spool_weight_g") == 1000.0
+            assert attrs.get("net_weight_g") == 700.0
+
+        # Verify /items/{id} renders RFID / Tag UID, Drying (°C / h), and AMS Slot
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            detail_resp = await client.get(f"/items/{item_id}")
+            assert detail_resp.status_code == 200
+            assert "CE60769D00000100" in detail_resp.text
+            assert "55 °C / 8h" in detail_resp.text
+            assert "Slot 1" in detail_resp.text
     finally:
         await dispose_engine()
         get_settings.cache_clear()

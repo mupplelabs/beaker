@@ -1397,6 +1397,7 @@ async def capture_item_view(
     location_id: int | None = Query(default=None),
     domain: str = Query(default=""),
     plugin_type: str = Query(default=""),
+    tab: str = Query(default=""),
     prefill_value: str = Query(default=""),
     job_id: str = Query(default=""),
     error: str = Query(default=""),
@@ -1432,14 +1433,19 @@ async def capture_item_view(
     )
     t_fn = i18n.make_translator(locale)
 
+    req_tab = (tab or "").strip().lower()
     explicit_location_id = location_id
     job = (
         await AiJobService.get_or_restore_job(session, job_id.strip(), current_user.id)
         if job_id.strip()
-        else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
+        else (
+            None
+            if req_tab == "ams"
+            else await AiJobService.get_or_restore_unconsumed_job_for_user(session, current_user.id)
+        )
     )
 
-    req_dom = (domain or plugin_type or "").strip().lower()
+    req_dom = (domain or plugin_type or ("filament" if req_tab == "ams" else "")).strip().lower()
     if req_dom:
         capture_domain = _normalize_capture_domain(req_dom)
         if not await SettingsService.is_plugin_enabled(session, capture_domain):
@@ -1477,7 +1483,18 @@ async def capture_item_view(
     extra_review_ctx: dict[str, Any] = {
         "explicit_location_id": explicit_location_id,
         "capture_domain": capture_domain,
+        "capture_tab": req_tab,
     }
+    if await SettingsService.is_plugin_enabled(session, "filament") and current_user.can_access_plugin("filament"):
+        from app.services.integrations.ams_sync_service import AmsSyncService
+        from app.services.integrations.bambu_service import BambuService
+
+        extra_review_ctx["bambu_cfg"] = await SettingsService.get_effective_bambu_config(session)
+        extra_review_ctx["bambu_ams_snapshot"] = await BambuService.get_last_ams_snapshot(
+            session, include_when_disabled=True
+        )
+        extra_review_ctx["ams_pending_events"] = await AmsSyncService.list_pending_events(session)
+        extra_review_ctx["ams_filament_spools"] = await AmsSyncService.list_filament_spools(session)
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
     elif error == "invalid_image":

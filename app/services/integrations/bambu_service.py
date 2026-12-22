@@ -214,13 +214,16 @@ class AmsStatusSnapshot:
                         nominal_weight_g=_opt_float(s.get("nominal_weight_g")),
                         total_len_mm=_opt_float(s.get("total_len_mm")),
                         remain_pct=(
-                            int(s["remain_pct"]) if s.get("remain_pct") is not None else None
+                            max(0, min(100, int(s["remain_pct"])))
+                            if s.get("remain_pct") is not None
+                            else None
                         ),
-                        spool_capacity_g=float(
-                            s.get("spool_capacity_g") or DEFAULT_SPOOL_CAPACITY_G
+                        spool_capacity_g=max(
+                            0.0,
+                            float(s.get("spool_capacity_g") or DEFAULT_SPOOL_CAPACITY_G),
                         ),
                         estimated_remaining_g=(
-                            float(s["estimated_remaining_g"])
+                            max(0.0, float(s["estimated_remaining_g"]))
                             if s.get("estimated_remaining_g") is not None
                             else None
                         ),
@@ -243,7 +246,7 @@ class AmsStatusSnapshot:
                         matched_item_code=str(s.get("matched_item_code") or ""),
                         matched_item_name=str(s.get("matched_item_name") or ""),
                         current_net_g=(
-                            float(s["current_net_g"])
+                            max(0.0, float(s["current_net_g"]))
                             if s.get("current_net_g") is not None
                             else None
                         ),
@@ -490,7 +493,9 @@ class BambuService:
                 suggested_color_name = suggestions["suggested_color_name"]
 
             est_rem_g = (
-                float(round(capacity_g * (remain_pct / 100.0))) if remain_pct is not None else None
+                max(0.0, float(round(capacity_g * (remain_pct / 100.0))))
+                if remain_pct is not None
+                else None
             )
 
             is_empty = not bool(uid or mat or hx)

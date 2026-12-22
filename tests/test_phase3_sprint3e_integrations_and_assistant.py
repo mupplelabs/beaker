@@ -304,11 +304,16 @@ async def test_issue17_bambu_ams_spool_matching_consumption_and_ui(
             assert dup_resp.status_code == 200
             assert dup_resp.json()["ams"]["slots"][1]["current_net_g"] == pytest.approx(564.5)
 
-            # Verify /admin hardware view renders Slot 1–4 overview
+            # Verify /admin hardware view has config only, and /items/capture?domain=filament&tab=ams renders Slot 1–4 overview
             admin_resp = await client.get("/admin?tab=hardware")
             assert admin_resp.status_code == 200
-            assert "AMS Overview (Slots 1–4" in admin_resp.text
-            assert "Bambu PLA Basic Jade White" in admin_resp.text
+            assert "Save Bambu Settings" in admin_resp.text
+            assert "AMS Overview (Slots 1–4" not in admin_resp.text
+
+            capture_ams_resp = await client.get("/items/capture?domain=filament&tab=ams")
+            assert capture_ams_resp.status_code == 200
+            assert "AMS Overview (Slots 1–4" in capture_ams_resp.text
+            assert "Bambu PLA Basic Jade White" in capture_ams_resp.text
 
         # Verify StockTransaction entries were persisted
         async with factory() as session:

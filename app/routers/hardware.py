@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -199,11 +199,46 @@ async def save_bambu_settings(
     return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
 
 
+def _wants_capture_ams_panel(request: Request, source: str = "") -> bool:
+    if (source or "").strip().lower() == "capture":
+        return True
+    return (request.headers.get("HX-Target") or "").strip() == "capture-ams-panel"
+
+
+async def _capture_ams_context(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    *,
+    saved: str = "",
+    error: str = "",
+) -> dict[str, Any]:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    return await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="capture",
+        bambu_cfg=await SettingsService.get_effective_bambu_config(session),
+        bambu_ams_snapshot=await BambuService.get_last_ams_snapshot(
+            session, include_when_disabled=True
+        ),
+        ams_pending_events=await AmsSyncService.list_pending_events(session),
+        ams_filament_spools=await AmsSyncService.list_filament_spools(session),
+        ams_saved=saved,
+        ams_error=error,
+    )
+
+
 @router.post("/admin/integrations/bambu/sync")
 async def sync_bambu_ams_now(
     request: Request,
+    source: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     try:
         snapshot = await BambuService.poll_printer_once(
@@ -213,6 +248,9 @@ async def sync_bambu_ams_now(
         )
     except (MqttTransportError, ValueError, RuntimeError) as exc:
         if _wants_html(request):
+            if _wants_capture_ams_panel(request, source):
+                ctx = await _capture_ams_context(request, session, current_user, error=f"Bambu AMS: {exc}")
+                return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
             ctx = await _admin_context(
                 request, session, current_user, tab="hardware", error=f"Bambu AMS: {exc}"
             )
@@ -220,6 +258,9 @@ async def sync_bambu_ams_now(
         return JSONResponse(status_code=502, content={"ok": False, "detail": str(exc)})
 
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(
             request, session, current_user, tab="hardware", saved="bambu_synced"
         )
@@ -276,12 +317,15 @@ async def ingest_bambu_ams_event_api(
 async def create_spool_from_ams_queue(
     event_id: int,
     request: Request,
+    source: str = Query(default=""),
     initial_weight_g: float | None = Form(default=None),
     color_name: str | None = Form(default=None),
     vendor: str | None = Form(default=None),
     material_label: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -300,6 +344,9 @@ async def create_spool_from_ams_queue(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -309,9 +356,12 @@ async def create_spool_from_ams_queue(
 async def link_spool_to_ams_queue(
     event_id: int,
     request: Request,
+    source: str = Query(default=""),
     item_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -325,6 +375,9 @@ async def link_spool_to_ams_queue(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -334,8 +387,11 @@ async def link_spool_to_ams_queue(
 async def ignore_ams_queue_event(
     event_id: int,
     request: Request,
+    source: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -344,6 +400,9 @@ async def ignore_ams_queue_event(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True})
@@ -353,9 +412,12 @@ async def ignore_ams_queue_event(
 async def link_ams_slot_to_spool(
     slot_index: int,
     request: Request,
+    source: str = Query(default=""),
     item_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -381,6 +443,9 @@ async def link_ams_slot_to_spool(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
@@ -390,12 +455,15 @@ async def link_ams_slot_to_spool(
 async def create_spool_from_ams_slot(
     slot_index: int,
     request: Request,
+    source: str = Query(default=""),
     initial_weight_g: float | None = Form(default=None),
     color_name: str | None = Form(default=None),
     vendor: str | None = Form(default=None),
     material_label: str | None = Form(default=None),
     session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -466,6 +534,9 @@ async def create_spool_from_ams_slot(
         await session.commit()
 
     if _wants_html(request):
+        if _wants_capture_ams_panel(request, source):
+            ctx = await _capture_ams_context(request, session, current_user, saved="bambu_synced")
+            return templates.TemplateResponse(request, "partials/_ams_spool_panel.html", ctx)
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu_synced")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return JSONResponse(content={"ok": True, "item_id": item.id})
