@@ -289,7 +289,12 @@
                   {{ slot.matched_item_name }}
                 </a>
               {% else %}
-                <div style="margin-top: 4px; font-size: 0.74rem; color: var(--amber);">Unknown</div>
+                <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px; font-size: 0.74rem;">
+                  <span style="color: var(--amber);">Unknown</span>
+                  {% if slot.rfid_uid %}
+                    <span class="badge" style="font-size: 0.68rem;">{{ t("admin.ams_new_rfid_badge") }}</span>
+                  {% endif %}
+                </div>
                 <div style="margin-top: 5px; display: flex; flex-direction: column; gap: 4px;">
                   <form
                     hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/create"
@@ -328,33 +333,70 @@
                     {% if slot.estimated_remaining_g is not none %}
                       <input type="hidden" name="initial_weight_g" value="{{ slot.estimated_remaining_g | round(0) | int }}" />
                     {% endif %}
-                    <button type="submit" class="btn btn-sm">
-                      Create Spool
+                    <button type="submit" class="btn btn-sm {{ 'btn-primary' if slot.rfid_uid else '' }}">
+                      {{ t("admin.ams_import_spool_btn") }}
                     </button>
                   </form>
                   {% if ams_filament_spools %}
-                    <div style="display: flex; gap: 4px; align-items: center;">
-                      <select
-                        name="item_id"
-                        id="ams-slot-link-item-{{ slot.slot }}"
-                        style="font-size: 0.72rem; min-width: 0; flex: 1;"
-                        aria-label="Link spool to slot {{ slot.slot }}"
-                      >
-                        {% for sp in ams_filament_spools %}
-                          <option value="{{ sp.id }}">{{ sp.name }}</option>
-                        {% endfor %}
-                      </select>
-                      <button
-                        type="button"
-                        class="btn btn-sm"
-                        hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/link"
-                        hx-include="#ams-slot-link-item-{{ slot.slot }}"
-                        hx-target="#admin-pane-hardware"
-                        hx-swap="innerHTML"
-                      >
-                        Link
-                      </button>
-                    </div>
+                    {% if slot.rfid_uid %}
+                      <div x-data="{ showLink: false }" style="display: flex; flex-direction: column; gap: 4px;">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          style="font-size: 0.72rem; align-self: flex-start; opacity: 0.85;"
+                          @click="showLink = !showLink"
+                          x-show="!showLink"
+                          data-testid="ams-slot-link-toggle-{{ slot.slot }}"
+                        >
+                          {{ t("admin.ams_link_existing_toggle") }}
+                        </button>
+                        <div x-show="showLink" x-cloak style="display: flex; gap: 4px; align-items: center;">
+                          <select
+                            name="item_id"
+                            id="ams-slot-link-item-{{ slot.slot }}"
+                            style="font-size: 0.72rem; min-width: 0; flex: 1;"
+                            aria-label="Link spool to slot {{ slot.slot }}"
+                          >
+                            {% for sp in ams_filament_spools %}
+                              <option value="{{ sp.id }}">{{ sp.name }}</option>
+                            {% endfor %}
+                          </select>
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/link"
+                            hx-include="#ams-slot-link-item-{{ slot.slot }}"
+                            hx-target="#admin-pane-hardware"
+                            hx-swap="innerHTML"
+                          >
+                            {{ t("admin.ams_link_btn") }}
+                          </button>
+                        </div>
+                      </div>
+                    {% else %}
+                      <div style="display: flex; gap: 4px; align-items: center;">
+                        <select
+                          name="item_id"
+                          id="ams-slot-link-item-{{ slot.slot }}"
+                          style="font-size: 0.72rem; min-width: 0; flex: 1;"
+                          aria-label="Link spool to slot {{ slot.slot }}"
+                        >
+                          {% for sp in ams_filament_spools %}
+                            <option value="{{ sp.id }}">{{ sp.name }}</option>
+                          {% endfor %}
+                        </select>
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          hx-post="/admin/integrations/bambu/slots/{{ slot.slot }}/link"
+                          hx-include="#ams-slot-link-item-{{ slot.slot }}"
+                          hx-target="#admin-pane-hardware"
+                          hx-swap="innerHTML"
+                        >
+                          {{ t("admin.ams_link_btn") }}
+                        </button>
+                      </div>
+                    {% endif %}
                   {% endif %}
                 </div>
               {% endif %}
@@ -426,6 +468,7 @@
                   {% if evt.color_hex %}<span class="color-dot" style="background: {{ evt.color_hex }}; flex-shrink: 0;"></span>{% endif %}
                   <strong>{{ evt_full_mat }}</strong>
                   {% if evt.color_name or evt.color_hex %}<span style="color: var(--text-secondary);">· {{ evt.color_name or evt.color_hex }}</span>{% endif %}
+                  {% if evt.rfid_uid %}<span class="badge" style="font-size: 0.68rem;">{{ t("admin.ams_new_rfid_badge") }}</span>{% endif %}
                 </div>
                 {% if meta.get('nominal_weight_g') and meta.get('remain_pct') is not none %}
                   {% set evt_est_g = (meta['nominal_weight_g'] * meta['remain_pct'] / 100.0) | round(0) | int %}
@@ -502,30 +545,67 @@
                       />
                     {% endif %}
                     <button type="submit" class="btn btn-sm btn-primary">
-                      Create Spool
+                      {{ t("admin.ams_import_spool_btn") }}
                     </button>
                   </form>
                   {% if ams_filament_spools %}
-                    <select
-                      name="item_id"
-                      id="ams-queue-link-item-{{ evt.id }}"
-                      style="font-size: 0.75rem; max-inline-size: 160px;"
-                      aria-label="Link existing spool to event {{ evt.id }}"
-                    >
-                      {% for sp in ams_filament_spools %}
-                        <option value="{{ sp.id }}">{{ sp.name }}</option>
-                      {% endfor %}
-                    </select>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link"
-                      hx-include="#ams-queue-link-item-{{ evt.id }}"
-                      hx-target="#admin-pane-hardware"
-                      hx-swap="innerHTML"
-                    >
-                      Link
-                    </button>
+                    {% if evt.rfid_uid %}
+                      <div x-data="{ showLink: false }" style="display: inline-flex; gap: 6px; align-items: center;">
+                        <button
+                          type="button"
+                          class="btn btn-sm"
+                          style="opacity: 0.85;"
+                          @click="showLink = !showLink"
+                          x-show="!showLink"
+                          data-testid="ams-queue-link-toggle-{{ evt.id }}"
+                        >
+                          {{ t("admin.ams_link_existing_toggle") }}
+                        </button>
+                        <div x-show="showLink" x-cloak style="display: inline-flex; gap: 6px; align-items: center;">
+                          <select
+                            name="item_id"
+                            id="ams-queue-link-item-{{ evt.id }}"
+                            style="font-size: 0.75rem; max-inline-size: 160px;"
+                            aria-label="Link existing spool to event {{ evt.id }}"
+                          >
+                            {% for sp in ams_filament_spools %}
+                              <option value="{{ sp.id }}">{{ sp.name }}</option>
+                            {% endfor %}
+                          </select>
+                          <button
+                            type="button"
+                            class="btn btn-sm"
+                            hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link"
+                            hx-include="#ams-queue-link-item-{{ evt.id }}"
+                            hx-target="#admin-pane-hardware"
+                            hx-swap="innerHTML"
+                          >
+                            {{ t("admin.ams_link_btn") }}
+                          </button>
+                        </div>
+                      </div>
+                    {% else %}
+                      <select
+                        name="item_id"
+                        id="ams-queue-link-item-{{ evt.id }}"
+                        style="font-size: 0.75rem; max-inline-size: 160px;"
+                        aria-label="Link existing spool to event {{ evt.id }}"
+                      >
+                        {% for sp in ams_filament_spools %}
+                          <option value="{{ sp.id }}">{{ sp.name }}</option>
+                        {% endfor %}
+                      </select>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        hx-post="/admin/integrations/bambu/queue/{{ evt.id }}/link"
+                        hx-include="#ams-queue-link-item-{{ evt.id }}"
+                        hx-target="#admin-pane-hardware"
+                        hx-swap="innerHTML"
+                      >
+                        {{ t("admin.ams_link_btn") }}
+                      </button>
+                    {% endif %}
                   {% endif %}
                   <button
                     type="button"
@@ -534,7 +614,7 @@
                     hx-target="#admin-pane-hardware"
                     hx-swap="innerHTML"
                   >
-                    Ignore
+                    {{ t("admin.ams_ignore_btn") }}
                   </button>
                 </div>
               </td>

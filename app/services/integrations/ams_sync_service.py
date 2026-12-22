@@ -27,6 +27,8 @@ from app.services.settings_service import SettingsService
 from plugins.filament.schema import (
     apply_consumption,
     format_ams_material_display,
+    is_generic_color_fallback,
+    lookup_bambu_filament_color,
     normalize_hex,
     normalize_material,
     resolve_color_name,
@@ -462,6 +464,7 @@ class AmsSyncService:
         user_id: int,
         material_label: str = "",
         metadata: dict[str, Any] | None = None,
+        locale: str = "en",
     ) -> tuple[AmsEventQueue, Item | None]:
         now = utcnow()
         clean_uid = _clean_uid(rfid_uid) or None
@@ -471,6 +474,25 @@ class AmsSyncService:
         clean_color_name = _norm_opt(color_name) or (clean_hex if clean_uid else None)
         clean_vendor = _norm_opt(vendor)
         meta_payload = dict(metadata) if metadata else None
+
+        if clean_uid and clean_hex and (
+            not clean_color_name
+            or is_generic_color_fallback(clean_color_name, clean_hex)
+            or bool((meta_payload or {}).get("color_is_fallback"))
+        ):
+            looked_up_name, matched_catalog = lookup_bambu_filament_color(
+                material=clean_mat,
+                sub_brand=clean_mat_label,
+                color_hex=clean_hex,
+                locale=locale,
+            )
+            if matched_catalog and looked_up_name:
+                clean_color_name = looked_up_name
+                if meta_payload is None:
+                    meta_payload = {}
+                meta_payload["color_is_fallback"] = False
+                if not clean_vendor:
+                    clean_vendor = "Bambu Lab"
 
         if mode == "auto_create" and clean_uid:
             item = await cls._create_filament_item_for_slot(
@@ -528,20 +550,33 @@ class AmsSyncService:
             existing.last_seen_at = now
             existing.last_printer_id = printer_id or "default"
             existing.last_slot_index = int(slot_index)
+            existing_meta = dict(existing.metadata_json or {})
+            new_is_fallback = bool((meta_payload or {}).get("color_is_fallback", False))
+            user_set_color = bool(existing_meta.get("color_name_user_set")) or (
+                bool(existing.color_name)
+                and not bool(existing_meta.get("color_is_fallback"))
+                and not is_generic_color_fallback(existing.color_name, existing.color_hex)
+            )
             if not existing.material and clean_mat:
                 existing.material = clean_mat
-            if not existing.material_label and clean_mat_label:
+            if clean_mat_label and (
+                not existing.material_label
+                or (clean_uid and not existing_meta.get("material_label_user_set"))
+            ):
                 existing.material_label = clean_mat_label
             if not existing.color_hex and clean_hex:
                 existing.color_hex = clean_hex
-            if not existing.color_name and clean_color_name:
-                existing.color_name = clean_color_name
-            if not existing.vendor and clean_vendor:
+            if clean_color_name and not user_set_color:
+                if not existing.color_name or not new_is_fallback:
+                    existing.color_name = clean_color_name
+            if clean_vendor and (
+                not existing.vendor
+                or (clean_uid and not existing_meta.get("vendor_user_set"))
+            ):
                 existing.vendor = clean_vendor
             if meta_payload:
-                merged = dict(existing.metadata_json or {})
-                merged.update(meta_payload)
-                existing.metadata_json = merged
+                existing_meta.update(meta_payload)
+                existing.metadata_json = existing_meta
             if consumed_g > 0:
                 existing.accumulated_consumed_g = round(
                     float(existing.accumulated_consumed_g or 0.0) + float(consumed_g), 1

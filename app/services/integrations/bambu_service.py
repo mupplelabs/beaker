@@ -793,6 +793,7 @@ class BambuService:
                         mode=cfg.unknown_spool_mode,
                         user_id=user_id,
                         metadata=slot.to_metadata_dict(),
+                        locale=locale,
                     )
                     if created_item is not None and created_item.id is not None:
                         net_g, _ = await cls._current_item_net(session, created_item)

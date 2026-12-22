@@ -227,6 +227,25 @@ def load_bambu_filaments_v2() -> tuple[dict[str, str], ...]:
         return ()
 
 
+_GENERIC_COLOR_FALLBACK_NAMES: frozenset[str] = frozenset(
+    {name.strip().lower() for _, name in _BASIC_COLOR_PALETTE}
+    | {name.strip().lower() for name in _BAMBU_COLOR_HEX_MAP.values()}
+)
+
+
+def is_generic_color_fallback(color_name: str | None, color_hex: str | None = None) -> bool:
+    """Return True if `color_name` is empty, a #RRGGBB hex string, or a generic palette fallback."""
+    name = (color_name or "").strip()
+    if not name:
+        return True
+    if normalize_hex(name):
+        return True
+    hx = normalize_hex(color_hex)
+    if hx and name.upper() == hx:
+        return True
+    return name.lower() in _GENERIC_COLOR_FALLBACK_NAMES
+
+
 def _strip_bambu_brand_prefix(value: str | None) -> str:
     s = (value or "").strip()
     for prefix in ("Bambu Lab ", "Bambu "):

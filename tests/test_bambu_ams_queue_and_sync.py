@@ -742,3 +742,204 @@ async def test_third_party_spool_no_auto_create_and_suggestion_only(tmp_path: Pa
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_queue_upsert_refreshes_fallback_color_and_preserves_user_color(tmp_path: Path, monkeypatch):
+    """Upsert replaces old fallback names ('White'/'Rot') with bambu_lab_filaments-v2.json ('Jade White'), but preserves user-set names."""
+    _app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            # 1. Seed an old pending RFID entry with generic fallback "White"
+            old_rfid = AmsEventQueue(
+                printer_id="default",
+                slot_index=1,
+                last_printer_id="default",
+                last_slot_index=1,
+                rfid_uid="AABBCCDDEE01",
+                material="PLA",
+                material_label="PLA",
+                color_hex="#FFFFFF",
+                color_name="White",
+                vendor=None,
+                status="pending",
+                seen_count=1,
+                metadata_json={"color_is_fallback": True},
+            )
+            # 2. Seed another pending RFID entry with generic fallback "Rot" (without color_is_fallback flag)
+            old_rot = AmsEventQueue(
+                printer_id="default",
+                slot_index=2,
+                last_printer_id="default",
+                last_slot_index=2,
+                rfid_uid="AABBCCDDEE02",
+                material="PLA",
+                material_label="PLA",
+                color_hex="#FFFFFF",
+                color_name="Rot",
+                vendor="Bambu Lab",
+                status="pending",
+                seen_count=1,
+            )
+            # 3. Seed a pending RFID entry with an explicitly user-set color name
+            user_custom = AmsEventQueue(
+                printer_id="default",
+                slot_index=3,
+                last_printer_id="default",
+                last_slot_index=3,
+                rfid_uid="AABBCCDDEE03",
+                material="PLA",
+                material_label="PLA Basic",
+                color_hex="#FFFFFF",
+                color_name="Custom Studio White",
+                vendor="Bambu Lab",
+                status="pending",
+                seen_count=1,
+                metadata_json={"color_name_user_set": True, "color_is_fallback": False},
+            )
+            session.add_all([old_rfid, old_rot, user_custom])
+            await session.commit()
+
+            # Re-see entry 1 via BambuService.process_event (PLA Basic #FFFFFF)
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "AABBCCDDEE01",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_type": "PLA",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 90,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            await session.refresh(old_rfid)
+            assert old_rfid.seen_count == 2
+            assert old_rfid.color_name == "Jade White"
+            assert old_rfid.material_label == "PLA Basic"
+            assert old_rfid.vendor == "Bambu Lab"
+            assert (old_rfid.metadata_json or {}).get("color_is_fallback") is False
+
+            # Re-see entry 2 directly via handle_unknown_spool even with fallback "Rot"
+            updated_rot, _ = await AmsSyncService.handle_unknown_spool(
+                session,
+                printer_id="default",
+                slot_index=2,
+                rfid_uid="AABBCCDDEE02",
+                material="PLA",
+                material_label="PLA Basic",
+                color_hex="#FFFFFF",
+                color_name="Rot",
+                vendor="Bambu Lab",
+                spool_capacity_g=1000.0,
+                consumed_g=0.0,
+                mode="review_queue",
+                user_id=1,
+            )
+            assert updated_rot.seen_count == 2
+            assert updated_rot.color_name == "Jade White"
+
+            # Re-see entry 3: user-set color name must NOT be overwritten
+            updated_custom, _ = await AmsSyncService.handle_unknown_spool(
+                session,
+                printer_id="default",
+                slot_index=3,
+                rfid_uid="AABBCCDDEE03",
+                material="PLA",
+                material_label="PLA Basic",
+                color_hex="#FFFFFF",
+                color_name="Jade White",
+                vendor="Bambu Lab",
+                spool_capacity_g=1000.0,
+                consumed_g=0.0,
+                mode="review_queue",
+                user_id=1,
+            )
+            assert updated_custom.seen_count == 2
+            assert updated_custom.color_name == "Custom Studio White"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypatch):
+    """AMS Overview & Queue show 'Import Spool', 'New RFID' badge, and hide Link dropdown behind toggle only for RFID spools."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            session.add(
+                Item(
+                    name="Existing Prusament PLA",
+                    plugin_type="filament",
+                    attributes={"material": "PLA", "color_hex": "#112233"},
+                )
+            )
+            await SettingsService.update_many(
+                session,
+                {"bambu.enabled": True, "bambu.unknown_spool_mode": "review_queue"},
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "112233445566",
+                                        "tray_info_idx": "GFA00",
+                                        "tray_sub_brands": "Bambu PLA Basic",
+                                        "tray_type": "PLA",
+                                        "tray_color": "FFFFFFFF",
+                                        "remain": 100,
+                                    },
+                                    {
+                                        "id": "1",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFL99",
+                                        "tray_type": "PETG",
+                                        "tray_color": "114488FF",
+                                        "remain": 75,
+                                    },
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            await session.commit()
+
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get("/admin?tab=hardware")
+            assert resp.status_code == 200
+            html = resp.text
+            assert "Create Spool" not in html
+            assert "Import Spool" in html
+            assert "New RFID" in html
+            assert "Link existing…" in html
+            # Slot 1 has RFID -> toggle present
+            assert 'data-testid="ams-slot-link-toggle-1"' in html
+            # Slot 2 has NO RFID -> no toggle, direct Link select
+            assert 'data-testid="ams-slot-link-toggle-2"' not in html
+            assert 'id="ams-slot-link-item-2"' in html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
