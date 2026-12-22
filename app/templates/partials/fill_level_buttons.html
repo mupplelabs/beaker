@@ -11,9 +11,11 @@
       <form
         method="POST"
         action="/stocks/adjust"
-        hx-post="/stocks/adjust"
-        hx-target="{{ _fill_hx_target }}"
-        hx-swap="{{ _fill_hx_swap | default('outerHTML') }}"
+        {% if _fill_hx_target is defined and _fill_hx_target %}
+          hx-post="/stocks/adjust"
+          hx-target="{{ _fill_hx_target }}"
+          hx-swap="{{ _fill_hx_swap | default('outerHTML') }}"
+        {% endif %}
         style="display: contents;"
       >
         <input type="hidden" name="item_id" value="{{ _fill_item_id }}">

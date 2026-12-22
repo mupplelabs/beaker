@@ -3,6 +3,7 @@
     "fasteners": {
       "display_name": "Fasteners & Hardware",
       "description": "Screws, bolts, nuts, washers, standoffs, heat-set inserts, and metric/imperial workshop hardware with 1-tap fill-level tracking.",
+      "details_title": "Fastener Details",
       "attributes": {
         "thread": "Thread",
         "length": "Length",

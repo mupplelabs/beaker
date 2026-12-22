@@ -3,6 +3,7 @@
     "filament": {
       "display_name": "Filament",
       "description": "3D-printer filament spools with remaining-weight tracking, EAN lookup and RFID tags.",
+      "details_title": "Filament Spool Details",
       "attributes": {
         "material": "Material",
         "brand": "Brand",

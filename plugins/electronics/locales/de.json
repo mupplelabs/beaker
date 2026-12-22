@@ -3,6 +3,7 @@
     "electronics": {
       "display_name": "Elektronik",
       "description": "Elektronische Bauteile, Halbleiter, Passive, Module, Offline-Footprints und bestandsbewusste Schaltungsrechner.",
+      "details_title": "Bauteil-Details",
       "attributes": {
         "value": "Wert / Toleranz",
         "package": "Bauform",

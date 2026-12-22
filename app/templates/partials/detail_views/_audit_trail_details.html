@@ -1,0 +1,25 @@
+<details class="panel lit-history-details" data-testid="item-audit-trail-details" style="margin-bottom: 20px;">
+  <summary class="lit-history-summary">
+    <span>{{ t("item.history_title") }}</span>
+    <span class="badge mono">{{ recent_transactions | length if recent_transactions else 0 }}</span>
+  </summary>
+  <div style="margin-top: 12px;">
+    {% if recent_transactions %}
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        {% for tx, _it, loc, usr in recent_transactions %}
+          <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; flex-wrap: wrap;">
+            <div>
+              <strong>{{ loc.name }}</strong> ({{ loc.code }}) ·
+              <span style="color: var(--text-secondary);">{{ tx.reason.value }} · {{ usr.display_name }}</span>
+            </div>
+            <div class="mono" style="font-weight: 700; color: {{ 'var(--accent)' if tx.delta >= 0 else 'var(--rose)' }};">
+              {{ "+" if tx.delta > 0 else "" }}{{ tx.delta | qty }} {{ item.unit }}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p style="color: var(--text-secondary); margin: 0;">{{ t("item.no_history") }}</p>
+    {% endif %}
+  </div>
+</details>

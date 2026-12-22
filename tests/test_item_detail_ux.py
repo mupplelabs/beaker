@@ -383,3 +383,158 @@ async def test_clickable_category_breadcrumbs_and_recursive_inventory_filter(
     assert inv_fil.status_code == 200
     assert filament_item["name"] in inv_fil.text
     assert mcu_item["name"] not in inv_fil.text
+
+
+async def test_unified_domain_item_detail_views_and_edit_anchor(client: AsyncClient) -> None:
+    from app.database import get_session_factory
+    from app.services import CategoryResolverService
+
+    async with get_session_factory()() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+
+    loc = (await client.post("/api/locations", json={"name": "Rack R1"})).json()
+
+    # 1. Filament Spool
+    fil = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "Bambu PLA Basic Orange",
+                "plugin_type": "filament",
+                "category_path": ["Filaments", "PLA"],
+                "unit": "g",
+                "min_quantity": 150,
+                "initial_quantity": 750,
+                "storage_location_id": loc["id"],
+                "attributes": {
+                    "material": "PLA",
+                    "brand": "Bambu Lab",
+                    "color_name": "Orange",
+                    "color_hex": "#FF6A13",
+                    "diameter_mm": 1.75,
+                    "temp_nozzle": "190-230",
+                    "temp_bed": "35-45",
+                    "drying_temp_c": 50,
+                    "drying_time_h": 8,
+                    "tare_weight_g": 250,
+                    "gross_weight_g": 1000,
+                    "net_weight_g": 750,
+                    "rfid_uid": "04AABBCCDD",
+                    "ams_slot": 2,
+                    "ams_printer_id": "X1C",
+                },
+            },
+        )
+    ).json()
+    fil_id = fil["id"]
+
+    fil_res = await client.get(f"/items/{fil_id}")
+    assert fil_res.status_code == 200
+    fil_left = fil_res.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    fil_right = fil_res.text.split('id="item-detail-right-col"', 1)[1].split("</section>", 1)[0]
+    assert "Filamentspulen-Details" in fil_left
+    assert 'data-testid="filament-swatch-card"' in fil_left
+    assert "#FF6A13" in fil_left
+    assert 'data-testid="filament-fill-bar"' in fil_left
+    assert 'class="qr-box"' in fil_left
+    assert "Globaler Mindestbestand" not in fil_left
+    assert 'data-testid="item-specs-card"' in fil_right
+    assert "Bambu Lab" in fil_right
+    assert "50 °C / 8h" in fil_right
+    assert "04AABBCCDD" in fil_right
+    assert "Slot 2 (X1C)" in fil_right
+    assert "Globaler Mindestbestand" in fil_right
+    assert "−50 g" in fil_right
+    assert "+50 g" in fil_right
+    assert '<details class="panel lit-history-details" data-testid="item-audit-trail-details"' in fil_right
+
+    fil_edit = await client.get(f"/items/{fil_id}?edit=1")
+    assert fil_edit.status_code == 200
+    assert 'data-testid="filament-swatch-card"' in fil_edit.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    assert "Filamentspule bearbeiten" in fil_edit.text
+
+    # 2. Fastener
+    fast = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "M4x20 Innensechskant",
+                "plugin_type": "fasteners",
+                "category_path": ["Fasteners", "Screws"],
+                "unit": "pcs",
+                "min_quantity": 25,
+                "initial_quantity": 80,
+                "storage_location_id": loc["id"],
+                "attributes": {
+                    "standard": "DIN 912",
+                    "thread": "M4",
+                    "length": "20 mm",
+                    "head_type": "Zylinderkopf",
+                    "drive": "Innensechskant",
+                    "material": "A2 Edelstahl",
+                },
+            },
+        )
+    ).json()
+    fast_id = fast["id"]
+
+    fast_res = await client.get(f"/items/{fast_id}")
+    assert fast_res.status_code == 200
+    fast_left = fast_res.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    fast_right = fast_res.text.split('id="item-detail-right-col"', 1)[1].split("</section>", 1)[0]
+    assert "Normteil-Details" in fast_left
+    assert 'data-testid="fasteners-quick-summary"' in fast_left
+    assert "DIN 912" in fast_left
+    assert 'class="qr-box"' in fast_left
+    assert 'data-testid="item-specs-card"' in fast_right
+    assert "Zylinderkopf" in fast_right
+    assert "A2 Edelstahl" in fast_right
+    assert "Globaler Mindestbestand" in fast_right
+    assert 'class="fill-level-bar"' in fast_right
+    assert "−1" in fast_right
+    assert "+1" in fast_right
+    assert '<details class="panel lit-history-details" data-testid="item-audit-trail-details"' in fast_right
+
+    fast_edit = await client.get(f"/items/{fast_id}?edit=1")
+    assert fast_edit.status_code == 200
+    assert "Normteil-Details" in fast_edit.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    assert "Normteil bearbeiten" in fast_edit.text
+
+    # 3. Electronics
+    elec = (
+        await client.post(
+            "/api/items",
+            json={
+                "name": "LM358N Dual Op-Amp",
+                "plugin_type": "electronics",
+                "category_path": ["Electronics", "ICs"],
+                "unit": "pcs",
+                "min_quantity": 5,
+                "initial_quantity": 12,
+                "storage_location_id": loc["id"],
+                "attributes": {
+                    "value": "Dual Op-Amp",
+                    "package": "DIP-8",
+                    "footprint": "Package_DIP:DIP-8_W7.62mm",
+                    "mpn": "LM358N",
+                    "manufacturer": "Texas Instruments",
+                    "voltage": "32V",
+                    "datasheet_url": "https://example.com/lm358.pdf",
+                },
+            },
+        )
+    ).json()
+    elec_id = elec["id"]
+
+    elec_res = await client.get(f"/items/{elec_id}")
+    assert elec_res.status_code == 200
+    elec_left = elec_res.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    elec_right = elec_res.text.split('id="item-detail-right-col"', 1)[1].split("</section>", 1)[0]
+    assert "Bauteil-Details" in elec_left
+    assert "Globaler Mindestbestand" not in elec_left
+    assert 'class="qr-box"' in elec_left
+    assert 'data-testid="item-specs-card"' in elec_right
+    assert "Texas Instruments" in elec_right
+    assert "https://example.com/lm358.pdf" in elec_right
+    assert "Globaler Mindestbestand" in elec_right
+    assert '<details class="panel lit-history-details" data-testid="item-audit-trail-details"' in elec_right

@@ -1,0 +1,55 @@
+<h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("plugins.filament.details_title") }}</h2>
+
+{% set _fil_hex = attrs.get("color_hex") or "" %}
+{% set _fil_color_name = attrs.get("color_name") or "" %}
+{% set _upper_hex = _fil_hex | upper %}
+{% set _bar_color = "#A1A1AA" if _upper_hex in ["#FFFFFF", "#F4F4F0", "#F8FAFC", "#FAFAFA", ""] else _fil_hex %}
+
+{% if _fil_hex or _fil_color_name %}
+  <div class="filament-swatch-card" data-testid="filament-swatch-card">
+    <div
+      class="filament-swatch-large"
+      style="background: {{ _fil_hex or 'var(--bg-card)' }};"
+      title="{{ _fil_hex or _fil_color_name }}"
+      aria-hidden="true"
+    ></div>
+    <div style="min-inline-size: 0;">
+      {% if _fil_color_name %}
+        <div style="font-weight: 700; font-size: 0.96rem; color: var(--text-bright); word-break: break-word;">{{ _fil_color_name }}</div>
+      {% endif %}
+      {% if _fil_hex %}
+        <div class="mono" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 2px;">{{ _fil_hex }}</div>
+      {% endif %}
+      {% if attrs.get("material") or attrs.get("brand") %}
+        <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 4px;">
+          {{ [attrs.get("brand"), attrs.get("material")] | select | join(" · ") }}
+        </div>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}
+
+{% set _net_g = (summary.total_quantity if summary.total_quantity > 0 else (attrs.get("net_weight_g") or 0)) | float %}
+{% set _cap_g = 2000.0 if (_net_g > 1000.0 and _net_g <= 2000.0) else (5000.0 if _net_g > 2000.0 else 1000.0) %}
+{% set _fill_pct = ((_net_g / _cap_g) * 100) | round | int %}
+{% if _fill_pct > 100 %}{% set _fill_pct = 100 %}{% endif %}
+{% if _fill_pct < 0 %}{% set _fill_pct = 0 %}{% endif %}
+
+<div class="filament-fill-block" data-testid="filament-fill-bar">
+  <div class="filament-fill-header">
+    <span style="color: var(--text-secondary); font-weight: 600;">{{ t("plugins.filament.attributes.net_weight_g") }}</span>
+    <span class="mono" style="font-weight: 700; color: var(--text-bright);">{{ _net_g | qty }} g / {{ _cap_g | int }} g ({{ _fill_pct }}%)</span>
+  </div>
+  <div class="filament-fill-track" role="progressbar" aria-valuenow="{{ _fill_pct }}" aria-valuemin="0" aria-valuemax="100">
+    <div class="filament-fill-bar" style="width: {{ _fill_pct }}%; background: {{ _bar_color }};"></div>
+  </div>
+</div>
+
+{% set hero_photo = item.image_path or item.crop_image_path %}
+{% if hero_photo %}
+  <img
+    src="{{ hero_photo }}"
+    alt="{{ item.name }}"
+    style="width: 100%; max-height: 200px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+  >
+{% endif %}

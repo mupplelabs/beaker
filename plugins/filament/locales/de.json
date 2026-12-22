@@ -3,6 +3,7 @@
     "filament": {
       "display_name": "Filament",
       "description": "3D-Drucker-Filamentspulen mit Restgewicht-Tracking, EAN-Lookup und RFID-Tags.",
+      "details_title": "Filamentspulen-Details",
       "attributes": {
         "material": "Material",
         "brand": "Marke",

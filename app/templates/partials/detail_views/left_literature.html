@@ -1,0 +1,42 @@
+<h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("plugins.literature.details_title") }}</h2>
+
+{% set hero_photo = item.image_path or item.crop_image_path or attrs.get("cover_url") %}
+{% if hero_photo %}
+  <img
+    src="{{ hero_photo }}"
+    alt="{{ item.name }}"
+    style="width: 100%; max-height: 280px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+  >
+{% endif %}
+
+<dl class="lit-specs-grid" style="display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 0 0 16px; font-size: 0.9rem;">
+  {% for k, is_mono in [
+    ("isbn", true),
+    ("author", false),
+    ("publisher", false),
+    ("year", true),
+    ("edition", false),
+    ("pages", true),
+    ("language", false)
+  ] %}
+    {% if attrs.get(k) %}
+      <dt style="color: var(--text-secondary);">{{ t("plugins.literature.attributes." ~ k) }}</dt>
+      <dd class="{{ 'mono' if is_mono else '' }}" style="margin: 0; word-break: break-word;">{{ attrs.get(k) }}</dd>
+    {% endif %}
+  {% endfor %}
+</dl>
+
+{% set _lit_tags = attrs.get("tags") if (attrs.get("tags") is iterable and attrs.get("tags") is not string) else [] %}
+{% if _lit_tags %}
+  <div class="lit-tags-wrap" data-testid="literature-tags-list" style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;">
+    {% for tag in _lit_tags %}
+      <button
+        type="button"
+        class="badge lit-tag-chip"
+        data-tag="{{ tag }}"
+        title="{{ t('plugins.literature.tag_search_tooltip', tag=tag) }}"
+        @click="searchOmni($el.dataset.tag)"
+      >{{ tag }}</button>
+    {% endfor %}
+  </div>
+{% endif %}

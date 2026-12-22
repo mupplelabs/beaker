@@ -1,0 +1,265 @@
+{% set _step_val = 50 if _detail_domain == "filament" else 1 %}
+{% set _step_label = "50 g" if _detail_domain == "filament" else "1" %}
+
+<div class="panel" data-testid="item-stock-locations-card" style="margin-bottom: 20px;">
+  <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>
+
+  {% if primary_spotlight is defined and primary_spotlight %}
+    <div style="margin-bottom: 14px;">
+      {% set _spot = primary_spotlight %}
+      {% set _spot_compact = false %}
+      {% set _spot_uid = "item-page-" ~ item.id %}
+      {% include "partials/location_spotlight.html" %}
+    </div>
+  {% endif %}
+
+  {% if summary.stocks %}
+    <div class="data-table-wrap" style="margin-bottom: 14px;">
+      <table class="data-table data-table-cards">
+        <thead>
+          <tr>
+            <th scope="col">{{ t("capture.field_location") }}</th>
+            <th scope="col" class="num-col">{{ t("item.current_stock_col") }}</th>
+            {% if can('stock:adjust') %}<th scope="col" style="text-align: right;">+/−</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for st, loc, crumb in summary.stocks %}
+            <tr class="loc-stock-card-row">
+              <td class="td-card-main">
+                <a href="/locations/{{ loc.id }}" style="font-weight: 700; color: var(--cyan); text-decoration: none;">
+                  {{ crumb }}
+                </a>
+                <div class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">{{ loc.code }}</div>
+              </td>
+              <td class="num-col td-card-stock">
+                <span class="qty-readout">{{ st.quantity | qty }}</span> {{ item.unit }}
+              </td>
+              {% if can('stock:adjust') %}
+                <td class="td-card-actions">
+                  <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    {% if _detail_domain == "fasteners" or st.fill_level %}
+                      {% set _fill_item_id = item.id %}
+                      {% set _fill_loc_id = loc.id %}
+                      {% set _fill_val = st.fill_level %}
+                      {% set _fill_view_mode = "item_page" %}
+                      {% set _fill_hx_target = "" %}
+                      {% include "partials/fill_level_buttons.html" %}
+                    {% endif %}
+
+                    <form action="/stocks/adjust" method="POST">
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                      <input type="hidden" name="delta" value="-{{ _step_val }}">
+                      <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-{{ _step_label }} {{ loc.name }}">−{{ _step_label }}</button>
+                    </form>
+
+                    <form action="/stocks/adjust" method="POST">
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                      <input type="hidden" name="delta" value="{{ _step_val }}">
+                      <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+{{ _step_label }} {{ loc.name }}">+{{ _step_label }}</button>
+                    </form>
+
+                    <form
+                      action="/stocks/adjust"
+                      method="POST"
+                      style="display: inline-flex; gap: 6px; align-items: center;"
+                    >
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="{{ loc.id }}">
+                      <label for="row-delta-{{ loc.id }}" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="any"
+                        id="row-delta-{{ loc.id }}"
+                        name="delta"
+                        placeholder="+/−"
+                        class="mono"
+                        required
+                        style="width: 78px;"
+                      >
+                      <button type="submit" class="btn">{{ t("locations.apply_delta") }}</button>
+                    </form>
+                  </div>
+                </td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+          {% if summary.unassigned_quantity > 0 %}
+            <tr class="loc-stock-card-row">
+              <td class="td-card-main">
+                <span style="font-weight: 700; color: var(--text-secondary);">
+                  {{ t("dashboard.unassigned_bin") }}
+                </span>
+              </td>
+              <td class="num-col td-card-stock">
+                <span class="qty-readout">{{ summary.unassigned_quantity | qty }}</span> {{ item.unit }}
+              </td>
+              {% if can('stock:adjust') %}
+                <td class="td-card-actions">
+                  <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;">
+                    <form action="/stocks/adjust" method="POST">
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="">
+                      <input type="hidden" name="delta" value="-{{ _step_val }}">
+                      <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-{{ _step_label }} {{ t('dashboard.unassigned_bin') }}">−{{ _step_label }}</button>
+                    </form>
+
+                    <form action="/stocks/adjust" method="POST">
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="">
+                      <input type="hidden" name="delta" value="{{ _step_val }}">
+                      <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+{{ _step_label }} {{ t('dashboard.unassigned_bin') }}">+{{ _step_label }}</button>
+                    </form>
+
+                    <form
+                      action="/stocks/adjust"
+                      method="POST"
+                      style="display: inline-flex; gap: 6px; align-items: center;"
+                    >
+                      <input type="hidden" name="item_id" value="{{ item.id }}">
+                      <input type="hidden" name="storage_location_id" value="">
+                      <label for="row-delta-unassigned" class="visually-hidden">{{ t("locations.custom_delta_label") }}</label>
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="any"
+                        id="row-delta-unassigned"
+                        name="delta"
+                        placeholder="+/−"
+                        class="mono"
+                        required
+                        style="width: 78px;"
+                      >
+                      <button type="submit" class="btn">{{ t("locations.apply_delta") }}</button>
+                    </form>
+                  </div>
+                </td>
+              {% endif %}
+            </tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if can('stock:adjust') %}
+      <div>
+        <button
+          type="button"
+          class="btn"
+          id="assign-another-loc-btn"
+          x-show="!showAssignLocation"
+          @click="showAssignLocation = true"
+        >
+          {{ t("item.assign_another_location_btn") }}
+        </button>
+
+        <div
+          x-show="showAssignLocation"
+          x-cloak
+          style="padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-editor);"
+        >
+          {% if ns_locs.unassigned %}
+            <form action="/stocks/adjust" method="POST" style="display: flex; flex-direction: column; gap: 12px;">
+              <input type="hidden" name="item_id" value="{{ item.id }}">
+              <div class="field-group" style="margin-block-end: 0;">
+                <label for="add-stock-loc">{{ t("capture.field_location") }}</label>
+                {% set lp_id = "add-stock-loc" %}
+                {% set lp_name = "storage_location_id" %}
+                {% set lp_locations = ns_locs.unassigned %}
+                {% set lp_all_locations = locations %}
+                {% set lp_crumbs = loc_crumbs %}
+                {% set lp_selected_id = ns_locs.unassigned[0].id if ns_locs.unassigned else "" %}
+                {% set lp_allow_empty = false %}
+                {% set lp_required = true %}
+                {% include "partials/location_picker.html" %}
+              </div>
+              <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+                <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">
+                  <label for="add-stock-qty">{{ t("item.assign_qty_label") }}</label>
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="any"
+                    min="0.01"
+                    id="add-stock-qty"
+                    name="delta"
+                    value="{{ (summary.unassigned_quantity | qty) if summary.unassigned_quantity > 0 else '1' }}"
+                    class="mono"
+                    required
+                  >
+                </div>
+                <button type="submit" class="btn btn-primary">{{ t("item.store_in_location_btn") }}</button>
+                <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+              </div>
+            </form>
+          {% else %}
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+              <span style="font-size: 0.88rem; color: var(--text-secondary);">
+                {{ t("item.no_unassigned_locations") }}
+              </span>
+              <div style="display: inline-flex; gap: 8px; flex-wrap: wrap;">
+                {% if can('location:manage') %}
+                  <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
+                {% endif %}
+                <button type="button" class="btn" @click="showAssignLocation = false">{{ t("common.cancel") }}</button>
+              </div>
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  {% else %}
+    <div style="padding: 16px; border: 1px dashed var(--border-hover); border-radius: var(--radius-md); background: var(--bg-editor);">
+      {% if can('stock:adjust') %}
+        <h3 style="font-size: 0.98rem; margin: 0 0 4px;">{{ t("item.assign_location_title") }}</h3>
+        <p style="font-size: 0.84rem; color: var(--text-secondary); margin: 0 0 12px;">
+          {{ t("dashboard.unassigned_bin") }}{% if summary.unassigned_quantity > 0 %} · <strong class="mono" style="color: var(--text-bright);">{{ summary.unassigned_quantity | qty }} {{ item.unit }}</strong>{% endif %}
+        </p>
+
+        {% if locations %}
+          <form action="/stocks/adjust" method="POST" style="display: flex; flex-direction: column; gap: 12px;">
+            <input type="hidden" name="item_id" value="{{ item.id }}">
+            <div class="field-group" style="margin-block-end: 0;">
+              <label for="assign-first-loc">{{ t("capture.field_location") }}</label>
+              {% set lp_id = "assign-first-loc" %}
+              {% set lp_name = "storage_location_id" %}
+              {% set lp_locations = locations %}
+              {% set lp_all_locations = locations %}
+              {% set lp_crumbs = loc_crumbs %}
+              {% set lp_selected_id = locations[0].id if locations else "" %}
+              {% set lp_allow_empty = false %}
+              {% set lp_required = true %}
+              {% include "partials/location_picker.html" %}
+            </div>
+            <div style="display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap;">
+              <div class="field-group" style="margin-block-end: 0; flex: 1 1 90px;">
+                <label for="assign-first-qty">{{ t("item.assign_qty_label") }}</label>
+                <input
+                  type="number"
+                  inputmode="decimal"
+                  step="any"
+                  min="0.01"
+                  id="assign-first-qty"
+                  name="delta"
+                  value="{{ (summary.unassigned_quantity | qty) if summary.unassigned_quantity > 0 else '1' }}"
+                  class="mono"
+                  required
+                >
+              </div>
+              <button type="submit" class="btn btn-primary">{{ t("item.store_in_location_btn") }}</button>
+            </div>
+          </form>
+        {% elif can('location:manage') %}
+          <a href="/locations" class="btn btn-primary">{{ t("dashboard.cta_create_bin") }}</a>
+        {% endif %}
+      {% else %}
+        <p style="font-size: 0.88rem; color: var(--text-secondary); margin: 0;">
+          {{ t("dashboard.unassigned_bin") }} · <strong class="mono" style="color: var(--text-bright);">{{ summary.unassigned_quantity | qty }} {{ item.unit }}</strong>
+        </p>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

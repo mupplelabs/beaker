@@ -1,0 +1,54 @@
+<!-- Card 1: Technical Specifications -->
+{% set dry_temp = attrs.get('drying_temp_c') if attrs.get('drying_temp_c') is not none else attrs.get('drying_temp') %}
+{% set dry_time = attrs.get('drying_time_h') if attrs.get('drying_time_h') is not none else attrs.get('drying_time') %}
+{% set drying_display = (dry_temp ~ ' °C' ~ (' / ' ~ dry_time ~ 'h' if dry_time else '')) if dry_temp else '' %}
+
+<div class="panel" data-testid="item-specs-card" style="margin-bottom: 20px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
+  <dl class="specs-kv-grid">
+    {% for k, is_mono, unit_suffix in [
+      ("material", true, ""),
+      ("brand", false, ""),
+      ("diameter_mm", true, " mm"),
+      ("temp_nozzle", true, " °C"),
+      ("temp_bed", true, " °C"),
+      ("tare_weight_g", true, " g"),
+      ("gross_weight_g", true, " g"),
+      ("net_weight_g", true, " g"),
+      ("rfid_uid", true, ""),
+      ("ean", true, "")
+    ] %}
+      {% if attrs.get(k) is not none and attrs.get(k) != "" %}
+        <div class="specs-kv-item">
+          <dt>{{ t("plugins.filament.attributes." ~ k) }}</dt>
+          <dd class="{{ 'mono' if is_mono else '' }}">{{ attrs.get(k) }}{{ unit_suffix }}</dd>
+        </div>
+      {% endif %}
+    {% endfor %}
+
+    {% if drying_display %}
+      <div class="specs-kv-item">
+        <dt>{{ t("plugins.filament.attributes.drying") }}</dt>
+        <dd class="mono">{{ drying_display }}</dd>
+      </div>
+    {% endif %}
+
+    {% if attrs.get("ams_slot") %}
+      <div class="specs-kv-item">
+        <dt>{{ t("plugins.filament.attributes.ams_slot") }}</dt>
+        <dd class="mono">Slot {{ attrs.get("ams_slot") }}{% if attrs.get("ams_printer_id") %} ({{ attrs.get("ams_printer_id") }}){% endif %}</dd>
+      </div>
+    {% endif %}
+
+    <div class="specs-kv-item">
+      <dt>{{ t("capture.field_min_qty") }}</dt>
+      <dd class="mono">{{ item.min_quantity | qty }} {{ item.unit }}</dd>
+    </div>
+  </dl>
+</div>
+
+<!-- Card 2: Storage Location & Stock -->
+{% include "partials/detail_views/_stock_locations_card.html" %}
+
+<!-- Card 3: Stock Transaction Audit Trail (collapsed by default) -->
+{% include "partials/detail_views/_audit_trail_details.html" %}

@@ -1317,13 +1317,15 @@ async def test_literature_full_page_layout_lending_move_and_electronics_unchange
     assert "Buch- / Dokumentdetails" in edit_page.text or "Book / Document Details" in edit_page.text
     assert "Buch / Dokument bearbeiten" in edit_page.text or "Edit Book / Document" in edit_page.text
 
-    # Electronics item remains completely unchanged
+    # Electronics item uses unified Component Details left anchor and Technical Specifications on right
     elec_page = await c.get(f"/items/{elec_id}")
     assert elec_page.status_code == 200
     elec_specs = elec_page.text.split('id="item-detail-specs-card"')[1].split("</aside>")[0]
+    elec_right = elec_page.text.split('id="item-detail-right-col"')[1].split("</section>")[0]
     assert "Buch- / Dokumentdetails" not in elec_specs and "Book / Document Details" not in elec_specs
     assert 'data-testid="literature-lending-location-card"' not in elec_page.text
-    assert "Mindestbestand" in elec_specs or "Global Min Quantity" in elec_specs
+    assert 'data-testid="item-specs-card"' in elec_right
+    assert "Mindestbestand" in elec_right or "Global Min Quantity" in elec_right
 
 
 async def test_literature_drawer_location_and_collapsed_shelf_map(lit_env) -> None:

@@ -1,0 +1,26 @@
+<h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("plugins.electronics.details_title") }}</h2>
+
+{% set cur_pm_hero = (item.preview_mode.value if (item.preview_mode and item.preview_mode.value is defined) else (item.preview_mode or "FOOTPRINT")) %}
+{% set hero_photo = item.crop_image_path if (cur_pm_hero == "CROP" and item.crop_image_path) else (item.image_path or item.crop_image_path) %}
+{% if hero_photo %}
+  <img
+    src="{{ hero_photo }}"
+    alt="{{ item.name }}"
+    style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+  >
+{% endif %}
+
+{% if fp_resolved and fp_resolved.get("image_url") %}
+  <div style="display: flex; align-items: center; gap: 12px; padding: 10px; background: var(--bg-editor); border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: 14px;">
+    <div class="footprint-preview-badge" style="width: 68px; height: 68px;">
+      <img src="{{ fp_resolved.get('image_url') }}" alt="{{ fp_resolved.get('name') }}" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+    </div>
+    <div style="min-inline-size: 0;">
+      <div class="mono" style="font-size: 0.85rem; font-weight: 700; color: var(--cyan); word-break: break-word;">{{ fp_resolved.get("id") }}</div>
+      <div style="font-size: 0.76rem; color: var(--text-secondary);">{{ fp_resolved.get("library") }}</div>
+    </div>
+  </div>
+{% endif %}
+
+{% set pp = "page" %}
+{% include "partials/procurement_panel.html" %}

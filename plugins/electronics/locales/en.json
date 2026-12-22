@@ -3,6 +3,7 @@
     "electronics": {
       "display_name": "Electronics",
       "description": "Electronic components, semiconductors, passives, modules, offline footprints, and stock-aware circuit calculators.",
+      "details_title": "Component Details",
       "attributes": {
         "value": "Value / Tolerance",
         "package": "Package",

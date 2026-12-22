@@ -3,6 +3,7 @@
     "fasteners": {
       "display_name": "Eisenwaren & Schrauben",
       "description": "Schrauben, Muttern, Unterlegscheiben, Abstandsbolzen und Einschmelzmuttern mit 1-Tipp-Füllstandserfassung.",
+      "details_title": "Normteil-Details",
       "attributes": {
         "thread": "Gewinde",
         "length": "Länge",
