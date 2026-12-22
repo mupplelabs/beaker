@@ -429,7 +429,7 @@ async def _render_forbidden_view(
 
 def _safe_next_url(raw_next: str | None, fallback: str = "/") -> str:
     cand = (raw_next or "").strip()
-    if not cand or not cand.startswith("/") or cand.startswith("//"):
+    if not cand or not cand.startswith("/") or cand.startswith("//") or cand.startswith("/\\"):
         return fallback
     parsed = urlsplit(cand)
     if parsed.scheme or parsed.netloc:
@@ -1031,12 +1031,22 @@ async def kiosk_dashboard(
 VALID_INVENTORY_DOMAINS = ("electronics", "filament", "fasteners", "literature")
 
 
+def _normalize_inventory_domain(raw_domain: str | None, fallback: str = "electronics") -> str:
+    dom = (raw_domain or "").strip().lower()
+    if dom == "filaments":
+        dom = "filament"
+    elif dom == "fastener":
+        dom = "fasteners"
+    return dom if dom in VALID_INVENTORY_DOMAINS else fallback
+
+
 @router.get("/inventory", response_class=HTMLResponse)
 @router.get("/items", response_class=HTMLResponse, include_in_schema=False)
 async def inventory_master_view(
     request: Request,
     q: str = Query(default=""),
     domain: str = Query(default=""),
+    plugin_type: str = Query(default=""),
     class_filter: str = Query(default="", alias="class"),
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
@@ -1052,11 +1062,7 @@ async def inventory_master_view(
             return RedirectResponse(url=f"/items/{parsed.entity_id}", status_code=303)
 
     parsed_q = InventoryService.parse_search_query(q)
-    raw_dom = (domain or "").strip().lower()
-    if raw_dom == "filaments":
-        raw_dom = "filament"
-    elif raw_dom == "fastener":
-        raw_dom = "fasteners"
+    raw_dom = _normalize_inventory_domain(domain or plugin_type, fallback="")
 
     cat_int = int(category_id) if category_id.strip().isdigit() else None
     loc_int = int(location_id) if location_id.strip().isdigit() else None
@@ -1070,12 +1076,7 @@ async def inventory_master_view(
         clean_domain = parsed_q.type_filters[0]
     elif cat_int is not None:
         selected_cat = await session.get(Category, cat_int)
-        cat_dom = (selected_cat.plugin_type or "").strip().lower() if selected_cat else ""
-        if cat_dom == "filaments":
-            cat_dom = "filament"
-        elif cat_dom == "fastener":
-            cat_dom = "fasteners"
-        clean_domain = cat_dom if cat_dom in VALID_INVENTORY_DOMAINS else "electronics"
+        clean_domain = _normalize_inventory_domain(selected_cat.plugin_type if selected_cat else None)
     else:
         clean_domain = "electronics"
 
@@ -6490,12 +6491,17 @@ async def soft_delete_item_form(
     item_id: int,
     request: Request,
     reason: str = Form(default=""),
+    next_query: str = Query(default="", alias="next"),
+    return_to_query: str = Query(default="", alias="return_to"),
+    next_form: str = Form(default="", alias="next"),
+    return_to_form: str = Form(default="", alias="return_to"),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:delete")),
 ) -> Response:
     item = await session.get(Item, item_id)
     if item is None or item.deleted_at is not None:
         raise HTTPException(status_code=404, detail=f"Item #{item_id} not found.")
+    item_domain = _normalize_inventory_domain(item.plugin_type)
     await enforce_plugin_write_access(session, current_user, item.plugin_type)
     await InventoryService.soft_delete_item(
         session,
@@ -6503,9 +6509,12 @@ async def soft_delete_item_form(
         user_id=current_user.id,
         reason=reason,
     )
+    default_redirect = f"/items?plugin_type={item_domain}"
+    raw_next = next_form or return_to_form or next_query or return_to_query
+    redirect_url = _safe_next_url(raw_next, fallback=default_redirect)
     if request.headers.get("HX-Request") == "true":
-        return Response(status_code=200, headers={"HX-Redirect": "/inventory"})
-    return RedirectResponse(url="/inventory", status_code=303)
+        return Response(status_code=200, headers={"HX-Redirect": redirect_url})
+    return RedirectResponse(url=redirect_url, status_code=303)
 
 
 @router.get("/admin/trash/filter", response_class=HTMLResponse)

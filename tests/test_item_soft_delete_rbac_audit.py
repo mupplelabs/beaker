@@ -241,3 +241,81 @@ async def test_soft_delete_restore_purge_rbac_and_ui(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_soft_delete_redirects_to_item_domain_and_respects_safe_next(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, factory = await _setup_env(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        domains = ("filament", "literature", "fasteners", "electronics")
+        standard_ids: dict[str, int] = {}
+        htmx_ids: dict[str, int] = {}
+        async with factory() as session:
+            for dom in domains:
+                it_std = await InventoryService.create_item(
+                    session, name=f"Std {dom}", plugin_type=dom, user_id=1
+                )
+                it_htmx = await InventoryService.create_item(
+                    session, name=f"Htmx {dom}", plugin_type=dom, user_id=1
+                )
+                assert it_std.id is not None and it_htmx.id is not None
+                standard_ids[dom] = it_std.id
+                htmx_ids[dom] = it_htmx.id
+
+            safe_next_item = await InventoryService.create_item(
+                session, name="Safe Next Spool", plugin_type="filament", user_id=1
+            )
+            unsafe_next_item = await InventoryService.create_item(
+                session, name="Unsafe Next Book", plugin_type="literature", user_id=1
+            )
+            assert safe_next_item.id is not None and unsafe_next_item.id is not None
+            await session.commit()
+
+        app = create_app()
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+            for dom in domains:
+                expected_url = f"/items?plugin_type={dom}"
+
+                # Standard form POST -> 303 to own domain
+                std_resp = await client.post(
+                    f"/items/{standard_ids[dom]}/delete", follow_redirects=False
+                )
+                assert std_resp.status_code == 303
+                assert std_resp.headers["location"] == expected_url
+
+                # Following the redirect renders the matching domain view
+                list_resp = await client.get(expected_url)
+                assert list_resp.status_code == 200
+                assert f'href="/inventory?domain={dom}" role="tab"\n    aria-selected="true"' in list_resp.text
+
+                # HTMX form POST -> 200 with HX-Redirect to own domain
+                htmx_resp = await client.post(
+                    f"/items/{htmx_ids[dom]}/delete",
+                    headers={"HX-Request": "true"},
+                    follow_redirects=False,
+                )
+                assert htmx_resp.status_code == 200
+                assert htmx_resp.headers["HX-Redirect"] == expected_url
+
+            # Valid internal return_to/next is honored
+            safe_resp = await client.post(
+                f"/items/{safe_next_item.id}/delete",
+                data={"return_to": "/locations/7"},
+                follow_redirects=False,
+            )
+            assert safe_resp.status_code == 303
+            assert safe_resp.headers["location"] == "/locations/7"
+
+            # Open-redirect attempts fall back to item's own domain
+            unsafe_resp = await client.post(
+                f"/items/{unsafe_next_item.id}/delete?next=https://evil.example/phish",
+                headers={"HX-Request": "true"},
+                follow_redirects=False,
+            )
+            assert unsafe_resp.status_code == 200
+            assert unsafe_resp.headers["HX-Redirect"] == "/items?plugin_type=literature"
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
