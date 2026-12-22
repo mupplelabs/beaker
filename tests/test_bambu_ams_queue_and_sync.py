@@ -208,10 +208,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -407,10 +408,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -602,10 +604,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -816,10 +819,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -1044,10 +1048,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -1320,10 +1325,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -1593,10 +1599,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -1781,10 +1788,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -2041,10 +2049,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -2128,10 +2137,10 @@ async def test_ams_ui_import_spool_and_rfid_link_toggle(tmp_path: Path, monkeypa
             assert 'data-testid="ams-slot-link-toggle-1"' in html
             assert 'data-testid="ams-slot-link-toggle-2"' in html
             assert 'id="ams-slot-link-item-2"' in html
-            # Inserted unknown spools are not duplicated in the queue table below
+            # Queue tab shows pending spools with status badge
             assert 'data-testid="ams-event-queue-card"' in html
-            assert "0 nicht eingelegte unbekannte Spulen" in html
-            assert 'data-testid="ams-event-queue-table"' not in html
+            assert 'data-testid="ams-event-queue-table"' in html
+            assert "eingelegt" in html
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html
             assert "Erweiterte Optionen" in html
@@ -2251,10 +2260,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -2482,10 +2492,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on
@@ -2759,10 +2770,11 @@ async def test_bambu_ams_gating_disabled_vs_enabled(
             assert 'data-testid="ams-slots-grid"' in html_on
             assert 'data-testid="ams-event-queue-card"' in html_on
             assert 'data-testid="ams-event-queue-table"' in html_on
-            # Unloaded spool IS in queue, inserted spool is NOT duplicated in queue
+            # Unloaded spool and inserted spool are both in Queue with status badges
             assert "Dark Blue" in html_on
             assert "AABBCCDD11223344" in html_on
-            assert "1 nicht eingelegte unbekannte Spule" in html_on
+            assert "entnommen" in html_on
+            assert "eingelegt" in html_on
             # Drawer has collapsed Erweiterte Optionen
             assert 'data-testid="ams-drawer-advanced-options"' in html_on
             assert '<details class="ams-drawer-advanced" data-testid="ams-drawer-advanced-options" open' not in html_on

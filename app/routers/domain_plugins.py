@@ -246,6 +246,7 @@ async def capture_filament_spool(
         "tare_weight_g": tare,
         "gross_weight_g": gross if gross is not None else (round(net + tare, 1) if tare is not None else None),
         "net_weight_g": net,
+        "weight_confirmed": True,
         "temp_nozzle": temp_nozzle.strip() or None,
         "temp_bed": temp_bed.strip() or None,
         "ean": re.sub(r"\D", "", ean) or None,

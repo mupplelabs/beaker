@@ -196,15 +196,92 @@
   </form>
 </section>
 
-{% if selected_domain == "filament" and bambu_ams_enabled %}
-<section class="inventory-ams-section" data-testid="inventory-filament-ams-section" style="margin-bottom: 18px;">
-  {% include "partials/_ams_spool_panel.html" %}
-</section>
-{% endif %}
+{% if selected_domain == "filament" %}
+  <div
+    class="filament-workspace"
+    data-testid="filament-workspace"
+    x-data="{
+      filamentTab: (new URLSearchParams(window.location.search).get('tab') || 'library'),
+      setFilamentTab(tab) {
+        this.filamentTab = tab;
+        const url = new URL(window.location.href);
+        if (tab === 'library') { url.searchParams.delete('tab'); } else { url.searchParams.set('tab', tab); }
+        window.history.replaceState({}, '', url.toString());
+      }
+    }"
+  >
+    <div class="filament-subtabs" role="tablist" aria-label="Filament views" data-testid="filament-subtabs">
+      <button
+        type="button"
+        role="tab"
+        class="filament-subtab-btn"
+        :class="{ 'is-active': filamentTab === 'library' }"
+        :aria-selected="(filamentTab === 'library').toString()"
+        @click="setFilamentTab('library')"
+        data-testid="filament-subtab-library"
+      >
+        {{ icon("spool", size=15) }}
+        <span>Bibliothek</span>
+      </button>
 
-<section id="inventory-table-stage" aria-live="polite"
-  hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
-  hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
-  {% include "partials/inventory_table.html" %}
-</section>
+      {% if bambu_ams_enabled %}
+        <button
+          type="button"
+          role="tab"
+          class="filament-subtab-btn"
+          :class="{ 'is-active': filamentTab === 'ams' }"
+          :aria-selected="(filamentTab === 'ams').toString()"
+          @click="setFilamentTab('ams')"
+          data-testid="filament-subtab-ams"
+        >
+          <span>AMS</span>
+          {% if ams_units %}
+            <span class="filament-subtab-count mono">{{ ams_units | length }}</span>
+          {% endif %}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          class="filament-subtab-btn"
+          :class="{ 'is-active': filamentTab === 'queue' }"
+          :aria-selected="(filamentTab === 'queue').toString()"
+          @click="setFilamentTab('queue')"
+          data-testid="filament-subtab-queue"
+        >
+          <span>Queue</span>
+          <span
+            id="filament-queue-badge"
+            class="filament-subtab-badge mono {{ 'is-pending' if ams_pending_events else '' }}"
+            data-testid="filament-queue-badge"
+          >{{ ams_pending_events | length }}</span>
+        </button>
+      {% endif %}
+    </div>
+
+    <div
+      x-show="filamentTab === 'library'"
+      role="tabpanel"
+      data-testid="filament-panel-library"
+    >
+      <section id="inventory-table-stage" aria-live="polite"
+        hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+        hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
+        {% include "partials/inventory_table.html" %}
+      </section>
+    </div>
+
+    {% if bambu_ams_enabled %}
+      <section class="inventory-ams-section" data-testid="inventory-filament-ams-section" x-show="filamentTab === 'ams' || filamentTab === 'queue'" x-cloak>
+        {% include "partials/_ams_spool_panel.html" %}
+      </section>
+    {% endif %}
+  </div>
+{% else %}
+  <section id="inventory-table-stage" aria-live="polite"
+    hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+    hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
+    {% include "partials/inventory_table.html" %}
+  </section>
+{% endif %}
 {% endblock %}

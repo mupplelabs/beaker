@@ -54,6 +54,7 @@ class FilamentService:
         await session.refresh(item)
         attrs = dict(item.attributes or {})
         attrs["net_weight_g"] = new_net
+        attrs["weight_confirmed"] = True
         tare = attrs.get("tare_weight_g")
         if gross is not None:
             attrs["gross_weight_g"] = gross

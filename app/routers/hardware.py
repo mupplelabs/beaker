@@ -218,6 +218,14 @@ async def _capture_ams_context(
 
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
+    snapshots = (
+        await BambuService.get_all_ams_snapshots(session, include_when_disabled=False)
+        if bambu_ams_enabled
+        else []
+    )
+    pending_events = await AmsSyncService.list_pending_events(session) if bambu_ams_enabled else []
+    ams_units, ams_printers = BambuService.build_ams_units_view(snapshots, pending_events)
+    ams_queue_rows = BambuService.build_ams_queue_rows(snapshots, pending_events)
 
     return await _base_context(
         request,
@@ -226,13 +234,16 @@ async def _capture_ams_context(
         active_nav="inventory",
         bambu_ams_enabled=bambu_ams_enabled,
         bambu_cfg=bambu_cfg,
-        bambu_ams_snapshot=await BambuService.get_last_ams_snapshot(
-            session, include_when_disabled=False
-        ),
-        ams_pending_events=await AmsSyncService.list_pending_events(session),
+        bambu_ams_snapshot=snapshots[0] if snapshots else None,
+        bambu_ams_snapshots=snapshots,
+        ams_units=ams_units,
+        ams_printers=ams_printers,
+        ams_queue_rows=ams_queue_rows,
+        ams_pending_events=pending_events,
         ams_filament_spools=await AmsSyncService.list_filament_spools(session),
         ams_saved=saved,
         ams_error=error,
+        is_htmx_oob=True,
     )
 
 
@@ -422,6 +433,8 @@ async def link_ams_slot_to_spool(
     slot_index: int,
     request: Request,
     source: str = Query(default=""),
+    printer_id: str = Query(default=""),
+    ams_id: int = Query(default=0),
     item_id: int = Form(...),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(
@@ -433,21 +446,31 @@ async def link_ams_slot_to_spool(
     if not 1 <= slot_index <= 4:
         raise HTTPException(status_code=422, detail="slot_index must be 1..4")
     cfg = await SettingsService.get_effective_bambu_config(session)
-    snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
-    printer_id = (snapshot.serial if snapshot else "") or cfg.serial or "default"
+    snapshots = await BambuService.get_all_ams_snapshots(session, include_when_disabled=True)
+    target_pid = (printer_id or "").strip()
+    snapshot = (
+        next((s for s in snapshots if (s.serial or "default") == target_pid), None)
+        if target_pid
+        else (snapshots[0] if snapshots else None)
+    )
+    resolved_pid = target_pid or (snapshot.serial if snapshot else "") or cfg.serial or "default"
     rfid_uid = ""
     if snapshot:
-        slot_obj = next((s for s in snapshot.slots if s.slot == slot_index), None)
+        slot_obj = next(
+            (s for s in snapshot.slots if s.slot == slot_index and int(s.ams_id or 0) == ams_id),
+            None,
+        ) or next((s for s in snapshot.slots if s.slot == slot_index), None)
         if slot_obj:
             rfid_uid = slot_obj.rfid_uid
     try:
         item = await AmsSyncService.link_slot_to_item(
             session,
-            printer_id=printer_id,
+            printer_id=resolved_pid,
             slot_index=slot_index,
             item_id=item_id,
             user_id=current_user.id,
             rfid_uid=rfid_uid,
+            ams_id=ams_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -467,6 +490,8 @@ async def create_spool_from_ams_slot(
     slot_index: int,
     request: Request,
     source: str = Query(default=""),
+    printer_id: str = Query(default=""),
+    ams_id: int = Query(default=0),
     initial_weight_g: float | None = Form(default=None),
     color_name: str | None = Form(default=None),
     vendor: str | None = Form(default=None),
@@ -481,9 +506,23 @@ async def create_spool_from_ams_slot(
     if not 1 <= slot_index <= 4:
         raise HTTPException(status_code=422, detail="slot_index must be 1..4")
     cfg = await SettingsService.get_effective_bambu_config(session)
-    snapshot = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
-    printer_id = (snapshot.serial if snapshot else "") or cfg.serial or "default"
-    slot_obj = next((s for s in snapshot.slots if s.slot == slot_index), None) if snapshot else None
+    snapshots = await BambuService.get_all_ams_snapshots(session, include_when_disabled=True)
+    target_pid = (printer_id or "").strip()
+    snapshot = (
+        next((s for s in snapshots if (s.serial or "default") == target_pid), None)
+        if target_pid
+        else (snapshots[0] if snapshots else None)
+    )
+    resolved_pid = target_pid or (snapshot.serial if snapshot else "") or cfg.serial or "default"
+    slot_obj = (
+        next(
+            (s for s in snapshot.slots if s.slot == slot_index and int(s.ams_id or 0) == ams_id),
+            None,
+        )
+        or next((s for s in snapshot.slots if s.slot == slot_index), None)
+        if snapshot
+        else None
+    )
 
     # Idempotency guard: prevent duplicate Item creation on double-click / race
     if slot_obj and slot_obj.matched_item_id:
@@ -504,8 +543,13 @@ async def create_spool_from_ams_slot(
         (
             e
             for e in pending
-            if (e.last_slot_index or e.slot_index) == slot_index
-            or (slot_obj and slot_obj.rfid_uid and e.rfid_uid == slot_obj.rfid_uid)
+            if (
+                ((e.last_printer_id or e.printer_id or "default") == resolved_pid or not target_pid)
+                and (
+                    (e.last_slot_index or e.slot_index) == slot_index
+                    or (slot_obj and slot_obj.rfid_uid and e.rfid_uid == slot_obj.rfid_uid)
+                )
+            )
         ),
         None,
     )
@@ -531,9 +575,14 @@ async def create_spool_from_ams_slot(
                 else 1000.0
             )
         )
+        slot_meta = (
+            slot_obj.to_metadata_dict()
+            if (slot_obj and slot_obj.has_rfid)
+            else {"ams_id": ams_id}
+        )
         item = await AmsSyncService._create_filament_item_for_slot(
             session,
-            printer_id=printer_id,
+            printer_id=resolved_pid,
             slot_index=slot_index,
             rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
             material=(slot_obj.material or None) if slot_obj else None,
@@ -547,11 +596,11 @@ async def create_spool_from_ams_slot(
             consumed_g=0.0,
             user_id=current_user.id,
             auto_created=False,
-            metadata=slot_obj.to_metadata_dict() if (slot_obj and slot_obj.has_rfid) else None,
+            metadata=slot_meta,
         )
         await AmsSyncService.set_slot_mapping(
             session,
-            printer_id=printer_id,
+            printer_id=resolved_pid,
             slot_index=slot_index,
             item_id=int(item.id),  # type: ignore[arg-type]
             user_id=current_user.id,
@@ -561,6 +610,8 @@ async def create_spool_from_ams_slot(
             slot_index=slot_index,
             item=item,
             rfid_uid=(slot_obj.rfid_uid or None) if slot_obj else None,
+            printer_id=resolved_pid,
+            ams_id=ams_id,
             actor_user_id=current_user.id,
         )
         await session.commit()

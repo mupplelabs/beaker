@@ -426,8 +426,10 @@ class AmsSyncService:
             "net_weight_g": start_g,
             "spool_capacity_g": cap_g,
             "ams_slot": int(slot_index),
+            "ams_id": int(meta.get("ams_id", 0) or 0),
             "ams_printer_id": printer_id or "default",
             "ams_location_id": ams_loc.id,
+            "weight_confirmed": bool(rfid_uid or meta.get("weight_confirmed")),
         }
         if meta.get("spool_weight_g") not in (None, ""):
             attrs["spool_weight_g"] = float(meta["spool_weight_g"])
@@ -804,6 +806,8 @@ class AmsSyncService:
             slot_index=slot_idx,
             item=item,
             rfid_uid=entry.rfid_uid,
+            printer_id=printer_id,
+            ams_id=int(meta.get("ams_id", 0) or 0),
             actor_user_id=user_id,
         )
         await session.commit()
@@ -868,6 +872,7 @@ class AmsSyncService:
             slot_index=slot_idx,
             item=item,
             rfid_uid=entry.rfid_uid,
+            printer_id=printer_id,
             actor_user_id=user_id,
         )
         await session.commit()
@@ -897,6 +902,7 @@ class AmsSyncService:
         item_id: int,
         user_id: int,
         rfid_uid: str | None = None,
+        ams_id: int | None = None,
     ) -> Item:
         item = await session.get(Item, item_id)
         if item is None or item.plugin_type != "filament" or item.deleted_at is not None:
@@ -925,6 +931,8 @@ class AmsSyncService:
             slot_index=slot_index,
             item=item,
             rfid_uid=clean_uid or None,
+            printer_id=printer_id or "default",
+            ams_id=ams_id,
             actor_user_id=user_id,
         )
         await session.commit()

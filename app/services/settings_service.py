@@ -160,6 +160,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.unknown_spool_mode",
         "bambu.slot_mappings",
         "bambu.last_ams_state",
+        "bambu.last_ams_states",
         "bambu.processed_jobs",
         "BAMBU_ENABLED",
         "BAMBU_HOST",

@@ -5,6 +5,164 @@
   {"key": "voltage", "is_footprint": false}
 ] %}
 {% set thumb_url = s.effective_thumb_url %}
+{% if s.item.plugin_type == "filament" %}
+  {% set f_hex = attrs.get("color_hex") or "#888888" %}
+  {% set f_upper = f_hex | upper %}
+  {% set f_bar_color = "#A1A1AA" if f_upper in ["#FFFFFF", "#F4F4F0", "#F8FAFC", "#FAFAFA"] else f_hex %}
+  {% set f_rfid = attrs.get("rfid_uid") %}
+  {% set f_weight_confirmed = attrs.get("weight_confirmed") or (attrs.get("gross_weight_g") not in (None, "")) %}
+  {% set f_honest_known = (f_rfid or f_weight_confirmed) %}
+  {% set f_cap = (attrs.get("nominal_weight_g") or attrs.get("spool_capacity_g") or attrs.get("spool_weight_g") or 1000) | float %}
+  {% set f_net = (s.total_quantity or 0) | float %}
+  {% set f_raw_pct = ((f_net / f_cap) * 100) | round(0) | int if f_cap > 0 else 0 %}
+  {% set f_pct = 0 if f_raw_pct < 0 else (100 if f_raw_pct > 100 else f_raw_pct) %}
+  {% set f_brand = attrs.get("brand") or attrs.get("vendor") or "" %}
+  {% set f_mat = attrs.get("material_label") or attrs.get("material") or "Filament" %}
+  {% set f_color_name = attrs.get("color_name") or "" %}
+  {% set f_ams_slot = attrs.get("ams_slot") %}
+  {% set f_ams_id = (attrs.get("ams_id") or 0) | int %}
+  {% set f_ams_letter = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[f_ams_id] if 0 <= f_ams_id < 26 else (f_ams_id | string) %}
+  {% set f_printer_id = attrs.get("ams_printer_id") or "" %}
+  <tr id="inv-item-row-{{ s.item.id }}" class="clickable-row filament-lib-row" data-testid="filament-library-row-{{ s.item.id }}" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
+    <td class="td-card-main">
+      <div class="filament-lib-spool-cell">
+        <span
+          class="color-dot"
+          style="background: {{ f_hex }};"
+          title="{{ f_color_name or f_hex }}"
+          aria-hidden="true"
+        ></span>
+        <div style="min-width: 0;">
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <a
+              href="/items/{{ s.item.id }}"
+              @click.prevent="openItemDrawer({{ s.item.id }})"
+              style="font-weight: 700; color: var(--text-bright); text-decoration: none; word-break: break-word;"
+            >
+              {{ s.item.name }}
+            </a>
+            {% if f_rfid %}
+              <span class="filament-rfid-badge mono" title="RFID: {{ f_rfid }}" data-testid="filament-rfid-badge-{{ s.item.id }}">RFID</span>
+            {% endif %}
+          </div>
+          <div class="filament-lib-subline">
+            <span>{{ f_mat }}{% if f_color_name %} · {{ f_color_name }}{% endif %}</span>
+            {% if f_brand %}<span>· {{ f_brand }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
+    </td>
+
+    <td class="td-card-cat" style="font-size: 0.84rem; color: var(--text-secondary);">
+      {{ s.category_path }}
+    </td>
+
+    <td class="td-card-specs">
+      <div class="filament-lib-fill-wrap">
+        {% if f_honest_known %}
+          <div class="ams-fill-track" aria-hidden="true">
+            <div class="ams-fill-bar" style="width: {{ f_pct }}%; background: {{ f_bar_color }};"></div>
+          </div>
+          <div class="mono filament-lib-fill-meta">
+            <span>{{ f_net | round(0) | int }} / {{ f_cap | round(0) | int }} g</span>
+            <span style="color: var(--text-secondary);">{{ f_pct }}%</span>
+          </div>
+        {% else %}
+          <div class="ams-fill-track" aria-hidden="true">
+            <div class="ams-fill-bar" style="width: 0%;"></div>
+          </div>
+          <div class="mono filament-lib-fill-meta" data-testid="filament-unknown-weight-{{ s.item.id }}" title="Fremdspule ohne RFID — Gewicht noch nicht bestätigt">
+            <span class="filament-unknown-q">?</span>
+            <span style="color: var(--text-secondary); font-family: var(--font-sans); font-size: 0.72rem;">Ungewogen</span>
+          </div>
+        {% endif %}
+      </div>
+    </td>
+
+    <td class="td-card-bin">
+      {% if f_ams_slot %}
+        {% set ams_chip_text = ((f_printer_id ~ ' · ') if (f_printer_id and f_printer_id != 'default') else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
+        {% if s.stocks %}
+          <a href="/locations/{{ s.stocks[0][1].id }}" class="bin-chip badge mono" style="text-decoration: none; color: var(--cyan);" data-testid="filament-location-chip-{{ s.item.id }}">
+            {{ ams_chip_text }}
+          </a>
+        {% else %}
+          <span class="bin-chip badge mono" style="color: var(--cyan);" data-testid="filament-location-chip-{{ s.item.id }}">{{ ams_chip_text }}</span>
+        {% endif %}
+      {% elif s.stocks %}
+        <a
+          href="/locations/{{ s.stocks[0][1].id }}"
+          class="bin-chip badge mono"
+          style="text-decoration: none; color: var(--cyan);"
+          data-testid="filament-location-chip-{{ s.item.id }}"
+        >
+          {{ s.stocks[0][2] }}
+        </a>
+      {% else %}
+        <span style="font-size: 0.8rem; color: var(--text-secondary);">{{ t("dashboard.unassigned_bin") }}</span>
+      {% endif %}
+    </td>
+
+    <td class="num-col td-card-stock">
+      {% if f_honest_known %}
+        <div class="qty-readout" style="font-size: 1.05rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+      {% else %}
+        <div class="qty-readout" style="font-size: 1.05rem; color: var(--text-secondary);">?</div>
+      {% endif %}
+      {% if s.item.restock_status.value == "ORDERED" %}
+        <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
+      {% elif s.is_low_stock and f_honest_known %}
+        <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
+      {% else %}
+        <span class="badge badge-ok badge-in-stock-normal">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
+      {% endif %}
+    </td>
+
+    <td class="td-card-actions">
+      <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
+        {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
+          {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
+          <form
+            method="POST"
+            action="/stocks/adjust"
+            hx-post="/stocks/adjust"
+            hx-target="#inv-item-row-{{ s.item.id }}"
+            hx-swap="outerHTML"
+          >
+            <input type="hidden" name="item_id" value="{{ s.item.id }}">
+            <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
+            <input type="hidden" name="delta" value="-50">
+            <input type="hidden" name="view_mode" value="inventory_row">
+            <button type="submit" class="btn btn-stepper btn-stepper-minus" aria-label="-50 g {{ s.item.name }}">−50</button>
+          </form>
+
+          <form
+            method="POST"
+            action="/stocks/adjust"
+            hx-post="/stocks/adjust"
+            hx-target="#inv-item-row-{{ s.item.id }}"
+            hx-swap="outerHTML"
+          >
+            <input type="hidden" name="item_id" value="{{ s.item.id }}">
+            <input type="hidden" name="storage_location_id" value="{{ primary_loc_id }}">
+            <input type="hidden" name="delta" value="50">
+            <input type="hidden" name="view_mode" value="inventory_row">
+            <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+50 g {{ s.item.name }}">+50</button>
+          </form>
+        {% endif %}
+
+        <a
+          href="/items/{{ s.item.id }}"
+          class="btn hide-on-mobile"
+          style="padding: 8px 12px; font-size: 0.82rem;"
+          @click.prevent="openItemDrawer({{ s.item.id }})"
+        >
+          {{ t("inventory.inspect_btn") }}
+        </a>
+      </div>
+    </td>
+  </tr>
+{% else %}
 <tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
   <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
@@ -179,3 +337,4 @@
     </div>
   </td>
 </tr>
+{% endif %}

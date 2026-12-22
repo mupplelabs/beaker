@@ -130,6 +130,7 @@ class AmsSlotStatus:
         meta: dict[str, Any] = {
             "has_rfid": self.has_rfid,
             "color_is_fallback": self.color_is_fallback,
+            "ams_id": self.ams_id,
         }
         for key in (
             "tray_info_idx",
@@ -323,7 +324,7 @@ class BambuService:
 
         ams_block = root.get("ams")
         tray_now_raw = None
-        raw_trays_by_slot: dict[int, tuple[int, int, dict[str, Any]]] = {}
+        raw_trays_by_unit: dict[int, dict[int, tuple[int, dict[str, Any]]]] = {}
 
         if isinstance(ams_block, dict):
             tray_now_raw = ams_block.get("tray_now", root.get("tray_tar"))
@@ -335,8 +336,9 @@ class BambuService:
                     ams_id = int(unit.get("id", 0))
                 except (TypeError, ValueError):
                     ams_id = 0
-                if ams_id != 0:
-                    continue  # Primary 4-slot AMS unit (Slots 1–4)
+                if ams_id < 0:
+                    continue
+                unit_trays = raw_trays_by_unit.setdefault(ams_id, {})
                 for tray in unit.get("tray") or []:
                     if not isinstance(tray, dict):
                         continue
@@ -345,20 +347,21 @@ class BambuService:
                     except (TypeError, ValueError):
                         continue
                     if 0 <= tray_id <= 3:
-                        raw_trays_by_slot[tray_id + 1] = (ams_id, tray_id, tray)
+                        unit_trays[tray_id + 1] = (tray_id, tray)
         elif isinstance(ams_block, list):
             for idx, tray in enumerate(ams_block[:4]):
                 if isinstance(tray, dict):
                     slot_num = int(tray.get("slot") or (idx + 1))
                     if 1 <= slot_num <= 4:
-                        raw_trays_by_slot[slot_num] = (0, slot_num - 1, tray)
+                        raw_trays_by_unit.setdefault(0, {})[slot_num] = (slot_num - 1, tray)
 
-        if not raw_trays_by_slot and isinstance(root.get("slots"), list):
-            for idx, tray in enumerate(root["slots"][:4]):
+        if not raw_trays_by_unit and isinstance(root.get("slots"), list):
+            for idx, tray in enumerate(root["slots"]):
                 if isinstance(tray, dict):
-                    slot_num = int(tray.get("slot") or (idx + 1))
+                    ams_id = int(tray.get("ams_id", 0) or 0)
+                    slot_num = int(tray.get("slot") or ((idx % 4) + 1))
                     if 1 <= slot_num <= 4:
-                        raw_trays_by_slot[slot_num] = (0, slot_num - 1, tray)
+                        raw_trays_by_unit.setdefault(ams_id, {})[slot_num] = (slot_num - 1, tray)
 
         if tray_now_raw is None:
             tray_now_raw = root.get("active_slot")
@@ -379,165 +382,175 @@ class BambuService:
                 active_slot = None
 
         slots: list[AmsSlotStatus] = []
-        for slot_num in range(1, 5):
-            if slot_num not in raw_trays_by_slot:
-                slots.append(AmsSlotStatus(slot=slot_num, tray_id=slot_num - 1, empty=True))
-                continue
-            ams_id, tray_id, tray = raw_trays_by_slot[slot_num]
-            uid = _clean_rfid_uid(
-                tray.get("tag_uid") or tray.get("tray_uid") or tray.get("rfid_uid")
-            )
-            has_rfid = bool(uid)
-            raw_type = str(tray.get("tray_type") or tray.get("material") or "").strip()
-            mat = normalize_material(raw_type) or raw_type.upper()
-            raw_sub_brand = str(
-                tray.get("tray_sub_brands")
-                or tray.get("material_label")
-                or tray.get("sub_brand")
-                or ""
-            ).strip()
-            tray_info_idx = str(tray.get("tray_info_idx") or "").strip()
-            hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
-            raw_vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
-            explicit_color_name = str(tray.get("color_name") or "").strip()
-
-            remain_pct: int | None = None
-            raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
-            if raw_rem is not None:
-                try:
-                    r_int = int(float(raw_rem))
-                    if 0 <= r_int <= 100:
-                        remain_pct = r_int
-                except (TypeError, ValueError):
-                    remain_pct = None
-
-            slot_used_g: float | None = None
-            if tray.get("used_g") is not None:
-                try:
-                    u_val = float(tray["used_g"])
-                    if u_val > 0:
-                        slot_used_g = round(u_val, 1)
-                except (TypeError, ValueError):
-                    slot_used_g = None
-
-            tray_uuid = ""
-            tray_id_name = ""
-            diameter_mm: float | None = None
-            nominal_weight_g: float | None = None
-            total_len_mm: float | None = None
-            nozzle_temp_min: int | None = None
-            nozzle_temp_max: int | None = None
-            bed_temp: int | None = None
-            drying_temp: int | None = None
-            drying_time: int | None = None
-            temp_nozzle = ""
-            temp_bed = ""
-            color_is_fallback = False
-            suggested_vendor = ""
-            suggested_material_label = ""
-            suggested_color_name = ""
-            capacity_g = DEFAULT_SPOOL_CAPACITY_G
-
-            if has_rfid:
-                vendor = raw_vendor or "Bambu Lab"
-                mat_label = _strip_bambu_brand_prefix(raw_sub_brand) or raw_sub_brand or mat
-                if explicit_color_name:
-                    c_name = explicit_color_name
-                    color_is_fallback = False
-                else:
-                    c_name, matched_catalog = lookup_bambu_filament_color(
-                        material=mat,
-                        sub_brand=raw_sub_brand or mat_label,
-                        color_hex=hx,
-                        locale=locale,
+        unit_ids = sorted(raw_trays_by_unit.keys()) if raw_trays_by_unit else [0]
+        for ams_id in unit_ids:
+            unit_trays = raw_trays_by_unit.get(ams_id, {})
+            for slot_num in range(1, 5):
+                if slot_num not in unit_trays:
+                    slots.append(
+                        AmsSlotStatus(
+                            slot=slot_num,
+                            ams_id=ams_id,
+                            tray_id=slot_num - 1,
+                            empty=True,
+                        )
                     )
-                    color_is_fallback = not matched_catalog and bool(hx)
+                    continue
+                tray_id, tray = unit_trays[slot_num]
+                uid = _clean_rfid_uid(
+                    tray.get("tag_uid") or tray.get("tray_uid") or tray.get("rfid_uid")
+                )
+                has_rfid = bool(uid)
+                raw_type = str(tray.get("tray_type") or tray.get("material") or "").strip()
+                mat = normalize_material(raw_type) or raw_type.upper()
+                raw_sub_brand = str(
+                    tray.get("tray_sub_brands")
+                    or tray.get("material_label")
+                    or tray.get("sub_brand")
+                    or ""
+                ).strip()
+                tray_info_idx = str(tray.get("tray_info_idx") or "").strip()
+                hx = normalize_hex(str(tray.get("tray_color") or tray.get("color_hex") or "")) or ""
+                raw_vendor = str(tray.get("vendor") or tray.get("brand") or "").strip()
+                explicit_color_name = str(tray.get("color_name") or "").strip()
 
-                tray_uuid = str(tray.get("tray_uuid") or "").strip()
-                tray_id_name = str(tray.get("tray_id_name") or "").strip()
-                diameter_mm = _opt_float(tray.get("tray_diameter"), positive_only=True)
-                nominal_weight_g = _opt_float(
-                    tray.get("tray_weight") or tray.get("spool_capacity_g"),
-                    positive_only=True,
-                )
-                if nominal_weight_g is not None and 50.0 <= nominal_weight_g <= 10000.0:
-                    capacity_g = nominal_weight_g
-                total_len_mm = _opt_float(tray.get("total_len"), positive_only=True)
-                nozzle_temp_min = _opt_int(tray.get("nozzle_temp_min"), positive_only=True)
-                nozzle_temp_max = _opt_int(tray.get("nozzle_temp_max"), positive_only=True)
-                bed_temp = _opt_int(tray.get("bed_temp"), positive_only=True)
-                drying_temp = _opt_int(tray.get("drying_temp"), positive_only=True)
-                drying_time = _opt_int(tray.get("drying_time"), positive_only=True)
-                temp_nozzle = (
-                    f"{nozzle_temp_min}-{nozzle_temp_max}"
-                    if (nozzle_temp_min and nozzle_temp_max)
-                    else str(tray.get("temp_nozzle") or "")
-                )
-                temp_bed = str(bed_temp) if bed_temp else str(tray.get("temp_bed") or "").strip()
-            else:
-                vendor, mat_label = parse_tray_metadata(
-                    raw_sub_brand=raw_sub_brand,
-                    raw_material=mat,
-                    raw_vendor=raw_vendor,
-                    tray_info_idx=None,
-                )
-                c_name = explicit_color_name
-                suggestions = suggest_third_party_metadata(
-                    tray_info_idx=tray_info_idx,
-                    material=mat,
-                    sub_brand=raw_sub_brand,
-                    color_hex=hx,
-                )
-                suggested_vendor = suggestions["suggested_brand"]
-                suggested_material_label = suggestions["suggested_material_label"]
-                suggested_color_name = suggestions["suggested_color_name"]
+                remain_pct: int | None = None
+                raw_rem = tray.get("remain") if "remain" in tray else tray.get("remain_pct")
+                if raw_rem is not None:
+                    try:
+                        r_int = int(float(raw_rem))
+                        if 0 <= r_int <= 100:
+                            remain_pct = r_int
+                    except (TypeError, ValueError):
+                        remain_pct = None
 
-            est_rem_g = (
-                max(0.0, float(round(capacity_g * (remain_pct / 100.0))))
-                if remain_pct is not None
-                else None
-            )
+                slot_used_g: float | None = None
+                if tray.get("used_g") is not None:
+                    try:
+                        u_val = float(tray["used_g"])
+                        if u_val > 0:
+                            slot_used_g = round(u_val, 1)
+                    except (TypeError, ValueError):
+                        slot_used_g = None
 
-            is_empty = not bool(uid or mat or hx)
-            slots.append(
-                AmsSlotStatus(
-                    slot=slot_num,
-                    ams_id=ams_id,
-                    tray_id=tray_id,
-                    empty=is_empty,
-                    has_rfid=has_rfid,
-                    rfid_uid=uid,
-                    material=mat,
-                    material_label=mat_label,
-                    tray_info_idx=tray_info_idx,
-                    tray_uuid=tray_uuid,
-                    tray_id_name=tray_id_name,
-                    color_hex=hx,
-                    color_name=c_name,
-                    color_is_fallback=color_is_fallback,
-                    vendor=vendor,
-                    diameter_mm=diameter_mm,
-                    nominal_weight_g=nominal_weight_g,
-                    total_len_mm=total_len_mm,
-                    remain_pct=remain_pct,
-                    spool_capacity_g=capacity_g,
-                    estimated_remaining_g=est_rem_g,
-                    used_g=slot_used_g,
-                    nozzle_temp_min=nozzle_temp_min,
-                    nozzle_temp_max=nozzle_temp_max,
-                    bed_temp=bed_temp,
-                    drying_temp=drying_temp,
-                    drying_time=drying_time,
-                    temp_nozzle=temp_nozzle,
-                    temp_bed=temp_bed,
-                    suggested_vendor=suggested_vendor,
-                    suggested_material_label=suggested_material_label,
-                    suggested_color_name=suggested_color_name,
+                tray_uuid = ""
+                tray_id_name = ""
+                diameter_mm: float | None = None
+                nominal_weight_g: float | None = None
+                total_len_mm: float | None = None
+                nozzle_temp_min: int | None = None
+                nozzle_temp_max: int | None = None
+                bed_temp: int | None = None
+                drying_temp: int | None = None
+                drying_time: int | None = None
+                temp_nozzle = ""
+                temp_bed = ""
+                color_is_fallback = False
+                suggested_vendor = ""
+                suggested_material_label = ""
+                suggested_color_name = ""
+                capacity_g = DEFAULT_SPOOL_CAPACITY_G
+
+                if has_rfid:
+                    vendor = raw_vendor or "Bambu Lab"
+                    mat_label = _strip_bambu_brand_prefix(raw_sub_brand) or raw_sub_brand or mat
+                    if explicit_color_name:
+                        c_name = explicit_color_name
+                        color_is_fallback = False
+                    else:
+                        c_name, matched_catalog = lookup_bambu_filament_color(
+                            material=mat,
+                            sub_brand=raw_sub_brand or mat_label,
+                            color_hex=hx,
+                            locale=locale,
+                        )
+                        color_is_fallback = not matched_catalog and bool(hx)
+
+                    tray_uuid = str(tray.get("tray_uuid") or "").strip()
+                    tray_id_name = str(tray.get("tray_id_name") or "").strip()
+                    diameter_mm = _opt_float(tray.get("tray_diameter"), positive_only=True)
+                    nominal_weight_g = _opt_float(
+                        tray.get("tray_weight") or tray.get("spool_capacity_g"),
+                        positive_only=True,
+                    )
+                    if nominal_weight_g is not None and 50.0 <= nominal_weight_g <= 10000.0:
+                        capacity_g = nominal_weight_g
+                    total_len_mm = _opt_float(tray.get("total_len"), positive_only=True)
+                    nozzle_temp_min = _opt_int(tray.get("nozzle_temp_min"), positive_only=True)
+                    nozzle_temp_max = _opt_int(tray.get("nozzle_temp_max"), positive_only=True)
+                    bed_temp = _opt_int(tray.get("bed_temp"), positive_only=True)
+                    drying_temp = _opt_int(tray.get("drying_temp"), positive_only=True)
+                    drying_time = _opt_int(tray.get("drying_time"), positive_only=True)
+                    temp_nozzle = (
+                        f"{nozzle_temp_min}-{nozzle_temp_max}"
+                        if (nozzle_temp_min and nozzle_temp_max)
+                        else str(tray.get("temp_nozzle") or "")
+                    )
+                    temp_bed = str(bed_temp) if bed_temp else str(tray.get("temp_bed") or "").strip()
+                else:
+                    vendor, mat_label = parse_tray_metadata(
+                        raw_sub_brand=raw_sub_brand,
+                        raw_material=mat,
+                        raw_vendor=raw_vendor,
+                        tray_info_idx=None,
+                    )
+                    c_name = explicit_color_name
+                    suggestions = suggest_third_party_metadata(
+                        tray_info_idx=tray_info_idx,
+                        material=mat,
+                        sub_brand=raw_sub_brand,
+                        color_hex=hx,
+                    )
+                    suggested_vendor = suggestions["suggested_brand"]
+                    suggested_material_label = suggestions["suggested_material_label"]
+                    suggested_color_name = suggestions["suggested_color_name"]
+
+                est_rem_g = (
+                    max(0.0, float(round(capacity_g * (remain_pct / 100.0))))
+                    if remain_pct is not None
+                    else None
                 )
-            )
+
+                is_empty = not bool(uid or mat or hx)
+                slots.append(
+                    AmsSlotStatus(
+                        slot=slot_num,
+                        ams_id=ams_id,
+                        tray_id=tray_id,
+                        empty=is_empty,
+                        has_rfid=has_rfid,
+                        rfid_uid=uid,
+                        material=mat,
+                        material_label=mat_label,
+                        tray_info_idx=tray_info_idx,
+                        tray_uuid=tray_uuid,
+                        tray_id_name=tray_id_name,
+                        color_hex=hx,
+                        color_name=c_name,
+                        color_is_fallback=color_is_fallback,
+                        vendor=vendor,
+                        diameter_mm=diameter_mm,
+                        nominal_weight_g=nominal_weight_g,
+                        total_len_mm=total_len_mm,
+                        remain_pct=remain_pct,
+                        spool_capacity_g=capacity_g,
+                        estimated_remaining_g=est_rem_g,
+                        used_g=slot_used_g,
+                        nozzle_temp_min=nozzle_temp_min,
+                        nozzle_temp_max=nozzle_temp_max,
+                        bed_temp=bed_temp,
+                        drying_temp=drying_temp,
+                        drying_time=drying_time,
+                        temp_nozzle=temp_nozzle,
+                        temp_bed=temp_bed,
+                        suggested_vendor=suggested_vendor,
+                        suggested_material_label=suggested_material_label,
+                        suggested_color_name=suggested_color_name,
+                    )
+                )
 
         return AmsStatusSnapshot(
-            serial=serial or str(data.get("serial") or root.get("serial") or ""),
+            serial=str(data.get("serial") or root.get("serial") or serial or ""),
             gcode_state=gcode_state,
             active_slot=active_slot,
             job_id=job_id,
@@ -710,13 +723,23 @@ class BambuService:
         ):
             processed_jobs = [str(j) for j in rows["bambu.processed_jobs"].value_json if j]
 
+        all_states: dict[str, Any] = {}
+        if "bambu.last_ams_states" in rows and isinstance(
+            rows["bambu.last_ams_states"].value_json, dict
+        ):
+            all_states = dict(rows["bambu.last_ams_states"].value_json)
+
         previous_snapshot: AmsStatusSnapshot | None = None
-        if "bambu.last_ams_state" in rows and isinstance(
+        if isinstance(all_states.get(printer_id), dict):
+            previous_snapshot = AmsStatusSnapshot.from_dict(all_states[printer_id])
+        elif "bambu.last_ams_state" in rows and isinstance(
             rows["bambu.last_ams_state"].value_json, dict
         ):
-            previous_snapshot = AmsStatusSnapshot.from_dict(rows["bambu.last_ams_state"].value_json)
+            cand_prev = AmsStatusSnapshot.from_dict(rows["bambu.last_ams_state"].value_json)
+            if not cand_prev.serial or cand_prev.serial == printer_id:
+                previous_snapshot = cand_prev
         prev_slots_by_num = (
-            {s.slot: s for s in previous_snapshot.slots} if previous_snapshot else {}
+            {(s.ams_id, s.slot): s for s in previous_snapshot.slots} if previous_snapshot else {}
         )
 
         slot_mappings = await AmsSyncService.get_slot_mappings(session)
@@ -745,12 +768,12 @@ class BambuService:
         active_matched_ids: set[int] = set()
 
         for slot in snapshot.slots:
-            prev_slot = prev_slots_by_num.get(slot.slot)
+            prev_slot = prev_slots_by_num.get((slot.ams_id, slot.slot))
             prev_sig = AmsSyncService._slot_signature(prev_slot) if prev_slot else None
             curr_sig = AmsSyncService._slot_signature(slot)
             debounced = AmsSyncService.is_debounced(
                 printer_id=printer_id,
-                slot_index=slot.slot,
+                slot_index=slot.slot + (slot.ams_id * 10),
                 signature=curr_sig,
                 prev_signature=prev_sig,
                 debounce_seconds=debounce_seconds,
@@ -877,7 +900,12 @@ class BambuService:
                 if prev_pair is not None:
                     await AmsSyncService.restore_spool_from_ams(session, prev_pair[0])
 
-        updates: dict[str, Any] = {"bambu.last_ams_state": snapshot.to_dict()}
+        snap_dict = snapshot.to_dict()
+        all_states[printer_id] = snap_dict
+        updates: dict[str, Any] = {
+            "bambu.last_ams_state": snap_dict,
+            "bambu.last_ams_states": all_states,
+        }
         if snapshot.job_id and snapshot.deductions and not job_already_done:
             processed_jobs.append(snapshot.job_id)
             updates["bambu.processed_jobs"] = processed_jobs[-50:]
@@ -893,41 +921,70 @@ class BambuService:
         slot_index: int,
         item: Item,
         rfid_uid: str | None = None,
+        printer_id: str | None = None,
+        ams_id: int | None = None,
         actor_user_id: int | None = None,
     ) -> None:
-        """Stage `bambu.last_ams_state` update in the active transaction so slot shows matched item."""
+        """Stage `bambu.last_ams_state(s)` update in the active transaction so slot shows matched item."""
         rows = await SettingsService.get_all_db_rows(session)
-        if "bambu.last_ams_state" not in rows:
-            return
-        raw = rows["bambu.last_ams_state"].value_json
-        if not isinstance(raw, dict):
-            return
-        slots = raw.get("slots")
-        if not isinstance(slots, list):
-            return
-        updated = False
-        new_slots: list[Any] = []
-        for s in slots:
-            if isinstance(s, dict) and (
-                s.get("slot") == slot_index
-                or (rfid_uid and s.get("rfid_uid") == rfid_uid)
-            ):
-                s_copy = dict(s)
-                s_copy["matched_item_id"] = item.id
-                s_copy["matched_item_name"] = item.name
-                new_slots.append(s_copy)
-                updated = True
-            else:
-                new_slots.append(s)
-        if updated:
+
+        def _patch_raw(raw: dict[str, Any]) -> dict[str, Any] | None:
+            slots = raw.get("slots")
+            if not isinstance(slots, list):
+                return None
+            updated = False
+            new_slots: list[Any] = []
+            for s in slots:
+                if not isinstance(s, dict):
+                    new_slots.append(s)
+                    continue
+                ams_ok = ams_id is None or int(s.get("ams_id", 0) or 0) == int(ams_id)
+                match_slot = s.get("slot") == slot_index and ams_ok
+                match_rfid = bool(rfid_uid and s.get("rfid_uid") == rfid_uid)
+                if match_slot or match_rfid:
+                    s_copy = dict(s)
+                    s_copy["matched_item_id"] = item.id
+                    s_copy["matched_item_name"] = item.name
+                    new_slots.append(s_copy)
+                    updated = True
+                else:
+                    new_slots.append(s)
+            if not updated:
+                return None
             new_raw = dict(raw)
             new_raw["slots"] = new_slots
-            await SettingsService.set_setting(
-                session,
-                key="bambu.last_ams_state",
-                value=new_raw,
-                user_id=actor_user_id,
-            )
+            return new_raw
+
+        if "bambu.last_ams_state" in rows and isinstance(rows["bambu.last_ams_state"].value_json, dict):
+            raw = rows["bambu.last_ams_state"].value_json
+            if not printer_id or (raw.get("serial") or "default") == printer_id:
+                patched = _patch_raw(raw)
+                if patched is not None:
+                    await SettingsService.set_setting(
+                        session,
+                        key="bambu.last_ams_state",
+                        value=patched,
+                        user_id=actor_user_id,
+                    )
+
+        if "bambu.last_ams_states" in rows and isinstance(rows["bambu.last_ams_states"].value_json, dict):
+            all_states = dict(rows["bambu.last_ams_states"].value_json)
+            states_changed = False
+            for pid, raw in list(all_states.items()):
+                if printer_id and pid != printer_id:
+                    continue
+                if isinstance(raw, dict):
+                    patched = _patch_raw(raw)
+                    if patched is not None:
+                        all_states[pid] = patched
+                        states_changed = True
+            if states_changed:
+                await SettingsService.set_setting(
+                    session,
+                    key="bambu.last_ams_states",
+                    value=all_states,
+                    user_id=actor_user_id,
+                )
 
     @classmethod
     async def get_last_ams_snapshot(
@@ -946,6 +1003,174 @@ class BambuService:
         if not isinstance(raw, dict):
             return None
         return AmsStatusSnapshot.from_dict(raw)
+
+    @classmethod
+    async def get_all_ams_snapshots(
+        cls,
+        session: AsyncSession,
+        *,
+        include_when_disabled: bool = False,
+    ) -> list[AmsStatusSnapshot]:
+        """Return all persisted printer AMS snapshots (multi-printer + single-printer fallback)."""
+        cfg = await SettingsService.get_effective_bambu_config(session)
+        if not cfg.enabled and not include_when_disabled:
+            return []
+        rows = await SettingsService.get_all_db_rows(session)
+        snapshots_by_printer: dict[str, AmsStatusSnapshot] = {}
+
+        if "bambu.last_ams_states" in rows and isinstance(
+            rows["bambu.last_ams_states"].value_json, dict
+        ):
+            for pid, raw in rows["bambu.last_ams_states"].value_json.items():
+                if isinstance(raw, dict):
+                    snap = AmsStatusSnapshot.from_dict(raw)
+                    key = snap.serial or str(pid) or "default"
+                    snapshots_by_printer[key] = snap
+
+        if "bambu.last_ams_state" in rows and isinstance(
+            rows["bambu.last_ams_state"].value_json, dict
+        ):
+            snap = AmsStatusSnapshot.from_dict(rows["bambu.last_ams_state"].value_json)
+            key = snap.serial or cfg.serial or "default"
+            if key not in snapshots_by_printer:
+                snapshots_by_printer[key] = snap
+
+        return list(snapshots_by_printer.values())
+
+    @staticmethod
+    def _format_synced_hhmm(updated_at: str) -> str:
+        raw = (updated_at or "").strip()
+        if not raw:
+            return "—"
+        if "T" in raw and len(raw) >= 16:
+            return raw.split("T", 1)[1][:5]
+        if " " in raw and len(raw) >= 16:
+            return raw.split(" ", 1)[1][:5]
+        return raw[:5]
+
+    @classmethod
+    def build_ams_units_view(
+        cls,
+        snapshots: list[AmsStatusSnapshot],
+        pending_events: list[Any],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Group printer snapshots into per-AMS-unit view dicts and sorted printer IDs."""
+        units: list[dict[str, Any]] = []
+        printers: list[str] = []
+
+        for snap in snapshots:
+            printer_id = snap.serial or "default"
+            if printer_id not in printers:
+                printers.append(printer_id)
+
+            slots_by_ams: dict[int, list[AmsSlotStatus]] = {}
+            for s in snap.slots:
+                slots_by_ams.setdefault(int(s.ams_id or 0), []).append(s)
+            if not slots_by_ams:
+                slots_by_ams[0] = []
+
+            for ams_id in sorted(slots_by_ams.keys()):
+                unit_slots = sorted(slots_by_ams[ams_id], key=lambda x: x.slot)
+                letter = chr(65 + ams_id) if 0 <= ams_id < 26 else str(ams_id)
+                safe_pid = re.sub(r"[^A-Za-z0-9_-]", "_", printer_id)
+                unit_key = f"{safe_pid}_ams_{ams_id}"
+
+                slot_event_map: dict[int, Any] = {}
+                unknown_count = 0
+                mini_dots: list[dict[str, Any]] = []
+
+                for slot in unit_slots:
+                    mini_dots.append(
+                        {
+                            "slot": slot.slot,
+                            "empty": slot.empty,
+                            "color_hex": slot.color_hex or "",
+                            "label": slot.color_name or slot.display_material or f"Slot {slot.slot}",
+                        }
+                    )
+                    if not slot.empty and not slot.matched_item_id:
+                        unknown_count += 1
+                        for evt in pending_events:
+                            evt_pid = evt.last_printer_id or evt.printer_id or "default"
+                            rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
+                            no_rfid_match = (
+                                (not slot.rfid_uid)
+                                and (not evt.rfid_uid)
+                                and (evt_pid == printer_id or not snap.serial)
+                                and ((evt.material or "") == (slot.material or ""))
+                                and ((evt.color_hex or "") == (slot.color_hex or ""))
+                                and ((evt.vendor or "") == (slot.vendor or ""))
+                            )
+                            if rfid_match or no_rfid_match:
+                                slot_event_map[slot.slot] = evt
+                                break
+
+                units.append(
+                    {
+                        "unit_key": unit_key,
+                        "printer_id": printer_id,
+                        "printer_label": snap.serial or "Printer",
+                        "ams_id": ams_id,
+                        "ams_label": f"AMS-{letter}",
+                        "slot_prefix": letter,
+                        "gcode_state": snap.gcode_state or "IDLE",
+                        "updated_at": snap.updated_at or "",
+                        "synced_hhmm": cls._format_synced_hhmm(snap.updated_at or ""),
+                        "slots": unit_slots,
+                        "unknown_count": unknown_count,
+                        "mini_dots": mini_dots,
+                        "slot_event_map": slot_event_map,
+                    }
+                )
+
+        return units, printers
+
+    @staticmethod
+    def build_ams_queue_rows(
+        snapshots: list[AmsStatusSnapshot],
+        pending_events: list[Any],
+    ) -> list[dict[str, Any]]:
+        """Build Queue tab rows with live inserted (`eingelegt`) vs unloaded (`entnommen`) status."""
+        active_slots: list[tuple[str, AmsSlotStatus]] = []
+        for snap in snapshots:
+            pid = snap.serial or "default"
+            for s in snap.slots:
+                if not s.empty:
+                    active_slots.append((pid, s))
+
+        rows: list[dict[str, Any]] = []
+        for evt in pending_events:
+            meta = evt.metadata_json or {}
+            evt_pid = evt.last_printer_id or evt.printer_id or "default"
+            evt_ams_id = int(meta.get("ams_id", 0) or 0)
+            ams_letter = chr(65 + evt_ams_id) if 0 <= evt_ams_id < 26 else str(evt_ams_id)
+            is_inserted = False
+            for slot_pid, slot in active_slots:
+                rfid_match = bool(slot.rfid_uid and evt.rfid_uid == slot.rfid_uid)
+                no_rfid_match = (
+                    (not slot.rfid_uid)
+                    and (not evt.rfid_uid)
+                    and (evt_pid == slot_pid or slot_pid == "default" or evt_pid == "default")
+                    and ((evt.material or "") == (slot.material or ""))
+                    and ((evt.color_hex or "") == (slot.color_hex or ""))
+                    and ((evt.vendor or "") == (slot.vendor or ""))
+                )
+                if rfid_match or no_rfid_match:
+                    is_inserted = True
+                    break
+
+            rows.append(
+                {
+                    "event": evt,
+                    "printer_id": evt_pid,
+                    "ams_id": evt_ams_id,
+                    "ams_label": f"AMS-{ams_letter}",
+                    "slot_num": evt.last_slot_index or evt.slot_index,
+                    "is_inserted": is_inserted,
+                    "status_label": "eingelegt" if is_inserted else "entnommen",
+                }
+            )
+        return rows
 
     @classmethod
     async def poll_printer_once(
