@@ -231,6 +231,76 @@
       {% endif %}
 
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
+      {% if item.plugin_type == "literature" %}
+        {% set _lit_active = namespace(stocks=[]) %}
+        {% for st, loc, crumb in summary.stocks %}
+          {% if st.quantity > 0 %}
+            {% set _lit_active.stocks = _lit_active.stocks + [(st, loc, crumb)] %}
+          {% endif %}
+        {% endfor %}
+        <div class="drawer-location-card" data-testid="literature-drawer-location-card">
+          {% if _lit_active.stocks %}
+            {% for _st, loc, crumb in _lit_active.stocks %}
+              {% set _hw = loc.hardware_config if (loc and loc.hardware_config) else {} %}
+              {% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
+              <div class="drawer-location-row"{% if not loop.first %} style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-subtle);"{% endif %}>
+                <div style="min-inline-size: 0; flex: 1;">
+                  {% if loop.first %}
+                    <div style="font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cyan); margin-bottom: 4px; display: inline-flex; align-items: center; gap: 4px;">
+                      {{ icon("archive", size=13) }}
+                      <span>{{ t("item.primary_bin_label") }}</span>
+                    </div>
+                  {% endif %}
+                  <div style="display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; min-inline-size: 0;">
+                    <a
+                      href="/locations/{{ loc.id }}"
+                      style="font-weight: 700; font-size: 0.9rem; color: var(--text-bright); text-decoration: none; overflow-wrap: anywhere;"
+                      title="{{ crumb }} ({{ loc.code }})"
+                    >{{ crumb }}</a>
+                    <span class="mono" style="font-size: 0.74rem; color: var(--text-secondary); flex-shrink: 0;">· {{ loc.code }}</span>
+                  </div>
+                </div>
+
+                {% if _pbl_mapped and can_trigger_hardware %}
+                  {% set _pbl_loc = loc %}
+                  {% set _pbl_scope = "drawer-pbl" if loop.first else "drawer-sec-pbl" %}
+                  {% set _pbl_compact = true %}
+                  {% include "partials/pick_by_light_button.html" %}
+                {% endif %}
+              </div>
+
+              {% set _lit_spot = (stock_spotlights.get(loc.id) if (stock_spotlights is defined and stock_spotlights) else (primary_spotlight if (loop.first and primary_spotlight is defined) else None)) %}
+              {% if _lit_spot %}
+                <details class="lit-shelf-map-details" data-testid="literature-shelf-map-details">
+                  <summary class="lit-shelf-map-summary">
+                    <span class="lit-shelf-map-summary-label">
+                      {{ icon("eye", size=14) }}
+                      <span>{{ t("plugins.literature.show_shelf_map") }}</span>
+                      <span class="mono" style="font-size: 0.78rem; font-weight: 400; color: var(--text-secondary);">({{ _lit_spot.parent_name }})</span>
+                    </span>
+                    <span class="lit-shelf-map-chevron" aria-hidden="true">{{ icon("chevron-down", size=15) }}</span>
+                  </summary>
+                  <div class="lit-shelf-map-body">
+                    {% set _spot = _lit_spot %}
+                    {% set _spot_compact = false %}
+                    {% set _spot_uid = ("drawer-" ~ item.id ~ "-" ~ loc.id) if loop.first else ("drawer-sec-" ~ item.id ~ "-" ~ loc.id) %}
+                    {% include "partials/location_spotlight.html" %}
+                  </div>
+                </details>
+              {% endif %}
+            {% endfor %}
+          {% else %}
+            <div class="drawer-location-row">
+              <span style="font-size: 0.84rem; color: var(--text-secondary);">
+                {{ t("dashboard.unassigned_bin") }}
+                {% if can('stock:adjust') %}
+                  — <a href="/items/{{ item.id }}" style="color: var(--cyan); font-weight: 600;">{{ t("item.add_location_stock") }}</a>
+                {% endif %}
+              </span>
+            </div>
+          {% endif %}
+        </div>
+      {% else %}
       <div class="drawer-location-card">
         {% if summary.stocks %}
           {% set p_st, p_loc, p_crumb = summary.stocks[0] %}
@@ -355,6 +425,7 @@
           </div>
         {% endif %}
       </div>
+      {% endif %}
 
       <!-- 4. Compact 2-Column Technical Spec Grid (Monospace + Truncation + Tooltip) -->
       <div class="drawer-spec-grid" aria-label="{{ t('item.specs_title') }}">

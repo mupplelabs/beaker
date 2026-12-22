@@ -1324,3 +1324,109 @@ async def test_literature_full_page_layout_lending_move_and_electronics_unchange
     assert "Buch- / Dokumentdetails" not in elec_specs and "Book / Document Details" not in elec_specs
     assert 'data-testid="literature-lending-location-card"' not in elec_page.text
     assert "Mindestbestand" in elec_specs or "Global Min Quantity" in elec_specs
+
+
+async def test_literature_drawer_location_and_collapsed_shelf_map(lit_env) -> None:
+    from app.models import Item, ItemStock, StorageLocation
+
+    c, factory, _tmp = lit_env
+    async with factory() as s:
+        room = StorageLocation(name="Dadcave", code="BKR:LOC:910", hierarchy_type="room")
+        s.add(room)
+        await s.flush()
+
+        shelf_unit = StorageLocation(
+            name="Alex #1",
+            code="BKR:LOC:911",
+            parent_id=room.id,
+            hierarchy_type="shelf",
+            image_path="/uploads/locations/alex1.jpg",
+        )
+        old_loc = StorageLocation(
+            name="Old Room Spot",
+            code="BKR:LOC:912",
+            parent_id=room.id,
+            hierarchy_type="shelf",
+        )
+        s.add_all([shelf_unit, old_loc])
+        await s.flush()
+
+        active_shelf = StorageLocation(
+            name="Shelf A1",
+            code="BKR:LOC:913",
+            parent_id=shelf_unit.id,
+            hierarchy_type="shelf",
+            visual_bbox={"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.25},
+        )
+        elec_bin1 = StorageLocation(
+            name="Bin E1",
+            code="BKR:LOC:914",
+            parent_id=shelf_unit.id,
+            hierarchy_type="bin",
+            visual_bbox={"x": 0.1, "y": 0.4, "w": 0.4, "h": 0.2},
+        )
+        elec_bin2 = StorageLocation(
+            name="Bin E2",
+            code="BKR:LOC:915",
+            parent_id=shelf_unit.id,
+            hierarchy_type="bin",
+        )
+        s.add_all([active_shelf, elec_bin1, elec_bin2])
+        await s.flush()
+
+        book = Item(
+            code="BKR:ITEM:910",
+            name="The Art of Electronics",
+            plugin_type="literature",
+            attributes={"author": "Horowitz & Hill", "year": 2015},
+        )
+        resistor = Item(
+            code="BKR:ITEM:911",
+            name="10k 0805 Resistor",
+            plugin_type="electronics",
+            unit="pcs",
+            min_quantity=10,
+        )
+        s.add_all([book, resistor])
+        await s.flush()
+
+        s.add_all([
+            ItemStock(item_id=book.id, storage_location_id=old_loc.id, quantity=0),
+            ItemStock(item_id=book.id, storage_location_id=active_shelf.id, quantity=1),
+            ItemStock(item_id=resistor.id, storage_location_id=elec_bin1.id, quantity=25),
+            ItemStock(item_id=resistor.id, storage_location_id=elec_bin2.id, quantity=0),
+        ])
+        await s.commit()
+        book_id = book.id
+        resistor_id = resistor.id
+        active_shelf_id = active_shelf.id
+        elec_bin1_id = elec_bin1.id
+
+    book_drawer = await c.get(f"/items/{book_id}/drawer")
+    assert book_drawer.status_code == 200
+    b_html = book_drawer.text
+    assert 'data-testid="literature-drawer-location-card"' in b_html
+    assert 'action="/stocks/adjust"' not in b_html
+    assert "btn-stepper" not in b_html
+    assert "Old Room Spot" not in b_html
+    assert "BKR:LOC:912" not in b_html
+    assert "0 pcs" not in b_html
+    assert "Dadcave › Alex #1 › Shelf A1" in b_html
+    assert "BKR:LOC:913" in b_html
+    assert '<details class="lit-shelf-map-details" data-testid="literature-shelf-map-details">' in b_html
+    assert f'data-spotlight-location-id="{active_shelf_id}"' in b_html
+    assert "(Alex #1)" in b_html
+    # Unmapped PBL button is omitted on literature location row
+    loc_card = b_html.split('data-testid="literature-drawer-location-card"')[1].split('class="drawer-spec-grid"')[0]
+    assert 'class="pbl-trigger"' not in loc_card
+
+    # Electronics drawer keeps stock bar, -1/+1 steppers, secondary 0-qty row, and open spotlight
+    elec_drawer = await c.get(f"/items/{resistor_id}/drawer")
+    assert elec_drawer.status_code == 200
+    e_html = elec_drawer.text
+    assert 'class="drawer-stock-bar"' in e_html
+    assert 'action="/stocks/adjust"' in e_html
+    assert "btn-stepper" in e_html
+    assert "Bin E2" in e_html
+    assert "lit-shelf-map-details" not in e_html
+    assert f'data-spotlight-location-id="{elec_bin1_id}"' in e_html
