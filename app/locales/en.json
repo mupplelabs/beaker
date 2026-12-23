@@ -2016,7 +2016,12 @@
     "stop_btn": "Stop",
     "expand_drawer": "Expand view",
     "collapse_drawer": "Collapse view",
-    "attach_file": "Attach image, PDF, or CSV/BOM"
+    "attach_file": "Attach image, PDF, or CSV/BOM",
+    "copy_clipboard": "Copy to clipboard",
+    "copied": "Copied!",
+    "retry_btn": "Retry",
+    "aborted_msg": "Request aborted.",
+    "action_executed_badge": "Executed"
   },
   "shortcuts": {
     "action_undone": "Action undone",

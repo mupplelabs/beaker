@@ -97,10 +97,47 @@
       <div class="assistant-msg" :class="msg.role === 'user' ? 'assistant-msg-user' : 'assistant-msg-bot'">
         <div class="assistant-msg-bubble">
           <template x-if="msg.role === 'assistant'">
-            <div class="assistant-message-body" x-html="renderMarkdown(msg.content)"></div>
+            <div class="assistant-msg-content-row">
+              <div class="assistant-message-body" x-html="renderMarkdown(msg.content)"></div>
+              <button
+                type="button"
+                class="assistant-copy-btn"
+                :class="{ 'is-copied': copiedMsgKey === (msg.id || mIdx) }"
+                @click="copyMessage(msg, mIdx)"
+                :title="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
+                :aria-label="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
+                data-testid="assistant-copy-btn"
+              >
+                <svg x-show="copiedMsgKey !== (msg.id || mIdx)" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <svg x-show="copiedMsgKey === (msg.id || mIdx)" x-cloak viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </button>
+            </div>
           </template>
           <template x-if="msg.role !== 'assistant'">
             <div class="assistant-msg-text" x-text="msg.content"></div>
+          </template>
+
+          <template x-if="msg.role === 'assistant' && (msg.status === 'aborted' || msg.status === 'error')">
+            <div class="assistant-retry-row">
+              <button
+                type="button"
+                class="btn btn-sm wb-touch-btn assistant-retry-btn"
+                :disabled="sending"
+                @click="retryMessage(mIdx)"
+                data-testid="assistant-retry-btn"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="23 4 23 10 17 10"></polyline>
+                  <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                </svg>
+                <span>{{ t("assistant.retry_btn") }}</span>
+              </button>
+            </div>
           </template>
 
           <template x-if="msg.tool_calls && msg.tool_calls.length > 0">
@@ -132,7 +169,15 @@
           <template x-if="msg.proposed_actions && msg.proposed_actions.length > 0">
             <div class="assistant-actions-list">
               <template x-for="act in msg.proposed_actions" :key="act.action_id">
-                <div class="assistant-action-card" data-testid="assistant-action-card">
+                <div
+                  class="assistant-action-card"
+                  :class="{
+                    'is-executed': act.status === 'executed' || act.status === 'confirmed',
+                    'is-cancelled': act.status === 'cancelled' || act.status === 'dismissed',
+                    'is-failed': act.status === 'failed' || act.status === 'error'
+                  }"
+                  data-testid="assistant-action-card"
+                >
                   <div class="assistant-action-title" x-text="act.title"></div>
                   <div class="assistant-action-desc" x-text="act.description"></div>
                   <template x-if="act.params_preview && act.params_preview.diff && act.params_preview.diff.length > 0">
@@ -163,16 +208,23 @@
                         type="button"
                         class="btn wb-touch-btn"
                         :disabled="act.busy"
-                        @click="act.status = 'dismissed'"
+                        @click="cancelAction(act)"
+                        data-testid="assistant-cancel-action-btn"
                       >
                         {{ t("common.cancel") }}
                       </button>
                     </div>
                   </template>
 
-                  <template x-if="act.status === 'confirmed'">
-                    <div class="assistant-action-outcome is-ok" data-testid="assistant-action-confirmed">
-                      <span x-text="act.resultMessage || '{{ t('assistant.action_confirmed') }}'"></span>
+                  <template x-if="act.status === 'executed' || act.status === 'confirmed'">
+                    <div class="assistant-action-outcome is-ok" data-testid="assistant-action-executed">
+                      <span class="assistant-action-done-badge">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12"></polyline>
+                        </svg>
+                        <span>{{ t("assistant.action_executed_badge") }}</span>
+                      </span>
+                      <span x-show="act.resultMessage" x-text="act.resultMessage"></span>
                       <template x-if="act.resultUrl">
                         <a :href="act.resultUrl" class="mono" style="font-weight: 700; margin-inline-start: 6px;">
                           {{ t("assistant.open_resource") }} →
@@ -181,13 +233,13 @@
                     </div>
                   </template>
 
-                  <template x-if="act.status === 'dismissed'">
-                    <div class="assistant-action-outcome" style="color: var(--text-secondary);">
+                  <template x-if="act.status === 'cancelled' || act.status === 'dismissed'">
+                    <div class="assistant-action-outcome is-cancelled" data-testid="assistant-action-cancelled" style="color: var(--text-secondary);">
                       {{ t("assistant.action_dismissed") }}
                     </div>
                   </template>
 
-                  <template x-if="act.status === 'error'">
+                  <template x-if="act.status === 'failed' || act.status === 'error'">
                     <div class="assistant-action-outcome is-err" x-text="act.resultMessage"></div>
                   </template>
                 </div>

@@ -2016,7 +2016,12 @@
     "stop_btn": "Stop",
     "expand_drawer": "Ansicht vergrößern",
     "collapse_drawer": "Ansicht verkleinern",
-    "attach_file": "Bild, PDF oder CSV/BOM anhängen"
+    "attach_file": "Bild, PDF oder CSV/BOM anhängen",
+    "copy_clipboard": "In Zwischenablage kopieren",
+    "copied": "Kopiert!",
+    "retry_btn": "Nochmal senden",
+    "aborted_msg": "Anfrage abgebrochen.",
+    "action_executed_badge": "Ausgeführt"
   },
   "shortcuts": {
     "action_undone": "Aktion rückgängig gemacht",

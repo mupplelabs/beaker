@@ -14657,6 +14657,9 @@ document.addEventListener("alpine:init", () => {
     const proposedActions = rawActions.map((a) => ({
       ...a,
       status: a && a.status ? a.status : "pending",
+      resultMessage: (a && (a.result_message || a.resultMessage)) || "",
+      resultUrl: (a && (a.result_url || a.resultUrl)) || "",
+      executedAt: (a && (a.executed_at || a.executedAt)) || null,
       busy: false,
     }));
     return {
@@ -14732,6 +14735,8 @@ document.addEventListener("alpine:init", () => {
   Alpine.data("beakerAssistant", () => ({
     showScrollToBottom: false,
     dragOver: false,
+    copiedMsgKey: null,
+    _copyTimer: null,
 
     init() {
       this.loadHistory().then(() => {
@@ -14918,6 +14923,41 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    async copyMessage(msg, idx) {
+      const text = String((msg && msg.content) || "");
+      let copied = false;
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        } catch (_err) {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== "undefined" && document.body) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          ta.style.pointerEvents = "none";
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand("copy");
+          document.body.removeChild(ta);
+        } catch (_err) {
+          copied = false;
+        }
+      }
+      const key = (msg && msg.id) || idx;
+      this.copiedMsgKey = key;
+      if (this._copyTimer) clearTimeout(this._copyTimer);
+      this._copyTimer = setTimeout(() => {
+        if (this.copiedMsgKey === key) this.copiedMsgKey = null;
+      }, 1500);
+    },
+
     async sendMessage() {
       const text = String(this.draft || "").trim();
       const readyAttachments = sharedAssistantStore.attachments.filter((a) => !a.uploading && !a.error);
@@ -14925,14 +14965,62 @@ document.addEventListener("alpine:init", () => {
 
       sharedAssistantStore.loadedForUser = detectCurrentAssistantUserKey();
       sharedAssistantStore.historyLoaded = true;
-      const history = sharedAssistantStore.messages.slice(-8).map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
+      const history = sharedAssistantStore.messages
+        .filter((m) => m.status !== "aborted" && m.status !== "error")
+        .slice(-8)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
       const displayMsg = text || readyAttachments.map((a) => `[${a.filename}]`).join(" ");
-      sharedAssistantStore.messages.push({ role: "user", content: displayMsg });
+      const userEntry = {
+        role: "user",
+        content: displayMsg,
+        status: "sending",
+        _retryPayload: { text, attachments: readyAttachments },
+      };
+      sharedAssistantStore.messages.push(userEntry);
       this.draft = "";
       sharedAssistantStore.attachments.splice(0, sharedAssistantStore.attachments.length);
+
+      await this._executeChatRequest(userEntry, text, history, readyAttachments);
+    },
+
+    async retryMessage(msgIdx) {
+      if (this.sending) return;
+      const errMsg = sharedAssistantStore.messages[msgIdx];
+      if (!errMsg || (errMsg.status !== "aborted" && errMsg.status !== "error")) return;
+
+      let userIdx = -1;
+      for (let i = msgIdx - 1; i >= 0; i--) {
+        if (sharedAssistantStore.messages[i] && sharedAssistantStore.messages[i].role === "user") {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx < 0) return;
+
+      const userEntry = sharedAssistantStore.messages[userIdx];
+      const payload = userEntry._retryPayload || {};
+      const text = payload.text !== undefined ? payload.text : String(userEntry.content || "");
+      const readyAttachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const history = sharedAssistantStore.messages
+        .slice(0, userIdx)
+        .filter((m) => m.status !== "aborted" && m.status !== "error")
+        .slice(-8)
+        .map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+      // Remove failed/aborted assistant response so retry does not leave stale error bubbles
+      sharedAssistantStore.messages.splice(msgIdx, 1);
+      userEntry.status = "sending";
+
+      await this._executeChatRequest(userEntry, text, history, readyAttachments);
+    },
+
+    async _executeChatRequest(userEntry, text, history, readyAttachments) {
       this.sending = true;
       this.scrollToBottom();
 
@@ -14956,13 +15044,23 @@ document.addEventListener("alpine:init", () => {
         const resp = await fetch("/api/assistant/chat", fetchOpts);
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
+          userEntry.status = "error";
           sharedAssistantStore.messages.push({
             role: "assistant",
             content: data.detail || `Error (${resp.status})`,
+            status: "error",
           });
         } else {
+          userEntry.status = "sent";
           const actions = Array.isArray(data.proposed_actions)
-            ? data.proposed_actions.map((a) => ({ ...a, status: "pending", busy: false }))
+            ? data.proposed_actions.map((a) => ({
+                ...a,
+                status: a && a.status ? a.status : "pending",
+                resultMessage: (a && (a.result_message || a.resultMessage)) || "",
+                resultUrl: (a && (a.result_url || a.resultUrl)) || "",
+                executedAt: (a && (a.executed_at || a.executedAt)) || null,
+                busy: false,
+              }))
             : [];
           sharedAssistantStore.messages.push({
             role: "assistant",
@@ -14974,11 +15072,23 @@ document.addEventListener("alpine:init", () => {
         }
       } catch (err) {
         if (err && err.name === "AbortError") {
+          userEntry.status = "aborted";
+          const abortedLabel =
+            typeof window.beakerT === "function" && window.beakerT("assistant.aborted_msg") !== "assistant.aborted_msg"
+              ? window.beakerT("assistant.aborted_msg")
+              : "Request aborted.";
+          sharedAssistantStore.messages.push({
+            role: "assistant",
+            content: abortedLabel,
+            status: "aborted",
+          });
           return;
         }
+        userEntry.status = "error";
         sharedAssistantStore.messages.push({
           role: "assistant",
           content: String(err || "Network error"),
+          status: "error",
         });
       } finally {
         if (activeAssistantAbortController === controller) {
@@ -14990,7 +15100,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     async confirmAction(act) {
-      if (!act || !act.confirm_token || act.busy) return;
+      if (!act || !act.confirm_token || act.busy || act.status === "executed" || act.status === "confirmed") return;
       act.busy = true;
       try {
         const resp = await fetch("/api/assistant/confirm", {
@@ -14999,17 +15109,44 @@ document.addEventListener("alpine:init", () => {
           body: JSON.stringify({ confirm_token: act.confirm_token }),
         });
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          act.status = "error";
+        if (resp.status === 409) {
+          act.status = "executed";
+          act.resultMessage = data.detail || "Action has already been executed.";
+        } else if (!resp.ok) {
+          act.status = "failed";
           act.resultMessage = data.detail || `Action failed (${resp.status})`;
         } else {
-          act.status = "confirmed";
+          act.status = data.status || "executed";
           act.resultMessage = data.message || "Confirmed.";
           act.resultUrl = data.url || "";
+          act.executedAt = data.executed_at || null;
         }
       } catch (err) {
-        act.status = "error";
+        act.status = "failed";
         act.resultMessage = String(err || "Confirmation failed");
+      } finally {
+        act.busy = false;
+      }
+    },
+
+    async cancelAction(act) {
+      if (!act || act.busy || act.status === "executed" || act.status === "confirmed") return;
+      act.busy = true;
+      try {
+        if (act.confirm_token) {
+          const resp = await fetch("/api/assistant/cancel", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ confirm_token: act.confirm_token }),
+          });
+          if (resp.status === 409) {
+            act.status = "executed";
+            return;
+          }
+        }
+        act.status = "cancelled";
+      } catch (_err) {
+        act.status = "cancelled";
       } finally {
         act.busy = false;
       }

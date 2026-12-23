@@ -18703,6 +18703,73 @@ body.kiosk-mode .scanner-mode-switch .segmented-pill { min-block-size: 48px; pad
 .assistant-action-outcome.is-err {
   color: var(--amber);
 }
+.assistant-msg-content-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.assistant-msg-content-row .assistant-message-body {
+  flex: 1 1 auto;
+}
+.assistant-copy-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.assistant-copy-btn:hover,
+.assistant-copy-btn:focus-visible {
+  opacity: 1;
+  color: var(--text-bright);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border);
+}
+.assistant-copy-btn.is-copied {
+  opacity: 1;
+  color: var(--emerald, #10b981);
+}
+.assistant-retry-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+}
+.assistant-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.assistant-action-card.is-executed {
+  border-color: rgba(16, 185, 129, 0.4);
+  opacity: 0.92;
+}
+.assistant-action-card.is-cancelled {
+  border-color: var(--border);
+  opacity: 0.75;
+}
+.assistant-action-done-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: var(--emerald, #10b981);
+}
 .assistant-composer {
   position: relative;
   display: flex;

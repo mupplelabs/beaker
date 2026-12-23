@@ -10,6 +10,7 @@ emit HMAC-signed UI confirmation buttons instead of performing unconfirmed write
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -18,11 +19,13 @@ import re
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
 import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import get_settings
 from app.models import (
@@ -76,6 +79,10 @@ class ProposedAssistantAction:
     description: str
     confirm_token: str
     params_preview: dict[str, Any] = field(default_factory=dict)
+    status: str = "pending"
+    executed_at: str | None = None
+    result_message: str | None = None
+    result_url: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -124,6 +131,10 @@ def _b64url_decode(token: str) -> bytes:
 
 class AssistantActionError(ValueError):
     """Raised when a confirmation token is invalid, expired, or fails RBAC validation."""
+
+
+class AssistantActionConflictError(AssistantActionError):
+    """Raised when an assistant action has already been executed."""
 
 
 class AssistantPermissionError(PermissionError):
@@ -1381,6 +1392,93 @@ class AssistantService:
     # -------------------------------------------------------- Confirmed Action Execution
 
     @classmethod
+    async def _find_action_message_by_token(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        confirm_token: str,
+    ) -> tuple[AssistantMessage, int] | None:
+        """Locate the persisted AssistantMessage row and proposed_actions index for a token."""
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        user_cond = (
+            AssistantMessage.user_id.is_(None)
+            if eff_uid is None
+            else AssistantMessage.user_id == eff_uid
+        )
+        stmt = (
+            select(AssistantMessage)
+            .where(
+                user_cond,
+                AssistantMessage.role == "assistant",
+                AssistantMessage.tool_calls_json.isnot(None),
+            )
+            .order_by(AssistantMessage.id.desc())
+            .limit(100)
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+        for row in rows:
+            meta = row.tool_calls_json
+            if not isinstance(meta, dict):
+                continue
+            actions = meta.get("proposed_actions")
+            if not isinstance(actions, list):
+                continue
+            for idx, act in enumerate(actions):
+                if isinstance(act, dict) and act.get("confirm_token") == confirm_token:
+                    return row, idx
+        return None
+
+    @classmethod
+    async def _update_persisted_action_status(
+        cls,
+        session: AsyncSession,
+        row: AssistantMessage,
+        action_idx: int,
+        *,
+        status: str,
+        executed_at: str | None = None,
+        result_message: str | None = None,
+        result_url: str | None = None,
+    ) -> None:
+        """Persist updated confirmation card status into AssistantMessage.tool_calls_json."""
+        meta = copy.deepcopy(row.tool_calls_json) if isinstance(row.tool_calls_json, dict) else {}
+        actions = list(meta.get("proposed_actions") or [])
+        if action_idx < 0 or action_idx >= len(actions) or not isinstance(actions[action_idx], dict):
+            return
+        act = dict(actions[action_idx])
+        act["status"] = status
+        if executed_at is not None:
+            act["executed_at"] = executed_at
+        if result_message is not None:
+            act["result_message"] = result_message
+        if result_url is not None:
+            act["result_url"] = result_url
+        actions[action_idx] = act
+        meta["proposed_actions"] = actions
+        row.tool_calls_json = meta
+        flag_modified(row, "tool_calls_json")
+        await session.commit()
+
+    @classmethod
+    async def cancel_action(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        confirm_token: str,
+    ) -> dict[str, Any]:
+        """Mark a pending proposed action as cancelled in persisted chat history."""
+        cls.verify_action_token(confirm_token, expected_user_id=current_user.id)
+        found = await cls._find_action_message_by_token(session, current_user, confirm_token)
+        if found is None:
+            return {"ok": True, "status": "cancelled"}
+        row, idx = found
+        act = (row.tool_calls_json or {}).get("proposed_actions", [])[idx]
+        if isinstance(act, dict) and act.get("status") == "executed":
+            raise AssistantActionConflictError("Action has already been executed")
+        await cls._update_persisted_action_status(session, row, idx, status="cancelled")
+        return {"ok": True, "status": "cancelled"}
+
+    @classmethod
     async def confirm_and_execute_action(
         cls,
         session: AsyncSession,
@@ -1391,6 +1489,55 @@ class AssistantService:
         action_type, params = cls.verify_action_token(
             confirm_token, expected_user_id=current_user.id
         )
+        found = await cls._find_action_message_by_token(session, current_user, confirm_token)
+        if found is not None:
+            row, idx = found
+            existing_act = (row.tool_calls_json or {}).get("proposed_actions", [])[idx]
+            existing_status = (
+                existing_act.get("status") if isinstance(existing_act, dict) else None
+            )
+            if existing_status == "executed":
+                raise AssistantActionConflictError("Action has already been executed")
+            if existing_status == "cancelled":
+                raise AssistantActionError("Action was cancelled")
+
+        try:
+            result = await cls._execute_confirmed_action(
+                session, current_user, action_type, params
+            )
+        except (AssistantActionError, AssistantPermissionError) as exc:
+            if found is not None:
+                row, idx = found
+                await cls._update_persisted_action_status(
+                    session, row, idx, status="failed", result_message=str(exc)
+                )
+            raise
+
+        executed_at = datetime.now(timezone.utc).isoformat()
+        if found is not None:
+            row, idx = found
+            await cls._update_persisted_action_status(
+                session,
+                row,
+                idx,
+                status="executed",
+                executed_at=executed_at,
+                result_message=str(result.get("message") or ""),
+                result_url=str(result.get("url") or "") or None,
+            )
+        result["status"] = "executed"
+        result["executed_at"] = executed_at
+        return result
+
+    @classmethod
+    async def _execute_confirmed_action(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        action_type: str,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Execute a validated assistant action against domain services."""
 
         if action_type == "trigger_pick_by_light":
             if not current_user.has_permission("hardware:trigger"):
@@ -1628,7 +1775,12 @@ class AssistantService:
         if isinstance(raw_meta, dict):
             tool_calls = list(raw_meta.get("tool_calls") or [])
             citations = list(raw_meta.get("citations") or [])
-            proposed_actions = list(raw_meta.get("proposed_actions") or [])
+            for raw_act in list(raw_meta.get("proposed_actions") or []):
+                if isinstance(raw_act, dict):
+                    act_copy = dict(raw_act)
+                    if not act_copy.get("status"):
+                        act_copy["status"] = "pending"
+                    proposed_actions.append(act_copy)
         elif isinstance(raw_meta, list):
             tool_calls = list(raw_meta)
         return {

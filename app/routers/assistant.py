@@ -20,6 +20,7 @@ from app.services import (
     require_permission,
 )
 from app.services.assistant_service import (
+    AssistantActionConflictError,
     AssistantActionError,
     AssistantPermissionError,
     AssistantService,
@@ -133,6 +134,28 @@ async def assistant_confirm_action_api(
         )
     except AssistantPermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AssistantActionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AssistantActionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(content=result)
+
+
+@router.post("/api/assistant/cancel")
+async def assistant_cancel_action_api(
+    body: AssistantConfirmRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    _ensure_assistant_read_access(current_user)
+    try:
+        result = await AssistantService.cancel_action(
+            session, current_user, body.confirm_token
+        )
+    except AssistantPermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except AssistantActionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except AssistantActionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse(content=result)
