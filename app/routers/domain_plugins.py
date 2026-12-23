@@ -181,16 +181,19 @@ async def filament_catalog_manufacturers(
     if not cfg.openfilamentdb_enabled and not cfg.spoolman_community_enabled:
         return JSONResponse({"enabled": False, "manufacturers": [], "count": 0})
     ofd_svc = FilamentLookupService()
-    if ofd_svc.db_path.is_file() or (
+    if (cfg.openfilamentdb_enabled and ofd_svc.db_path.is_file()) or (
         cfg.spoolman_community_enabled and ofd_svc.community_service.db_path.is_file()
     ):
         manufacturers = ofd_svc.list_manufacturers(
             q=q,
             limit=limit,
+            ofd_enabled=cfg.openfilamentdb_enabled,
             spoolman_community_enabled=cfg.spoolman_community_enabled,
         )
-    else:
+    elif cfg.openfilamentdb_enabled:
         manufacturers = OpenFilamentDbCatalogService().list_manufacturers(q=q, limit=limit)
+    else:
+        manufacturers = []
     return JSONResponse(
         {"enabled": True, "manufacturers": manufacturers, "count": len(manufacturers)}
     )
@@ -209,7 +212,7 @@ async def filament_catalog_search_v2(
     if not cfg.openfilamentdb_enabled and not cfg.spoolman_community_enabled:
         return JSONResponse({"enabled": False, "items": [], "count": 0})
     ofd_svc = FilamentLookupService()
-    if ofd_svc.db_path.is_file() or (
+    if (cfg.openfilamentdb_enabled and ofd_svc.db_path.is_file()) or (
         cfg.spoolman_community_enabled and ofd_svc.community_service.db_path.is_file()
     ):
         items = ofd_svc.search(
@@ -217,12 +220,15 @@ async def filament_catalog_search_v2(
             material=material,
             q=q,
             limit=limit,
+            ofd_enabled=cfg.openfilamentdb_enabled,
             spoolman_community_enabled=cfg.spoolman_community_enabled,
         )
-    else:
+    elif cfg.openfilamentdb_enabled:
         items = OpenFilamentDbCatalogService().search(
             manufacturer=manufacturer, material=material, q=q, limit=limit
         )
+    else:
+        items = []
     return JSONResponse({"enabled": True, "items": items, "count": len(items)})
 
 

@@ -173,6 +173,7 @@ class FilamentLookupService:
         timeout_s: float = DEFAULT_SYNC_TIMEOUT_SECONDS,
         http_client: httpx.AsyncClient | None = None,
         community_service: SpoolmanCommunitySyncService | None = None,
+        ofd_enabled: bool = True,
         community_enabled: bool = False,
     ) -> None:
         self._db_path = Path(db_path) if db_path is not None else None
@@ -183,6 +184,7 @@ class FilamentLookupService:
             timeout_s=self.timeout_s,
             http_client=http_client,
         )
+        self.ofd_enabled = bool(ofd_enabled)
         self.community_enabled = bool(community_enabled)
 
     @property
@@ -381,6 +383,7 @@ class FilamentLookupService:
         self,
         ean: str,
         *,
+        ofd_enabled: bool | None = None,
         spoolman_community_enabled: bool | None = None,
     ) -> dict[str, Any] | None:
         """Look up an EAN-13 / UPC-A / GTIN-14 in Tier-1 `filaments.db` with optional Tier-2 merge."""
@@ -389,12 +392,14 @@ class FilamentLookupService:
         if not stripped:
             return None
 
-        tier1 = self._lookup_tier1_gtin(stripped, code)
+        use_ofd = self.ofd_enabled if ofd_enabled is None else bool(ofd_enabled)
         use_community = (
             self.community_enabled
             if spoolman_community_enabled is None
             else bool(spoolman_community_enabled)
         )
+
+        tier1 = self._lookup_tier1_gtin(stripped, code) if use_ofd else None
 
         if not use_community:
             if tier1 is not None:
@@ -447,14 +452,16 @@ class FilamentLookupService:
         *,
         q: str = "",
         limit: int = 100,
+        ofd_enabled: bool | None = None,
         spoolman_community_enabled: bool | None = None,
     ) -> list[dict[str, Any]]:
         """List distinct manufacturers (brands) from Tier-1 `filaments.db` and optional Tier-2."""
         max_rows = max(1, min(int(limit), 500))
         merged: dict[str, dict[str, Any]] = {}
 
+        use_ofd = self.ofd_enabled if ofd_enabled is None else bool(ofd_enabled)
         path = self.db_path
-        if path.is_file():
+        if use_ofd and path.is_file():
             try:
                 conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             except sqlite3.Error:
@@ -630,15 +637,21 @@ class FilamentLookupService:
         material: str = "",
         q: str = "",
         limit: int = 50,
+        ofd_enabled: bool | None = None,
         spoolman_community_enabled: bool | None = None,
     ) -> list[dict[str, Any]]:
         """Search filament variants in Tier-1 `filaments.db` with optional Tier-2 merge."""
         max_rows = max(1, min(int(limit), 200))
-        tier1_items = self._search_tier1(
-            manufacturer=manufacturer,
-            material=material,
-            q=q,
-            limit=max_rows,
+        use_ofd = self.ofd_enabled if ofd_enabled is None else bool(ofd_enabled)
+        tier1_items = (
+            self._search_tier1(
+                manufacturer=manufacturer,
+                material=material,
+                q=q,
+                limit=max_rows,
+            )
+            if use_ofd
+            else []
         )
         use_community = (
             self.community_enabled

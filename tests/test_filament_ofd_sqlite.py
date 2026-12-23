@@ -191,7 +191,10 @@ async def test_lookup_chain_uses_ofd_sqlite_primary_and_falls_back_gracefully(
             assert fallback["source"] == "heuristic"
             assert fallback["attributes"]["material"] == "ABS"
 
-            # 2. Present DB -> primary OFD SQLite hit without HTTP calls
+            # 2. Present DB -> primary OFD SQLite hit without HTTP calls when enabled
+            from app.services.settings_service import SettingsService
+
+            await SettingsService.save_filament_settings(session, openfilamentdb_enabled=True)
             db_path = tmp_path / "ofd" / "filaments.db"
             _build_mock_ofd_sqlite(db_path)
             chain = FilamentLookupChain(ofd_service=FilamentLookupService(db_path=db_path))
@@ -253,8 +256,15 @@ async def test_api_ean_endpoint_with_missing_and_present_ofd_db(
             assert r_miss.status_code == 200
             assert r_miss.json()["valid"] is True
 
-            # Create local filaments.db under DATA_DIR/ofd/filaments.db
+            # Create local filaments.db under DATA_DIR/ofd/filaments.db and enable OFD
             _build_mock_ofd_sqlite(tmp_path / "ofd" / "filaments.db")
+            await client.post(
+                "/admin/settings/filament",
+                data={
+                    "openfilamentdb_enabled_present": "1",
+                    "openfilamentdb_enabled": "true",
+                },
+            )
             r_hit = await client.get("/api/v1/filament/ean/6933582316068")
             assert r_hit.status_code == 200
             body = r_hit.json()

@@ -594,13 +594,15 @@ class FilamentLookupChain:
         cfg = await SettingsService.get_effective_filament_config(session)
 
         # 1. Primary source: local Open Filament Database SQLite (`data/ofd/filaments.db`)
-        #    with optional Tier-2 SpoolmanDB-Community field-level merge.
-        ofd_hit = self.ofd_service.lookup_gtin(
-            code,
-            spoolman_community_enabled=cfg.spoolman_community_enabled,
-        )
-        if ofd_hit is not None:
-            return ofd_hit
+        #    with optional Tier-2 SpoolmanDB-Community field-level merge (controlled by toggles).
+        if cfg.openfilamentdb_enabled or cfg.spoolman_community_enabled:
+            ofd_hit = self.ofd_service.lookup_gtin(
+                code,
+                ofd_enabled=cfg.openfilamentdb_enabled,
+                spoolman_community_enabled=cfg.spoolman_community_enabled,
+            )
+            if ofd_hit is not None:
+                return ofd_hit
 
         # 2. Legacy local SQLite cache (offline, zero HTTP calls)
         cached = await self.cache_provider.lookup(session, code)

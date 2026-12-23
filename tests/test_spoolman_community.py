@@ -49,7 +49,7 @@ def _build_mock_repo_tree(root: Path) -> Path:
                             {
                                 "name": "Olive Green",
                                 "hex": "556B2F",
-                                "ean": "06974500123456",
+                                "ean": "06974500123450",
                                 "product_code": "SL-PLA-OLV-1K",
                                 "public_id": "sunlu_pla_olive_1000",
                             },
@@ -165,7 +165,7 @@ def _build_mock_ofd_with_gaps(db_path: Path) -> None:
         )
         conn.execute(
             "INSERT INTO size (id, variant_id, filament_weight, empty_spool_weight, diameter, gtin, discontinued) "
-            "VALUES (1, 1, 1000.0, NULL, 1.75, '06974500123456', 0)"
+            "VALUES (1, 1, 1000.0, NULL, 1.75, '06974500123450', 0)"
         )
         conn.commit()
     finally:
@@ -225,7 +225,7 @@ def test_spoolman_community_lookup_by_identifiers_and_search(tmp_path: Path) -> 
     assert res.ok is True
 
     # EAN lookup with leading-zero normalization
-    ean_hit = svc.lookup_ean("6974500123456")
+    ean_hit = svc.lookup_ean("6974500123450")
     assert ean_hit is not None
     assert ean_hit["source"] == "spoolman_community"
     assert ean_hit["sources"] == ["spoolman_community"]
@@ -276,7 +276,7 @@ def test_tier1_tier2_field_level_merge_and_fallback(
     # Tier-1 hit with gaps: OFD temp_bed ("55-65") and filament_name preserved;
     # missing tare_weight_g (185.0) and temp_nozzle ("210-230") filled from SpoolmanDB-Community.
     with caplog.at_level("INFO", logger="plugins.filament.ofd_sqlite"):
-        merged = svc.lookup_gtin("6974500123456")
+        merged = svc.lookup_gtin("6974500123450")
     assert merged is not None
     assert merged["source"] == "openfilamentdb"
     assert merged["sources"] == ["ofd", "spoolman_community"]
@@ -301,7 +301,7 @@ def test_tier1_tier2_field_level_merge_and_fallback(
     assert catalog_hits[0]["source"] == "spoolman_community"
 
     # (d) Disabled toggle -> Tier-2 is skipped cleanly
-    disabled_merged = svc.lookup_gtin("6974500123456", spoolman_community_enabled=False)
+    disabled_merged = svc.lookup_gtin("6974500123450", spoolman_community_enabled=False)
     assert disabled_merged is not None
     assert disabled_merged["sources"] == ["ofd"]
     assert "tare_weight_g" not in disabled_merged["attributes"]
@@ -314,7 +314,7 @@ def test_tier1_tier2_field_level_merge_and_fallback(
         community_service=missing_sc,
         community_enabled=True,
     )
-    hit_without_t2 = svc_missing.lookup_gtin("6974500123456")
+    hit_without_t2 = svc_missing.lookup_gtin("6974500123450")
     assert hit_without_t2 is not None
     assert hit_without_t2["sources"] == ["ofd"]
     assert svc_missing.lookup_gtin("6975337030119") is None
@@ -403,6 +403,35 @@ async def test_admin_plugins_spoolman_community_ui_and_sync(
             assert cat_data["enabled"] is True
             assert cat_data["count"] == 1
             assert cat_data["items"][0]["source"] == "spoolman_community"
+
+            # When both toggles are OFF, neither OFD nor SpoolmanDB-Community is used
+            _build_mock_ofd_with_gaps(tmp_path / "ofd" / "filaments.db")
+            await client.post(
+                "/admin/settings/filament",
+                data={
+                    "openfilamentdb_enabled_present": "1",
+                    "spoolman_community_enabled_present": "1",
+                },
+                headers={"HX-Request": "true"},
+            )
+            both_off_ean = await client.get("/api/v1/filament/ean/6974500123450")
+            assert both_off_ean.status_code == 200
+            assert both_off_ean.json()["source"] == "none"
+
+            # When only Tier-2 is ON, Tier-1 is skipped and Tier-2 answers
+            await client.post(
+                "/admin/settings/filament",
+                data={
+                    "openfilamentdb_enabled_present": "1",
+                    "spoolman_community_enabled_present": "1",
+                    "spoolman_community_enabled": "true",
+                },
+                headers={"HX-Request": "true"},
+            )
+            t2_only_ean = await client.get("/api/v1/filament/ean/6974500123450")
+            assert t2_only_ean.status_code == 200
+            assert t2_only_ean.json()["source"] == "spoolman_community"
+            assert t2_only_ean.json()["sources"] == ["spoolman_community"]
     finally:
         await dispose_engine()
         get_settings.cache_clear()
