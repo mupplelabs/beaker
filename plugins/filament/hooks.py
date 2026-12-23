@@ -591,8 +591,14 @@ class FilamentLookupChain:
         if not is_valid_ean(code):
             return {"ean": code, "valid": False, "source": "none", "attributes": {}}
 
+        cfg = await SettingsService.get_effective_filament_config(session)
+
         # 1. Primary source: local Open Filament Database SQLite (`data/ofd/filaments.db`)
-        ofd_hit = self.ofd_service.lookup_gtin(code)
+        #    with optional Tier-2 SpoolmanDB-Community field-level merge.
+        ofd_hit = self.ofd_service.lookup_gtin(
+            code,
+            spoolman_community_enabled=cfg.spoolman_community_enabled,
+        )
         if ofd_hit is not None:
             return ofd_hit
 
@@ -607,7 +613,6 @@ class FilamentLookupChain:
             return bundled
 
         # 4. Optional Open Filament Database HTTP lookup (only when explicitly enabled)
-        cfg = await SettingsService.get_effective_filament_config(session)
         if cfg.openfilamentdb_enabled:
             provider = OpenFilamentDbProvider(
                 timeout_s=self.timeout_s,

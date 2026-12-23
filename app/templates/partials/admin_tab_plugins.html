@@ -472,6 +472,17 @@
             <span>{{ t("admin.filament_not_synced") }}</span>
           </span>
         {% endif %}
+        {% if spoolman_community_status is defined and spoolman_community_status.exists %}
+          <span class="badge badge-ok" data-testid="spoolman-community-status-badge">
+            {{ icon("database", size=12) }}
+            <span>SpoolmanDB: {{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ spoolman_community_status.updated_at[:19] }} UTC</span>
+          </span>
+        {% else %}
+          <span class="badge" data-testid="spoolman-community-status-badge">
+            {{ icon("database", size=12) }}
+            <span>SpoolmanDB: {{ t("admin.filament_not_synced") }}</span>
+          </span>
+        {% endif %}
       </div>
     </div>
 
@@ -504,6 +515,27 @@
         </div>
       </div>
 
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <label for="filament-spoolman-community-toggle" class="settings-row-title">{{ t("admin.filament_spoolman_community_enabled_label") }}</label>
+          <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_enabled_desc") }}</p>
+        </div>
+        <div class="settings-row-control">
+          <input type="hidden" name="spoolman_community_enabled_present" value="1">
+          <label class="settings-switch" for="filament-spoolman-community-toggle" aria-label="{{ t('admin.filament_spoolman_community_enabled_label') }}">
+            <input
+              type="checkbox"
+              id="filament-spoolman-community-toggle"
+              name="spoolman_community_enabled"
+              value="true"
+              data-testid="filament-spoolman-community-toggle"
+              {% if filament_cfg.spoolman_community_enabled %}checked{% endif %}
+            >
+            <span class="settings-switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+      </div>
+
       {% if ofd_status is defined and ofd_status.exists %}
         <div class="settings-row">
           <div class="settings-row-info">
@@ -516,6 +548,22 @@
           <div class="settings-row-info">
             <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
             <p class="settings-row-desc">{{ t("admin.filament_ofd_sqlite_missing") }}</p>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if spoolman_community_status is defined and spoolman_community_status.exists %}
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
+            <p class="settings-row-desc mono">{{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ (spoolman_community_status.size_bytes / 1048576) | round(2) }} MB · {{ spoolman_community_status.updated_at[:19] }} UTC</p>
+          </div>
+        </div>
+      {% else %}
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
+            <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_missing") }}</p>
           </div>
         </div>
       {% endif %}
@@ -540,6 +588,21 @@
           <span id="ofd-sqlite-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
           {{ icon("database", size=16) }}
           <span>{{ t("admin.filament_ofd_sync_btn") }}</span>
+        </button>
+        <button
+          type="button"
+          id="sync-spoolman-community-btn"
+          class="btn"
+          data-testid="sync-spoolman-community-btn"
+          hx-post="/admin/filament/spoolman-community/sync"
+          hx-target="#admin-pane-plugins"
+          hx-swap="innerHTML"
+          hx-indicator="#spoolman-community-sync-spinner"
+          style="min-block-size: var(--touch-min);"
+        >
+          <span id="spoolman-community-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("database", size=16) }}
+          <span>{{ t("admin.filament_spoolman_community_sync_btn") }}</span>
         </button>
       </div>
     </form>

@@ -155,6 +155,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "literature.web_fallback",
         "literature.web_fallback_order",
         "filament.openfilamentdb_enabled",
+        "filament.spoolman_community_enabled",
         "bambu.enabled",
         "bambu.host",
         "bambu.port",
@@ -332,6 +333,15 @@ class BambuPrinterView:
     last_synced_at: datetime | None
     last_status: str
     last_error: str | None
+    nickname: str | None = None
+
+    @property
+    def display_name(self) -> str:
+        return (
+            (self.nickname or "").strip()
+            or (self.serial_number or "").strip()
+            or self.printer_id
+        )
 
     @property
     def is_configured(self) -> bool:
@@ -410,6 +420,7 @@ class EffectiveLiteratureConfig:
 @dataclass
 class EffectiveFilamentConfig:
     openfilamentdb_enabled: bool
+    spoolman_community_enabled: bool = False
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -1285,7 +1296,15 @@ class SettingsService:
             if "filament.openfilamentdb_enabled" in rows
             else False
         )
-        return EffectiveFilamentConfig(openfilamentdb_enabled=enabled)
+        community_enabled = (
+            cls._coerce_bool(rows["filament.spoolman_community_enabled"].value_json, default=False)
+            if "filament.spoolman_community_enabled" in rows
+            else False
+        )
+        return EffectiveFilamentConfig(
+            openfilamentdb_enabled=enabled,
+            spoolman_community_enabled=community_enabled,
+        )
 
     @classmethod
     async def save_filament_settings(
@@ -1293,11 +1312,14 @@ class SettingsService:
         session: AsyncSession,
         *,
         openfilamentdb_enabled: bool = False,
+        spoolman_community_enabled: bool | None = None,
         user_id: int | None = None,
     ) -> EffectiveFilamentConfig:
         updates: dict[str, Any] = {
             "filament.openfilamentdb_enabled": bool(openfilamentdb_enabled),
         }
+        if spoolman_community_enabled is not None:
+            updates["filament.spoolman_community_enabled"] = bool(spoolman_community_enabled)
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_filament_config(session)
 
@@ -1344,6 +1366,7 @@ class SettingsService:
             id=int(printer.id or 0),
             printer_id=printer.printer_id,
             name=printer.name,
+            nickname=printer.nickname,
             host=printer.host,
             port=int(printer.port or 8883),
             tls=bool(printer.tls),
@@ -1479,7 +1502,8 @@ class SettingsService:
         cls,
         session: AsyncSession,
         *,
-        name: str,
+        name: str = "",
+        nickname: str | None = None,
         host: str,
         serial_number: str,
         port: int = 8883,
@@ -1492,7 +1516,11 @@ class SettingsService:
         await cls.migrate_legacy_bambu_printer(session, user_id=user_id)
         clean_host = (host or "").strip()[:180]
         clean_serial = (serial_number or "").strip()[:80]
-        clean_name = (name or "").strip()[:120] or clean_serial or clean_host
+        clean_nickname = (nickname or "").strip()[:120] or None
+        raw_clean_name = (name or "").strip()[:120]
+        if nickname is None and raw_clean_name and raw_clean_name not in {clean_serial, clean_host}:
+            clean_nickname = raw_clean_name
+        clean_name = raw_clean_name or clean_nickname or clean_serial or clean_host
         if not clean_host:
             raise ValueError("Printer host / IP address is required")
         if not clean_serial:
@@ -1520,6 +1548,7 @@ class SettingsService:
         printer = BambuPrinter(
             printer_id=pid,
             name=clean_name,
+            nickname=clean_nickname,
             host=clean_host,
             port=clean_port,
             tls=bool(tls),
@@ -1542,6 +1571,7 @@ class SettingsService:
         pk_or_pid: int | str,
         *,
         name: str | None = None,
+        nickname: str | None = None,
         host: str | None = None,
         serial_number: str | None = None,
         port: int | None = None,
@@ -1555,6 +1585,7 @@ class SettingsService:
         if printer is None:
             raise ValueError("Printer not found")
 
+        prev_display_name = cls.resolve_printer_display_name(printer)
         if host is not None:
             clean_host = host.strip()[:180]
             if not clean_host:
@@ -1565,9 +1596,16 @@ class SettingsService:
             if not clean_serial:
                 raise ValueError("Printer serial number is required")
             printer.serial_number = clean_serial
+        if nickname is not None:
+            printer.nickname = nickname.strip()[:120] or None
         if name is not None:
             clean_name = name.strip()[:120]
-            printer.name = clean_name or printer.serial_number or printer.host
+            if clean_name:
+                printer.name = clean_name
+                if nickname is None and clean_name not in {printer.serial_number, printer.host}:
+                    printer.nickname = clean_name
+            elif not printer.name:
+                printer.name = printer.nickname or printer.serial_number or printer.host
         if port is not None:
             try:
                 printer.port = max(1, min(65535, int(port)))
@@ -1592,6 +1630,18 @@ class SettingsService:
 
         printer.updated_at = utcnow()
         session.add(printer)
+
+        next_display_name = cls.resolve_printer_display_name(printer)
+        if next_display_name != prev_display_name or nickname is not None:
+            from app.services.integrations.ams_sync_service import AmsSyncService
+
+            await AmsSyncService.sync_printer_location_names(
+                session,
+                printer_id=printer.printer_id,
+                serial_number=printer.serial_number,
+                display_name=next_display_name,
+            )
+
         await session.commit()
         await session.refresh(printer)
         return printer
@@ -1625,18 +1675,41 @@ class SettingsService:
         await session.delete(printer)
         await session.commit()
 
+    @staticmethod
+    def resolve_printer_display_name(
+        printer: BambuPrinter | BambuPrinterView | None,
+        fallback_id: str = "",
+    ) -> str:
+        """Return editable printer nickname, falling back to serial_number or printer_id."""
+        if printer is None:
+            return (fallback_id or "").strip() or "default"
+        return (
+            (printer.nickname or "").strip()
+            or (printer.serial_number or "").strip()
+            or (printer.printer_id or "").strip()
+            or (fallback_id or "").strip()
+            or "default"
+        )
+
+    @classmethod
+    async def get_printer_display_name(cls, session: AsyncSession, printer_id: str) -> str:
+        """Resolve human-readable display name for a printer_id (nickname -> serial -> printer_id)."""
+        clean_pid = (printer_id or "").strip() or "default"
+        printer = await cls.get_bambu_printer(session, clean_pid)
+        return cls.resolve_printer_display_name(printer, fallback_id=clean_pid)
+
     @classmethod
     async def get_bambu_printer_name_map(cls, session: AsyncSession) -> dict[str, str]:
         printers = await cls.list_bambu_printers(session)
         names: dict[str, str] = {}
         for p in printers:
-            clean_name = (p.name or "").strip()
+            clean_nick = (p.nickname or "").strip()
             clean_serial = (p.serial_number or "").strip()
-            if clean_name and clean_name != clean_serial:
+            if clean_nick:
                 if clean_serial:
-                    names[clean_serial] = clean_name
+                    names[clean_serial] = clean_nick
                 if p.printer_id:
-                    names[p.printer_id] = clean_name
+                    names[p.printer_id] = clean_nick
         return names
 
     @classmethod
@@ -1829,6 +1902,9 @@ class SettingsService:
                 target.serial_number = clean_serial or target.serial_number
                 if printer_name is not None:
                     target.name = clean_name or target.serial_number or target.host
+                    target.nickname = (
+                        clean_name if (clean_name and clean_name != target.serial_number) else None
+                    )
                 elif target.name == old_serial and clean_serial:
                     target.name = clean_serial
                 target.enabled = bool(enabled)

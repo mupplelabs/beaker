@@ -22,12 +22,37 @@ from plugins.filament.schema import (
     normalize_hex,
     normalize_material,
 )
+from plugins.filament.spoolman_community import SpoolmanCommunitySyncService
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_OFD_SQLITE_URL = "https://api.openfilamentdatabase.org/sqlite/filaments.db"
 DEFAULT_SYNC_TIMEOUT_SECONDS = 60.0
 _SQLITE_MAGIC = b"SQLite format 3\x00"
+_MERGE_LOOKUP_FIELDS = (
+    "tare_weight_g",
+    "weight_g",
+    "diameter_mm",
+    "color_hex",
+    "color_name",
+    "temp_nozzle",
+    "temp_bed",
+    "ean",
+)
+_MERGE_CATALOG_FIELDS = (
+    ("spool_weight", "spool_weight"),
+    ("weight", "weight"),
+    ("diameter", "diameter"),
+    ("color_hex", "color_hex"),
+    ("name", "name"),
+    ("extruder_temp", "extruder_temp"),
+    ("bed_temp", "bed_temp"),
+    ("ean", "ean"),
+)
+
+
+def _is_empty_value(val: Any) -> bool:
+    return val is None or (isinstance(val, str) and not val.strip())
 
 _OFD_LOOKUP_SQL = """
 SELECT
@@ -147,11 +172,18 @@ class FilamentLookupService:
         db_url: str = DEFAULT_OFD_SQLITE_URL,
         timeout_s: float = DEFAULT_SYNC_TIMEOUT_SECONDS,
         http_client: httpx.AsyncClient | None = None,
+        community_service: SpoolmanCommunitySyncService | None = None,
+        community_enabled: bool = False,
     ) -> None:
         self._db_path = Path(db_path) if db_path is not None else None
         self.db_url = (db_url or DEFAULT_OFD_SQLITE_URL).strip()
         self.timeout_s = max(2.0, min(float(timeout_s), 300.0))
         self._http_client = http_client
+        self.community_service = community_service or SpoolmanCommunitySyncService(
+            timeout_s=self.timeout_s,
+            http_client=http_client,
+        )
+        self.community_enabled = bool(community_enabled)
 
     @property
     def db_path(self) -> Path:
@@ -258,12 +290,7 @@ class FilamentLookupService:
             return None
         return await self.sync_database(url=url)
 
-    def lookup_gtin(self, ean: str) -> dict[str, Any] | None:
-        """Look up an EAN-13 / UPC-A / GTIN-14 in local `filaments.db`."""
-        code = re.sub(r"\D", "", ean or "")
-        stripped = code.lstrip("0")
-        if not stripped:
-            return None
+    def _lookup_tier1_gtin(self, stripped: str, code: str) -> dict[str, Any] | None:
         path = self.db_path
         if not path.is_file():
             return None
@@ -293,7 +320,7 @@ class FilamentLookupService:
         material = normalize_material(raw_mat) or raw_mat
         weight_g = _to_float(row["weight_g"])
         tare_weight_g = _to_float(row["tare_weight_g"])
-        diameter_mm = _to_float(row["diameter_mm"]) or DEFAULT_DIAMETER_MM
+        diameter_mm = _to_float(row["diameter_mm"])
         temp_nozzle = _format_temp_range(row["min_print_temp"], row["max_print_temp"])
         temp_bed = _format_temp_range(row["min_bed_temp"], row["max_bed_temp"])
         dry_temperature = _to_num(row["dry_temperature"])
@@ -308,9 +335,10 @@ class FilamentLookupService:
 
         attrs: dict[str, Any] = {
             "ean": code,
-            "diameter_mm": diameter_mm,
             "discontinued": discontinued,
         }
+        if diameter_mm is not None:
+            attrs["diameter_mm"] = diameter_mm
         if brand:
             attrs["brand"] = brand
         if filament_name:
@@ -345,62 +373,132 @@ class FilamentLookupService:
             "ean": code,
             "valid": True,
             "source": self.name,
+            "sources": ["ofd"],
             "attributes": attrs,
         }
 
-    def list_manufacturers(self, *, q: str = "", limit: int = 100) -> list[dict[str, Any]]:
-        """List distinct manufacturers (brands) from local `filaments.db`."""
+    def lookup_gtin(
+        self,
+        ean: str,
+        *,
+        spoolman_community_enabled: bool | None = None,
+    ) -> dict[str, Any] | None:
+        """Look up an EAN-13 / UPC-A / GTIN-14 in Tier-1 `filaments.db` with optional Tier-2 merge."""
+        code = re.sub(r"\D", "", ean or "")
+        stripped = code.lstrip("0")
+        if not stripped:
+            return None
+
+        tier1 = self._lookup_tier1_gtin(stripped, code)
+        use_community = (
+            self.community_enabled
+            if spoolman_community_enabled is None
+            else bool(spoolman_community_enabled)
+        )
+
+        if not use_community:
+            if tier1 is not None:
+                tier1["attributes"].setdefault("diameter_mm", DEFAULT_DIAMETER_MM)
+            return tier1
+
+        tier2 = self.community_service.lookup_ean(code)
+        if tier1 is None:
+            return tier2
+
+        if tier2 is not None:
+            t1_attrs = tier1["attributes"]
+            t2_attrs = tier2.get("attributes") or {}
+            merged_any = False
+            for field in _MERGE_LOOKUP_FIELDS:
+                if _is_empty_value(t1_attrs.get(field)) and not _is_empty_value(t2_attrs.get(field)):
+                    t1_attrs[field] = t2_attrs[field]
+                    merged_any = True
+                    if field == "weight_g":
+                        t1_attrs["net_weight_g"] = t2_attrs[field]
+            if merged_any:
+                tier1["sources"] = ["ofd", "spoolman_community"]
+
+        tier1["attributes"].setdefault("diameter_mm", DEFAULT_DIAMETER_MM)
+        return tier1
+
+    def list_manufacturers(
+        self,
+        *,
+        q: str = "",
+        limit: int = 100,
+        spoolman_community_enabled: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        """List distinct manufacturers (brands) from Tier-1 `filaments.db` and optional Tier-2."""
+        max_rows = max(1, min(int(limit), 500))
+        merged: dict[str, dict[str, Any]] = {}
+
         path = self.db_path
-        if not path.is_file():
-            return []
-        try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        except sqlite3.Error:
+        if path.is_file():
             try:
-                conn = sqlite3.connect(str(path))
-            except sqlite3.Error as exc:
-                logger.warning("Failed to open OFD SQLite %s: %s", path, exc)
-                return []
+                conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            except sqlite3.Error:
+                try:
+                    conn = sqlite3.connect(str(path))
+                except sqlite3.Error as exc:
+                    logger.warning("Failed to open OFD SQLite %s: %s", path, exc)
+                    conn = None
 
-        conn.row_factory = sqlite3.Row
-        try:
-            q_clean = (q or "").strip().lower()
-            max_rows = max(1, min(int(limit), 500))
-            if q_clean:
-                rows = conn.execute(
-                    """
-                    SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
-                    FROM brand b
-                    JOIN filament f ON f.brand_id = b.id
-                    JOIN variant v ON v.filament_id = f.id
-                    WHERE LOWER(b.name) LIKE ?
-                    GROUP BY b.id, b.name
-                    ORDER BY b.name COLLATE NOCASE ASC
-                    LIMIT ?
-                    """,
-                    (f"%{q_clean}%", max_rows),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
-                    FROM brand b
-                    JOIN filament f ON f.brand_id = b.id
-                    JOIN variant v ON v.filament_id = f.id
-                    GROUP BY b.id, b.name
-                    ORDER BY b.name COLLATE NOCASE ASC
-                    LIMIT ?
-                    """,
-                    (max_rows,),
-                ).fetchall()
-            return [{"name": str(r["name"]), "count": int(r["count"])} for r in rows if r["name"]]
-        except sqlite3.Error as exc:
-            logger.warning("OFD SQLite manufacturers query failed on %s: %s", path, exc)
-            return []
-        finally:
-            conn.close()
+            if conn is not None:
+                conn.row_factory = sqlite3.Row
+                try:
+                    q_clean = (q or "").strip().lower()
+                    if q_clean:
+                        rows = conn.execute(
+                            """
+                            SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
+                            FROM brand b
+                            JOIN filament f ON f.brand_id = b.id
+                            JOIN variant v ON v.filament_id = f.id
+                            WHERE LOWER(b.name) LIKE ?
+                            GROUP BY b.id, b.name
+                            ORDER BY b.name COLLATE NOCASE ASC
+                            LIMIT ?
+                            """,
+                            (f"%{q_clean}%", max_rows),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            """
+                            SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
+                            FROM brand b
+                            JOIN filament f ON f.brand_id = b.id
+                            JOIN variant v ON v.filament_id = f.id
+                            GROUP BY b.id, b.name
+                            ORDER BY b.name COLLATE NOCASE ASC
+                            LIMIT ?
+                            """,
+                            (max_rows,),
+                        ).fetchall()
+                    for r in rows:
+                        if r["name"]:
+                            key = str(r["name"]).strip().lower()
+                            merged[key] = {"name": str(r["name"]), "count": int(r["count"])}
+                except sqlite3.Error as exc:
+                    logger.warning("OFD SQLite manufacturers query failed on %s: %s", path, exc)
+                finally:
+                    conn.close()
 
-    def search(
+        use_community = (
+            self.community_enabled
+            if spoolman_community_enabled is None
+            else bool(spoolman_community_enabled)
+        )
+        if use_community:
+            for item in self.community_service.list_manufacturers(q=q, limit=max_rows):
+                key = str(item["name"]).strip().lower()
+                if key in merged:
+                    merged[key]["count"] += int(item.get("count") or 0)
+                else:
+                    merged[key] = {"name": str(item["name"]), "count": int(item.get("count") or 0)}
+
+        return sorted(merged.values(), key=lambda x: x["name"].lower())[:max_rows]
+
+    def _search_tier1(
         self,
         *,
         manufacturer: str = "",
@@ -408,7 +506,6 @@ class FilamentLookupService:
         q: str = "",
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """Search filament variants in local `filaments.db` for capture autocomplete."""
         path = self.db_path
         if not path.is_file():
             return []
@@ -488,12 +585,14 @@ class FilamentLookupService:
                         "name": _clean_str(r["color_name"]) or _clean_str(r["filament_name"]) or "",
                         "material": mat_norm,
                         "color_hex": hex_clean.lstrip("#") if hex_clean else None,
-                        "diameter": _to_float(r["diameter_mm"]) or DEFAULT_DIAMETER_MM,
+                        "diameter": _to_float(r["diameter_mm"]),
                         "weight": _to_float(r["weight_g"]),
                         "spool_weight": _to_float(r["tare_weight_g"]),
                         "extruder_temp": _format_temp_range(r["min_print_temp"], r["max_print_temp"]),
                         "bed_temp": _format_temp_range(r["min_bed_temp"], r["max_bed_temp"]),
                         "density": _to_float(r["density"]),
+                        "source": "ofd",
+                        "sources": ["ofd"],
                     }
                 )
             return results
@@ -502,6 +601,77 @@ class FilamentLookupService:
             return []
         finally:
             conn.close()
+
+    def search(
+        self,
+        *,
+        manufacturer: str = "",
+        material: str = "",
+        q: str = "",
+        limit: int = 50,
+        spoolman_community_enabled: bool | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search filament variants in Tier-1 `filaments.db` with optional Tier-2 merge."""
+        max_rows = max(1, min(int(limit), 200))
+        tier1_items = self._search_tier1(
+            manufacturer=manufacturer,
+            material=material,
+            q=q,
+            limit=max_rows,
+        )
+        use_community = (
+            self.community_enabled
+            if spoolman_community_enabled is None
+            else bool(spoolman_community_enabled)
+        )
+        if not use_community:
+            for item in tier1_items:
+                if item.get("diameter") is None:
+                    item["diameter"] = DEFAULT_DIAMETER_MM
+            return tier1_items
+
+        tier2_items = self.community_service.search(
+            manufacturer=manufacturer,
+            material=material,
+            q=q,
+            limit=max_rows,
+        )
+        by_key: dict[tuple[str, str, str], dict[str, Any]] = {}
+        matched_t2_ids: set[str] = set()
+        for t2 in tier2_items:
+            key = (
+                str(t2.get("manufacturer") or "").strip().lower(),
+                str(t2.get("material") or "").strip().lower(),
+                str(t2.get("name") or "").strip().lower(),
+            )
+            by_key.setdefault(key, t2)
+
+        for t1 in tier1_items:
+            key = (
+                str(t1.get("manufacturer") or "").strip().lower(),
+                str(t1.get("material") or "").strip().lower(),
+                str(t1.get("name") or "").strip().lower(),
+            )
+            t2 = by_key.get(key)
+            if t2 is not None:
+                matched_t2_ids.add(str(t2.get("id") or ""))
+                merged_any = False
+                for t1_field, t2_field in _MERGE_CATALOG_FIELDS:
+                    if _is_empty_value(t1.get(t1_field)) and not _is_empty_value(t2.get(t2_field)):
+                        t1[t1_field] = t2[t2_field]
+                        merged_any = True
+                if merged_any:
+                    t1["sources"] = ["ofd", "spoolman_community"]
+            if t1.get("diameter") is None:
+                t1["diameter"] = DEFAULT_DIAMETER_MM
+
+        combined = list(tier1_items)
+        for t2 in tier2_items:
+            if len(combined) >= max_rows:
+                break
+            if str(t2.get("id") or "") not in matched_t2_ids:
+                combined.append(t2)
+        return combined[:max_rows]
 
 
 def _cli(argv: list[str] | None = None) -> int:

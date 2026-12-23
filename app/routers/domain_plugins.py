@@ -178,11 +178,17 @@ async def filament_catalog_manufacturers(
     _user: CurrentUserContext = Depends(require_permission("item:read")),
 ) -> JSONResponse:
     cfg = await SettingsService.get_effective_filament_config(session)
-    if not cfg.openfilamentdb_enabled:
+    if not cfg.openfilamentdb_enabled and not cfg.spoolman_community_enabled:
         return JSONResponse({"enabled": False, "manufacturers": [], "count": 0})
     ofd_svc = FilamentLookupService()
-    if ofd_svc.db_path.is_file():
-        manufacturers = ofd_svc.list_manufacturers(q=q, limit=limit)
+    if ofd_svc.db_path.is_file() or (
+        cfg.spoolman_community_enabled and ofd_svc.community_service.db_path.is_file()
+    ):
+        manufacturers = ofd_svc.list_manufacturers(
+            q=q,
+            limit=limit,
+            spoolman_community_enabled=cfg.spoolman_community_enabled,
+        )
     else:
         manufacturers = OpenFilamentDbCatalogService().list_manufacturers(q=q, limit=limit)
     return JSONResponse(
@@ -200,11 +206,19 @@ async def filament_catalog_search_v2(
     _user: CurrentUserContext = Depends(require_permission("item:read")),
 ) -> JSONResponse:
     cfg = await SettingsService.get_effective_filament_config(session)
-    if not cfg.openfilamentdb_enabled:
+    if not cfg.openfilamentdb_enabled and not cfg.spoolman_community_enabled:
         return JSONResponse({"enabled": False, "items": [], "count": 0})
     ofd_svc = FilamentLookupService()
-    if ofd_svc.db_path.is_file():
-        items = ofd_svc.search(manufacturer=manufacturer, material=material, q=q, limit=limit)
+    if ofd_svc.db_path.is_file() or (
+        cfg.spoolman_community_enabled and ofd_svc.community_service.db_path.is_file()
+    ):
+        items = ofd_svc.search(
+            manufacturer=manufacturer,
+            material=material,
+            q=q,
+            limit=limit,
+            spoolman_community_enabled=cfg.spoolman_community_enabled,
+        )
     else:
         items = OpenFilamentDbCatalogService().search(
             manufacturer=manufacturer, material=material, q=q, limit=limit

@@ -2504,7 +2504,7 @@ document.addEventListener("alpine:init", () => {
         }
         this.applyAttributes(data.attributes);
         this.f.ean = data.ean;
-        const isCatalogHit = ["local_db", "local_cache", "openfilamentdb"].includes(data.source);
+        const isCatalogHit = ["local_db", "local_cache", "openfilamentdb", "spoolman_community"].includes(data.source);
         this.setStatus(window.beakerT(
           isCatalogHit ? "plugins.filament.capture.ean_found" : "plugins.filament.capture.ean_unknown"
         ));

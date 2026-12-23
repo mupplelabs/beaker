@@ -1289,11 +1289,13 @@ async def inventory_master_view(
     ams_queue_rows: list[dict[str, Any]] = []
     ams_pending_events: list[Any] = []
     ams_filament_spools: list[Any] = []
+    printer_names: dict[str, str] = {}
     if (
         clean_domain == "filament"
         and await SettingsService.is_plugin_enabled(session, "filament")
         and current_user.can_access_plugin("filament")
     ):
+        printer_names = await SettingsService.get_bambu_printer_name_map(session)
         bambu_cfg = await SettingsService.get_effective_bambu_config(session)
         bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
         if bambu_ams_enabled:
@@ -1306,7 +1308,6 @@ async def inventory_master_view(
             bambu_ams_snapshot = bambu_ams_snapshots[0] if bambu_ams_snapshots else None
             ams_pending_events = await AmsSyncService.list_pending_events(session)
             ams_filament_spools = await AmsSyncService.list_filament_spools(session)
-            printer_names = await SettingsService.get_bambu_printer_name_map(session)
             if (
                 not printer_names
                 and bambu_cfg
@@ -1498,6 +1499,7 @@ async def inventory_master_view(
         bambu_ams_snapshots=bambu_ams_snapshots,
         ams_units=ams_units,
         ams_printers=ams_printers,
+        printer_names=printer_names,
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
@@ -4297,6 +4299,11 @@ async def adjust_stock_htmx(
                 s=summary,
                 selected_domain=row_domain,
                 plugin_table_columns=plugin_cols,
+                printer_names=(
+                    await SettingsService.get_bambu_printer_name_map(session)
+                    if row_domain == "filament"
+                    else {}
+                ),
             )
             return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
         if view_mode == "item_drawer":
@@ -4734,8 +4741,10 @@ async def _admin_context(
     literature_cfg = await SettingsService.get_effective_literature_config(session)
     filament_cfg = await SettingsService.get_effective_filament_config(session)
     from plugins.filament.ofd_sqlite import FilamentLookupService
+    from plugins.filament.spoolman_community import SpoolmanCommunitySyncService
 
     ofd_status = FilamentLookupService().get_status()
+    spoolman_community_status = SpoolmanCommunitySyncService().get_status()
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     bambu_printers = await SettingsService.list_bambu_printer_views(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
@@ -4856,6 +4865,7 @@ async def _admin_context(
         literature_cfg=literature_cfg,
         filament_cfg=filament_cfg,
         ofd_status=ofd_status,
+        spoolman_community_status=spoolman_community_status,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
@@ -6576,17 +6586,26 @@ async def update_admin_filament_settings_form(
     request: Request,
     openfilamentdb_enabled: str = Form(default=""),
     openfilamentdb_enabled_present: str = Form(default=""),
+    spoolman_community_enabled: str = Form(default=""),
+    spoolman_community_enabled_present: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
+    current_cfg = await SettingsService.get_effective_filament_config(session)
     is_enabled = (
         openfilamentdb_enabled.strip().lower() in ("1", "true", "on", "yes")
         if openfilamentdb_enabled_present
-        else False
+        else current_cfg.openfilamentdb_enabled
+    )
+    is_community_enabled = (
+        spoolman_community_enabled.strip().lower() in ("1", "true", "on", "yes")
+        if spoolman_community_enabled_present
+        else current_cfg.spoolman_community_enabled
     )
     await SettingsService.save_filament_settings(
         session,
         openfilamentdb_enabled=is_enabled,
+        spoolman_community_enabled=is_community_enabled,
         user_id=current_user.id,
     )
     if request.headers.get("HX-Request") == "true":
@@ -6615,6 +6634,29 @@ async def sync_admin_ofd_sqlite(
         return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
     if res.ok:
         return RedirectResponse(url="/admin?tab=plugins&saved=ofd_sqlite_synced", status_code=303)
+    return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
+
+
+@router.post("/admin/filament/spoolman-community/sync")
+async def sync_admin_spoolman_community(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from plugins.filament.spoolman_community import SpoolmanCommunitySyncService
+
+    res = await SpoolmanCommunitySyncService().sync_database()
+    saved_key = "spoolman_community_synced" if res.ok else ""
+    err_msg = "" if res.ok else (res.error or "SpoolmanDB-Community sync failed")
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved=saved_key, error=err_msg
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    if res.ok:
+        return RedirectResponse(
+            url="/admin?tab=plugins&saved=spoolman_community_synced", status_code=303
+        )
     return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
 
 
