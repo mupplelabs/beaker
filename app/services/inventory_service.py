@@ -2154,6 +2154,174 @@ class InventoryService:
         }
 
     @classmethod
+    async def bulk_restore_items(
+        cls,
+        session: AsyncSession,
+        item_ids: list[int],
+        *,
+        user_id: int | None = None,
+        allowed_plugins: set[str] | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Restore multiple soft-deleted items and record one `restore` AuditLog entry per item."""
+        unique_ids: list[int] = []
+        seen: set[int] = set()
+        for raw_id in item_ids:
+            try:
+                iid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if iid > 0 and iid not in seen:
+                seen.add(iid)
+                unique_ids.append(iid)
+
+        restored_ids: list[int] = []
+        skipped_ids: list[int] = []
+        norm_reason = (reason or "").strip() or None
+        now = utcnow()
+
+        for iid in unique_ids:
+            item = await session.get(Item, iid)
+            if item is None or item.deleted_at is None:
+                skipped_ids.append(iid)
+                continue
+            norm_plugin = (item.plugin_type or "electronics").strip().lower()
+            if allowed_plugins is not None and norm_plugin not in allowed_plugins:
+                skipped_ids.append(iid)
+                continue
+            assert item.id is not None
+            snapshot = await cls._build_item_snapshot(session, item)
+            code = item.code or f"BKR:ITEM:{iid}"
+            item.deleted_at = None
+            item.deleted_by_user_id = None
+            item.updated_at = now
+            session.add(
+                AuditLog(
+                    entity_type="item",
+                    entity_id=item.id,
+                    entity_label=f"{code} — {item.name}"[:255],
+                    plugin_type=item.plugin_type,
+                    action="restore",
+                    user_id=user_id,
+                    snapshot_json=snapshot,
+                    reason=norm_reason,
+                )
+            )
+            restored_ids.append(item.id)
+
+        if restored_ids:
+            await session.commit()
+
+        return {
+            "restored_count": len(restored_ids),
+            "skipped_count": len(skipped_ids),
+            "restored_ids": restored_ids,
+            "skipped_ids": skipped_ids,
+        }
+
+    @classmethod
+    async def bulk_purge_items(
+        cls,
+        session: AsyncSession,
+        item_ids: list[int],
+        *,
+        user_id: int | None = None,
+        allowed_plugins: set[str] | None = None,
+        force: bool = False,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Permanently delete multiple soft-deleted items, their files, and log `hard_delete`."""
+        unique_ids: list[int] = []
+        seen: set[int] = set()
+        for raw_id in item_ids:
+            try:
+                iid = int(raw_id)
+            except (TypeError, ValueError):
+                continue
+            if iid > 0 and iid not in seen:
+                seen.add(iid)
+                unique_ids.append(iid)
+
+        bom_counts: dict[int, int] = {}
+        if unique_ids and not force:
+            for iid, cnt in (
+                await session.execute(
+                    select(ProjectBomItem.item_id, func.count(ProjectBomItem.id))
+                    .where(ProjectBomItem.item_id.in_(unique_ids))
+                    .group_by(ProjectBomItem.item_id)
+                )
+            ).all():
+                bom_counts[int(iid)] = int(cnt or 0)
+
+        purged_ids: list[int] = []
+        skipped_ids: list[int] = []
+        bom_blocked_ids: list[int] = []
+        all_file_urls: list[str] = []
+        norm_reason = (reason or "").strip() or None
+
+        for iid in unique_ids:
+            item = await session.get(Item, iid)
+            if item is None or item.deleted_at is None:
+                skipped_ids.append(iid)
+                continue
+            norm_plugin = (item.plugin_type or "electronics").strip().lower()
+            if allowed_plugins is not None and norm_plugin not in allowed_plugins:
+                skipped_ids.append(iid)
+                continue
+            if not force and bom_counts.get(iid, 0) > 0:
+                skipped_ids.append(iid)
+                bom_blocked_ids.append(iid)
+                continue
+
+            assert item.id is not None
+            snapshot = await cls._build_item_snapshot(session, item)
+            code = item.code or f"BKR:ITEM:{iid}"
+            name = item.name
+            plugin_type = item.plugin_type
+            if item.image_path:
+                all_file_urls.append(item.image_path)
+            if item.crop_image_path:
+                all_file_urls.append(item.crop_image_path)
+            for att in item.attachments or []:
+                if isinstance(att, str) and att:
+                    all_file_urls.append(att)
+
+            await session.execute(delete(StockTransaction).where(StockTransaction.item_id == iid))
+            await session.execute(delete(ItemStock).where(ItemStock.item_id == iid))
+            await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == iid))
+            await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == iid))
+            await session.flush()
+            await session.delete(item)
+            session.add(
+                AuditLog(
+                    entity_type="item",
+                    entity_id=iid,
+                    entity_label=f"{code} — {name}"[:255],
+                    plugin_type=plugin_type,
+                    action="hard_delete",
+                    user_id=user_id,
+                    snapshot_json=snapshot,
+                    reason=norm_reason,
+                )
+            )
+            purged_ids.append(iid)
+
+        removed_files: list[str] = []
+        if purged_ids:
+            await session.commit()
+            removed_files = await cls._cleanup_item_files(session, all_file_urls)
+
+        return {
+            "purged_count": len(purged_ids),
+            "skipped_count": len(skipped_ids),
+            "bom_blocked_count": len(bom_blocked_ids),
+            "purged_ids": purged_ids,
+            "skipped_ids": skipped_ids,
+            "bom_blocked_ids": bom_blocked_ids,
+            "removed_files": removed_files,
+        }
+
+    @classmethod
     async def delete_item(
         cls,
         session: AsyncSession,

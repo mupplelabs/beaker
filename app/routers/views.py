@@ -4553,6 +4553,7 @@ async def _admin_context(
     edit_user_id: int | None = None,
     open_role_id: int | None = None,
     trash_domain: str = "",
+    trash_bulk_summary: str = "",
 ) -> dict[str, Any]:
     is_sys_admin = current_user.has_permission("system:admin")
     can_manage_cats = current_user.has_any_permission(
@@ -4911,6 +4912,7 @@ async def _admin_context(
         audit_logs=audit_logs,
         trash_domain_filter=norm_trash_domain,
         trash_domains=trash_domains,
+        trash_bulk_summary=trash_bulk_summary,
     )
 
 
@@ -4923,6 +4925,7 @@ async def admin_dialog_view(
     error: str = Query(default=""),
     create_modal: str = Query(default=""),
     domain: str = Query(default=""),
+    trash_summary: str = Query(default=""),
     merged: int | None = Query(default=None),
     translated: int | None = Query(default=None),
     imported: int | None = Query(default=None),
@@ -4959,6 +4962,7 @@ async def admin_dialog_view(
         open_create_user_modal=(create_modal == "user"),
         open_create_role_modal=(create_modal == "role"),
         trash_domain=domain,
+        trash_bulk_summary=trash_summary,
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
 
@@ -6984,6 +6988,184 @@ async def filter_admin_trash_htmx(
         trash_domain=domain,
     )
     return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+
+
+def _allowed_trash_plugins(current_user: CurrentUserContext) -> set[str] | None:
+    if not current_user.has_permission("system:admin") and current_user.role.allowed_plugin_types:
+        return {
+            str(p).strip().lower()
+            for p in current_user.role.allowed_plugin_types
+            if str(p).strip()
+        }
+    return None
+
+
+async def _parse_bulk_trash_payload(
+    request: Request,
+) -> tuple[list[int], str, bool, bool, str, bool]:
+    """Parse bulk-trash request from JSON or Form data.
+
+    Returns (item_ids, domain, force, empty_trash, reason, is_json).
+    """
+    content_type = (request.headers.get("content-type") or "").lower()
+    is_json = "application/json" in content_type
+    raw_ids: list[Any] = []
+    if is_json:
+        try:
+            payload = await request.json()
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        raw_val = payload.get("item_ids") or []
+        if isinstance(raw_val, list):
+            raw_ids = raw_val
+        elif isinstance(raw_val, str):
+            raw_ids = [part.strip() for part in raw_val.split(",") if part.strip()]
+        domain = str(payload.get("domain") or "")
+        force = bool(payload.get("force", False))
+        empty_trash = bool(payload.get("empty_trash", False))
+        reason = str(payload.get("reason") or "")
+    else:
+        form = await request.form()
+        for val in form.getlist("item_ids"):
+            s = str(val).strip()
+            if "," in s:
+                raw_ids.extend(part.strip() for part in s.split(",") if part.strip())
+            elif s:
+                raw_ids.append(s)
+        domain = str(form.get("domain") or "")
+        force = str(form.get("force") or "").strip().lower() in ("1", "true", "yes", "on")
+        empty_trash = str(form.get("empty_trash") or "").strip().lower() in ("1", "true", "yes", "on")
+        reason = str(form.get("reason") or "")
+
+    item_ids: list[int] = []
+    for raw in raw_ids:
+        try:
+            iid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if iid > 0:
+            item_ids.append(iid)
+    return item_ids, domain, force, empty_trash, reason, is_json
+
+
+@router.post("/admin/trash/bulk-restore")
+async def bulk_restore_trash_items(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:restore")),
+) -> Response:
+    item_ids, domain, _force, _empty_trash, reason, is_json = await _parse_bulk_trash_payload(request)
+    allowed_plugins = _allowed_trash_plugins(current_user)
+    res = await InventoryService.bulk_restore_items(
+        session,
+        item_ids,
+        user_id=current_user.id,
+        allowed_plugins=allowed_plugins,
+        reason=reason,
+    )
+    i18n = get_i18n_service()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    summary = (
+        t_fn("admin.trash_bulk_none_selected")
+        if not item_ids
+        else t_fn(
+            "admin.trash_bulk_restore_summary",
+            restored=res["restored_count"],
+            skipped=res["skipped_count"],
+        )
+    )
+    if is_json and request.headers.get("HX-Request") != "true":
+        return JSONResponse({"ok": True, "summary": summary, **res})
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="trash",
+            saved="bulk_restored" if res["restored_count"] > 0 else "",
+            error=summary if res["restored_count"] == 0 and not item_ids else "",
+            trash_domain=domain,
+            trash_bulk_summary=summary if (res["restored_count"] > 0 or item_ids) else "",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+    qs = f"&domain={quote(domain)}" if domain else ""
+    return RedirectResponse(
+        url=f"/admin?tab=trash&saved=bulk_restored&trash_summary={quote(summary)}{qs}",
+        status_code=303,
+    )
+
+
+@router.post("/admin/trash/bulk-purge")
+async def bulk_purge_trash_items(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:purge")),
+) -> Response:
+    item_ids, domain, force, empty_trash, reason, is_json = await _parse_bulk_trash_payload(request)
+    allowed_plugins = _allowed_trash_plugins(current_user)
+    if empty_trash:
+        norm_domain = (domain or "").strip().lower()
+        if norm_domain == "all":
+            norm_domain = ""
+        deleted_rows = await InventoryService.list_deleted_items(
+            session,
+            plugin_type=norm_domain or None,
+            allowed_plugins=allowed_plugins,
+        )
+        item_ids = [int(row["id"]) for row in deleted_rows]
+
+    res = await InventoryService.bulk_purge_items(
+        session,
+        item_ids,
+        user_id=current_user.id,
+        allowed_plugins=allowed_plugins,
+        force=force,
+        reason=reason,
+    )
+    i18n = get_i18n_service()
+    kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
+    locale = i18n.resolve_locale(
+        request=request,
+        user=current_user.user,
+        default_locale_override=kiosk_cfg.kiosk_default_locale,
+    )
+    t_fn = i18n.make_translator(locale)
+    summary = (
+        t_fn("admin.trash_bulk_none_selected")
+        if not item_ids
+        else t_fn(
+            "admin.trash_bulk_purge_summary",
+            purged=res["purged_count"],
+            skipped=res["skipped_count"],
+        )
+    )
+    if is_json and request.headers.get("HX-Request") != "true":
+        return JSONResponse({"ok": True, "summary": summary, **res})
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request,
+            session,
+            current_user,
+            tab="trash",
+            saved="bulk_purged" if res["purged_count"] > 0 else "",
+            error=summary if res["purged_count"] == 0 else "",
+            trash_domain=domain,
+            trash_bulk_summary=summary if res["purged_count"] > 0 else "",
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_trash.html", ctx)
+    qs = f"&domain={quote(domain)}" if domain else ""
+    return RedirectResponse(
+        url=f"/admin?tab=trash&saved=bulk_purged&trash_summary={quote(summary)}{qs}",
+        status_code=303,
+    )
 
 
 @router.post("/admin/trash/{item_id}/restore")

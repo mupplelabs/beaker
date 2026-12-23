@@ -1,11 +1,36 @@
-<div id="admin-trash-panel" class="panel" style="padding: 20px;">
+<div
+  id="admin-trash-panel"
+  class="panel"
+  style="padding: 20px;"
+  x-data="{
+    visibleIds: [{% for row in trash_items %}{{ row.id }}{% if not loop.last %},{% endif %}{% endfor %}],
+    bomIds: [{% for row in trash_items %}{% if row.bom_count|default(0) > 0 %}{{ row.id }},{% endif %}{% endfor %}],
+    selectedIds: [],
+    confirmBulkPurge: false,
+    confirmEmptyTrash: false,
+    get allSelected() {
+      return this.visibleIds.length > 0 && this.selectedIds.length === this.visibleIds.length;
+    },
+    get selectedBomCount() {
+      return this.selectedIds.filter(id => this.bomIds.includes(Number(id))).length;
+    },
+    toggleAll() {
+      this.selectedIds = this.allSelected ? [] : [...this.visibleIds];
+      this.confirmBulkPurge = false;
+    },
+    clearSelection() {
+      this.selectedIds = [];
+      this.confirmBulkPurge = false;
+    }
+  }"
+>
   <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px;">
     <div>
       <h2 style="margin: 0 0 4px;">{{ t("admin.trash_heading") }}</h2>
       <p class="muted" style="margin: 0;">{{ t("admin.trash_subheading") }}</p>
     </div>
 
-    <div style="display: flex; align-items: center; gap: 8px;">
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
       <select
         class="input"
         name="domain"
@@ -19,6 +44,45 @@
           <option value="{{ dom }}" {% if trash_domain_filter == dom %}selected{% endif %}>{{ dom }}</option>
         {% endfor %}
       </select>
+
+      {% if can_purge_items and trash_items %}
+        <button
+          type="button"
+          id="admin-trash-empty-btn"
+          class="btn btn-sm btn-danger"
+          x-show="!confirmEmptyTrash"
+          @click="confirmEmptyTrash = true; confirmBulkPurge = false"
+        >
+          {{ t("admin.trash_empty_btn") }}
+        </button>
+        <div
+          x-show="confirmEmptyTrash"
+          x-cloak
+          class="beaker-confirm-inline beaker-confirm-inline--compact"
+          style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px;"
+        >
+          <span style="font-size: 0.82rem;">{{ t("admin.trash_empty_confirm") }}</span>
+          <span x-show="bomIds.length > 0" class="badge badge-amber" style="font-size: 0.75rem;">
+            {{ t("admin.trash_bulk_purge_bom_warning") }}
+          </span>
+          <button type="button" class="btn btn-sm" @click="confirmEmptyTrash = false">{{ t("common.cancel") }}</button>
+          <form
+            method="post"
+            action="/admin/trash/bulk-purge"
+            hx-post="/admin/trash/bulk-purge"
+            hx-target="#admin-pane-trash"
+            hx-swap="innerHTML"
+            style="display: inline;"
+          >
+            <input type="hidden" name="domain" value="{{ trash_domain_filter }}">
+            <input type="hidden" name="empty_trash" value="true">
+            <input type="hidden" name="force" value="true">
+            <button type="submit" id="admin-trash-empty-confirm-btn" class="btn btn-sm btn-danger">
+              {{ t("admin.trash_empty_confirm_btn") }}
+            </button>
+          </form>
+        </div>
+      {% endif %}
     </div>
   </div>
 
@@ -30,6 +94,10 @@
     <div class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 14px;">
       {{ t("admin.saved_item_purged") }}
     </div>
+  {% elif saved in ("bulk_restored", "bulk_purged") and trash_bulk_summary %}
+    <div id="admin-trash-bulk-summary" class="alert-banner alert-banner-emerald" role="status" style="margin-bottom: 14px;">
+      {{ trash_bulk_summary }}
+    </div>
   {% endif %}
 
   {% if error_msg %}
@@ -39,10 +107,104 @@
   {% endif %}
 
   {% if trash_items %}
+    <div
+      id="admin-trash-bulk-bar"
+      x-show="selectedIds.length > 0"
+      x-cloak
+      class="panel"
+      style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border: 1px solid var(--accent, var(--border)); background: var(--bg-elevated, var(--surface)); border-radius: var(--radius-md);"
+    >
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <strong style="font-size: 0.9rem;">
+          <span x-text="selectedIds.length"></span> {{ t("admin.trash_bulk_selected_suffix") }}
+        </strong>
+        <button
+          type="button"
+          class="btn btn-sm"
+          style="padding: 2px 8px; font-size: 0.8rem;"
+          @click="clearSelection()"
+        >
+          {{ t("admin.trash_bulk_clear") }}
+        </button>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        {% if can_restore_items %}
+          <form
+            method="post"
+            action="/admin/trash/bulk-restore"
+            hx-post="/admin/trash/bulk-restore"
+            hx-target="#admin-pane-trash"
+            hx-swap="innerHTML"
+            style="display: inline;"
+          >
+            <input type="hidden" name="domain" value="{{ trash_domain_filter }}">
+            <template x-for="id in selectedIds" :key="'restore-' + id">
+              <input type="hidden" name="item_ids" :value="id">
+            </template>
+            <button type="submit" id="admin-trash-bulk-restore-btn" class="btn btn-sm">
+              {{ t("admin.trash_bulk_restore_btn") }}
+            </button>
+          </form>
+        {% endif %}
+
+        {% if can_purge_items %}
+          <button
+            type="button"
+            id="admin-trash-bulk-purge-btn"
+            class="btn btn-sm btn-danger"
+            x-show="!confirmBulkPurge"
+            @click="confirmBulkPurge = true; confirmEmptyTrash = false"
+          >
+            {{ t("admin.trash_bulk_purge_btn") }}
+          </button>
+
+          <div
+            x-show="confirmBulkPurge"
+            x-cloak
+            class="beaker-confirm-inline beaker-confirm-inline--compact"
+            style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px;"
+          >
+            <span style="font-size: 0.82rem;">{{ t("admin.trash_bulk_purge_confirm") }}</span>
+            <span x-show="selectedBomCount > 0" class="badge badge-amber" style="font-size: 0.75rem;">
+              {{ t("admin.trash_bulk_purge_bom_warning") }}
+            </span>
+            <button type="button" class="btn btn-sm" @click="confirmBulkPurge = false">{{ t("common.cancel") }}</button>
+            <form
+              method="post"
+              action="/admin/trash/bulk-purge"
+              hx-post="/admin/trash/bulk-purge"
+              hx-target="#admin-pane-trash"
+              hx-swap="innerHTML"
+              style="display: inline;"
+            >
+              <input type="hidden" name="domain" value="{{ trash_domain_filter }}">
+              <input type="hidden" name="force" value="true">
+              <template x-for="id in selectedIds" :key="'purge-' + id">
+                <input type="hidden" name="item_ids" :value="id">
+              </template>
+              <button type="submit" id="admin-trash-bulk-purge-confirm-btn" class="btn btn-sm btn-danger">
+                {{ t("admin.trash_bulk_purge_btn") }}
+              </button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+
     <div class="table-wrap" style="margin-bottom: 24px;">
       <table class="data-table">
         <thead>
           <tr>
+            <th style="width: 36px; text-align: center;">
+              <input
+                type="checkbox"
+                id="admin-trash-select-all"
+                aria-label="{{ t('admin.trash_select_all') }}"
+                :checked="allSelected"
+                @change="toggleAll()"
+              >
+            </th>
             <th>Item</th>
             <th>Domain</th>
             <th>{{ t("admin.trash_deleted_at") }}</th>
@@ -53,9 +215,23 @@
         <tbody>
           {% for row in trash_items %}
             <tr x-data="{ confirmPurge: false }">
+              <td style="text-align: center;">
+                <input
+                  type="checkbox"
+                  class="admin-trash-row-checkbox"
+                  aria-label="{{ t('admin.trash_select_row') }}: {{ row.name }}"
+                  value="{{ row.id }}"
+                  x-model.number="selectedIds"
+                >
+              </td>
               <td>
                 <div style="font-weight: 600;">{{ row.name }}</div>
-                <div class="mono muted" style="font-size: 0.8rem;">{{ row.code }}</div>
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                  <span class="mono muted" style="font-size: 0.8rem;">{{ row.code }}</span>
+                  {% if row.bom_count|default(0) > 0 %}
+                    <span class="badge badge-amber" style="font-size: 0.7rem;">{{ row.bom_count }} {{ t("admin.trash_bom_ref_badge") }}</span>
+                  {% endif %}
+                </div>
               </td>
               <td><span class="badge">{{ row.plugin_type }}</span></td>
               <td class="mono" style="font-size: 0.82rem;">{% if row.deleted_at %}<time data-utc="{{ row.deleted_at | utc_iso }}" datetime="{{ row.deleted_at | utc_iso }}">{{ row.deleted_at.strftime("%Y-%m-%d %H:%M") }}</time>{% else %}—{% endif %}</td>
