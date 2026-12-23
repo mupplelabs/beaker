@@ -1447,6 +1447,7 @@ window.formatBeakerTimestamps = function formatBeakerTimestamps(root) {
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
+            hour12: false,
           }
         : {
             year: "numeric",
@@ -1454,6 +1455,7 @@ window.formatBeakerTimestamps = function formatBeakerTimestamps(root) {
             day: "2-digit",
             hour: "2-digit",
             minute: "2-digit",
+            hour12: false,
           };
     if (useExplicitTz) {
       opts.timeZone = configuredTz;
