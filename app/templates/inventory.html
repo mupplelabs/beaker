@@ -74,7 +74,7 @@
   data-testid="inventory-quick-pills"
   {% if selected_domain == "filament" %}x-show="filamentTab === 'library'" {% if active_filament_tab in ('ams', 'queue') %}x-cloak style="margin-bottom: 14px; display: none;"{% else %}style="margin-bottom: 14px;"{% endif %}{% else %}style="margin-bottom: 14px;"{% endif %}>
   {% for cls_key, cls_lbl in quick_filter_pills %}
-  <a href="/inventory?domain={{ selected_domain }}{% if cls_key %}&class={{ cls_key }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+  <a href="/inventory?domain={{ selected_domain }}{% if cls_key %}&class={{ cls_key }}{% endif %}{% if selected_color_group %}&color_group={{ selected_color_group }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
     class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}">
     {{ cls_lbl }}
   </a>
@@ -97,6 +97,9 @@
     class="search-bar-grid">
     <input type="hidden" name="domain" value="{{ selected_domain }}">
     <input type="hidden" id="inv-filter-class" name="class" value="{{ selected_class | default('') }}" :value="clsVal">
+    {% if selected_domain == "filament" %}
+    <input type="hidden" id="inv-filter-color-group" name="color_group" value="{{ selected_color_group | default('') }}">
+    {% endif %}
 
     <div class="field-group inventory-search-row" style="margin-block-end: 0;">
       <label for="inv-search-q" class="hide-on-mobile">{{ _search_label }}</label>
@@ -273,7 +276,7 @@
       data-testid="filament-panel-library"
     >
       <section id="inventory-table-stage" aria-live="polite"
-        hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+        hx-get="/inventory?domain={{ selected_domain }}{% if selected_class %}&class={{ selected_class }}{% endif %}{% if selected_color_group %}&color_group={{ selected_color_group }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
         hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
         {% include "partials/inventory_table.html" %}
       </section>

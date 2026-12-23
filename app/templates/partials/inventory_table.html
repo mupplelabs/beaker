@@ -7,6 +7,41 @@
   else t("inventory.col_specs"))))
 ) %}
 
+{% if selected_domain == "filament" and color_group_chips is defined and color_group_chips %}
+  {% set _active_cg = selected_color_group | default("") %}
+  <div class="filament-color-chips" role="group" aria-label="Farbgruppen" data-testid="filament-color-chips">
+    {% for chip in color_group_chips %}
+      {% set _is_active = (_active_cg == chip.key) %}
+      {% set _next_cg = "" if (_is_active and chip.key != "") else chip.key %}
+      {% set _chip_url = "/inventory?domain=filament"
+        ~ ("&class=" ~ selected_class if selected_class else "")
+        ~ ("&color_group=" ~ _next_cg if _next_cg else "")
+        ~ ("&location_id=" ~ selected_location_id if selected_location_id else "")
+        ~ ("&category_id=" ~ selected_category_id if selected_category_id else "")
+        ~ ("&low_only=1" if low_only else "")
+        ~ ("&q=" ~ (q | urlencode) if q else "")
+      %}
+      <a
+        href="{{ _chip_url }}"
+        hx-get="{{ _chip_url }}"
+        hx-target="#inventory-table-stage"
+        hx-push-url="true"
+        class="filament-color-chip {% if _is_active %}is-active{% endif %}"
+        aria-pressed="{{ 'true' if _is_active else 'false' }}"
+        data-color-group="{{ chip.key or 'all' }}"
+        data-testid="filament-color-chip-{{ chip.key or 'all' }}"
+        onclick="var el=document.getElementById('inv-filter-color-group');if(el)el.value='{{ _next_cg }}';"
+      >
+        {% if chip.swatch %}
+          <span class="filament-color-chip-dot{% if chip.key == 'white' %} is-light{% endif %}" style="background: {{ chip.swatch }};" aria-hidden="true"></span>
+        {% endif %}
+        <span>{{ chip.label }}</span>
+        <span class="filament-color-chip-count mono">{{ chip.count }}</span>
+      </a>
+    {% endfor %}
+  </div>
+{% endif %}
+
 {% if items %}
   <div class="data-table-wrap">
     <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
@@ -36,7 +71,7 @@
       </tbody>
     </table>
   </div>
-{% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) %}
+{% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) %}
   <div class="empty-state">
     <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
     <p>{{ t("dashboard.empty_no_results_body") }}</p>

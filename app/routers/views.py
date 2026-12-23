@@ -1051,6 +1051,7 @@ async def inventory_master_view(
     domain: str = Query(default=""),
     plugin_type: str = Query(default=""),
     class_filter: str = Query(default="", alias="class"),
+    color_group: str = Query(default=""),
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     low_only: str = Query(default=""),
@@ -1071,6 +1072,9 @@ async def inventory_master_view(
     loc_int = int(location_id) if location_id.strip().isdigit() else None
     only_low = low_only.strip().lower() in ("1", "true", "on", "yes")
     clean_class = (class_filter or "").strip().lower()
+    clean_color_group = (color_group or "").strip().lower()
+    if clean_color_group in ("", "all"):
+        clean_color_group = ""
 
     # Strict per-item-class inventory view: never render a mixed 'all' table
     if raw_dom in VALID_INVENTORY_DOMAINS:
@@ -1104,6 +1108,50 @@ async def inventory_master_view(
         plugin_type=clean_domain,
     )
     t_domain = get_i18n_service().make_translator(locale)
+    color_group_chips: list[dict[str, Any]] = []
+    if clean_domain == "filament":
+        from plugins.filament.color_groups import (
+            COLOR_GROUPS,
+            classify_color_group,
+            get_color_group_label,
+            get_color_group_swatch,
+        )
+
+        group_counts: dict[str, int] = {}
+        filtered_by_color: list[Any] = []
+        for s in items:
+            attrs = s.item.attributes or {}
+            grp = classify_color_group(attrs.get("color_hex"), attrs.get("color_name"))
+            if grp:
+                group_counts[grp] = group_counts.get(grp, 0) + 1
+            if not clean_color_group or grp == clean_color_group:
+                filtered_by_color.append(s)
+
+        if len(items) > 0 or clean_color_group:
+            color_group_chips.append(
+                {
+                    "key": "",
+                    "label": t_domain("inventory_filters.pill_filament_all"),
+                    "swatch": "",
+                    "count": len(items),
+                }
+            )
+            for grp in COLOR_GROUPS:
+                cnt = group_counts.get(grp, 0)
+                if cnt > 0 or grp == clean_color_group:
+                    color_group_chips.append(
+                        {
+                            "key": grp,
+                            "label": get_color_group_label(grp, locale),
+                            "swatch": get_color_group_swatch(grp),
+                            "count": cnt,
+                        }
+                    )
+        if clean_color_group:
+            items = filtered_by_color
+    else:
+        clean_color_group = ""
+
     plugin_table_columns = get_plugin_loader_service().get_table_columns(
         clean_domain,
         t_domain,
@@ -1216,6 +1264,8 @@ async def inventory_master_view(
         active_nav="inventory",
         selected_domain=clean_domain,
         selected_class=clean_class,
+        selected_color_group=clean_color_group,
+        color_group_chips=color_group_chips,
         quick_filter_pills=quick_filter_pills,
         active_filament_tab=active_filament_tab,
         plugin_table_columns=plugin_table_columns,

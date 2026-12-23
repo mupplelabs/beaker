@@ -20848,4 +20848,77 @@ body.kiosk-mode .assistant-chip {
   }
 }
 
+/* Filament Library Color-Group Filter Chips */
+.filament-color-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: 12px;
+}
+
+.filament-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-editor);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.filament-color-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-bright);
+}
+
+.filament-color-chip.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-elevated));
+  border-color: var(--accent);
+  color: var(--text-bright);
+}
+
+.filament-color-chip-dot {
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.filament-color-chip-dot.is-light {
+  border-color: rgba(15, 23, 42, 0.35);
+}
+
+.filament-color-chip-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.filament-color-chip.is-active .filament-color-chip-count {
+  color: var(--text-bright);
+}
+
+@media (max-width: 767px) {
+  .filament-color-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-block-end: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filament-color-chip {
+    min-block-size: 36px;
+  }
+}
+
+
 

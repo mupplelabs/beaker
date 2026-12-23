@@ -2575,6 +2575,7 @@ class InventoryService:
         location_id: int | None = None,
         plugin_type: str | None = None,
         class_filter: str | None = None,
+        color_group: str | None = None,
         *,
         locale: str = "en",
     ) -> list[ItemSummaryView]:
@@ -2627,6 +2628,20 @@ class InventoryService:
         eff_class_filters = list(parsed_q.class_filters)
         if class_filter and class_filter.strip().lower() not in ("", "all"):
             eff_class_filters.append(class_filter.strip().lower())
+        norm_color_group = (color_group or "").strip().lower()
+        if norm_color_group in ("", "all"):
+            norm_color_group = ""
+
+        if norm_color_group or (plugin_type and plugin_type.strip().lower() == "filament"):
+            from plugins.filament.color_groups import (
+                classify_color_group,
+                get_color_group_search_terms,
+            )
+            from plugins.filament.schema import normalize_hex
+        else:
+            classify_color_group = None  # type: ignore[assignment]
+            get_color_group_search_terms = None  # type: ignore[assignment]
+            normalize_hex = None  # type: ignore[assignment]
 
         results: list[ItemSummaryView] = []
         for item in all_items:
@@ -2666,8 +2681,23 @@ class InventoryService:
             ):
                 continue
 
+            attrs = item.attributes or {}
+            item_color_group: str | None = None
+            if item_plugin == "filament":
+                if classify_color_group is None:
+                    from plugins.filament.color_groups import (
+                        classify_color_group,
+                        get_color_group_search_terms,
+                    )
+                    from plugins.filament.schema import normalize_hex
+                item_color_group = classify_color_group(
+                    attrs.get("color_hex"),
+                    attrs.get("color_name"),
+                )
+            if norm_color_group and (item_plugin != "filament" or item_color_group != norm_color_group):
+                continue
+
             if parsed_q.free_terms:
-                attrs = item.attributes or {}
                 attrs_blob = " ".join(
                     " ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
                     for v in attrs.values()
@@ -2678,6 +2708,15 @@ class InventoryService:
                     if ams_slot_val is not None and str(ams_slot_val).strip():
                         s_val = str(ams_slot_val).strip()
                         extra_terms.append(f"slot {s_val} ams-{s_val} ams {s_val}")
+                    raw_hex = str(attrs.get("color_hex") or "").strip()
+                    if raw_hex:
+                        stripped_hex = raw_hex.lstrip("#")
+                        extra_terms.extend([raw_hex, stripped_hex, f"#{stripped_hex}"])
+                        norm_h = normalize_hex(raw_hex) if normalize_hex else None
+                        if norm_h:
+                            extra_terms.extend([norm_h, norm_h.lstrip("#")])
+                    if item_color_group and get_color_group_search_terms:
+                        extra_terms.extend(get_color_group_search_terms(item_color_group))
                 elif item_plugin == "fasteners":
                     th = str(attrs.get("thread") or "").strip()
                     ln = str(attrs.get("length") or "").strip()
