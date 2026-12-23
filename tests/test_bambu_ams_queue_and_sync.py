@@ -1186,6 +1186,8 @@ async def test_ams_tray_sub_brands_ui_and_create_spool_metadata(tmp_path: Path, 
             admin_resp = await client.get("/admin?tab=hardware")
             assert admin_resp.status_code == 200
             assert "AMS Overview (Slots 1–4" not in admin_resp.text
+            assert 'href="/inventory?domain=filament&tab=ams"' in admin_resp.text
+            assert 'href="/items/capture?domain=filament&tab=ams"' not in admin_resp.text
 
             cap_resp = await client.get("/inventory?domain=filament")
             assert cap_resp.status_code == 200
