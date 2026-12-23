@@ -258,8 +258,44 @@ class InventoryService:
     # ------------------------------------------------------------------
     @staticmethod
     async def list_locations(session: AsyncSession) -> list[StorageLocation]:
-        stmt = select(StorageLocation).order_by(StorageLocation.parent_id.is_not(None), StorageLocation.name)
-        return list((await session.execute(stmt)).scalars().all())
+        stmt = select(StorageLocation).order_by(StorageLocation.name, StorageLocation.id)
+        all_locs = list((await session.execute(stmt)).scalars().all())
+        if len(all_locs) <= 1:
+            return all_locs
+
+        def _natural_name_key(loc: StorageLocation) -> tuple[Any, ...]:
+            parts = re.split(r"(\d+)", (loc.name or "").strip().lower())
+            key_parts = tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p)
+            return (key_parts, loc.id or 0)
+
+        by_id = {loc.id: loc for loc in all_locs if loc.id is not None}
+        children_map: dict[int, list[StorageLocation]] = {}
+        for loc in all_locs:
+            if loc.parent_id is not None and loc.parent_id in by_id and loc.parent_id != loc.id:
+                children_map.setdefault(loc.parent_id, []).append(loc)
+
+        ordered: list[StorageLocation] = []
+        visited: set[int] = set()
+
+        def _dfs(node: StorageLocation) -> None:
+            if node.id is None or node.id in visited:
+                return
+            visited.add(node.id)
+            ordered.append(node)
+            for child in sorted(children_map.get(node.id, []), key=_natural_name_key):
+                _dfs(child)
+
+        roots = [
+            loc
+            for loc in all_locs
+            if loc.parent_id is None or loc.parent_id not in by_id or loc.parent_id == loc.id
+        ]
+        for root in sorted(roots, key=_natural_name_key):
+            _dfs(root)
+        for loc in sorted(all_locs, key=_natural_name_key):
+            if loc.id is not None and loc.id not in visited:
+                _dfs(loc)
+        return ordered
 
     @staticmethod
     async def get_location(session: AsyncSession, location_id: int) -> StorageLocation | None:
@@ -2643,6 +2679,12 @@ class InventoryService:
             get_color_group_search_terms = None  # type: ignore[assignment]
             normalize_hex = None  # type: ignore[assignment]
 
+        location_subtree_ids: set[int] | None = None
+        if location_id is not None:
+            location_subtree_ids = {location_id} | await cls.get_descendant_location_ids(
+                session, location_id
+            )
+
         results: list[ItemSummaryView] = []
         for item in all_items:
             assert item.id is not None
@@ -2651,8 +2693,8 @@ class InventoryService:
                 continue
 
             item_stocks = stocks_by_item.get(item.id, [])
-            if location_id is not None and not any(
-                loc.id == location_id for _, loc, _ in item_stocks
+            if location_subtree_ids is not None and not any(
+                loc.id in location_subtree_ids for _, loc, _ in item_stocks
             ):
                 continue
             if parsed_q.loc_ids and not any(

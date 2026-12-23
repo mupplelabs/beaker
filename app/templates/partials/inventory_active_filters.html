@@ -1,0 +1,42 @@
+{% if active_filter_chips is defined and active_filter_chips %}
+<div
+  id="inventory-active-filters"
+  class="active-filter-bar"
+  data-testid="inventory-active-filters"
+  role="region"
+  aria-label="{{ t('inventory_filters.active_filters_label') }}"
+  {% if is_oob is defined and is_oob %}hx-swap-oob="outerHTML"{% endif %}
+>
+  <div class="active-filter-chips">
+    {% for chip in active_filter_chips %}
+      <a
+        href="{{ chip.remove_url }}"
+        class="active-filter-chip"
+        data-testid="active-filter-chip-{{ chip.key }}"
+        title="{{ t('inventory_filters.clear_filter') }}: {{ chip.prefix ~ ': ' if chip.prefix else '' }}{{ chip.value }}"
+      >
+        {% if chip.prefix %}
+          <span class="active-filter-chip-prefix">{{ chip.prefix }}:</span>
+        {% endif %}
+        <span class="active-filter-chip-value">{{ chip.value }}</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </a>
+    {% endfor %}
+  </div>
+  <a
+    href="{{ clear_all_filters_url | default('/inventory?domain=' ~ selected_domain) }}"
+    class="active-filter-clear-all"
+    data-testid="active-filter-clear-all"
+  >
+    {{ t("inventory_filters.clear_all") }}
+  </a>
+</div>
+{% else %}
+<div
+  id="inventory-active-filters"
+  class="active-filter-bar is-empty"
+  data-testid="inventory-active-filters"
+  {% if is_oob is defined and is_oob %}hx-swap-oob="outerHTML"{% endif %}
+  hidden
+></div>
+{% endif %}

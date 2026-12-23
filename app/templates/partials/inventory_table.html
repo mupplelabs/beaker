@@ -1,3 +1,8 @@
+{% if is_htmx_swap is defined and is_htmx_swap %}
+  {% set is_oob = true %}
+  {% include "partials/inventory_active_filters.html" %}
+{% endif %}
+
 {% set has_plugin_cols = (plugin_table_columns is defined and plugin_table_columns) %}
 {% set spec_col_label = (
   (plugin_table_columns | map(attribute="label") | join(" · ")) if has_plugin_cols

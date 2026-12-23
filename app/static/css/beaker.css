@@ -20920,5 +20920,104 @@ body.kiosk-mode .assistant-chip {
   }
 }
 
+/* Active Filter Chip Strip below Inventory Search Bar */
+.active-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-block: -8px 14px;
+  padding: 6px 2px;
+}
+
+.active-filter-bar.is-empty {
+  display: none;
+}
+
+.active-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-editor));
+  color: var(--text-bright);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+  max-inline-size: 100%;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.active-filter-chip:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-hover));
+  border-color: var(--accent);
+}
+
+.active-filter-chip-prefix {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.active-filter-chip-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 260px;
+}
+
+.active-filter-chip-x {
+  font-size: 0.92rem;
+  line-height: 1;
+  color: var(--text-secondary);
+  margin-inline-start: 2px;
+}
+
+.active-filter-chip:hover .active-filter-chip-x {
+  color: var(--text-bright);
+}
+
+.active-filter-clear-all {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  white-space: nowrap;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.active-filter-clear-all:hover {
+  color: var(--text-bright);
+  background: var(--surface-hover);
+  text-decoration: underline;
+}
+
+@media (max-width: 767px) {
+  .active-filter-bar {
+    margin-block: -6px 12px;
+  }
+
+  .active-filter-chip {
+    min-block-size: 32px;
+  }
+
+  .active-filter-chip-value {
+    max-inline-size: 180px;
+  }
+}
+
 
 

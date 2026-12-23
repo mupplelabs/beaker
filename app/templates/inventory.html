@@ -213,6 +213,9 @@
   </form>
 </section>
 
+{% set is_oob = false %}
+{% include "partials/inventory_active_filters.html" %}
+
 {% if selected_domain == "filament" %}
   <div
     class="filament-workspace"

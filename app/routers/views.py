@@ -1257,6 +1257,106 @@ async def inventory_master_view(
                 bambu_ams_snapshots, ams_pending_events, printer_names=printer_names
             )
 
+    from urllib.parse import urlencode
+
+    def _inv_url(
+        *,
+        q_val: str = q,
+        loc_val: int | None = loc_int,
+        cat_val: int | None = cat_int,
+        cls_val: str = clean_class,
+        low_val: bool = only_low,
+        cg_val: str = clean_color_group,
+    ) -> str:
+        params: list[tuple[str, str]] = [("domain", clean_domain)]
+        if cls_val:
+            params.append(("class", cls_val))
+        if cg_val:
+            params.append(("color_group", cg_val))
+        if loc_val is not None:
+            params.append(("location_id", str(loc_val)))
+        if cat_val is not None:
+            params.append(("category_id", str(cat_val)))
+        if low_val:
+            params.append(("low_only", "1"))
+        if q_val.strip():
+            params.append(("q", q_val.strip()))
+        return f"/inventory?{urlencode(params)}"
+
+    active_filter_chips: list[dict[str, str]] = []
+    if loc_int is not None:
+        loc_label = loc_crumbs.get(loc_int) or next(
+            (loc.name for loc in locations if loc.id == loc_int),
+            str(loc_int),
+        )
+        active_filter_chips.append(
+            {
+                "key": "location_id",
+                "prefix": t_domain("inventory_filters.chip_location"),
+                "value": loc_label,
+                "remove_url": _inv_url(loc_val=None),
+            }
+        )
+    if cat_int is not None:
+        cat_parts = cat_paths.get(cat_int)
+        cat_label = " › ".join(cat_parts) if cat_parts else str(cat_int)
+        active_filter_chips.append(
+            {
+                "key": "category_id",
+                "prefix": t_domain("inventory_filters.chip_category"),
+                "value": cat_label,
+                "remove_url": _inv_url(cat_val=None),
+            }
+        )
+    if clean_class:
+        pill_label_map = dict(quick_filter_pills)
+        cls_label = pill_label_map.get(clean_class, clean_class)
+        active_filter_chips.append(
+            {
+                "key": "class",
+                "prefix": t_domain("inventory_filters.chip_class"),
+                "value": cls_label,
+                "remove_url": _inv_url(cls_val=""),
+            }
+        )
+    if clean_color_group:
+        cg_label = next(
+            (c["label"] for c in color_group_chips if c["key"] == clean_color_group),
+            clean_color_group,
+        )
+        active_filter_chips.append(
+            {
+                "key": "color_group",
+                "prefix": t_domain("inventory_filters.chip_color"),
+                "value": cg_label,
+                "remove_url": _inv_url(cg_val=""),
+            }
+        )
+    if only_low:
+        active_filter_chips.append(
+            {
+                "key": "low_stock",
+                "prefix": "",
+                "value": t_domain("inventory.low_only_label"),
+                "remove_url": _inv_url(low_val=False),
+            }
+        )
+    if q.strip():
+        active_filter_chips.append(
+            {
+                "key": "q",
+                "prefix": t_domain("inventory_filters.chip_search"),
+                "value": f'"{q.strip()}"',
+                "remove_url": _inv_url(q_val=""),
+            }
+        )
+
+    clear_all_filters_url = f"/inventory?domain={clean_domain}"
+    is_htmx_swap = (
+        request.headers.get("HX-Request") == "true"
+        and request.headers.get("HX-Target") == "inventory-table-stage"
+    )
+
     ctx = await _base_context(
         request,
         session,
@@ -1267,6 +1367,9 @@ async def inventory_master_view(
         selected_color_group=clean_color_group,
         color_group_chips=color_group_chips,
         quick_filter_pills=quick_filter_pills,
+        active_filter_chips=active_filter_chips,
+        clear_all_filters_url=clear_all_filters_url,
+        is_htmx_swap=is_htmx_swap,
         active_filament_tab=active_filament_tab,
         plugin_table_columns=plugin_table_columns,
         user_names=(await _active_user_names(session)) if clean_domain == "literature" else {},
@@ -1288,7 +1391,7 @@ async def inventory_master_view(
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
     )
-    if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-table-stage":
+    if is_htmx_swap:
         return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
     return templates.TemplateResponse(request, "inventory.html", ctx)
 

@@ -199,7 +199,14 @@
     "search_location_placeholder": "Search location...",
     "search_category_placeholder": "Search category...",
     "no_matching_options": "No matches found",
-    "clear_filter": "Clear filter"
+    "clear_filter": "Clear filter",
+    "clear_all": "Clear all",
+    "active_filters_label": "Active filters",
+    "chip_location": "Location",
+    "chip_category": "Category",
+    "chip_search": "Search",
+    "chip_class": "Class",
+    "chip_color": "Color"
   },
   "inventory": {
     "heading": "Component Inventory",

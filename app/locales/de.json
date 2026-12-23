@@ -199,7 +199,14 @@
     "search_location_placeholder": "Lagerort suchen...",
     "search_category_placeholder": "Kategorie suchen...",
     "no_matching_options": "Keine Treffer",
-    "clear_filter": "Filter zurücksetzen"
+    "clear_filter": "Filter zurücksetzen",
+    "clear_all": "Clear all",
+    "active_filters_label": "Aktive Filter",
+    "chip_location": "Location",
+    "chip_category": "Category",
+    "chip_search": "Search",
+    "chip_class": "Class",
+    "chip_color": "Color"
   },
   "inventory": {
     "heading": "Bauteil-Bestand",
