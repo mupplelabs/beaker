@@ -1,4 +1,5 @@
-{% if active_filter_chips is defined and active_filter_chips %}
+{% set _bar_chips = (active_filter_chips | rejectattr("key", "equalto", "match_hex") | list) if (selected_domain is defined and selected_domain == "filament" and active_filter_chips is defined) else (active_filter_chips | default([])) %}
+{% if _bar_chips %}
 <div
   id="inventory-active-filters"
   class="active-filter-bar"
@@ -8,7 +9,7 @@
   {% if is_oob is defined and is_oob %}hx-swap-oob="outerHTML"{% endif %}
 >
   <div class="active-filter-chips">
-    {% for chip in active_filter_chips %}
+    {% for chip in _bar_chips %}
       <a
         href="{{ chip.remove_url }}"
         class="active-filter-chip"

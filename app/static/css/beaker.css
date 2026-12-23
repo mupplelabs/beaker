@@ -20622,6 +20622,13 @@ body.kiosk-mode .assistant-chip {
   color: var(--text-bright);
 }
 
+.fcp-root[data-mode="match"] {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  flex-shrink: 0;
+}
+
 .fcp-root[data-mode="match"] .fcp-popover-backdrop {
   position: fixed;
   inset: 0;
@@ -20963,8 +20970,33 @@ body.kiosk-mode .assistant-chip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-block-end: 12px;
+}
+
+.filament-color-chips-divider {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .filament-color-chips-divider {
+    display: block;
+    inline-size: 1px;
+    block-size: 20px;
+    background: var(--border);
+    margin-inline: 4px;
+    flex-shrink: 0;
+  }
+}
+
+.active-filter-chip.filament-color-match-chip {
+  min-block-size: 32px;
+  flex-shrink: 0;
+}
+
+.filament-color-clear-all {
+  margin-inline-start: auto;
+  flex-shrink: 0;
 }
 
 .filament-color-chip {
@@ -21052,8 +21084,16 @@ body.kiosk-mode .assistant-chip {
     -webkit-overflow-scrolling: touch;
   }
 
-  .filament-color-chip {
+  .filament-color-chip,
+  .active-filter-chip.filament-color-match-chip,
+  .filament-color-clear-all {
     min-block-size: 36px;
+  }
+
+  .filament-color-clear-all {
+    display: inline-flex;
+    align-items: center;
+    margin-inline-start: 0;
   }
 }
 

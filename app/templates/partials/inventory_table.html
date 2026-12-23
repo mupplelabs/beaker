@@ -15,6 +15,7 @@
 
 {% if selected_domain == "filament" and color_group_chips is defined and color_group_chips %}
   {% set _active_cg = selected_color_group | default("") %}
+  {% set _match_chip = (active_filter_chips | selectattr("key", "equalto", "match_hex") | list | first) if active_filter_chips is defined else none %}
   <div class="filament-color-chips" role="group" aria-label="Farbgruppen" data-testid="filament-color-chips">
     {% for chip in color_group_chips %}
       {% set _is_active = (_active_cg == chip.key) %}
@@ -45,15 +46,36 @@
         <span>{{ chip.label }}</span>
         <span class="filament-color-chip-count mono">{{ chip.count }}</span>
       </a>
-      {% if loop.first %}
-        {% set cp_mode = "match" %}
-        {% set cp_initial_hex = selected_match_hex | default("") %}
-        {% set cp_input_id = "filament-match-hex-picker" %}
-        {% set cp_input_name = "" %}
-        {% set cp_x_model = "" %}
-        {% include "partials/_color_picker.html" %}
-      {% endif %}
     {% endfor %}
+    <span class="filament-color-chips-divider" aria-hidden="true"></span>
+    {% set cp_mode = "match" %}
+    {% set cp_initial_hex = selected_match_hex | default("") %}
+    {% set cp_input_id = "filament-match-hex-picker" %}
+    {% set cp_input_name = "" %}
+    {% set cp_x_model = "" %}
+    {% include "partials/_color_picker.html" %}
+    {% if _match_chip %}
+      <a
+        href="{{ _match_chip.remove_url }}"
+        class="active-filter-chip filament-color-match-chip"
+        data-testid="active-filter-chip-match_hex"
+        title="{{ t('inventory_filters.clear_filter') }}: {{ _match_chip.prefix }}: {{ _match_chip.value }}"
+      >
+        <span class="active-filter-chip-prefix">{{ _match_chip.prefix }}:</span>
+        <span class="filament-color-chip-dot" style="background: {{ _match_chip.swatch }};" aria-hidden="true"></span>
+        <span class="active-filter-chip-value">{{ _match_chip.value }}</span>
+        <span class="active-filter-chip-x" aria-hidden="true">×</span>
+      </a>
+    {% endif %}
+    {% if active_filter_chips is defined and active_filter_chips %}
+      <a
+        href="{{ clear_all_filters_url | default('/inventory?domain=filament') }}"
+        class="active-filter-clear-all filament-color-clear-all"
+        data-testid="active-filter-clear-all"
+      >
+        {{ t("inventory_filters.clear_all") }}
+      </a>
+    {% endif %}
   </div>
 {% endif %}
 
