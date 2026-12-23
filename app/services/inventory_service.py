@@ -4,10 +4,11 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    AmsEventQueue,
     AuditLog,
     Category,
     FillLevel,
@@ -17,6 +18,7 @@ from app.models import (
     LocationHierarchyType,
     LocationType,
     PartLensExportQueue,
+    PcbAnalysis,
     ProjectBomItem,
     RestockStatus,
     StockTransaction,
@@ -2127,10 +2129,7 @@ class InventoryService:
             if isinstance(att, str) and att:
                 file_urls.append(att)
 
-        await session.execute(delete(StockTransaction).where(StockTransaction.item_id == item_id))
-        await session.execute(delete(ItemStock).where(ItemStock.item_id == item_id))
-        await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == item_id))
-        await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == item_id))
+        await cls._delete_item_dependents(session, item_id)
         await session.flush()
         await session.delete(item)
         audit = AuditLog(
@@ -2152,6 +2151,24 @@ class InventoryService:
             "name": name,
             "removed_files": removed_files,
         }
+
+    @classmethod
+    async def _delete_item_dependents(cls, session: AsyncSession, item_id: int) -> None:
+        """Delete or unlink all dependent rows referencing `items.id` before hard-deleting an item."""
+        await session.execute(delete(StockTransaction).where(StockTransaction.item_id == item_id))
+        await session.execute(delete(ItemStock).where(ItemStock.item_id == item_id))
+        await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == item_id))
+        await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == item_id))
+        await session.execute(
+            update(AmsEventQueue)
+            .where(AmsEventQueue.matched_item_id == item_id)
+            .values(matched_item_id=None)
+        )
+        await session.execute(
+            update(PcbAnalysis)
+            .where(PcbAnalysis.item_id == item_id)
+            .values(item_id=None)
+        )
 
     @classmethod
     async def bulk_restore_items(
@@ -2286,10 +2303,7 @@ class InventoryService:
                 if isinstance(att, str) and att:
                     all_file_urls.append(att)
 
-            await session.execute(delete(StockTransaction).where(StockTransaction.item_id == iid))
-            await session.execute(delete(ItemStock).where(ItemStock.item_id == iid))
-            await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == iid))
-            await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id == iid))
+            await cls._delete_item_dependents(session, iid)
             await session.flush()
             await session.delete(item)
             session.add(

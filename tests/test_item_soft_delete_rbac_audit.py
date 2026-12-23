@@ -12,9 +12,11 @@ from app.config import get_settings
 from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.main import create_app
 from app.models import (
+    AmsEventQueue,
     AuditLog,
     Item,
     ItemStock,
+    PcbAnalysis,
     Project,
     ProjectBomItem,
     Role,
@@ -523,6 +525,51 @@ async def test_bulk_trash_rbac_and_ui(
             assert trash_admin.status_code == 200
             assert 'id="admin-trash-bulk-purge-btn"' in trash_admin.text
             assert 'id="admin-trash-empty-btn"' in trash_admin.text
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_bulk_purge_unlinks_ams_event_and_pcb_analysis_fk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, factory = await _setup_env(tmp_path, monkeypatch, auth_mode="disabled")
+    try:
+        async with factory() as session:
+            fil = await InventoryService.create_item(
+                session, name="Bambu PLA Jade White", plugin_type="filament", user_id=1
+            )
+            elec = await InventoryService.create_item(
+                session, name="PCB Board Rev1", plugin_type="electronics", user_id=1
+            )
+            assert fil.id and elec.id
+            ams_ev = AmsEventQueue(
+                printer_id="p1s-01",
+                slot_index=0,
+                matched_item_id=fil.id,
+            )
+            pcb = PcbAnalysis(
+                title="Test PCB",
+                owner_user_id=1,
+                item_id=elec.id,
+            )
+            session.add(ams_ev)
+            session.add(pcb)
+            await session.commit()
+            assert ams_ev.id and pcb.id
+
+            await InventoryService.soft_delete_item(session, fil.id, user_id=1)
+            await InventoryService.soft_delete_item(session, elec.id, user_id=1)
+
+            res = await InventoryService.bulk_purge_items(session, [fil.id, elec.id], user_id=1)
+            assert res["purged_count"] == 2
+            assert res["skipped_count"] == 0
+
+            await session.refresh(ams_ev)
+            await session.refresh(pcb)
+            assert ams_ev.matched_item_id is None
+            assert pcb.item_id is None
     finally:
         await dispose_engine()
         get_settings.cache_clear()
