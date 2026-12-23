@@ -53,14 +53,16 @@
               Alle Drucker
             </button>
             {% for p in ams_printers %}
+              {% set p_label = (printer_names.get(p) if (printer_names is defined and printer_names) else "") or p %}
               <button
                 type="button"
                 class="btn btn-sm ams-filter-pill mono"
                 :class="{ 'is-active': selectedPrinter === '{{ p }}' }"
                 @click="selectedPrinter = '{{ p }}'"
+                title="{{ p }}"
                 data-testid="ams-printer-filter-{{ p }}"
               >
-                {{ p }}
+                {{ p_label }}
               </button>
             {% endfor %}
           </div>
@@ -124,7 +126,7 @@
                 title="{{ unit.updated_at or 'Noch nicht synchronisiert' }}"
                 data-testid="ams-synced-pill-{{ unit.unit_key }}"
               >
-                Synced · {{ unit.synced_hhmm }}
+                Synced · {% if unit.updated_at %}<time data-utc="{{ unit.updated_at | utc_iso }}" datetime="{{ unit.updated_at | utc_iso }}" data-utc-time-only="1">{{ unit.synced_hhmm }}</time>{% else %}{{ unit.synced_hhmm }}{% endif %}
               </span>
               {% if unit.unknown_count > 0 %}
                 <span class="ams-unknown-warn-badge" data-testid="ams-unknown-badge-{{ unit.unit_key }}">

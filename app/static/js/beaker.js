@@ -1438,7 +1438,9 @@ window.formatBeakerTimestamps = function formatBeakerTimestamps(root) {
 
     const opts = el.hasAttribute("data-utc-date-only")
       ? { year: "numeric", month: "2-digit", day: "2-digit" }
-      : el.hasAttribute("data-utc-seconds")
+      : el.hasAttribute("data-utc-time-only")
+        ? { hour: "2-digit", minute: "2-digit", hour12: false }
+        : el.hasAttribute("data-utc-seconds")
         ? {
             year: "numeric",
             month: "2-digit",
@@ -1477,14 +1479,17 @@ document.addEventListener("DOMContentLoaded", () => {
   window.formatBeakerTimestamps(document);
 });
 
-document.addEventListener("htmx:afterSwap", (event) => {
+document.addEventListener("htmx:afterSwap", () => {
   const mode =
     (document.documentElement && document.documentElement.getAttribute("data-theme-mode")) ||
     "system";
   const st = window.resolveBeakerThemeState(mode);
   window.syncBeakerErrorBanners(st.errorStyle);
-  const target = event && event.detail && event.detail.target ? event.detail.target : document;
-  window.formatBeakerTimestamps(target);
+  window.formatBeakerTimestamps(document);
+});
+
+document.addEventListener("htmx:afterSettle", () => {
+  window.formatBeakerTimestamps(document);
 });
 
 window.addEventListener("storage", (event) => {

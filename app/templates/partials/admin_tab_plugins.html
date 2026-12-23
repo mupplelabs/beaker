@@ -464,7 +464,7 @@
         {% if ofd_status is defined and ofd_status.exists %}
           <span class="badge badge-ok" data-testid="ofd-sqlite-status-badge">
             {{ icon("database", size=12) }}
-            <span>{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · {{ ofd_status.updated_at[:19] }} UTC</span>
+            <span>{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></span>
           </span>
         {% else %}
           <span class="badge" data-testid="ofd-sqlite-status-badge">
@@ -475,7 +475,7 @@
         {% if spoolman_community_status is defined and spoolman_community_status.exists %}
           <span class="badge badge-ok" data-testid="spoolman-community-status-badge">
             {{ icon("database", size=12) }}
-            <span>SpoolmanDB: {{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ spoolman_community_status.updated_at[:19] }} UTC</span>
+            <span>SpoolmanDB: {{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></span>
           </span>
         {% else %}
           <span class="badge" data-testid="spoolman-community-status-badge">
@@ -540,7 +540,7 @@
         <div class="settings-row">
           <div class="settings-row-info">
             <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
-            <p class="settings-row-desc mono">{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · {{ ofd_status.updated_at[:19] }} UTC</p>
+            <p class="settings-row-desc mono">{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></p>
           </div>
         </div>
       {% else %}
@@ -556,7 +556,7 @@
         <div class="settings-row">
           <div class="settings-row-info">
             <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
-            <p class="settings-row-desc mono">{{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ (spoolman_community_status.size_bytes / 1048576) | round(2) }} MB · {{ spoolman_community_status.updated_at[:19] }} UTC</p>
+            <p class="settings-row-desc mono">{{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ (spoolman_community_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></p>
           </div>
         </div>
       {% else %}
