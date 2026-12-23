@@ -21223,7 +21223,7 @@ body.kiosk-mode .assistant-chip {
 
 
 /* =========================================================================
-   Literature Domain: List / Shelf View Switcher & Apple-Books Shelf Grid
+   Literature Domain: List / Grid / Shelf View Switcher & Apple-Books Grid
    ========================================================================= */
 .inventory-literature-toolbar {
   display: flex;
@@ -21238,6 +21238,15 @@ body.kiosk-mode .assistant-chip {
   flex: 1 1 auto;
 }
 
+.lit-toolbar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .lit-view-switch {
   display: inline-flex;
   align-items: center;
@@ -21245,9 +21254,14 @@ body.kiosk-mode .assistant-chip {
   border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  margin-left: auto;
   flex-shrink: 0;
   gap: 2px;
+}
+
+.lit-size-switch-btn {
+  min-width: 28px;
+  justify-content: center;
+  padding: 6px 9px;
 }
 
 .lit-view-switch-btn {
@@ -21266,6 +21280,10 @@ body.kiosk-mode .assistant-chip {
   transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.lit-view-switch-btn.lit-size-switch-btn {
+  padding: 6px 9px;
+}
+
 .lit-view-switch-btn:hover {
   color: var(--text-bright);
 }
@@ -21278,6 +21296,10 @@ body.kiosk-mode .assistant-chip {
 
 :root[data-theme="light"] .lit-view-switch-btn.is-active {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.lit-grid-stage {
+  padding-top: 4px;
 }
 
 .lit-shelf-stage {
@@ -21302,35 +21324,93 @@ body.kiosk-mode .assistant-chip {
   letter-spacing: 0.01em;
 }
 
-.lit-shelf-grid {
+.lit-shelf-grid,
+.lit-shelf-grid.lit-size-m {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 1.5rem;
   row-gap: 2rem;
 }
 
+.lit-shelf-grid.lit-size-s {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 1rem;
+  row-gap: 1.5rem;
+}
+
+.lit-shelf-grid.lit-size-l {
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  column-gap: 2rem;
+  row-gap: 2.5rem;
+}
+
 @media (min-width: 640px) {
-  .lit-shelf-grid {
+  .lit-shelf-grid,
+  .lit-shelf-grid.lit-size-m {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-s {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-l {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (min-width: 768px) {
-  .lit-shelf-grid {
+  .lit-shelf-grid,
+  .lit-shelf-grid.lit-size-m {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-s {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-l {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 @media (min-width: 1024px) {
-  .lit-shelf-grid {
+  .lit-shelf-grid,
+  .lit-shelf-grid.lit-size-m {
     grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-s {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .lit-shelf-grid.lit-size-l {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
 @media (min-width: 1280px) {
-  .lit-shelf-grid {
+  .lit-shelf-grid,
+  .lit-shelf-grid.lit-size-m {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
+  .lit-shelf-grid.lit-size-s {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+.lit-shelf-grid.lit-size-s .lit-book-typo-cover {
+  padding: 10px 8px 8px 14px;
+}
+
+.lit-shelf-grid.lit-size-s .lit-book-typo-title {
+  font-size: 0.78rem;
+  -webkit-line-clamp: 3;
+}
+
+.lit-shelf-grid.lit-size-s .lit-book-typo-top {
+  font-size: 0.6rem;
+}
+
+.lit-shelf-grid.lit-size-s .lit-book-borrowed-badge {
+  top: 5px;
+  right: 5px;
+  font-size: 0.58rem;
+  padding: 1px 5px;
 }
 
 .lit-shelf-ledge {

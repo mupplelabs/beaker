@@ -109,6 +109,7 @@
     </table>
   </div>
   {% if selected_domain == "literature" %}
+    {% include "partials/literature_grid_view.html" %}
     {% include "partials/literature_shelf_view.html" %}
   {% endif %}
 {% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) or (selected_match_hex is defined and selected_match_hex) %}

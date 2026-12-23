@@ -124,46 +124,105 @@
   class="literature-domain-shell"
   x-data="{
     literatureView: (function () {
-      try { return localStorage.getItem('beaker_literature_view') === 'shelf' ? 'shelf' : 'list'; }
-      catch (e) { return 'list'; }
+      try {
+        var v = localStorage.getItem('beaker_literature_view');
+        return (v === 'grid' || v === 'shelf') ? v : 'list';
+      } catch (e) { return 'list'; }
+    })(),
+    literatureCardSize: (function () {
+      try {
+        var s = (localStorage.getItem('beaker_literature_card_size') || '').toUpperCase();
+        return (s === 'S' || s === 'M' || s === 'L') ? s : 'M';
+      } catch (e) { return 'M'; }
     })(),
     setLiteratureView(mode) {
-      this.literatureView = (mode === 'shelf' ? 'shelf' : 'list');
+      this.literatureView = (mode === 'grid' || mode === 'shelf') ? mode : 'list';
       try { localStorage.setItem('beaker_literature_view', this.literatureView); } catch (e) {}
+    },
+    setLiteratureCardSize(size) {
+      var s = String(size || '').toUpperCase();
+      this.literatureCardSize = (s === 'S' || s === 'L') ? s : 'M';
+      try { localStorage.setItem('beaker_literature_card_size', this.literatureCardSize); } catch (e) {}
     }
   }"
 >
   <div class="inventory-literature-toolbar" style="margin-bottom: 14px;">
     {% set is_oob = false %}
     {% include "partials/inventory_class_pills.html" %}
-    <div
-      class="lit-view-switch"
-      role="group"
-      aria-label="{{ t('plugins.literature.view_switcher_label') }}"
-      data-testid="literature-view-switch"
-    >
-      <button
-        type="button"
-        class="lit-view-switch-btn"
-        :class="{ 'is-active': literatureView === 'list' }"
-        :aria-pressed="(literatureView === 'list').toString()"
-        @click="setLiteratureView('list')"
-        data-testid="literature-view-list-btn"
+    <div class="lit-toolbar-controls">
+      <div
+        class="lit-view-switch lit-size-switch"
+        role="group"
+        aria-label="{{ t('plugins.literature.card_size_label') }}"
+        data-testid="literature-size-switch"
+        x-show="literatureView === 'grid' || literatureView === 'shelf'"
+        x-cloak
       >
-        {{ icon("list", size=14) }}
-        <span>{{ t("plugins.literature.view_list") }}</span>
-      </button>
-      <button
-        type="button"
-        class="lit-view-switch-btn"
-        :class="{ 'is-active': literatureView === 'shelf' }"
-        :aria-pressed="(literatureView === 'shelf').toString()"
-        @click="setLiteratureView('shelf')"
-        data-testid="literature-view-shelf-btn"
+        <button
+          type="button"
+          class="lit-view-switch-btn lit-size-switch-btn"
+          :class="{ 'is-active': literatureCardSize === 'S' }"
+          :aria-pressed="(literatureCardSize === 'S').toString()"
+          @click="setLiteratureCardSize('S')"
+          data-testid="literature-size-s-btn"
+        >S</button>
+        <button
+          type="button"
+          class="lit-view-switch-btn lit-size-switch-btn"
+          :class="{ 'is-active': literatureCardSize === 'M' }"
+          :aria-pressed="(literatureCardSize === 'M').toString()"
+          @click="setLiteratureCardSize('M')"
+          data-testid="literature-size-m-btn"
+        >M</button>
+        <button
+          type="button"
+          class="lit-view-switch-btn lit-size-switch-btn"
+          :class="{ 'is-active': literatureCardSize === 'L' }"
+          :aria-pressed="(literatureCardSize === 'L').toString()"
+          @click="setLiteratureCardSize('L')"
+          data-testid="literature-size-l-btn"
+        >L</button>
+      </div>
+      <div
+        class="lit-view-switch"
+        role="group"
+        aria-label="{{ t('plugins.literature.view_switcher_label') }}"
+        data-testid="literature-view-switch"
       >
-        {{ icon("layout-grid", size=14) }}
-        <span>{{ t("plugins.literature.view_shelf") }}</span>
-      </button>
+        <button
+          type="button"
+          class="lit-view-switch-btn"
+          :class="{ 'is-active': literatureView === 'list' }"
+          :aria-pressed="(literatureView === 'list').toString()"
+          @click="setLiteratureView('list')"
+          data-testid="literature-view-list-btn"
+        >
+          {{ icon("list", size=14) }}
+          <span>{{ t("plugins.literature.view_list") }}</span>
+        </button>
+        <button
+          type="button"
+          class="lit-view-switch-btn"
+          :class="{ 'is-active': literatureView === 'grid' }"
+          :aria-pressed="(literatureView === 'grid').toString()"
+          @click="setLiteratureView('grid')"
+          data-testid="literature-view-grid-btn"
+        >
+          {{ icon("layout-grid", size=14) }}
+          <span>{{ t("plugins.literature.view_grid") }}</span>
+        </button>
+        <button
+          type="button"
+          class="lit-view-switch-btn"
+          :class="{ 'is-active': literatureView === 'shelf' }"
+          :aria-pressed="(literatureView === 'shelf').toString()"
+          @click="setLiteratureView('shelf')"
+          data-testid="literature-view-shelf-btn"
+        >
+          {{ icon("layers", size=14) }}
+          <span>{{ t("plugins.literature.view_shelf") }}</span>
+        </button>
+      </div>
     </div>
   </div>
 {% else %}

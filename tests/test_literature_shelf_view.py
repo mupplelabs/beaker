@@ -117,13 +117,39 @@ async def test_literature_view_switcher_only_on_literature_domain(lit_shelf_env)
     assert lit_resp.status_code == 200
     assert 'data-testid="literature-view-switch"' in lit_resp.text
     assert "beaker_literature_view" in lit_resp.text
+    assert "beaker_literature_card_size" in lit_resp.text
     assert 'data-testid="literature-view-list-btn"' in lit_resp.text
+    assert 'data-testid="literature-view-grid-btn"' in lit_resp.text
     assert 'data-testid="literature-view-shelf-btn"' in lit_resp.text
+    assert 'data-testid="literature-size-switch"' in lit_resp.text
+    assert 'data-testid="literature-size-s-btn"' in lit_resp.text
+    assert 'data-testid="literature-size-m-btn"' in lit_resp.text
+    assert 'data-testid="literature-size-l-btn"' in lit_resp.text
 
     elec_resp = await client.get("/inventory?domain=electronics")
     assert elec_resp.status_code == 200
     assert 'data-testid="literature-view-switch"' not in elec_resp.text
+    assert 'data-testid="literature-size-switch"' not in elec_resp.text
+    assert 'data-testid="literature-grid-view"' not in elec_resp.text
     assert 'data-testid="literature-shelf-view"' not in elec_resp.text
+
+
+async def test_literature_grid_view_flat_cards_without_ledges(lit_shelf_env) -> None:
+    client, ids = lit_shelf_env
+
+    resp = await client.get("/inventory?domain=literature")
+    assert resp.status_code == 200
+    html = resp.text
+
+    assert 'data-testid="literature-grid-view"' in html
+    grid_part = html.split('data-testid="literature-grid-view"', 1)[1].split('data-testid="literature-shelf-view"', 1)[0]
+    assert 'data-testid="literature-shelf-section"' not in grid_part
+    assert 'lit-shelf-ledge' not in grid_part
+    assert f'data-testid="literature-grid-card-{ids["cover"]}"' in grid_part
+    assert f'data-testid="literature-grid-card-{ids["nocover"]}"' in grid_part
+    assert f'data-testid="literature-grid-card-{ids["lent"]}"' in grid_part
+    assert f'data-testid="literature-grid-borrowed-{ids["lent"]}"' in grid_part
+    assert f'openItemDrawer({ids["cover"]})' in grid_part
 
 
 async def test_literature_shelf_view_cards_covers_and_borrowed_badge(lit_shelf_env) -> None:

@@ -1,0 +1,19 @@
+{% from "partials/_literature_book_card.html" import literature_book_card with context %}
+<div
+  class="lit-grid-stage"
+  data-testid="literature-grid-view"
+  x-show="literatureView === 'grid'"
+  x-cloak
+>
+  <div
+    class="lit-shelf-grid"
+    :class="'lit-size-' + literatureCardSize.toLowerCase()"
+    data-testid="literature-grid-container"
+  >
+    {% for s in items %}
+      {% set _parts = (s.category_path or "").split(" › ") %}
+      {% set _cat_label = (_parts[1] if (_parts | length) > 1 else (_parts[0] if _parts[0] else t("plugins.literature.shelf_uncategorized"))) | trim %}
+      {{ literature_book_card(s, _cat_label, "literature-grid") }}
+    {% endfor %}
+  </div>
+</div>
