@@ -434,3 +434,160 @@ async def test_mcp_rbac_filtering_and_confirmation_cards(
             assert len(executed_calls) == 2
     finally:
         await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_mcp_confirm_persists_tool_result_and_runs_followup_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirming an MCP card persists role='tool', triggers a follow-up LLM turn, and avoids re-proposing on 'und?'."""
+    from sqlmodel import select
+    from app.models import AssistantMessage
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    transport = ASGITransport(app=app)
+    executed_calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _SensorSession:
+        async def list_tools(self):
+            return _FakeListToolsResult(
+                tools=[
+                    _FakeMcpTool(
+                        name="read_sensors",
+                        description="Read lab temperature sensors",
+                        inputSchema={
+                            "type": "object",
+                            "properties": {"zone": {"type": "string"}},
+                            "required": ["zone"],
+                        },
+                    )
+                ]
+            )
+
+        async def call_tool(self, name: str, arguments: dict[str, Any]):
+            executed_calls.append((name, arguments))
+            return _FakeCallToolResult(
+                content=[
+                    _FakeTextContent(
+                        type="text",
+                        text='{"zone": "bench", "temp_c": 23.4, "humidity": 44}',
+                    )
+                ]
+            )
+
+    @asynccontextmanager
+    async def _sensor_factory(_server, _timeout):
+        yield _SensorSession()
+
+    McpClientService.set_test_session_factory(_sensor_factory)
+
+    try:
+        async with factory() as session:
+            srv = await McpClientService.create_server(
+                session,
+                name="Lab Sensors",
+                url="https://sensors.local/mcp",
+                require_confirmation=True,
+                min_permission="item:read",
+            )
+            await McpClientService.test_and_discover(session, srv)
+
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await _login_admin(client)
+
+            seen_rounds: list[list[dict[str, Any]]] = []
+
+            async def _smart_driver(messages, tools, tool_runner, cfg):
+                seen_rounds.append(list(messages))
+                tool_msgs = [m for m in messages if m.get("role") == "tool"]
+                if not tool_msgs:
+                    res = await tool_runner("mcp__lab_sensors__read_sensors", {"zone": "bench"})
+                    assert res["status"] == "awaiting_user_confirmation"
+                    return "Bitte bestätige die Sensorabfrage.", 12, 6
+
+                # Follow-up turn (or subsequent 'und?'): sees the persisted tool result and does NOT re-call the tool!
+                last_tool = tool_msgs[-1]
+                assert "23.4" in str(last_tool.get("content") or "")
+                last_user = [m for m in messages if m.get("role") == "user"]
+                if last_user and last_user[-1].get("content") == "und?":
+                    return "Die bereits gemessene Temperatur auf der Bench beträgt 23,4 °C (44 % Luftfeuchte).", 15, 10
+                return "Die aktuelle Temperatur an der Bench liegt bei 23,4 °C und 44 % Luftfeuchte.", 14, 9
+
+            AssistantService.set_test_overrides(llm_driver=_smart_driver)
+
+            # 1. Initial chat proposes the MCP tool confirmation card
+            chat_resp = await client.post(
+                "/api/assistant/chat",
+                json={"message": "Wie warm ist es an der Bench?"},
+            )
+            assert chat_resp.status_code == 200
+            proposed = chat_resp.json()["proposed_actions"]
+            assert len(proposed) == 1
+            assert proposed[0]["status"] == "pending"
+            assert executed_calls == []
+            assert len(seen_rounds) == 1
+
+            # 2. Confirm executes MCP tool, persists role='tool', and automatically runs follow-up LLM turn
+            conf_resp = await client.post(
+                "/api/assistant/confirm",
+                json={"confirm_token": proposed[0]["confirm_token"]},
+            )
+            assert conf_resp.status_code == 200
+            conf_data = conf_resp.json()
+            assert conf_data["status"] == "executed"
+            assert executed_calls == [("read_sensors", {"zone": "bench"})]
+            assert len(seen_rounds) == 2  # Follow-up LLM call ran automatically!
+
+            followup_msg = conf_data.get("followup_message")
+            assert followup_msg is not None
+            assert followup_msg["role"] == "assistant"
+            assert "23,4 °C" in followup_msg["content"]
+            assert followup_msg["proposed_actions"] == []
+
+            # 3. DB contains role='tool' message, while /api/assistant/history hides raw tool rows from UI
+            async with factory() as session:
+                db_rows = (
+                    await session.execute(
+                        select(AssistantMessage).order_by(AssistantMessage.id.asc())
+                    )
+                ).scalars().all()
+                tool_rows = [r for r in db_rows if r.role == "tool"]
+                assert len(tool_rows) == 1
+                assert "23.4" in tool_rows[0].content
+
+            hist_resp = await client.get("/api/assistant/history")
+            assert hist_resp.status_code == 200
+            ui_msgs = hist_resp.json()["messages"]
+            assert all(m["role"] in ("user", "assistant") for m in ui_msgs)
+            assert "23,4 °C" in ui_msgs[-1]["content"]
+
+            # 4. Subsequent user question 'und?' sees the tool result in history and does NOT re-propose the tool
+            und_resp = await client.post(
+                "/api/assistant/chat",
+                json={"message": "und?"},
+            )
+            assert und_resp.status_code == 200
+            und_data = und_resp.json()
+            assert und_data["proposed_actions"] == []
+            assert "23,4 °C" in und_data["reply"]
+            assert len(executed_calls) == 1
+            assert len(seen_rounds) == 3
+
+            # 5. Verify Gemini/Anthropic text-only tool formatting converts role='tool' cleanly
+            gemini_msgs = AssistantService._build_llm_history_messages(
+                [
+                    {"role": "user", "content": "Check bench"},
+                    {"role": "assistant", "content": "Confirm"},
+                    {
+                        "role": "tool",
+                        "content": '{"temp_c": 23.4}',
+                        "tool_calls_json": {"name": "mcp__lab_sensors__read_sensors"},
+                    },
+                ],
+                provider="gemini",
+            )
+            assert gemini_msgs[-1]["role"] == "user"
+            assert "Already executed tool result" in gemini_msgs[-1]["content"]
+            assert "23.4" in gemini_msgs[-1]["content"]
+    finally:
+        await dispose_engine()

@@ -1569,6 +1569,8 @@ class AssistantService:
         session: AsyncSession,
         current_user: CurrentUserContext,
         confirm_token: str,
+        *,
+        locale: str = "en",
     ) -> dict[str, Any]:
         """Verify HMAC token & RBAC permissions, then execute a user-confirmed assistant action."""
         action_type, params = cls.verify_action_token(
@@ -1612,6 +1614,24 @@ class AssistantService:
             )
         result["status"] = "executed"
         result["executed_at"] = executed_at
+
+        if action_type == "mcp_call_tool":
+            await cls._persist_executed_mcp_tool_message(
+                session,
+                current_user,
+                confirm_token=confirm_token,
+                params=params,
+                result=result,
+            )
+            followup_msg = await cls._run_followup_after_confirm(
+                session,
+                current_user,
+                locale=locale,
+            )
+            if followup_msg is not None:
+                result["followup_message"] = followup_msg
+                result["followup_reply"] = followup_msg.get("content") or ""
+
         return result
 
     @classmethod
@@ -1862,6 +1882,8 @@ class AssistantService:
             "- Controlled action tools (`trigger_pick_by_light`, `add_to_restock_list`, `create_project_draft`, `propose_wiki_page`, "
             "`propose_create_item`, `propose_update_item`, `propose_adjust_stock`) "
             "create confirmation buttons in the UI—never claim an action was already executed before the user confirms it.\n"
+            "- If a tool result (`role: tool` or `[Already executed tool result ...]`) is already present in the conversation history, "
+            "use that result directly to answer the user and do NOT call or propose the same tool again unless the user explicitly asks to re-run it.\n"
             f"- {web_line}"
             f"{ctx_line}"
         )
@@ -1915,6 +1937,7 @@ class AssistantService:
         current_user: CurrentUserContext,
         *,
         limit: int = 200,
+        include_tool_messages: bool = False,
     ) -> list[dict[str, Any]]:
         eff_uid = await cls._resolve_message_user_id(session, current_user)
         cond = (
@@ -1922,10 +1945,13 @@ class AssistantService:
             if eff_uid is None
             else AssistantMessage.user_id == eff_uid
         )
+        filters = [cond]
+        if not include_tool_messages:
+            filters.append(AssistantMessage.role != "tool")
         if limit > 0:
             stmt = (
                 select(AssistantMessage)
-                .where(cond)
+                .where(*filters)
                 .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id.desc())
                 .limit(limit)
             )
@@ -1933,11 +1959,237 @@ class AssistantService:
         else:
             stmt = (
                 select(AssistantMessage)
-                .where(cond)
+                .where(*filters)
                 .order_by(AssistantMessage.created_at.asc(), AssistantMessage.id.asc())
             )
             rows = list((await session.execute(stmt)).scalars().all())
         return [cls._serialize_message(r) for r in rows]
+
+    @classmethod
+    async def _persist_executed_mcp_tool_message(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        confirm_token: str,
+        params: dict[str, Any],
+        result: dict[str, Any],
+    ) -> None:
+        """Persist an executed MCP tool result as a `role='tool'` history message."""
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        server_slug = str(params.get("server_slug") or result.get("server_slug") or "").strip()
+        raw_tool_name = str(params.get("tool_name") or result.get("tool_name") or "").strip()
+        arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        namespaced = (
+            f"mcp__{server_slug}__{raw_tool_name}"
+            if server_slug and raw_tool_name
+            else (raw_tool_name or "mcp_tool")
+        )
+        tool_payload = {
+            "ok": bool(result.get("ok", True)),
+            "tool": namespaced,
+            "server_slug": server_slug,
+            "tool_name": raw_tool_name,
+            "arguments": arguments,
+            "result": result.get("result"),
+            "message": result.get("message") or "",
+        }
+        row = AssistantMessage(
+            user_id=eff_uid,
+            role="tool",
+            content=json.dumps(tool_payload, ensure_ascii=False, default=str),
+            tool_calls_json={
+                "tool_call_id": f"call_{uuid.uuid4().hex[:12]}",
+                "name": namespaced,
+                "server_slug": server_slug,
+                "tool_name": raw_tool_name,
+                "arguments": arguments,
+                "confirm_token": confirm_token,
+            },
+        )
+        session.add(row)
+        await session.commit()
+
+    @staticmethod
+    def _build_llm_history_messages(
+        history_turns: list[dict[str, Any]],
+        *,
+        provider: str,
+    ) -> list[dict[str, Any]]:
+        """Convert persisted history turns (including `role='tool'`) to LLM message format."""
+        out: list[dict[str, Any]] = []
+        is_text_only_tool_provider = provider in ("gemini", "anthropic")
+        for turn in history_turns[-20:]:
+            if not isinstance(turn, dict):
+                continue
+            r = str(turn.get("role") or "").strip().lower()
+            c = str(turn.get("content") or "").strip()
+            if r in ("user", "assistant") and c:
+                out.append({"role": r, "content": c[:4000]})
+            elif r == "tool" and c:
+                meta = turn.get("tool_calls_json")
+                meta_dict = meta if isinstance(meta, dict) else {}
+                t_name = str(meta_dict.get("name") or "mcp_tool")
+                t_call_id = str(meta_dict.get("tool_call_id") or f"call_{uuid.uuid4().hex[:8]}")
+                t_args = meta_dict.get("arguments")
+                args_dict = t_args if isinstance(t_args, dict) else {}
+                t_content = c[:8000]
+                if is_text_only_tool_provider:
+                    out.append(
+                        {
+                            "role": "user",
+                            "content": f"[Already executed tool result for {t_name}]:\n{t_content}",
+                        }
+                    )
+                else:
+                    tc_entry = {
+                        "id": t_call_id,
+                        "type": "function",
+                        "function": {
+                            "name": t_name,
+                            "arguments": json.dumps(args_dict, ensure_ascii=False, default=str),
+                        },
+                    }
+                    if out and out[-1].get("role") == "assistant":
+                        existing_tcs = out[-1].get("tool_calls")
+                        if isinstance(existing_tcs, list):
+                            existing_tcs.append(tc_entry)
+                        else:
+                            out[-1]["tool_calls"] = [tc_entry]
+                    else:
+                        out.append(
+                            {
+                                "role": "assistant",
+                                "content": "",
+                                "tool_calls": [tc_entry],
+                            }
+                        )
+                    out.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": t_call_id,
+                            "name": t_name,
+                            "content": t_content,
+                        }
+                    )
+        return out
+
+    @classmethod
+    async def _run_followup_after_confirm(
+        cls,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        *,
+        locale: str = "en",
+    ) -> dict[str, Any] | None:
+        """Run an automatic follow-up LLM turn after a confirmed MCP tool execution."""
+        llm_cfg = await SettingsService.get_effective_llm_config(session)
+        assistant_cfg = await SettingsService.get_effective_assistant_config(session)
+        tools = cls.build_tool_declarations(include_web_search=assistant_cfg.can_web_search)
+        mcp_tools = await McpClientService.list_active_tools(session, current_user)
+        if mcp_tools:
+            tools.extend(mcp_tools)
+        sys_prompt = cls._build_system_prompt(
+            locale=locale,
+            context=None,
+            web_search_on=assistant_cfg.can_web_search,
+        )
+        history_turns = await cls.list_history(
+            session, current_user, limit=20, include_tool_messages=True
+        )
+        hist_provider = (
+            "openai_compatible" if cls._llm_driver_override is not None else llm_cfg.provider
+        )
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": sys_prompt},
+            *cls._build_llm_history_messages(history_turns, provider=hist_provider),
+        ]
+
+        tool_trace: list[dict[str, Any]] = []
+        proposed_actions: list[ProposedAssistantAction] = []
+        citations: list[AssistantCitation] = []
+
+        async def _tool_runner(t_name: str, t_args: dict[str, Any]) -> dict[str, Any]:
+            res = await cls.execute_tool(
+                session,
+                current_user,
+                t_name,
+                t_args,
+                locale=locale,
+                proposed_actions_sink=proposed_actions,
+                citations_sink=citations,
+            )
+            tool_trace.append({"tool": t_name, "args": t_args, "ok": bool(res.get("ok", True))})
+            return res
+
+        t0 = time.perf_counter()
+        p_toks = 0
+        c_toks = 0
+        try:
+            if cls._llm_driver_override is not None:
+                reply_text, p_toks, c_toks = await cls._llm_driver_override(
+                    messages, tools, _tool_runner, llm_cfg
+                )
+            elif llm_cfg.provider == "gemini":
+                reply_text, p_toks, c_toks = await cls._run_gemini_tool_loop(
+                    sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
+                )
+            elif llm_cfg.provider == "anthropic":
+                reply_text, p_toks, c_toks = await cls._run_anthropic_tool_loop(
+                    sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
+                )
+            else:
+                reply_text, p_toks, c_toks = await cls._run_openai_tool_loop(
+                    messages, tools, _tool_runner, llm_cfg
+                )
+        except Exception as exc:
+            logger.warning(
+                "Assistant follow-up LLM turn after confirm failed (%s): %s",
+                llm_cfg.provider,
+                exc,
+            )
+            return None
+
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if p_toks <= 0:
+            p_toks = max(1, sum(len(str(m.get("content") or "")) for m in messages) // 4)
+        if c_toks <= 0:
+            c_toks = max(1, len(reply_text) // 4)
+
+        try:
+            session.add(
+                AiUsageLog(
+                    job_id=f"assist-{uuid.uuid4().hex[:10]}",
+                    provider=llm_cfg.provider,
+                    model=llm_cfg.model,
+                    prompt_tokens=p_toks,
+                    completion_tokens=c_toks,
+                    total_tokens=p_toks + c_toks,
+                    duration_ms=elapsed_ms,
+                )
+            )
+            await session.commit()
+        except Exception:
+            await session.rollback()
+
+        eff_uid = await cls._resolve_message_user_id(session, current_user)
+        meta_payload: dict[str, Any] | None = None
+        if tool_trace or citations or proposed_actions:
+            meta_payload = {
+                "tool_calls": tool_trace,
+                "citations": [c.to_dict() for c in citations[:10]],
+                "proposed_actions": [a.to_dict() for a in proposed_actions],
+            }
+        assistant_row = AssistantMessage(
+            user_id=eff_uid,
+            role="assistant",
+            content=reply_text.strip(),
+            tool_calls_json=meta_payload,
+        )
+        session.add(assistant_row)
+        await session.commit()
+        await session.refresh(assistant_row)
+        return cls._serialize_message(assistant_row)
 
     @classmethod
     async def clear_history(
@@ -2114,18 +2366,19 @@ class AssistantService:
         effective_history = history
         if not effective_history and persist_history:
             try:
-                effective_history = await cls.list_history(session, current_user, limit=10)
+                effective_history = await cls.list_history(
+                    session, current_user, limit=20, include_tool_messages=True
+                )
             except Exception:
                 effective_history = []
 
-        messages: list[dict[str, Any]] = [{"role": "system", "content": sys_prompt}]
-        for turn in (effective_history or [])[-10:]:
-            if not isinstance(turn, dict):
-                continue
-            r = str(turn.get("role") or "").strip().lower()
-            c = str(turn.get("content") or "").strip()
-            if r in ("user", "assistant") and c:
-                messages.append({"role": r, "content": c[:4000]})
+        hist_provider = (
+            "openai_compatible" if cls._llm_driver_override is not None else llm_cfg.provider
+        )
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": sys_prompt},
+            *cls._build_llm_history_messages(effective_history or [], provider=hist_provider),
+        ]
         messages.append({"role": "user", "content": llm_prompt_msg[:16000]})
 
         tool_trace: list[dict[str, Any]] = []

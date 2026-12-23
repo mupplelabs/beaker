@@ -45,6 +45,7 @@ class AssistantChatRequest(BaseModel):
 
 class AssistantConfirmRequest(BaseModel):
     confirm_token: str = Field(..., min_length=10, max_length=8192)
+    locale: str | None = None
 
 
 def _ensure_assistant_read_access(current_user: CurrentUserContext) -> None:
@@ -151,19 +152,22 @@ async def assistant_confirm_action_api(
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> JSONResponse:
     ctype = (request.headers.get("content-type") or "").lower()
+    req_locale: str | None = None
     if "application/json" in ctype:
         raw = await request.json()
         parsed = AssistantConfirmRequest.model_validate(raw)
         token = parsed.confirm_token
+        req_locale = parsed.locale
     else:
         form = await request.form()
         token = str(form.get("confirm_token") or "").strip()
         if not token:
             raise HTTPException(status_code=422, detail="confirm_token is required")
 
+    locale = req_locale or await _resolve_view_locale(request, session, current_user)
     try:
         result = await AssistantService.confirm_and_execute_action(
-            session, current_user, token
+            session, current_user, token, locale=locale
         )
     except AssistantPermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

@@ -14652,6 +14652,7 @@ document.addEventListener("alpine:init", () => {
 
   function normalizeAssistantHistoryMessage(raw) {
     if (!raw || typeof raw !== "object") return null;
+    if (raw.role === "tool") return null;
     const role = raw.role === "assistant" ? "assistant" : "user";
     const rawActions = Array.isArray(raw.proposed_actions) ? raw.proposed_actions : [];
     const proposedActions = rawActions.map((a) => ({
@@ -15104,6 +15105,11 @@ document.addEventListener("alpine:init", () => {
     async confirmAction(act) {
       if (!act || !act.confirm_token || act.busy || act.status === "executed" || act.status === "confirmed") return;
       act.busy = true;
+      const isMcpTool = act.action_type === "mcp_call_tool";
+      if (isMcpTool) {
+        this.sending = true;
+        this.scrollToBottom();
+      }
       try {
         const resp = await fetch("/api/assistant/confirm", {
           method: "POST",
@@ -15122,12 +15128,23 @@ document.addEventListener("alpine:init", () => {
           act.resultMessage = data.message || "Confirmed.";
           act.resultUrl = data.url || "";
           act.executedAt = data.executed_at || null;
+          if (data.followup_message) {
+            const followup = normalizeAssistantHistoryMessage(data.followup_message);
+            if (followup) {
+              sharedAssistantStore.messages.push(followup);
+              this.scrollToBottom();
+            }
+          }
         }
       } catch (err) {
         act.status = "failed";
         act.resultMessage = String(err || "Confirmation failed");
       } finally {
         act.busy = false;
+        if (isMcpTool) {
+          this.sending = false;
+          this.scrollToBottom();
+        }
       }
     },
 
