@@ -160,15 +160,6 @@
             <button type="submit" class="btn btn-stepper btn-stepper-plus" aria-label="+50 g {{ s.item.name }}">+50</button>
           </form>
         {% endif %}
-
-        <a
-          href="/items/{{ s.item.id }}"
-          class="btn hide-on-mobile"
-          style="padding: 8px 12px; font-size: 0.82rem;"
-          @click.prevent="openItemDrawer({{ s.item.id }})"
-        >
-          {{ t("inventory.inspect_btn") }}
-        </a>
       </div>
     </td>
   </tr>
@@ -335,15 +326,6 @@
           aria-label="{{ t('inventory.locate_phase2_hint') }}"
         >{{ icon("lightbulb", size=16) }}</button>
       {% endif %}
-
-      <a
-        href="/items/{{ s.item.id }}"
-        class="btn hide-on-mobile"
-        style="padding: 8px 12px; font-size: 0.82rem;"
-        @click.prevent="openItemDrawer({{ s.item.id }})"
-      >
-        {{ t("inventory.inspect_btn") }}
-      </a>
     </div>
   </td>
 </tr>

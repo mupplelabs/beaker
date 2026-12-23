@@ -213,7 +213,7 @@
     "chip_color": "Color"
   },
   "inventory": {
-    "heading": "Bauteil-Bestand",
+    "heading": "Inventar",
     "subheading": "Strikt nach Bauteilklasse getrennt. Klassen-Tab oder Schnellfilter wählen und Zeile zum Prüfen/Bearbeiten anklicken.",
     "tablist_label": "Bauteilklassen-Tabs",
     "class_all": "Alle Elektronikteile",
@@ -239,7 +239,7 @@
     "col_location_filament": "Standort",
     "col_stock": "Gesamtbestand",
     "col_stock_filament": "Bestand",
-    "col_actions": "Buchung & Details",
+    "col_actions": "Aktionen",
     "col_actions_filament": "Aktionen",
     "inspect_btn": "Details",
     "filter_btn": "Filter",

@@ -213,7 +213,7 @@
     "chip_color": "Color"
   },
   "inventory": {
-    "heading": "Component Inventory",
+    "heading": "Inventory",
     "subheading": "Strictly segregated by item class. Select a domain tab or class filter and click any row to inspect or edit.",
     "tablist_label": "Item class domains",
     "class_all": "All Electronics",
@@ -239,7 +239,7 @@
     "col_location_filament": "Location",
     "col_stock": "Total Stock",
     "col_stock_filament": "Stock",
-    "col_actions": "Quick Book & Detail",
+    "col_actions": "Actions",
     "col_actions_filament": "Actions",
     "inspect_btn": "Inspect",
     "filter_btn": "Filter",
