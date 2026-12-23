@@ -140,6 +140,10 @@
     "restock_all_clear": "Alle erfassten Bestände liegen über dem Mindestbestand.",
     "pinned_tools_select_label": "Angeheftete Tools (für das Widget „Angeheftete Werkbank-Tools“):",
     "pinned_tools_empty": "Noch keine Tools angeheftet. Wähle Tools unter „Dashboard anpassen“.",
+    "quick_actions_select_label": "Schnellzugriffe (für das Schnellzugriffe-Widget):",
+    "quick_actions_group_domains": "Domänen",
+    "quick_actions_group_sections": "Bereiche",
+    "quick_actions_group_actions": "Aktionen",
     "widgets": {
       "quick_actions": {
         "name": "Schnellzugriffe",

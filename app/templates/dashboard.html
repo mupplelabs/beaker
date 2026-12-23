@@ -43,6 +43,30 @@
       }
       this.preset = "custom";
     },
+    quickActionItems() {
+      const qa = this.findWidget("quick_actions");
+      if (qa && qa.config && Array.isArray(qa.config.items)) {
+        return qa.config.items;
+      }
+      return {{ default_quick_action_items | default(["electronics", "fasteners", "filament", "literature", "locations", "wiki", "scan_qr", "capture"]) | tojson | forceescape }};
+    },
+    isQuickActionEnabled(actionId) {
+      return this.quickActionItems().includes(actionId);
+    },
+    toggleQuickAction(actionId) {
+      const qa = this.findWidget("quick_actions");
+      if (!qa) return;
+      if (!qa.config || typeof qa.config !== "object") {
+        qa.config = { items: this.quickActionItems() };
+      }
+      const cur = Array.isArray(qa.config.items) ? qa.config.items : [];
+      if (cur.includes(actionId)) {
+        qa.config.items = cur.filter(x => x !== actionId);
+      } else {
+        qa.config.items = [...cur, actionId];
+      }
+      this.preset = "custom";
+    },
     findWidget(id) {
       return this.widgets.find(w => w.id === id) || null;
     },
@@ -65,7 +89,13 @@
       return JSON.stringify({
         preset: this.preset,
         pinned_tool_ids: this.pinnedTools,
-        widgets: this.widgets.map(w => ({ id: w.id, visible: !!w.visible, span: w.span }))
+        widgets: this.widgets.map(w => {
+          const entry = { id: w.id, visible: !!w.visible, span: w.span };
+          if (w.config && typeof w.config === "object" && Object.keys(w.config).length > 0) {
+            entry.config = w.config;
+          }
+          return entry;
+        })
       });
     }
   }'

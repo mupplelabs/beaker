@@ -124,7 +124,131 @@ CORE_WIDGET_SPECS: tuple[CoreWidgetSpec, ...] = (
     ),
 )
 
-CORE_WIDGETS_BY_ID: dict[str, CoreWidgetSpec] = {w.id: w for w in CORE_WIDGET_SPECS}
+CORE_WIDGETS_BY_ID: dict[str, CoreWidgetSpec] = {w.id: w for w in CORE_WIDGETS_BY_ID_LIST} if False else {w.id: w for w in CORE_WIDGET_SPECS}
+
+
+@dataclass(frozen=True)
+class QuickActionSpec:
+    id: str
+    group: Literal["domains", "sections", "actions"]
+    label_key: str
+    icon: str
+    href: str | None = None
+    plugin: str | None = None
+    permission: str | None = None
+    project_access: bool = False
+    is_primary: bool = False
+    default_enabled: bool = True
+
+
+QUICK_ACTIONS_CATALOG: tuple[QuickActionSpec, ...] = (
+    QuickActionSpec(
+        id="electronics",
+        group="domains",
+        label_key="nav.domain_electronics",
+        icon="cpu",
+        href="/items?plugin_type=electronics",
+        plugin="electronics",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="fasteners",
+        group="domains",
+        label_key="nav.domain_fasteners",
+        icon="wrench",
+        href="/items?plugin_type=fasteners",
+        plugin="fasteners",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="filament",
+        group="domains",
+        label_key="nav.domain_filaments",
+        icon="spool",
+        href="/items?plugin_type=filament",
+        plugin="filament",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="literature",
+        group="domains",
+        label_key="nav.domain_literature",
+        icon="book-open",
+        href="/items?plugin_type=literature",
+        plugin="literature",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="locations",
+        group="sections",
+        label_key="nav.locations",
+        icon="archive",
+        href="/locations",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="projects",
+        group="sections",
+        label_key="nav.projects",
+        icon="clipboard-list",
+        href="/projects",
+        project_access=True,
+        default_enabled=False,
+    ),
+    QuickActionSpec(
+        id="wiki",
+        group="sections",
+        label_key="nav.wiki",
+        icon="book-open",
+        href="/wiki",
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="restock",
+        group="sections",
+        label_key="nav.restock",
+        icon="shopping-cart",
+        href="/restock",
+        default_enabled=False,
+    ),
+    QuickActionSpec(
+        id="scan_qr",
+        group="actions",
+        label_key="nav.scan_qr",
+        icon="qr-scan",
+        href=None,
+        default_enabled=True,
+    ),
+    QuickActionSpec(
+        id="capture",
+        group="actions",
+        label_key="nav.capture_full",
+        icon="camera",
+        href="/items/capture",
+        permission="item:create",
+        is_primary=True,
+        default_enabled=True,
+    ),
+)
+
+QUICK_ACTIONS_BY_ID: dict[str, QuickActionSpec] = {q.id: q for q in QUICK_ACTIONS_CATALOG}
+DEFAULT_QUICK_ACTION_ITEMS: tuple[str, ...] = tuple(
+    q.id for q in QUICK_ACTIONS_CATALOG if q.default_enabled
+)
+
+
+def normalize_quick_actions_config(raw_config: Any) -> dict[str, Any]:
+    """Normalize `quick_actions` widget `config` dict, preserving `config.items`."""
+    if isinstance(raw_config, dict) and isinstance(raw_config.get("items"), list):
+        items: list[str] = []
+        seen: set[str] = set()
+        for raw_id in raw_config["items"]:
+            aid = str(raw_id or "").strip()
+            if aid in QUICK_ACTIONS_BY_ID and aid not in seen:
+                seen.add(aid)
+                items.append(aid)
+        return {"items": items}
+    return {"items": list(DEFAULT_QUICK_ACTION_ITEMS)}
 
 
 @dataclass(frozen=True)
@@ -216,6 +340,7 @@ class ResolvedDashboardWidget:
     icon: str
     visible: bool
     span: WidgetSpan
+    config: dict[str, Any] = field(default_factory=dict)
     rendered_card_html: Markup | None = None
 
     @property
@@ -494,9 +619,10 @@ class DashboardWidgetLoaderService:
         norm_preset: DashboardPresetName = (
             "intake_kiosk" if (preset or "").strip().lower() == "intake_kiosk" else "workshop_daily"
         )
+        default_qa_cfg = {"items": list(DEFAULT_QUICK_ACTION_ITEMS)}
         if norm_preset == "intake_kiosk":
             entries = [
-                {"id": "quick_actions", "visible": True, "span": "full"},
+                {"id": "quick_actions", "visible": True, "span": "full", "config": dict(default_qa_cfg)},
                 {"id": "quick_capture", "visible": True, "span": "half"},
                 {"id": "recent_stock", "visible": True, "span": "half"},
                 {"id": "kpi_telemetry", "visible": True, "span": "full"},
@@ -505,7 +631,7 @@ class DashboardWidgetLoaderService:
             ]
         else:
             entries = [
-                {"id": "quick_actions", "visible": True, "span": "full"},
+                {"id": "quick_actions", "visible": True, "span": "full", "config": dict(default_qa_cfg)},
                 {"id": "restock_alerts", "visible": True, "span": "half"},
                 {"id": "recent_stock", "visible": True, "span": "half"},
                 {"id": "kpi_telemetry", "visible": True, "span": "full"},
@@ -562,13 +688,16 @@ class DashboardWidgetLoaderService:
                     else (plug_spec.default_span if plug_spec is not None else "half")
                 )
                 seen_ids.add(wid)
-                normalized_entries.append(
-                    {
-                        "id": wid,
-                        "visible": bool(item.get("visible", False)),
-                        "span": normalize_widget_span(item.get("span"), fallback=fallback_span),
-                    }
-                )
+                entry_dict: dict[str, Any] = {
+                    "id": wid,
+                    "visible": bool(item.get("visible", False)),
+                    "span": normalize_widget_span(item.get("span"), fallback=fallback_span),
+                }
+                if wid == "quick_actions":
+                    entry_dict["config"] = normalize_quick_actions_config(item.get("config"))
+                elif isinstance(item.get("config"), dict) and item["config"]:
+                    entry_dict["config"] = dict(item["config"])
+                normalized_entries.append(entry_dict)
 
         # Append any core or newly discovered plugin widgets missing from saved JSON
         for base_entry in default_base["widgets"]:
@@ -698,6 +827,11 @@ class DashboardWidgetLoaderService:
             if core_spec is not None:
                 if not all(user.has_permission(p) for p in core_spec.permissions):
                     continue
+                entry_config = (
+                    normalize_quick_actions_config(entry.get("config"))
+                    if wid == "quick_actions"
+                    else (dict(entry["config"]) if isinstance(entry.get("config"), dict) else {})
+                )
                 resolved = ResolvedDashboardWidget(
                     id=core_spec.id,
                     kind="core",
@@ -707,6 +841,7 @@ class DashboardWidgetLoaderService:
                     icon=core_spec.icon,
                     visible=is_vis,
                     span=span,
+                    config=entry_config,
                 )
                 catalog_widgets.append(resolved)
                 if is_vis:

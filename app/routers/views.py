@@ -977,6 +977,38 @@ async def kiosk_dashboard(
     can_customize_dash = current_user.role.name != "guest" and current_user.has_permission("item:read")
     customize_open = can_customize_dash and customize.strip().lower() in ("1", "true", "yes", "on")
 
+    from app.services.dashboard_widget_service import (
+        DEFAULT_QUICK_ACTION_ITEMS,
+        QUICK_ACTIONS_CATALOG,
+    )
+
+    quick_actions_catalog: list[dict[str, Any]] = []
+    for qa in QUICK_ACTIONS_CATALOG:
+        if qa.plugin and not plugin_states.get(qa.plugin, True):
+            continue
+        if qa.plugin and not current_user.can_access_plugin(qa.plugin):
+            continue
+        if qa.permission and not current_user.has_permission(qa.permission):
+            continue
+        if qa.project_access and not (
+            current_user.has_permission("project:use")
+            or current_user.has_permission("project:read")
+            or current_user.has_permission("project:read_public")
+        ):
+            continue
+        quick_actions_catalog.append(
+            {
+                "id": qa.id,
+                "group": qa.group,
+                "label": t_fn(qa.label_key),
+                "icon": qa.icon,
+                "href": qa.href,
+                "plugin": qa.plugin,
+                "is_primary": qa.is_primary,
+                "default_enabled": qa.default_enabled,
+            }
+        )
+
     catalog_json = json.dumps(
         [
             {
@@ -987,6 +1019,7 @@ async def kiosk_dashboard(
                 "description": cw.description,
                 "visible": cw.visible,
                 "span": cw.span,
+                "config": cw.config,
             }
             for cw in catalog_widgets
         ],
@@ -1016,6 +1049,8 @@ async def kiosk_dashboard(
         active_widget_ids={w.id for w in active_widgets},
         dashboard_catalog_widgets=catalog_widgets,
         dashboard_catalog_json=catalog_json,
+        quick_actions_catalog=quick_actions_catalog,
+        default_quick_action_items=list(DEFAULT_QUICK_ACTION_ITEMS),
         dashboard_restock_entries=restock_entries,
         ai_total_tokens=int(ai_total_tokens_raw or 0),
         pinned_workbench_tools=pinned_workbench_tools,

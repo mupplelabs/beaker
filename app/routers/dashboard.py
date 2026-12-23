@@ -31,6 +31,7 @@ class DashboardWidgetLayoutEntry(BaseModel):
     id: str
     visible: bool = True
     span: str = "half"
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class DashboardLayoutSavePayload(BaseModel):
@@ -154,6 +155,7 @@ async def api_get_dashboard_layout(
                     "icon": w.icon,
                     "visible": w.visible,
                     "span": w.span,
+                    "config": w.config,
                 }
                 for w in catalog_widgets
             ],

@@ -131,6 +131,41 @@
       </template>
     </div>
 
+    {% if quick_actions_catalog %}
+      <div class="dash-pinned-picker dash-quick-actions-picker" data-testid="quick-actions-config-section">
+        <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 8px;">
+          {{ t("dashboard.quick_actions_select_label") }}
+        </div>
+        {% for grp_key, grp_i18n in [
+          ("domains", "dashboard.quick_actions_group_domains"),
+          ("sections", "dashboard.quick_actions_group_sections"),
+          ("actions", "dashboard.quick_actions_group_actions"),
+        ] %}
+          {% set grp_items = quick_actions_catalog | selectattr("group", "equalto", grp_key) | list %}
+          {% if grp_items %}
+            <div style="margin-bottom: 8px;">
+              <div style="font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted, var(--text-secondary)); margin-bottom: 4px;">
+                {{ t(grp_i18n) }}
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                {% for qa in grp_items %}
+                  <label class="wiki-filter-pill" style="cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
+                    <input
+                      type="checkbox"
+                      data-quick-action-checkbox="{{ qa.id }}"
+                      :checked="isQuickActionEnabled('{{ qa.id }}')"
+                      @change="toggleQuickAction('{{ qa.id }}')"
+                    >
+                    <span>{{ qa.label }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
+
     {% if workbench_tools %}
       <div class="dash-pinned-picker">
         <div style="font-size: 0.78rem; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px;">

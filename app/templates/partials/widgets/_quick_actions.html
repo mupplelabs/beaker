@@ -1,45 +1,57 @@
-<!-- 1. Quick Actions Strip (quick_actions) — Compact single-row shortcuts; Omni-Search (⌘K) handles search -->
+<!-- 1. Quick Actions Strip (quick_actions) — Configurable shortcuts; 2-column grid on < 768px -->
+{% set _qa_cfg = w.config if (w is defined and w.config is defined and w.config) else {} %}
+{% set _qa_enabled_ids = _qa_cfg.get("items") if (_qa_cfg is mapping and _qa_cfg.get("items") is iterable and _qa_cfg.get("items") is not string) else default_quick_action_items | default(["electronics", "fasteners", "filament", "literature", "locations", "wiki", "scan_qr", "capture"]) %}
+{% set _qa_catalog = quick_actions_catalog | default([]) %}
+{% set _qa_nav_items = [] %}
+{% set _qa_action_items = [] %}
+{% for _qa in _qa_catalog %}
+  {% if _qa.id in _qa_enabled_ids %}
+    {% if _qa.group == "actions" %}
+      {% set _ = _qa_action_items.append(_qa) %}
+    {% else %}
+      {% set _ = _qa_nav_items.append(_qa) %}
+    {% endif %}
+  {% endif %}
+{% endfor %}
 <section class="panel dash-widget-card dash-quick-actions-card" aria-label="{{ w.name }}">
   <div class="dash-quick-strip" aria-label="{{ t('dashboard.quick_filters_label') }}">
-    <div class="dash-quick-pills">
-      {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
-        <a href="/inventory?domain=electronics" class="btn dash-action-pill">
-          {{ icon("cpu", size=15) }}
-          <span>{{ t("nav.domain_electronics") }}</span>
-        </a>
-      {% endif %}
-      {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
-        <a href="/inventory?domain=fasteners" class="btn dash-action-pill">
-          {{ icon("wrench", size=15) }}
-          <span>{{ t("nav.domain_fasteners") }}</span>
-        </a>
-      {% endif %}
-      <a href="/locations" class="btn dash-action-pill">
-        {{ icon("archive", size=15) }}
-        <span>{{ t("nav.locations") }}</span>
-      </a>
-      <a href="/wiki" class="btn dash-action-pill">
-        {{ icon("book-open", size=15) }}
-        <span>{{ t("nav.wiki") }}</span>
-      </a>
-    </div>
+    {% if _qa_nav_items %}
+      <div class="dash-quick-pills">
+        {% for _qa in _qa_nav_items %}
+          <a href="{{ _qa.href }}" class="btn dash-action-pill" data-quick-action-id="{{ _qa.id }}">
+            {{ icon(_qa.icon, size=15) }}
+            <span>{{ _qa.label }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
 
-    <div class="dash-quick-triggers">
-      <button
-        type="button"
-        id="dashboard-quick-scan-qr-btn"
-        class="btn dash-action-pill"
-        @click="$dispatch('open-qr-modal')"
-      >
-        {{ icon("qr-scan", size=15) }}
-        <span>{{ t("nav.scan_qr") }}</span>
-      </button>
-      {% if can('item:create') %}
-        <a href="/items/capture" class="btn btn-primary dash-action-pill">
-          {{ icon("camera", size=15) }}
-          <span>{{ t("nav.capture_full") }}</span>
-        </a>
-      {% endif %}
-    </div>
+    {% if _qa_action_items %}
+      <div class="dash-quick-triggers">
+        {% for _qa in _qa_action_items %}
+          {% if _qa.id == "scan_qr" %}
+            <button
+              type="button"
+              id="dashboard-quick-scan-qr-btn"
+              class="btn dash-action-pill"
+              data-quick-action-id="scan_qr"
+              @click="$dispatch('open-qr-modal')"
+            >
+              {{ icon(_qa.icon, size=15) }}
+              <span>{{ _qa.label }}</span>
+            </button>
+          {% else %}
+            <a
+              href="{{ _qa.href }}"
+              class="btn {% if _qa.is_primary %}btn-primary {% endif %}dash-action-pill"
+              data-quick-action-id="{{ _qa.id }}"
+            >
+              {{ icon(_qa.icon, size=15) }}
+              <span>{{ _qa.label }}</span>
+            </a>
+          {% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
   </div>
 </section>

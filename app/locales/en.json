@@ -140,6 +140,10 @@
     "restock_all_clear": "All stocked items are above minimum thresholds.",
     "pinned_tools_select_label": "Pinned Tools (for Pinned Workbench Tools widget):",
     "pinned_tools_empty": "No tools pinned yet. Select tools in Customize Dashboard.",
+    "quick_actions_select_label": "Quick Actions (for Quick Actions widget):",
+    "quick_actions_group_domains": "Domains",
+    "quick_actions_group_sections": "Sections",
+    "quick_actions_group_actions": "Actions",
     "widgets": {
       "quick_actions": {
         "name": "Quick Actions",
