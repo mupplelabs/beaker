@@ -68,7 +68,7 @@
     <template x-if="messages.length === 0">
       <div class="assistant-empty-state">
         <div class="assistant-empty-icon">
-          {{ icon("sparkles", size=22) }}
+          {{ icon("bot", size=24) }}
         </div>
         <h3 style="margin: 0; font-size: 0.96rem; color: var(--text-bright);">
           {{ t("assistant.welcome_title") }}
@@ -101,6 +101,11 @@
           msg.status === 'error' ? 'assistant-msg-error' : ''
         ]"
       >
+        <template x-if="msg.role === 'assistant'">
+          <span class="assistant-bot-avatar" aria-hidden="true">
+            {{ icon("bot", size=18) }}
+          </span>
+        </template>
         <div
           class="assistant-msg-bubble"
           :class="{ 'is-error': msg.status === 'error' }"

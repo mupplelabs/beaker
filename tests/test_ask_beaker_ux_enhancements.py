@@ -306,3 +306,54 @@ async def test_ask_beaker_llm_unreachable_zero_offline_hits_returns_system_error
     finally:
         AssistantService.set_test_overrides()
         await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_ask_beaker_robot_icon_asset_and_placement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify the Ask Beaker robot SVG asset, currentColor support, and UI placement."""
+    from app.services.icon_service import render_icon
+
+    repo_root = Path(__file__).resolve().parents[1]
+    svg_path = repo_root / "app" / "static" / "img" / "ask-beaker-robot.svg"
+    assert svg_path.exists()
+    svg_text = svg_path.read_text(encoding="utf-8")
+    assert 'stroke="currentColor"' in svg_text
+    assert 'fill="none"' in svg_text
+    assert "#000000" not in svg_text
+
+    bot_html = str(render_icon("bot", size=18))
+    assert "bkr-icon-bot" in bot_html
+    assert 'stroke="currentColor"' in bot_html
+    assert "bkr-icon-bot" in str(render_icon("robot", size=24))
+
+    css_text = (repo_root / "app" / "static" / "css" / "beaker.css").read_text(encoding="utf-8")
+    assert ".ask-beaker-header-icon" in css_text
+    assert ".assistant-bot-avatar" in css_text
+
+    app, _factory = await _setup_app(tmp_path, monkeypatch, locale="de")
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            login_resp = await client.post(
+                "/auth/login",
+                data={"username": "admin", "password": "adminpass123"},
+                follow_redirects=False,
+            )
+            assert login_resp.status_code in (302, 303)
+
+            asset_resp = await client.get("/static/img/ask-beaker-robot.svg")
+            assert asset_resp.status_code == 200
+            assert 'stroke="currentColor"' in asset_resp.text
+
+            page_resp = await client.get("/inventory")
+            assert page_resp.status_code == 200
+            html = page_resp.text
+
+            assert 'id="topbar-ask-beaker-btn"' in html
+            assert 'id="ask-beaker-drawer-title"' in html
+            assert "ask-beaker-header-icon" in html
+            assert "assistant-bot-avatar" in html
+            assert "bkr-icon-bot" in html
+    finally:
+        await dispose_engine()
