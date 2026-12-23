@@ -1,0 +1,127 @@
+{# Reusable Alpine.js Searchable Combobox Partial
+   Params (via set before include):
+     ss_id, ss_name, ss_label, ss_all_label, ss_search_placeholder,
+     ss_selected_value, ss_options, ss_change_expr, ss_testid #}
+{% set _ss_id = ss_id | default("searchable-select") %}
+{% set _ss_name = ss_name | default("value") %}
+{% set _ss_label = ss_label | default("") %}
+{% set _ss_all_label = ss_all_label | default("All") %}
+{% set _ss_search_ph = ss_search_placeholder | default("Search...") %}
+{% set _ss_sel = (ss_selected_value | string) if (ss_selected_value is defined and ss_selected_value is not none) else "" %}
+{% set _ss_opts = ss_options | default([]) %}
+{% set _ss_testid = ss_testid | default(_ss_id) %}
+
+<div
+  class="ss-root"
+  data-testid="{{ _ss_testid }}"
+  x-data="searchableSelect({
+    initialValue: {{ _ss_sel | tojson | forceescape }},
+    allLabel: {{ _ss_all_label | tojson | forceescape }},
+    options: {{ _ss_opts | tojson | forceescape }}
+  })"
+  @click.outside="close(false)"
+  @beaker-reset-selects.window="clearSelection(false)"
+  {% if ss_change_expr is defined and ss_change_expr %}
+    @ss-change="{{ ss_change_expr }}"
+  {% endif %}
+>
+  <input
+    type="hidden"
+    id="{{ _ss_id }}"
+    name="{{ _ss_name }}"
+    :value="selectedValue"
+  >
+
+  <div class="ss-control">
+    <button
+      type="button"
+      x-ref="triggerBtn"
+      class="ss-trigger"
+      :class="{ 'is-open': open, 'has-value': selectedValue !== '' }"
+      role="combobox"
+      aria-haspopup="listbox"
+      :aria-expanded="open.toString()"
+      aria-controls="{{ _ss_id }}-listbox"
+      aria-label="{{ _ss_label }}"
+      @click="toggle()"
+      @keydown.arrow-down.prevent="openAndMove(1)"
+      @keydown.arrow-up.prevent="openAndMove(-1)"
+      @keydown.enter.prevent="toggle()"
+      @keydown.escape.prevent="close(true)"
+    >
+      <span class="ss-trigger-label" x-text="selectedLabel"></span>
+      <span class="ss-trigger-chevron" aria-hidden="true">{{ icon("chevron-down", size=14) }}</span>
+    </button>
+
+    <button
+      type="button"
+      class="ss-clear-btn"
+      x-show="selectedValue !== ''"
+      x-cloak
+      @click.stop="clearSelection(true)"
+      aria-label="{{ t('inventory_filters.clear_filter') }}"
+      title="{{ t('inventory_filters.clear_filter') }}"
+    >
+      {{ icon("x", size=13) }}
+    </button>
+  </div>
+
+  <div
+    class="ss-popover"
+    x-show="open"
+    x-cloak
+    @keydown.escape.stop.prevent="close(true)"
+  >
+    <div class="ss-search-wrap">
+      <span class="ss-search-icon" aria-hidden="true">{{ icon("search", size=14) }}</span>
+      <input
+        type="search"
+        x-ref="searchInput"
+        x-model="searchQuery"
+        class="ss-search-input"
+        placeholder="{{ _ss_search_ph }}"
+        aria-label="{{ _ss_search_ph }}"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+        @input="activeIndex = 0"
+        @keydown.arrow-down.prevent="moveActive(1)"
+        @keydown.arrow-up.prevent="moveActive(-1)"
+        @keydown.enter.prevent="selectActive()"
+        @keydown.escape.stop.prevent="close(true)"
+      >
+    </div>
+
+    <ul
+      id="{{ _ss_id }}-listbox"
+      x-ref="listbox"
+      class="ss-list"
+      role="listbox"
+      aria-label="{{ _ss_label }}"
+    >
+      <template x-for="(opt, idx) in filteredOptions" :key="opt.value === '' ? '__all__' : opt.value">
+        <li
+          role="option"
+          class="ss-option"
+          :class="{
+            'is-active': idx === activeIndex,
+            'is-selected': opt.value === selectedValue,
+            'is-all-option': opt.value === ''
+          }"
+          :aria-selected="(opt.value === selectedValue).toString()"
+          @mouseenter="activeIndex = idx"
+          @click="choose(opt)"
+          x-text="opt.label"
+        ></li>
+      </template>
+
+      <li
+        class="ss-empty"
+        x-show="filteredOptions.length === 0"
+        x-cloak
+      >
+        {{ t("inventory_filters.no_matching_options") }}
+      </li>
+    </ul>
+  </div>
+</div>

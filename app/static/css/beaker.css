@@ -20649,3 +20649,203 @@ body.kiosk-mode .assistant-chip {
   margin-bottom: 14px;
 }
 
+/* =========================================================================
+   Reusable Searchable Combobox (All Locations / All Categories)
+   ========================================================================= */
+.ss-root {
+  position: relative;
+  inline-size: 100%;
+}
+
+.ss-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ss-trigger {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 38px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.ss-trigger.has-value {
+  padding-inline-end: 30px;
+  border-color: var(--primary);
+  color: var(--text-bright);
+}
+
+.ss-trigger:hover,
+.ss-trigger.is-open {
+  border-color: var(--primary);
+}
+
+.ss-trigger-label {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ss-trigger-chevron {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--text-secondary);
+  transition: transform 0.15s ease;
+}
+
+.ss-trigger.is-open .ss-trigger-chevron {
+  transform: rotate(180deg);
+}
+
+.ss-clear-btn {
+  position: absolute;
+  inset-inline-end: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ss-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-bright);
+}
+
+.ss-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 4px);
+  inset-inline-start: 0;
+  min-inline-size: 100%;
+  inline-size: max(100%, 280px);
+  max-inline-size: min(380px, 92vw);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  z-index: 65;
+  overflow: hidden;
+}
+
+.ss-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ss-search-icon {
+  position: absolute;
+  inset-inline-start: 16px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.ss-search-wrap input[type="search"].ss-search-input {
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 5px 10px;
+  padding-inline-start: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 0.84rem;
+}
+
+.ss-search-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.ss-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-block-size: 240px;
+  overflow-y: auto;
+}
+
+.ss-option {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  color: var(--text);
+  cursor: pointer;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.ss-option.is-all-option {
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+}
+
+.ss-option.is-active,
+.ss-option:hover {
+  background: var(--primary-muted);
+  color: var(--text-bright);
+}
+
+.ss-option.is-selected {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.ss-empty {
+  padding: 10px 12px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+@media (max-width: 767px) {
+  .inventory-facets-sheet .ss-popover {
+    position: static;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    margin-block-start: 6px;
+    box-shadow: none;
+  }
+
+  .inventory-facets-sheet .ss-list {
+    max-block-size: 165px;
+  }
+
+  .ss-trigger {
+    min-block-size: 44px;
+  }
+
+  .ss-option {
+    padding: 9px 10px;
+  }
+}
+
+

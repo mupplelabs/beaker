@@ -1109,6 +1109,68 @@ async def inventory_master_view(
         t_domain,
     )
 
+    if clean_domain == "electronics":
+        quick_filter_pills: list[tuple[str, str]] = [
+            ("", t_domain("inventory.class_all")),
+            ("ic", t_domain("inventory.class_ic")),
+            ("mcu", t_domain("inventory.class_mcu")),
+            ("resistor", t_domain("inventory.class_resistor")),
+            ("capacitor", t_domain("inventory.class_capacitor")),
+            ("transistor", t_domain("inventory.class_transistor")),
+            ("diode", t_domain("inventory.class_diode")),
+            ("board", t_domain("inventory.class_board")),
+            ("connector", t_domain("inventory.class_connector")),
+        ]
+    elif clean_domain == "filament":
+        canonical_mats = ["PLA", "PETG", "ASA", "ABS", "TPU"]
+        seen_mats = {m.lower() for m in canonical_mats}
+        dynamic_mats = list(canonical_mats)
+        fil_rows = (
+            await session.execute(
+                select(Item.attributes).where(
+                    Item.deleted_at.is_(None),
+                    func.lower(Item.plugin_type) == "filament",
+                )
+            )
+        ).scalars().all()
+        for raw_attrs in fil_rows:
+            mat_val = str((raw_attrs or {}).get("material") or "").strip()
+            if mat_val and mat_val.lower() not in seen_mats:
+                seen_mats.add(mat_val.lower())
+                dynamic_mats.append(mat_val)
+        quick_filter_pills = [("", t_domain("inventory_filters.pill_filament_all"))] + [
+            (m.lower(), m) for m in dynamic_mats
+        ]
+    elif clean_domain == "fasteners":
+        quick_filter_pills = [
+            ("", t_domain("inventory_filters.pill_fasteners_all")),
+            ("screws_bolts", t_domain("inventory_filters.pill_fasteners_screws")),
+            ("nuts", t_domain("inventory_filters.pill_fasteners_nuts")),
+            ("washers", t_domain("inventory_filters.pill_fasteners_washers")),
+            ("standoffs_spacers", t_domain("inventory_filters.pill_fasteners_spacers")),
+            ("inserts_rivets", t_domain("inventory_filters.pill_fasteners_inserts")),
+            ("m2", "M2"),
+            ("m3", "M3"),
+            ("m4", "M4"),
+            ("m5", "M5"),
+            ("m6", "M6"),
+        ]
+    else:
+        quick_filter_pills = [
+            ("", t_domain("inventory_filters.pill_literature_all")),
+            ("technical", t_domain("inventory_filters.pill_literature_technical")),
+            ("science", t_domain("inventory_filters.pill_literature_science")),
+            ("music", t_domain("inventory_filters.pill_literature_music")),
+            ("maker", t_domain("inventory_filters.pill_literature_maker")),
+            ("non_fiction", t_domain("inventory_filters.pill_literature_non_fiction")),
+            ("fiction", t_domain("inventory_filters.pill_literature_fiction")),
+            ("on_shelf", t_domain("inventory_filters.pill_literature_on_shelf")),
+            ("lent_out", t_domain("inventory_filters.pill_literature_lent_out")),
+        ]
+    active_filament_tab = (request.query_params.get("tab") or "library").strip().lower()
+    if active_filament_tab not in ("library", "ams", "queue"):
+        active_filament_tab = "library"
+
     bambu_ams_enabled = False
     bambu_cfg = None
     bambu_ams_snapshot = None
@@ -1154,6 +1216,8 @@ async def inventory_master_view(
         active_nav="inventory",
         selected_domain=clean_domain,
         selected_class=clean_class,
+        quick_filter_pills=quick_filter_pills,
+        active_filament_tab=active_filament_tab,
         plugin_table_columns=plugin_table_columns,
         user_names=(await _active_user_names(session)) if clean_domain == "literature" else {},
         items=items,

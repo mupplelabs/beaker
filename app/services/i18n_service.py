@@ -113,8 +113,10 @@ class I18nService:
         loc = self.normalize_locale(locale) or "en"
         base = self._catalogs.get("en", {})
         if loc == "en":
-            return base
-        return self._deep_merge(base, self._catalogs.get(loc, {}))
+            merged = base
+        else:
+            merged = self._deep_merge(base, self._catalogs.get(loc, {}))
+        return {k: v for k, v in merged.items() if k != "inventory_filters"}
 
     def _deep_merge(self, base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
         merged = dict(base)

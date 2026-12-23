@@ -2454,8 +2454,93 @@ class InventoryService:
         return parsed
 
     @staticmethod
-    def _matches_class_filter(item: Item, cat_str: str, class_token: str) -> bool:
+    def _matches_class_filter(
+        item: Item,
+        cat_str: str,
+        class_token: str,
+        *,
+        cat_slug: str = "",
+    ) -> bool:
         attrs = item.attributes or {}
+        item_plugin = (item.plugin_type or "electronics").strip().lower()
+        slug_low = (cat_slug or "").strip().lower()
+
+        if item_plugin == "filament":
+            mat = str(attrs.get("material") or "").strip().lower()
+            mat_label = str(attrs.get("material_label") or "").strip().lower()
+            if mat:
+                mat_tokens = re.split(r"[\s/+,_-]+", f"{mat} {mat_label}")
+                return class_token in mat_tokens or mat.startswith(class_token)
+            if slug_low == f"filament.{class_token}":
+                return True
+            if class_token in ("abs", "asa") and slug_low == "filament.abs_asa":
+                return True
+            if class_token in ("pa", "pc") and slug_low == "filament.engineering":
+                return True
+            return class_token in (cat_str or "").lower()
+
+        if item_plugin == "fasteners":
+            if re.fullmatch(r"m\d+(?:\.\d+)?", class_token):
+                thread_val = str(attrs.get("thread") or "").strip().lower()
+                hay = f"{thread_val} {item.name or ''}".lower()
+                return bool(
+                    re.search(
+                        rf"(?<![a-z0-9]){re.escape(class_token)}(?![0-9.])",
+                        hay,
+                    )
+                )
+            fastener_slug_map = {
+                "screws_bolts": "fasteners.screws_bolts",
+                "nuts": "fasteners.nuts",
+                "washers": "fasteners.washers",
+                "standoffs_spacers": "fasteners.standoffs_spacers",
+                "inserts_rivets": "fasteners.inserts_rivets",
+            }
+            target_slug = fastener_slug_map.get(class_token)
+            if target_slug and (
+                slug_low == target_slug or slug_low.startswith(target_slug + ".")
+            ):
+                return True
+            fastener_terms = {
+                "screws_bolts": ("screw", "bolt", "schraube", "bolzen"),
+                "nuts": ("nut", "mutter", "muttern"),
+                "washers": ("washer", "shim", "unterlegscheibe", "federring", "scheibe"),
+                "standoffs_spacers": ("standoff", "spacer", "abstandsbolzen", "distanz"),
+                "inserts_rivets": ("insert", "rivet", "gewindeeinsatz", "niet"),
+            }.get(class_token, (class_token,))
+            blob = f"{item.name or ''} {item.description or ''} {cat_str or ''}".lower()
+            return any(t in blob for t in fastener_terms)
+
+        if item_plugin == "literature":
+            if class_token == "on_shelf":
+                return item.lent_to_user_id is None
+            if class_token == "lent_out":
+                return item.lent_to_user_id is not None
+            lit_slug_map = {
+                "technical": "literature.technical",
+                "science": "literature.science",
+                "music": "literature.music",
+                "maker": "literature.technical.maker",
+                "non_fiction": "literature.non_fiction",
+                "fiction": "literature.fiction",
+            }
+            target_slug = lit_slug_map.get(class_token)
+            if target_slug:
+                if slug_low == target_slug or slug_low.startswith(target_slug + "."):
+                    return True
+                if slug_low:
+                    return False
+            lit_terms = {
+                "technical": ("technical", "engineering", "fachbuch", "technik"),
+                "science": ("science", "wissenschaft"),
+                "music": ("music", "audio", "musik"),
+                "maker": ("maker", "diy"),
+                "non_fiction": ("non-fiction", "non_fiction", "sachbuch"),
+                "fiction": ("fiction & novels", "belletristik", "roman"),
+            }.get(class_token, (class_token,))
+            blob = f"{cat_str or ''} {item.name or ''}".lower()
+            return any(t in blob for t in lit_terms)
+
         explicit_cls = str(attrs.get("component_class") or "").strip().lower()
         subgroup = str(attrs.get("ic_subgroup") or "").strip().lower()
         if explicit_cls == class_token or subgroup == class_token:
@@ -2499,8 +2584,10 @@ class InventoryService:
         cat_paths_de = await cls.build_category_paths(session, locale="de")
         all_cats = await cls.list_categories(session)
         cat_search_blobs: dict[int, str] = {}
+        cat_slugs: dict[int, str] = {}
         for c in all_cats:
             if c.id is not None:
+                cat_slugs[c.id] = c.slug or ""
                 cat_search_blobs[c.id] = " ".join(
                     [
                         " ".join(cat_paths_en.get(c.id, [])),
@@ -2559,23 +2646,52 @@ class InventoryService:
                 continue
 
             cat_str = " › ".join(cat_paths.get(item.category_id or 0, [])) if item.category_id else ""
+            cat_slug = cat_slugs.get(item.category_id or 0, "")
             cat_bilingual_blob = cat_search_blobs.get(item.category_id or 0, cat_str)
             locs_blob = " ".join(
-                f"{loc.name} {loc.code or ''} {crumb}" for _, loc, crumb in item_stocks
+                f"{loc.name} {loc.code or ''} bkr:loc:{loc.id} {crumb}"
+                for _, loc, crumb in item_stocks
             ).lower()
             if parsed_q.loc_terms and not all(lt in locs_blob for lt in parsed_q.loc_terms):
                 continue
 
             if eff_class_filters and not all(
-                cls._matches_class_filter(item, cat_bilingual_blob, cf) for cf in eff_class_filters
+                cls._matches_class_filter(
+                    item,
+                    cat_bilingual_blob,
+                    cf,
+                    cat_slug=cat_slug,
+                )
+                for cf in eff_class_filters
             ):
                 continue
 
             if parsed_q.free_terms:
+                attrs = item.attributes or {}
                 attrs_blob = " ".join(
                     " ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
-                    for v in (item.attributes or {}).values()
+                    for v in attrs.values()
                 )
+                extra_terms: list[str] = []
+                if item_plugin == "filament":
+                    ams_slot_val = attrs.get("ams_slot")
+                    if ams_slot_val is not None and str(ams_slot_val).strip():
+                        s_val = str(ams_slot_val).strip()
+                        extra_terms.append(f"slot {s_val} ams-{s_val} ams {s_val}")
+                elif item_plugin == "fasteners":
+                    th = str(attrs.get("thread") or "").strip()
+                    ln = str(attrs.get("length") or "").strip()
+                    if ln:
+                        ln_compact = re.sub(r"\s+", "", ln)
+                        extra_terms.append(ln_compact)
+                        if th:
+                            ln_num = re.sub(r"mm$", "", ln_compact, flags=re.IGNORECASE)
+                            extra_terms.append(f"{th}x{ln_num} {th}x{ln_compact}")
+                elif item_plugin == "literature":
+                    isbn_val = str(attrs.get("isbn") or "").strip()
+                    if isbn_val:
+                        extra_terms.append(re.sub(r"[-\s]", "", isbn_val))
+
                 haystack = " ".join(
                     [
                         item.name,
@@ -2585,6 +2701,7 @@ class InventoryService:
                         cat_bilingual_blob,
                         attrs_blob,
                         locs_blob,
+                        *extra_terms,
                     ]
                 ).lower()
                 if not all(term in haystack for term in parsed_q.free_terms):

@@ -1987,6 +1987,7 @@ document.addEventListener("alpine:init", () => {
       if (catEl) catEl.value = "";
       if (lowEl) lowEl.checked = false;
       if (clsEl) clsEl.value = "";
+      window.dispatchEvent(new CustomEvent("beaker-reset-selects"));
       const formEl = this.$refs.filterForm;
       if (formEl) {
         if (window.htmx) {
@@ -2009,6 +2010,141 @@ document.addEventListener("alpine:init", () => {
       this.mobileFiltersOpen = false;
     },
   }));
+
+  // -----------------------------------------------------------------------
+  // Reusable Searchable Combobox Controller (All Locations / All Categories)
+  // -----------------------------------------------------------------------
+  Alpine.data("searchableSelect", (cfg = {}) => {
+    const allLabel = String(cfg.allLabel || "All");
+    const rawOpts = Array.isArray(cfg.options) ? cfg.options : [];
+    const normalizedOpts = [
+      { value: "", label: allLabel, search: allLabel.toLowerCase() },
+      ...rawOpts.map((o) => {
+        const val = String(o.value ?? "");
+        const lbl = String(o.label ?? "");
+        return { value: val, label: lbl, search: lbl.toLowerCase() };
+      }),
+    ];
+    const initVal = String(cfg.initialValue ?? "");
+    return {
+      open: false,
+      searchQuery: "",
+      activeIndex: 0,
+      selectedValue: initVal,
+      options: normalizedOpts,
+
+      get selectedLabel() {
+        const found = this.options.find((o) => o.value === this.selectedValue);
+        return found ? found.label : allLabel;
+      },
+
+      get filteredOptions() {
+        const q = this.searchQuery.trim().toLowerCase();
+        if (!q) return this.options;
+        const tokens = q.split(/\s+/).filter(Boolean);
+        return this.options.filter((o) =>
+          tokens.every((tok) => o.search.includes(tok))
+        );
+      },
+
+      toggle() {
+        if (this.open) {
+          this.close(false);
+        } else {
+          this.openPopover();
+        }
+      },
+
+      openPopover() {
+        this.open = true;
+        this.searchQuery = "";
+        const selIdx = this.options.findIndex((o) => o.value === this.selectedValue);
+        this.activeIndex = selIdx >= 0 ? selIdx : 0;
+        this.$nextTick(() => {
+          const inp = this.$refs.searchInput;
+          if (inp) inp.focus();
+          this._scrollActiveIntoView();
+          const pop = this.$el.querySelector(".ss-popover");
+          if (pop && typeof pop.scrollIntoView === "function") {
+            pop.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          }
+        });
+      },
+
+      openAndMove(delta) {
+        if (!this.open) {
+          this.openPopover();
+        } else {
+          this.moveActive(delta);
+        }
+      },
+
+      close(restoreFocus = false) {
+        if (!this.open) return;
+        this.open = false;
+        this.searchQuery = "";
+        if (restoreFocus) {
+          this.$nextTick(() => this.$refs.triggerBtn?.focus());
+        }
+      },
+
+      moveActive(delta) {
+        const list = this.filteredOptions;
+        if (!list.length) return;
+        const next = (this.activeIndex + delta + list.length) % list.length;
+        this.activeIndex = next;
+        this.$nextTick(() => this._scrollActiveIntoView());
+      },
+
+      _scrollActiveIntoView() {
+        const lb = this.$refs.listbox;
+        if (!lb) return;
+        const activeEl = lb.children[this.activeIndex];
+        if (activeEl && typeof activeEl.scrollIntoView === "function") {
+          activeEl.scrollIntoView({ block: "nearest" });
+        }
+      },
+
+      selectActive() {
+        const list = this.filteredOptions;
+        if (!list.length) return;
+        const opt = list[Math.min(this.activeIndex, list.length - 1)];
+        if (opt) this.choose(opt);
+      },
+
+      choose(opt) {
+        const changed = this.selectedValue !== opt.value;
+        this.selectedValue = opt.value;
+        this.close(true);
+        if (changed) {
+          this._emitAndSubmit();
+        }
+      },
+
+      clearSelection(triggerSubmit = true) {
+        const changed = this.selectedValue !== "";
+        this.selectedValue = "";
+        this.open = false;
+        this.searchQuery = "";
+        if (triggerSubmit && changed) {
+          this._emitAndSubmit();
+        }
+      },
+
+      _emitAndSubmit() {
+        this.$dispatch("ss-change", { value: this.selectedValue });
+        this.$nextTick(() => {
+          const formEl = this.$el.closest("form");
+          if (!formEl) return;
+          if (window.htmx) {
+            window.htmx.trigger(formEl, "submit");
+          } else {
+            formEl.requestSubmit();
+          }
+        });
+      },
+    };
+  });
 
   // -----------------------------------------------------------------------
   // In-Browser QR & Barcode Scanner Modal Controller (BarcodeDetector + WASM)
