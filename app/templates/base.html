@@ -279,7 +279,12 @@
           aria-label="{{ t('nav.capture_tooltip') }}"
           title="{{ t('nav.capture_tooltip') }}"
         >
-          {{ icon("camera", size=18) }}
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="bkr-icon w-4 h-4 shrink-0" aria-hidden="true">
+            <path d="M12 20a8 8 0 1 1 6.7-12.3" />
+            <path d="M12 8v8" />
+            <path d="M8 12h8" />
+            <path d="M19 2v4m-2-2h4" />
+          </svg>
         </a>
       {% endif %}
 
@@ -714,7 +719,12 @@
               title="{{ t('nav.capture_full') }}"
             >
               <span class="sidebar-link-main">
-                {{ icon("capture-viewfinder", size=18, class="w-4 h-4 shrink-0") }}
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class="bkr-icon w-4 h-4 shrink-0" aria-hidden="true">
+                  <path d="M12 20a8 8 0 1 1 6.7-12.3" />
+                  <path d="M12 8v8" />
+                  <path d="M8 12h8" />
+                  <path d="M19 2v4m-2-2h4" />
+                </svg>
                 <span class="sidebar-text">{{ t("nav.capture_full") }}</span>
               </span>
             </a>

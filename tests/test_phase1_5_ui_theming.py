@@ -449,10 +449,12 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
     topbar_left_end = header_html.index('<div\n      class="omni-search-region"')
     assert "Home-Lab Mode" not in header_html[:topbar_left_end]
 
-    # 2. Right header actions are icon-only with title + aria-label tooltips (camera, qr-scan, calculator, user)
+    # 2. Right header actions are icon-only with title + aria-label tooltips (capture plus-sparkle, qr-scan, calculator, user)
     assert "topbar-btn-label" not in header_html
     assert 'id="topbar-capture-btn"' in header_html
-    assert 'data-icon="camera"' in header_html
+    assert 'data-icon="camera"' not in header_html
+    assert 'M12 20a8 8 0 1 1 6.7-12.3' in header_html
+    assert 'M12 20a8 8 0 1 1 6.7-12.3' in sidebar_html
     assert 'id="topbar-scan-qr-btn"' in header_html
     assert 'data-icon="qr-scan"' in header_html
     assert 'id="topbar-tools-btn"' in header_html
