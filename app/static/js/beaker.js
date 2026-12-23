@@ -2505,9 +2505,11 @@ document.addEventListener("alpine:init", () => {
         this.applyAttributes(data.attributes);
         this.f.ean = data.ean;
         const isCatalogHit = ["local_db", "local_cache", "openfilamentdb", "spoolman_community"].includes(data.source);
-        this.setStatus(window.beakerT(
+        const baseStatus = window.beakerT(
           isCatalogHit ? "plugins.filament.capture.ean_found" : "plugins.filament.capture.ean_unknown"
-        ));
+        );
+        const sourceList = Array.isArray(data.sources) && data.sources.length ? data.sources.join(" + ") : (data.source || "");
+        this.setStatus(isCatalogHit && sourceList ? `${baseStatus} (${sourceList})` : baseStatus);
       } catch (_err) {
         this.setStatus(window.beakerT("plugins.filament.capture.lookup_failed"), true);
       }

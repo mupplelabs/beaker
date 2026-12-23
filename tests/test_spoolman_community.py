@@ -255,7 +255,9 @@ def test_spoolman_community_lookup_by_identifiers_and_search(tmp_path: Path) -> 
     assert hits[0]["spool_weight"] == 185.0
 
 
-def test_tier1_tier2_field_level_merge_and_fallback(tmp_path: Path) -> None:
+def test_tier1_tier2_field_level_merge_and_fallback(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """(c)+(d) Field-level merge preserves OFD values, fills gaps, and falls back gracefully."""
     repo_root = _build_mock_repo_tree(tmp_path / "repo")
     sc_db = tmp_path / "spoolman_community.db"
@@ -273,10 +275,13 @@ def test_tier1_tier2_field_level_merge_and_fallback(tmp_path: Path) -> None:
 
     # Tier-1 hit with gaps: OFD temp_bed ("55-65") and filament_name preserved;
     # missing tare_weight_g (185.0) and temp_nozzle ("210-230") filled from SpoolmanDB-Community.
-    merged = svc.lookup_gtin("6974500123456")
+    with caplog.at_level("INFO", logger="plugins.filament.ofd_sqlite"):
+        merged = svc.lookup_gtin("6974500123456")
     assert merged is not None
     assert merged["source"] == "openfilamentdb"
     assert merged["sources"] == ["ofd", "spoolman_community"]
+    assert "sources=['ofd', 'spoolman_community']" in caplog.text
+    assert "merged_fields=['tare_weight_g', 'temp_nozzle']" in caplog.text
     attrs = merged["attributes"]
     assert attrs["filament_name"] == "OFD PLA+ Olive"
     assert attrs["temp_bed"] == "55-65"  # NOT overwritten by SpoolmanDB's "60"

@@ -399,26 +399,47 @@ class FilamentLookupService:
         if not use_community:
             if tier1 is not None:
                 tier1["attributes"].setdefault("diameter_mm", DEFAULT_DIAMETER_MM)
+                logger.info(
+                    "Filament EAN lookup ean=%s source=%s sources=%s merged_fields=[]",
+                    code,
+                    tier1["source"],
+                    tier1["sources"],
+                )
             return tier1
 
         tier2 = self.community_service.lookup_ean(code)
         if tier1 is None:
+            if tier2 is not None:
+                logger.info(
+                    "Filament EAN lookup ean=%s source=%s sources=%s merged_fields=%s",
+                    code,
+                    tier2["source"],
+                    tier2["sources"],
+                    sorted((tier2.get("attributes") or {}).keys()),
+                )
             return tier2
 
+        merged_fields: list[str] = []
         if tier2 is not None:
             t1_attrs = tier1["attributes"]
             t2_attrs = tier2.get("attributes") or {}
-            merged_any = False
             for field in _MERGE_LOOKUP_FIELDS:
                 if _is_empty_value(t1_attrs.get(field)) and not _is_empty_value(t2_attrs.get(field)):
                     t1_attrs[field] = t2_attrs[field]
-                    merged_any = True
+                    merged_fields.append(field)
                     if field == "weight_g":
                         t1_attrs["net_weight_g"] = t2_attrs[field]
-            if merged_any:
+            if merged_fields:
                 tier1["sources"] = ["ofd", "spoolman_community"]
 
         tier1["attributes"].setdefault("diameter_mm", DEFAULT_DIAMETER_MM)
+        logger.info(
+            "Filament EAN lookup ean=%s source=%s sources=%s merged_fields=%s",
+            code,
+            tier1["source"],
+            tier1["sources"],
+            merged_fields,
+        )
         return tier1
 
     def list_manufacturers(
