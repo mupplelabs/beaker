@@ -62,7 +62,7 @@
           {% endif %}
           {% if active_doc.updated_at %}
             <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">
-              · {{ active_doc.updated_at.strftime("%Y-%m-%d %H:%M") }}
+              · <time data-utc="{{ active_doc.updated_at | utc_iso }}" datetime="{{ active_doc.updated_at | utc_iso }}">{{ active_doc.updated_at.strftime("%Y-%m-%d %H:%M") }}</time>
             </span>
           {% endif %}
         </div>

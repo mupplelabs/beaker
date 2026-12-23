@@ -58,7 +58,7 @@
                 <div class="mono muted" style="font-size: 0.8rem;">{{ row.code }}</div>
               </td>
               <td><span class="badge">{{ row.plugin_type }}</span></td>
-              <td class="mono" style="font-size: 0.82rem;">{{ row.deleted_at.strftime("%Y-%m-%d %H:%M") if row.deleted_at else "—" }}</td>
+              <td class="mono" style="font-size: 0.82rem;">{% if row.deleted_at %}<time data-utc="{{ row.deleted_at | utc_iso }}" datetime="{{ row.deleted_at | utc_iso }}">{{ row.deleted_at.strftime("%Y-%m-%d %H:%M") }}</time>{% else %}—{% endif %}</td>
               <td>{{ row.deleted_by_display or row.deleted_by_username or "—" }}</td>
               <td style="text-align: right;">
                 <div style="display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
@@ -130,7 +130,7 @@
         <tbody>
           {% for log in audit_logs %}
             <tr>
-              <td class="mono" style="font-size: 0.82rem;">{{ log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "—" }}</td>
+              <td class="mono" style="font-size: 0.82rem;">{% if log.created_at %}<time data-utc="{{ log.created_at | utc_iso }}" datetime="{{ log.created_at | utc_iso }}" data-utc-seconds="1">{{ log.created_at.strftime("%Y-%m-%d %H:%M:%S") }}</time>{% else %}—{% endif %}</td>
               <td>
                 <span class="badge {% if log.action == 'hard_delete' %}badge-danger{% elif log.action == 'restore' %}badge-emerald{% else %}badge-amber{% endif %}">
                   {{ log.action }}

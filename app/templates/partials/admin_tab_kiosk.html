@@ -23,6 +23,7 @@
   hx-target="#admin-pane-kiosk"
   hx-swap="innerHTML"
   hx-indicator="#kiosk-save-spinner"
+  data-beaker-timezone="{{ app_timezone | default('auto') }}"
 >
   <div class="settings-card-header">
     <div>
@@ -66,6 +67,33 @@
         <option value="de" {% if kiosk_cfg.kiosk_default_locale == "de" %}selected{% endif %}>
           Deutsch (de)
         </option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Row 2b: System Timezone -->
+  <div class="settings-row">
+    <div class="settings-row-info">
+      <label for="system-timezone" class="settings-row-title">{{ t("admin.timezone_label") }}</label>
+      <p class="settings-row-desc">{{ t("admin.timezone_desc") }}</p>
+    </div>
+    <div class="settings-row-control">
+      <select id="system-timezone" name="system_timezone" data-testid="system-timezone-select">
+        <option value="auto" {% if kiosk_cfg.system_timezone == "auto" %}selected{% endif %}>
+          {{ t("admin.timezone_auto") }}
+        </option>
+        {% for tz in timezone_options %}
+          {% if tz != "auto" %}
+            <option value="{{ tz }}" {% if kiosk_cfg.system_timezone == tz %}selected{% endif %}>
+              {{ tz }}
+            </option>
+          {% endif %}
+        {% endfor %}
+        {% if kiosk_cfg.system_timezone not in timezone_options %}
+          <option value="{{ kiosk_cfg.system_timezone }}" selected>
+            {{ kiosk_cfg.system_timezone }}
+          </option>
+        {% endif %}
       </select>
     </div>
   </div>

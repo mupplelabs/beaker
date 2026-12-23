@@ -38,7 +38,7 @@
             </div>
             <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 2px;">
               {{ wp.slug }}.md
-              {% if wp.updated_at %} · {{ wp.updated_at.strftime("%Y-%m-%d") }}{% endif %}
+              {% if wp.updated_at %} · <time data-utc="{{ wp.updated_at | utc_iso }}" datetime="{{ wp.updated_at | utc_iso }}" data-utc-date-only="1">{{ wp.updated_at.strftime("%Y-%m-%d") }}</time>{% endif %}
               {% if wp.tags %}
                 {% for tg in wp.tags[:3] %} · #{{ tg }}{% endfor %}
               {% endif %}

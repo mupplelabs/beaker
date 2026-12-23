@@ -37,6 +37,7 @@ from app.models.entities import (
     WikiPage,
     WikiPageType,
     WikiTargetType,
+    to_utc_iso,
     utcnow,
 )
 
@@ -79,5 +80,6 @@ __all__ = [
     "WikiPage",
     "WikiPageType",
     "WikiTargetType",
+    "to_utc_iso",
     "utcnow",
 ]

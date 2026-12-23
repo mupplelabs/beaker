@@ -1398,17 +1398,92 @@ if (typeof window.matchMedia === "function") {
   }
 }
 
+window.formatBeakerTimestamps = function formatBeakerTimestamps(root) {
+  let tzChanged = false;
+  const tzSyncEl = document.querySelector("[data-beaker-timezone]");
+  if (tzSyncEl) {
+    const nextTz = (tzSyncEl.getAttribute("data-beaker-timezone") || "auto").trim() || "auto";
+    if (document.documentElement && document.documentElement.getAttribute("data-timezone") !== nextTz) {
+      document.documentElement.setAttribute("data-timezone", nextTz);
+      tzChanged = true;
+    }
+    if (window.BEAKER_TIMEZONE !== nextTz) {
+      window.BEAKER_TIMEZONE = nextTz;
+      tzChanged = true;
+    }
+  }
+
+  const scope = tzChanged || !root ? document : root;
+  const docLang = (document.documentElement && document.documentElement.getAttribute("lang")) || "en";
+  const locale = docLang.toLowerCase().startsWith("de") ? "de-DE" : "en-US";
+  const configuredTz = (
+    (document.documentElement && document.documentElement.getAttribute("data-timezone")) ||
+    window.BEAKER_TIMEZONE ||
+    "auto"
+  ).trim();
+  const useExplicitTz = Boolean(configuredTz && configuredTz.toLowerCase() !== "auto");
+
+  const nodes = [];
+  if (scope && typeof scope.matches === "function" && scope.matches("[data-utc], time[datetime]")) {
+    nodes.push(scope);
+  }
+  if (scope && typeof scope.querySelectorAll === "function") {
+    scope.querySelectorAll("[data-utc], time[datetime]").forEach((el) => nodes.push(el));
+  }
+
+  nodes.forEach((el) => {
+    const raw = (el.getAttribute("data-utc") || el.getAttribute("datetime") || "").trim();
+    if (!raw) return;
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return;
+
+    const opts = el.hasAttribute("data-utc-date-only")
+      ? { year: "numeric", month: "2-digit", day: "2-digit" }
+      : el.hasAttribute("data-utc-seconds")
+        ? {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          }
+        : {
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+          };
+    if (useExplicitTz) {
+      opts.timeZone = configuredTz;
+    }
+    try {
+      el.textContent = new Intl.DateTimeFormat(locale, opts).format(dt);
+    } catch (_tzErr) {
+      delete opts.timeZone;
+      el.textContent = new Intl.DateTimeFormat(locale, opts).format(dt);
+    }
+    if (!el.getAttribute("title")) {
+      el.setAttribute("title", raw);
+    }
+  });
+};
+
 document.addEventListener("DOMContentLoaded", () => {
   const mode = document.documentElement.getAttribute("data-theme-mode") || "system";
   window.setBeakerTheme(mode, { persist: false });
+  window.formatBeakerTimestamps(document);
 });
 
-document.addEventListener("htmx:afterSwap", () => {
+document.addEventListener("htmx:afterSwap", (event) => {
   const mode =
     (document.documentElement && document.documentElement.getAttribute("data-theme-mode")) ||
     "system";
   const st = window.resolveBeakerThemeState(mode);
   window.syncBeakerErrorBanners(st.errorStyle);
+  const target = event && event.detail && event.detail.target ? event.detail.target : document;
+  window.formatBeakerTimestamps(target);
 });
 
 window.addEventListener("storage", (event) => {

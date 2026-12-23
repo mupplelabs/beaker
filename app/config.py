@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     data_dir: Path = Field(default=Path("./data"), alias="DATA_DIR")
     database_url: str | None = Field(default=None, alias="DATABASE_URL")
     default_locale: Literal["en", "de"] = Field(default="en", alias="DEFAULT_LOCALE")
+    tz: str = Field(default="", alias="TZ")
 
     # Auth & Kiosk (disabled | local | oidc)
     auth_mode: Literal["disabled", "local", "oidc"] = Field(default="disabled", alias="AUTH_MODE")

@@ -33,7 +33,7 @@
                   </span>
                 {% endif %}
                 {% if pg.updated_at %}
-                  <time class="mono wiki-recent-time" datetime="{{ pg.updated_at.isoformat() }}">
+                  <time class="mono wiki-recent-time" data-utc="{{ pg.updated_at | utc_iso }}" datetime="{{ pg.updated_at | utc_iso }}">
                     {{ pg.updated_at.strftime("%Y-%m-%d %H:%M") }}
                   </time>
                 {% endif %}

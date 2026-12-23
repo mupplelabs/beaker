@@ -806,7 +806,7 @@
                       <div class="drawer-spec-label">last_seen_at</div>
                       <div class="drawer-spec-value">
                         {% if slot_evt and slot_evt.last_seen_at %}
-                          {{ slot_evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}
+                          <time data-utc="{{ slot_evt.last_seen_at | utc_iso }}" datetime="{{ slot_evt.last_seen_at | utc_iso }}">{{ slot_evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}</time>
                         {% else %}
                           —
                         {% endif %}
@@ -984,7 +984,7 @@
                   <div class="drawer-spec-cell">
                     <div class="drawer-spec-label">last_seen_at</div>
                     <div class="drawer-spec-value">
-                      {% if evt.last_seen_at %}{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}{% else %}—{% endif %}
+                      {% if evt.last_seen_at %}<time data-utc="{{ evt.last_seen_at | utc_iso }}" datetime="{{ evt.last_seen_at | utc_iso }}">{{ evt.last_seen_at.strftime('%Y-%m-%d %H:%M') }}</time>{% else %}—{% endif %}
                     </div>
                   </div>
                 </div>

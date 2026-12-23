@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +94,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "label.default_format",
         "kiosk.default_theme",
         "kiosk.default_locale",
+        "system.timezone",
         "kiosk.auto_logout_seconds",
         "kiosk.force_touch_mode",
         "kiosk.rfid_enabled",
@@ -269,6 +271,7 @@ class EffectiveKioskConfig:
     auth_allow_guest: bool = True
     error_banner_style: Literal["standard", "guru"] = "guru"
     wiki_sync_interval_seconds: int = 60
+    system_timezone: str = "auto"
 
 
 @dataclass
@@ -759,6 +762,31 @@ class SettingsService:
             verify_ssl=bool(verify_ssl),
         )
 
+    SYSTEM_TIMEZONE_OPTIONS: tuple[str, ...] = (
+        "auto",
+        "Europe/Berlin",
+        "Europe/Vienna",
+        "Europe/Zurich",
+        "UTC",
+        "America/New_York",
+        "America/Los_Angeles",
+    )
+
+    @classmethod
+    def normalize_timezone(cls, raw: str | None, fallback: str = "auto") -> str:
+        if raw is None:
+            return fallback
+        val = str(raw).strip()
+        if not val or val.lower() == "auto":
+            return "auto"
+        if val.upper() == "UTC":
+            return "UTC"
+        try:
+            ZoneInfo(val)
+            return val
+        except (ZoneInfoNotFoundError, ValueError, KeyError):
+            return fallback
+
     @classmethod
     async def get_effective_kiosk_config(cls, session: AsyncSession) -> EffectiveKioskConfig:
         env = get_settings()
@@ -852,6 +880,20 @@ class SettingsService:
         except (TypeError, ValueError):
             wiki_sync_sec = 60
 
+        raw_env_tz = (env.tz or "").strip()
+        env_tz = (
+            cls.normalize_timezone(raw_env_tz, fallback="Europe/Berlin")
+            if raw_env_tz
+            else "auto"
+        )
+        if "system.timezone" in rows:
+            system_timezone = cls.normalize_timezone(
+                str(rows["system.timezone"].value_json),
+                fallback=env_tz,
+            )
+        else:
+            system_timezone = env_tz
+
         return EffectiveKioskConfig(
             label_default_format=label_fmt,
             kiosk_default_theme=theme,
@@ -862,6 +904,7 @@ class SettingsService:
             auth_allow_guest=bool(auth_allow_guest),
             error_banner_style=error_banner_style,
             wiki_sync_interval_seconds=wiki_sync_sec,
+            system_timezone=system_timezone,
         )
 
     @classmethod
@@ -2086,6 +2129,7 @@ class SettingsService:
                 "label.default_format": kiosk.label_default_format,
                 "kiosk.default_theme": kiosk.kiosk_default_theme,
                 "kiosk.default_locale": kiosk.kiosk_default_locale,
+                "system.timezone": kiosk.system_timezone,
                 "kiosk.auto_logout_seconds": kiosk.kiosk_auto_logout_seconds,
                 "kiosk.force_touch_mode": kiosk.kiosk_force_touch_mode,
                 "kiosk.rfid_enabled": kiosk.kiosk_rfid_enabled,

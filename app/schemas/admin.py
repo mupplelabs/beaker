@@ -39,6 +39,7 @@ class KioskSettingsUpdateRequest(BaseModel):
     kiosk_rfid_enabled: bool | None = None
     auth_allow_guest: bool | None = None
     wiki_sync_interval_seconds: int | None = Field(default=None, ge=0, le=86400)
+    system_timezone: str | None = Field(default=None, max_length=64)
 
 
 class AppearanceSettingsUpdateRequest(BaseModel):

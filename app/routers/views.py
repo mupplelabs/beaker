@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_session
-from app.models import User
+from app.models import User, to_utc_iso
 from app.models import (
     AiUsageLog,
     Category,
@@ -156,6 +156,7 @@ def _serialize_picker_locations(
 
 
 templates.env.filters["qty"] = _format_qty
+templates.env.filters["utc_iso"] = to_utc_iso
 templates.env.globals["icon"] = render_icon
 templates.env.globals["render_svg_icon"] = render_icon
 templates.env.globals["new_guru_code"] = _new_guru_code
@@ -330,6 +331,8 @@ async def _base_context(
         "i18n_json": json.dumps(i18n.get_client_dictionary(locale), ensure_ascii=False),
         "settings": settings,
         "kiosk_cfg": kiosk_cfg,
+        "app_timezone": kiosk_cfg.system_timezone,
+        "timezone_options": SettingsService.SYSTEM_TIMEZONE_OPTIONS,
         "theme_ctx": theme_ctx,
         "user_theme_preference": resolved_user_theme,
         "theme_registry_json": json.dumps(theme_ctx["theme_registry"], ensure_ascii=False),
@@ -5058,6 +5061,7 @@ async def save_kiosk_settings_form(
     label_default_format: str = Form(default="62x29mm"),
     kiosk_default_theme: str | None = Form(default=None),
     kiosk_default_locale: str = Form(default="en"),
+    system_timezone: str = Form(default="auto"),
     kiosk_auto_logout_seconds: int = Form(default=60),
     kiosk_force_touch_mode: str = Form(default=""),
     kiosk_rfid_enabled_present: str = Form(default=""),
@@ -5072,6 +5076,7 @@ async def save_kiosk_settings_form(
     updates: dict[str, Any] = {
         "label.default_format": "a4" if label_default_format.lower() == "a4" else "62x29mm",
         "kiosk.default_locale": "de" if kiosk_default_locale.lower() == "de" else "en",
+        "system.timezone": SettingsService.normalize_timezone(system_timezone, fallback="auto"),
         "kiosk.auto_logout_seconds": max(10, int(kiosk_auto_logout_seconds)),
         "kiosk.force_touch_mode": force_touch_bool,
     }
@@ -6416,7 +6421,7 @@ async def toggle_admin_user_active_form(
     ),
 ) -> Response:
     from urllib.parse import quote
-    from app.models import User
+    from app.models import User, to_utc_iso
 
     target = await session.get(User, user_id)
     if target is None:

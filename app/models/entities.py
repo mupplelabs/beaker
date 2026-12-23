@@ -14,6 +14,26 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def to_utc_iso(value: datetime | str | None) -> str:
+    """Return an unambiguous ISO-8601 UTC string ending with 'Z' (or '' if None)."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return ""
+        try:
+            normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+            value = datetime.fromisoformat(normalized)
+        except ValueError:
+            return raw
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 class RestockStatus(str, Enum):
     OK = "OK"
     NEEDED = "NEEDED"

@@ -113,7 +113,7 @@
           </div>
           <div class="wiki-nav-item-meta mono">
             {% if pg.updated_at %}
-              <span>{{ pg.updated_at.strftime("%Y-%m-%d") }}</span>
+              <time data-utc="{{ pg.updated_at | utc_iso }}" datetime="{{ pg.updated_at | utc_iso }}" data-utc-date-only="1">{{ pg.updated_at.strftime("%Y-%m-%d") }}</time>
             {% endif %}
             {% if pg.tags %}
               · <span>#{{ pg.tags[0] }}{% if (pg.tags | length) > 1 %} +{{ (pg.tags | length) - 1 }}{% endif %}</span>

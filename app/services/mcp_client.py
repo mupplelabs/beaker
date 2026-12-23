@@ -19,7 +19,7 @@ from mcp.client.streamable_http import create_mcp_http_client, streamable_http_c
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import McpServer, utcnow
+from app.models import McpServer, to_utc_iso, utcnow
 from app.services.auth_service import ALL_PERMISSIONS, CurrentUserContext
 from app.services.settings_service import SECRET_MASK
 
@@ -146,10 +146,8 @@ class McpClientService:
             "tools_count": len(tools),
             "last_status": server.last_status or ("disabled" if not server.enabled else "error"),
             "last_error": server.last_error,
-            "last_checked_at": (
-                server.last_checked_at.isoformat() if server.last_checked_at else None
-            ),
-            "updated_at": server.updated_at.isoformat() if server.updated_at else None,
+            "last_checked_at": to_utc_iso(server.last_checked_at) or None,
+            "updated_at": to_utc_iso(server.updated_at) or None,
         }
 
     @staticmethod

@@ -202,7 +202,7 @@
               <span style="color: var(--text-secondary);"> · {{ ev.user }}</span>
             </div>
             <div class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">
-              {{ ev.ts.strftime("%Y-%m-%d %H:%M") if ev.ts else "" }}
+              {% if ev.ts %}<time data-utc="{{ ev.ts | utc_iso }}" datetime="{{ ev.ts | utc_iso }}">{{ ev.ts.strftime("%Y-%m-%d %H:%M") }}</time>{% endif %}
             </div>
           </div>
         {% endfor %}

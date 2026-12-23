@@ -301,7 +301,7 @@
                 {% endif %}
               </td>
               <td class="mono" style="text-align: right;">{{ entry.retry_count }}</td>
-              <td class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">{{ entry.created_at }}</td>
+              <td class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">{% if entry.created_at %}<time data-utc="{{ entry.created_at | utc_iso }}" datetime="{{ entry.created_at | utc_iso }}">{{ entry.created_at }}</time>{% else %}—{% endif %}</td>
               <td style="text-align: right;">
                 {% if entry.status != "sent" %}
                   <form
