@@ -1352,6 +1352,36 @@ async def inventory_master_view(
         )
 
     clear_all_filters_url = f"/inventory?domain={clean_domain}"
+
+    def url_with_params(**updates: Any) -> str:
+        """Preserve active query parameters while updating or removing specific keys."""
+        merged: list[tuple[str, str]] = []
+        seen_keys: set[str] = set()
+        normalized_updates: dict[str, str | None] = {}
+        for k, v in updates.items():
+            key = "class" if k == "class_" else k
+            normalized_updates[key] = None if v in (None, "") else str(v)
+
+        normalized_updates.setdefault("domain", clean_domain)
+
+        for k, v in request.query_params.multi_items():
+            if k == "plugin_type":
+                continue
+            if k in normalized_updates:
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    new_val = normalized_updates[k]
+                    if new_val is not None:
+                        merged.append((k, new_val))
+            elif v != "":
+                merged.append((k, v))
+
+        for k, new_val in normalized_updates.items():
+            if k not in seen_keys and new_val is not None:
+                merged.append((k, new_val))
+
+        return f"/inventory?{urlencode(merged)}"
+
     is_htmx_swap = (
         request.headers.get("HX-Request") == "true"
         and request.headers.get("HX-Target") == "inventory-table-stage"
@@ -1369,6 +1399,7 @@ async def inventory_master_view(
         quick_filter_pills=quick_filter_pills,
         active_filter_chips=active_filter_chips,
         clear_all_filters_url=clear_all_filters_url,
+        url_with_params=url_with_params,
         is_htmx_swap=is_htmx_swap,
         active_filament_tab=active_filament_tab,
         plugin_table_columns=plugin_table_columns,

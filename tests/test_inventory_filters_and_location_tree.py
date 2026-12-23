@@ -260,3 +260,82 @@ async def test_location_dropdown_preserves_preorder_parent_before_children(tree_
         "Dadcave › Wandschrank › Bin R1-C2 (BKR:LOC:304)",
         "Dadcave › Wandschrank › Bin R1-C10 (BKR:LOC:305)",
     ]
+
+
+@pytest.mark.asyncio
+async def test_quick_filter_pills_preserve_existing_query_params_and_oob_swap(tree_env) -> None:
+    client, _session_factory = tree_env
+
+    # (a) Initial GET with location_id, q, low_only, and extra param match_hex
+    r = await client.get(
+        "/inventory?domain=literature&location_id=14&low_only=1&q=dune&match_hex=ff0000"
+    )
+    assert r.status_code == 200
+    html = r.text
+
+    pills_block_m = re.search(
+        r'data-testid="inventory-quick-pills"[\s\S]*?</div>',
+        html,
+    )
+    assert pills_block_m is not None
+    pills_block = pills_block_m.group(0)
+
+    # Clicking Fiction should preserve location_id, low_only, q, match_hex and set class=fiction
+    fiction_m = re.search(
+        r'href="([^"]*class=fiction[^"]*)"',
+        pills_block,
+    )
+    assert fiction_m is not None
+    fiction_url = html_lib.unescape(fiction_m.group(1))
+    qs = parse_qs(urlparse(fiction_url).query)
+    assert qs.get("domain") == ["literature"]
+    assert qs.get("class") == ["fiction"]
+    assert qs.get("location_id") == ["14"]
+    assert qs.get("low_only") == ["1"]
+    assert qs.get("q") == ["dune"]
+    assert qs.get("match_hex") == ["ff0000"]
+
+    # Clicking "All Literature" (first pill) removes class while preserving all other params
+    first_pill_m = re.search(r'<a\s+href="([^"]+)"', pills_block)
+    assert first_pill_m is not None
+    all_url = html_lib.unescape(first_pill_m.group(1))
+    all_qs = parse_qs(urlparse(all_url).query)
+    assert all_qs.get("domain") == ["literature"]
+    assert "class" not in all_qs
+    assert all_qs.get("location_id") == ["14"]
+    assert all_qs.get("low_only") == ["1"]
+    assert all_qs.get("q") == ["dune"]
+    assert all_qs.get("match_hex") == ["ff0000"]
+
+    # HTMX partial swap also OOB-updates #inventory-class-pills with preserved params
+    r_htmx = await client.get(
+        "/inventory?domain=literature&location_id=14&low_only=1&q=dune",
+        headers={"HX-Request": "true", "HX-Target": "inventory-table-stage"},
+    )
+    assert r_htmx.status_code == 200
+    assert 'id="inventory-class-pills"' in r_htmx.text
+    assert 'hx-swap-oob="outerHTML"' in r_htmx.text
+    assert "location_id=14" in r_htmx.text
+
+
+@pytest.mark.asyncio
+async def test_filament_subtabs_render_before_pills_and_search_and_chips_inside_search_card(
+    tree_env,
+) -> None:
+    client, _session_factory = tree_env
+
+    r = await client.get("/inventory?domain=filament&low_only=1")
+    assert r.status_code == 200
+    html = r.text
+
+    # (b) Filaments sub-tabs render before quick pills and search input
+    idx_subtabs = html.index('data-testid="filament-subtabs"')
+    idx_pills = html.index('data-testid="inventory-quick-pills"')
+    idx_search_panel = html.index('class="panel inventory-search-panel"')
+    idx_search_input = html.index('id="inv-search-q"')
+    assert idx_subtabs < idx_pills < idx_search_panel < idx_search_input
+
+    # (c) Active filter chips are rendered inside the inventory-search-panel container
+    panel_end = html.index("</section>", idx_search_panel)
+    idx_active_filters = html.index('data-testid="inventory-active-filters"')
+    assert idx_search_panel < idx_active_filters < panel_end

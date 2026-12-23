@@ -19951,6 +19951,20 @@ body.kiosk-mode .assistant-chip {
   gap: 14px;
 }
 
+.filament-domain-shell {
+  display: flex;
+  flex-direction: column;
+}
+
+.filament-domain-shell > .filament-subtabs {
+  margin-bottom: 14px;
+  align-self: flex-start;
+}
+
+.filament-domain-shell > .inventory-class-pills {
+  align-self: flex-start;
+}
+
 .filament-subtabs {
   display: inline-flex;
   align-items: center;
@@ -20920,19 +20934,23 @@ body.kiosk-mode .assistant-chip {
   }
 }
 
-/* Active Filter Chip Strip below Inventory Search Bar */
+/* Active Filter Chip Strip integrated inside Inventory Search Panel footer */
 .active-filter-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin-block: -8px 14px;
-  padding: 6px 2px;
+  margin-block: 10px 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  min-block-size: 37px;
 }
 
 .active-filter-bar.is-empty {
-  display: none;
+  visibility: hidden;
+  border-top-color: transparent;
+  pointer-events: none;
 }
 
 .active-filter-chips {
@@ -21006,8 +21024,18 @@ body.kiosk-mode .assistant-chip {
 }
 
 @media (max-width: 767px) {
+  .filament-domain-shell > .filament-subtabs {
+    margin-bottom: 10px;
+  }
+
   .active-filter-bar {
-    margin-block: -6px 12px;
+    margin-block: 8px 0;
+    padding: 6px 0 0;
+    min-block-size: 0;
+  }
+
+  .active-filter-bar.is-empty {
+    display: none;
   }
 
   .active-filter-chip {

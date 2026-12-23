@@ -66,20 +66,62 @@
     }
   }"
 >
+  <div class="filament-subtabs" role="tablist" aria-label="Filament views" data-testid="filament-subtabs">
+    <a
+      href="/inventory?domain=filament"
+      role="tab"
+      class="filament-subtab-btn"
+      style="text-decoration: none;"
+      :class="{ 'is-active': filamentTab === 'library' }"
+      :aria-selected="(filamentTab === 'library').toString()"
+      @click.prevent="setFilamentTab('library')"
+      data-testid="filament-subtab-library"
+    >
+      {{ icon("spool", size=15) }}
+      <span>Bibliothek</span>
+    </a>
+
+    {% if bambu_ams_enabled %}
+      <a
+        href="/inventory?domain=filament&tab=ams"
+        role="tab"
+        class="filament-subtab-btn"
+        style="text-decoration: none;"
+        :class="{ 'is-active': filamentTab === 'ams' }"
+        :aria-selected="(filamentTab === 'ams').toString()"
+        @click.prevent="setFilamentTab('ams')"
+        data-testid="filament-subtab-ams"
+      >
+        <span>AMS</span>
+        {% if ams_units %}
+          <span class="filament-subtab-count mono">{{ ams_units | length }}</span>
+        {% endif %}
+      </a>
+
+      <a
+        href="/inventory?domain=filament&tab=queue"
+        role="tab"
+        class="filament-subtab-btn"
+        style="text-decoration: none;"
+        :class="{ 'is-active': filamentTab === 'queue' }"
+        :aria-selected="(filamentTab === 'queue').toString()"
+        @click.prevent="setFilamentTab('queue')"
+        data-testid="filament-subtab-queue"
+      >
+        <span>Queue</span>
+        <span
+          id="filament-queue-badge"
+          class="filament-subtab-badge mono {{ 'is-pending' if ams_pending_events else '' }}"
+          data-testid="filament-queue-badge"
+        >{{ ams_pending_events | length }}</span>
+      </a>
+    {% endif %}
+  </div>
 {% endif %}
 
 <!-- Quick Domain Filter Pills -->
-{% set _pills_aria = t("inventory_filters.pills_label_" ~ selected_domain) %}
-<div class="segmented-pills inventory-class-pills" role="group" aria-label="{{ _pills_aria }}"
-  data-testid="inventory-quick-pills"
-  {% if selected_domain == "filament" %}x-show="filamentTab === 'library'" {% if active_filament_tab in ('ams', 'queue') %}x-cloak style="margin-bottom: 14px; display: none;"{% else %}style="margin-bottom: 14px;"{% endif %}{% else %}style="margin-bottom: 14px;"{% endif %}>
-  {% for cls_key, cls_lbl in quick_filter_pills %}
-  <a href="/inventory?domain={{ selected_domain }}{% if cls_key %}&class={{ cls_key }}{% endif %}{% if selected_color_group %}&color_group={{ selected_color_group }}{% endif %}{% if selected_location_id %}&location_id={{ selected_location_id }}{% endif %}{% if selected_category_id %}&category_id={{ selected_category_id }}{% endif %}{% if low_only %}&low_only=1{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
-    class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}">
-    {{ cls_lbl }}
-  </a>
-  {% endfor %}
-</div>
+{% set is_oob = false %}
+{% include "partials/inventory_class_pills.html" %}
 
 <!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Direct Top Search + Filter (X) Bottom-Sheet) -->
 {% set _search_label = t("inventory_filters.search_label_" ~ selected_domain) %}
@@ -211,67 +253,15 @@
       </div>
     </div>
   </form>
+  {% set is_oob = false %}
+  {% include "partials/inventory_active_filters.html" %}
 </section>
-
-{% set is_oob = false %}
-{% include "partials/inventory_active_filters.html" %}
 
 {% if selected_domain == "filament" %}
   <div
     class="filament-workspace"
     data-testid="filament-workspace"
   >
-    <div class="filament-subtabs" role="tablist" aria-label="Filament views" data-testid="filament-subtabs">
-      <a
-        href="/inventory?domain=filament"
-        role="tab"
-        class="filament-subtab-btn"
-        style="text-decoration: none;"
-        :class="{ 'is-active': filamentTab === 'library' }"
-        :aria-selected="(filamentTab === 'library').toString()"
-        @click.prevent="setFilamentTab('library')"
-        data-testid="filament-subtab-library"
-      >
-        {{ icon("spool", size=15) }}
-        <span>Bibliothek</span>
-      </a>
-
-      {% if bambu_ams_enabled %}
-        <a
-          href="/inventory?domain=filament&tab=ams"
-          role="tab"
-          class="filament-subtab-btn"
-          style="text-decoration: none;"
-          :class="{ 'is-active': filamentTab === 'ams' }"
-          :aria-selected="(filamentTab === 'ams').toString()"
-          @click.prevent="setFilamentTab('ams')"
-          data-testid="filament-subtab-ams"
-        >
-          <span>AMS</span>
-          {% if ams_units %}
-            <span class="filament-subtab-count mono">{{ ams_units | length }}</span>
-          {% endif %}
-        </a>
-
-        <a
-          href="/inventory?domain=filament&tab=queue"
-          role="tab"
-          class="filament-subtab-btn"
-          style="text-decoration: none;"
-          :class="{ 'is-active': filamentTab === 'queue' }"
-          :aria-selected="(filamentTab === 'queue').toString()"
-          @click.prevent="setFilamentTab('queue')"
-          data-testid="filament-subtab-queue"
-        >
-          <span>Queue</span>
-          <span
-            id="filament-queue-badge"
-            class="filament-subtab-badge mono {{ 'is-pending' if ams_pending_events else '' }}"
-            data-testid="filament-queue-badge"
-          >{{ ams_pending_events | length }}</span>
-        </a>
-      {% endif %}
-    </div>
 
     <div
       x-show="filamentTab === 'library'"
