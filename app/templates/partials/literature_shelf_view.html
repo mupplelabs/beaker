@@ -1,0 +1,74 @@
+<div
+  class="lit-shelf-stage"
+  data-testid="literature-shelf-view"
+  x-show="literatureView === 'shelf'"
+  x-cloak
+>
+  {% set _shelf_ns = namespace(order=[], groups={}) %}
+  {% for s in items %}
+    {% set _parts = (s.category_path or "").split(" › ") %}
+    {% set _cat_label = (_parts[1] if (_parts | length) > 1 else (_parts[0] if _parts[0] else t("plugins.literature.shelf_uncategorized"))) | trim %}
+    {% if _cat_label not in _shelf_ns.groups %}
+      {% set _ = _shelf_ns.order.append(_cat_label) %}
+      {% set _ = _shelf_ns.groups.update({_cat_label: []}) %}
+    {% endif %}
+    {% set _ = _shelf_ns.groups[_cat_label].append(s) %}
+  {% endfor %}
+
+  {% for cat_name in _shelf_ns.order %}
+    {% set shelf_items = _shelf_ns.groups[cat_name] %}
+    <section class="lit-shelf-section" data-testid="literature-shelf-section">
+      <header class="lit-shelf-header">
+        <h3 class="lit-shelf-title">{{ cat_name }}</h3>
+        <span class="badge mono">{{ shelf_items | length }}</span>
+      </header>
+
+      <div class="lit-shelf-grid">
+        {% for s in shelf_items %}
+          {% set attrs = s.item.attributes or {} %}
+          {% set _cover = s.item.image_path or s.item.crop_image_path or attrs.get("cover_url") %}
+          {% set _author = attrs.get("author") or "" %}
+          {% set _doc_type = (attrs.get("format") or attrs.get("file_type") or attrs.get("media_type") or ("BOOK" if attrs.get("isbn") else "DOC")) | upper %}
+          <a
+            href="/items/{{ s.item.id }}"
+            class="lit-book-card"
+            data-testid="literature-shelf-card-{{ s.item.id }}"
+            @click.prevent="openItemDrawer({{ s.item.id }})"
+          >
+            <div class="lit-book-cover-wrap">
+              <span class="lit-book-spine" aria-hidden="true"></span>
+              {% if _cover %}
+                <img
+                  src="{{ _cover }}"
+                  alt="{{ s.item.name }}"
+                  class="lit-book-cover-img"
+                  loading="lazy"
+                >
+              {% else %}
+                <div class="lit-book-typo-cover lit-book-typo-theme-{{ s.item.id % 6 }}">
+                  <span class="lit-book-typo-top">{{ _author or cat_name }}</span>
+                  <span class="lit-book-typo-title">{{ s.item.name }}</span>
+                  <span class="lit-book-typo-badge mono">{{ _doc_type }}</span>
+                </div>
+              {% endif %}
+              {% if s.item.lent_to_user_id %}
+                <span
+                  class="lit-book-borrowed-badge"
+                  data-testid="literature-shelf-borrowed-{{ s.item.id }}"
+                >{{ t("plugins.literature.borrowed_badge") }}</span>
+              {% endif %}
+            </div>
+            <div class="lit-book-meta">
+              <div class="lit-book-title">{{ s.item.name }}</div>
+              {% if _author %}
+                <div class="lit-book-author">{{ _author }}</div>
+              {% endif %}
+            </div>
+          </a>
+        {% endfor %}
+      </div>
+
+      <div class="lit-shelf-ledge" aria-hidden="true"></div>
+    </section>
+  {% endfor %}
+</div>

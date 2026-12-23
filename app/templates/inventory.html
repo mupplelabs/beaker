@@ -119,9 +119,58 @@
   </div>
 {% endif %}
 
-<!-- Quick Domain Filter Pills -->
-{% set is_oob = false %}
-{% include "partials/inventory_class_pills.html" %}
+{% if selected_domain == "literature" %}
+<div
+  class="literature-domain-shell"
+  x-data="{
+    literatureView: (function () {
+      try { return localStorage.getItem('beaker_literature_view') === 'shelf' ? 'shelf' : 'list'; }
+      catch (e) { return 'list'; }
+    })(),
+    setLiteratureView(mode) {
+      this.literatureView = (mode === 'shelf' ? 'shelf' : 'list');
+      try { localStorage.setItem('beaker_literature_view', this.literatureView); } catch (e) {}
+    }
+  }"
+>
+  <div class="inventory-literature-toolbar" style="margin-bottom: 14px;">
+    {% set is_oob = false %}
+    {% include "partials/inventory_class_pills.html" %}
+    <div
+      class="lit-view-switch"
+      role="group"
+      aria-label="{{ t('plugins.literature.view_switcher_label') }}"
+      data-testid="literature-view-switch"
+    >
+      <button
+        type="button"
+        class="lit-view-switch-btn"
+        :class="{ 'is-active': literatureView === 'list' }"
+        :aria-pressed="(literatureView === 'list').toString()"
+        @click="setLiteratureView('list')"
+        data-testid="literature-view-list-btn"
+      >
+        {{ icon("list", size=14) }}
+        <span>{{ t("plugins.literature.view_list") }}</span>
+      </button>
+      <button
+        type="button"
+        class="lit-view-switch-btn"
+        :class="{ 'is-active': literatureView === 'shelf' }"
+        :aria-pressed="(literatureView === 'shelf').toString()"
+        @click="setLiteratureView('shelf')"
+        data-testid="literature-view-shelf-btn"
+      >
+        {{ icon("layout-grid", size=14) }}
+        <span>{{ t("plugins.literature.view_shelf") }}</span>
+      </button>
+    </div>
+  </div>
+{% else %}
+  <!-- Quick Domain Filter Pills -->
+  {% set is_oob = false %}
+  {% include "partials/inventory_class_pills.html" %}
+{% endif %}
 
 <!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Direct Top Search + Filter (X) Bottom-Sheet) -->
 {% set _search_label = t("inventory_filters.search_label_" ~ selected_domain) %}
@@ -289,5 +338,6 @@
     hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
     {% include "partials/inventory_table.html" %}
   </section>
+  {% if selected_domain == "literature" %}</div>{% endif %}
 {% endif %}
 {% endblock %}

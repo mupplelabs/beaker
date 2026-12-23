@@ -80,7 +80,7 @@
 {% endif %}
 
 {% if items %}
-  <div class="data-table-wrap">
+  <div class="data-table-wrap"{% if selected_domain == "literature" %} x-show="literatureView === 'list'"{% endif %}>
     <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
       <thead>
         <tr>
@@ -108,6 +108,9 @@
       </tbody>
     </table>
   </div>
+  {% if selected_domain == "literature" %}
+    {% include "partials/literature_shelf_view.html" %}
+  {% endif %}
 {% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) or (selected_match_hex is defined and selected_match_hex) %}
   <div class="empty-state">
     <h2>{{ t("dashboard.empty_no_results_title") }}</h2>

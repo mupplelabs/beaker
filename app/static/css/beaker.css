@@ -21220,3 +21220,279 @@ body.kiosk-mode .assistant-chip {
 
 
 
+
+
+/* =========================================================================
+   Literature Domain: List / Shelf View Switcher & Apple-Books Shelf Grid
+   ========================================================================= */
+.inventory-literature-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.inventory-literature-toolbar > #inventory-class-pills {
+  margin-bottom: 0 !important;
+  flex: 1 1 auto;
+}
+
+.lit-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  margin-left: auto;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.lit-view-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lit-view-switch-btn:hover {
+  color: var(--text-bright);
+}
+
+.lit-view-switch-btn.is-active {
+  background: var(--bg-surface-elevated);
+  color: var(--text-bright);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="light"] .lit-view-switch-btn.is-active {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.lit-shelf-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  padding-top: 4px;
+}
+
+.lit-shelf-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1rem;
+}
+
+.lit-shelf-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-bright);
+  letter-spacing: 0.01em;
+}
+
+.lit-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1.5rem;
+  row-gap: 2rem;
+}
+
+@media (min-width: 640px) {
+  .lit-shelf-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 768px) {
+  .lit-shelf-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .lit-shelf-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .lit-shelf-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+.lit-shelf-ledge {
+  height: 6px;
+  margin-top: 1.25rem;
+  border-bottom: 4px solid var(--border-default);
+  box-shadow: 0 8px 14px -6px rgba(0, 0, 0, 0.38);
+  border-radius: 0 0 2px 2px;
+}
+
+:root[data-theme="light"] .lit-shelf-ledge {
+  box-shadow: 0 8px 14px -6px rgba(15, 23, 42, 0.16);
+}
+
+.lit-book-card {
+  display: flex;
+  flex-direction: column;
+  text-decoration: none;
+  color: inherit;
+  min-width: 0;
+  outline: none;
+}
+
+.lit-book-cover-wrap {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  width: 100%;
+  border-radius: 2px 8px 8px 2px;
+  overflow: hidden;
+  background: var(--bg-surface-elevated);
+  box-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.32), 0 2px 6px -1px rgba(0, 0, 0, 0.18);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+:root[data-theme="light"] .lit-book-cover-wrap {
+  box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.18), 0 2px 6px -1px rgba(15, 23, 42, 0.1);
+}
+
+.lit-book-card:hover .lit-book-cover-wrap,
+.lit-book-card:focus-visible .lit-book-cover-wrap {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 26px -6px rgba(0, 0, 0, 0.42), 0 4px 10px -2px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="light"] .lit-book-card:hover .lit-book-cover-wrap,
+:root[data-theme="light"] .lit-book-card:focus-visible .lit-book-cover-wrap {
+  box-shadow: 0 14px 26px -6px rgba(15, 23, 42, 0.24), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
+}
+
+.lit-book-spine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 10px;
+  z-index: 2;
+  pointer-events: none;
+  border-left: 2px solid rgba(0, 0, 0, 0.22);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(0, 0, 0, 0.22) 38%,
+    rgba(255, 255, 255, 0.08) 70%,
+    transparent 100%
+  );
+}
+
+.lit-book-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lit-book-typo-cover {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 12px 12px 18px;
+  color: #f8fafc;
+  text-align: left;
+  position: relative;
+}
+
+.lit-book-typo-theme-0 { background: linear-gradient(145deg, #2b3a4a 0%, #1b2632 100%); }
+.lit-book-typo-theme-1 { background: linear-gradient(145deg, #2d463e 0%, #1c2e28 100%); }
+.lit-book-typo-theme-2 { background: linear-gradient(145deg, #4a2e38 0%, #2f1b22 100%); }
+.lit-book-typo-theme-3 { background: linear-gradient(145deg, #3c3654 0%, #252138 100%); }
+.lit-book-typo-theme-4 { background: linear-gradient(145deg, #4b3d2b 0%, #2f261b 100%); }
+.lit-book-typo-theme-5 { background: linear-gradient(145deg, #2a434d 0%, #192930 100%); }
+
+.lit-book-typo-top {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.78;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lit-book-typo-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.28;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.lit-book-typo-badge {
+  align-self: flex-start;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.lit-book-borrowed-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.94);
+  color: #18181b;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.lit-book-meta {
+  margin-top: 9px;
+  min-width: 0;
+}
+
+.lit-book-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-bright);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.lit-book-author {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
