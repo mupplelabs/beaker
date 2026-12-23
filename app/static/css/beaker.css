@@ -6176,6 +6176,10 @@ details.inspector-accordion:not([open])::details-content {
   }
 }
 
+.inventory-mobile-domain-strip {
+  display: none;
+}
+
 /* =========================================================================
    Mobile (< 768px) & Tablet (768px–1024px) Responsive Ergonomics (Issue #20)
    ========================================================================= */
@@ -6471,6 +6475,68 @@ details.inspector-accordion:not([open])::details-content {
   .inventory-domain-tablist,
   .inventory-class-pills {
     display: none !important;
+  }
+
+  .inventory-mobile-domain-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+    width: 100%;
+  }
+
+  .inventory-mobile-domain-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .inventory-mobile-domain-pill {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 42px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .inventory-mobile-domain-pill:hover {
+    color: var(--text-bright);
+    background: var(--surface-hover);
+  }
+
+  .inventory-mobile-domain-pill.is-active,
+  .inventory-mobile-domain-pill[aria-current="page"] {
+    background: var(--btn-primary-bg);
+    border-color: var(--btn-primary-border, var(--btn-primary-bg));
+    color: var(--btn-primary-fg);
+  }
+
+  .inventory-mobile-domain-pill .inventory-mobile-domain-count {
+    padding: 1px 6px;
+    font-size: 0.72rem;
+    border-radius: 999px;
+  }
+
+  .inventory-mobile-domain-pill.is-active .inventory-mobile-domain-count,
+  .inventory-mobile-domain-pill[aria-current="page"] .inventory-mobile-domain-count {
+    background: color-mix(in srgb, var(--btn-primary-fg) 18%, transparent);
+    border-color: transparent;
+    color: var(--btn-primary-fg);
   }
 
   .inventory-search-panel {

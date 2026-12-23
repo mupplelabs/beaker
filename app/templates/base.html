@@ -19,7 +19,7 @@
 
   <link id="beaker-favicon" rel="icon" href="{{ theme_ctx.initial_branding.favicon }}">
   <link id="beaker-apple-touch-icon" rel="apple-touch-icon" sizes="180x180" href="{{ theme_ctx.initial_branding.apple_touch_icon }}">
-  <link rel="stylesheet" href="/static/css/beaker.css?v=80">
+  <link rel="stylesheet" href="/static/css/beaker.css?v=82">
   <link
     id="beaker-custom-theme-css"
     rel="stylesheet"
@@ -652,6 +652,7 @@
                   <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
                 </a>
               {% endif %}
+              {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
               <a
                 href="/inventory?domain=filament"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
@@ -662,6 +663,7 @@
                 </span>
                 <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.filament if domain_counts is defined else 0) }}</span>
               </a>
+              {% endif %}
               {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
                 <a
                   href="/inventory?domain=fasteners"
@@ -674,6 +676,7 @@
                   <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
                 </a>
               {% endif %}
+              {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
               <a
                 href="/inventory?domain=literature"
                 class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
@@ -684,6 +687,7 @@
                 </span>
                 <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.literature if domain_counts is defined else 0) }}</span>
               </a>
+              {% endif %}
             </div>
           </div>
 
@@ -1205,8 +1209,25 @@
       <span class="mobile-tab-label">{{ t("nav.dashboard") }}</span>
     </a>
 
+    {% set mobile_inv_domains = [] %}
+    {% for _dom in ('electronics', 'filament', 'fasteners', 'literature') %}
+      {% if (plugin_states is not defined) or plugin_states.get(_dom, true) %}
+        {% set _ = mobile_inv_domains.append(_dom) %}
+      {% endif %}
+    {% endfor %}
+    {% set default_mobile_inv_domain = mobile_inv_domains[0] if mobile_inv_domains else 'electronics' %}
+    {% if selected_domain is defined and selected_domain in mobile_inv_domains %}
+      {% set mobile_inv_domain = selected_domain %}
+      {% set mobile_inv_has_explicit_domain = true %}
+    {% else %}
+      {% set mobile_inv_domain = default_mobile_inv_domain %}
+      {% set mobile_inv_has_explicit_domain = false %}
+    {% endif %}
     <a
-      href="/inventory?domain=electronics"
+      id="mobile-nav-inventory"
+      href="/inventory?domain={{ mobile_inv_domain }}"
+      data-enabled-domains="{{ mobile_inv_domains | join(',') }}"
+      data-has-explicit-domain="{{ '1' if mobile_inv_has_explicit_domain else '0' }}"
       class="mobile-tab-item {% if active_nav == 'inventory' %}is-active{% endif %}"
       {% if active_nav == "inventory" %}aria-current="page"{% endif %}
     >
@@ -1314,5 +1335,41 @@
       </button>
     </div>
   {% endif %}</div>
+  <script>
+    (function () {
+      const STORAGE_KEY = "beaker.lastInventoryDomain";
+      const navLink = document.getElementById("mobile-nav-inventory");
+      if (!navLink) return;
+      const enabled = (navLink.dataset.enabledDomains || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const isValid = (dom) => Boolean(dom) && (enabled.length === 0 || enabled.includes(dom));
+
+      const params = new URLSearchParams(window.location.search);
+      const path = window.location.pathname || "";
+      if (path === "/inventory" || path === "/items") {
+        let currentDomain = (params.get("domain") || params.get("plugin_type") || "").trim().toLowerCase();
+        if (currentDomain === "filaments") currentDomain = "filament";
+        if (currentDomain === "fastener") currentDomain = "fasteners";
+        if (!currentDomain && navLink.dataset.hasExplicitDomain === "1") {
+          const linkUrl = new URL(navLink.href, window.location.origin);
+          currentDomain = (linkUrl.searchParams.get("domain") || "").trim().toLowerCase();
+        }
+        if (isValid(currentDomain)) {
+          try { window.localStorage.setItem(STORAGE_KEY, currentDomain); } catch (_) {}
+        }
+      }
+
+      if (navLink.dataset.hasExplicitDomain !== "1") {
+        try {
+          const saved = (window.localStorage.getItem(STORAGE_KEY) || "").trim().toLowerCase();
+          if (isValid(saved)) {
+            navLink.setAttribute("href", "/inventory?domain=" + encodeURIComponent(saved));
+          }
+        } catch (_) {}
+      }
+    })();
+  </script>
 </body>
 </html>

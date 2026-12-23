@@ -14,6 +14,7 @@
      ========================================================================= -->
 <div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist inventory-domain-tablist"
   style="margin-bottom: 14px;">
+  {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
   <a href="/inventory?domain=electronics" role="tab"
     aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}" class="admin-tab-btn"
     style="text-decoration: none;">
@@ -21,7 +22,9 @@
         t("nav.domain_electronics") }}</span></span>
     <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
   </a>
+  {% endif %}
 
+  {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
   <a href="/inventory?domain=filament" role="tab"
     aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}" class="admin-tab-btn"
     style="text-decoration: none;">
@@ -29,7 +32,9 @@
         t("nav.domain_filaments") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
   </a>
+  {% endif %}
 
+  {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
   <a href="/inventory?domain=fasteners" role="tab"
     aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}" class="admin-tab-btn"
     style="text-decoration: none;">
@@ -37,7 +42,9 @@
         t("nav.domain_fasteners") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
   </a>
+  {% endif %}
 
+  {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
   <a href="/inventory?domain=literature" role="tab"
     aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}" class="admin-tab-btn"
     style="text-decoration: none;">
@@ -45,7 +52,36 @@
         t("nav.domain_literature") }}</span></span>
     <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
   </a>
+  {% endif %}
 </div>
+
+<!-- Mobile Horizontal Scrollable Domain Pill Strip (< 768px) -->
+<nav
+  aria-label="{{ t('inventory.tablist_label') }}"
+  class="inventory-mobile-domain-strip"
+  data-testid="inventory-mobile-domain-strip"
+>
+  {% set mobile_domain_items = [
+    ("electronics", "cpu", t("nav.domain_electronics")),
+    ("filament", "spool", t("nav.domain_filaments")),
+    ("fasteners", "wrench", t("nav.domain_fasteners")),
+    ("literature", "book-open", t("nav.domain_literature")),
+  ] %}
+  {% for dom_key, dom_icon, dom_label in mobile_domain_items %}
+    {% if (plugin_states is not defined) or plugin_states.get(dom_key, true) %}
+      <a
+        href="/inventory?domain={{ dom_key }}"
+        class="inventory-mobile-domain-pill {% if selected_domain == dom_key %}is-active{% endif %}"
+        {% if selected_domain == dom_key %}aria-current="page"{% endif %}
+        data-domain="{{ dom_key }}"
+      >
+        {{ icon(dom_icon, size=15) }}
+        <span>{{ dom_label }}</span>
+        <span class="badge mono inventory-mobile-domain-count">{{ domain_counts.get(dom_key, 0) }}</span>
+      </a>
+    {% endif %}
+  {% endfor %}
+</nav>
 
 {% if selected_domain == "filament" %}
 <div

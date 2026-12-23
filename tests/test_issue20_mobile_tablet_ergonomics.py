@@ -8,7 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from app.config import get_settings
 from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.main import create_app
-from app.services import AiJobService, AuthService, InventoryService
+from app.services import AiJobService, AuthService, InventoryService, SettingsService
 
 
 @pytest.fixture()
@@ -209,3 +209,33 @@ async def test_issue20_mobile_bottom_nav_search_overlay_cards_and_admin_kiosk_mo
     js = (await client.get("/static/js/beaker.js")).text
     assert "window.enhanceBeakerAlertBanners" in js
     assert "window.dismissBeakerAlertBanner" in js
+
+
+async def test_mobile_inventory_domain_strip_and_bottom_nav_persistence(client: AsyncClient) -> None:
+    # 1. All 4 active domains appear in mobile strip with no global "all" tab
+    lit_resp = await client.get("/inventory?domain=literature")
+    assert lit_resp.status_code == 200
+    lit_html = lit_resp.text
+    assert 'data-testid="inventory-mobile-domain-strip"' in lit_html
+    assert 'href="/inventory?domain=all"' not in lit_html
+    for dom in ("electronics", "filament", "fasteners", "literature"):
+        assert f'data-domain="{dom}"' in lit_html
+
+    # Active domain is marked with aria-current="page" and is-active; bottom nav preserves active domain
+    assert 'class="inventory-mobile-domain-pill is-active"\n        aria-current="page"\n        data-domain="literature"' in lit_html
+    assert 'id="mobile-nav-inventory"\n      href="/inventory?domain=literature"' in lit_html
+    assert 'data-has-explicit-domain="1"' in lit_html
+
+    # 2. Disabling a plugin in SettingsService hides it from both mobile strip and desktop tabs
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await SettingsService.set_plugin_enabled(session, domain="fasteners", enabled=False)
+
+    fil_resp = await client.get("/inventory?domain=filament")
+    assert fil_resp.status_code == 200
+    fil_html = fil_resp.text
+    assert 'data-domain="fasteners"' not in fil_html
+    assert 'href="/inventory?domain=fasteners"' not in fil_html
+    assert 'data-enabled-domains="electronics,filament,literature"' in fil_html
+    assert 'id="mobile-nav-inventory"\n      href="/inventory?domain=filament"' in fil_html
+    assert 'data-testid="filament-subtabs"' in fil_html
