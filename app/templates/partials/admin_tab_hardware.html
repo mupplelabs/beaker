@@ -159,104 +159,325 @@
   </div>
 </section>
 
-<!-- Bambu Lab AMS / RFID Spool Sync (#17) -->
+<!-- Bambu Lab AMS / RFID Spool Sync (#17, #28 Multi-Printer) -->
 {% if bambu_cfg is defined %}
-<form
-  class="settings-card"
-  action="/admin/settings/bambu"
-  method="POST"
-  hx-post="/admin/settings/bambu"
-  hx-target="#admin-pane-hardware"
-  hx-swap="innerHTML"
->
+<div class="settings-card" x-data="{ showAddPrinter: false, editingPrinterId: '' }" data-testid="bambu-multi-printer-card">
   <div class="settings-card-header">
     <div>
       <h2 class="settings-card-title">
         {{ icon("spool", size=17) }}
         <span>Bambu Lab AMS &amp; RFID Spool Sync</span>
       </h2>
-      <p class="settings-card-subtitle">Optional LAN MQTT reader matching AMS trays (Slots 1–4) by RFID UID or material/color metadata and deducting filament usage.</p>
+      <p class="settings-card-subtitle">Sequential LAN MQTT reader across configured printers (TLS port 8883, user <code>bblp</code>). Matches AMS trays by RFID UID or material/color metadata.</p>
     </div>
     <span class="badge {{ 'badge-ok' if bambu_cfg.enabled else 'mono' }}">
-      {{ 'ENABLED' if bambu_cfg.enabled else 'DISABLED' }}
+      {{ bambu_cfg.active_printers_count }} ACTIVE / {{ bambu_cfg.printers_count }} TOTAL
     </span>
   </div>
 
-  <div class="settings-row">
-    <div class="settings-row-info">
-      <label for="bambu-enabled" class="settings-row-title">Enable Bambu Lab MQTT Sync</label>
-      <p class="settings-row-desc">Opt-in (disabled by default). Connects over LAN MQTT (TLS port 8883, user <code>bblp</code>).</p>
+  <!-- Global Polling Settings -->
+  <form
+    action="/admin/settings/bambu/polling"
+    method="POST"
+    hx-post="/admin/settings/bambu/polling"
+    hx-target="#admin-pane-hardware"
+    hx-swap="innerHTML"
+  >
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="bambu-poll-interval" class="settings-row-title">Central Polling Interval (Seconds)</label>
+        <p class="settings-row-desc">Active printers are polled sequentially one after another. Minimum 15s; changes apply immediately without restart.</p>
+      </div>
+      <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+        <input
+          type="number"
+          id="bambu-poll-interval"
+          name="poll_interval_seconds"
+          min="15"
+          max="86400"
+          class="mono"
+          value="{{ bambu_cfg.poll_interval_seconds }}"
+          style="max-inline-size: 110px;"
+        >
+        <span style="font-size: 0.82rem; color: var(--text-secondary);">sec</span>
+      </div>
     </div>
-    <div class="settings-row-control">
-      <input type="checkbox" id="bambu-enabled" name="enabled" value="true" {% if bambu_cfg.enabled %}checked{% endif %}>
-    </div>
-  </div>
 
-  <div class="settings-row">
-    <div class="settings-row-info">
-      <label for="bambu-host" class="settings-row-title">Printer Host / Port / TLS</label>
-      <p class="settings-row-desc">Printer LAN IP or hostname and MQTT port (8883 TLS default).</p>
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <label for="bambu-unknown-spool-mode" class="settings-row-title">Unknown Spool Handling</label>
+        <p class="settings-row-desc">Choose whether unrecognized AMS spools wait in the review queue or are auto-created as unverified filament items.</p>
+      </div>
+      <div class="settings-row-control">
+        <select id="bambu-unknown-spool-mode" name="unknown_spool_mode" style="max-inline-size: 260px;">
+          <option value="review_queue" {% if bambu_cfg.unknown_spool_mode != 'auto_create' %}selected{% endif %}>
+            review_queue (Default · Human-in-the-Loop)
+          </option>
+          <option value="auto_create" {% if bambu_cfg.unknown_spool_mode == 'auto_create' %}selected{% endif %}>
+            auto_create (Opt-in · Unverified Spool)
+          </option>
+        </select>
+      </div>
     </div>
-    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
-      <input type="text" id="bambu-host" name="host" class="mono" value="{{ bambu_cfg.host }}" placeholder="192.168.1.90" autocomplete="off" style="max-inline-size: 180px;">
-      <input type="number" id="bambu-port" name="port" min="1" max="65535" class="mono" value="{{ bambu_cfg.port }}" style="max-inline-size: 96px;" aria-label="Bambu MQTT Port">
-      <input type="hidden" name="tls_present" value="1">
-      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
-        <input type="checkbox" name="tls" value="true" {% if bambu_cfg.tls %}checked{% endif %}>
-        <span>TLS</span>
-      </label>
-    </div>
-  </div>
 
-  <div class="settings-row">
-    <div class="settings-row-info">
-      <label for="bambu-serial" class="settings-row-title">Printer Serial &amp; LAN Access Code</label>
-      <p class="settings-row-desc">Subscribes to <code>device/&lt;serial&gt;/report</code>. Access code is stored masked.</p>
+    <div class="settings-card-footer" style="gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; margin-bottom: 14px;">
+      <button type="submit" id="save-bambu-polling-btn" class="btn btn-primary btn-sm">
+        {{ icon("check", size=15) }}
+        <span>Save Bambu Settings</span>
+      </button>
+      <button
+        type="button"
+        id="bambu-poll-all-btn"
+        class="btn btn-sm"
+        hx-post="/admin/integrations/bambu/sync-all"
+        hx-target="#admin-pane-hardware"
+        hx-swap="innerHTML"
+        {% if bambu_cfg.active_printers_count == 0 %}disabled{% endif %}
+      >
+        {{ icon("refresh", size=15) }}
+        <span>Poll All Active Printers Now</span>
+      </button>
+      <button
+        type="button"
+        id="bambu-add-printer-toggle-btn"
+        class="btn btn-sm"
+        @click="showAddPrinter = !showAddPrinter; editingPrinterId = ''"
+      >
+        {{ icon("plus", size=15) }}
+        <span>+ Add Printer</span>
+      </button>
+      <a href="/items/capture?domain=filament&tab=ams" class="btn btn-sm">
+        {{ icon("spool", size=15) }}
+        <span>AMS Overview &amp; Queue</span>
+        {% if ams_pending_events %}
+          <span class="badge badge-warn">{{ ams_pending_events | length }}</span>
+        {% endif %}
+      </a>
     </div>
-    <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
-      <input type="text" id="bambu-serial" name="serial" class="mono" value="{{ bambu_cfg.serial }}" placeholder="01P00A..." autocomplete="off" style="max-inline-size: 180px;">
-      <input type="text" id="bambu-printer-name" name="printer_name" value="{{ bambu_cfg.printer_name }}" placeholder="Printer Name (optional)" autocomplete="off" style="max-inline-size: 160px;" aria-label="Bambu Printer Name">
-      <input type="password" id="bambu-access-code" name="access_code" class="mono" value="{{ bambu_cfg.masked_access_code }}" placeholder="Access Code" autocomplete="new-password" style="max-inline-size: 160px;" aria-label="Bambu Access Code">
-      {% if bambu_cfg.has_access_code %}
-        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: var(--text-secondary);">
-          <input type="checkbox" name="clear_access_code" value="true">
-          <span>Clear</span>
+  </form>
+
+  <!-- Add Printer Form -->
+  <form
+    x-show="showAddPrinter"
+    x-cloak
+    action="/admin/integrations/bambu/printers"
+    method="POST"
+    hx-post="/admin/integrations/bambu/printers"
+    hx-target="#admin-pane-hardware"
+    hx-swap="innerHTML"
+    style="padding: 14px; margin-bottom: 14px; border: 1px solid var(--border-subtle); border-radius: 10px; background: var(--surface-sunken, rgba(255,255,255,0.03));"
+    data-testid="bambu-add-printer-form"
+  >
+    <div style="font-weight: 600; font-size: 0.9rem; margin-bottom: 10px;">Add Bambu Lab Printer</div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;">
+      <div>
+        <label for="new-bambu-name" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Display Name</label>
+        <input type="text" id="new-bambu-name" name="name" placeholder="X1C-Workbench" required autocomplete="off">
+      </div>
+      <div>
+        <label for="new-bambu-host" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Host / IP</label>
+        <input type="text" id="new-bambu-host" name="host" class="mono" placeholder="192.168.1.90" required autocomplete="off">
+      </div>
+      <div>
+        <label for="new-bambu-port" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">MQTT Port</label>
+        <input type="number" id="new-bambu-port" name="port" class="mono" value="8883" min="1" max="65535">
+      </div>
+      <div>
+        <label for="new-bambu-serial" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Serial Number</label>
+        <input type="text" id="new-bambu-serial" name="serial_number" class="mono" placeholder="01P00A..." required autocomplete="off">
+      </div>
+      <div>
+        <label for="new-bambu-access-code" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">LAN Access Code</label>
+        <input type="password" id="new-bambu-access-code" name="access_code" class="mono" placeholder="Access Code" autocomplete="new-password">
+      </div>
+      <div style="display: flex; align-items: flex-end; gap: 14px; padding-bottom: 6px;">
+        <input type="hidden" name="tls_present" value="1">
+        <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+          <input type="checkbox" name="tls" value="true" checked>
+          <span>TLS</span>
         </label>
-      {% endif %}
+        <input type="hidden" name="enabled_present" value="1">
+        <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+          <input type="checkbox" name="enabled" value="true" checked>
+          <span>Enabled</span>
+        </label>
+      </div>
     </div>
-  </div>
+    <div style="display: flex; gap: 8px; margin-top: 12px;">
+      <button type="submit" class="btn btn-primary btn-sm">Save Printer</button>
+      <button type="button" class="btn btn-sm" @click="showAddPrinter = false">Cancel</button>
+    </div>
+  </form>
 
-  <div class="settings-row">
-    <div class="settings-row-info">
-      <label for="bambu-unknown-spool-mode" class="settings-row-title">Unknown Spool Handling</label>
-      <p class="settings-row-desc">Choose whether unrecognized AMS spools wait in the review queue or are auto-created as unverified filament items.</p>
+  <!-- Configured Printers List -->
+  {% if bambu_printers is defined and bambu_printers %}
+    <div style="overflow-x: auto;">
+      <table class="data-table" style="width: 100%; border-collapse: collapse; font-size: 0.85rem;" data-testid="bambu-printers-table">
+        <thead>
+          <tr style="text-align: left; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary);">
+            <th style="padding: 8px 6px;">Printer</th>
+            <th style="padding: 8px 6px;">Host &amp; Serial</th>
+            <th style="padding: 8px 6px;">Status &amp; Last Sync</th>
+            <th style="padding: 8px 6px; text-align: right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in bambu_printers %}
+            <tr style="border-bottom: 1px solid var(--border-subtle);" data-testid="bambu-printer-row-{{ p.printer_id }}">
+              <td style="padding: 10px 6px; vertical-align: middle;">
+                <div style="font-weight: 600;">{{ p.name }}</div>
+                <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary);">ID: {{ p.printer_id }}</div>
+              </td>
+              <td style="padding: 10px 6px; vertical-align: middle;">
+                <div class="mono" style="font-size: 0.8rem;">{{ p.host }}:{{ p.port }}{% if p.tls %} · TLS{% endif %}</div>
+                <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary);">S/N: {{ p.serial_number }}</div>
+              </td>
+              <td style="padding: 10px 6px; vertical-align: middle;">
+                {% if not p.enabled %}
+                  <span class="badge mono">Disabled</span>
+                {% elif p.last_status == 'ok' %}
+                  <span class="badge badge-ok">Active</span>
+                {% elif p.last_status == 'error' %}
+                  <span class="badge badge-danger" title="{{ p.last_error or 'Polling error' }}">Error</span>
+                {% elif p.last_status == 'offline' %}
+                  <span class="badge badge-warn" title="{{ p.last_error or 'Printer offline' }}">Offline</span>
+                {% else %}
+                  <span class="badge badge-ok">Active</span>
+                {% endif %}
+                <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary); margin-top: 3px;">
+                  {% if p.last_synced_at %}
+                    {{ p.last_synced_at.strftime('%Y-%m-%d %H:%M') }}
+                  {% else %}
+                    Never synced
+                  {% endif %}
+                </div>
+                {% if p.last_error and p.enabled %}
+                  <div style="font-size: 0.72rem; color: var(--danger, #ef4444); max-inline-size: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="{{ p.last_error }}">
+                    {{ p.last_error }}
+                  </div>
+                {% endif %}
+              </td>
+              <td style="padding: 10px 6px; vertical-align: middle; text-align: right;">
+                <div style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end;">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    hx-post="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}/toggle"
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                    data-testid="bambu-toggle-{{ p.printer_id }}"
+                  >
+                    {{ 'Disable' if p.enabled else 'Enable' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    @click="editingPrinterId = (editingPrinterId === '{{ p.printer_id }}' ? '' : '{{ p.printer_id }}'); showAddPrinter = false"
+                    data-testid="bambu-edit-{{ p.printer_id }}"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    hx-post="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}/sync"
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                    {% if not p.enabled %}disabled{% endif %}
+                    data-testid="bambu-sync-{{ p.printer_id }}"
+                  >
+                    Poll Now
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    style="color: var(--danger, #ef4444);"
+                    hx-post="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}/delete"
+                    hx-confirm="Delete printer '{{ p.name }}'? Linked spools and AMS queue events will remain untouched."
+                    hx-target="#admin-pane-hardware"
+                    hx-swap="innerHTML"
+                    data-testid="bambu-delete-{{ p.printer_id }}"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <!-- Inline Edit Row -->
+            <tr x-show="editingPrinterId === '{{ p.printer_id }}'" x-cloak>
+              <td colspan="4" style="padding: 12px; background: var(--surface-sunken, rgba(255,255,255,0.03)); border-bottom: 1px solid var(--border-subtle);">
+                <form
+                  action="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}"
+                  method="POST"
+                  hx-post="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}"
+                  hx-target="#admin-pane-hardware"
+                  hx-swap="innerHTML"
+                  data-testid="bambu-edit-form-{{ p.printer_id }}"
+                >
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
+                    <div>
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Display Name</label>
+                      <input type="text" name="name" value="{{ p.name }}" required autocomplete="off">
+                    </div>
+                    <div>
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Host / IP</label>
+                      <input type="text" name="host" class="mono" value="{{ p.host }}" required autocomplete="off">
+                    </div>
+                    <div>
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">MQTT Port</label>
+                      <input type="number" name="port" class="mono" value="{{ p.port }}" min="1" max="65535">
+                    </div>
+                    <div>
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Serial Number</label>
+                      <input type="text" name="serial_number" class="mono" value="{{ p.serial_number }}" required autocomplete="off">
+                    </div>
+                    <div>
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Access Code</label>
+                      <input
+                        type="password"
+                        name="access_code"
+                        class="mono"
+                        value=""
+                        placeholder="{{ 'Leave empty to keep existing' if p.has_access_code else 'Access Code' }}"
+                        autocomplete="new-password"
+                      >
+                    </div>
+                    <div style="display: flex; align-items: flex-end; gap: 12px; padding-bottom: 6px; flex-wrap: wrap;">
+                      <input type="hidden" name="tls_present" value="1">
+                      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+                        <input type="checkbox" name="tls" value="true" {% if p.tls %}checked{% endif %}>
+                        <span>TLS</span>
+                      </label>
+                      <input type="hidden" name="enabled_present" value="1">
+                      <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.82rem;">
+                        <input type="checkbox" name="enabled" value="true" {% if p.enabled %}checked{% endif %}>
+                        <span>Enabled</span>
+                      </label>
+                      {% if p.has_access_code %}
+                        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem; color: var(--text-secondary);">
+                          <input type="checkbox" name="clear_access_code" value="true">
+                          <span>Clear Code</span>
+                        </label>
+                      {% endif %}
+                    </div>
+                  </div>
+                  <div style="display: flex; gap: 8px; margin-top: 10px;">
+                    <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+                    <button type="button" class="btn btn-sm" @click="editingPrinterId = ''">Cancel</button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <div class="settings-row-control">
-      <select id="bambu-unknown-spool-mode" name="unknown_spool_mode" style="max-inline-size: 260px;">
-        <option value="review_queue" {% if bambu_cfg.unknown_spool_mode != 'auto_create' %}selected{% endif %}>
-          review_queue (Default · Human-in-the-Loop)
-        </option>
-        <option value="auto_create" {% if bambu_cfg.unknown_spool_mode == 'auto_create' %}selected{% endif %}>
-          auto_create (Opt-in · Unverified Spool)
-        </option>
-      </select>
-    </div>
-  </div>
-
-  <div class="settings-card-footer" style="gap: 10px; flex-wrap: wrap;">
-    <button type="submit" id="save-bambu-settings-btn" class="btn btn-primary">
-      {{ icon("check", size=16) }}
-      <span>Save Bambu Settings</span>
-    </button>
-    <a href="/items/capture?domain=filament&tab=ams" class="btn">
-      {{ icon("spool", size=15) }}
-      <span>AMS Overview &amp; Queue</span>
-      {% if ams_pending_events %}
-        <span class="badge badge-warn">{{ ams_pending_events | length }}</span>
-      {% endif %}
-    </a>
-  </div>
-</form>
+  {% else %}
+    <p style="font-size: 0.85rem; color: var(--text-secondary); margin: 4px 0 0;">
+      No Bambu Lab printers configured yet. Click <strong>+ Add Printer</strong> to add your first printer.
+    </p>
+  {% endif %}
+</div>
 {% endif %}
 
 <!-- Home Assistant MQTT & Webhooks (#17) -->

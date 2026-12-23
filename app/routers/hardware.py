@@ -196,10 +196,277 @@ async def save_bambu_settings(
         unknown_spool_mode=unknown_spool_mode,
         user_id=current_user.id,
     )
+    BambuService.notify_poll_settings_changed()
     if _wants_html(request):
         ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
         return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
     return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/settings/bambu/polling")
+async def save_bambu_polling_settings(
+    request: Request,
+    poll_interval_seconds: str = Form(default="60"),
+    unknown_spool_mode: str = Form(default="review_queue"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    try:
+        saved_interval = await SettingsService.save_bambu_poll_settings(
+            session,
+            poll_interval_seconds=poll_interval_seconds,
+            unknown_spool_mode=unknown_spool_mode,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu Polling: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx, status_code=422)
+        return JSONResponse(status_code=422, content={"ok": False, "detail": str(exc)})
+
+    BambuService.notify_poll_settings_changed()
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        return JSONResponse(content={"ok": True, "poll_interval_seconds": saved_interval})
+    return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/integrations/bambu/printers")
+async def create_bambu_printer_route(
+    request: Request,
+    name: str = Form(default=""),
+    host: str = Form(default=""),
+    port: int = Form(default=8883),
+    serial_number: str = Form(default=""),
+    access_code: str = Form(default=""),
+    tls: str = Form(default=""),
+    tls_present: str = Form(default=""),
+    enabled: str = Form(default=""),
+    enabled_present: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    use_tls = _as_bool(tls) if tls_present else True
+    is_enabled = _as_bool(enabled) if enabled_present else (_as_bool(enabled) if enabled else True)
+    try:
+        printer = await SettingsService.create_bambu_printer(
+            session,
+            name=name,
+            host=host,
+            port=port,
+            serial_number=serial_number,
+            access_code=access_code,
+            tls=use_tls,
+            enabled=is_enabled,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu Printer: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx, status_code=422)
+        return JSONResponse(status_code=422, content={"ok": False, "detail": str(exc)})
+
+    BambuService.notify_poll_settings_changed()
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        view = SettingsService._printer_to_view(printer)
+        return JSONResponse(
+            content={
+                "ok": True,
+                "printer": {
+                    "id": view.id,
+                    "printer_id": view.printer_id,
+                    "name": view.name,
+                    "host": view.host,
+                    "port": view.port,
+                    "tls": view.tls,
+                    "serial_number": view.serial_number,
+                    "has_access_code": view.has_access_code,
+                    "enabled": view.enabled,
+                },
+            }
+        )
+    return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/integrations/bambu/printers/{printer_id}")
+async def update_bambu_printer_route(
+    printer_id: str,
+    request: Request,
+    name: str = Form(default=""),
+    host: str = Form(default=""),
+    port: int = Form(default=8883),
+    serial_number: str = Form(default=""),
+    access_code: str = Form(default=""),
+    clear_access_code: str = Form(default=""),
+    tls: str = Form(default=""),
+    tls_present: str = Form(default=""),
+    enabled: str = Form(default=""),
+    enabled_present: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    use_tls = _as_bool(tls) if tls_present else True
+    next_enabled: bool | None = _as_bool(enabled) if enabled_present else (_as_bool(enabled) if enabled else None)
+    try:
+        printer = await SettingsService.update_bambu_printer(
+            session,
+            printer_id,
+            name=name,
+            host=host,
+            port=port,
+            serial_number=serial_number,
+            access_code=access_code if access_code else None,
+            clear_access_code=_as_bool(clear_access_code),
+            tls=use_tls,
+            enabled=next_enabled,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu Printer: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx, status_code=422)
+        return JSONResponse(status_code=404 if "not found" in str(exc).lower() else 422, content={"ok": False, "detail": str(exc)})
+
+    BambuService.notify_poll_settings_changed()
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        view = SettingsService._printer_to_view(printer)
+        return JSONResponse(
+            content={
+                "ok": True,
+                "printer": {
+                    "id": view.id,
+                    "printer_id": view.printer_id,
+                    "name": view.name,
+                    "host": view.host,
+                    "port": view.port,
+                    "tls": view.tls,
+                    "serial_number": view.serial_number,
+                    "has_access_code": view.has_access_code,
+                    "enabled": view.enabled,
+                },
+            }
+        )
+    return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/integrations/bambu/printers/{printer_id}/toggle")
+async def toggle_bambu_printer_route(
+    printer_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    try:
+        printer = await SettingsService.toggle_bambu_printer(session, printer_id)
+    except ValueError as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu Printer: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx, status_code=404)
+        return JSONResponse(status_code=404, content={"ok": False, "detail": str(exc)})
+
+    BambuService.notify_poll_settings_changed()
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "printer_id": printer.printer_id, "enabled": printer.enabled})
+
+
+@router.post("/admin/integrations/bambu/printers/{printer_id}/delete")
+async def delete_bambu_printer_route(
+    printer_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    try:
+        await SettingsService.delete_bambu_printer(session, printer_id, user_id=current_user.id)
+    except ValueError as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu Printer: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx, status_code=404)
+        return JSONResponse(status_code=404, content={"ok": False, "detail": str(exc)})
+
+    BambuService.notify_poll_settings_changed()
+    if _wants_html(request):
+        ctx = await _admin_context(request, session, current_user, tab="hardware", saved="bambu")
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True})
+
+
+@router.post("/admin/integrations/bambu/printers/{printer_id}/sync")
+async def sync_single_bambu_printer_route(
+    printer_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
+) -> Response:
+    try:
+        snapshot = await BambuService.poll_printer_once(
+            session,
+            printer_id=printer_id,
+            actor_user_id=current_user.id,
+            force=True,
+        )
+    except (MqttTransportError, ValueError, RuntimeError) as exc:
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu AMS: {exc}"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+        return JSONResponse(status_code=502, content={"ok": False, "detail": str(exc)})
+
+    if _wants_html(request):
+        ctx = await _admin_context(
+            request, session, current_user, tab="hardware", saved="bambu_synced"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": True, "ams": snapshot.to_dict()})
+
+
+@router.post("/admin/integrations/bambu/sync-all")
+async def sync_all_bambu_printers_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("hardware:configure", "item:create", "stock:adjust")
+    ),
+) -> Response:
+    from app.services.integrations.ams_sync_service import AmsSyncService
+
+    results = await AmsSyncService.poll_all_printers(session, actor_user_id=current_user.id)
+    errors = [r for r in results if not r["ok"]]
+    if _wants_html(request):
+        if errors and len(errors) == len(results):
+            err_msg = "; ".join(f"{r['name']}: {r['error']}" for r in errors[:3])
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", error=f"Bambu AMS: {err_msg}"
+            )
+        else:
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", saved="bambu_synced"
+            )
+        return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+    return JSONResponse(content={"ok": not errors, "results": results})
 
 
 def _wants_capture_ams_panel(request: Request, source: str = "") -> bool:
@@ -226,11 +493,14 @@ async def _capture_ams_context(
         else []
     )
     pending_events = await AmsSyncService.list_pending_events(session) if bambu_ams_enabled else []
-    printer_names = (
-        {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
-        if bambu_cfg.printer_name
-        else None
-    )
+    printer_names = await SettingsService.get_bambu_printer_name_map(session)
+    if (
+        not printer_names
+        and bambu_cfg.printers_count == 0
+        and bambu_cfg.printer_name
+        and bambu_cfg.printer_name != bambu_cfg.serial
+    ):
+        printer_names = {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
     ams_units, ams_printers = BambuService.build_ams_units_view(
         snapshots, pending_events, printer_names=printer_names
     )

@@ -1303,11 +1303,15 @@ async def inventory_master_view(
             bambu_ams_snapshot = bambu_ams_snapshots[0] if bambu_ams_snapshots else None
             ams_pending_events = await AmsSyncService.list_pending_events(session)
             ams_filament_spools = await AmsSyncService.list_filament_spools(session)
-            printer_names = (
-                {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
-                if bambu_cfg and bambu_cfg.printer_name
-                else None
-            )
+            printer_names = await SettingsService.get_bambu_printer_name_map(session)
+            if (
+                not printer_names
+                and bambu_cfg
+                and bambu_cfg.printers_count == 0
+                and bambu_cfg.printer_name
+                and bambu_cfg.printer_name != bambu_cfg.serial
+            ):
+                printer_names = {(bambu_cfg.serial or "default"): bambu_cfg.printer_name}
             ams_units, ams_printers = BambuService.build_ams_units_view(
                 bambu_ams_snapshots, ams_pending_events, printer_names=printer_names
             )
@@ -4730,6 +4734,7 @@ async def _admin_context(
 
     ofd_status = FilamentLookupService().get_status()
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
+    bambu_printers = await SettingsService.list_bambu_printer_views(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
     from app.services.integrations.bambu_service import BambuService
 
@@ -4851,6 +4856,7 @@ async def _admin_context(
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
+        bambu_printers=bambu_printers,
         bambu_ams_snapshot=bambu_ams_snapshot,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,

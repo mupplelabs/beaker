@@ -273,6 +273,7 @@ class BambuService:
     _mqtt_poller_override: MqttPollerFn | None = None
     _listener_task: asyncio.Task[None] | None = None
     _stop_event: asyncio.Event | None = None
+    _wake_event: asyncio.Event | None = None
 
     @classmethod
     def set_test_overrides(cls, *, mqtt_poller: MqttPollerFn | None = None) -> None:
@@ -704,6 +705,7 @@ class BambuService:
         force_enabled: bool = False,
         debounce_seconds: float | None = None,
         locale: str = "en",
+        printer_serial: str | None = None,
     ) -> AmsStatusSnapshot:
         """Parse an AMS report, match spools, sync AMS locations/queue, deduct consumption, and persist snapshot."""
         from app.services.integrations.ams_sync_service import AmsSyncService
@@ -712,9 +714,10 @@ class BambuService:
         if not cfg.enabled and not force_enabled:
             raise RuntimeError("Bambu Lab integration is disabled")
 
-        snapshot = cls.parse_ams_report(payload, serial=cfg.serial, locale=locale)
+        fallback_serial = (printer_serial or "").strip() or cfg.serial
+        snapshot = cls.parse_ams_report(payload, serial=fallback_serial, locale=locale)
         user_id = await cls._resolve_actor_user_id(session, actor_user_id)
-        printer_id = snapshot.serial or cfg.serial or "default"
+        printer_id = snapshot.serial or fallback_serial or "default"
 
         rows = await SettingsService.get_all_db_rows(session)
         processed_jobs: list[str] = []
@@ -1234,14 +1237,100 @@ class BambuService:
         return rows
 
     @classmethod
+    async def poll_single_printer(
+        cls,
+        session: AsyncSession,
+        printer: Any,
+        *,
+        actor_user_id: int | None = None,
+        force: bool = False,
+        timeout: float | None = None,
+    ) -> AmsStatusSnapshot:
+        """Poll a single BambuPrinter record over MQTT, updating its status/error timestamps."""
+        if not printer.enabled and not force:
+            raise MqttTransportError(f"Printer '{printer.name}' is disabled")
+        host = (printer.host or "").strip()
+        serial = (printer.serial_number or "").strip()
+        if not host or not serial:
+            raise MqttTransportError(f"Printer '{printer.name}' requires host and serial number")
+
+        poller = cls._mqtt_poller_override or mqtt_poll_single_report
+        pushall_req = json.dumps(
+            {"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "push_target": 1}}
+        )
+        effective_timeout = float(timeout) if timeout is not None else BAMBU_MQTT_TIMEOUT_SECONDS
+        try:
+            raw_report = await poller(
+                host=host,
+                port=int(printer.port or 8883),
+                subscribe_topic=f"device/{serial}/report",
+                request_topic=f"device/{serial}/request",
+                request_payload=pushall_req,
+                username="bblp",
+                password=printer.access_code or "",
+                use_tls=bool(printer.tls),
+                timeout=effective_timeout,
+            )
+            snapshot = await cls.process_event(
+                session,
+                raw_report,
+                actor_user_id=actor_user_id,
+                force_enabled=True,
+                printer_serial=serial,
+            )
+        except Exception as exc:
+            printer.last_status = "error"
+            printer.last_error = str(exc)[:500]
+            printer.updated_at = utcnow()
+            session.add(printer)
+            await session.commit()
+            raise
+
+        now = utcnow()
+        printer.last_synced_at = now
+        printer.last_status = "ok"
+        printer.last_error = None
+        printer.updated_at = now
+        session.add(printer)
+        await session.commit()
+        return snapshot
+
+    @classmethod
     async def poll_printer_once(
         cls,
         session: AsyncSession,
         *,
+        printer_id: str | int | None = None,
         actor_user_id: int | None = None,
         force: bool = False,
+        timeout: float | None = None,
     ) -> AmsStatusSnapshot:
-        """Connect to the configured Bambu Lab MQTT broker (`bblp`), request `pushall`, and sync AMS."""
+        """Connect to a configured Bambu Lab MQTT broker (`bblp`), request `pushall`, and sync AMS."""
+        if printer_id is not None:
+            printer = await SettingsService.get_bambu_printer(session, printer_id)
+            if printer is None:
+                raise MqttTransportError("Bambu Lab printer not found")
+            return await cls.poll_single_printer(
+                session,
+                printer,
+                actor_user_id=actor_user_id,
+                force=force,
+                timeout=timeout,
+            )
+
+        printers = await SettingsService.list_bambu_printers(session)
+        if printers:
+            candidates = [p for p in printers if p.enabled] if not force else printers
+            if not candidates:
+                raise MqttTransportError("Bambu Lab integration is disabled")
+            return await cls.poll_single_printer(
+                session,
+                candidates[0],
+                actor_user_id=actor_user_id,
+                force=force,
+                timeout=timeout,
+            )
+
         cfg = await SettingsService.get_effective_bambu_config(session)
         if not cfg.enabled and not force:
             raise MqttTransportError("Bambu Lab integration is disabled")
@@ -1252,6 +1341,7 @@ class BambuService:
         pushall_req = json.dumps(
             {"pushing": {"sequence_id": "0", "command": "pushall", "version": 1, "push_target": 1}}
         )
+        effective_timeout = float(timeout) if timeout is not None else BAMBU_MQTT_TIMEOUT_SECONDS
         raw_report = await poller(
             host=cfg.host,
             port=cfg.port,
@@ -1261,7 +1351,7 @@ class BambuService:
             username="bblp",
             password=cfg.access_code,
             use_tls=cfg.tls,
-            timeout=BAMBU_MQTT_TIMEOUT_SECONDS,
+            timeout=effective_timeout,
         )
         return await cls.process_event(
             session,
@@ -1271,10 +1361,17 @@ class BambuService:
         )
 
     @classmethod
-    def start_background_listener(cls, poll_interval_seconds: float = 60.0) -> asyncio.Task[None]:
+    def notify_poll_settings_changed(cls) -> None:
+        """Wake the background poller so interval or printer-enablement changes apply immediately."""
+        if cls._wake_event is not None:
+            cls._wake_event.set()
+
+    @classmethod
+    def start_background_listener(cls, poll_interval_seconds: float | None = None) -> asyncio.Task[None]:
         if cls._listener_task is not None and not cls._listener_task.done():
             return cls._listener_task
         cls._stop_event = asyncio.Event()
+        cls._wake_event = asyncio.Event()
         cls._listener_task = asyncio.create_task(cls._listener_loop(poll_interval_seconds))
         return cls._listener_task
 
@@ -1282,6 +1379,8 @@ class BambuService:
     async def stop_background_listener(cls) -> None:
         if cls._stop_event is not None:
             cls._stop_event.set()
+        if cls._wake_event is not None:
+            cls._wake_event.set()
         if cls._listener_task is not None:
             cls._listener_task.cancel()
             try:
@@ -1291,20 +1390,53 @@ class BambuService:
             cls._listener_task = None
 
     @classmethod
-    async def _listener_loop(cls, interval: float) -> None:
+    async def _listener_loop(cls, interval_override: float | None = None) -> None:
+        from app.services.integrations.ams_sync_service import AmsSyncService
+
         assert cls._stop_event is not None
         while not cls._stop_event.is_set():
+            interval = 60.0
             try:
-                await asyncio.wait_for(cls._stop_event.wait(), timeout=max(10.0, interval))
+                if interval_override is not None:
+                    interval = max(15.0, float(interval_override))
+                else:
+                    factory = get_session_factory()
+                    async with factory() as session:
+                        interval = float(await SettingsService.get_bambu_poll_interval_seconds(session))
+            except asyncio.CancelledError:
                 break
-            except (TimeoutError, asyncio.TimeoutError):
-                pass
+            except Exception:
+                interval = 60.0
+
+            stop_task = asyncio.create_task(cls._stop_event.wait())
+            wake_task = (
+                asyncio.create_task(cls._wake_event.wait())
+                if cls._wake_event is not None
+                else None
+            )
+            wait_tasks = [stop_task] + ([wake_task] if wake_task is not None else [])
+            try:
+                done, pending = await asyncio.wait(
+                    wait_tasks,
+                    timeout=max(15.0, interval),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for task in pending:
+                    task.cancel()
+                if stop_task in done or cls._stop_event.is_set():
+                    break
+                if wake_task is not None and wake_task in done:
+                    cls._wake_event.clear()
+                    continue
+            except asyncio.CancelledError:
+                for task in wait_tasks:
+                    task.cancel()
+                break
+
             try:
                 factory = get_session_factory()
                 async with factory() as session:
-                    cfg = await SettingsService.get_effective_bambu_config(session)
-                    if cfg.enabled and cfg.is_configured:
-                        await cls.poll_printer_once(session)
+                    await AmsSyncService.poll_all_printers(session)
             except asyncio.CancelledError:
                 break
             except Exception as exc:

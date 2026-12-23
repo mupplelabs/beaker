@@ -609,3 +609,24 @@ class McpServer(SQLModel, table=True):
     last_error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     last_checked_at: datetime | None = Field(default=None)
     updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class BambuPrinter(SQLModel, table=True):
+    """Configured Bambu Lab printer for sequential AMS/RFID polling (#28, #17)."""
+
+    __tablename__ = "bambu_printers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    printer_id: str = Field(max_length=80, unique=True, index=True)
+    name: str = Field(max_length=120)
+    host: str = Field(max_length=180)
+    port: int = Field(default=8883)
+    tls: bool = Field(default=True)
+    serial_number: str = Field(max_length=80, index=True)
+    access_code: str = Field(default="", max_length=128)
+    enabled: bool = Field(default=True, index=True)
+    last_synced_at: datetime | None = Field(default=None)
+    last_status: str | None = Field(default=None, max_length=32)
+    last_error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)

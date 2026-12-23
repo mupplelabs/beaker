@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -11,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models import SystemSetting, utcnow
+from app.models import BambuPrinter, SystemSetting, utcnow
 from app.services.footprint_service import get_footprint_service
 from app.services.plugin_service import get_plugin_loader_service
 from app.services.theme_service import get_theme_loader_service
@@ -160,6 +161,8 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "bambu.access_code",
         "bambu.tls",
         "bambu.unknown_spool_mode",
+        "bambu.poll_interval_seconds",
+        "bambu.legacy_migrated",
         "bambu.slot_mappings",
         "bambu.last_ams_state",
         "bambu.last_ams_states",
@@ -306,6 +309,32 @@ class EffectiveKiCadConfig:
     masked_api_token: str
 
 
+BAMBU_DEFAULT_POLL_INTERVAL_SECONDS = 60
+BAMBU_MIN_POLL_INTERVAL_SECONDS = 15
+BAMBU_MAX_POLL_INTERVAL_SECONDS = 86400
+
+
+@dataclass
+class BambuPrinterView:
+    id: int
+    printer_id: str
+    name: str
+    host: str
+    port: int
+    tls: bool
+    serial_number: str
+    has_access_code: bool
+    masked_access_code: str
+    enabled: bool
+    last_synced_at: datetime | None
+    last_status: str
+    last_error: str | None
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.host.strip() and self.serial_number.strip())
+
+
 @dataclass
 class EffectiveBambuConfig:
     enabled: bool
@@ -318,6 +347,9 @@ class EffectiveBambuConfig:
     tls: bool
     unknown_spool_mode: str = "review_queue"
     printer_name: str = ""
+    poll_interval_seconds: int = BAMBU_DEFAULT_POLL_INTERVAL_SECONDS
+    printers_count: int = 0
+    active_printers_count: int = 0
 
     @property
     def is_configured(self) -> bool:
@@ -486,6 +518,46 @@ class SettingsService:
             from app.services.wiki_service import WikiIndexService
 
             WikiIndexService.notify_watcher_config_changed()
+
+        legacy_bambu_keys = {
+            "bambu.enabled",
+            "bambu.host",
+            "bambu.port",
+            "bambu.serial",
+            "bambu.printer_name",
+            "bambu.tls",
+            "bambu.access_code",
+        }
+        if "bambu.legacy_migrated" not in updates and legacy_bambu_keys.intersection(updates):
+            printers = list(
+                (await session.execute(select(BambuPrinter).order_by(BambuPrinter.id.asc()))).scalars().all()
+            )
+            if len(printers) == 1:
+                p = printers[0]
+                if "bambu.enabled" in updates:
+                    p.enabled = cls._coerce_bool(updates["bambu.enabled"], p.enabled)
+                    if not p.enabled:
+                        p.last_status = "disabled"
+                    elif p.last_status == "disabled":
+                        p.last_status = None
+                if "bambu.host" in updates:
+                    p.host = str(updates["bambu.host"] or "").strip()[:180]
+                if "bambu.port" in updates:
+                    try:
+                        p.port = max(1, min(65535, int(updates["bambu.port"] or 8883)))
+                    except (TypeError, ValueError):
+                        pass
+                if "bambu.serial" in updates:
+                    p.serial_number = str(updates["bambu.serial"] or "").strip()[:80]
+                if "bambu.printer_name" in updates:
+                    p.name = str(updates["bambu.printer_name"] or "").strip()[:120] or p.serial_number or p.host
+                if "bambu.tls" in updates:
+                    p.tls = cls._coerce_bool(updates["bambu.tls"], p.tls)
+                if "bambu.access_code" in updates:
+                    p.access_code = str(updates["bambu.access_code"] or "")[:128]
+                p.updated_at = utcnow()
+                session.add(p)
+                await session.commit()
 
     @classmethod
     def _resolve_active_provider(cls, rows: dict[str, SystemSetting]) -> LLMProviderName:
@@ -1194,13 +1266,419 @@ class SettingsService:
             return raw
         return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
+    @staticmethod
+    def coerce_bambu_poll_interval(raw: Any) -> int:
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return BAMBU_DEFAULT_POLL_INTERVAL_SECONDS
+        return max(BAMBU_MIN_POLL_INTERVAL_SECONDS, min(BAMBU_MAX_POLL_INTERVAL_SECONDS, val))
+
+    @staticmethod
+    def validate_bambu_poll_interval(raw: Any) -> int:
+        try:
+            val = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Polling interval must be an integer (seconds)") from exc
+        if val < BAMBU_MIN_POLL_INTERVAL_SECONDS:
+            raise ValueError(
+                f"Polling interval must be at least {BAMBU_MIN_POLL_INTERVAL_SECONDS} seconds"
+            )
+        if val > BAMBU_MAX_POLL_INTERVAL_SECONDS:
+            raise ValueError(
+                f"Polling interval must be at most {BAMBU_MAX_POLL_INTERVAL_SECONDS} seconds"
+            )
+        return val
+
+    @staticmethod
+    def _printer_to_view(printer: BambuPrinter) -> BambuPrinterView:
+        has_code = bool((printer.access_code or "").strip())
+        if not printer.enabled:
+            status = "disabled"
+        else:
+            status = (printer.last_status or "").strip() or "idle"
+        return BambuPrinterView(
+            id=int(printer.id or 0),
+            printer_id=printer.printer_id,
+            name=printer.name,
+            host=printer.host,
+            port=int(printer.port or 8883),
+            tls=bool(printer.tls),
+            serial_number=printer.serial_number,
+            has_access_code=has_code,
+            masked_access_code=SECRET_MASK if has_code else "",
+            enabled=bool(printer.enabled),
+            last_synced_at=printer.last_synced_at,
+            last_status=status,
+            last_error=printer.last_error,
+        )
+
+    @staticmethod
+    def _normalize_printer_id(raw_id: str | None, serial_number: str, name: str) -> str:
+        candidate = (raw_id or "").strip() or (serial_number or "").strip()
+        if not candidate:
+            candidate = re.sub(r"[^a-z0-9-]+", "-", (name or "").lower()).strip("-")
+        return (candidate or "printer")[:80]
+
+    @classmethod
+    async def migrate_legacy_bambu_printer(
+        cls,
+        session: AsyncSession,
+        *,
+        user_id: int | None = None,
+    ) -> bool:
+        """Idempotently migrate legacy single-printer SystemSetting config to BambuPrinter."""
+        existing_row = (
+            await session.execute(select(BambuPrinter.id).limit(1))
+        ).scalar_one_or_none()
+        if existing_row is not None:
+            return False
+
+        rows = await cls.get_all_db_rows(session)
+        if "bambu.legacy_migrated" in rows and cls._coerce_bool(
+            rows["bambu.legacy_migrated"].value_json, False
+        ):
+            return False
+
+        env = get_settings()
+        host = cls._pick_setting_str(rows, ("bambu.host", "BAMBU_HOST"), env.bambu_host).strip()
+        serial = cls._pick_setting_str(rows, ("bambu.serial", "BAMBU_SERIAL"), env.bambu_serial).strip()
+        if not host and not serial:
+            return False
+
+        raw_en = (
+            rows["bambu.enabled"].value_json
+            if "bambu.enabled" in rows
+            else (rows["BAMBU_ENABLED"].value_json if "BAMBU_ENABLED" in rows else env.bambu_enabled)
+        )
+        raw_tls = rows["bambu.tls"].value_json if "bambu.tls" in rows else env.bambu_tls
+        printer_name = cls._pick_setting_str(
+            rows, ("bambu.printer_name", "BAMBU_PRINTER_NAME"), ""
+        ).strip()
+        access_code = cls._pick_setting_str(
+            rows, ("bambu.access_code", "BAMBU_ACCESS_CODE"), env.bambu_access_code
+        )
+        raw_port = (
+            rows["bambu.port"].value_json
+            if "bambu.port" in rows
+            else (rows["BAMBU_PORT"].value_json if "BAMBU_PORT" in rows else env.bambu_port)
+        )
+        try:
+            port = max(1, min(65535, int(raw_port)))
+        except (TypeError, ValueError):
+            port = 8883
+
+        enabled = cls._coerce_bool(raw_en, env.bambu_enabled)
+        tls = cls._coerce_bool(raw_tls, env.bambu_tls)
+        pid = serial or "default"
+        display_name = printer_name or serial or "Bambu Printer"
+        now = utcnow()
+        printer = BambuPrinter(
+            printer_id=pid[:80],
+            name=display_name[:120],
+            host=host[:180],
+            port=port,
+            tls=tls,
+            serial_number=serial[:80],
+            access_code=(access_code or "")[:128],
+            enabled=enabled,
+            last_status="disabled" if not enabled else None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(printer)
+        await cls.update_many(session, {"bambu.legacy_migrated": True}, user_id=user_id)
+        return True
+
+    @classmethod
+    async def list_bambu_printers(cls, session: AsyncSession) -> list[BambuPrinter]:
+        await cls.migrate_legacy_bambu_printer(session)
+        return list(
+            (
+                await session.execute(
+                    select(BambuPrinter).order_by(BambuPrinter.id.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+    @classmethod
+    async def list_bambu_printer_views(cls, session: AsyncSession) -> list[BambuPrinterView]:
+        printers = await cls.list_bambu_printers(session)
+        return [cls._printer_to_view(p) for p in printers]
+
+    @classmethod
+    async def get_bambu_printer(
+        cls, session: AsyncSession, pk_or_pid: int | str
+    ) -> BambuPrinter | None:
+        await cls.migrate_legacy_bambu_printer(session)
+        if isinstance(pk_or_pid, int) or (
+            isinstance(pk_or_pid, str) and pk_or_pid.strip().isdigit()
+        ):
+            pk = int(pk_or_pid)
+            by_pk = (
+                await session.execute(select(BambuPrinter).where(BambuPrinter.id == pk))
+            ).scalar_one_or_none()
+            if by_pk is not None:
+                return by_pk
+        pid = str(pk_or_pid).strip()
+        return (
+            await session.execute(
+                select(BambuPrinter).where(
+                    (BambuPrinter.printer_id == pid) | (BambuPrinter.serial_number == pid)
+                )
+            )
+        ).scalar_one_or_none()
+
+    @classmethod
+    async def create_bambu_printer(
+        cls,
+        session: AsyncSession,
+        *,
+        name: str,
+        host: str,
+        serial_number: str,
+        port: int = 8883,
+        tls: bool = True,
+        access_code: str = "",
+        enabled: bool = True,
+        printer_id: str | None = None,
+        user_id: int | None = None,
+    ) -> BambuPrinter:
+        await cls.migrate_legacy_bambu_printer(session, user_id=user_id)
+        clean_host = (host or "").strip()[:180]
+        clean_serial = (serial_number or "").strip()[:80]
+        clean_name = (name or "").strip()[:120] or clean_serial or clean_host
+        if not clean_host:
+            raise ValueError("Printer host / IP address is required")
+        if not clean_serial:
+            raise ValueError("Printer serial number is required")
+
+        pid = cls._normalize_printer_id(printer_id, clean_serial, clean_name)
+        dup = (
+            await session.execute(
+                select(BambuPrinter).where(BambuPrinter.printer_id == pid)
+            )
+        ).scalar_one_or_none()
+        if dup is not None:
+            raise ValueError(f"A printer with ID/serial '{pid}' already exists")
+
+        try:
+            clean_port = max(1, min(65535, int(port or 8883)))
+        except (TypeError, ValueError):
+            clean_port = 8883
+
+        clean_code = (access_code or "").strip()
+        if clean_code == SECRET_MASK:
+            clean_code = ""
+
+        now = utcnow()
+        printer = BambuPrinter(
+            printer_id=pid,
+            name=clean_name,
+            host=clean_host,
+            port=clean_port,
+            tls=bool(tls),
+            serial_number=clean_serial,
+            access_code=clean_code[:128],
+            enabled=bool(enabled),
+            last_status="disabled" if not enabled else None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(printer)
+        await session.flush()
+        await cls.update_many(session, {"bambu.legacy_migrated": True}, user_id=user_id)
+        return printer
+
+    @classmethod
+    async def update_bambu_printer(
+        cls,
+        session: AsyncSession,
+        pk_or_pid: int | str,
+        *,
+        name: str | None = None,
+        host: str | None = None,
+        serial_number: str | None = None,
+        port: int | None = None,
+        tls: bool | None = None,
+        access_code: str | None = None,
+        clear_access_code: bool = False,
+        enabled: bool | None = None,
+        user_id: int | None = None,
+    ) -> BambuPrinter:
+        printer = await cls.get_bambu_printer(session, pk_or_pid)
+        if printer is None:
+            raise ValueError("Printer not found")
+
+        if host is not None:
+            clean_host = host.strip()[:180]
+            if not clean_host:
+                raise ValueError("Printer host / IP address is required")
+            printer.host = clean_host
+        if serial_number is not None:
+            clean_serial = serial_number.strip()[:80]
+            if not clean_serial:
+                raise ValueError("Printer serial number is required")
+            printer.serial_number = clean_serial
+        if name is not None:
+            clean_name = name.strip()[:120]
+            printer.name = clean_name or printer.serial_number or printer.host
+        if port is not None:
+            try:
+                printer.port = max(1, min(65535, int(port)))
+            except (TypeError, ValueError):
+                printer.port = 8883
+        if tls is not None:
+            printer.tls = bool(tls)
+
+        if clear_access_code:
+            printer.access_code = ""
+        elif access_code is not None:
+            submitted = access_code.strip()
+            if submitted and submitted != SECRET_MASK:
+                printer.access_code = submitted[:128]
+
+        if enabled is not None:
+            printer.enabled = bool(enabled)
+            if not printer.enabled:
+                printer.last_status = "disabled"
+            elif printer.last_status == "disabled":
+                printer.last_status = None
+
+        printer.updated_at = utcnow()
+        session.add(printer)
+        await session.commit()
+        await session.refresh(printer)
+        return printer
+
+    @classmethod
+    async def toggle_bambu_printer(
+        cls,
+        session: AsyncSession,
+        pk_or_pid: int | str,
+        *,
+        enabled: bool | None = None,
+    ) -> BambuPrinter:
+        printer = await cls.get_bambu_printer(session, pk_or_pid)
+        if printer is None:
+            raise ValueError("Printer not found")
+        next_enabled = (not printer.enabled) if enabled is None else bool(enabled)
+        return await cls.update_bambu_printer(session, pk_or_pid, enabled=next_enabled)
+
+    @classmethod
+    async def delete_bambu_printer(
+        cls,
+        session: AsyncSession,
+        pk_or_pid: int | str,
+        *,
+        user_id: int | None = None,
+    ) -> None:
+        printer = await cls.get_bambu_printer(session, pk_or_pid)
+        if printer is None:
+            raise ValueError("Printer not found")
+        await cls.update_many(session, {"bambu.legacy_migrated": True}, user_id=user_id)
+        await session.delete(printer)
+        await session.commit()
+
+    @classmethod
+    async def get_bambu_printer_name_map(cls, session: AsyncSession) -> dict[str, str]:
+        printers = await cls.list_bambu_printers(session)
+        names: dict[str, str] = {}
+        for p in printers:
+            clean_name = (p.name or "").strip()
+            clean_serial = (p.serial_number or "").strip()
+            if clean_name and clean_name != clean_serial:
+                if clean_serial:
+                    names[clean_serial] = clean_name
+                if p.printer_id:
+                    names[p.printer_id] = clean_name
+        return names
+
+    @classmethod
+    async def get_bambu_poll_interval_seconds(cls, session: AsyncSession) -> int:
+        rows = await cls.get_all_db_rows(session)
+        if "bambu.poll_interval_seconds" in rows:
+            return cls.coerce_bambu_poll_interval(rows["bambu.poll_interval_seconds"].value_json)
+        return BAMBU_DEFAULT_POLL_INTERVAL_SECONDS
+
+    @classmethod
+    async def save_bambu_poll_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        poll_interval_seconds: int | str | None = None,
+        unknown_spool_mode: str | None = None,
+        user_id: int | None = None,
+    ) -> int:
+        updates: dict[str, Any] = {}
+        if poll_interval_seconds is not None:
+            clean_interval = cls.validate_bambu_poll_interval(poll_interval_seconds)
+            updates["bambu.poll_interval_seconds"] = clean_interval
+        if unknown_spool_mode is not None:
+            updates["bambu.unknown_spool_mode"] = (
+                "auto_create"
+                if str(unknown_spool_mode).strip().lower() == "auto_create"
+                else "review_queue"
+            )
+        if updates:
+            await cls.update_many(session, updates, user_id=user_id)
+        return await cls.get_bambu_poll_interval_seconds(session)
+
     @classmethod
     async def get_effective_bambu_config(cls, session: AsyncSession) -> EffectiveBambuConfig:
+        printers = await cls.list_bambu_printers(session)
         rows = await cls.get_all_db_rows(session)
         env = get_settings()
 
-        raw_en = rows["bambu.enabled"].value_json if "bambu.enabled" in rows else (
-            rows["BAMBU_ENABLED"].value_json if "BAMBU_ENABLED" in rows else env.bambu_enabled
+        poll_interval = (
+            cls.coerce_bambu_poll_interval(rows["bambu.poll_interval_seconds"].value_json)
+            if "bambu.poll_interval_seconds" in rows
+            else BAMBU_DEFAULT_POLL_INTERVAL_SECONDS
+        )
+        raw_mode = (
+            rows["bambu.unknown_spool_mode"].value_json
+            if "bambu.unknown_spool_mode" in rows
+            else "review_queue"
+        )
+        unknown_spool_mode = (
+            "auto_create" if str(raw_mode or "").strip().lower() == "auto_create" else "review_queue"
+        )
+
+        enabled_printers = [p for p in printers if p.enabled]
+        active_printers = [
+            p
+            for p in enabled_printers
+            if (p.host or "").strip() and (p.serial_number or "").strip()
+        ]
+        primary = (
+            active_printers[0]
+            if active_printers
+            else (enabled_printers[0] if enabled_printers else (printers[0] if printers else None))
+        )
+        if primary is not None:
+            has_code = bool(primary.access_code)
+            return EffectiveBambuConfig(
+                enabled=bool(enabled_printers),
+                host=(primary.host or "").strip(),
+                port=int(primary.port or 8883),
+                serial=(primary.serial_number or "").strip(),
+                access_code=primary.access_code or "",
+                has_access_code=has_code,
+                masked_access_code=SECRET_MASK if has_code else "",
+                tls=bool(primary.tls),
+                unknown_spool_mode=unknown_spool_mode,
+                printer_name=(primary.name or "").strip(),
+                poll_interval_seconds=poll_interval,
+                printers_count=len(printers),
+                active_printers_count=len(active_printers),
+            )
+
+        raw_en = (
+            rows["bambu.enabled"].value_json
+            if "bambu.enabled" in rows
+            else (rows["BAMBU_ENABLED"].value_json if "BAMBU_ENABLED" in rows else env.bambu_enabled)
         )
         raw_tls = rows["bambu.tls"].value_json if "bambu.tls" in rows else env.bambu_tls
         host = cls._pick_setting_str(rows, ("bambu.host", "BAMBU_HOST"), env.bambu_host)
@@ -1219,14 +1697,6 @@ class SettingsService:
         except (TypeError, ValueError):
             port = 8883
         has_code = bool(access_code)
-        raw_mode = (
-            rows["bambu.unknown_spool_mode"].value_json
-            if "bambu.unknown_spool_mode" in rows
-            else "review_queue"
-        )
-        unknown_spool_mode = (
-            "auto_create" if str(raw_mode or "").strip().lower() == "auto_create" else "review_queue"
-        )
         return EffectiveBambuConfig(
             enabled=cls._coerce_bool(raw_en, env.bambu_enabled),
             host=host.strip(),
@@ -1238,6 +1708,9 @@ class SettingsService:
             tls=cls._coerce_bool(raw_tls, env.bambu_tls),
             unknown_spool_mode=unknown_spool_mode,
             printer_name=printer_name.strip(),
+            poll_interval_seconds=poll_interval,
+            printers_count=0,
+            active_printers_count=0,
         )
 
     @classmethod
@@ -1254,6 +1727,7 @@ class SettingsService:
         tls: bool = True,
         unknown_spool_mode: str | None = None,
         printer_name: str | None = None,
+        poll_interval_seconds: int | None = None,
         user_id: int | None = None,
     ) -> EffectiveBambuConfig:
         existing = await cls.get_effective_bambu_config(session)
@@ -1266,28 +1740,79 @@ class SettingsService:
             if unknown_spool_mode is not None
             else existing.unknown_spool_mode
         )
+        clean_host = (host or "").strip()[:180]
+        clean_serial = (serial or "").strip()[:80]
+        clean_name = (printer_name if printer_name is not None else existing.printer_name).strip()[:80]
         updates: dict[str, Any] = {
             "bambu.enabled": bool(enabled),
-            "bambu.host": (host or "").strip()[:180],
+            "bambu.host": clean_host,
             "bambu.port": clean_port,
-            "bambu.serial": (serial or "").strip()[:80],
-            "bambu.printer_name": (printer_name if printer_name is not None else existing.printer_name).strip()[:80],
+            "bambu.serial": clean_serial,
+            "bambu.printer_name": clean_name,
             "bambu.tls": bool(tls),
             "bambu.unknown_spool_mode": resolved_mode,
+            "bambu.legacy_migrated": True,
         }
+        if poll_interval_seconds is not None:
+            updates["bambu.poll_interval_seconds"] = cls.validate_bambu_poll_interval(
+                poll_interval_seconds
+            )
+        resolved_code = existing.access_code if existing.has_access_code else ""
         if clear_access_code:
-            updates["bambu.access_code"] = ""
+            resolved_code = ""
         elif access_code is not None and access_code.strip() != "":
             submitted = access_code.strip()
-            if submitted == SECRET_MASK:
-                if existing.has_access_code:
-                    updates["bambu.access_code"] = existing.access_code
-            else:
-                updates["bambu.access_code"] = submitted
-        elif existing.has_access_code:
-            updates["bambu.access_code"] = existing.access_code
+            if submitted != SECRET_MASK:
+                resolved_code = submitted
+        updates["bambu.access_code"] = resolved_code
 
         await cls.update_many(session, updates, user_id=user_id)
+
+        if clean_host or clean_serial:
+            printers = await cls.list_bambu_printers(session)
+            target = None
+            for p in printers:
+                if clean_serial and (p.serial_number == clean_serial or p.printer_id == clean_serial):
+                    target = p
+                    break
+            if target is None and len(printers) == 1:
+                target = printers[0]
+
+            if target is not None:
+                old_serial = target.serial_number
+                target.host = clean_host or target.host
+                target.port = clean_port
+                target.tls = bool(tls)
+                target.serial_number = clean_serial or target.serial_number
+                if printer_name is not None:
+                    target.name = clean_name or target.serial_number or target.host
+                elif target.name == old_serial and clean_serial:
+                    target.name = clean_serial
+                target.enabled = bool(enabled)
+                if not target.enabled:
+                    target.last_status = "disabled"
+                elif target.last_status == "disabled":
+                    target.last_status = None
+                if clear_access_code:
+                    target.access_code = ""
+                elif access_code is not None and access_code.strip() not in ("", SECRET_MASK):
+                    target.access_code = access_code.strip()[:128]
+                target.updated_at = utcnow()
+                session.add(target)
+                await session.commit()
+            elif clean_host and clean_serial:
+                await cls.create_bambu_printer(
+                    session,
+                    name=clean_name or clean_serial,
+                    host=clean_host,
+                    serial_number=clean_serial,
+                    port=clean_port,
+                    tls=bool(tls),
+                    access_code=resolved_code,
+                    enabled=bool(enabled),
+                    user_id=user_id,
+                )
+
         return await cls.get_effective_bambu_config(session)
 
     @classmethod

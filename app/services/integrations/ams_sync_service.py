@@ -1056,3 +1056,48 @@ class AmsSyncService:
         )
         await session.commit()
         return item
+
+    @classmethod
+    async def poll_all_printers(
+        cls,
+        session: AsyncSession,
+        *,
+        actor_user_id: int | None = None,
+        timeout: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Poll all enabled Bambu Lab printers sequentially with per-printer error isolation."""
+        from app.services.integrations.bambu_service import BambuService
+
+        printers = await SettingsService.list_bambu_printers(session)
+        results: list[dict[str, Any]] = []
+        for printer in printers:
+            if not printer.enabled:
+                continue
+            try:
+                await BambuService.poll_single_printer(
+                    session,
+                    printer,
+                    actor_user_id=actor_user_id,
+                    force=True,
+                    timeout=timeout,
+                )
+                results.append(
+                    {
+                        "printer_id": printer.printer_id,
+                        "name": printer.name,
+                        "ok": True,
+                        "status": printer.last_status or "ok",
+                        "error": None,
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {
+                        "printer_id": printer.printer_id,
+                        "name": printer.name,
+                        "ok": False,
+                        "status": printer.last_status or "error",
+                        "error": str(exc)[:500],
+                    }
+                )
+        return results
