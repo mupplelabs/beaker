@@ -7,6 +7,7 @@
     transport: 'streamable_http',
     url: '',
     enabled: true,
+    verifySsl: true,
     requireConfirmation: true,
     minPermission: 'item:read',
     headers: [{ key: '', value: '' }],
@@ -17,6 +18,7 @@
       this.transport = 'streamable_http';
       this.url = '';
       this.enabled = true;
+      this.verifySsl = true;
       this.requireConfirmation = true;
       this.minPermission = 'item:read';
       this.headers = [{ key: '', value: '' }];
@@ -29,6 +31,7 @@
       this.transport = srv.transport || 'streamable_http';
       this.url = srv.url || '';
       this.enabled = Boolean(srv.enabled);
+      this.verifySsl = srv.verify_ssl === undefined ? true : Boolean(srv.verify_ssl);
       this.requireConfirmation = Boolean(srv.require_confirmation);
       this.minPermission = srv.min_permission || 'item:read';
       const hdrs = srv.headers_json || {};
@@ -114,6 +117,9 @@
                 <span class="badge badge-ok">{{ t("admin.mcp_status_connected", count=srv.tools_count) }}</span>
               {% else %}
                 <span class="badge badge-warn">{{ t("admin.mcp_status_error") }}</span>
+              {% endif %}
+              {% if not srv.verify_ssl %}
+                <span class="badge badge-warn">TLS Skip</span>
               {% endif %}
               {% if srv.require_confirmation %}
                 <span class="badge badge-info">Confirm</span>
@@ -220,6 +226,7 @@
         "
       >
         <input type="hidden" name="enabled_present" value="1">
+        <input type="hidden" name="verify_ssl_present" value="1">
         <input type="hidden" name="require_confirmation_present" value="1">
 
         <div class="admin-modal-scroll-body">
@@ -256,6 +263,11 @@
                 <input type="checkbox" name="enabled" value="true" x-model="enabled">
                 <span>Enabled</span>
               </label>
+              <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" name="verify_ssl" value="true" x-model="verifySsl">
+                <span>{{ t("admin.mcp_verify_ssl_label") }}</span>
+              </label>
+              <span class="field-hint">{{ t("admin.mcp_verify_ssl_desc") }}</span>
               <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
                 <input type="checkbox" name="require_confirmation" value="true" x-model="requireConfirmation">
                 <span>{{ t("admin.mcp_confirm_label") }}</span>

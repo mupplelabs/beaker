@@ -138,6 +138,7 @@ class McpClientService:
             "enabled": bool(server.enabled),
             "transport": server.transport,
             "url": server.url,
+            "verify_ssl": bool(server.verify_ssl),
             "headers_json": headers,
             "require_confirmation": bool(server.require_confirmation),
             "min_permission": server.min_permission or "item:read",
@@ -212,6 +213,7 @@ class McpClientService:
         transport: str = "streamable_http",
         slug: str | None = None,
         enabled: bool = True,
+        verify_ssl: bool = True,
         headers_json: dict[str, str] | None = None,
         require_confirmation: bool = True,
         min_permission: str = "item:read",
@@ -232,6 +234,7 @@ class McpClientService:
             enabled=bool(enabled),
             transport=clean_transport,
             url=clean_url,
+            verify_ssl=bool(verify_ssl),
             headers_json=clean_headers,
             require_confirmation=bool(require_confirmation),
             min_permission=clean_perm,
@@ -256,6 +259,7 @@ class McpClientService:
         transport: str = "streamable_http",
         slug: str | None = None,
         enabled: bool = True,
+        verify_ssl: bool = True,
         headers_json: dict[str, str] | None = None,
         require_confirmation: bool = True,
         min_permission: str = "item:read",
@@ -269,6 +273,7 @@ class McpClientService:
         server.name = clean_name
         server.url = _validate_url(url)
         server.transport = _validate_transport(transport)
+        server.verify_ssl = bool(verify_ssl)
         server.min_permission = _validate_permission(min_permission)
         if slug is not None and slug.strip():
             server.slug = await cls._ensure_unique_slug(
@@ -342,12 +347,16 @@ class McpClientService:
         }
         transport = _validate_transport(server.transport)
         url = _validate_url(server.url)
+        verify_ssl = bool(server.verify_ssl)
 
         if transport == "streamable_http":
-            http_client = create_mcp_http_client(
-                headers=headers or None,
-                timeout=httpx2.Timeout(timeout),
-            )
+            http_kwargs: dict[str, Any] = {
+                "timeout": httpx2.Timeout(timeout),
+                "verify": verify_ssl,
+            }
+            if headers:
+                http_kwargs["headers"] = headers
+            http_client = httpx2.AsyncClient(**http_kwargs)
             async with http_client:
                 async with streamable_http_client(url, http_client=http_client) as streams:
                     read_stream, write_stream = streams[0], streams[1]
@@ -359,11 +368,27 @@ class McpClientService:
                         await asyncio.wait_for(mcp_session.initialize(), timeout=timeout)
                         yield mcp_session
         else:
+            def _sse_http_factory(
+                headers: dict[str, str] | None = None,
+                timeout: httpx2.Timeout | None = None,
+                auth: httpx2.Auth | None = None,
+            ) -> httpx2.AsyncClient:
+                kwargs: dict[str, Any] = {
+                    "timeout": timeout or httpx2.Timeout(30.0, read=300.0),
+                    "verify": verify_ssl,
+                }
+                if headers is not None:
+                    kwargs["headers"] = headers
+                if auth is not None:
+                    kwargs["auth"] = auth
+                return httpx2.AsyncClient(**kwargs)
+
             async with sse_client(
                 url,
                 headers=headers or None,
                 timeout=timeout,
                 sse_read_timeout=timeout,
+                httpx_client_factory=_sse_http_factory,
             ) as streams:
                 read_stream, write_stream = streams[0], streams[1]
                 async with ClientSession(

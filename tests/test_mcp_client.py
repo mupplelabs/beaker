@@ -158,6 +158,7 @@ async def test_mcp_admin_crud_and_secret_masking(
                     "transport": "sse",
                     "url": "https://octo.local/sse",
                     "headers_json": {"Authorization": SECRET_MASK},
+                    "verify_ssl": False,
                     "require_confirmation": False,
                     "min_permission": "stock:adjust",
                 },
@@ -172,6 +173,7 @@ async def test_mcp_admin_crud_and_secret_masking(
                 assert db_srv.name == "OctoPrint MCP v2"
                 assert db_srv.transport == "sse"
                 assert db_srv.headers_json["Authorization"] == "Bearer super-secret-token"
+                assert db_srv.verify_ssl is False
                 assert db_srv.require_confirmation is False
                 assert db_srv.min_permission == "stock:adjust"
 

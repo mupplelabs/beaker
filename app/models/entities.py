@@ -594,6 +594,7 @@ class McpServer(SQLModel, table=True):
     enabled: bool = Field(default=True, index=True)
     transport: str = Field(default="streamable_http", max_length=32)
     url: str = Field(max_length=500)
+    verify_ssl: bool = Field(default=True)
     headers_json: dict[str, str] = Field(
         default_factory=dict,
         sa_column=Column(JSON, nullable=False),

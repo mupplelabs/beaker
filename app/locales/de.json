@@ -1251,6 +1251,8 @@
     "mcp_transport_http": "Streamable HTTP",
     "mcp_transport_sse": "SSE",
     "mcp_url_label": "Endpoint-URL",
+    "mcp_verify_ssl_label": "TLS/SSL-Zertifikat prüfen",
+    "mcp_verify_ssl_desc": "Deaktivieren für lokale Server mit selbstsigniertem Zertifikat (z. B. Synology NAS).",
     "mcp_headers_label": "Optionale Auth-Header",
     "mcp_headers_desc": "Secret-Werte bleiben maskiert (••••••••) und werden beim Speichern nicht überschrieben.",
     "mcp_add_header_btn": "+ Header hinzufügen",

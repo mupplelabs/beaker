@@ -324,6 +324,7 @@ async def _extract_mcp_payload(request: Request) -> dict[str, Any]:
             "transport": str(raw.get("transport") or "streamable_http"),
             "url": str(raw.get("url") or ""),
             "enabled": _parse_bool_flag(raw.get("enabled"), default=True),
+            "verify_ssl": _parse_bool_flag(raw.get("verify_ssl"), default=True),
             "require_confirmation": _parse_bool_flag(
                 raw.get("require_confirmation"), default=True
             ),
@@ -343,6 +344,9 @@ async def _extract_mcp_payload(request: Request) -> dict[str, Any]:
         "url": str(form.get("url") or ""),
         "enabled": _parse_bool_flag(form.get("enabled"), default=False)
         if "enabled" in form or "enabled_present" in form
+        else True,
+        "verify_ssl": _parse_bool_flag(form.get("verify_ssl"), default=False)
+        if "verify_ssl" in form or "verify_ssl_present" in form
         else True,
         "require_confirmation": _parse_bool_flag(
             form.get("require_confirmation"), default=False
