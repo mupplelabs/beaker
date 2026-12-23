@@ -170,21 +170,23 @@ async def test_filament_color_group_filter_and_chips(filament_color_env) -> None
     r_all = await client.get("/inventory?domain=filament")
     assert r_all.status_code == 200
     assert 'data-testid="filament-color-chips"' in r_all.text
-    assert 'data-testid="filament-color-chip-all"' in r_all.text
+    assert 'data-testid="filament-color-chip-all"' not in r_all.text
     assert 'data-testid="filament-color-chip-red"' in r_all.text
     assert 'data-testid="filament-color-chip-blue"' in r_all.text
     assert 'data-testid="filament-color-chip-brown"' in r_all.text
+    assert 'data-testid="filament-color-chip-green"' not in r_all.text
     assert "Bambu PLA Crimson" in r_all.text
     assert "Prusament PETG Cobalt" in r_all.text
     assert "eSUN PLA Wood" in r_all.text
 
-    # 2. Filter by color_group=red
+    # 2. Filter by color_group=red (and verify active chip toggles back to "")
     r_red = await client.get("/inventory?domain=filament&color_group=red")
     assert r_red.status_code == 200
     assert "Bambu PLA Crimson" in r_red.text
     assert "Prusament PETG Cobalt" not in r_red.text
     assert "eSUN PLA Wood" not in r_red.text
     assert 'data-testid="filament-color-chip-red"' in r_red.text
+    assert 'href="/inventory?domain=filament"' in r_red.text
 
     # 3. Combine color_group with location_id, category_id, q, low_only
     r_combo = await client.get(

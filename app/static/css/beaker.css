@@ -878,9 +878,13 @@ textarea:user-invalid {
   display: none;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1279px) {
   .search-bar-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .search-bar-grid > .inventory-search-row {
+    grid-column: 1 / -1;
   }
 }
 
@@ -6472,6 +6476,10 @@ details.inspector-accordion:not([open])::details-content {
   .inventory-search-panel {
     padding: 8px 10px;
     margin-bottom: 10px !important;
+  }
+
+  .search-bar-grid {
+    grid-template-columns: 1fr;
   }
 
   .inventory-search-lead-icon {

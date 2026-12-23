@@ -1136,14 +1136,6 @@ async def inventory_master_view(
                 filtered_by_color.append(s)
 
         if len(items) > 0 or clean_color_group:
-            color_group_chips.append(
-                {
-                    "key": "",
-                    "label": t_domain("inventory_filters.pill_filament_all"),
-                    "swatch": "",
-                    "count": len(items),
-                }
-            )
             for grp in COLOR_GROUPS:
                 cnt = group_counts.get(grp, 0)
                 if cnt > 0 or grp == clean_color_group:
