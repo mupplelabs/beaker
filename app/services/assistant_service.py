@@ -141,6 +141,24 @@ class AssistantPermissionError(PermissionError):
     """Raised when the current user lacks permission to confirm an assistant action."""
 
 
+class AssistantLlmUnreachableError(RuntimeError):
+    """Raised when the configured LLM endpoint is unreachable and offline search yields no hits."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "llm_unreachable",
+        detail: str = "",
+        status_code: int = 503,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.detail = detail
+        self.status_code = status_code
+
+
 class AssistantService:
     """RBAC-enforced tool-calling workshop assistant across inventory, BOMs, FTS5 knowledge, and actions."""
 
@@ -2051,9 +2069,23 @@ class AssistantService:
                 )
         except Exception as exc:
             logger.warning("Assistant LLM provider error (%s), running local fallback: %s", llm_cfg.provider, exc)
-            reply_text = await cls._offline_tool_fallback(
+            fallback_reply = await cls._offline_tool_fallback(
                 clean_msg, _tool_runner, locale=locale
             )
+            if fallback_reply is None:
+                is_de = str(locale).lower().startswith("de")
+                err_msg = (
+                    "Der konfigurierte LLM-Endpunkt ist aktuell nicht erreichbar und die lokale Offline-Suche lieferte keine direkten Treffer."
+                    if is_de
+                    else "The configured LLM endpoint is currently unreachable and offline search returned no direct matches."
+                )
+                raise AssistantLlmUnreachableError(
+                    err_msg,
+                    code="llm_unreachable",
+                    detail=str(exc) or exc.__class__.__name__,
+                    status_code=503,
+                ) from exc
+            reply_text = fallback_reply
 
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         if p_toks <= 0:
@@ -2341,7 +2373,7 @@ class AssistantService:
         tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         *,
         locale: str = "en",
-    ) -> str:
+    ) -> str | None:
         """Offline heuristic fallback when no local/cloud LLM endpoint is reachable."""
         low = user_msg.lower()
         is_de = str(locale).lower().startswith("de")
@@ -2381,8 +2413,4 @@ class AssistantService:
             )
             return "\n\n".join(parts) + f"\n\n{note}"
 
-        return (
-            "Der konfigurierte LLM-Endpunkt ist aktuell nicht erreichbar und die lokale Offline-Suche lieferte keine direkten Treffer."
-            if is_de
-            else "The configured LLM endpoint is currently unreachable and offline search returned no direct matches."
-        )
+        return None

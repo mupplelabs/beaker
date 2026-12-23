@@ -249,3 +249,60 @@ async def test_ask_beaker_ui_copy_retry_and_executed_badge(
     assert "cancelAction(" in js_text
     assert "/api/assistant/cancel" in js_text
     assert "resp.status === 409" in js_text
+
+
+@pytest.mark.asyncio
+async def test_ask_beaker_llm_unreachable_zero_offline_hits_returns_system_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import httpx
+    from app.services.assistant_service import AssistantService
+
+    app, _factory = await _setup_app(tmp_path, monkeypatch, locale="de")
+
+    def _unreachable_handler(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused")
+
+    AssistantService.set_test_overrides(
+        http_transport=httpx.MockTransport(_unreachable_handler)
+    )
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            login_resp = await client.post(
+                "/auth/login",
+                data={"username": "admin", "password": "adminpass123"},
+                follow_redirects=False,
+            )
+            assert login_resp.status_code in (302, 303)
+
+            resp = await client.post(
+                "/api/assistant/chat",
+                json={"message": "hallo", "locale": "de"},
+            )
+            assert resp.status_code == 503
+            payload = resp.json()
+            assert payload["ok"] is False
+            assert payload["error"] is True
+            assert payload["error_type"] == "system_error"
+            assert payload["code"] == "llm_unreachable"
+            assert payload["status"] == "error"
+            assert "nicht erreichbar" in payload["message"]
+
+            hx_trigger = json.loads(resp.headers.get("HX-Trigger") or "{}")
+            assert "beaker:system-error" in hx_trigger
+            assert hx_trigger["beaker:system-error"]["code"] == "llm_unreachable"
+
+            hist_resp = await client.get("/api/assistant/history")
+            assert hist_resp.status_code == 200
+            assert hist_resp.json()["messages"] == []
+
+            page_resp = await client.get("/inventory")
+            assert page_resp.status_code == 200
+            html = page_resp.text
+            assert "assistant-msg-error" in html
+            assert "msg.status !== 'error' && msg.status !== 'aborted'" in html
+            assert "assistant-error-msg" in html
+    finally:
+        AssistantService.set_test_overrides()
+        await dispose_engine()

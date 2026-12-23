@@ -94,28 +94,50 @@
     </template>
 
     <template x-for="(msg, mIdx) in messages" :key="mIdx">
-      <div class="assistant-msg" :class="msg.role === 'user' ? 'assistant-msg-user' : 'assistant-msg-bot'">
-        <div class="assistant-msg-bubble">
+      <div
+        class="assistant-msg"
+        :class="[
+          msg.role === 'user' ? 'assistant-msg-user' : 'assistant-msg-bot',
+          msg.status === 'error' ? 'assistant-msg-error' : ''
+        ]"
+      >
+        <div
+          class="assistant-msg-bubble"
+          :class="{ 'is-error': msg.status === 'error' }"
+          :role="msg.status === 'error' ? 'alert' : null"
+          :data-testid="msg.status === 'error' ? 'assistant-error-msg' : null"
+        >
           <template x-if="msg.role === 'assistant'">
             <div class="assistant-msg-content-row">
+              <template x-if="msg.status === 'error'">
+                <span class="assistant-msg-error-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path>
+                    <path d="M12 9v4"></path>
+                    <path d="M12 17h.01"></path>
+                  </svg>
+                </span>
+              </template>
               <div class="assistant-message-body" x-html="renderMarkdown(msg.content)"></div>
-              <button
-                type="button"
-                class="assistant-copy-btn"
-                :class="{ 'is-copied': copiedMsgKey === (msg.id || mIdx) }"
-                @click="copyMessage(msg, mIdx)"
-                :title="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
-                :aria-label="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
-                data-testid="assistant-copy-btn"
-              >
-                <svg x-show="copiedMsgKey !== (msg.id || mIdx)" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                </svg>
-                <svg x-show="copiedMsgKey === (msg.id || mIdx)" x-cloak viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-              </button>
+              <template x-if="msg.status !== 'error' && msg.status !== 'aborted'">
+                <button
+                  type="button"
+                  class="assistant-copy-btn"
+                  :class="{ 'is-copied': copiedMsgKey === (msg.id || mIdx) }"
+                  @click="copyMessage(msg, mIdx)"
+                  :title="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
+                  :aria-label="copiedMsgKey === (msg.id || mIdx) ? '{{ t('assistant.copied') }}' : '{{ t('assistant.copy_clipboard') }}'"
+                  data-testid="assistant-copy-btn"
+                >
+                  <svg x-show="copiedMsgKey !== (msg.id || mIdx)" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  <svg x-show="copiedMsgKey === (msg.id || mIdx)" x-cloak viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                </button>
+              </template>
             </div>
           </template>
           <template x-if="msg.role !== 'assistant'">

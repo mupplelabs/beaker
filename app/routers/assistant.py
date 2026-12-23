@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -22,6 +23,7 @@ from app.services import (
 from app.services.assistant_service import (
     AssistantActionConflictError,
     AssistantActionError,
+    AssistantLlmUnreachableError,
     AssistantPermissionError,
     AssistantService,
 )
@@ -105,6 +107,33 @@ async def assistant_chat_api(
             context=body.context,
             attachments=body.attachments,
             locale=locale,
+        )
+    except AssistantLlmUnreachableError as exc:
+        hx_trigger = json.dumps(
+            {
+                "beaker:system-error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "status": exc.status_code,
+                }
+            }
+        )
+        clean_detail = (exc.detail or exc.message).replace("\r", " ").replace("\n", " ").strip()
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "ok": False,
+                "error": True,
+                "error_type": "system_error",
+                "code": exc.code,
+                "message": exc.message,
+                "detail": clean_detail,
+                "status": "error",
+            },
+            headers={
+                "HX-Trigger": hx_trigger,
+                "X-Error-Detail": clean_detail[:512],
+            },
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

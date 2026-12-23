@@ -15043,12 +15043,14 @@ document.addEventListener("alpine:init", () => {
         }
         const resp = await fetch("/api/assistant/chat", fetchOpts);
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
+        if (!resp.ok || (data && (data.error || data.error_type === "system_error" || data.status === "error"))) {
           userEntry.status = "error";
           sharedAssistantStore.messages.push({
             role: "assistant",
-            content: data.detail || `Error (${resp.status})`,
+            content: data.message || data.detail || `Error (${resp.status})`,
             status: "error",
+            errorType: data.error_type || (resp.status >= 500 ? "system_error" : "client_error"),
+            errorCode: data.code || "",
           });
         } else {
           userEntry.status = "sent";
