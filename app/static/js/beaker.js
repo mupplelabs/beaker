@@ -15540,6 +15540,10 @@ document.addEventListener("alpine:init", () => {
 
   Alpine.data("filamentColorPicker", () => ({
     isOpen: false,
+    isMatchMode: false,
+    cameraPreviewActive: false,
+    crosshairX: 50,
+    crosshairY: 50,
     tab: "grid",
     hex: "",
     hexInput: "",
@@ -15557,6 +15561,7 @@ document.addEventListener("alpine:init", () => {
     _storageKey: "beaker.filament.saved_colors",
 
     init() {
+      this.isMatchMode = !!(this.$el && this.$el.dataset && this.$el.dataset.mode === "match");
       this.gridRows = this.buildGrid();
       this.loadSavedColors();
       const initialHex = (this.$el && this.$el.dataset ? this.$el.dataset.initialHex : "") || "";
@@ -15823,6 +15828,9 @@ document.addEventListener("alpine:init", () => {
         const result = await dropper.open();
         if (result && result.sRGBHex) {
           this.setFromHex(result.sRGBHex);
+          if (this.isMatchMode) {
+            this.applyMatchColor();
+          }
         }
       } catch (_err) {
         // User cancelled EyeDropper
@@ -15854,6 +15862,102 @@ document.addEventListener("alpine:init", () => {
       } catch (_err) {
         // Ignore storage quota errors
       }
+    },
+
+    onCameraFileSelected(event) {
+      const input = event && event.target;
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = this.$refs.cameraCanvas;
+          if (!canvas) return;
+          const maxDim = 480;
+          const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+          const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, w, h);
+          this.cameraPreviewActive = true;
+          this.sampleCanvasArea(Math.floor(w / 2), Math.floor(h / 2));
+        } finally {
+          URL.revokeObjectURL(url);
+          if (input) input.value = "";
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        if (input) input.value = "";
+      };
+      img.src = url;
+    },
+
+    pickCanvasColor(event) {
+      const canvas = this.$refs.cameraCanvas;
+      if (!canvas || !canvas.width || !canvas.height) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const cx = Math.max(0, Math.min(canvas.width - 1, Math.round(((event.clientX - rect.left) / rect.width) * canvas.width)));
+      const cy = Math.max(0, Math.min(canvas.height - 1, Math.round(((event.clientY - rect.top) / rect.height) * canvas.height)));
+      this.sampleCanvasArea(cx, cy);
+    },
+
+    sampleCanvasArea(cx, cy) {
+      const canvas = this.$refs.cameraCanvas;
+      if (!canvas || !canvas.width || !canvas.height) return;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      const x0 = Math.max(0, cx - 4);
+      const y0 = Math.max(0, cy - 4);
+      const x1 = Math.min(canvas.width - 1, cx + 4);
+      const y1 = Math.min(canvas.height - 1, cy + 4);
+      const w = x1 - x0 + 1;
+      const h = y1 - y0 + 1;
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      let sumR = 0, sumG = 0, sumB = 0;
+      const count = w * h;
+      for (let i = 0; i < data.length; i += 4) {
+        sumR += data[i];
+        sumG += data[i + 1];
+        sumB += data[i + 2];
+      }
+      this.crosshairX = Math.round((cx / canvas.width) * 1000) / 10;
+      this.crosshairY = Math.round((cy / canvas.height) * 1000) / 10;
+      this.setFromHex(
+        this.rgbToHex(Math.round(sumR / count), Math.round(sumG / count), Math.round(sumB / count)),
+      );
+    },
+
+    clearCameraPreview() {
+      this.cameraPreviewActive = false;
+    },
+
+    applyMatchColor() {
+      const targetHex = this.normalizeHex(this.hex) || this.previewHex();
+      if (!targetHex) return;
+      this.close();
+      const input = document.getElementById("inv-filter-match-hex");
+      if (input) {
+        input.value = targetHex;
+        const form = input.closest("form");
+        if (form) {
+          if (window.htmx) {
+            window.htmx.trigger(form, "submit");
+          } else {
+            form.submit();
+          }
+          return;
+        }
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.set("domain", "filament");
+      url.searchParams.set("match_hex", targetHex);
+      window.location.href = url.toString();
     },
   }));
 });

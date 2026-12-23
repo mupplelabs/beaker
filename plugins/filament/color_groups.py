@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import colorsys
+import math
 import re
 
 from plugins.filament.schema import normalize_hex
@@ -231,3 +232,45 @@ def get_color_group_search_terms(group: str | None) -> list[str]:
         return [group]
     aliases = meta.get("aliases") or ()
     return [group, *[str(a) for a in aliases]]
+
+
+def hex_to_lab(color_hex: str | None) -> tuple[float, float, float] | None:
+    """Convert a hex color (#RGB, #RRGGBB, #RRGGBBAA) to CIE L*a*b* (D65 / 2°)."""
+    norm = normalize_hex(color_hex)
+    if norm is None:
+        return None
+
+    def _srgb_to_linear(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r = _srgb_to_linear(int(norm[1:3], 16) / 255.0)
+    g = _srgb_to_linear(int(norm[3:5], 16) / 255.0)
+    b = _srgb_to_linear(int(norm[5:7], 16) / 255.0)
+
+    # sRGB -> CIE XYZ (D65)
+    x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047
+    y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * b) / 1.00000
+    z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883
+
+    def _f(t: float) -> float:
+        return t ** (1.0 / 3.0) if t > 0.008856451679035631 else (7.787037037037037 * t + 16.0 / 116.0)
+
+    fx, fy, fz = _f(x), _f(y), _f(z)
+    l_star = 116.0 * fy - 16.0
+    a_star = 500.0 * (fx - fy)
+    b_star = 200.0 * (fy - fz)
+    return (l_star, a_star, b_star)
+
+
+def delta_e_cie76(hex_a: str | None, hex_b: str | None) -> float | None:
+    """Compute CIE76 perceptual color distance (ΔE) between two hex colors."""
+    lab_a = hex_to_lab(hex_a)
+    lab_b = hex_to_lab(hex_b)
+    if lab_a is None or lab_b is None:
+        return None
+    return math.dist(lab_a, lab_b)
+
+
+def color_match_percent(delta_e: float) -> int:
+    """Map CIE76 ΔE distance to a 0-100% similarity score."""
+    return max(0, min(100, round(100.0 - delta_e)))

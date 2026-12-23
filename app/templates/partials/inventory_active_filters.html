@@ -18,6 +18,9 @@
         {% if chip.prefix %}
           <span class="active-filter-chip-prefix">{{ chip.prefix }}:</span>
         {% endif %}
+        {% if chip.swatch is defined and chip.swatch %}
+          <span class="filament-color-chip-dot" style="background: {{ chip.swatch }};" aria-hidden="true"></span>
+        {% endif %}
         <span class="active-filter-chip-value">{{ chip.value }}</span>
         <span class="active-filter-chip-x" aria-hidden="true">×</span>
       </a>

@@ -11,7 +11,7 @@ from app.database import configure_engine, dispose_engine, get_session_factory, 
 from app.main import create_app
 from app.models import Category, Item, ItemStock, StorageLocation, User
 from app.services import AiJobService, AuthService, CategoryResolverService, WikiIndexService
-from plugins.filament.color_groups import classify_color_group
+from plugins.filament.color_groups import classify_color_group, delta_e_cie76, hex_to_lab
 
 
 @pytest.mark.parametrize(
@@ -227,3 +227,51 @@ async def test_filament_color_text_search(filament_color_env) -> None:
     r_hex_hash = await client.get("/inventory?domain=filament&q=%23BC0900")
     assert r_hex_hash.status_code == 200
     assert "Bambu PLA Crimson" in r_hex_hash.text
+
+
+def test_delta_e_cie76_perceptual_distance() -> None:
+    assert hex_to_lab("#BC0900") is not None
+    assert hex_to_lab("invalid") is None
+    assert delta_e_cie76("#BC0900", "bc0900ff") == pytest.approx(0.0, abs=1e-9)
+    assert delta_e_cie76(None, "#BC0900") is None
+
+    de_red_dark = delta_e_cie76("#FF0000", "#BC0900")
+    de_red_blue = delta_e_cie76("#FF0000", "#1E3A8A")
+    assert de_red_dark is not None and de_red_blue is not None
+    assert de_red_dark < de_red_blue
+
+
+@pytest.mark.asyncio
+async def test_filament_match_hex_sorting_and_filtering(filament_color_env) -> None:
+    client, ids = filament_color_env
+
+    # 1. Sort by match_hex=BC0900 (without '#'): Crimson first, then Wood, then Cobalt Blue
+    r_match = await client.get("/inventory?domain=filament&match_hex=BC0900")
+    assert r_match.status_code == 200
+    assert 'data-testid="filament-color-match-trigger"' in r_match.text
+    assert 'data-testid="filament-camera-input"' in r_match.text
+    assert 'capture="environment"' in r_match.text
+    assert 'data-testid="active-filter-chip-match_hex"' in r_match.text
+    assert "#BC0900" in r_match.text
+    assert "100%" in r_match.text
+    assert "Sehr nah" in r_match.text
+
+    pos_crimson = r_match.text.index("Bambu PLA Crimson")
+    pos_wood = r_match.text.index("eSUN PLA Wood")
+    pos_cobalt = r_match.text.index("Prusament PETG Cobalt")
+    assert pos_crimson < pos_wood < pos_cobalt
+
+    # 2. 8-digit hex with '#' normalizes identically
+    r_match8 = await client.get("/inventory?domain=filament&match_hex=%23bc0900ff")
+    assert r_match8.status_code == 200
+    assert 'data-testid="active-filter-chip-match_hex"' in r_match8.text
+    assert r_match8.text.index("Bambu PLA Crimson") < r_match8.text.index("Prusament PETG Cobalt")
+
+    # 3. Combinable with q, category_id, location_id, low_only
+    r_combo = await client.get(
+        f"/inventory?domain=filament&match_hex=BC0900&location_id={ids['loc_rack_id']}&category_id={ids['pla_cat_id']}&low_only=1&q=eSUN"
+    )
+    assert r_combo.status_code == 200
+    assert "eSUN PLA Wood" in r_combo.text
+    assert "Bambu PLA Crimson" not in r_combo.text
+    assert "Prusament PETG Cobalt" not in r_combo.text

@@ -22,6 +22,7 @@
       {% set _chip_url = "/inventory?domain=filament"
         ~ ("&class=" ~ selected_class if selected_class else "")
         ~ ("&color_group=" ~ _next_cg if _next_cg else "")
+        ~ ("&match_hex=" ~ (selected_match_hex | urlencode) if selected_match_hex else "")
         ~ ("&location_id=" ~ selected_location_id if selected_location_id else "")
         ~ ("&category_id=" ~ selected_category_id if selected_category_id else "")
         ~ ("&low_only=1" if low_only else "")
@@ -44,6 +45,14 @@
         <span>{{ chip.label }}</span>
         <span class="filament-color-chip-count mono">{{ chip.count }}</span>
       </a>
+      {% if loop.first %}
+        {% set cp_mode = "match" %}
+        {% set cp_initial_hex = selected_match_hex | default("") %}
+        {% set cp_input_id = "filament-match-hex-picker" %}
+        {% set cp_input_name = "" %}
+        {% set cp_x_model = "" %}
+        {% include "partials/_color_picker.html" %}
+      {% endif %}
     {% endfor %}
   </div>
 {% endif %}
@@ -77,7 +86,7 @@
       </tbody>
     </table>
   </div>
-{% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) %}
+{% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) or (selected_match_hex is defined and selected_match_hex) %}
   <div class="empty-state">
     <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
     <p>{{ t("dashboard.empty_no_results_body") }}</p>

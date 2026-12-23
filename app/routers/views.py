@@ -1052,6 +1052,7 @@ async def inventory_master_view(
     plugin_type: str = Query(default=""),
     class_filter: str = Query(default="", alias="class"),
     color_group: str = Query(default=""),
+    match_hex: str = Query(default=""),
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     low_only: str = Query(default=""),
@@ -1109,13 +1110,20 @@ async def inventory_master_view(
     )
     t_domain = get_i18n_service().make_translator(locale)
     color_group_chips: list[dict[str, Any]] = []
+    clean_match_hex = ""
+    color_match_map: dict[int, dict[str, Any]] = {}
     if clean_domain == "filament":
         from plugins.filament.color_groups import (
             COLOR_GROUPS,
             classify_color_group,
+            color_match_percent,
+            delta_e_cie76,
             get_color_group_label,
             get_color_group_swatch,
         )
+        from plugins.filament.schema import normalize_hex
+
+        clean_match_hex = normalize_hex(match_hex) or ""
 
         group_counts: dict[str, int] = {}
         filtered_by_color: list[Any] = []
@@ -1149,6 +1157,27 @@ async def inventory_master_view(
                     )
         if clean_color_group:
             items = filtered_by_color
+        if clean_match_hex:
+            de_raw_by_id: dict[int, float] = {}
+            for s in items:
+                if s.item.id is None:
+                    continue
+                attrs = s.item.attributes or {}
+                de = delta_e_cie76(clean_match_hex, attrs.get("color_hex"))
+                if de is not None:
+                    de_raw_by_id[s.item.id] = de
+                    color_match_map[s.item.id] = {
+                        "delta_e": round(de, 1),
+                        "percent": color_match_percent(de),
+                        "is_close": de <= 12.0,
+                    }
+            items.sort(
+                key=lambda s: (
+                    (0, de_raw_by_id[s.item.id])
+                    if (s.item.id is not None and s.item.id in de_raw_by_id)
+                    else (1, float("inf"))
+                )
+            )
     else:
         clean_color_group = ""
 
@@ -1267,12 +1296,15 @@ async def inventory_master_view(
         cls_val: str = clean_class,
         low_val: bool = only_low,
         cg_val: str = clean_color_group,
+        match_val: str = clean_match_hex,
     ) -> str:
         params: list[tuple[str, str]] = [("domain", clean_domain)]
         if cls_val:
             params.append(("class", cls_val))
         if cg_val:
             params.append(("color_group", cg_val))
+        if match_val:
+            params.append(("match_hex", match_val))
         if loc_val is not None:
             params.append(("location_id", str(loc_val)))
         if cat_val is not None:
@@ -1330,6 +1362,16 @@ async def inventory_master_view(
                 "prefix": t_domain("inventory_filters.chip_color"),
                 "value": cg_label,
                 "remove_url": _inv_url(cg_val=""),
+            }
+        )
+    if clean_match_hex:
+        active_filter_chips.append(
+            {
+                "key": "match_hex",
+                "prefix": "Match",
+                "value": clean_match_hex,
+                "swatch": clean_match_hex,
+                "remove_url": _inv_url(match_val=""),
             }
         )
     if only_low:
@@ -1395,6 +1437,8 @@ async def inventory_master_view(
         selected_domain=clean_domain,
         selected_class=clean_class,
         selected_color_group=clean_color_group,
+        selected_match_hex=clean_match_hex,
+        color_match_map=color_match_map,
         color_group_chips=color_group_chips,
         quick_filter_pills=quick_filter_pills,
         active_filter_chips=active_filter_chips,

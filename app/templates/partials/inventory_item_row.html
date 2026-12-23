@@ -44,6 +44,14 @@
             {% if f_rfid %}
               <span class="filament-rfid-badge mono" title="RFID: {{ f_rfid }}" data-testid="filament-rfid-badge-{{ s.item.id }}">RFID</span>
             {% endif %}
+            {% if color_match_map is defined and s.item.id in color_match_map %}
+              {% set _cm = color_match_map[s.item.id] %}
+              <span
+                class="filament-match-badge mono {{ 'is-close' if _cm.is_close else '' }}"
+                title="ΔE {{ _cm.delta_e }}{% if _cm.is_close %} · Sehr nah{% endif %}"
+                data-testid="filament-match-badge-{{ s.item.id }}"
+              >{{ _cm.percent }}%{% if _cm.is_close %} · Sehr nah{% endif %}</span>
+            {% endif %}
           </div>
           <div class="filament-lib-subline">
             <span>{{ f_mat }}{% if f_color_name %} · {{ f_color_name }}{% endif %}</span>
@@ -113,10 +121,10 @@
       {% endif %}
       {% if s.item.restock_status.value == "ORDERED" %}
         <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
-      {% elif s.is_low_stock and f_honest_known %}
+      {% elif f_honest_known and f_net <= 0 %}
+        <span class="badge badge-danger">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.empty_stock_badge") }}</span></span>
+      {% elif f_honest_known and ((s.item.min_quantity > 0 and f_net <= s.item.min_quantity) or s.is_low_stock) %}
         <span class="badge badge-warn">{{ icon("alert-triangle", size=13) }} <span>{{ t("dashboard.low_stock_badge") }}</span></span>
-      {% else %}
-        <span class="badge badge-ok badge-in-stock-normal">{{ icon("check", size=13) }} <span>{{ t("dashboard.in_stock_badge") }}</span></span>
       {% endif %}
     </td>
 
