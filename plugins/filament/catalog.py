@@ -11,11 +11,9 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.settings_service import (
-    DEFAULT_OPENFILAMENTDB_BASE_URL,
-    SettingsService,
-)
 from plugins.filament.schema import normalize_hex, normalize_material
+
+DEFAULT_OPENFILAMENTDB_BASE_URL = "https://api.openfilamentdatabase.org/spoolman"
 
 DEFAULT_SPOOLMAN_DATA_DIR = Path(__file__).parent / "data" / "spoolman"
 _FILAMENTS_FILENAME = "filaments.json"
@@ -322,14 +320,6 @@ class OpenFilamentDbCatalogService:
 
         self.invalidate_cache(self.data_dir)
         synced_at = datetime.now(timezone.utc).isoformat()
-        await SettingsService.save_filament_sync_metadata(
-            session,
-            version="spoolman",
-            synced_at=synced_at,
-            entry_count=len(filaments),
-            material_count=len(materials),
-            user_id=user_id,
-        )
         return OpenFilamentCatalogSyncResult(
             ok=True,
             filament_count=len(filaments),

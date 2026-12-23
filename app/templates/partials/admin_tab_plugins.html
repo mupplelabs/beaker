@@ -461,18 +461,13 @@
         <p class="settings-card-subtitle">{{ t("admin.filament_subheading") }}</p>
       </div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        {% if filament_cfg.openfilamentdb_last_synced_at %}
-          <span class="badge badge-ok" data-testid="openfilamentdb-version-badge">
+        {% if ofd_status is defined and ofd_status.exists %}
+          <span class="badge badge-ok" data-testid="ofd-sqlite-status-badge">
             {{ icon("database", size=12) }}
-            <span>{{ filament_cfg.openfilamentdb_entry_count }} {{ t("admin.filament_catalog_filaments_unit") }} · {{ filament_cfg.openfilamentdb_material_count }} {{ t("admin.filament_catalog_materials_unit") }}</span>
-          </span>
-        {% elif filament_cfg.openfilamentdb_last_version %}
-          <span class="badge badge-ok" data-testid="openfilamentdb-version-badge">
-            {{ icon("database", size=12) }}
-            <span>{{ filament_cfg.openfilamentdb_last_version }} ({{ filament_cfg.openfilamentdb_entry_count }})</span>
+            <span>{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · {{ ofd_status.updated_at[:19] }} UTC</span>
           </span>
         {% else %}
-          <span class="badge" data-testid="openfilamentdb-version-badge">
+          <span class="badge" data-testid="ofd-sqlite-status-badge">
             {{ icon("database", size=12) }}
             <span>{{ t("admin.filament_not_synced") }}</span>
           </span>
@@ -509,34 +504,6 @@
         </div>
       </div>
 
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="filament-openfilamentdb-base-url" class="settings-row-title">{{ t("admin.filament_openfilamentdb_base_url_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.filament_openfilamentdb_base_url_desc") }}</p>
-        </div>
-        <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px;">
-          <input
-            type="url"
-            id="filament-openfilamentdb-base-url"
-            name="openfilamentdb_base_url"
-            class="mono"
-            data-testid="filament-openfilamentdb-base-url"
-            value="{{ filament_cfg.openfilamentdb_base_url }}"
-            placeholder="https://api.openfilamentdatabase.org/spoolman"
-            style="width: 100%; min-block-size: var(--touch-min);"
-          >
-        </div>
-      </div>
-
-      {% if filament_cfg.openfilamentdb_last_synced_at %}
-        <div class="settings-row">
-          <div class="settings-row-info">
-            <span class="settings-row-title">{{ t("admin.filament_last_sync_label") }}</span>
-            <p class="settings-row-desc mono">{{ filament_cfg.openfilamentdb_entry_count }} {{ t("admin.filament_catalog_filaments_unit") }} · {{ filament_cfg.openfilamentdb_material_count }} {{ t("admin.filament_catalog_materials_unit") }} · {{ filament_cfg.openfilamentdb_last_synced_at[:19] }} UTC{% if filament_cfg.openfilamentdb_last_version %} ({{ filament_cfg.openfilamentdb_last_version }}){% endif %}</p>
-          </div>
-        </div>
-      {% endif %}
-
       {% if ofd_status is defined and ofd_status.exists %}
         <div class="settings-row">
           <div class="settings-row-info">
@@ -558,21 +525,6 @@
           <span id="filament-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
           {{ icon("check", size=16) }}
           <span>{{ t("admin.filament_save_btn") }}</span>
-        </button>
-        <button
-          type="button"
-          id="sync-openfilamentdb-btn"
-          class="btn"
-          data-testid="sync-openfilamentdb-btn"
-          hx-post="/admin/filament/openfilamentdb/sync"
-          hx-target="#admin-pane-plugins"
-          hx-swap="innerHTML"
-          hx-indicator="#filament-sync-spinner"
-          style="min-block-size: var(--touch-min);"
-        >
-          <span id="filament-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("refresh-cw", size=16) }}
-          <span>{{ t("admin.filament_sync_now_btn") }}</span>
         </button>
         <button
           type="button"

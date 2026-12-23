@@ -348,6 +348,161 @@ class FilamentLookupService:
             "attributes": attrs,
         }
 
+    def list_manufacturers(self, *, q: str = "", limit: int = 100) -> list[dict[str, Any]]:
+        """List distinct manufacturers (brands) from local `filaments.db`."""
+        path = self.db_path
+        if not path.is_file():
+            return []
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            try:
+                conn = sqlite3.connect(str(path))
+            except sqlite3.Error as exc:
+                logger.warning("Failed to open OFD SQLite %s: %s", path, exc)
+                return []
+
+        conn.row_factory = sqlite3.Row
+        try:
+            q_clean = (q or "").strip().lower()
+            max_rows = max(1, min(int(limit), 500))
+            if q_clean:
+                rows = conn.execute(
+                    """
+                    SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
+                    FROM brand b
+                    JOIN filament f ON f.brand_id = b.id
+                    JOIN variant v ON v.filament_id = f.id
+                    WHERE LOWER(b.name) LIKE ?
+                    GROUP BY b.id, b.name
+                    ORDER BY b.name COLLATE NOCASE ASC
+                    LIMIT ?
+                    """,
+                    (f"%{q_clean}%", max_rows),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT b.name AS name, COUNT(DISTINCT v.id) AS count
+                    FROM brand b
+                    JOIN filament f ON f.brand_id = b.id
+                    JOIN variant v ON v.filament_id = f.id
+                    GROUP BY b.id, b.name
+                    ORDER BY b.name COLLATE NOCASE ASC
+                    LIMIT ?
+                    """,
+                    (max_rows,),
+                ).fetchall()
+            return [{"name": str(r["name"]), "count": int(r["count"])} for r in rows if r["name"]]
+        except sqlite3.Error as exc:
+            logger.warning("OFD SQLite manufacturers query failed on %s: %s", path, exc)
+            return []
+        finally:
+            conn.close()
+
+    def search(
+        self,
+        *,
+        manufacturer: str = "",
+        material: str = "",
+        q: str = "",
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Search filament variants in local `filaments.db` for capture autocomplete."""
+        path = self.db_path
+        if not path.is_file():
+            return []
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            try:
+                conn = sqlite3.connect(str(path))
+            except sqlite3.Error as exc:
+                logger.warning("Failed to open OFD SQLite %s: %s", path, exc)
+                return []
+
+        conn.row_factory = sqlite3.Row
+        try:
+            clauses: list[str] = []
+            params: list[Any] = []
+            mfr_clean = (manufacturer or "").strip().lower()
+            mat_clean = (material or "").strip().lower()
+            q_clean = (q or "").strip().lower()
+            if mfr_clean:
+                clauses.append("LOWER(b.name) = ?")
+                params.append(mfr_clean)
+            if mat_clean:
+                clauses.append("LOWER(COALESCE(m.material, f.material, '')) = ?")
+                params.append(mat_clean)
+            if q_clean:
+                for token in q_clean.split():
+                    like = f"%{token}%"
+                    clauses.append(
+                        "(LOWER(COALESCE(b.name, '')) LIKE ? "
+                        "OR LOWER(COALESCE(f.name, '')) LIKE ? "
+                        "OR LOWER(COALESCE(v.name, '')) LIKE ? "
+                        "OR LOWER(COALESCE(m.material, f.material, '')) LIKE ?)"
+                    )
+                    params.extend([like, like, like, like])
+
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            max_rows = max(1, min(int(limit), 200))
+            sql = f"""
+                SELECT
+                    v.id AS variant_id,
+                    b.name AS brand_name,
+                    f.name AS filament_name,
+                    COALESCE(m.material, f.material) AS raw_material,
+                    v.name AS color_name,
+                    v.color_hex AS color_hex,
+                    MIN(s.filament_weight) AS weight_g,
+                    MIN(s.empty_spool_weight) AS tare_weight_g,
+                    MIN(s.diameter) AS diameter_mm,
+                    f.min_print_temperature AS min_print_temp,
+                    f.max_print_temperature AS max_print_temp,
+                    f.min_bed_temperature AS min_bed_temp,
+                    f.max_bed_temperature AS max_bed_temp,
+                    f.density AS density
+                FROM variant v
+                JOIN filament f ON f.id = v.filament_id
+                LEFT JOIN brand b ON b.id = f.brand_id
+                LEFT JOIN material m ON m.id = f.material_id
+                LEFT JOIN size s ON s.variant_id = v.id
+                {where_sql}
+                GROUP BY v.id
+                ORDER BY b.name COLLATE NOCASE ASC, f.name COLLATE NOCASE ASC, v.name COLLATE NOCASE ASC
+                LIMIT ?
+            """
+            params.append(max_rows)
+            rows = conn.execute(sql, params).fetchall()
+            results: list[dict[str, Any]] = []
+            for r in rows:
+                raw_mat = _clean_str(r["raw_material"], max_len=60)
+                mat_norm = normalize_material(raw_mat) or raw_mat or ""
+                hex_clean = normalize_hex(r["color_hex"])
+                results.append(
+                    {
+                        "id": str(r["variant_id"]),
+                        "manufacturer": _clean_str(r["brand_name"]) or "",
+                        "filament_name": _clean_str(r["filament_name"]) or "",
+                        "name": _clean_str(r["color_name"]) or _clean_str(r["filament_name"]) or "",
+                        "material": mat_norm,
+                        "color_hex": hex_clean.lstrip("#") if hex_clean else None,
+                        "diameter": _to_float(r["diameter_mm"]) or DEFAULT_DIAMETER_MM,
+                        "weight": _to_float(r["weight_g"]),
+                        "spool_weight": _to_float(r["tare_weight_g"]),
+                        "extruder_temp": _format_temp_range(r["min_print_temp"], r["max_print_temp"]),
+                        "bed_temp": _format_temp_range(r["min_bed_temp"], r["max_bed_temp"]),
+                        "density": _to_float(r["density"]),
+                    }
+                )
+            return results
+        except sqlite3.Error as exc:
+            logger.warning("OFD SQLite search query failed on %s: %s", path, exc)
+            return []
+        finally:
+            conn.close()
+
 
 def _cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Open Filament Database SQLite cache CLI")

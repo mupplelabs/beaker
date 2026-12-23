@@ -264,3 +264,51 @@ async def test_api_ean_endpoint_with_missing_and_present_ofd_db(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ofd_sqlite_catalog_and_admin_plugins_ui(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.settings_service import SettingsService
+
+    test_app = await _setup_temp_app(tmp_path, monkeypatch)
+    _build_mock_ofd_sqlite(tmp_path / "ofd" / "filaments.db")
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            await SettingsService.save_filament_settings(
+                session,
+                openfilamentdb_enabled=True,
+            )
+
+        async with AsyncClient(
+            transport=ASGITransport(app=test_app), base_url="http://test"
+        ) as client:
+            r_mfr = await client.get("/api/plugins/filament/catalog/manufacturers")
+            assert r_mfr.status_code == 200
+            mfr_data = r_mfr.json()
+            assert mfr_data["enabled"] is True
+            assert [m["name"] for m in mfr_data["manufacturers"]] == ["SUNLU"]
+
+            r_search = await client.get("/api/plugins/filament/catalog/search?manufacturer=SUNLU&q=olive")
+            assert r_search.status_code == 200
+            items = r_search.json()["items"]
+            assert len(items) == 1
+            assert items[0]["manufacturer"] == "SUNLU"
+            assert items[0]["name"] == "Olive Green"
+            assert items[0]["material"] == "ABS"
+            assert items[0]["color_hex"] == "556B2F"
+
+            r_admin = await client.get("/admin?tab=plugins")
+            assert r_admin.status_code == 200
+            html = r_admin.text
+            assert 'data-testid="ofd-sqlite-status-badge"' in html
+            assert "GTINs" in html
+            assert 'id="sync-ofd-sqlite-btn"' in html
+            assert "filament-openfilamentdb-base-url" not in html
+            assert "sync-openfilamentdb-btn" not in html
+            assert "/admin/filament/openfilamentdb/sync" not in html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

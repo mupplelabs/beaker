@@ -34,6 +34,7 @@ from plugins.filament.hooks import (
     LocalCacheProvider,
     OpenFilamentDbCatalogService,
 )
+from plugins.filament.ofd_sqlite import FilamentLookupService
 from plugins.filament.schema import (
     DEFAULT_DIAMETER_MM,
     MATERIALS,
@@ -170,7 +171,7 @@ async def filament_catalog_search(
 
 
 @router.get("/api/plugins/filament/catalog/manufacturers")
-async def filament_spoolman_catalog_manufacturers(
+async def filament_catalog_manufacturers(
     q: str = "",
     limit: int = 100,
     session: AsyncSession = Depends(get_session),
@@ -179,15 +180,18 @@ async def filament_spoolman_catalog_manufacturers(
     cfg = await SettingsService.get_effective_filament_config(session)
     if not cfg.openfilamentdb_enabled:
         return JSONResponse({"enabled": False, "manufacturers": [], "count": 0})
-    svc = OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url)
-    manufacturers = svc.list_manufacturers(q=q, limit=limit)
+    ofd_svc = FilamentLookupService()
+    if ofd_svc.db_path.is_file():
+        manufacturers = ofd_svc.list_manufacturers(q=q, limit=limit)
+    else:
+        manufacturers = OpenFilamentDbCatalogService().list_manufacturers(q=q, limit=limit)
     return JSONResponse(
         {"enabled": True, "manufacturers": manufacturers, "count": len(manufacturers)}
     )
 
 
 @router.get("/api/plugins/filament/catalog/search")
-async def filament_spoolman_catalog_search(
+async def filament_catalog_search_v2(
     manufacturer: str = "",
     material: str = "",
     q: str = "",
@@ -198,8 +202,13 @@ async def filament_spoolman_catalog_search(
     cfg = await SettingsService.get_effective_filament_config(session)
     if not cfg.openfilamentdb_enabled:
         return JSONResponse({"enabled": False, "items": [], "count": 0})
-    svc = OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url)
-    items = svc.search(manufacturer=manufacturer, material=material, q=q, limit=limit)
+    ofd_svc = FilamentLookupService()
+    if ofd_svc.db_path.is_file():
+        items = ofd_svc.search(manufacturer=manufacturer, material=material, q=q, limit=limit)
+    else:
+        items = OpenFilamentDbCatalogService().search(
+            manufacturer=manufacturer, material=material, q=q, limit=limit
+        )
     return JSONResponse({"enabled": True, "items": items, "count": len(items)})
 
 

@@ -13,10 +13,7 @@ from app.config import get_settings
 from app.database import configure_engine, dispose_engine, get_session_factory, init_db
 from app.main import create_app
 from app.models import Item
-from app.services.settings_service import (
-    DEFAULT_OPENFILAMENTDB_BASE_URL,
-    SettingsService,
-)
+from app.services.settings_service import SettingsService
 from plugins.filament import catalog as filament_catalog
 from plugins.filament.catalog import (
     OpenFilamentDbCatalogService,
@@ -130,12 +127,8 @@ async def test_atomic_sync_and_local_cache_loading(
 
     try:
         async with factory() as session:
-            cfg = await SettingsService.get_effective_filament_config(session)
-            assert cfg.openfilamentdb_base_url == DEFAULT_OPENFILAMENTDB_BASE_URL
-            assert cfg.openfilamentdb_base_url == "https://api.openfilamentdatabase.org/spoolman"
-
             svc = OpenFilamentDbCatalogService(
-                base_url=cfg.openfilamentdb_base_url,
+                base_url="https://api.openfilamentdatabase.org/spoolman",
                 data_dir=spoolman_dir,
                 http_client=mock_client,
             )
@@ -150,11 +143,6 @@ async def test_atomic_sync_and_local_cache_loading(
             assert (spoolman_dir / "filaments.json").is_file()
             assert (spoolman_dir / "materials.json").is_file()
             assert json.loads((spoolman_dir / "filaments.json").read_text("utf-8")) == filaments
-
-            updated_cfg = await SettingsService.get_effective_filament_config(session)
-            assert updated_cfg.openfilamentdb_entry_count == 3
-            assert updated_cfg.openfilamentdb_material_count == 2
-            assert updated_cfg.openfilamentdb_last_synced_at != ""
     finally:
         await mock_client.aclose()
         await dispose_engine()
@@ -176,7 +164,6 @@ async def test_filter_by_manufacturer_material_and_query(
             await SettingsService.save_filament_settings(
                 session,
                 openfilamentdb_enabled=True,
-                openfilamentdb_base_url=DEFAULT_OPENFILAMENTDB_BASE_URL,
             )
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -315,7 +302,6 @@ async def test_graceful_fallback_when_missing_catalog_or_disabled(
                 await SettingsService.save_filament_settings(
                     session,
                     openfilamentdb_enabled=True,
-                    openfilamentdb_base_url=DEFAULT_OPENFILAMENTDB_BASE_URL,
                 )
 
             r_mfr2 = await client.get("/api/plugins/filament/catalog/manufacturers")

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FilamentCatalogCache, utcnow
-from app.services.settings_service import DEFAULT_OPENFILAMENTDB_BASE_URL, SettingsService
+from app.services.settings_service import SettingsService
 from plugins.filament.catalog import (
     OpenFilamentCatalogSyncResult,
     OpenFilamentDbCatalogService,
@@ -489,16 +489,17 @@ class OpenFilamentDbProvider:
     """Async HTTP provider for Open Filament Database static JSON bundles."""
 
     name = "openfilamentdb"
+    DEFAULT_BASE_URL = "https://api.openfilamentdatabase.org/api/v1"
 
     def __init__(
         self,
         *,
-        base_url: str = DEFAULT_OPENFILAMENTDB_BASE_URL,
+        base_url: str = DEFAULT_BASE_URL,
         timeout_s: float = DEFAULT_TIMEOUT_SECONDS,
         cache: LocalCacheProvider | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.base_url = (base_url or DEFAULT_OPENFILAMENTDB_BASE_URL).strip().rstrip("/")
+        self.base_url = (base_url or self.DEFAULT_BASE_URL).strip().rstrip("/")
         self.timeout_s = max(1.0, min(float(timeout_s), 15.0))
         self.cache = cache or LocalCacheProvider()
         self._client = client
@@ -535,13 +536,6 @@ class OpenFilamentDbProvider:
                 dataset_generated_at=generated_at,
             )
             synced_at = utcnow().isoformat()
-            await SettingsService.save_filament_sync_metadata(
-                session,
-                version=version or synced_at[:10],
-                synced_at=synced_at,
-                entry_count=count,
-                user_id=user_id,
-            )
             await session.commit()
             return OpenFilamentSyncResult(
                 ok=True,
@@ -616,7 +610,6 @@ class FilamentLookupChain:
         cfg = await SettingsService.get_effective_filament_config(session)
         if cfg.openfilamentdb_enabled:
             provider = OpenFilamentDbProvider(
-                base_url=cfg.openfilamentdb_base_url,
                 timeout_s=self.timeout_s,
                 cache=self.cache_provider,
                 client=self.http_client,

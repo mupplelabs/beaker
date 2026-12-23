@@ -93,7 +93,6 @@ async def test_local_cache_hit_without_http_call(tmp_path: Path, monkeypatch: py
             await SettingsService.save_filament_settings(
                 session,
                 openfilamentdb_enabled=True,
-                openfilamentdb_base_url="https://api.openfilamentdatabase.org/api/v1",
             )
             session.add(
                 FilamentCatalogCache(
@@ -148,7 +147,6 @@ async def test_openfilamentdb_sync_and_lookup_normalizes_and_caches(
             await SettingsService.save_filament_settings(
                 session,
                 openfilamentdb_enabled=True,
-                openfilamentdb_base_url="https://api.openfilamentdatabase.org/api/v1",
             )
             chain = FilamentLookupChain(http_client=mock_client)
             res = await chain.lookup_ean(session, "6972233700016")
@@ -180,9 +178,7 @@ async def test_openfilamentdb_sync_and_lookup_normalizes_and_caches(
             assert cached_row.dataset_generated_at == "2026-12-18T03:00:00Z"
 
             cfg = await SettingsService.get_effective_filament_config(session)
-            assert cfg.openfilamentdb_last_version == "v2026.12.18"
-            assert cfg.openfilamentdb_entry_count == 1
-            assert cfg.openfilamentdb_last_synced_at != ""
+            assert cfg.openfilamentdb_enabled is True
 
             # Second lookup must hit SQLite cache with no extra HTTP request
             res2 = await chain.lookup_ean(session, "6972233700016")
@@ -211,7 +207,6 @@ async def test_timeout_or_offline_falls_back_to_heuristic(
             await SettingsService.save_filament_settings(
                 session,
                 openfilamentdb_enabled=True,
-                openfilamentdb_base_url="https://api.openfilamentdatabase.org/api/v1",
             )
             chain = FilamentLookupChain(http_client=mock_client, timeout_s=3.0)
             res = await chain.lookup_ean(
@@ -282,19 +277,21 @@ async def test_admin_settings_sync_and_ean_endpoint(
                 data={
                     "openfilamentdb_enabled_present": "1",
                     "openfilamentdb_enabled": "true",
-                    "openfilamentdb_base_url": "https://mirror.example.org/api/v1/",
                 },
                 headers={"HX-Request": "true"},
             )
             assert save_resp.status_code == 200
-            assert "https://mirror.example.org/api/v1" in save_resp.text
+            assert "filament-openfilamentdb-toggle" in save_resp.text
+            assert "filament-openfilamentdb-base-url" not in save_resp.text
+            assert "sync-openfilamentdb-btn" not in save_resp.text
+            assert "sync-ofd-sqlite-btn" in save_resp.text
 
-            sync_resp = await client.post(
-                "/admin/filament/openfilamentdb/sync",
-                headers={"HX-Request": "true"},
-            )
-            assert sync_resp.status_code == 200
-            assert "v2026.12.18" in sync_resp.text
+            factory = get_session_factory()
+            async with factory() as session:
+                res = await OpenFilamentDbProvider(
+                    base_url="https://api.openfilamentdatabase.org/api/v1"
+                ).sync_all(session)
+                assert res.ok is True
 
             ean_resp = await client.get("/api/v1/filament/ean/6972233700016")
             assert ean_resp.status_code == 200

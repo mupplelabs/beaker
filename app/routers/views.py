@@ -6516,7 +6516,6 @@ async def update_admin_filament_settings_form(
     request: Request,
     openfilamentdb_enabled: str = Form(default=""),
     openfilamentdb_enabled_present: str = Form(default=""),
-    openfilamentdb_base_url: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
@@ -6528,7 +6527,6 @@ async def update_admin_filament_settings_form(
     await SettingsService.save_filament_settings(
         session,
         openfilamentdb_enabled=is_enabled,
-        openfilamentdb_base_url=openfilamentdb_base_url,
         user_id=current_user.id,
     )
     if request.headers.get("HX-Request") == "true":
@@ -6537,35 +6535,6 @@ async def update_admin_filament_settings_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
     return RedirectResponse(url="/admin?tab=plugins&saved=filament_updated", status_code=303)
-
-
-@router.post("/admin/filament/openfilamentdb/sync")
-async def sync_admin_openfilamentdb(
-    request: Request,
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
-) -> Response:
-    from plugins.filament.hooks import OpenFilamentDbCatalogService, OpenFilamentDbProvider
-
-    cfg = await SettingsService.get_effective_filament_config(session)
-    if cfg.openfilamentdb_base_url.rstrip("/").endswith("/api/v1"):
-        res = await OpenFilamentDbProvider(base_url=cfg.openfilamentdb_base_url).sync_all(
-            session, user_id=current_user.id
-        )
-    else:
-        res = await OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url).sync_all(
-            session, user_id=current_user.id
-        )
-    saved_key = "openfilamentdb_synced" if res.ok else ""
-    err_msg = "" if res.ok else (res.error or "OpenFilamentDB sync failed")
-    if request.headers.get("HX-Request") == "true":
-        ctx = await _admin_context(
-            request, session, current_user, tab="plugins", saved=saved_key, error=err_msg
-        )
-        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
-    if res.ok:
-        return RedirectResponse(url="/admin?tab=plugins&saved=openfilamentdb_synced", status_code=303)
-    return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
 
 
 @router.post("/admin/filament/ofd/sync")
