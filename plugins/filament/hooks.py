@@ -18,6 +18,12 @@ from plugins.filament.catalog import (
     OpenFilamentDbCatalogService,
     map_catalog_entry_to_attributes,
 )
+from plugins.filament.ofd_sqlite import (
+    DEFAULT_OFD_SQLITE_URL,
+    FilamentLookupService,
+    OfdSqliteStatus,
+    OfdSqliteSyncResult,
+)
 from plugins.filament.schema import (
     DEFAULT_DIAMETER_MM,
     is_valid_ean,
@@ -562,15 +568,20 @@ class OpenFilamentDbProvider:
 
 
 class FilamentLookupChain:
-    """Resilient provider chain: LocalCacheProvider -> bundled local_db -> OpenFilamentDbProvider -> heuristic."""
+    """Resilient provider chain: local OFD SQLite (`filaments.db`) -> LocalCacheProvider -> bundled local_db -> OpenFilamentDbProvider -> heuristic."""
 
     def __init__(
         self,
         *,
+        ofd_service: FilamentLookupService | None = None,
         cache_provider: LocalCacheProvider | None = None,
         timeout_s: float = DEFAULT_TIMEOUT_SECONDS,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
+        self.ofd_service = ofd_service or FilamentLookupService(
+            timeout_s=timeout_s,
+            http_client=http_client,
+        )
         self.cache_provider = cache_provider or LocalCacheProvider()
         self.timeout_s = timeout_s
         self.http_client = http_client
@@ -586,17 +597,22 @@ class FilamentLookupChain:
         if not is_valid_ean(code):
             return {"ean": code, "valid": False, "source": "none", "attributes": {}}
 
-        # 1. Local SQLite cache (offline, zero HTTP calls)
+        # 1. Primary source: local Open Filament Database SQLite (`data/ofd/filaments.db`)
+        ofd_hit = self.ofd_service.lookup_gtin(code)
+        if ofd_hit is not None:
+            return ofd_hit
+
+        # 2. Legacy local SQLite cache (offline, zero HTTP calls)
         cached = await self.cache_provider.lookup(session, code)
         if cached is not None:
             return cached
 
-        # 2. Bundled offline filament_db.json
+        # 3. Bundled offline filament_db.json
         bundled = lookup_bundled_ean(code, hint_text="")
         if bundled.get("source") == "local_db":
             return bundled
 
-        # 3. Optional Open Filament Database lookup (only when explicitly enabled)
+        # 4. Optional Open Filament Database HTTP lookup (only when explicitly enabled)
         cfg = await SettingsService.get_effective_filament_config(session)
         if cfg.openfilamentdb_enabled:
             provider = OpenFilamentDbProvider(
@@ -609,5 +625,5 @@ class FilamentLookupChain:
             if remote is not None:
                 return remote
 
-        # 4. Graceful fallback to local heuristic / manual entry
+        # 5. Graceful fallback to local heuristic / manual entry
         return lookup_bundled_ean(code, hint_text=hint_text)

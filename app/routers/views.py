@@ -4689,6 +4689,9 @@ async def _admin_context(
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
     literature_cfg = await SettingsService.get_effective_literature_config(session)
     filament_cfg = await SettingsService.get_effective_filament_config(session)
+    from plugins.filament.ofd_sqlite import FilamentLookupService
+
+    ofd_status = FilamentLookupService().get_status()
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
     from app.services.integrations.bambu_service import BambuService
@@ -4798,6 +4801,7 @@ async def _admin_context(
         kicad_cfg=kicad_cfg,
         literature_cfg=literature_cfg,
         filament_cfg=filament_cfg,
+        ofd_status=ofd_status,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,
@@ -6561,6 +6565,27 @@ async def sync_admin_openfilamentdb(
         return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
     if res.ok:
         return RedirectResponse(url="/admin?tab=plugins&saved=openfilamentdb_synced", status_code=303)
+    return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
+
+
+@router.post("/admin/filament/ofd/sync")
+async def sync_admin_ofd_sqlite(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from plugins.filament.ofd_sqlite import FilamentLookupService
+
+    res = await FilamentLookupService().sync_database()
+    saved_key = "ofd_sqlite_synced" if res.ok else ""
+    err_msg = "" if res.ok else (res.error or "OFD SQLite sync failed")
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved=saved_key, error=err_msg
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    if res.ok:
+        return RedirectResponse(url="/admin?tab=plugins&saved=ofd_sqlite_synced", status_code=303)
     return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err_msg)}", status_code=303)
 
 

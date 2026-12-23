@@ -392,7 +392,7 @@ def format_ams_material_display(
 # --------------------------------------------------------------------------- EAN
 def is_valid_ean(code: str) -> bool:
     digits = re.sub(r"\D", "", code or "")
-    if len(digits) not in (8, 12, 13):
+    if len(digits) not in (8, 12, 13, 14):
         return False
     body, check = digits[:-1], int(digits[-1])
     total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))

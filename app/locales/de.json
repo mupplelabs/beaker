@@ -1459,6 +1459,7 @@
     "literature_save_btn": "Literatur-Einstellungen speichern",
     "saved_filament_updated": "Filament-OpenFilamentDB-Einstellungen gespeichert.",
     "saved_openfilamentdb_synced": "Open Filament Database-Katalog lokal synchronisiert.",
+    "saved_ofd_sqlite_synced": "Lokale Filament-Datenbank (filaments.db) aktualisiert.",
     "filament_heading": "Filament & Open Filament Database",
     "filament_subheading": "Offline-fähiger Spoolman-External-Catalog-Sync und Autocomplete für Filamentspulen.",
     "filament_not_synced": "Noch nicht synchronisiert",
@@ -1471,6 +1472,9 @@
     "filament_catalog_materials_unit": "Materialien",
     "filament_save_btn": "Filament-Einstellungen speichern",
     "filament_sync_now_btn": "Sync Filament Catalog Now",
+    "filament_ofd_sqlite_label": "Lokale OFD SQLite-Datenbank (filaments.db)",
+    "filament_ofd_sqlite_missing": "Noch nicht heruntergeladen (EAN-/GTIN-Lookup nutzt Fallback).",
+    "filament_ofd_sync_btn": "Filament-Datenbank aktualisieren",
     "kiosk_rfid_enabled_label": "Kiosk-Anmeldung per RFID- / NFC-Ausweis aktivieren",
     "kiosk_rfid_enabled_hint": "Schnelle Anmeldung am Kiosk-Terminal per USB-HID-Ausweisleser oder Web-NFC erlauben (Standard: aus)."
   },

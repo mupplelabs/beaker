@@ -1,0 +1,385 @@
+"""Primary offline EAN/GTIN lookup and sync for Open Filament Database SQLite (`filaments.db`)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import re
+import sqlite3
+import tempfile
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.config import get_settings
+from plugins.filament.schema import (
+    DEFAULT_DIAMETER_MM,
+    normalize_hex,
+    normalize_material,
+)
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_OFD_SQLITE_URL = "https://api.openfilamentdatabase.org/sqlite/filaments.db"
+DEFAULT_SYNC_TIMEOUT_SECONDS = 60.0
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+
+_OFD_LOOKUP_SQL = """
+SELECT
+    b.name AS brand_name,
+    f.name AS filament_name,
+    COALESCE(m.material, f.material) AS raw_material,
+    v.name AS color_name,
+    v.color_hex AS color_hex,
+    s.filament_weight AS weight_g,
+    s.empty_spool_weight AS tare_weight_g,
+    s.diameter AS diameter_mm,
+    f.min_print_temperature AS min_print_temp,
+    f.max_print_temperature AS max_print_temp,
+    f.min_bed_temperature AS min_bed_temp,
+    f.max_bed_temperature AS max_bed_temp,
+    f.dry_temperature AS dry_temperature,
+    f.dry_time AS dry_time,
+    f.density AS density,
+    f.data_sheet_url AS datasheet_url,
+    (COALESCE(s.discontinued, 0) OR COALESCE(v.discontinued, 0) OR COALESCE(f.discontinued, 0)) AS discontinued
+FROM size s
+JOIN variant v ON v.id = s.variant_id
+JOIN filament f ON f.id = v.filament_id
+LEFT JOIN brand b ON b.id = f.brand_id
+LEFT JOIN material m ON m.id = f.material_id
+WHERE s.gtin IS NOT NULL
+  AND TRIM(s.gtin) != ''
+  AND LTRIM(TRIM(s.gtin), '0') = ?
+LIMIT 1
+"""
+
+
+@dataclass(slots=True)
+class OfdSqliteSyncResult:
+    ok: bool
+    path: str = ""
+    size_bytes: int = 0
+    size_count: int = 0
+    synced_at: str = ""
+    error: str = ""
+
+
+@dataclass(slots=True)
+class OfdSqliteStatus:
+    exists: bool
+    path: str
+    size_bytes: int = 0
+    size_count: int = 0
+    updated_at: str = ""
+
+
+def default_ofd_db_path() -> Path:
+    """Return the default local OFD SQLite path (`<DATA_DIR>/ofd/filaments.db`)."""
+    return get_settings().data_dir / "ofd" / "filaments.db"
+
+
+def _clean_str(val: Any, max_len: int = 120) -> str | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    return s[:max_len] if s else None
+
+
+def _to_float(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        num = float(str(val).replace(",", "."))
+        return num if num >= 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_num(val: Any) -> int | float | None:
+    num = _to_float(val)
+    if num is None:
+        return None
+    return int(num) if num.is_integer() else num
+
+
+def _format_temp_range(min_val: Any, max_val: Any) -> str | None:
+    lo = _to_float(min_val)
+    hi = _to_float(max_val)
+    if lo is not None and hi is not None:
+        lo_i, hi_i = int(round(lo)), int(round(hi))
+        return str(lo_i) if lo_i == hi_i else f"{lo_i}-{hi_i}"
+    if lo is not None:
+        return str(int(round(lo)))
+    if hi is not None:
+        return str(int(round(hi)))
+    return None
+
+
+def _validate_sqlite_file(path: Path) -> int:
+    """Verify SQLite header and required `size` table; return row count in `size`."""
+    with path.open("rb") as fh:
+        header = fh.read(16)
+    if header != _SQLITE_MAGIC:
+        raise ValueError("Downloaded file is not a valid SQLite 3 database")
+    conn = sqlite3.connect(str(path))
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM size").fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        conn.close()
+
+
+class FilamentLookupService:
+    """Primary offline EAN/GTIN lookup against local `data/ofd/filaments.db`."""
+
+    name = "openfilamentdb"
+
+    def __init__(
+        self,
+        *,
+        db_path: Path | None = None,
+        db_url: str = DEFAULT_OFD_SQLITE_URL,
+        timeout_s: float = DEFAULT_SYNC_TIMEOUT_SECONDS,
+        http_client: httpx.AsyncClient | None = None,
+    ) -> None:
+        self._db_path = Path(db_path) if db_path is not None else None
+        self.db_url = (db_url or DEFAULT_OFD_SQLITE_URL).strip()
+        self.timeout_s = max(2.0, min(float(timeout_s), 300.0))
+        self._http_client = http_client
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path if self._db_path is not None else default_ofd_db_path()
+
+    def get_status(self) -> OfdSqliteStatus:
+        path = self.db_path
+        if not path.is_file():
+            return OfdSqliteStatus(exists=False, path=str(path))
+        stat = path.stat()
+        updated_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        size_count = 0
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM size").fetchone()
+                size_count = int(row[0]) if row else 0
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            size_count = 0
+        return OfdSqliteStatus(
+            exists=True,
+            path=str(path),
+            size_bytes=stat.st_size,
+            size_count=size_count,
+            updated_at=updated_at,
+        )
+
+    def needs_refresh(self, max_age_hours: int | None = None) -> bool:
+        path = self.db_path
+        if not path.is_file():
+            return True
+        if max_age_hours is None or max_age_hours <= 0:
+            return False
+        age_seconds = time.time() - path.stat().st_mtime
+        return age_seconds > (max_age_hours * 3600)
+
+    async def sync_database(self, *, url: str | None = None) -> OfdSqliteSyncResult:
+        """Download `filaments.db` atomically via a `.tmp` file and `replace()`."""
+        target = self.db_path
+        download_url = (url or self.db_url or DEFAULT_OFD_SQLITE_URL).strip()
+        tmp_path: Path | None = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=".filaments.", suffix=".db.tmp", dir=str(target.parent)
+            )
+            tmp_path = Path(tmp_name)
+            try:
+                if self._http_client is not None:
+                    resp = await self._http_client.get(download_url, timeout=self.timeout_s)
+                    resp.raise_for_status()
+                    with open(fd, "wb") as out:
+                        out.write(resp.content)
+                else:
+                    async with httpx.AsyncClient(
+                        timeout=self.timeout_s, follow_redirects=True
+                    ) as client:
+                        async with client.stream("GET", download_url) as resp:
+                            resp.raise_for_status()
+                            with open(fd, "wb") as out:
+                                async for chunk in resp.aiter_bytes(chunk_size=65536):
+                                    if chunk:
+                                        out.write(chunk)
+            except BaseException:
+                try:
+                    import os
+
+                    os.close(fd)
+                except OSError:
+                    pass
+                raise
+
+            size_count = _validate_sqlite_file(tmp_path)
+            tmp_path.replace(target)
+            tmp_path = None
+            stat = target.stat()
+            synced_at = datetime.now(timezone.utc).isoformat()
+            return OfdSqliteSyncResult(
+                ok=True,
+                path=str(target),
+                size_bytes=stat.st_size,
+                size_count=size_count,
+                synced_at=synced_at,
+            )
+        except Exception as exc:
+            logger.warning("OFD SQLite sync failed (%s): %s", download_url, exc)
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return OfdSqliteSyncResult(ok=False, path=str(target), error=str(exc))
+
+    async def ensure_database(
+        self,
+        *,
+        max_age_hours: int | None = None,
+        url: str | None = None,
+    ) -> OfdSqliteSyncResult | None:
+        """Download `filaments.db` if missing or older than `max_age_hours`."""
+        if not self.needs_refresh(max_age_hours=max_age_hours):
+            return None
+        return await self.sync_database(url=url)
+
+    def lookup_gtin(self, ean: str) -> dict[str, Any] | None:
+        """Look up an EAN-13 / UPC-A / GTIN-14 in local `filaments.db`."""
+        code = re.sub(r"\D", "", ean or "")
+        stripped = code.lstrip("0")
+        if not stripped:
+            return None
+        path = self.db_path
+        if not path.is_file():
+            return None
+
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        except sqlite3.Error:
+            try:
+                conn = sqlite3.connect(str(path))
+            except sqlite3.Error as exc:
+                logger.warning("Failed to open OFD SQLite %s: %s", path, exc)
+                return None
+
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute(_OFD_LOOKUP_SQL, (stripped,)).fetchone()
+        except sqlite3.Error as exc:
+            logger.warning("OFD SQLite query failed on %s: %s", path, exc)
+            return None
+        finally:
+            conn.close()
+
+        if row is None:
+            return None
+
+        raw_mat = _clean_str(row["raw_material"], max_len=60)
+        material = normalize_material(raw_mat) or raw_mat
+        weight_g = _to_float(row["weight_g"])
+        tare_weight_g = _to_float(row["tare_weight_g"])
+        diameter_mm = _to_float(row["diameter_mm"]) or DEFAULT_DIAMETER_MM
+        temp_nozzle = _format_temp_range(row["min_print_temp"], row["max_print_temp"])
+        temp_bed = _format_temp_range(row["min_bed_temp"], row["max_bed_temp"])
+        dry_temperature = _to_num(row["dry_temperature"])
+        dry_time = _to_num(row["dry_time"])
+        density = _to_float(row["density"])
+        datasheet_url = _clean_str(row["datasheet_url"], max_len=500)
+        color_hex = normalize_hex(row["color_hex"])
+        brand = _clean_str(row["brand_name"])
+        filament_name = _clean_str(row["filament_name"])
+        color_name = _clean_str(row["color_name"])
+        discontinued = bool(row["discontinued"])
+
+        attrs: dict[str, Any] = {
+            "ean": code,
+            "diameter_mm": diameter_mm,
+            "discontinued": discontinued,
+        }
+        if brand:
+            attrs["brand"] = brand
+        if filament_name:
+            attrs["filament_name"] = filament_name
+        if material:
+            attrs["material"] = material
+        if color_name:
+            attrs["color_name"] = color_name
+        if color_hex:
+            attrs["color_hex"] = color_hex
+        if weight_g is not None:
+            attrs["weight_g"] = weight_g
+            attrs["net_weight_g"] = weight_g
+        if tare_weight_g is not None:
+            attrs["tare_weight_g"] = tare_weight_g
+        if temp_nozzle:
+            attrs["temp_nozzle"] = temp_nozzle
+        if temp_bed:
+            attrs["temp_bed"] = temp_bed
+        if dry_temperature is not None:
+            attrs["dry_temperature"] = dry_temperature
+            attrs["drying_temp"] = int(round(dry_temperature))
+        if dry_time is not None:
+            attrs["dry_time"] = dry_time
+            attrs["drying_time"] = int(round(dry_time))
+        if density is not None:
+            attrs["density"] = density
+        if datasheet_url:
+            attrs["datasheet_url"] = datasheet_url
+
+        return {
+            "ean": code,
+            "valid": True,
+            "source": self.name,
+            "attributes": attrs,
+        }
+
+
+def _cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Open Filament Database SQLite cache CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sync_p = sub.add_parser("sync", help="Download filaments.db to local cache")
+    sync_p.add_argument("--url", default=DEFAULT_OFD_SQLITE_URL)
+    lookup_p = sub.add_parser("lookup", help="Look up an EAN/GTIN locally")
+    lookup_p.add_argument("ean")
+    sub.add_parser("status", help="Show local filaments.db cache status")
+
+    args = parser.parse_args(argv)
+    svc = FilamentLookupService()
+    if args.command == "sync":
+        res = asyncio.run(svc.sync_database(url=args.url))
+        if not res.ok:
+            print(f"Sync failed: {res.error}")
+            return 1
+        print(f"Synced {res.size_count} sizes to {res.path} ({res.size_bytes} bytes)")
+        return 0
+    if args.command == "lookup":
+        hit = svc.lookup_gtin(args.ean)
+        if hit is None:
+            print("Not found")
+            return 1
+        import json
+
+        print(json.dumps(hit, indent=2))
+        return 0
+    status = svc.get_status()
+    print(f"exists={status.exists} path={status.path} sizes={status.size_count} bytes={status.size_bytes}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

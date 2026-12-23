@@ -537,6 +537,22 @@
         </div>
       {% endif %}
 
+      {% if ofd_status is defined and ofd_status.exists %}
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
+            <p class="settings-row-desc mono">{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · {{ ofd_status.updated_at[:19] }} UTC</p>
+          </div>
+        </div>
+      {% else %}
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
+            <p class="settings-row-desc">{{ t("admin.filament_ofd_sqlite_missing") }}</p>
+          </div>
+        </div>
+      {% endif %}
+
       <div class="settings-card-footer" style="display: flex; gap: 10px; flex-wrap: wrap;">
         <button type="submit" id="save-filament-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
           <span id="filament-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
@@ -557,6 +573,21 @@
           <span id="filament-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
           {{ icon("refresh-cw", size=16) }}
           <span>{{ t("admin.filament_sync_now_btn") }}</span>
+        </button>
+        <button
+          type="button"
+          id="sync-ofd-sqlite-btn"
+          class="btn"
+          data-testid="sync-ofd-sqlite-btn"
+          hx-post="/admin/filament/ofd/sync"
+          hx-target="#admin-pane-plugins"
+          hx-swap="innerHTML"
+          hx-indicator="#ofd-sqlite-sync-spinner"
+          style="min-block-size: var(--touch-min);"
+        >
+          <span id="ofd-sqlite-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+          {{ icon("database", size=16) }}
+          <span>{{ t("admin.filament_ofd_sync_btn") }}</span>
         </button>
       </div>
     </form>

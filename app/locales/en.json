@@ -1459,6 +1459,7 @@
     "literature_save_btn": "Save Literature Settings",
     "saved_filament_updated": "Filament OpenFilamentDB settings saved.",
     "saved_openfilamentdb_synced": "Open Filament Database catalog synchronized locally.",
+    "saved_ofd_sqlite_synced": "Local filament database (filaments.db) updated.",
     "filament_heading": "Filament & Open Filament Database",
     "filament_subheading": "Offline-capable Spoolman External Catalog sync and autocomplete for filament spools.",
     "filament_not_synced": "Not synced yet",
@@ -1471,6 +1472,9 @@
     "filament_catalog_materials_unit": "Materials",
     "filament_save_btn": "Save Filament Settings",
     "filament_sync_now_btn": "Sync Filament Catalog Now",
+    "filament_ofd_sqlite_label": "Local OFD SQLite Database (filaments.db)",
+    "filament_ofd_sqlite_missing": "Not downloaded yet (EAN/GTIN lookup uses fallback).",
+    "filament_ofd_sync_btn": "Update Filament Database",
     "kiosk_rfid_enabled_label": "Enable Kiosk RFID / NFC Badge Login",
     "kiosk_rfid_enabled_hint": "Allow fast sign-in at kiosk terminals via USB-HID badge readers or Web NFC (default: off)."
   },
