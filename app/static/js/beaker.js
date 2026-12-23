@@ -1414,8 +1414,7 @@ window.formatBeakerTimestamps = function formatBeakerTimestamps(root) {
   }
 
   const scope = tzChanged || !root ? document : root;
-  const docLang = (document.documentElement && document.documentElement.getAttribute("lang")) || "en";
-  const locale = docLang.toLowerCase().startsWith("de") ? "de-DE" : "en-US";
+  const locale = "de-DE";
   const configuredTz = (
     (document.documentElement && document.documentElement.getAttribute("data-timezone")) ||
     window.BEAKER_TIMEZONE ||
