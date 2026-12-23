@@ -2052,7 +2052,8 @@
     "copied": "Copied!",
     "retry_btn": "Retry",
     "aborted_msg": "Request aborted.",
-    "action_executed_badge": "Executed"
+    "action_executed_badge": "Executed",
+    "debug_details_label": "Technical details"
   },
   "shortcuts": {
     "action_undone": "Action undone",

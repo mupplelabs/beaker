@@ -124,17 +124,20 @@ async def assistant_chat_api(
             }
         )
         clean_detail = (exc.detail or exc.message).replace("\r", " ").replace("\n", " ").strip()
+        err_payload: dict[str, Any] = {
+            "ok": False,
+            "error": True,
+            "error_type": "system_error",
+            "code": exc.code,
+            "message": exc.message,
+            "detail": clean_detail,
+            "status": "error",
+        }
+        if exc.debug_info:
+            err_payload["debug_info"] = exc.debug_info
         return JSONResponse(
             status_code=exc.status_code,
-            content={
-                "ok": False,
-                "error": True,
-                "error_type": "system_error",
-                "code": exc.code,
-                "message": exc.message,
-                "detail": clean_detail,
-                "status": "error",
-            },
+            content=err_payload,
             headers={
                 "HX-Trigger": hx_trigger,
                 "X-Error-Detail": clean_detail[:512],

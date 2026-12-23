@@ -14667,6 +14667,8 @@ document.addEventListener("alpine:init", () => {
       id: raw.id || null,
       role,
       content: String(raw.content || ""),
+      status: raw.status || "ok",
+      debug_info: raw.debug_info || null,
       tool_calls: Array.isArray(raw.tool_calls) ? raw.tool_calls : [],
       citations: Array.isArray(raw.citations) ? raw.citations : [],
       proposed_actions: proposedActions,
@@ -15045,13 +15047,28 @@ document.addEventListener("alpine:init", () => {
         const resp = await fetch("/api/assistant/chat", fetchOpts);
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok || (data && (data.error || data.error_type === "system_error" || data.status === "error"))) {
-          userEntry.status = "error";
+          const isToolOutcomeError = Boolean(resp.ok && data && data.status === "error" && data.reply);
+          userEntry.status = isToolOutcomeError ? "sent" : "error";
+          const actions = Array.isArray(data.proposed_actions)
+            ? data.proposed_actions.map((a) => ({
+                ...a,
+                status: a && a.status ? a.status : "pending",
+                resultMessage: (a && (a.result_message || a.resultMessage)) || "",
+                resultUrl: (a && (a.result_url || a.resultUrl)) || "",
+                executedAt: (a && (a.executed_at || a.executedAt)) || null,
+                busy: false,
+              }))
+            : [];
           sharedAssistantStore.messages.push({
             role: "assistant",
-            content: data.message || data.detail || `Error (${resp.status})`,
+            content: data.reply || data.message || data.detail || `Error (${resp.status})`,
             status: "error",
             errorType: data.error_type || (resp.status >= 500 ? "system_error" : "client_error"),
             errorCode: data.code || "",
+            debug_info: data.debug_info || null,
+            tool_calls: Array.isArray(data.tool_calls) ? data.tool_calls : [],
+            citations: Array.isArray(data.citations) ? data.citations : [],
+            proposed_actions: actions,
           });
         } else {
           userEntry.status = "sent";
@@ -15068,6 +15085,8 @@ document.addEventListener("alpine:init", () => {
           sharedAssistantStore.messages.push({
             role: "assistant",
             content: data.reply || "",
+            status: data.status || "ok",
+            debug_info: data.debug_info || null,
             tool_calls: data.tool_calls || [],
             citations: data.citations || [],
             proposed_actions: actions,

@@ -2052,7 +2052,8 @@
     "copied": "Kopiert!",
     "retry_btn": "Nochmal senden",
     "aborted_msg": "Anfrage abgebrochen.",
-    "action_executed_badge": "Ausgeführt"
+    "action_executed_badge": "Ausgeführt",
+    "debug_details_label": "Technische Details"
   },
   "shortcuts": {
     "action_undone": "Aktion rückgängig gemacht",

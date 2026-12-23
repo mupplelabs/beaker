@@ -140,6 +140,28 @@
               </template>
             </div>
           </template>
+          <template x-if="msg.role === 'assistant' && msg.debug_info">
+            <details class="assistant-debug-details" data-testid="assistant-debug-details">
+              <summary class="assistant-debug-summary">{{ t("assistant.debug_details_label") }}</summary>
+              <div class="assistant-debug-grid mono">
+                <template x-if="msg.debug_info.provider">
+                  <div><span class="assistant-debug-key">Provider:</span> <span x-text="msg.debug_info.provider"></span></div>
+                </template>
+                <template x-if="msg.debug_info.model">
+                  <div><span class="assistant-debug-key">Model:</span> <span x-text="msg.debug_info.model"></span></div>
+                </template>
+                <template x-if="msg.debug_info.finish_reason">
+                  <div><span class="assistant-debug-key">finish_reason:</span> <span x-text="msg.debug_info.finish_reason"></span></div>
+                </template>
+                <template x-if="msg.debug_info.tool_calls_count !== undefined && msg.debug_info.tool_calls_count !== null">
+                  <div><span class="assistant-debug-key">Tool-Calls:</span> <span x-text="msg.debug_info.tool_calls_count"></span></div>
+                </template>
+                <template x-if="msg.debug_info.error_message">
+                  <div><span class="assistant-debug-key">Error:</span> <span x-text="msg.debug_info.error_message"></span></div>
+                </template>
+              </div>
+            </details>
+          </template>
           <template x-if="msg.role !== 'assistant'">
             <div class="assistant-msg-text" x-text="msg.content"></div>
           </template>

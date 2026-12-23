@@ -57,8 +57,13 @@ from app.services.wiki_service import WikiAccessService, WikiIndexService, slugi
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 4
+MAX_WEB_SEARCHES_PER_TURN = 3
 ACTION_TOKEN_TTL_SECONDS = 3600
 WEB_SEARCH_TIMEOUT_SECONDS = 5.0
+SYNTHESIS_NUDGE_PROMPT = (
+    "Please synthesize a concise final answer from the tool results gathered above. "
+    "Do not call any more tools."
+)
 
 
 @dataclass
@@ -97,16 +102,22 @@ class AssistantReply:
     citations: list[AssistantCitation] = field(default_factory=list)
     provider: str = ""
     model: str = ""
+    status: str = "ok"
+    debug_info: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "reply": self.reply,
             "tool_calls": self.tool_calls,
             "proposed_actions": [a.to_dict() for a in self.proposed_actions],
             "citations": [c.to_dict() for c in self.citations],
             "provider": self.provider,
             "model": self.model,
+            "status": self.status,
         }
+        if self.debug_info:
+            out["debug_info"] = self.debug_info
+        return out
 
 
 # Type for test injection: (messages, tool_schemas, tool_executor, llm_cfg) -> (reply_text, prompt_toks, comp_toks)
@@ -152,12 +163,14 @@ class AssistantLlmUnreachableError(RuntimeError):
         code: str = "llm_unreachable",
         detail: str = "",
         status_code: int = 503,
+        debug_info: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.detail = detail
         self.status_code = status_code
+        self.debug_info = debug_info
 
 
 class AssistantService:
@@ -1907,9 +1920,15 @@ class AssistantService:
         tool_calls: list[dict[str, Any]] = []
         citations: list[dict[str, Any]] = []
         proposed_actions: list[dict[str, Any]] = []
+        status = "ok"
+        debug_info: dict[str, Any] | None = None
         if isinstance(raw_meta, dict):
             tool_calls = list(raw_meta.get("tool_calls") or [])
             citations = list(raw_meta.get("citations") or [])
+            if raw_meta.get("status"):
+                status = str(raw_meta["status"])
+            if isinstance(raw_meta.get("debug_info"), dict):
+                debug_info = dict(raw_meta["debug_info"])
             for raw_act in list(raw_meta.get("proposed_actions") or []):
                 if isinstance(raw_act, dict):
                     act_copy = dict(raw_act)
@@ -1923,6 +1942,8 @@ class AssistantService:
             "user_id": row.user_id,
             "role": row.role,
             "content": row.content,
+            "status": status,
+            "debug_info": debug_info,
             "tool_calls": tool_calls,
             "citations": citations,
             "proposed_actions": proposed_actions,
@@ -2110,42 +2131,59 @@ class AssistantService:
         citations: list[AssistantCitation] = []
 
         async def _tool_runner(t_name: str, t_args: dict[str, Any]) -> dict[str, Any]:
-            res = await cls.execute_tool(
-                session,
-                current_user,
-                t_name,
-                t_args,
+            return await cls._execute_turn_tool(
+                session=session,
+                current_user=current_user,
+                tool_name=t_name,
+                tool_args=t_args,
                 locale=locale,
                 proposed_actions_sink=proposed_actions,
                 citations_sink=citations,
+                tool_trace=tool_trace,
+                web_search_state=web_search_state,
             )
-            tool_trace.append({"tool": t_name, "args": t_args, "ok": bool(res.get("ok", True))})
-            return res
+
+        web_search_state: dict[str, Any] = {"count": 0, "cache": {}}
 
         t0 = time.perf_counter()
         p_toks = 0
         c_toks = 0
+        loop_meta: dict[str, Any] = {}
         try:
             if cls._llm_driver_override is not None:
                 reply_text, p_toks, c_toks = await cls._llm_driver_override(
                     messages, tools, _tool_runner, llm_cfg
                 )
+                if not str(reply_text or "").strip() and tool_trace:
+                    loop_meta["synthesis_attempted"] = True
+                    synth_msgs = [
+                        *messages,
+                        {"role": "user", "content": SYNTHESIS_NUDGE_PROMPT},
+                    ]
+                    s_text, sp, sc = await cls._llm_driver_override(
+                        synth_msgs, [], _tool_runner, llm_cfg
+                    )
+                    reply_text = s_text
+                    p_toks += sp
+                    c_toks += sc
             elif llm_cfg.provider == "gemini":
-                reply_text, p_toks, c_toks = await cls._run_gemini_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_gemini_tool_loop(
                     sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
                 )
             elif llm_cfg.provider == "anthropic":
-                reply_text, p_toks, c_toks = await cls._run_anthropic_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_anthropic_tool_loop(
                     sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
                 )
             else:
-                reply_text, p_toks, c_toks = await cls._run_openai_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_openai_tool_loop(
                     messages, tools, _tool_runner, llm_cfg
                 )
         except Exception as exc:
             logger.warning(
-                "Assistant follow-up LLM turn after confirm failed (%s): %s",
+                "Assistant follow-up LLM turn after confirm failed (provider=%s model=%s tool_calls=%d): %s",
                 llm_cfg.provider,
+                llm_cfg.model,
+                len(tool_trace),
                 exc,
             )
             return None
@@ -2218,12 +2256,22 @@ class AssistantService:
     ) -> None:
         eff_uid = await cls._resolve_message_user_id(session, current_user)
         meta_payload: dict[str, Any] | None = None
-        if outcome.tool_calls or outcome.citations or outcome.proposed_actions:
+        if (
+            outcome.tool_calls
+            or outcome.citations
+            or outcome.proposed_actions
+            or outcome.status != "ok"
+            or outcome.debug_info
+        ):
             meta_payload = {
                 "tool_calls": outcome.tool_calls,
                 "citations": [c.to_dict() for c in outcome.citations],
                 "proposed_actions": [a.to_dict() for a in outcome.proposed_actions],
             }
+            if outcome.status != "ok":
+                meta_payload["status"] = outcome.status
+            if outcome.debug_info:
+                meta_payload["debug_info"] = outcome.debug_info
         user_row = AssistantMessage(
             user_id=eff_uid,
             role="user",
@@ -2385,41 +2433,63 @@ class AssistantService:
         proposed_actions: list[ProposedAssistantAction] = []
         citations: list[AssistantCitation] = []
 
+        web_search_state: dict[str, Any] = {"count": 0, "cache": {}}
+
         async def _tool_runner(t_name: str, t_args: dict[str, Any]) -> dict[str, Any]:
-            res = await cls.execute_tool(
-                session,
-                current_user,
-                t_name,
-                t_args,
+            return await cls._execute_turn_tool(
+                session=session,
+                current_user=current_user,
+                tool_name=t_name,
+                tool_args=t_args,
                 locale=locale,
                 proposed_actions_sink=proposed_actions,
                 citations_sink=citations,
+                tool_trace=tool_trace,
+                web_search_state=web_search_state,
             )
-            tool_trace.append({"tool": t_name, "args": t_args, "ok": bool(res.get("ok", True))})
-            return res
 
         t0 = time.perf_counter()
         p_toks = 0
         c_toks = 0
+        loop_meta: dict[str, Any] = {}
         try:
             if cls._llm_driver_override is not None:
                 reply_text, p_toks, c_toks = await cls._llm_driver_override(
                     messages, tools, _tool_runner, llm_cfg
                 )
+                if not str(reply_text or "").strip() and tool_trace:
+                    loop_meta["synthesis_attempted"] = True
+                    synth_msgs = [
+                        *messages,
+                        {"role": "user", "content": SYNTHESIS_NUDGE_PROMPT},
+                    ]
+                    s_text, sp, sc = await cls._llm_driver_override(
+                        synth_msgs, [], _tool_runner, llm_cfg
+                    )
+                    reply_text = s_text
+                    p_toks += sp
+                    c_toks += sc
             elif llm_cfg.provider == "gemini":
-                reply_text, p_toks, c_toks = await cls._run_gemini_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_gemini_tool_loop(
                     sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
                 )
             elif llm_cfg.provider == "anthropic":
-                reply_text, p_toks, c_toks = await cls._run_anthropic_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_anthropic_tool_loop(
                     sys_prompt, messages[1:], tools, _tool_runner, llm_cfg
                 )
             else:
-                reply_text, p_toks, c_toks = await cls._run_openai_tool_loop(
+                reply_text, p_toks, c_toks, loop_meta = await cls._run_openai_tool_loop(
                     messages, tools, _tool_runner, llm_cfg
                 )
         except Exception as exc:
-            logger.warning("Assistant LLM provider error (%s), running local fallback: %s", llm_cfg.provider, exc)
+            err_detail = str(exc) or exc.__class__.__name__
+            logger.warning(
+                "Assistant LLM provider error (provider=%s model=%s finish_reason=error tool_calls_count=%d error_message=%s)",
+                llm_cfg.provider,
+                llm_cfg.model,
+                len(tool_trace),
+                err_detail,
+            )
             fallback_reply = await cls._offline_tool_fallback(
                 clean_msg, _tool_runner, locale=locale
             )
@@ -2433,10 +2503,29 @@ class AssistantService:
                 raise AssistantLlmUnreachableError(
                     err_msg,
                     code="llm_unreachable",
-                    detail=str(exc) or exc.__class__.__name__,
+                    detail=err_detail,
                     status_code=503,
+                    debug_info={
+                        "provider": llm_cfg.provider,
+                        "model": llm_cfg.model,
+                        "finish_reason": "error",
+                        "tool_calls_count": len(tool_trace),
+                        "error_message": err_detail,
+                    },
                 ) from exc
             reply_text = fallback_reply
+
+        reply_status = "ok"
+        debug_info: dict[str, Any] | None = None
+        if not str(reply_text or "").strip():
+            reply_text, debug_info = cls._build_empty_reply_diagnostic(
+                locale=locale,
+                provider=llm_cfg.provider,
+                model=llm_cfg.model,
+                tool_calls_count=len(tool_trace),
+                loop_meta=loop_meta,
+            )
+            reply_status = "error"
 
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         if p_toks <= 0:
@@ -2467,6 +2556,8 @@ class AssistantService:
             citations=citations[:10],
             provider=llm_cfg.provider,
             model=llm_cfg.model,
+            status=reply_status,
+            debug_info=debug_info,
         )
         if persist_history:
             try:
@@ -2482,6 +2573,116 @@ class AssistantService:
 
         return outcome
 
+    # -------------------------------------------------------- Turn Tool Guard & Diagnostics
+
+    @classmethod
+    async def _execute_turn_tool(
+        cls,
+        *,
+        session: AsyncSession,
+        current_user: CurrentUserContext,
+        tool_name: str,
+        tool_args: dict[str, Any],
+        locale: str,
+        proposed_actions_sink: list[ProposedAssistantAction],
+        citations_sink: list[AssistantCitation],
+        tool_trace: list[dict[str, Any]],
+        web_search_state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Execute a tool call within a single turn, deduplicating and capping web_search."""
+        if tool_name == "web_search":
+            norm_q = " ".join(str(tool_args.get("query") or "").lower().split())
+            cache: dict[str, dict[str, Any]] = web_search_state.setdefault("cache", {})
+            if norm_q and norm_q in cache:
+                return {**cache[norm_q], "deduplicated": True}
+            count = int(web_search_state.get("count") or 0)
+            if count >= MAX_WEB_SEARCHES_PER_TURN:
+                return {
+                    "ok": False,
+                    "error": "web_search_limit_reached",
+                    "message": (
+                        f"Maximum web_search calls per turn ({MAX_WEB_SEARCHES_PER_TURN}) reached. "
+                        "Synthesize an answer from the results already gathered."
+                    ),
+                }
+            web_search_state["count"] = count + 1
+            res = await cls.execute_tool(
+                session,
+                current_user,
+                tool_name,
+                tool_args,
+                locale=locale,
+                proposed_actions_sink=proposed_actions_sink,
+                citations_sink=citations_sink,
+            )
+            if norm_q:
+                cache[norm_q] = res
+            tool_trace.append({"tool": tool_name, "args": tool_args, "ok": bool(res.get("ok", True))})
+            return res
+
+        res = await cls.execute_tool(
+            session,
+            current_user,
+            tool_name,
+            tool_args,
+            locale=locale,
+            proposed_actions_sink=proposed_actions_sink,
+            citations_sink=citations_sink,
+        )
+        tool_trace.append({"tool": tool_name, "args": tool_args, "ok": bool(res.get("ok", True))})
+        return res
+
+    @staticmethod
+    def _build_empty_reply_diagnostic(
+        *,
+        locale: str,
+        provider: str,
+        model: str,
+        tool_calls_count: int,
+        loop_meta: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        """Log and format a user-visible diagnostic message when the LLM yields no text."""
+        is_de = str(locale).lower().startswith("de")
+        finish_reason = str(loop_meta.get("finish_reason") or "").strip() or "empty"
+        tool_limit_reached = bool(loop_meta.get("tool_limit_reached"))
+        err_override = str(loop_meta.get("error_message") or "").strip()
+
+        reason_parts: list[str] = []
+        if tool_limit_reached:
+            reason_parts.append("Tool-Limit erreicht" if is_de else "Tool limit reached")
+        if finish_reason and finish_reason != "empty":
+            reason_parts.append(f"finish_reason={finish_reason}")
+        if err_override:
+            reason_parts.append(err_override)
+        if not reason_parts:
+            reason_parts.append("Leere Modellantwort" if is_de else "Empty model response")
+        reason_str = " / ".join(reason_parts)
+
+        logger.warning(
+            "Assistant returned empty reply: provider=%s model=%s finish_reason=%s tool_calls_count=%d tool_limit_reached=%s error_message=%s",
+            provider,
+            model,
+            finish_reason,
+            tool_calls_count,
+            tool_limit_reached,
+            reason_str,
+        )
+
+        user_msg = (
+            f"Keine Textantwort vom Modell erhalten (Ursache: {reason_str})."
+            if is_de
+            else f"No text response received from the model (cause: {reason_str})."
+        )
+        debug_info: dict[str, Any] = {
+            "provider": provider,
+            "model": model,
+            "finish_reason": finish_reason,
+            "tool_calls_count": tool_calls_count,
+            "error_message": reason_str,
+            "tool_limit_reached": tool_limit_reached,
+        }
+        return user_msg, debug_info
+
     # -------------------------------------------------------- Provider Tool Loops
 
     @classmethod
@@ -2491,7 +2692,7 @@ class AssistantService:
         tools: list[dict[str, Any]],
         tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         cfg: EffectiveLLMConfig,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, dict[str, Any]]:
         base = normalize_llm_base_url(cfg.base_url, fallback="http://localhost:1234/v1")
         if cls._http_transport_override is None and is_self_app_origin_url(base):
             raise RuntimeError(
@@ -2518,19 +2719,44 @@ class AssistantService:
         convo = list(messages)
         total_p = 0
         total_c = 0
+        last_finish_reason = ""
+        tool_limit_reached = False
+        synthesis_attempted = False
+        executed_any_tools = False
 
         async with httpx.AsyncClient(
             timeout=cfg.timeout_seconds,
             verify=eff_verify,
             transport=cls._http_transport_override,
         ) as client:
+            async def _run_synthesis_call() -> str:
+                nonlocal total_p, total_c, last_finish_reason, synthesis_attempted
+                synthesis_attempted = True
+                synth_convo = [*convo, {"role": "user", "content": SYNTHESIS_NUDGE_PROMPT}]
+                synth_body: dict[str, Any] = {
+                    "model": cfg.model,
+                    "messages": synth_convo,
+                    "temperature": 0.2,
+                }
+                s_resp = await client.post(url, headers=headers, json=synth_body)
+                s_resp.raise_for_status()
+                s_data = s_resp.json()
+                s_usage = s_data.get("usage") or {}
+                total_p += int(s_usage.get("prompt_tokens") or 0)
+                total_c += int(s_usage.get("completion_tokens") or 0)
+                s_first = (s_data.get("choices") or [{}])[0] or {}
+                last_finish_reason = str(s_first.get("finish_reason") or last_finish_reason or "")
+                s_msg = s_first.get("message") or {}
+                return str(s_msg.get("content") or "")
+
             for _round in range(MAX_TOOL_ROUNDS + 1):
+                is_synthesis_round = _round >= MAX_TOOL_ROUNDS
                 body: dict[str, Any] = {
                     "model": cfg.model,
                     "messages": convo,
                     "temperature": 0.2,
                 }
-                if _round < MAX_TOOL_ROUNDS and oai_tools:
+                if not is_synthesis_round and oai_tools:
                     body["tools"] = oai_tools
                     body["tool_choice"] = "auto"
 
@@ -2547,15 +2773,52 @@ class AssistantService:
                 total_p += int(usage.get("prompt_tokens") or 0)
                 total_c += int(usage.get("completion_tokens") or 0)
 
-                choice = ((data.get("choices") or [{}])[0]).get("message") or {}
+                first_choice = (data.get("choices") or [{}])[0] or {}
+                last_finish_reason = str(first_choice.get("finish_reason") or "")
+                choice = first_choice.get("message") or {}
+                content_text = str(choice.get("content") or "")
                 tool_calls = choice.get("tool_calls") or []
-                if not tool_calls:
-                    return str(choice.get("content") or ""), total_p, total_c
 
+                if not tool_calls:
+                    if content_text.strip():
+                        return content_text, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": tool_limit_reached,
+                            "synthesis_attempted": synthesis_attempted,
+                        }
+                    if (executed_any_tools or is_synthesis_round) and not synthesis_attempted:
+                        synth_text = await _run_synthesis_call()
+                        return synth_text, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": tool_limit_reached,
+                            "synthesis_attempted": True,
+                        }
+                    return "", total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": tool_limit_reached,
+                        "synthesis_attempted": synthesis_attempted,
+                    }
+
+                if is_synthesis_round:
+                    tool_limit_reached = True
+                    if content_text.strip():
+                        return content_text, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": True,
+                            "synthesis_attempted": synthesis_attempted,
+                        }
+                    synth_text = await _run_synthesis_call()
+                    return synth_text, total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": True,
+                        "synthesis_attempted": True,
+                    }
+
+                executed_any_tools = True
                 convo.append(
                     {
                         "role": "assistant",
-                        "content": choice.get("content") or "",
+                        "content": content_text,
                         "tool_calls": tool_calls,
                     }
                 )
@@ -2580,8 +2843,14 @@ class AssistantService:
                             "content": json.dumps(tool_res, ensure_ascii=False, default=str),
                         }
                     )
+                if _round == MAX_TOOL_ROUNDS - 1:
+                    tool_limit_reached = True
 
-        return "", total_p, total_c
+        return "", total_p, total_c, {
+            "finish_reason": last_finish_reason,
+            "tool_limit_reached": tool_limit_reached,
+            "synthesis_attempted": synthesis_attempted,
+        }
 
     @classmethod
     async def _run_gemini_tool_loop(
@@ -2591,7 +2860,7 @@ class AssistantService:
         tools: list[dict[str, Any]],
         tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         cfg: EffectiveLLMConfig,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, dict[str, Any]]:
         from google import genai
         from google.genai import types
 
@@ -2621,11 +2890,39 @@ class AssistantService:
         ]
         total_p = 0
         total_c = 0
+        last_finish_reason = ""
+        tool_limit_reached = False
+        synthesis_attempted = False
+        executed_any_tools = False
+
+        async def _run_gemini_synthesis() -> str:
+            nonlocal total_p, total_c, last_finish_reason, synthesis_attempted
+            synthesis_attempted = True
+            synth_contents = [
+                *contents,
+                types.Content(role="user", parts=[types.Part.from_text(text=SYNTHESIS_NUDGE_PROMPT)]),
+            ]
+            s_cfg = types.GenerateContentConfig(
+                system_instruction=sys_prompt,
+                temperature=0.2,
+                tools=None,
+            )
+            s_resp = await client.aio.models.generate_content(
+                model=cfg.model, contents=synth_contents, config=s_cfg
+            )
+            if getattr(s_resp, "usage_metadata", None):
+                total_p += int(getattr(s_resp.usage_metadata, "prompt_token_count", 0) or 0)
+                total_c += int(getattr(s_resp.usage_metadata, "candidates_token_count", 0) or 0)
+            if getattr(s_resp, "candidates", None):
+                last_finish_reason = str(getattr(s_resp.candidates[0], "finish_reason", "") or last_finish_reason)
+            return str(getattr(s_resp, "text", "") or "")
+
         for _round in range(MAX_TOOL_ROUNDS + 1):
+            is_synthesis_round = _round >= MAX_TOOL_ROUNDS
             gen_cfg = types.GenerateContentConfig(
                 system_instruction=sys_prompt,
                 temperature=0.2,
-                tools=[types.Tool(function_declarations=fn_decls)] if _round < MAX_TOOL_ROUNDS else None,
+                tools=[types.Tool(function_declarations=fn_decls)] if not is_synthesis_round else None,
             )
             resp = await client.aio.models.generate_content(
                 model=cfg.model, contents=contents, config=gen_cfg
@@ -2633,9 +2930,44 @@ class AssistantService:
             if getattr(resp, "usage_metadata", None):
                 total_p += int(getattr(resp.usage_metadata, "prompt_token_count", 0) or 0)
                 total_c += int(getattr(resp.usage_metadata, "candidates_token_count", 0) or 0)
+            if getattr(resp, "candidates", None):
+                last_finish_reason = str(getattr(resp.candidates[0], "finish_reason", "") or "")
             fcalls = getattr(resp, "function_calls", None) or []
+            text_out = str(getattr(resp, "text", "") or "")
             if not fcalls:
-                return str(getattr(resp, "text", "") or ""), total_p, total_c
+                if text_out.strip():
+                    return text_out, total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": tool_limit_reached,
+                        "synthesis_attempted": synthesis_attempted,
+                    }
+                if (executed_any_tools or is_synthesis_round) and not synthesis_attempted:
+                    synth_text = await _run_gemini_synthesis()
+                    return synth_text, total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": tool_limit_reached,
+                        "synthesis_attempted": True,
+                    }
+                return "", total_p, total_c, {
+                    "finish_reason": last_finish_reason,
+                    "tool_limit_reached": tool_limit_reached,
+                    "synthesis_attempted": synthesis_attempted,
+                }
+            if is_synthesis_round:
+                tool_limit_reached = True
+                if text_out.strip():
+                    return text_out, total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": True,
+                        "synthesis_attempted": synthesis_attempted,
+                    }
+                synth_text = await _run_gemini_synthesis()
+                return synth_text, total_p, total_c, {
+                    "finish_reason": last_finish_reason,
+                    "tool_limit_reached": True,
+                    "synthesis_attempted": True,
+                }
+            executed_any_tools = True
             if resp.candidates and resp.candidates[0].content:
                 contents.append(resp.candidates[0].content)
             resp_parts = []
@@ -2645,7 +2977,13 @@ class AssistantService:
                 res = await tool_runner(f_name, f_args)
                 resp_parts.append(types.Part.from_function_response(name=f_name, response=res))
             contents.append(types.Content(role="user", parts=resp_parts))
-        return "", total_p, total_c
+            if _round == MAX_TOOL_ROUNDS - 1:
+                tool_limit_reached = True
+        return "", total_p, total_c, {
+            "finish_reason": last_finish_reason,
+            "tool_limit_reached": tool_limit_reached,
+            "synthesis_attempted": synthesis_attempted,
+        }
 
     @classmethod
     async def _run_anthropic_tool_loop(
@@ -2655,7 +2993,7 @@ class AssistantService:
         tools: list[dict[str, Any]],
         tool_runner: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
         cfg: EffectiveLLMConfig,
-    ) -> tuple[str, int, int]:
+    ) -> tuple[str, int, int, dict[str, Any]]:
         import anthropic
 
         http_client = httpx.AsyncClient(
@@ -2680,26 +3018,87 @@ class AssistantService:
         ]
         total_p = 0
         total_c = 0
+        last_finish_reason = ""
+        tool_limit_reached = False
+        synthesis_attempted = False
+        executed_any_tools = False
         try:
+            async def _run_anthropic_synthesis() -> str:
+                nonlocal total_p, total_c, last_finish_reason, synthesis_attempted
+                synthesis_attempted = True
+                synth_convo = [*convo, {"role": "user", "content": SYNTHESIS_NUDGE_PROMPT}]
+                s_resp = await client.messages.create(
+                    model=cfg.model,
+                    max_tokens=1200,
+                    system=sys_prompt,
+                    messages=synth_convo,  # type: ignore[arg-type]
+                    tools=anthropic.NOT_GIVEN,  # type: ignore[arg-type]
+                )
+                if getattr(s_resp, "usage", None):
+                    total_p += int(getattr(s_resp.usage, "input_tokens", 0) or 0)
+                    total_c += int(getattr(s_resp.usage, "output_tokens", 0) or 0)
+                last_finish_reason = str(getattr(s_resp, "stop_reason", "") or last_finish_reason)
+                s_blocks = [
+                    str(getattr(b, "text", ""))
+                    for b in s_resp.content
+                    if getattr(b, "type", "") == "text"
+                ]
+                return "\n".join(t for t in s_blocks if t)
+
             for _round in range(MAX_TOOL_ROUNDS + 1):
+                is_synthesis_round = _round >= MAX_TOOL_ROUNDS
                 resp = await client.messages.create(
                     model=cfg.model,
                     max_tokens=1200,
                     system=sys_prompt,
                     messages=convo,  # type: ignore[arg-type]
-                    tools=anth_tools if _round < MAX_TOOL_ROUNDS else anthropic.NOT_GIVEN,  # type: ignore[arg-type]
+                    tools=anth_tools if not is_synthesis_round else anthropic.NOT_GIVEN,  # type: ignore[arg-type]
                 )
                 if getattr(resp, "usage", None):
                     total_p += int(getattr(resp.usage, "input_tokens", 0) or 0)
                     total_c += int(getattr(resp.usage, "output_tokens", 0) or 0)
+                last_finish_reason = str(getattr(resp, "stop_reason", "") or "")
                 tool_uses = [b for b in resp.content if getattr(b, "type", "") == "tool_use"]
                 text_blocks = [
                     str(getattr(b, "text", ""))
                     for b in resp.content
                     if getattr(b, "type", "") == "text"
                 ]
+                text_out = "\n".join(t for t in text_blocks if t)
                 if not tool_uses:
-                    return "\n".join(t for t in text_blocks if t), total_p, total_c
+                    if text_out.strip():
+                        return text_out, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": tool_limit_reached,
+                            "synthesis_attempted": synthesis_attempted,
+                        }
+                    if (executed_any_tools or is_synthesis_round) and not synthesis_attempted:
+                        synth_text = await _run_anthropic_synthesis()
+                        return synth_text, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": tool_limit_reached,
+                            "synthesis_attempted": True,
+                        }
+                    return "", total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": tool_limit_reached,
+                        "synthesis_attempted": synthesis_attempted,
+                    }
+                if is_synthesis_round:
+                    tool_limit_reached = True
+                    if text_out.strip():
+                        return text_out, total_p, total_c, {
+                            "finish_reason": last_finish_reason,
+                            "tool_limit_reached": True,
+                            "synthesis_attempted": synthesis_attempted,
+                        }
+                    synth_text = await _run_anthropic_synthesis()
+                    return synth_text, total_p, total_c, {
+                        "finish_reason": last_finish_reason,
+                        "tool_limit_reached": True,
+                        "synthesis_attempted": True,
+                    }
+                executed_any_tools = True
                 convo.append({"role": "assistant", "content": resp.content})
                 tool_results = []
                 for tu in tool_uses:
@@ -2714,7 +3113,13 @@ class AssistantService:
                         }
                     )
                 convo.append({"role": "user", "content": tool_results})
-            return "", total_p, total_c
+                if _round == MAX_TOOL_ROUNDS - 1:
+                    tool_limit_reached = True
+            return "", total_p, total_c, {
+                "finish_reason": last_finish_reason,
+                "tool_limit_reached": tool_limit_reached,
+                "synthesis_attempted": synthesis_attempted,
+            }
         finally:
             await http_client.aclose()
 
