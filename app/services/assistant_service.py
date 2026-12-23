@@ -43,6 +43,7 @@ from app.services.eseries_stock_service import ESeriesStockService
 from app.services.hardware_service import LocationHardwareService
 from app.services.inventory_service import InventoryService
 from app.services.llm_service import is_self_app_origin_url
+from app.services.mcp_client import McpClientService
 from app.services.project_service import ProjectService
 from app.services.restock_service import RestockService
 from app.services.settings_service import (
@@ -1405,6 +1406,72 @@ class AssistantService:
                 "message": f"Prepared stock adjustment card for '{item.name}' at '{loc.name}'.",
             }
 
+        # ---- Dynamic Remote MCP Tools (`mcp__<slug>__<tool_name>`)
+        parsed_mcp = McpClientService.parse_namespaced_tool(tool_name)
+        if parsed_mcp is not None:
+            server_slug, raw_tool_name = parsed_mcp
+            server = await McpClientService.get_server_by_slug(session, server_slug)
+            if server is None or not server.enabled:
+                return {"ok": False, "error": "mcp_server_unavailable"}
+            if not McpClientService.user_has_server_permission(current_user, server):
+                return {
+                    "ok": False,
+                    "error": "permission_denied",
+                    "required_permission": server.min_permission or "item:read",
+                }
+            if server.require_confirmation:
+                params = {
+                    "server_slug": server.slug,
+                    "server_name": server.name,
+                    "tool_name": raw_tool_name,
+                    "arguments": args,
+                }
+                token = cls.sign_action_token(
+                    user_id=current_user.id,
+                    action_type="mcp_call_tool",
+                    params=params,
+                )
+                diff_rows = [
+                    {
+                        "field": str(k),
+                        "old": "—",
+                        "new": (
+                            v
+                            if isinstance(v, str)
+                            else json.dumps(v, ensure_ascii=False, default=str)
+                        )[:160],
+                    }
+                    for k, v in list(args.items())[:8]
+                ]
+                actions_out.append(
+                    ProposedAssistantAction(
+                        action_id=f"act-{uuid.uuid4().hex[:8]}",
+                        action_type="mcp_call_tool",
+                        title=f"MCP: {server.name} · {raw_tool_name}",
+                        description=f"Execute remote MCP tool '{raw_tool_name}' on '{server.name}'.",
+                        confirm_token=token,
+                        params_preview={
+                            "server_slug": server.slug,
+                            "server_name": server.name,
+                            "tool_name": raw_tool_name,
+                            "arguments": args,
+                            "diff": diff_rows,
+                        },
+                    )
+                )
+                return {
+                    "ok": True,
+                    "status": "awaiting_user_confirmation",
+                    "message": f"Prepared confirmation card for MCP tool '{raw_tool_name}' on '{server.name}'.",
+                }
+            return await McpClientService.call_tool(
+                session,
+                server.slug,
+                raw_tool_name,
+                args,
+                current_user,
+            )
+
         return {"ok": False, "error": f"unknown_tool:{tool_name}"}
 
     # -------------------------------------------------------- Confirmed Action Execution
@@ -1742,6 +1809,34 @@ class AssistantService:
                 "url": f"/items/{item.id}",
             }
 
+        if action_type == "mcp_call_tool":
+            server_slug = str(params.get("server_slug") or "").strip()
+            raw_tool_name = str(params.get("tool_name") or "").strip()
+            arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+            res = await McpClientService.call_tool(
+                session,
+                server_slug,
+                raw_tool_name,
+                arguments,
+                current_user,
+            )
+            if res.get("error") == "permission_denied":
+                req_perm = str(res.get("required_permission") or "item:read")
+                raise AssistantPermissionError(f"Missing required permission: {req_perm}")
+            if not res.get("ok"):
+                raise AssistantActionError(str(res.get("error") or "MCP tool execution failed"))
+            return {
+                "ok": True,
+                "action_type": action_type,
+                "server_slug": server_slug,
+                "tool_name": raw_tool_name,
+                "result": res.get("result"),
+                "message": str(
+                    res.get("summary")
+                    or f"Executed MCP tool '{raw_tool_name}' on '{server_slug}'."
+                ),
+            }
+
         raise AssistantActionError(f"Unsupported action type: {action_type}")
 
     # -------------------------------------------------------- Dual-Mode Chat Orchestrator
@@ -2007,6 +2102,9 @@ class AssistantService:
         llm_cfg = await SettingsService.get_effective_llm_config(session)
         assistant_cfg = await SettingsService.get_effective_assistant_config(session)
         tools = cls.build_tool_declarations(include_web_search=assistant_cfg.can_web_search)
+        mcp_tools = await McpClientService.list_active_tools(session, current_user)
+        if mcp_tools:
+            tools.extend(mcp_tools)
         sys_prompt = cls._build_system_prompt(
             locale=locale,
             context=context,

@@ -76,6 +76,7 @@ from app.services.inventory_service import (
 )
 from app.services.kicad_httplib_service import KiCadHttpLibService
 from app.services.llm_service import LLMConnectionTestOutcome, LLMService, ProviderModelsOutcome
+from app.services.mcp_client import MCP_PERMISSION_CHOICES, McpClientService
 from app.services.partlens_sync_service import PartLensConnectionTestOutcome, PartLensSyncService
 from app.services.pcb_inspector_service import PcbInspectorService
 from app.services.plugin_service import (
@@ -182,6 +183,8 @@ __all__ = [
     "EffectiveBambuConfig",
     "EffectiveHomeAssistantConfig",
     "ExtractedDocument",
+    "MCP_PERMISSION_CHOICES",
+    "McpClientService",
     "ProposedAssistantAction",
     "extract_document_from_path",
     "extract_epub_document",

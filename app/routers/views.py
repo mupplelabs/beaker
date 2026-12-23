@@ -58,6 +58,8 @@ from app.services import (
     LLMService,
     LocationHardwareService,
     LocationHasStockError,
+    MCP_PERMISSION_CHOICES,
+    McpClientService,
     OIDC_STATE_COOKIE_NAME,
     OIDCError,
     PINRateLimitError,
@@ -4713,6 +4715,15 @@ async def _admin_context(
     )
     ha_cfg = await SettingsService.get_effective_ha_config(session)
     assistant_cfg = await SettingsService.get_effective_assistant_config(session)
+    mcp_servers = (
+        [
+            McpClientService.serialize_server(s, mask_secrets=True)
+            for s in await McpClientService.list_servers(session)
+        ]
+        if is_sys_admin
+        else []
+    )
+    active_ai_subtab = "mcp" if raw_sub == "mcp" else "llm"
     base_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
     kicad_root_url = f"{base_origin}/api/integrations/kicad"
     kicad_httplib_preview = json.dumps(
@@ -4810,6 +4821,9 @@ async def _admin_context(
         ams_filament_spools=ams_filament_spools,
         ha_cfg=ha_cfg,
         assistant_cfg=assistant_cfg,
+        mcp_servers=mcp_servers,
+        mcp_permission_choices=list(MCP_PERMISSION_CHOICES),
+        active_ai_subtab=active_ai_subtab,
         partlens_queue=partlens_queue,
         partlens_retry_stats=partlens_retry_stats,
         partlens_test_outcome=partlens_test_outcome,

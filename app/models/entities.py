@@ -581,3 +581,30 @@ class FilamentCatalogCache(SQLModel, table=True):
         sa_column=Column(JSON, nullable=True),
     )
     updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class McpServer(SQLModel, table=True):
+    """Configured remote MCP server (streamable_http or sse only; no stdio)."""
+
+    __tablename__ = "mcp_servers"
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(max_length=120)
+    slug: str = Field(max_length=80, unique=True, index=True)
+    enabled: bool = Field(default=True, index=True)
+    transport: str = Field(default="streamable_http", max_length=32)
+    url: str = Field(max_length=500)
+    headers_json: dict[str, str] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False),
+    )
+    require_confirmation: bool = Field(default=True)
+    min_permission: str = Field(default="item:read", max_length=64)
+    cached_tools_json: list[dict[str, Any]] = Field(
+        default_factory=list,
+        sa_column=Column(JSON, nullable=False),
+    )
+    last_status: str = Field(default="disabled", max_length=32)
+    last_error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    last_checked_at: datetime | None = Field(default=None)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)

@@ -1,0 +1,309 @@
+<div
+  id="admin-mcp-servers-container"
+  x-data="{
+    modalOpen: false,
+    editId: null,
+    name: '',
+    transport: 'streamable_http',
+    url: '',
+    enabled: true,
+    requireConfirmation: true,
+    minPermission: 'item:read',
+    headers: [{ key: '', value: '' }],
+    cachedTools: [],
+    openCreate() {
+      this.editId = null;
+      this.name = '';
+      this.transport = 'streamable_http';
+      this.url = '';
+      this.enabled = true;
+      this.requireConfirmation = true;
+      this.minPermission = 'item:read';
+      this.headers = [{ key: '', value: '' }];
+      this.cachedTools = [];
+      this.modalOpen = true;
+    },
+    openEdit(srv) {
+      this.editId = srv.id;
+      this.name = srv.name || '';
+      this.transport = srv.transport || 'streamable_http';
+      this.url = srv.url || '';
+      this.enabled = Boolean(srv.enabled);
+      this.requireConfirmation = Boolean(srv.require_confirmation);
+      this.minPermission = srv.min_permission || 'item:read';
+      const hdrs = srv.headers_json || {};
+      const entries = Object.entries(hdrs).map(([k, v]) => ({ key: k, value: v }));
+      this.headers = entries.length ? entries : [{ key: '', value: '' }];
+      this.cachedTools = Array.isArray(srv.cached_tools_json) ? srv.cached_tools_json : [];
+      this.modalOpen = true;
+    },
+    addHeaderRow() {
+      this.headers.push({ key: '', value: '' });
+    },
+    removeHeaderRow(idx) {
+      this.headers.splice(idx, 1);
+      if (this.headers.length === 0) this.headers.push({ key: '', value: '' });
+    },
+    serializedHeaders() {
+      const out = {};
+      for (const h of this.headers) {
+        const k = (h.key || '').trim();
+        const v = (h.value || '').trim();
+        if (k && v) out[k] = v;
+      }
+      return JSON.stringify(out);
+    }
+  }"
+>
+  <section id="mcp-servers-card" class="settings-card" aria-labelledby="mcp-servers-heading">
+    <div class="settings-card-header">
+      <div>
+        <h2 id="mcp-servers-heading" class="settings-card-title">
+          {{ icon("plug", size=17) if icon is defined else "" }}
+          <span>{{ t("admin.mcp_heading") }}</span>
+        </h2>
+        <p class="settings-card-subtitle">{{ t("admin.mcp_desc") }}</p>
+      </div>
+      <button
+        type="button"
+        id="mcp-add-server-btn"
+        data-testid="mcp-add-server-btn"
+        class="btn btn-primary"
+        @click="openCreate()"
+      >
+        <span>{{ t("admin.mcp_add_btn") }}</span>
+      </button>
+    </div>
+
+    {% if mcp_saved is defined and mcp_saved %}
+      <div class="alert-banner alert-banner-emerald" role="status" style="margin: 12px 20px 0;">
+        <span>{{ t("admin.mcp_saved_" + mcp_saved) }}</span>
+      </div>
+    {% endif %}
+    {% if mcp_error is defined and mcp_error %}
+      <div class="alert-banner alert-banner-amber" role="alert" style="margin: 12px 20px 0;">
+        <span>{{ mcp_error }}</span>
+      </div>
+    {% endif %}
+    {% if mcp_test_result is defined and mcp_test_result %}
+      <div
+        class="alert-banner {{ 'alert-banner-emerald' if mcp_test_result.ok else 'alert-banner-amber' }}"
+        role="status"
+        style="margin: 12px 20px 0;"
+      >
+        {% if mcp_test_result.ok %}
+          <span>{{ t("admin.mcp_test_ok", name=mcp_test_result.server_name, count=mcp_test_result.tools_count) }}</span>
+        {% else %}
+          <span>{{ t("admin.mcp_test_fail", name=mcp_test_result.server_name, error=mcp_test_result.error) }}</span>
+        {% endif %}
+      </div>
+    {% endif %}
+
+    {% if mcp_servers and mcp_servers|length > 0 %}
+      {% for srv in mcp_servers %}
+        <div class="settings-row" data-testid="mcp-server-row-{{ srv.id }}">
+          <div class="settings-row-info">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <strong class="settings-row-title">{{ srv.name }}</strong>
+              <span class="badge mono">
+                {{ t("admin.mcp_transport_sse") if srv.transport == "sse" else t("admin.mcp_transport_http") }}
+              </span>
+              {% if not srv.enabled or srv.last_status == "disabled" %}
+                <span class="badge" style="opacity: 0.75;">{{ t("admin.mcp_status_disabled") }}</span>
+              {% elif srv.last_status == "connected" %}
+                <span class="badge badge-ok">{{ t("admin.mcp_status_connected", count=srv.tools_count) }}</span>
+              {% else %}
+                <span class="badge badge-warn">{{ t("admin.mcp_status_error") }}</span>
+              {% endif %}
+              {% if srv.require_confirmation %}
+                <span class="badge badge-info">Confirm</span>
+              {% endif %}
+              <span class="badge mono">{{ srv.min_permission }}</span>
+            </div>
+            <p class="settings-row-desc mono" style="margin-top: 4px; word-break: break-all;">
+              {{ srv.url }}
+            </p>
+            {% if srv.last_error and srv.enabled and srv.last_status == "error" %}
+              <p class="field-hint" style="color: var(--amber); margin-top: 2px;">{{ srv.last_error }}</p>
+            {% endif %}
+          </div>
+
+          <div class="settings-row-control" style="gap: 8px; flex-wrap: wrap;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input
+                type="checkbox"
+                {% if srv.enabled %}checked{% endif %}
+                hx-post="/admin/mcp-servers/{{ srv.id }}/toggle"
+                hx-target="#admin-mcp-servers-container"
+                hx-swap="outerHTML"
+                aria-label="Toggle {{ srv.name }}"
+              >
+            </label>
+            <button
+              type="button"
+              class="btn"
+              hx-post="/admin/mcp-servers/{{ srv.id }}/test"
+              hx-target="#admin-mcp-servers-container"
+              hx-swap="outerHTML"
+              data-testid="mcp-test-btn-{{ srv.id }}"
+            >
+              <span>{{ t("admin.mcp_test_btn") }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn"
+              @click='openEdit({{ srv | tojson }})'
+              data-testid="mcp-edit-btn-{{ srv.id }}"
+            >
+              <span>{{ t("admin.mcp_edit_btn") }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn"
+              hx-post="/admin/mcp-servers/{{ srv.id }}/delete"
+              hx-target="#admin-mcp-servers-container"
+              hx-swap="outerHTML"
+              hx-confirm="{{ t('admin.mcp_delete_confirm') }}"
+              data-testid="mcp-delete-btn-{{ srv.id }}"
+            >
+              <span>{{ t("admin.mcp_delete_btn") }}</span>
+            </button>
+          </div>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <p class="settings-row-desc" style="margin: 0;">{{ t("admin.mcp_empty") }}</p>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- On-Demand Create / Edit Modal -->
+  <div
+    class="project-modal-backdrop"
+    x-show="modalOpen"
+    x-cloak
+    style="display: none;"
+    :style="modalOpen ? 'display: flex;' : 'display: none;'"
+    @keydown.escape.window="modalOpen = false"
+    data-testid="mcp-server-modal"
+  >
+    <div
+      class="project-modal-dialog admin-create-modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mcp-modal-title"
+    >
+      <div class="project-modal-header">
+        <h2 id="mcp-modal-title" class="project-modal-title" x-text="editId ? '{{ t('admin.mcp_edit_title') }}' : '{{ t('admin.mcp_create_title') }}'"></h2>
+        <button type="button" class="btn btn-icon-compact project-modal-close" @click="modalOpen = false" aria-label="Close">{{ icon("x", size=15) if icon is defined else "×" }}</button>
+      </div>
+
+      <form
+        class="admin-modal-form"
+        :action="editId ? '/admin/mcp-servers/' + editId : '/admin/mcp-servers'"
+        method="POST"
+        @submit.prevent="
+          const fd = new FormData($event.target);
+          fd.set('headers_json', serializedHeaders());
+          fetch($event.target.getAttribute('action'), {
+            method: 'POST',
+            headers: { 'HX-Request': 'true' },
+            body: fd
+          }).then(r => r.text()).then(html => {
+            modalOpen = false;
+            const el = document.getElementById('admin-mcp-servers-container');
+            if (el) { el.outerHTML = html; htmx.process(document.getElementById('admin-mcp-servers-container')); }
+          });
+        "
+      >
+        <input type="hidden" name="enabled_present" value="1">
+        <input type="hidden" name="require_confirmation_present" value="1">
+
+        <div class="admin-modal-scroll-body">
+          <div class="admin-modal-form-grid">
+            <div class="form-group">
+              <label for="mcp-name-input">{{ t("admin.mcp_name_label") }}</label>
+              <input id="mcp-name-input" type="text" name="name" x-model="name" required maxlength="120" placeholder="OctoPrint / Home Assistant MCP">
+            </div>
+
+            <div class="form-group">
+              <label for="mcp-transport-select">{{ t("admin.mcp_transport_label") }}</label>
+              <select id="mcp-transport-select" name="transport" x-model="transport">
+                <option value="streamable_http">{{ t("admin.mcp_transport_http") }}</option>
+                <option value="sse">{{ t("admin.mcp_transport_sse") }}</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label for="mcp-url-input">{{ t("admin.mcp_url_label") }}</label>
+              <input id="mcp-url-input" type="url" name="url" class="mono" x-model="url" required maxlength="500" placeholder="https://mcp.local/mcp">
+            </div>
+
+            <div class="form-group">
+              <label for="mcp-min-perm-select">{{ t("admin.mcp_min_perm_label") }}</label>
+              <select id="mcp-min-perm-select" name="min_permission" x-model="minPermission">
+                {% for perm in (mcp_permission_choices or ["item:read", "assistant:use", "system:admin"]) %}
+                  <option value="{{ perm }}">{{ perm }}</option>
+                {% endfor %}
+              </select>
+            </div>
+
+            <div class="form-group" style="display: flex; flex-direction: column; justify-content: center; gap: 8px;">
+              <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" name="enabled" value="true" x-model="enabled">
+                <span>Enabled</span>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer;">
+                <input type="checkbox" name="require_confirmation" value="true" x-model="requireConfirmation">
+                <span>{{ t("admin.mcp_confirm_label") }}</span>
+              </label>
+              <span class="field-hint">{{ t("admin.mcp_confirm_desc") }}</span>
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+              <label>{{ t("admin.mcp_headers_label") }}</label>
+              <p class="field-hint" style="margin-top: 0;">{{ t("admin.mcp_headers_desc") }}</p>
+              <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px;">
+                <template x-for="(hdr, idx) in headers" :key="idx">
+                  <div style="display: flex; gap: 6px; align-items: center;">
+                    <input type="text" class="mono" x-model="hdr.key" placeholder="Authorization" style="flex: 1;">
+                    <input type="text" class="mono" x-model="hdr.value" placeholder="Bearer ..." style="flex: 2;">
+                    <button type="button" class="btn" @click="removeHeaderRow(idx)" aria-label="Remove">{{ icon("x", size=14) if icon is defined else "×" }}</button>
+                  </div>
+                </template>
+                <div>
+                  <button type="button" class="btn" @click="addHeaderRow()">{{ t("admin.mcp_add_header_btn") }}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;" x-show="editId !== null">
+              <label>{{ t("admin.mcp_tools_preview_label") }}</label>
+              <template x-if="cachedTools.length === 0">
+                <p class="field-hint">{{ t("admin.mcp_tools_preview_empty") }}</p>
+              </template>
+              <template x-if="cachedTools.length > 0">
+                <div style="display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; padding: 8px; border: 1px solid var(--border); border-radius: 8px;">
+                  <template x-for="tool in cachedTools" :key="tool.name">
+                    <div style="font-size: 0.82rem;">
+                      <code x-text="tool.name"></code>
+                      <span style="color: var(--text-secondary);" x-show="tool.description" x-text="' — ' + tool.description"></span>
+                    </div>
+                  </template>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
+        <div class="project-modal-footer admin-modal-pinned-footer">
+          <button type="button" class="btn" @click="modalOpen = false">{{ t("common.cancel") }}</button>
+          <button type="submit" class="btn btn-primary" data-testid="mcp-save-btn">{{ t("common.save") }}</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
