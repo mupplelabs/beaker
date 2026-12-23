@@ -19,6 +19,8 @@ from app.services import (
     SettingsService,
     WikiIndexService,
     get_current_user,
+    get_i18n_service,
+    render_icon,
     require_any_permission,
     require_permission,
 )
@@ -278,6 +280,7 @@ def _parse_headers_payload(raw_headers: Any, form: Any = None) -> dict[str, str]
 async def _render_mcp_partial(
     request: Request,
     session: AsyncSession,
+    current_user: CurrentUserContext,
     *,
     mcp_saved: str = "",
     mcp_error: str = "",
@@ -288,9 +291,7 @@ async def _render_mcp_partial(
         McpClientService.serialize_server(s, mask_secrets=True)
         for s in await McpClientService.list_servers(session)
     ]
-    locale = _resolve_view_locale(request)
-    from app.services import get_i18n_service
-
+    locale = await _resolve_view_locale(request, session, current_user)
     i18n = get_i18n_service()
     ctx = {
         "request": request,
@@ -300,7 +301,8 @@ async def _render_mcp_partial(
         "mcp_error": mcp_error,
         "mcp_test_result": mcp_test_result,
         "locale": locale,
-        "t": lambda key, **kw: i18n.t(key, locale=locale, **kw),
+        "icon": render_icon,
+        "t": i18n.make_translator(locale),
     }
     return templates.TemplateResponse(
         request,
@@ -360,7 +362,7 @@ async def _extract_mcp_payload(request: Request) -> dict[str, Any]:
 async def list_mcp_servers_admin(
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     if _wants_json(request):
         servers = [
@@ -368,14 +370,14 @@ async def list_mcp_servers_admin(
             for s in await McpClientService.list_servers(session)
         ]
         return JSONResponse(content={"ok": True, "servers": servers})
-    return await _render_mcp_partial(request, session)
+    return await _render_mcp_partial(request, session, current_user)
 
 
 @router.post("/admin/mcp-servers")
 async def create_mcp_server_admin(
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     payload = await _extract_mcp_payload(request)
     try:
@@ -384,7 +386,7 @@ async def create_mcp_server_admin(
         if _wants_json(request):
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return await _render_mcp_partial(
-            request, session, mcp_error=str(exc), status_code=422
+            request, session, current_user, mcp_error=str(exc), status_code=422
         )
     if _wants_json(request):
         return JSONResponse(
@@ -394,7 +396,7 @@ async def create_mcp_server_admin(
             },
             status_code=201,
         )
-    return await _render_mcp_partial(request, session, mcp_saved="created")
+    return await _render_mcp_partial(request, session, current_user, mcp_saved="created")
 
 
 @router.post("/admin/mcp-servers/{server_id}")
@@ -403,7 +405,7 @@ async def update_mcp_server_admin(
     server_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     payload = await _extract_mcp_payload(request)
     try:
@@ -413,7 +415,7 @@ async def update_mcp_server_admin(
         if _wants_json(request):
             raise HTTPException(status_code=code, detail=str(exc)) from exc
         return await _render_mcp_partial(
-            request, session, mcp_error=str(exc), status_code=code
+            request, session, current_user, mcp_error=str(exc), status_code=code
         )
     if _wants_json(request):
         return JSONResponse(
@@ -422,7 +424,7 @@ async def update_mcp_server_admin(
                 "server": McpClientService.serialize_server(server, mask_secrets=True),
             }
         )
-    return await _render_mcp_partial(request, session, mcp_saved="updated")
+    return await _render_mcp_partial(request, session, current_user, mcp_saved="updated")
 
 
 @router.post("/admin/mcp-servers/{server_id}/toggle")
@@ -430,7 +432,7 @@ async def toggle_mcp_server_admin(
     server_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     try:
         server = await McpClientService.toggle_server(session, server_id)
@@ -438,7 +440,7 @@ async def toggle_mcp_server_admin(
         if _wants_json(request):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return await _render_mcp_partial(
-            request, session, mcp_error=str(exc), status_code=404
+            request, session, current_user, mcp_error=str(exc), status_code=404
         )
     if _wants_json(request):
         return JSONResponse(
@@ -447,7 +449,7 @@ async def toggle_mcp_server_admin(
                 "server": McpClientService.serialize_server(server, mask_secrets=True),
             }
         )
-    return await _render_mcp_partial(request, session, mcp_saved="toggled")
+    return await _render_mcp_partial(request, session, current_user, mcp_saved="toggled")
 
 
 @router.post("/admin/mcp-servers/{server_id}/test")
@@ -455,14 +457,14 @@ async def test_mcp_server_admin(
     server_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     server = await McpClientService.get_server(session, server_id)
     if server is None:
         if _wants_json(request):
             raise HTTPException(status_code=404, detail="MCP server not found")
         return await _render_mcp_partial(
-            request, session, mcp_error="MCP server not found", status_code=404
+            request, session, current_user, mcp_error="MCP server not found", status_code=404
         )
     outcome = await McpClientService.test_and_discover(session, server)
     if _wants_json(request):
@@ -475,6 +477,7 @@ async def test_mcp_server_admin(
     return await _render_mcp_partial(
         request,
         session,
+        current_user,
         mcp_test_result={"server_name": server.name, **outcome},
     )
 
@@ -485,15 +488,15 @@ async def delete_mcp_server_admin(
     server_id: int,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
     deleted = await McpClientService.delete_server(session, server_id)
     if not deleted:
         if _wants_json(request):
             raise HTTPException(status_code=404, detail="MCP server not found")
         return await _render_mcp_partial(
-            request, session, mcp_error="MCP server not found", status_code=404
+            request, session, current_user, mcp_error="MCP server not found", status_code=404
         )
     if _wants_json(request):
         return JSONResponse(content={"ok": True, "deleted": True})
-    return await _render_mcp_partial(request, session, mcp_saved="deleted")
+    return await _render_mcp_partial(request, session, current_user, mcp_saved="deleted")

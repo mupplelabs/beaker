@@ -246,6 +246,14 @@ async def test_mcp_tool_discovery_and_offline_fallback(
             assert payload["server"]["last_status"] == "connected"
             assert payload["server"]["cached_tools_json"][0]["name"] == "get_printer_temp"
 
+            # HTMX partial response for /test renders without error
+            htmx_test_resp = await client.post(
+                f"/admin/mcp-servers/{srv_id}/test",
+                headers={"HX-Request": "true"},
+            )
+            assert htmx_test_resp.status_code == 200
+            assert "admin-mcp-servers-container" in htmx_test_resp.text
+
             # Offline / timeout fallback records error cleanly without raising
             @asynccontextmanager
             async def _fail_factory(_server, _timeout):
