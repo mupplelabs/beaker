@@ -13,6 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FilamentCatalogCache, utcnow
 from app.services.settings_service import DEFAULT_OPENFILAMENTDB_BASE_URL, SettingsService
+from plugins.filament.catalog import (
+    OpenFilamentCatalogSyncResult,
+    OpenFilamentDbCatalogService,
+    map_catalog_entry_to_attributes,
+)
 from plugins.filament.schema import (
     DEFAULT_DIAMETER_MM,
     is_valid_ean,

@@ -50,7 +50,15 @@
         "rfid_found": "Tag read ({format}).",
         "nfc_waiting": "Hold the spool tag to the phone…",
         "nfc_failed": "Web-NFC not available or permission denied.",
-        "label_parsed": "{count} fields prefilled from label text."
+        "label_parsed": "{count} fields prefilled from label text.",
+        "catalog_title": "Catalog Search (Manufacturer → Material → Spool)",
+        "catalog_manufacturer": "Manufacturer",
+        "catalog_all_manufacturers": "All manufacturers",
+        "catalog_material": "Material",
+        "catalog_all_materials": "All materials",
+        "catalog_query_placeholder": "Search filament name or color…",
+        "catalog_empty": "No matching spools in local catalog.",
+        "catalog_applied": "Prefilled from catalog: {name}"
       },
       "color_picker": {
         "open": "Open color picker",

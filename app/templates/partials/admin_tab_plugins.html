@@ -461,7 +461,12 @@
         <p class="settings-card-subtitle">{{ t("admin.filament_subheading") }}</p>
       </div>
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        {% if filament_cfg.openfilamentdb_last_version %}
+        {% if filament_cfg.openfilamentdb_last_synced_at %}
+          <span class="badge badge-ok" data-testid="openfilamentdb-version-badge">
+            {{ icon("database", size=12) }}
+            <span>{{ filament_cfg.openfilamentdb_entry_count }} {{ t("admin.filament_catalog_filaments_unit") }} · {{ filament_cfg.openfilamentdb_material_count }} {{ t("admin.filament_catalog_materials_unit") }}</span>
+          </span>
+        {% elif filament_cfg.openfilamentdb_last_version %}
           <span class="badge badge-ok" data-testid="openfilamentdb-version-badge">
             {{ icon("database", size=12) }}
             <span>{{ filament_cfg.openfilamentdb_last_version }} ({{ filament_cfg.openfilamentdb_entry_count }})</span>
@@ -517,7 +522,7 @@
             class="mono"
             data-testid="filament-openfilamentdb-base-url"
             value="{{ filament_cfg.openfilamentdb_base_url }}"
-            placeholder="https://api.openfilamentdatabase.org/api/v1"
+            placeholder="https://api.openfilamentdatabase.org/spoolman"
             style="width: 100%; min-block-size: var(--touch-min);"
           >
         </div>
@@ -527,7 +532,7 @@
         <div class="settings-row">
           <div class="settings-row-info">
             <span class="settings-row-title">{{ t("admin.filament_last_sync_label") }}</span>
-            <p class="settings-row-desc mono">{{ filament_cfg.openfilamentdb_last_version }} · {{ filament_cfg.openfilamentdb_last_synced_at[:19] }} UTC · {{ filament_cfg.openfilamentdb_entry_count }} EANs</p>
+            <p class="settings-row-desc mono">{{ filament_cfg.openfilamentdb_entry_count }} {{ t("admin.filament_catalog_filaments_unit") }} · {{ filament_cfg.openfilamentdb_material_count }} {{ t("admin.filament_catalog_materials_unit") }} · {{ filament_cfg.openfilamentdb_last_synced_at[:19] }} UTC{% if filament_cfg.openfilamentdb_last_version %} ({{ filament_cfg.openfilamentdb_last_version }}){% endif %}</p>
           </div>
         </div>
       {% endif %}

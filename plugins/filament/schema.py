@@ -40,6 +40,11 @@ class FilamentAttributes(BaseModel):
     tray_id_name: str | None = None
     ean: str | None = None
     rfid_uid: str | None = None
+    catalog_id: str | None = None
+    finish: str | None = None
+    pattern: str | None = None
+    translucent: bool | None = None
+    glow: bool | None = None
 
 
 # --------------------------------------------------------------------------- weight logic

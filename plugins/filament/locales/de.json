@@ -50,7 +50,15 @@
         "rfid_found": "Tag gelesen ({format}).",
         "nfc_waiting": "Spulen-Tag an das Telefon halten…",
         "nfc_failed": "Web-NFC nicht verfügbar oder Berechtigung verweigert.",
-        "label_parsed": "{count} Felder aus dem Etikett-Text vorbefüllt."
+        "label_parsed": "{count} Felder aus dem Etikett-Text vorbefüllt.",
+        "catalog_title": "Katalog-Suche (Hersteller → Material → Spule)",
+        "catalog_manufacturer": "Hersteller",
+        "catalog_all_manufacturers": "Alle Hersteller",
+        "catalog_material": "Material",
+        "catalog_all_materials": "Alle Materialien",
+        "catalog_query_placeholder": "Filamentname oder Farbe suchen…",
+        "catalog_empty": "Keine passenden Spulen im lokalen Katalog.",
+        "catalog_applied": "Aus Katalog vorbefüllt: {name}"
       },
       "color_picker": {
         "open": "Farbauswahl öffnen",

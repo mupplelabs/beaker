@@ -28,7 +28,12 @@ from app.services.literature_service import (
 )
 from app.services import InventoryService
 from app.services.image_service import ImageService
-from plugins.filament.hooks import FilamentLookupChain, LocalCacheProvider
+from app.services.settings_service import SettingsService
+from plugins.filament.hooks import (
+    FilamentLookupChain,
+    LocalCacheProvider,
+    OpenFilamentDbCatalogService,
+)
 from plugins.filament.schema import (
     DEFAULT_DIAMETER_MM,
     MATERIALS,
@@ -164,6 +169,40 @@ async def filament_catalog_search(
     return JSONResponse({"items": items, "count": len(items)})
 
 
+@router.get("/api/plugins/filament/catalog/manufacturers")
+async def filament_spoolman_catalog_manufacturers(
+    q: str = "",
+    limit: int = 100,
+    session: AsyncSession = Depends(get_session),
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    cfg = await SettingsService.get_effective_filament_config(session)
+    if not cfg.openfilamentdb_enabled:
+        return JSONResponse({"enabled": False, "manufacturers": [], "count": 0})
+    svc = OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url)
+    manufacturers = svc.list_manufacturers(q=q, limit=limit)
+    return JSONResponse(
+        {"enabled": True, "manufacturers": manufacturers, "count": len(manufacturers)}
+    )
+
+
+@router.get("/api/plugins/filament/catalog/search")
+async def filament_spoolman_catalog_search(
+    manufacturer: str = "",
+    material: str = "",
+    q: str = "",
+    limit: int = 50,
+    session: AsyncSession = Depends(get_session),
+    _user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> JSONResponse:
+    cfg = await SettingsService.get_effective_filament_config(session)
+    if not cfg.openfilamentdb_enabled:
+        return JSONResponse({"enabled": False, "items": [], "count": 0})
+    svc = OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url)
+    items = svc.search(manufacturer=manufacturer, material=material, q=q, limit=limit)
+    return JSONResponse({"enabled": True, "items": items, "count": len(items)})
+
+
 @router.post("/api/v1/filament/rfid/parse")
 async def filament_rfid_parse(
     payload: Any = Body(..., embed=True),
@@ -218,6 +257,15 @@ _FILAMENT_SLUGS = {
 }
 
 
+def _opt_bool(raw: str) -> bool | None:
+    low = (raw or "").strip().lower()
+    if low in ("1", "true", "on", "yes"):
+        return True
+    if low in ("0", "false", "off", "no"):
+        return False
+    return None
+
+
 @router.post("/items/capture/filament")
 async def capture_filament_spool(
     request: Request,
@@ -230,10 +278,16 @@ async def capture_filament_spool(
     tare_weight_g: str = Form(default=""),
     gross_weight_g: str = Form(default=""),
     net_weight_g: str = Form(default=""),
+    nominal_weight_g: str = Form(default=""),
     temp_nozzle: str = Form(default=""),
     temp_bed: str = Form(default=""),
     ean: str = Form(default=""),
     rfid_uid: str = Form(default=""),
+    catalog_id: str = Form(default=""),
+    finish: str = Form(default=""),
+    pattern: str = Form(default=""),
+    translucent: str = Form(default=""),
+    glow: str = Form(default=""),
     storage_location_id: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
@@ -249,6 +303,9 @@ async def capture_filament_spool(
         net = compute_net_weight(gross, tare)
     if net is None or net < 0:
         raise HTTPException(status_code=422, detail="Provide gross + tare weight or a net weight")
+    clean_catalog_id = catalog_id.strip()
+    if clean_catalog_id and not clean_catalog_id.startswith("ofd_"):
+        clean_catalog_id = f"ofd_{clean_catalog_id}"
     attrs: dict[str, Any] = {
         "material": mat,
         "brand": brand.strip() or None,
@@ -258,11 +315,17 @@ async def capture_filament_spool(
         "tare_weight_g": tare,
         "gross_weight_g": gross if gross is not None else (round(net + tare, 1) if tare is not None else None),
         "net_weight_g": net,
+        "nominal_weight_g": _f(nominal_weight_g),
         "weight_confirmed": True,
         "temp_nozzle": temp_nozzle.strip() or None,
         "temp_bed": temp_bed.strip() or None,
         "ean": re.sub(r"\D", "", ean) or None,
         "rfid_uid": re.sub(r"[^0-9A-Fa-f]", "", rfid_uid).upper() or None,
+        "catalog_id": clean_catalog_id or None,
+        "finish": finish.strip() or None,
+        "pattern": pattern.strip() or None,
+        "translucent": _opt_bool(translucent),
+        "glow": _opt_bool(glow),
     }
     attrs = {k: v for k, v in attrs.items() if v is not None}
     auto_name = " ".join(

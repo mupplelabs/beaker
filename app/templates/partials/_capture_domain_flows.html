@@ -31,7 +31,58 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
     </div>
   {% endif %}
 
-  <div x-data="filamentCapture()" class="capture-domain-flow">
+  <div x-data="filamentCapture()" data-catalog-enabled="{{ 'true' if filament_catalog_enabled else 'false' }}" class="capture-domain-flow">
+    {% if filament_catalog_enabled %}
+    <div class="capture-domain-flow-step" data-testid="filament-catalog-search-box">
+      <div class="capture-domain-flow-label">{{ t("plugins.filament.capture.catalog_title") }}</div>
+      <div class="field-row-2" style="margin-block-end: 8px;">
+        <div class="field-group">
+          <label for="filament-catalog-manufacturer">{{ t("plugins.filament.capture.catalog_manufacturer") }}</label>
+          <select id="filament-catalog-manufacturer" data-testid="filament-catalog-manufacturer" x-model="catalogManufacturer" @change="searchCatalog()">
+            <option value="">{{ t("plugins.filament.capture.catalog_all_manufacturers") }}</option>
+            <template x-for="m in catalogManufacturers" :key="m.name">
+              <option :value="m.name" x-text="`${m.name} (${m.count})`"></option>
+            </template>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="filament-catalog-material">{{ t("plugins.filament.capture.catalog_material") }}</label>
+          <select id="filament-catalog-material" data-testid="filament-catalog-material" x-model="catalogMaterial" @change="searchCatalog()">
+            <option value="">{{ t("plugins.filament.capture.catalog_all_materials") }}</option>
+            {% for m in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}
+              <option value="{{ m }}">{{ m }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="field-group" style="margin-block-end: 6px;">
+        <div class="capture-inline-row">
+          <input type="search" id="filament-catalog-query" data-testid="filament-catalog-query"
+            x-model="catalogQuery" @input.debounce.250ms="searchCatalog()" @keydown.enter.prevent="searchCatalog()"
+            placeholder="{{ t('plugins.filament.capture.catalog_query_placeholder') }}">
+        </div>
+      </div>
+      <div x-show="catalogResults.length > 0" x-cloak
+        style="max-block-size: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);">
+        <template x-for="item in catalogResults" :key="item.id || `${item.manufacturer}-${item.name}-${item.material}`">
+          <button type="button" class="btn btn-ghost"
+            style="width: 100%; justify-content: flex-start; gap: 8px; padding: 6px 10px; border-radius: 0; border-bottom: 1px solid var(--border-subtle); text-align: left;"
+            @click="selectCatalogSpool(item)">
+            <span class="swatch-dot"
+              :style="`width: 12px; height: 12px; border-radius: 50%; flex: 0 0 auto; border: 1px solid var(--border); background: ${catalogSwatch(item)};`"></span>
+            <span style="flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"
+              x-text="`${item.manufacturer} · ${item.material} · ${item.name}`"></span>
+            <span class="mono" style="font-size: 11px; color: var(--text-muted);"
+              x-text="item.weight ? `${item.weight}g` : ''"></span>
+          </button>
+        </template>
+      </div>
+      <p class="capture-domain-hint" x-show="catalogSearched && !catalogLoading && catalogResults.length === 0" x-cloak>
+        {{ t("plugins.filament.capture.catalog_empty") }}
+      </p>
+    </div>
+    {% endif %}
+
     <div class="capture-domain-flow-step">
       <div class="capture-domain-flow-label">1 · {{ t("plugins.filament.capture.scan_title") }}</div>
       <div class="field-group" style="margin-block-end: 10px;">
@@ -147,6 +198,12 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       </div>
       <input type="hidden" name="ean" :value="f.ean">
       <input type="hidden" name="rfid_uid" :value="f.rfid_uid">
+      <input type="hidden" name="nominal_weight_g" :value="f.nominal_weight_g">
+      <input type="hidden" name="catalog_id" :value="f.catalog_id">
+      <input type="hidden" name="finish" :value="f.finish">
+      <input type="hidden" name="pattern" :value="f.pattern">
+      <input type="hidden" name="translucent" :value="f.translucent">
+      <input type="hidden" name="glow" :value="f.glow">
       <div class="field-group">
         <label for="filament-location">{{ t("capture.target_bin_label") }}</label>
         {{ loc_select("filament-location") }}

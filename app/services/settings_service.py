@@ -156,6 +156,7 @@ ALLOWED_RUNTIME_KEYS = frozenset(
         "filament.openfilamentdb_last_version",
         "filament.openfilamentdb_last_synced_at",
         "filament.openfilamentdb_entry_count",
+        "filament.openfilamentdb_material_count",
         "bambu.enabled",
         "bambu.host",
         "bambu.port",
@@ -376,7 +377,7 @@ class EffectiveLiteratureConfig:
     web_fallback_order: list[str] = field(default_factory=list)
 
 
-DEFAULT_OPENFILAMENTDB_BASE_URL = "https://api.openfilamentdatabase.org/api/v1"
+DEFAULT_OPENFILAMENTDB_BASE_URL = "https://api.openfilamentdatabase.org/spoolman"
 
 
 @dataclass
@@ -386,6 +387,7 @@ class EffectiveFilamentConfig:
     openfilamentdb_last_version: str = ""
     openfilamentdb_last_synced_at: str = ""
     openfilamentdb_entry_count: int = 0
+    openfilamentdb_material_count: int = 0
 
 
 def _sanitize_database_url(url: str | None) -> str:
@@ -1206,12 +1208,22 @@ class SettingsService:
             entry_count = max(0, int(raw_count or 0))
         except (TypeError, ValueError):
             entry_count = 0
+        raw_mat_count = (
+            rows["filament.openfilamentdb_material_count"].value_json
+            if "filament.openfilamentdb_material_count" in rows
+            else 0
+        )
+        try:
+            material_count = max(0, int(raw_mat_count or 0))
+        except (TypeError, ValueError):
+            material_count = 0
         return EffectiveFilamentConfig(
             openfilamentdb_enabled=enabled,
             openfilamentdb_base_url=base_url,
             openfilamentdb_last_version=last_version,
             openfilamentdb_last_synced_at=last_synced_at,
             openfilamentdb_entry_count=entry_count,
+            openfilamentdb_material_count=material_count,
         )
 
     @classmethod
@@ -1240,6 +1252,7 @@ class SettingsService:
         version: str,
         synced_at: str,
         entry_count: int,
+        material_count: int | None = None,
         user_id: int | None = None,
     ) -> EffectiveFilamentConfig:
         updates: dict[str, Any] = {
@@ -1247,6 +1260,8 @@ class SettingsService:
             "filament.openfilamentdb_last_synced_at": (synced_at or "").strip(),
             "filament.openfilamentdb_entry_count": max(0, int(entry_count)),
         }
+        if material_count is not None:
+            updates["filament.openfilamentdb_material_count"] = max(0, int(material_count))
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_filament_config(session)
 

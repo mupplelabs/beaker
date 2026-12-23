@@ -2211,10 +2211,19 @@ document.addEventListener("alpine:init", () => {
     cameraActive: false,
     nfcSupported: typeof window.NDEFReader !== "undefined",
     _cam: null,
+    catalogEnabled: false,
+    catalogManufacturers: [],
+    catalogManufacturer: "",
+    catalogMaterial: "",
+    catalogQuery: "",
+    catalogResults: [],
+    catalogLoading: false,
+    catalogSearched: false,
     f: {
       brand: "", material: "PLA", color_name: "", color_hex: "#888888", diameter_mm: "1.75",
-      tare_weight_g: "", gross_weight_g: "", net_weight_g: "", temp_nozzle: "", temp_bed: "",
-      ean: "", rfid_uid: "",
+      tare_weight_g: "", gross_weight_g: "", net_weight_g: "", nominal_weight_g: "",
+      temp_nozzle: "", temp_bed: "", ean: "", rfid_uid: "",
+      catalog_id: "", finish: "", pattern: "", translucent: "", glow: "",
     },
 
     get hasScaleWeights() {
@@ -2225,6 +2234,10 @@ document.addEventListener("alpine:init", () => {
     init() {
       this.$watch("f.gross_weight_g", () => this.recalcNet());
       this.$watch("f.tare_weight_g", () => this.recalcNet());
+      this.catalogEnabled = !!(this.$el && this.$el.dataset && this.$el.dataset.catalogEnabled === "true");
+      if (this.catalogEnabled) {
+        this.loadCatalogManufacturers();
+      }
       this._onModalBarcode = (event) => {
         const code = event && event.detail ? String(event.detail.code || "").trim() : "";
         const section = this.$el && this.$el.closest('[data-domain-section="filament"]');
@@ -2353,6 +2366,97 @@ document.addEventListener("alpine:init", () => {
     async toggleCamera() {
       if (this.cameraActive) return beakerBarcodeCamera.stop(this);
       return beakerBarcodeCamera.start(this, "filament-barcode-reader", (code) => this.lookupEan(code));
+    },
+
+    catalogSwatch(item) {
+      const hex = (item && item.color_hex) || (item && Array.isArray(item.color_hexes) && item.color_hexes[0]) || "";
+      const clean = String(hex).replace(/^#/, "").trim();
+      return /^[0-9a-fA-F]{6}$/.test(clean) ? `#${clean}` : "#888888";
+    },
+
+    async loadCatalogManufacturers() {
+      try {
+        const resp = await fetch("/api/plugins/filament/catalog/manufacturers");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.catalogManufacturers = Array.isArray(data.manufacturers) ? data.manufacturers : [];
+      } catch (_err) {
+        this.catalogManufacturers = [];
+      }
+    },
+
+    async searchCatalog() {
+      if (!this.catalogEnabled) return;
+      if (!this.catalogManufacturer && !this.catalogMaterial && !this.catalogQuery.trim()) {
+        this.catalogResults = [];
+        this.catalogSearched = false;
+        return;
+      }
+      this.catalogLoading = true;
+      try {
+        const params = new URLSearchParams();
+        if (this.catalogManufacturer) params.set("manufacturer", this.catalogManufacturer);
+        if (this.catalogMaterial) params.set("material", this.catalogMaterial);
+        if (this.catalogQuery.trim()) params.set("q", this.catalogQuery.trim());
+        const resp = await fetch(`/api/plugins/filament/catalog/search?${params.toString()}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.catalogResults = Array.isArray(data.items) ? data.items : [];
+        this.catalogSearched = true;
+      } catch (_err) {
+        this.catalogResults = [];
+      } finally {
+        this.catalogLoading = false;
+      }
+    },
+
+    _normalizeCatalogMaterial(raw) {
+      const low = String(raw || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (low.startsWith("petg") || low === "pet") return "PETG";
+      if ((low.startsWith("pa") || low.startsWith("nylon")) && !low.startsWith("pla")) return "PA";
+      for (const m of ["PLA", "ASA", "ABS", "TPU", "PC"]) {
+        if (low.startsWith(m.toLowerCase())) return m;
+      }
+      if (low.startsWith("tpe")) return "TPU";
+      return "PLA";
+    },
+
+    selectCatalogSpool(item) {
+      if (!item) return;
+      if (item.manufacturer) this.f.brand = String(item.manufacturer);
+      if (item.material) this.f.material = this._normalizeCatalogMaterial(item.material);
+      if (item.name) this.f.color_name = String(item.name);
+      const rawHex = item.color_hex || (Array.isArray(item.color_hexes) && item.color_hexes.length > 0 ? item.color_hexes[0] : "");
+      if (rawHex) {
+        const clean = String(rawHex).replace(/^#/, "").slice(0, 6);
+        if (/^[0-9a-fA-F]{6}$/.test(clean)) this.f.color_hex = `#${clean}`.toLowerCase();
+      }
+      if (item.diameter !== null && item.diameter !== undefined) {
+        this.f.diameter_mm = String(item.diameter);
+      }
+      if (item.spool_weight !== null && item.spool_weight !== undefined) {
+        this.f.tare_weight_g = String(item.spool_weight);
+      }
+      if (item.extruder_temp !== null && item.extruder_temp !== undefined) {
+        this.f.temp_nozzle = String(item.extruder_temp);
+      }
+      if (item.bed_temp !== null && item.bed_temp !== undefined) {
+        this.f.temp_bed = String(item.bed_temp);
+      }
+      if (item.weight !== null && item.weight !== undefined) {
+        this.f.nominal_weight_g = String(item.weight);
+        if (!this.hasScaleWeights) this.f.net_weight_g = String(item.weight);
+      }
+      const rawId = String(item.id || "").trim();
+      this.f.catalog_id = rawId ? (rawId.startsWith("ofd_") ? rawId : `ofd_${rawId}`) : "";
+      this.f.finish = item.finish ? String(item.finish) : "";
+      this.f.pattern = item.pattern ? String(item.pattern) : "";
+      this.f.translucent = item.translucent === true ? "true" : (item.translucent === false ? "false" : "");
+      this.f.glow = item.glow === true ? "true" : (item.glow === false ? "false" : "");
+      this.recalcNet();
+      this.catalogResults = [];
+      this.catalogSearched = false;
+      this.setStatus(window.beakerT("plugins.filament.capture.catalog_applied", { name: item.name || item.manufacturer || "" }));
     },
 
     destroy() {

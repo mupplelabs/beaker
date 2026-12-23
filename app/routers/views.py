@@ -1021,6 +1021,9 @@ async def kiosk_dashboard(
         customize_open=customize_open,
         layout_saved=bool(layout_saved),
         layout_reset=bool(layout_reset),
+        filament_catalog_enabled=bool(
+            (await SettingsService.get_effective_filament_config(session)).openfilamentdb_enabled
+        ),
     )
 
     if request.headers.get("HX-Request") == "true" and request.headers.get("HX-Target") == "inventory-results":
@@ -1539,6 +1542,8 @@ async def capture_item_view(
 
         bambu_cfg = await SettingsService.get_effective_bambu_config(session)
         bambu_ams_enabled = bool(bambu_cfg.enabled and (bambu_cfg.host or "").strip())
+        filament_cfg = await SettingsService.get_effective_filament_config(session)
+        extra_review_ctx["filament_catalog_enabled"] = bool(filament_cfg.openfilamentdb_enabled)
         extra_review_ctx["bambu_cfg"] = bambu_cfg
         extra_review_ctx["bambu_ams_enabled"] = bambu_ams_enabled
         if bambu_ams_enabled:
@@ -1551,6 +1556,7 @@ async def capture_item_view(
     else:
         extra_review_ctx["bambu_ams_enabled"] = False
         extra_review_ctx["pending_ams_spools"] = 0
+        extra_review_ctx["filament_catalog_enabled"] = False
     if error == "empty":
         extra_review_ctx["capture_error"] = t_fn("capture.error_empty_input")
     elif error == "invalid_image":
@@ -6251,12 +6257,17 @@ async def sync_admin_openfilamentdb(
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> Response:
-    from plugins.filament.hooks import OpenFilamentDbProvider
+    from plugins.filament.hooks import OpenFilamentDbCatalogService, OpenFilamentDbProvider
 
     cfg = await SettingsService.get_effective_filament_config(session)
-    res = await OpenFilamentDbProvider(base_url=cfg.openfilamentdb_base_url).sync_all(
-        session, user_id=current_user.id
-    )
+    if cfg.openfilamentdb_base_url.rstrip("/").endswith("/api/v1"):
+        res = await OpenFilamentDbProvider(base_url=cfg.openfilamentdb_base_url).sync_all(
+            session, user_id=current_user.id
+        )
+    else:
+        res = await OpenFilamentDbCatalogService(base_url=cfg.openfilamentdb_base_url).sync_all(
+            session, user_id=current_user.id
+        )
     saved_key = "openfilamentdb_synced" if res.ok else ""
     err_msg = "" if res.ok else (res.error or "OpenFilamentDB sync failed")
     if request.headers.get("HX-Request") == "true":
