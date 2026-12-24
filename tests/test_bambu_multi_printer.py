@@ -371,3 +371,199 @@ async def test_central_poll_interval_validation_and_persistence(
         cfg = await SettingsService.get_effective_bambu_config(session)
         assert cfg.poll_interval_seconds == 180
         assert cfg.unknown_spool_mode == "auto_create"
+
+
+@pytest.mark.asyncio
+async def test_printer_nickname_rename_preserves_relations_and_updates_ui(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Renaming printer nickname (A -> B -> empty) keeps IDs/codes/QR/spools/queue intact and updates UI + fallback."""
+    from app.models.entities import Item, ItemStock
+    from app.services.integrations.bambu_service import BambuService
+
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    serial = "01P00ANICK999"
+
+    async with factory() as session:
+        printer = await SettingsService.create_bambu_printer(
+            session,
+            nickname="X1C-Werkbank",
+            host="192.168.1.150",
+            serial_number=serial,
+            access_code="secret999",
+            enabled=True,
+        )
+        assert printer.printer_id == serial
+        assert printer.nickname == "X1C-Werkbank"
+        assert await SettingsService.get_printer_display_name(session, serial) == "X1C-Werkbank"
+
+        # Create virtual AMS container + slot 1 and link a spool + queue event
+        ams_parent, slots = await AmsSyncService.ensure_ams_unit_locations(
+            session, serial, ams_id=0, slot_count=4
+        )
+        slot1_loc = slots[1]
+        orig_parent_id = ams_parent.id
+        orig_parent_code = ams_parent.code
+        orig_slot_id = slot1_loc.id
+        orig_slot_code = slot1_loc.code
+        assert ams_parent.name == "Bambu AMS (X1C-Werkbank)"
+
+        spool = Item(
+            name="Bambu PLA Matte Charcoal",
+            plugin_type="filament",
+            quantity=1000.0,
+            unit="g",
+            attributes={
+                "material": "PLA",
+                "color_name": "Charcoal",
+                "color_hex": "#222222",
+                "ams_printer_id": serial,
+                "ams_id": 0,
+                "ams_slot": 1,
+                "rfid_uid": "RFIDNICK0001",
+            },
+        )
+        session.add(spool)
+        await session.flush()
+        stock = ItemStock(item_id=spool.id, storage_location_id=slot1_loc.id, quantity=1000.0)
+        session.add(stock)
+
+        # Save live snapshot with slot 1 (linked) and slot 2 (unknown -> pending queue event)
+        payload = {
+            "print": {
+                "gcode_state": "IDLE",
+                "ams": {
+                    "ams": [
+                        {
+                            "id": "0",
+                            "tray": [
+                                {
+                                    "id": "0",
+                                    "tag_uid": "RFIDNICK0001",
+                                    "tray_type": "PLA",
+                                    "tray_sub_brands": "PLA Matte",
+                                    "tray_color": "222222FF",
+                                    "remain": 85,
+                                },
+                                {
+                                    "id": "1",
+                                    "tray_type": "PETG",
+                                    "tray_sub_brands": "PETG Basic",
+                                    "tray_color": "00AE42FF",
+                                    "remain": 60,
+                                },
+                            ],
+                        }
+                    ]
+                },
+            }
+        }
+        await BambuService.process_event(
+            session, payload, printer_serial=serial, debounce_seconds=0.0, locale="en"
+        )
+        await session.commit()
+        spool_id = spool.id
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Rename nickname A -> B via /admin route
+        rename_resp = await client.post(
+            f"/admin/integrations/bambu/printers/{serial}",
+            data={
+                "nickname": "X1C-Oben",
+                "host": "192.168.1.150",
+                "port": "8883",
+                "serial_number": serial,
+                "access_code": "",
+                "tls_present": "1",
+                "tls": "true",
+                "enabled_present": "1",
+                "enabled": "true",
+            },
+            headers={"HX-Request": "true"},
+        )
+        assert rename_resp.status_code == 200
+        assert "X1C-Oben" in rename_resp.text
+        assert f'title="S/N: {serial}"' in rename_resp.text
+
+        # (a) & (b) Verify DB relations, IDs, codes, QR code, and queue event remain intact
+        async with factory() as session:
+            assert await SettingsService.get_printer_display_name(session, serial) == "X1C-Oben"
+            parent_after = await session.get(StorageLocation, orig_parent_id)
+            slot_after = await session.get(StorageLocation, orig_slot_id)
+            assert parent_after is not None
+            assert parent_after.id == orig_parent_id
+            assert parent_after.code == orig_parent_code
+            assert parent_after.name == "Bambu AMS (X1C-Oben)"
+            assert slot_after is not None
+            assert slot_after.id == orig_slot_id
+            assert slot_after.code == orig_slot_code
+
+            linked_stock = (
+                await session.execute(
+                    select(ItemStock).where(
+                        ItemStock.item_id == spool_id,
+                        ItemStock.storage_location_id == orig_slot_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            assert linked_stock is not None
+
+            evt = (
+                await session.execute(
+                    select(AmsEventQueue).where(AmsEventQueue.printer_id == serial)
+                )
+            ).scalar_one_or_none()
+            assert evt is not None
+            assert evt.status == "pending"
+
+        # (c) Verify Bibliothek, AMS, and Queue show new nickname "X1C-Oben" with serial tooltip
+        lib_resp = await client.get("/inventory?domain=filament")
+        assert lib_resp.status_code == 200
+        assert "X1C-Oben · AMS-A · A1" in lib_resp.text
+        assert f'title="{serial} · AMS-A · A1"' in lib_resp.text
+
+        ams_resp = await client.get("/inventory?domain=filament&tab=ams")
+        assert ams_resp.status_code == 200
+        assert "X1C-Oben" in ams_resp.text
+        assert f'title="X1C-Oben · {serial}"' in ams_resp.text
+
+        queue_resp = await client.get("/inventory?domain=filament&tab=queue")
+        assert queue_resp.status_code == 200
+        queue_table = queue_resp.text.split('data-testid="ams-event-queue-table"', 1)[1].split("</table>", 1)[0]
+        assert "X1C-Oben · AMS-A · A2" in queue_table
+        assert f'title="X1C-Oben · {serial}"' in queue_table
+
+        # Clear nickname -> must fall back to serial_number across helper, Bibliothek, AMS, and Queue
+        clear_resp = await client.post(
+            f"/admin/integrations/bambu/printers/{serial}",
+            data={
+                "nickname": "",
+                "host": "192.168.1.150",
+                "port": "8883",
+                "serial_number": serial,
+                "access_code": "",
+                "tls_present": "1",
+                "tls": "true",
+                "enabled_present": "1",
+                "enabled": "true",
+            },
+            headers={"HX-Request": "true"},
+        )
+        assert clear_resp.status_code == 200
+
+        async with factory() as session:
+            assert await SettingsService.get_printer_display_name(session, serial) == serial
+            parent_cleared = await session.get(StorageLocation, orig_parent_id)
+            assert parent_cleared is not None
+            assert parent_cleared.name == f"Bambu AMS ({serial})"
+
+        lib_fallback = await client.get("/inventory?domain=filament")
+        assert f"{serial} · AMS-A · A1" in lib_fallback.text
+
+        ams_fallback = await client.get("/inventory?domain=filament&tab=ams")
+        assert f'title="{serial}"' in ams_fallback.text
+
+        queue_fallback = await client.get("/inventory?domain=filament&tab=queue")
+        queue_table_fb = queue_fallback.text.split('data-testid="ams-event-queue-table"', 1)[1].split("</table>", 1)[0]
+        assert f'title="{serial}"' in queue_table_fb
+        assert "X1C-Oben" not in queue_table_fb

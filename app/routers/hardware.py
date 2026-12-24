@@ -239,6 +239,7 @@ async def save_bambu_polling_settings(
 async def create_bambu_printer_route(
     request: Request,
     name: str = Form(default=""),
+    nickname: str | None = Form(default=None),
     host: str = Form(default=""),
     port: int = Form(default=8883),
     serial_number: str = Form(default=""),
@@ -256,6 +257,7 @@ async def create_bambu_printer_route(
         printer = await SettingsService.create_bambu_printer(
             session,
             name=name,
+            nickname=nickname,
             host=host,
             port=port,
             serial_number=serial_number,
@@ -285,6 +287,8 @@ async def create_bambu_printer_route(
                     "id": view.id,
                     "printer_id": view.printer_id,
                     "name": view.name,
+                    "nickname": view.nickname,
+                    "display_name": view.display_name,
                     "host": view.host,
                     "port": view.port,
                     "tls": view.tls,
@@ -302,6 +306,8 @@ async def update_bambu_printer_route(
     printer_id: str,
     request: Request,
     name: str = Form(default=""),
+    nickname: str = Form(default=""),
+    nickname_present: str = Form(default=""),
     host: str = Form(default=""),
     port: int = Form(default=8883),
     serial_number: str = Form(default=""),
@@ -316,11 +322,16 @@ async def update_bambu_printer_route(
 ) -> Response:
     use_tls = _as_bool(tls) if tls_present else True
     next_enabled: bool | None = _as_bool(enabled) if enabled_present else (_as_bool(enabled) if enabled else None)
+    form_data = await request.form()
+    resolved_nickname: str | None = (
+        nickname if (nickname_present or "nickname" in form_data) else None
+    )
     try:
         printer = await SettingsService.update_bambu_printer(
             session,
             printer_id,
             name=name,
+            nickname=resolved_nickname,
             host=host,
             port=port,
             serial_number=serial_number,
@@ -351,6 +362,8 @@ async def update_bambu_printer_route(
                     "id": view.id,
                     "printer_id": view.printer_id,
                     "name": view.name,
+                    "nickname": view.nickname,
+                    "display_name": view.display_name,
                     "host": view.host,
                     "port": view.port,
                     "tls": view.tls,
@@ -519,6 +532,7 @@ async def _capture_ams_context(
         bambu_ams_snapshots=snapshots,
         ams_units=ams_units,
         ams_printers=ams_printers,
+        printer_names=printer_names,
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=pending_events,
         ams_filament_spools=await AmsSyncService.list_filament_spools(session),

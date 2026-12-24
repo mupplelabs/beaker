@@ -271,8 +271,8 @@
     <div style="font-weight: 600; font-size: 0.9rem; margin-bottom: 10px;">Add Bambu Lab Printer</div>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;">
       <div>
-        <label for="new-bambu-name" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Display Name</label>
-        <input type="text" id="new-bambu-name" name="name" placeholder="X1C-Workbench" required autocomplete="off">
+        <label for="new-bambu-nickname" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Nickname / Anzeigename (optional)</label>
+        <input type="text" id="new-bambu-nickname" name="nickname" placeholder="X1C-Werkbank" autocomplete="off">
       </div>
       <div>
         <label for="new-bambu-host" style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Host / IP</label>
@@ -325,7 +325,7 @@
           {% for p in bambu_printers %}
             <tr style="border-bottom: 1px solid var(--border-subtle);" data-testid="bambu-printer-row-{{ p.printer_id }}">
               <td style="padding: 10px 6px; vertical-align: middle;">
-                <div style="font-weight: 600;">{{ p.name }}</div>
+                <div style="font-weight: 600;" title="S/N: {{ p.serial_number }}">{{ p.display_name }}</div>
                 <div class="mono" style="font-size: 0.74rem; color: var(--text-secondary);">ID: {{ p.printer_id }}</div>
               </td>
               <td style="padding: 10px 6px; vertical-align: middle;">
@@ -393,7 +393,7 @@
                     class="btn btn-sm"
                     style="color: var(--danger, #ef4444);"
                     hx-post="/admin/integrations/bambu/printers/{{ p.printer_id | urlencode }}/delete"
-                    hx-confirm="Delete printer '{{ p.name }}'? Linked spools and AMS queue events will remain untouched."
+                    hx-confirm="Delete printer '{{ p.display_name }}'? Linked spools and AMS queue events will remain untouched."
                     hx-target="#admin-pane-hardware"
                     hx-swap="innerHTML"
                     data-testid="bambu-delete-{{ p.printer_id }}"
@@ -416,8 +416,9 @@
                 >
                   <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
                     <div>
-                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Display Name</label>
-                      <input type="text" name="name" value="{{ p.name }}" required autocomplete="off">
+                      <input type="hidden" name="nickname_present" value="1">
+                      <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Nickname / Anzeigename (optional)</label>
+                      <input type="text" name="nickname" value="{{ p.nickname or '' }}" placeholder="{{ p.serial_number }}" autocomplete="off">
                     </div>
                     <div>
                       <label style="display: block; font-size: 0.78rem; margin-bottom: 4px;">Host / IP</label>

@@ -333,3 +333,77 @@ async def test_queue_tab_eingelegt_entnommen_and_direct_import_no_drawer_bug(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_filament_library_stock_pills_only_for_exceptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Normal filament spools show no In-Stock pill; only Low (amber) and Empty/Leer (red) appear."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            normal = await InventoryService.create_item(
+                session,
+                user_id=1,
+                name="Normal PLA",
+                plugin_type="filament",
+                unit="g",
+                min_quantity=100.0,
+                attributes={"material": "PLA", "nominal_weight_g": 1000, "weight_confirmed": True},
+                initial_quantity=990.0,
+            )
+            low = await InventoryService.create_item(
+                session,
+                user_id=1,
+                name="Low PETG",
+                plugin_type="filament",
+                unit="g",
+                min_quantity=100.0,
+                attributes={"material": "PETG", "nominal_weight_g": 1000, "weight_confirmed": True},
+                initial_quantity=80.0,
+            )
+            empty = await InventoryService.create_item(
+                session,
+                user_id=1,
+                name="Empty ASA",
+                plugin_type="filament",
+                unit="g",
+                min_quantity=100.0,
+                attributes={"material": "ASA", "nominal_weight_g": 1000, "weight_confirmed": True},
+                initial_quantity=0.0,
+            )
+            await session.commit()
+            normal_id, low_id, empty_id = normal.id, low.id, empty.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/inventory?domain=filament")
+            assert resp.status_code == 200
+            html = resp.text
+
+            def _row_slice(item_id: int) -> str:
+                marker = f'id="inv-item-row-{item_id}"'
+                start = html.index(marker)
+                end = html.index("</tr>", start)
+                return html[start:end]
+
+            normal_row = _row_slice(normal_id)
+            assert "990 / 1000 g" in normal_row
+            assert "99%" in normal_row
+            assert "badge-in-stock-normal" not in normal_row
+            assert "badge-ok" not in normal_row
+            assert "badge-warn" not in normal_row
+            assert "badge-danger" not in normal_row
+
+            low_row = _row_slice(low_id)
+            assert "badge-warn" in low_row
+            assert "badge-danger" not in low_row
+            assert "badge-ok" not in low_row
+
+            empty_row = _row_slice(empty_id)
+            assert "badge-danger" in empty_row
+            assert "badge-warn" not in empty_row
+            assert "badge-ok" not in empty_row
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()

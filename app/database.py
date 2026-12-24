@@ -217,6 +217,12 @@ def _ensure_legacy_columns(sync_conn: Any) -> None:
             sync_conn.execute(
                 text("ALTER TABLE project_links ADD COLUMN tags JSON NOT NULL DEFAULT '[]'")
             )
+    if inspector.has_table("bambu_printers"):
+        bambu_cols = {col["name"] for col in inspector.get_columns("bambu_printers")}
+        if "nickname" not in bambu_cols:
+            sync_conn.execute(
+                text("ALTER TABLE bambu_printers ADD COLUMN nickname VARCHAR(120)")
+            )
     if sync_conn.dialect.name == "sqlite":
         sync_conn.execute(
             text(

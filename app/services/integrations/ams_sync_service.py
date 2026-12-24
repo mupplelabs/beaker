@@ -113,17 +113,65 @@ class AmsSyncService:
         return f"bambu-ams-{slug}"
 
     @staticmethod
-    def _ams_unit_name(printer_id: str, ams_id: int = 0) -> str:
-        clean_pid = (printer_id or "default").strip() or "default"
+    def _ams_unit_name(printer_label: str, ams_id: int = 0) -> str:
+        clean_label = (printer_label or "default").strip() or "default"
         ams_idx = max(0, int(ams_id or 0))
         letter = chr(65 + ams_idx) if 0 <= ams_idx < 26 else str(ams_idx)
-        if clean_pid == "default":
+        if clean_label == "default":
             return "Bambu AMS" if ams_idx == 0 else f"Bambu AMS-{letter}"
         return (
-            f"Bambu AMS ({clean_pid})"
+            f"Bambu AMS ({clean_label})"
             if ams_idx == 0
-            else f"Bambu AMS ({clean_pid} · AMS-{letter})"
+            else f"Bambu AMS ({clean_label} · AMS-{letter})"
         )
+
+    @classmethod
+    async def sync_printer_location_names(
+        cls,
+        session: AsyncSession,
+        *,
+        printer_id: str,
+        serial_number: str,
+        display_name: str,
+    ) -> int:
+        """Update only StorageLocation.name on virtual AMS unit containers when nickname changes.
+
+        Never alters StorageLocation.id, StorageLocation.code, QR codes, or linked spools/events.
+        """
+        candidates = {c.strip() for c in (printer_id, serial_number) if c and c.strip()}
+        if not candidates:
+            return 0
+        slug_prefixes = {
+            f"bambu-ams-{re.sub(r'[^a-z0-9-]+', '-', c.lower()).strip('-')[:36].rstrip('-') or 'default'}"
+            for c in candidates
+        }
+        locs = (
+            await session.execute(
+                select(StorageLocation).where(StorageLocation.code.like("bambu-ams-%"))
+            )
+        ).scalars().all()
+        updated = 0
+        for loc in locs:
+            hw = loc.hardware_config if isinstance(loc.hardware_config, dict) else {}
+            if hw.get("kind") != "bambu_ams_unit":
+                continue
+            hw_pid = str(hw.get("printer_id") or "").strip()
+            code = str(loc.code or "")
+            matches_code = any(
+                code == prefix or code.startswith(f"{prefix}-ams-")
+                for prefix in slug_prefixes
+            )
+            if hw_pid not in candidates and not matches_code:
+                continue
+            ams_idx = max(0, int(hw.get("ams_id", 0) or 0))
+            next_name = cls._ams_unit_name(display_name, ams_id=ams_idx)
+            if loc.name != next_name:
+                loc.name = next_name
+                session.add(loc)
+                updated += 1
+        if updated:
+            await session.flush()
+        return updated
 
     @classmethod
     async def ensure_ams_unit_locations(
@@ -137,7 +185,12 @@ class AmsSyncService:
         clean_pid = (printer_id or "default").strip() or "default"
         ams_idx = max(0, int(ams_id or 0))
         ams_code = cls._ams_unit_slug(clean_pid, ams_idx)
-        ams_name = cls._ams_unit_name(clean_pid, ams_idx)
+        display_label = clean_pid
+        if clean_pid != "default":
+            from app.services.settings_service import SettingsService
+
+            display_label = await SettingsService.get_printer_display_name(session, clean_pid)
+        ams_name = cls._ams_unit_name(display_label, ams_idx)
 
         ams_parent = (
             await session.execute(
@@ -158,6 +211,10 @@ class AmsSyncService:
                     "ams_id": ams_idx,
                 },
             )
+            session.add(ams_parent)
+            await session.flush()
+        elif ams_parent.name != ams_name:
+            ams_parent.name = ams_name
             session.add(ams_parent)
             await session.flush()
 

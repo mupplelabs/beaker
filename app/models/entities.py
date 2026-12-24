@@ -639,6 +639,7 @@ class BambuPrinter(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     printer_id: str = Field(max_length=80, unique=True, index=True)
     name: str = Field(max_length=120)
+    nickname: str | None = Field(default=None, max_length=120)
     host: str = Field(max_length=180)
     port: int = Field(default=8883)
     tls: bool = Field(default=True)
