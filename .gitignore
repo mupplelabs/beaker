@@ -36,6 +36,7 @@ env/
 !/data/custom_themes/
 plugins/*/data/footprints/images/
 plugins/*/data/footprints/index.json
+plugins/filament/data/spoolman/
 *.db
 *.db-wal
 *.db-shm
