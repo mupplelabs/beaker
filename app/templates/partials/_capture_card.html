@@ -331,14 +331,15 @@
         :style="inputMode === 'photo' ? 'margin-block-end: 0;' : 'margin-block-end: 18px;'"
       >
         <label for="capture-target-bin">{{ t("capture.target_bin_label") }}</label>
-        <select id="capture-target-bin" name="storage_location_id">
-          <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-          {% for loc in eff_locs %}
-            <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc == loc.id %}selected{% endif %}>
-              {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-            </option>
-          {% endfor %}
-        </select>
+        {% set lp_id = "capture-target-bin" %}
+        {% set lp_name = "storage_location_id" %}
+        {% set lp_locations = eff_locs %}
+        {% set lp_all_locations = eff_locs %}
+        {% set lp_crumbs = eff_crumbs %}
+        {% set lp_selected_id = eff_preselected_loc %}
+        {% set lp_allow_empty = true %}
+        {% set lp_required = false %}
+        {% include "partials/location_picker.html" %}
       </div>
 
       <button
@@ -459,16 +460,18 @@
           >
         </div>
 
-        <div class="field-group">
+        <div class="field-group" style="grid-column: 1 / -1;">
           <label for="manual-item-location">{{ t("capture.field_location") }}</label>
-          <select id="manual-item-location" name="storage_location_id">
-            <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-            {% for loc in eff_locs %}
-              <option value="{{ loc.id }}" {% if eff_preselected_loc is not none and eff_preselected_loc == loc.id %}selected{% endif %}>
-                {{ eff_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-              </option>
-            {% endfor %}
-          </select>
+          {% set lp_id = "manual-item-location" %}
+          {% set lp_name = "storage_location_id" %}
+          {% set lp_locations = eff_locs %}
+          {% set lp_all_locations = eff_locs %}
+          {% set lp_crumbs = eff_crumbs %}
+          {% set lp_selected_id = eff_preselected_loc %}
+          {% set lp_allow_empty = true %}
+          {% set lp_required = false %}
+          {% set lp_emit_catalog = false %}
+          {% include "partials/location_picker.html" %}
         </div>
       </div>
 

@@ -89,7 +89,7 @@
 
     <td class="td-card-bin">
       {% if f_ams_slot %}
-        {% set f_printer_name = attrs.get("ams_printer_name") or attrs.get("printer_name") or "" %}
+        {% set f_printer_name = (printer_names.get(f_printer_id) if (printer_names is defined and printer_names and f_printer_id) else "") or (f_printer_id if (f_printer_id and f_printer_id != 'default') else "") %}
         {% set ams_chip_text = ((f_printer_name ~ ' · ') if f_printer_name else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
         {% set ams_chip_title = ((f_printer_id ~ ' · ') if (f_printer_id and f_printer_id != 'default') else '') ~ 'AMS-' ~ f_ams_letter ~ ' · ' ~ f_ams_letter ~ f_ams_slot %}
         {% if s.stocks %}

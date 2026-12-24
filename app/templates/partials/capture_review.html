@@ -1196,22 +1196,21 @@
                         >
                       </div>
 
-                      <div class="field-group">
+                      <div class="field-group" style="grid-column: 1 / -1;">
                         <label for="inspector-loc-{{ idx }}">{{ t("capture.field_location") }}</label>
-                        <select
-                          id="inspector-loc-{{ idx }}"
-                          name="storage_location_id{{ sfx }}"
-                          :name="fieldName('storage_location_id', {{ idx }})"
-                          x-model="items[{{ idx }}].storageLocationId"
-                          x-show="!saveAsCollection"
-                        >
-                          <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-                          {% for loc in locations %}
-                            <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
-                              {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                            </option>
-                          {% endfor %}
-                        </select>
+                        {% set lp_id = "inspector-loc-" ~ idx %}
+                        {% set lp_name = "storage_location_id" ~ sfx %}
+                        {% set lp_dynamic_name_expr = "fieldName('storage_location_id', " ~ idx ~ ")" %}
+                        {% set lp_locations = locations %}
+                        {% set lp_all_locations = locations %}
+                        {% set lp_crumbs = loc_crumbs %}
+                        {% set lp_selected_id = preselected_location_id %}
+                        {% set lp_allow_empty = true %}
+                        {% set lp_required = false %}
+                        {% set lp_x_model = "items[" ~ idx ~ "].storageLocationId" %}
+                        {% set lp_x_show = "!saveAsCollection" %}
+                        {% set lp_emit_catalog = loop.first if loop is defined else true %}
+                        {% include "partials/location_picker.html" %}
                         <div
                           class="collection-bin-target-note"
                           x-show="saveAsCollection"
@@ -1827,19 +1826,22 @@
                         >
                       </div>
 
-                      <div class="field-group">
+                      <div class="field-group" style="grid-column: 1 / -1;">
                         <label :for="'inspector-loc-' + (initialServerCount + dOff)">{{ t("capture.field_location") }}</label>
-                        <select
-                          :id="'inspector-loc-' + (initialServerCount + dOff)"
-                          :name="fieldName('storage_location_id', initialServerCount + dOff)"
-                          x-model="dynIt.storageLocationId"
-                          x-show="!saveAsCollection"
-                        >
-                          <option value="">— {{ t("dashboard.unassigned_bin") }} —</option>
-                          {% for loc in locations %}
-                            <option value="{{ loc.id }}">{{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})</option>
-                          {% endfor %}
-                        </select>
+                        {% set lp_id = "inspector-loc-dyn" %}
+                        {% set lp_dynamic_id_expr = "'inspector-loc-' + (initialServerCount + dOff)" %}
+                        {% set lp_name = "storage_location_id" %}
+                        {% set lp_dynamic_name_expr = "fieldName('storage_location_id', initialServerCount + dOff)" %}
+                        {% set lp_locations = locations %}
+                        {% set lp_all_locations = locations %}
+                        {% set lp_crumbs = loc_crumbs %}
+                        {% set lp_selected_id = "" %}
+                        {% set lp_allow_empty = true %}
+                        {% set lp_required = false %}
+                        {% set lp_x_model = "dynIt.storageLocationId" %}
+                        {% set lp_x_show = "!saveAsCollection" %}
+                        {% set lp_emit_catalog = false %}
+                        {% include "partials/location_picker.html" %}
                         <div
                           class="collection-bin-target-note"
                           x-show="saveAsCollection"
@@ -2015,20 +2017,20 @@
                     >
                   </div>
 
-                  <div class="field-group">
+                  <div class="field-group" style="grid-column: 1 / -1;">
                     <label for="inspector-collection-parent">{{ t("capture.collection_parent_label") }}</label>
-                    <select
-                      id="inspector-collection-parent"
-                      data-testid="inspector-collection-parent-select"
-                      x-model="collectionParentLocationId"
-                    >
-                      <option value="">— {{ t("capture.collection_root_option") }} —</option>
-                      {% for loc in locations %}
-                        <option value="{{ loc.id }}" {% if preselected_location_id == loc.id %}selected{% endif %}>
-                          {{ loc_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
-                        </option>
-                      {% endfor %}
-                    </select>
+                    {% set lp_id = "inspector-collection-parent" %}
+                    {% set lp_name = "collection_parent_ui" %}
+                    {% set lp_locations = locations %}
+                    {% set lp_all_locations = locations %}
+                    {% set lp_crumbs = loc_crumbs %}
+                    {% set lp_selected_id = preselected_location_id %}
+                    {% set lp_allow_empty = true %}
+                    {% set lp_empty_label = t("capture.collection_root_option") %}
+                    {% set lp_required = false %}
+                    {% set lp_x_model = "collectionParentLocationId" %}
+                    {% set lp_emit_catalog = false %}
+                    {% include "partials/location_picker.html" %}
                   </div>
                 </div>
               </div>

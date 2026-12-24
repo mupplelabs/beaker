@@ -1,0 +1,410 @@
+{# Reusable 2-Mode Scalable Location Picker (no global flat bin search).
+   Mode 1 (default): Cascading 3-stage selector (Room -> Cabinet/Shelf -> Bin/Drawer optional),
+                     with per-stage search when > 8 items + up to 3 recent quick-chips.
+   Mode 2 (visual):  Compact Room + Cabinet selector filtered to cabinets with photos/visual_bbox
+                     + interactive cabinet photo with clickable visual_bbox regions.
+   Params (via set before include):
+     lp_id, lp_name, lp_locations, lp_all_locations, lp_crumbs,
+     lp_selected_id, lp_allow_empty, lp_empty_label, lp_required,
+     lp_x_model, lp_dynamic_id_expr, lp_dynamic_name_expr, lp_x_show, lp_emit_catalog #}
+{% set _lp_id = lp_id | default("storage-location-picker") %}
+{% set _lp_name = lp_name | default("storage_location_id") %}
+{% set _lp_allowed = lp_locations if (lp_locations is defined and lp_locations is not none) else (locations if locations is defined else []) %}
+{% set _lp_all = lp_all_locations if (lp_all_locations is defined and lp_all_locations is not none) else (locations if locations is defined else _lp_allowed) %}
+{% set _lp_crumbs = lp_crumbs if (lp_crumbs is defined and lp_crumbs is not none) else (loc_crumbs if loc_crumbs is defined else {}) %}
+{% set _lp_sel = (lp_selected_id | string) if (lp_selected_id is defined and lp_selected_id is not none and lp_selected_id != "") else "" %}
+{% set _lp_allow_empty = lp_allow_empty if (lp_allow_empty is defined) else true %}
+{% set _lp_empty_label = lp_empty_label | default(t("dashboard.unassigned_bin")) %}
+{% set _lp_required = lp_required if (lp_required is defined) else false %}
+{% set _lp_emit_catalog = lp_emit_catalog if (lp_emit_catalog is defined) else true %}
+
+{% set _lp_allowed_ids = [] %}
+{% for _l in _lp_allowed %}
+  {% if _l.id is not none %}
+    {% set _ = _lp_allowed_ids.append(_l.id) %}
+  {% endif %}
+{% endfor %}
+
+{% if _lp_emit_catalog %}
+  {% set _lp_catalog = serialize_picker_locations(_lp_all, _lp_crumbs) %}
+  <script>window.__beakerLocCatalog = {{ _lp_catalog | tojson }};</script>
+{% endif %}
+
+{% set _lp_i18n = {
+  "roomNoneOpt": t("location_picker.room_none_opt"),
+  "cabinetNoneOpt": t("location_picker.cabinet_none_opt"),
+  "binNoneOpt": t("location_picker.bin_none_opt"),
+  "noMatches": t("location_picker.no_matches"),
+  "alreadyAssigned": t("location_picker.already_assigned")
+} %}
+
+<div
+  class="lp-root"
+  data-testid="location-picker"
+  data-picker-id="{{ _lp_id }}"
+  {% if lp_x_show is defined and lp_x_show %}x-show="{{ lp_x_show }}"{% endif %}
+  x-data="beakerLocationPicker({
+    initialId: {{ _lp_sel | tojson | forceescape }},
+    allowedIds: {{ _lp_allowed_ids | tojson | forceescape }},
+    allowEmpty: {{ 'true' if _lp_allow_empty else 'false' }},
+    required: {{ 'true' if _lp_required else 'false' }},
+    i18n: {{ _lp_i18n | tojson | forceescape }}
+  })"
+  {% if lp_x_model is defined and lp_x_model %}
+    x-modelable="selectedLocationId"
+    x-model="{{ lp_x_model }}"
+  {% endif %}
+>
+  {# Hidden native <select> for standard HTML/HTMX form submission & backwards compatibility #}
+  <select
+    {% if lp_dynamic_id_expr is defined and lp_dynamic_id_expr %}:id="{{ lp_dynamic_id_expr }}"{% else %}id="{{ _lp_id }}"{% endif %}
+    {% if lp_dynamic_name_expr is defined and lp_dynamic_name_expr %}:name="{{ lp_dynamic_name_expr }}"{% else %}name="{{ _lp_name }}"{% endif %}
+    x-ref="hiddenSelect"
+    :value="selectedLocationId"
+    @change="selectedLocationId = $event.target.value"
+    class="visually-hidden"
+    tabindex="-1"
+    aria-hidden="true"
+  >
+    {% if _lp_allow_empty %}
+      <option value="">— {{ _lp_empty_label }} —</option>
+    {% endif %}
+    {% for loc in _lp_allowed %}
+      <option value="{{ loc.id }}" {% if _lp_sel == (loc.id | string) %}selected{% endif %}>
+        {{ _lp_crumbs.get(loc.id, loc.name) }} ({{ loc.code }})
+      </option>
+    {% endfor %}
+  </select>
+
+  {# Top bar: Mode toggle (Mode 1 Cascade / Mode 2 Visual) + current selection badge #}
+  <div class="lp-topbar">
+    <div class="lp-mode-tabs" role="tablist" aria-label="{{ t('capture.field_location') }}">
+      <button
+        type="button"
+        role="tab"
+        class="lp-mode-btn"
+        :class="{ 'is-active': mode === 'cascade' }"
+        :aria-selected="(mode === 'cascade').toString()"
+        @click="mode = 'cascade'"
+        data-testid="lp-mode-cascade"
+      >
+        {{ icon("layers", size=13) }}
+        <span>{{ t("location_picker.mode_cascade") }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="lp-mode-btn"
+        :class="{ 'is-active': mode === 'visual' }"
+        :aria-selected="(mode === 'visual').toString()"
+        x-show="hasVisualMode"
+        x-cloak
+        @click="mode = 'visual'; initVisualDefaults()"
+        data-testid="lp-mode-visual"
+      >
+        {{ icon("image", size=13) }}
+        <span>{{ t("location_picker.mode_visual") }}</span>
+      </button>
+    </div>
+
+    <div class="lp-selected-pill" x-show="selectedLocationId && _byId[selectedLocationId]" x-cloak>
+      <strong x-text="_byId[selectedLocationId] ? _byId[selectedLocationId].crumb : ''"></strong>
+    </div>
+  </div>
+
+  {# Optional recent 3 locations quick-chips #}
+  <div class="lp-recent-row" x-show="recentLocations.length > 0" x-cloak data-testid="lp-recent-chips">
+    <span class="lp-recent-label">{{ t("location_picker.recent_label") }}</span>
+    <template x-for="rloc in recentLocations" :key="'recent-' + rloc.id">
+      <button
+        type="button"
+        class="lp-recent-chip"
+        :class="{ 'is-active': selectedLocationId === String(rloc.id) }"
+        :title="rloc.crumb + (rloc.code ? ' (' + rloc.code + ')' : '')"
+        @click="selectLocation(rloc.id)"
+        x-text="rloc.crumb"
+      ></button>
+    </template>
+  </div>
+
+  {# ==================== MODE 1: Cascading 3-Stage Selector ==================== #}
+  <div class="lp-cascade-grid" x-show="mode === 'cascade'" data-testid="lp-cascade-panel">
+    {# Stage 1: Room #}
+    <div class="lp-stage" @click.outside="roomDropdownOpen = false">
+      <span class="lp-stage-label">{{ t("location_picker.stage_room") }}</span>
+      <template x-if="rooms.length <= 8">
+        <select
+          :value="selectedRoomId"
+          @change="onRoomChange($event.target.value)"
+          aria-label="{{ t('location_picker.stage_room') }}"
+          data-testid="lp-stage-room"
+        >
+          <option value="">— {{ t("location_picker.stage_room") }} —</option>
+          <template x-for="r in rooms" :key="'r-' + r.id">
+            <option :value="r.id" x-text="r.name"></option>
+          </template>
+        </select>
+      </template>
+      <template x-if="rooms.length > 8">
+        <div class="lp-combobox">
+          <button
+            type="button"
+            class="lp-combobox-trigger"
+            @click="roomDropdownOpen = !roomDropdownOpen"
+            :aria-expanded="roomDropdownOpen.toString()"
+            data-testid="lp-stage-room"
+          >
+            <span class="lp-combobox-text" x-text="selectedRoomId ? selectedRoomLabel : '— {{ t('location_picker.stage_room') }} —'"></span>
+            {{ icon("chevron-down", size=14) }}
+          </button>
+          <div class="lp-combobox-popover" x-show="roomDropdownOpen" x-cloak>
+            <input
+              type="search"
+              class="lp-combobox-search"
+              x-model="roomSearch"
+              placeholder="{{ t('location_picker.search_room_placeholder') }}"
+              @keydown.escape.stop="roomDropdownOpen = false"
+            >
+            <div class="lp-combobox-list">
+              <template x-for="r in filteredRooms" :key="'fr-' + r.id">
+                <button
+                  type="button"
+                  class="lp-combobox-option"
+                  :class="{ 'is-active': selectedRoomId === r.id }"
+                  @click="onRoomChange(r.id)"
+                  x-text="r.name"
+                ></button>
+              </template>
+              <div class="lp-combobox-empty" x-show="filteredRooms.length === 0">{{ t("location_picker.no_matches") }}</div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    {# Stage 2: Cabinet / Shelf #}
+    <div class="lp-stage" @click.outside="cabinetDropdownOpen = false">
+      <span class="lp-stage-label">{{ t("location_picker.stage_cabinet") }}</span>
+      <template x-if="cabinets.length <= 8">
+        <select
+          :value="selectedCabinetId"
+          :disabled="!selectedRoomId || cabinets.length === 0"
+          @change="onCabinetChange($event.target.value)"
+          aria-label="{{ t('location_picker.stage_cabinet') }}"
+          data-testid="lp-stage-cabinet"
+        >
+          <option value="">— {{ t("location_picker.stage_cabinet") }} —</option>
+          <template x-for="c in cabinets" :key="'c-' + c.id">
+            <option :value="c.id" x-text="c.name"></option>
+          </template>
+        </select>
+      </template>
+      <template x-if="cabinets.length > 8">
+        <div class="lp-combobox">
+          <button
+            type="button"
+            class="lp-combobox-trigger"
+            :disabled="!selectedRoomId || cabinets.length === 0"
+            @click="cabinetDropdownOpen = !cabinetDropdownOpen"
+            :aria-expanded="cabinetDropdownOpen.toString()"
+            data-testid="lp-stage-cabinet"
+          >
+            <span class="lp-combobox-text" x-text="selectedCabinetId ? selectedCabinetLabel : '— {{ t('location_picker.stage_cabinet') }} —'"></span>
+            {{ icon("chevron-down", size=14) }}
+          </button>
+          <div class="lp-combobox-popover" x-show="cabinetDropdownOpen" x-cloak>
+            <input
+              type="search"
+              class="lp-combobox-search"
+              x-model="cabinetSearch"
+              placeholder="{{ t('location_picker.search_cabinet_placeholder') }}"
+              @keydown.escape.stop="cabinetDropdownOpen = false"
+            >
+            <div class="lp-combobox-list">
+              <template x-for="c in filteredCabinets" :key="'fc-' + c.id">
+                <button
+                  type="button"
+                  class="lp-combobox-option"
+                  :class="{ 'is-active': selectedCabinetId === c.id }"
+                  @click="onCabinetChange(c.id)"
+                  x-text="c.name"
+                ></button>
+              </template>
+              <div class="lp-combobox-empty" x-show="filteredCabinets.length === 0">{{ t("location_picker.no_matches") }}</div>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    {# Stage 3: Bin / Drawer / Compartment (optional, never globally searchable) #}
+    <div class="lp-stage">
+      <span class="lp-stage-label">{{ t("location_picker.stage_bin") }}</span>
+      <select
+        :value="selectedBinId"
+        :disabled="!selectedCabinetId || bins.length === 0"
+        @change="onBinChange($event.target.value)"
+        aria-label="{{ t('location_picker.stage_bin') }}"
+        data-testid="lp-stage-bin"
+      >
+        <option value="">{{ t("location_picker.bin_none_opt") }}</option>
+        <template x-for="b in bins" :key="'b-' + b.id">
+          <option :value="b.id" x-text="b.label"></option>
+        </template>
+      </select>
+    </div>
+  </div>
+
+  {# ==================== MODE 2: Visual Cabinet Picker ==================== #}
+  <div class="lp-visual-wrap" x-show="mode === 'visual'" x-cloak data-testid="lp-visual-panel">
+    <template x-if="!hasVisualMode">
+      <div class="lp-combobox-empty">{{ t("location_picker.visual_empty") }}</div>
+    </template>
+
+    <template x-if="hasVisualMode">
+      <div class="lp-visual-wrap">
+        <div class="lp-visual-selectors">
+          {# Compact Room selector (filtered to rooms with visual cabinets) #}
+          <div class="lp-stage" @click.outside="visualRoomDropdownOpen = false">
+            <span class="lp-stage-label">{{ t("location_picker.stage_room") }}</span>
+            <template x-if="visualRooms.length <= 8">
+              <select
+                :value="visualRoomId"
+                @change="onVisualRoomChange($event.target.value)"
+                aria-label="{{ t('location_picker.stage_room') }}"
+                data-testid="lp-visual-room"
+              >
+                <template x-for="vr in visualRooms" :key="'vr-' + vr.id">
+                  <option :value="vr.id" x-text="vr.name"></option>
+                </template>
+              </select>
+            </template>
+            <template x-if="visualRooms.length > 8">
+              <div class="lp-combobox">
+                <button
+                  type="button"
+                  class="lp-combobox-trigger"
+                  @click="visualRoomDropdownOpen = !visualRoomDropdownOpen"
+                  data-testid="lp-visual-room"
+                >
+                  <span class="lp-combobox-text" x-text="selectedVisualRoomLabel"></span>
+                  {{ icon("chevron-down", size=14) }}
+                </button>
+                <div class="lp-combobox-popover" x-show="visualRoomDropdownOpen" x-cloak>
+                  <input
+                    type="search"
+                    class="lp-combobox-search"
+                    x-model="visualRoomSearch"
+                    placeholder="{{ t('location_picker.search_room_placeholder') }}"
+                  >
+                  <div class="lp-combobox-list">
+                    <template x-for="vr in filteredVisualRooms" :key="'fvr-' + vr.id">
+                      <button
+                        type="button"
+                        class="lp-combobox-option"
+                        :class="{ 'is-active': visualRoomId === vr.id }"
+                        @click="onVisualRoomChange(vr.id)"
+                        x-text="vr.name"
+                      ></button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+
+          {# Compact Cabinet selector (filtered to cabinets with photo + visual_bbox) #}
+          <div class="lp-stage" @click.outside="visualCabinetDropdownOpen = false">
+            <span class="lp-stage-label">{{ t("location_picker.stage_cabinet") }}</span>
+            <template x-if="visualCabinetsForRoom.length <= 8">
+              <select
+                :value="visualCabinetId"
+                @change="onVisualCabinetChange($event.target.value)"
+                aria-label="{{ t('location_picker.stage_cabinet') }}"
+                data-testid="lp-visual-cabinet"
+              >
+                <template x-for="vc in visualCabinetsForRoom" :key="'vc-' + vc.id">
+                  <option :value="String(vc.id)" x-text="vc.name"></option>
+                </template>
+              </select>
+            </template>
+            <template x-if="visualCabinetsForRoom.length > 8">
+              <div class="lp-combobox">
+                <button
+                  type="button"
+                  class="lp-combobox-trigger"
+                  @click="visualCabinetDropdownOpen = !visualCabinetDropdownOpen"
+                  data-testid="lp-visual-cabinet"
+                >
+                  <span class="lp-combobox-text" x-text="selectedVisualCabinetLabel"></span>
+                  {{ icon("chevron-down", size=14) }}
+                </button>
+                <div class="lp-combobox-popover" x-show="visualCabinetDropdownOpen" x-cloak>
+                  <input
+                    type="search"
+                    class="lp-combobox-search"
+                    x-model="visualCabinetSearch"
+                    placeholder="{{ t('location_picker.search_cabinet_placeholder') }}"
+                  >
+                  <div class="lp-combobox-list">
+                    <template x-for="vc in filteredVisualCabinets" :key="'fvc-' + vc.id">
+                      <button
+                        type="button"
+                        class="lp-combobox-option"
+                        :class="{ 'is-active': visualCabinetId === String(vc.id) }"
+                        @click="onVisualCabinetChange(vc.id)"
+                        x-text="vc.name"
+                      ></button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        {# Cabinet photo with clickable visual_bbox regions #}
+        <template x-if="activeVisualCabinet && activeVisualCabinet.image_path">
+          <div class="lp-visual-stage-outer">
+            <div class="lp-visual-stage">
+              <img
+                :src="activeVisualCabinet.image_path"
+                :alt="activeVisualCabinet.name"
+                class="lp-visual-img"
+                draggable="false"
+              >
+              <template x-for="box in activeVisualBoxes" :key="'vbox-' + box.id">
+                <button
+                  type="button"
+                  class="lp-visual-box"
+                  :class="{
+                    'is-selected': selectedLocationId === String(box.id),
+                    'is-disabled': !isAllowed(box.id)
+                  }"
+                  :disabled="!isAllowed(box.id)"
+                  :style="`left: ${box.visual_bbox.x * 100}%; top: ${box.visual_bbox.y * 100}%; width: ${box.visual_bbox.w * 100}%; height: ${box.visual_bbox.h * 100}%;`"
+                  :aria-label="box.name + (box.code ? ' (' + box.code + ')' : '')"
+                  @mouseenter="hoveredBoxId = box.id"
+                  @mouseleave="hoveredBoxId = null"
+                  @focus="hoveredBoxId = box.id"
+                  @blur="hoveredBoxId = null"
+                  @click="pickVisualBox(box)"
+                  data-testid="lp-visual-box"
+                >
+                  <span
+                    class="lp-visual-tooltip mono"
+                    :class="{ 'is-below': box.visual_bbox.y < 0.14 }"
+                    x-show="hoveredBoxId === box.id"
+                    x-cloak
+                    x-text="box.name + ' · ' + (box.code || ('#' + box.id)) + (!isAllowed(box.id) ? ' (' + (i18n.alreadyAssigned || '') + ')' : '')"
+                  ></span>
+                </button>
+              </template>
+            </div>
+            <span class="lp-visual-hint">{{ t("location_picker.visual_hint") }}</span>
+          </div>
+        </template>
+      </div>
+    </template>
+  </div>
+</div>
