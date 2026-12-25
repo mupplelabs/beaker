@@ -1,4 +1,4 @@
-{% from "partials/_attr_input.html" import render_attr_input %}
+{% from "partials/_attr_input.html" import render_attr_input with context %}
 {% set has_draft = draft is defined and draft is not none %}
 {% set items_list = draft_items if (draft_items is defined and draft_items) else ([draft] if has_draft else []) %}
 {% set box_list = detections if (detections is defined and detections) else [] %}

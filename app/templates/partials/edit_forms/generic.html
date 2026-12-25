@@ -1,4 +1,4 @@
-{% from "partials/_attr_input.html" import render_attr_input %}
+{% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
   <label for="detail-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
   <input
@@ -11,7 +11,7 @@
   >
 </div>
 
-{% from "partials/_attr_input.html" import render_attr_input %}
+{% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
   <label for="detail-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
   <input
@@ -30,7 +30,7 @@
     {% for _f in item_form_fields %}
       {% set _ = _rendered_edit_keys.append(_f.key) %}
       {% set _cur_val = attrs.get(_f.key, '') %}
-      {% from "partials/_attr_input.html" import render_attr_input %}
+      {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
         <label for="detail-edit-attr-{{ _f.key }}-{{ item.id }}">
           {{ _f.label }}{% if _f.unit %} <span class="mono" style="color: var(--text-muted); font-weight: 400;">({{ _f.unit }})</span>{% endif %}
@@ -52,7 +52,7 @@
 
 {% for _k, _v in attrs.items() %}
   {% if _k not in _rendered_edit_keys and _v is not none %}
-    {% from "partials/_attr_input.html" import render_attr_input %}
+    {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
       <label for="detail-edit-extra-{{ _k }}-{{ item.id }}">{{ _k.replace('_', ' ') | title }}</label>
       <input
@@ -66,7 +66,7 @@
 {% endfor %}
 
 <div class="field-row-2">
-  {% from "partials/_attr_input.html" import render_attr_input %}
+  {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
     <label for="detail-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
     <input
@@ -77,7 +77,7 @@
       class="mono"
     >
   </div>
-  {% from "partials/_attr_input.html" import render_attr_input %}
+  {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
     <label for="detail-edit-minqty-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
     <input
@@ -93,7 +93,7 @@
 </div>
 
 {% if has_lending(item.plugin_type) %}
-  {% from "partials/_attr_input.html" import render_attr_input %}
+  {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
     <label for="detail-edit-lent-{{ item.id }}">{{ t("lending.field_status") }}</label>
     <select id="detail-edit-lent-{{ item.id }}" name="lent_to_user_id">
@@ -111,7 +111,7 @@
   </div>
 {% endif %}
 
-{% from "partials/_attr_input.html" import render_attr_input %}
+{% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
   <label for="detail-edit-photo-{{ item.id }}">{{ t("capture.field_photo") }}</label>
   <input

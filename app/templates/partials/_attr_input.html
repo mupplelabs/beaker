@@ -47,30 +47,16 @@
       {% endfor %}
     </select>
   {%- elif _t == "color" -%}
-    {%- set _cur_s = (_cur | string) | trim -%}
-    {%- set _picker_hex = _cur_s if (_cur_s.startswith("#") and (_cur_s | length) == 7) else "#64748b" -%}
-    <div class="attr-color-input-wrap" data-attr-type="color">
-      <input
-        type="color"
-        class="attr-color-picker"
-        value="{{ _picker_hex }}"
-        aria-label="{{ label or name }}"
-        {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
-        oninput="const t = this.nextElementSibling; if (t) { t.value = this.value; t.dispatchEvent(new Event('input', { bubbles: true })); }"
-      >
-      <input
-        type="text"
-        id="{{ id }}"
-        name="{{ name }}"
-        {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
-        {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
-        {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
-        value="{{ _cur_s }}"
-        placeholder="{{ placeholder or '#RRGGBB' }}"
-        class="mono"
-        oninput="const p = this.previousElementSibling; if (p && /^#[0-9a-fA-F]{6}$/.test(this.value.trim())) p.value = this.value.trim();"
-      >
-    </div>
+    {% set cp_mode = "input" %}
+    {% set cp_input_id = id %}
+    {% set cp_input_name = name %}
+    {% set cp_initial_hex = (_cur | string) | trim %}
+    {% set cp_x_model = x_model_expr %}
+    {% set cp_x_name = x_name_expr %}
+    {% set cp_disabled = disabled_expr %}
+    {% set cp_placeholder = placeholder or "#RRGGBB" %}
+    {% set cp_label = label %}
+    {% include "partials/_color_picker.html" %}
   {%- elif _t == "date" -%}
     <input
       type="date"

@@ -1,4 +1,4 @@
-{% from "partials/_attr_input.html" import render_attr_input %}
+{% from "partials/_attr_input.html" import render_attr_input with context %}
 {% if can('item:create') %}
 {% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
 {% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}

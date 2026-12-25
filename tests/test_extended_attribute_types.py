@@ -283,7 +283,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert detail_resp.status_code == 200
     assert 'data-attr-type="color"' in detail_resp.text
     assert 'data-attr-type="date"' in detail_resp.text
-    assert 'type="color"' in detail_resp.text
+    assert "fcp-hex-field" in detail_resp.text
     assert 'data-attr-type="rating"' in detail_resp.text
     assert 'type="date"' in detail_resp.text
     assert 'data-attr-type="svg_badge"' in detail_resp.text
@@ -291,7 +291,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     # Capture manual form inputs on /items/capture
     capture_resp = await client.get("/items/capture?domain=boardgames")
     assert capture_resp.status_code == 200
-    assert 'type="color"' in capture_resp.text
+    assert "fcp-hex-field" in capture_resp.text
     assert 'data-attr-type="rating"' in capture_resp.text
     assert 'type="date"' in capture_resp.text
     assert 'data-attr-type="svg_badge"' in capture_resp.text
