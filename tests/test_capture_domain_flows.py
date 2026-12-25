@@ -192,3 +192,40 @@ async def test_literature_isbn_lookup_and_save_without_llm(env, monkeypatch: pyt
         it = (await s.execute(select(Item).where(Item.name == "Workshop Notes"))).scalar_one()
         assert it.image_path is None and "isbn" not in it.attributes
     assert (await c.post("/items/capture/literature", data={"title": "X", "isbn": "123"})).status_code == 422
+
+
+async def test_capture_literature_section_stays_inside_multimodal_card(env) -> None:
+    """Regression: stray closing </div> in filament flow must not pop literature out of multimodalCapture()."""
+    from html.parser import HTMLParser
+
+    c, *_ = env
+    r = await c.get("/items/capture")
+    assert r.status_code == 200
+
+    void = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+    stack: list[tuple[str, str]] = []
+    mismatches: list[tuple[str, tuple[int, int]]] = []
+    lit_inside_card = False
+
+    class _Parser(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            nonlocal lit_inside_card
+            if tag in void:
+                return
+            d = dict(attrs)
+            cls = d.get("class", "")
+            if d.get("data-testid") == "capture-literature-section":
+                lit_inside_card = any(t == "section" and "capture-step1-card" in c_ for t, c_ in stack)
+            stack.append((tag, cls))
+
+        def handle_endtag(self, tag):
+            if tag in void:
+                return
+            if not stack or stack[-1][0] != tag:
+                mismatches.append((tag, self.getpos()))
+            else:
+                stack.pop()
+
+    _Parser().feed(r.text)
+    assert mismatches == []
+    assert lit_inside_card is True
