@@ -431,6 +431,7 @@
       </div>
 
       <div class="inventory-sheet-body">
+        {% if quick_filter_pills %}
         <div class="field-group inventory-sheet-mobile-classes show-on-mobile-only" style="margin-block-end: 0;">
           <div class="segmented-pills" style="flex-wrap: wrap; gap: 6px;">
             {% for cls_key, cls_lbl in quick_filter_pills %}
@@ -441,6 +442,7 @@
             {% endfor %}
           </div>
         </div>
+        {% endif %}
 
         <div class="field-group" style="margin-block-end: 0;">
           <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>

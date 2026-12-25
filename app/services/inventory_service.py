@@ -2759,6 +2759,63 @@ class InventoryService:
             blob = f"{cat_str or ''} {item.name or ''}".lower()
             return any(t in blob for t in lit_terms)
 
+        if item_plugin != "electronics":
+            from app.services.plugin_service import get_plugin_loader_service
+
+            plugin_loader = get_plugin_loader_service()
+            match_rule = plugin_loader.get_quick_filter_pill_match(
+                item_plugin,
+                class_token,
+            )
+            if match_rule is not None:
+                if match_rule.lending_status == "on_shelf":
+                    return item.lent_to_user_id is None
+                if match_rule.lending_status == "lent_out":
+                    return item.lent_to_user_id is not None
+                if match_rule.category_slug:
+                    return slug_low == match_rule.category_slug or slug_low.startswith(
+                        match_rule.category_slug + "."
+                    )
+                if match_rule.attribute:
+                    raw_val = attrs.get(match_rule.attribute)
+                    if raw_val is None:
+                        return False
+                    target_val = (
+                        match_rule.value
+                        if match_rule.value is not None
+                        else class_token
+                    ).strip().lower()
+                    if isinstance(raw_val, list):
+                        norm_items = [str(v).strip().lower() for v in raw_val if v is not None]
+                        if match_rule.mode == "exact":
+                            return target_val in norm_items
+                        if match_rule.mode == "contains":
+                            return any(target_val in v for v in norm_items)
+                        if match_rule.mode == "regex":
+                            return any(re.search(target_val, v) for v in norm_items)
+                        return any(
+                            v == target_val or target_val in re.split(r"[\s/+,_-]+", v)
+                            for v in norm_items
+                        )
+                    val_low = str(raw_val).strip().lower()
+                    if match_rule.mode == "exact":
+                        return val_low == target_val
+                    if match_rule.mode == "contains":
+                        return target_val in val_low
+                    if match_rule.mode == "regex":
+                        return bool(re.search(target_val, val_low))
+                    tokens = re.split(r"[\s/+,_-]+", val_low)
+                    return val_low == target_val or target_val in tokens
+
+            plugin = plugin_loader.get_plugin(item_plugin)
+            if plugin and plugin.quick_filters.dynamic_attribute:
+                raw_dyn = attrs.get(plugin.quick_filters.dynamic_attribute)
+                if raw_dyn is None:
+                    return False
+                val_low = str(raw_dyn).strip().lower()
+                tokens = re.split(r"[\s/+,_-]+", val_low)
+                return val_low == class_token or class_token in tokens
+
         explicit_cls = str(attrs.get("component_class") or "").strip().lower()
         subgroup = str(attrs.get("ic_subgroup") or "").strip().lower()
         if explicit_cls == class_token or subgroup == class_token:

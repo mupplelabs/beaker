@@ -439,3 +439,146 @@ attributes:
     assert 'name="attr_serial_number"' in html
     assert "serial_number" in html
 
+
+async def test_declarative_quick_filters_in_manifest(
+    custom_plugin_client: AsyncClient,
+) -> None:
+    loader = get_plugin_loader_service()
+
+    # Custom plugin without quick_filters hides the pills bar and avoids raw i18n keys
+    r_no_qf = await custom_plugin_client.get("/inventory?domain=vinyl")
+    assert r_no_qf.status_code == 200
+    assert "inventory_filters.pills_label_vinyl" not in r_no_qf.text
+    assert 'data-testid="inventory-quick-pills"' in r_no_qf.text
+
+    # Custom plugin with declarative quick_filters (attribute, category_slug, lending_status, dynamic_attribute)
+    bg_dir = loader.custom_plugins_dir / "boardgames"
+    bg_dir.mkdir(parents=True, exist_ok=True)
+    (bg_dir / "manifest.yaml").write_text(
+        """name: boardgames
+version: "0.1.0"
+display_name: Boardgames
+icon: layers
+default_unit: pcs
+attributes:
+  - key: publisher
+    type: string
+    show_in_table: true
+  - key: mechanic
+    type: string
+    show_in_table: true
+quick_filters:
+  all_label: All Games
+  label: Boardgame Filters
+  dynamic_attribute: publisher
+  pills:
+    - key: coop
+      label: Co-op
+      match:
+        attribute: mechanic
+        value: coop
+    - key: strategy
+      label: Strategy
+      match:
+        category_slug: boardgames.strategy
+    - key: lent_out
+      label: Lent Out
+      match:
+        lending_status: lent_out
+""",
+        encoding="utf-8",
+    )
+    (bg_dir / "categories.yaml").write_text(
+        """plugin_type: boardgames
+categories:
+  - slug: boardgames.strategy
+    name_en: Strategy
+    name_de: Strategie
+  - slug: boardgames.family
+    name_en: Family
+    name_de: Familie
+""",
+        encoding="utf-8",
+    )
+    loader.reload_plugins()
+
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        await CategoryResolverService.seed_all_plugins(session)
+        await session.commit()
+
+        from sqlmodel import select
+
+        strat_cat = (
+            await session.execute(
+                select(Category).where(Category.slug == "boardgames.strategy")
+            )
+        ).scalar_one()
+        fam_cat = (
+            await session.execute(
+                select(Category).where(Category.slug == "boardgames.family")
+            )
+        ).scalar_one()
+
+        await InventoryService.create_item(
+            session,
+            name="Spirit Island",
+            user_id=1,
+            plugin_type="boardgames",
+            category_id=fam_cat.id,
+            attributes={"publisher": "Pegasus", "mechanic": "Coop / Area Control"},
+            initial_quantity=1,
+        )
+        lent_game = await InventoryService.create_item(
+            session,
+            name="Terra Mystica",
+            user_id=1,
+            plugin_type="boardgames",
+            category_id=strat_cat.id,
+            attributes={"publisher": "Feuerland", "mechanic": "Engine Building"},
+            initial_quantity=1,
+        )
+        lent_game.lent_to_user_id = 1
+        session.add(lent_game)
+        await InventoryService.create_item(
+            session,
+            name="Codenames",
+            user_id=1,
+            plugin_type="boardgames",
+            category_id=fam_cat.id,
+            attributes={"publisher": "CGE", "mechanic": "Word"},
+            initial_quantity=1,
+        )
+        await session.commit()
+
+    r_all = await custom_plugin_client.get("/inventory?domain=boardgames")
+    assert r_all.status_code == 200
+    assert 'aria-label="Boardgame Filters"' in r_all.text
+    for expected in ("All Games", "Co-op", "Strategy", "Lent Out", "Pegasus", "Feuerland", "CGE"):
+        assert expected in r_all.text
+
+    # Attribute token match
+    r_coop = await custom_plugin_client.get("/inventory?domain=boardgames&class=coop")
+    assert r_coop.status_code == 200
+    assert "Spirit Island" in r_coop.text
+    assert "Terra Mystica" not in r_coop.text
+    assert "Codenames" not in r_coop.text
+
+    # Category slug match
+    r_strat = await custom_plugin_client.get("/inventory?domain=boardgames&class=strategy")
+    assert r_strat.status_code == 200
+    assert "Terra Mystica" in r_strat.text
+    assert "Spirit Island" not in r_strat.text
+
+    # Lending status match
+    r_lent = await custom_plugin_client.get("/inventory?domain=boardgames&class=lent_out")
+    assert r_lent.status_code == 200
+    assert "Terra Mystica" in r_lent.text
+    assert "Codenames" not in r_lent.text
+
+    # Dynamic attribute pill match
+    r_dyn = await custom_plugin_client.get("/inventory?domain=boardgames&class=cge")
+    assert r_dyn.status_code == 200
+    assert "Codenames" in r_dyn.text
+    assert "Spirit Island" not in r_dyn.text
+
