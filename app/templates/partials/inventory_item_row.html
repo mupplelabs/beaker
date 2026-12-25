@@ -239,6 +239,27 @@
 
   <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
+    {% if selected_plugin is defined and selected_plugin and selected_plugin.tracking.mode == "capacity" %}
+      {% set _tr = selected_plugin.tracking %}
+      {% set _cap_raw = attrs.get(_tr.capacity_attr) if _tr.capacity_attr else none %}
+      {% if _cap_raw is not none and _cap_raw != "" and (_cap_raw | float) > 0 %}
+        {% set _cap = _cap_raw | float %}
+        {% set _rem_raw = attrs.get(_tr.remaining_attr) if (_tr.remaining_attr and attrs.get(_tr.remaining_attr) is not none and attrs.get(_tr.remaining_attr) != "") else s.total_quantity %}
+        {% set _rem = _rem_raw | float %}
+        {% set _pct = [0, ([100, ((_rem / _cap) * 100) | round(0) | int] | min)] | max %}
+        {% set _bar_color = "var(--danger)" if _pct <= 15 else ("var(--warn)" if _pct <= 35 else "var(--ok)") %}
+        {% set _unit = _tr.unit or s.item.unit %}
+        <div class="filament-lib-fill-wrap" data-testid="capacity-fill-bar-{{ s.item.id }}" style="margin-top: 4px;">
+          <div class="ams-fill-track" aria-hidden="true">
+            <div class="ams-fill-bar" style="width: {{ _pct }}%; background: {{ _bar_color }};"></div>
+          </div>
+          <div class="mono filament-lib-fill-meta">
+            <span>{{ _rem | qty }} / {{ _cap | qty }} {{ _unit }}</span>
+            <span style="color: var(--text-secondary);">{{ _pct }}%</span>
+          </div>
+        </div>
+      {% endif %}
+    {% endif %}
     {% if has_lending(s.item.plugin_type) %}
       {% set _lent = s.item.lent_to_user_id %}
       {% set _is_lit = s.item.plugin_type == "literature" %}
@@ -258,7 +279,7 @@
 
   <td class="td-card-actions">
     <div style="display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap;">
-      {% if (s.item.plugin_type == "fasteners" or s.primary_fill_level) and s.stocks %}
+      {% if (s.item.plugin_type == "fasteners" or (selected_plugin is defined and selected_plugin and selected_plugin.tracking.mode == "fill_level") or s.primary_fill_level) and s.stocks %}
         {% set _fill_item_id = s.item.id %}
         {% set _fill_loc_id = s.stocks[0][1].id %}
         {% set _fill_val = s.primary_fill_level %}

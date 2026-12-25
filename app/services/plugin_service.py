@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 import json
@@ -19,6 +20,7 @@ VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
+VALID_TRACKING_MODES: tuple[str, ...] = ("count", "fill_level", "capacity")
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,9 @@ class PluginActionsConfig:
     item_row: tuple[str, ...] = DEFAULT_ITEM_ROW_ACTIONS
 
 
+VALID_QUICK_FILTER_MATCH_MODES: tuple[str, ...] = ("token", "exact", "contains", "regex")
+
+
 @dataclass(frozen=True)
 class PluginCaptureConfig:
     modes: tuple[str, ...] = DEFAULT_CAPTURE_MODES
@@ -62,6 +67,42 @@ class PluginCaptureConfig:
 @dataclass(frozen=True)
 class PluginCapabilitiesConfig:
     lending: bool = False
+
+
+@dataclass(frozen=True)
+class PluginTrackingConfig:
+    mode: str = "count"
+    capacity_attr: str | None = None
+    remaining_attr: str | None = None
+    consume_steps: tuple[float, ...] = field(default_factory=tuple)
+    unit: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginQuickFilterMatch:
+    attribute: str | None = None
+    value: str | None = None
+    mode: str = "token"
+    category_slug: str | None = None
+    lending_status: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginQuickFilterPill:
+    key: str
+    label: str = ""
+    label_key: str | None = None
+    match: PluginQuickFilterMatch | None = None
+
+
+@dataclass(frozen=True)
+class PluginQuickFiltersConfig:
+    all_label: str = ""
+    all_label_key: str | None = None
+    label: str = ""
+    label_key: str | None = None
+    dynamic_attribute: str | None = None
+    pills: tuple[PluginQuickFilterPill, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -83,6 +124,8 @@ class PluginManifest:
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
+    tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
+    quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
     is_custom: bool = False
 
     @property
@@ -244,6 +287,116 @@ class PluginLoaderService:
                 lending=bool(caps_raw.get("lending", False)),
             )
 
+            # Parse optional tracking configuration
+            tracking_raw = raw.get("tracking") if isinstance(raw.get("tracking"), dict) else {}
+            t_mode = str(tracking_raw.get("mode") or "count").strip().lower()
+            if t_mode not in VALID_TRACKING_MODES:
+                t_mode = "count"
+            cap_attr_raw = tracking_raw.get("capacity_attr")
+            cap_attr = str(cap_attr_raw).strip() if cap_attr_raw else None
+            rem_attr_raw = tracking_raw.get("remaining_attr")
+            rem_attr = str(rem_attr_raw).strip() if rem_attr_raw else None
+            steps_raw = tracking_raw.get("consume_steps") or []
+            steps_list: list[float] = []
+            if isinstance(steps_raw, list):
+                for s in steps_raw:
+                    try:
+                        val = float(s)
+                        if val > 0:
+                            steps_list.append(val)
+                    except (TypeError, ValueError):
+                        continue
+            t_unit_raw = tracking_raw.get("unit")
+            t_unit = str(t_unit_raw).strip() if t_unit_raw else None
+            tracking_cfg = PluginTrackingConfig(
+                mode=t_mode,
+                capacity_attr=cap_attr,
+                remaining_attr=rem_attr,
+                consume_steps=tuple(steps_list),
+                unit=t_unit,
+            )
+
+            # Parse optional quick_filters configuration
+            qf_raw = (
+                raw.get("quick_filters")
+                if isinstance(raw.get("quick_filters"), dict)
+                else {}
+            )
+            qf_pills: list[PluginQuickFilterPill] = []
+            seen_pill_keys: set[str] = set()
+            for entry in qf_raw.get("pills") or []:
+                if not isinstance(entry, dict):
+                    continue
+                p_key = str(entry.get("key") or "").strip().lower()
+                if not p_key or p_key in seen_pill_keys:
+                    continue
+                seen_pill_keys.add(p_key)
+                match_raw = entry.get("match")
+                match_cfg: PluginQuickFilterMatch | None = None
+                if isinstance(match_raw, dict):
+                    m_attr = (
+                        str(match_raw["attribute"]).strip()
+                        if match_raw.get("attribute")
+                        else None
+                    )
+                    m_val = (
+                        str(match_raw["value"]).strip()
+                        if match_raw.get("value") is not None
+                        else None
+                    )
+                    m_mode = str(match_raw.get("mode") or "token").strip().lower()
+                    if m_mode not in VALID_QUICK_FILTER_MATCH_MODES:
+                        m_mode = "token"
+                    m_cat = (
+                        str(match_raw["category_slug"]).strip().lower()
+                        if match_raw.get("category_slug")
+                        else None
+                    )
+                    m_lend = (
+                        str(match_raw["lending_status"]).strip().lower()
+                        if match_raw.get("lending_status")
+                        else None
+                    )
+                    if m_lend not in ("on_shelf", "lent_out"):
+                        m_lend = None
+                    if m_attr or m_cat or m_lend:
+                        match_cfg = PluginQuickFilterMatch(
+                            attribute=m_attr,
+                            value=m_val,
+                            mode=m_mode,
+                            category_slug=m_cat,
+                            lending_status=m_lend,
+                        )
+                qf_pills.append(
+                    PluginQuickFilterPill(
+                        key=p_key,
+                        label=str(entry.get("label") or "").strip(),
+                        label_key=(
+                            str(entry["label_key"]).strip()
+                            if entry.get("label_key")
+                            else None
+                        ),
+                        match=match_cfg,
+                    )
+                )
+            dyn_attr_raw = qf_raw.get("dynamic_attribute")
+            quick_filters_cfg = PluginQuickFiltersConfig(
+                all_label=str(qf_raw.get("all_label") or "").strip(),
+                all_label_key=(
+                    str(qf_raw["all_label_key"]).strip()
+                    if qf_raw.get("all_label_key")
+                    else None
+                ),
+                label=str(qf_raw.get("label") or "").strip(),
+                label_key=(
+                    str(qf_raw["label_key"]).strip()
+                    if qf_raw.get("label_key")
+                    else None
+                ),
+                dynamic_attribute=str(dyn_attr_raw).strip() if dyn_attr_raw else None,
+                pills=tuple(qf_pills),
+            )
+
             return PluginManifest(
                 name=domain,
                 version=str(raw.get("version") or "0.1.0"),
@@ -270,6 +423,8 @@ class PluginLoaderService:
                 actions=actions_cfg,
                 capture=capture_cfg,
                 capabilities=caps_cfg,
+                tracking=tracking_cfg,
+                quick_filters=quick_filters_cfg,
                 is_custom=is_custom,
             )
         except Exception as exc:
@@ -303,6 +458,100 @@ class PluginLoaderService:
     def has_lending(self, domain: str) -> bool:
         plugin = self.get_plugin(domain)
         return bool(plugin and plugin.capabilities.lending)
+
+    @staticmethod
+    def _translate_with_fallback(
+        t: Any,
+        key: str | None,
+        fallback: str = "",
+    ) -> str:
+        if key and callable(t):
+            translated = t(key)
+            if translated and translated != key:
+                return str(translated)
+        return fallback
+
+    def get_quick_filter_pills(
+        self,
+        domain: str,
+        t: Any = None,
+        extra_values: Sequence[str] | None = None,
+    ) -> list[tuple[str, str]]:
+        """Return ``(key, label)`` quick-filter pills declared for a domain."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return []
+        qf = plugin.quick_filters
+        cleaned_extra: list[str] = []
+        seen_keys = {p.key for p in qf.pills}
+        for raw_val in extra_values or ():
+            val = str(raw_val or "").strip()
+            v_low = val.lower()
+            if val and v_low not in seen_keys:
+                seen_keys.add(v_low)
+                cleaned_extra.append(val)
+
+        if not qf.pills and not cleaned_extra:
+            return []
+
+        all_lbl = self._translate_with_fallback(
+            t,
+            qf.all_label_key,
+            qf.all_label,
+        )
+        if not all_lbl:
+            all_lbl = self._translate_with_fallback(t, "locations.filter_all", "All")
+
+        result: list[tuple[str, str]] = [("", all_lbl)]
+        for pill in qf.pills:
+            p_lbl = self._translate_with_fallback(
+                t,
+                pill.label_key,
+                pill.label or pill.key.replace("_", " ").title(),
+            )
+            result.append((pill.key, p_lbl))
+        for val in cleaned_extra:
+            result.append((val.lower(), val))
+        return result
+
+    def get_quick_filters_label(
+        self,
+        domain: str,
+        t: Any = None,
+    ) -> str:
+        """Return the accessible group label for a domain's quick-filter pills."""
+        plugin = self.get_plugin(domain)
+        clean_dom = (domain or "").strip().lower()
+        if plugin is not None:
+            qf = plugin.quick_filters
+            lbl = self._translate_with_fallback(t, qf.label_key, qf.label)
+            if lbl:
+                return lbl
+        fallback_lbl = self._translate_with_fallback(
+            t,
+            f"inventory_filters.pills_label_{clean_dom}",
+            "",
+        )
+        if fallback_lbl:
+            return fallback_lbl
+        return self._translate_with_fallback(t, "nav.inventory", "Quick filters")
+
+    def get_quick_filter_pill_match(
+        self,
+        domain: str,
+        class_token: str,
+    ) -> PluginQuickFilterMatch | None:
+        """Return the declarative match rule for a pill key, if configured."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return None
+        tok = (class_token or "").strip().lower()
+        if not tok:
+            return None
+        for pill in plugin.quick_filters.pills:
+            if pill.key == tok:
+                return pill.match
+        return None
 
     def get_attribute_label(
         self,

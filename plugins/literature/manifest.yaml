@@ -45,3 +45,23 @@ attributes:
     type: string
     label_key: plugins.literature.attributes.summary
     example: "The third edition of The Art of Electronics..."
+quick_filters:
+  all_label_key: inventory_filters.pill_literature_all
+  label_key: inventory_filters.pills_label_literature
+  pills:
+    - key: technical
+      label_key: inventory_filters.pill_literature_technical
+    - key: science
+      label_key: inventory_filters.pill_literature_science
+    - key: music
+      label_key: inventory_filters.pill_literature_music
+    - key: maker
+      label_key: inventory_filters.pill_literature_maker
+    - key: non_fiction
+      label_key: inventory_filters.pill_literature_non_fiction
+    - key: fiction
+      label_key: inventory_filters.pill_literature_fiction
+    - key: on_shelf
+      label_key: inventory_filters.pill_literature_on_shelf
+    - key: lent_out
+      label_key: inventory_filters.pill_literature_lent_out

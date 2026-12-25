@@ -7,7 +7,9 @@
         "greeting": "Grußtext",
         "status": "Status",
         "priority": "Priorität",
-        "verified": "Geprüft"
+        "verified": "Geprüft",
+        "capacity": "Kapazität",
+        "remaining": "Restmenge"
       }
     }
   }

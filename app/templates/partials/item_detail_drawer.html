@@ -212,7 +212,7 @@
         </div>
       {% endif %}
 
-      {% if (item.plugin_type == "fasteners" or summary.primary_fill_level) and summary.stocks %}
+      {% if (item.plugin_type == "fasteners" or (item_plugin is defined and item_plugin and item_plugin.tracking.mode == "fill_level") or summary.primary_fill_level) and summary.stocks %}
         <div style="margin-bottom: 12px;">
           {% set _fill_item_id = item.id %}
           {% set _fill_loc_id = summary.stocks[0][1].id %}
@@ -226,7 +226,10 @@
 
       {% if item.plugin_type == "filament" %}
         {% include "partials/filament_controls.html" %}
-      {% elif has_lending(item.plugin_type) %}
+      {% elif item_plugin is defined and item_plugin and item_plugin.tracking.mode == "capacity" %}
+        {% include "partials/capacity_controls.html" %}
+      {% endif %}
+      {% if has_lending(item.plugin_type) %}
         {% include "partials/lending_controls.html" %}
       {% endif %}
 
