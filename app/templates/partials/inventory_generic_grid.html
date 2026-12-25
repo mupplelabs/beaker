@@ -1,0 +1,17 @@
+{% from "partials/_generic_item_card.html" import generic_item_card with context %}
+<div
+  class="lit-grid-stage"
+  data-testid="inventory-generic-grid"
+  x-show="domainView === 'grid'"
+  x-cloak
+>
+  <div
+    class="lit-shelf-grid"
+    :class="'lit-size-' + domainCardSize.toLowerCase()"
+    data-testid="generic-grid-container"
+  >
+    {% for s in items %}
+      {{ generic_item_card(s, selected_plugin, "generic-grid") }}
+    {% endfor %}
+  </div>
+</div>

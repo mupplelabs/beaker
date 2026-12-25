@@ -220,6 +220,8 @@ async def _base_context(
         "fasteners": 0,
         "literature": 0,
     }
+    for _p in get_plugin_loader_service().list_plugins():
+        domain_counts.setdefault(_p.name, 0)
     for d_key, d_cnt in domain_rows:
         norm_k = (d_key or "electronics").strip().lower()
         domain_counts[norm_k] = domain_counts.get(norm_k, 0) + int(d_cnt or 0)
@@ -384,6 +386,8 @@ async def _base_context(
             for p in get_plugin_loader_service().list_plugins()
             if plugin_states.get(p.name, True)
         ],
+        "domain_categories_map": await _build_domain_categories_map(session, locale=locale),
+        "plugin_display_label": lambda p: _plugin_display_label(p, t_fn),
         "workbench_tools": get_tool_loader_service().build_drawer_tools_context(
             user=current_user,
             t=t_fn,
@@ -828,7 +832,7 @@ async def omni_search_htmx(
     parsed_q = InventoryService.parse_search_query(clean_q)
     target_domain = (
         parsed_q.type_filters[0]
-        if parsed_q.type_filters and parsed_q.type_filters[0] in ("electronics", "filament", "fasteners", "literature")
+        if parsed_q.type_filters and parsed_q.type_filters[0] in _get_valid_inventory_domains()
         else "electronics"
     )
 
@@ -1071,7 +1075,48 @@ async def kiosk_dashboard(
     return templates.TemplateResponse(request, "dashboard.html", ctx)
 
 
-VALID_INVENTORY_DOMAINS = ("electronics", "filament", "fasteners", "literature")
+async def _build_domain_categories_map(
+    session: AsyncSession,
+    *,
+    locale: str = "en",
+) -> dict[str, list[str]]:
+    all_cats = await InventoryService.list_categories(session)
+    full_paths = await InventoryService.build_category_paths(session, locale=locale)
+    by_domain: dict[str, list[str]] = {}
+    for cat in all_cats:
+        if cat.id is None or cat.id not in full_paths:
+            continue
+        dom = (cat.plugin_type or "electronics").strip().lower() or "electronics"
+        path_str = " > ".join(full_paths[cat.id])
+        if path_str:
+            by_domain.setdefault(dom, [])
+            if path_str not in by_domain[dom]:
+                by_domain[dom].append(path_str)
+    for dom in by_domain:
+        by_domain[dom].sort()
+    return by_domain
+
+
+def _get_valid_inventory_domains() -> tuple[str, ...]:
+    names = tuple(p.name for p in get_plugin_loader_service().list_plugins())
+    return names or ("electronics", "filament", "fasteners", "literature")
+
+
+def _plugin_display_label(plugin: Any, t_fn: Any) -> str:
+    if plugin.name == "filament":
+        lbl = t_fn("nav.domain_filaments")
+        if lbl and lbl != "nav.domain_filaments":
+            return lbl
+    elif plugin.name in ("electronics", "fasteners", "literature"):
+        nav_key = f"nav.domain_{plugin.name}"
+        lbl = t_fn(nav_key)
+        if lbl and lbl != nav_key:
+            return lbl
+    if plugin.display_name_key:
+        lbl = t_fn(plugin.display_name_key)
+        if lbl and lbl != plugin.display_name_key:
+            return lbl
+    return plugin.display_name or plugin.name.title()
 
 
 def _normalize_inventory_domain(raw_domain: str | None, fallback: str = "electronics") -> str:
@@ -1080,7 +1125,7 @@ def _normalize_inventory_domain(raw_domain: str | None, fallback: str = "electro
         dom = "filament"
     elif dom == "fastener":
         dom = "fasteners"
-    return dom if dom in VALID_INVENTORY_DOMAINS else fallback
+    return dom if dom in _get_valid_inventory_domains() else fallback
 
 
 @router.get("/inventory", response_class=HTMLResponse)
@@ -1118,9 +1163,10 @@ async def inventory_master_view(
         clean_color_group = ""
 
     # Strict per-item-class inventory view: never render a mixed 'all' table
-    if raw_dom in VALID_INVENTORY_DOMAINS:
+    valid_domains = _get_valid_inventory_domains()
+    if raw_dom in valid_domains:
         clean_domain = raw_dom
-    elif parsed_q.type_filters and parsed_q.type_filters[0] in VALID_INVENTORY_DOMAINS:
+    elif parsed_q.type_filters and parsed_q.type_filters[0] in valid_domains:
         clean_domain = parsed_q.type_filters[0]
     elif cat_int is not None:
         selected_cat = await session.get(Category, cat_int)
@@ -1264,7 +1310,7 @@ async def inventory_master_view(
             ("m5", "M5"),
             ("m6", "M6"),
         ]
-    else:
+    elif clean_domain == "literature":
         quick_filter_pills = [
             ("", t_domain("inventory_filters.pill_literature_all")),
             ("technical", t_domain("inventory_filters.pill_literature_technical")),
@@ -1276,6 +1322,8 @@ async def inventory_master_view(
             ("on_shelf", t_domain("inventory_filters.pill_literature_on_shelf")),
             ("lent_out", t_domain("inventory_filters.pill_literature_lent_out")),
         ]
+    else:
+        quick_filter_pills = []
     active_filament_tab = (request.query_params.get("tab") or "library").strip().lower()
     if active_filament_tab not in ("library", "ams", "queue"):
         active_filament_tab = "library"
@@ -1483,6 +1531,7 @@ async def inventory_master_view(
         url_with_params=url_with_params,
         is_htmx_swap=is_htmx_swap,
         active_filament_tab=active_filament_tab,
+        selected_plugin=get_plugin_loader_service().get_plugin(clean_domain),
         plugin_table_columns=plugin_table_columns,
         user_names=(await _active_user_names(session)) if clean_domain == "literature" else {},
         items=items,
@@ -1849,9 +1898,9 @@ async def capture_item_view(
     else:
         plugin_states_map = await SettingsService.get_plugin_states(session)
         candidates = [
-            d
-            for d in ("electronics", "fasteners", "filament", "literature")
-            if plugin_states_map.get(d, True) and current_user.can_access_plugin(d)
+            p.name
+            for p in get_plugin_loader_service().list_plugins()
+            if plugin_states_map.get(p.name, True) and current_user.can_access_plugin(p.name)
         ]
         if not candidates:
             return await _render_forbidden_view(
@@ -2167,7 +2216,7 @@ def _build_prescan_resistor_outcome(
 
 def _normalize_capture_domain(raw_domain: str | None) -> str:
     clean = (raw_domain or "electronics").strip().lower()
-    if clean in ("electronics", "fasteners", "filament", "literature"):
+    if clean in _get_valid_inventory_domains():
         return clean
     return "electronics"
 
@@ -2186,6 +2235,8 @@ def _resolve_saved_item_plugin(
     if any(tok in root_low for tok in ("fastener", "eisenwaren", "schraub", "verbindungselement")):
         return "fasteners"
     if clean_p in ("filament", "literature"):
+        return clean_p
+    if clean_p and clean_p != "electronics" and clean_p in _get_valid_inventory_domains():
         return clean_p
     if any(bool(v) for v in fastener_attrs.values()):
         return "fasteners"
@@ -3363,6 +3414,7 @@ async def capture_analyze_crop_endpoint(
 
 @router.post("/items/create")
 async def create_item_form(
+    request: Request,
     background_tasks: BackgroundTasks,
     name: str = Form(...),
     plugin_type: str = Form(default="electronics"),
@@ -3443,6 +3495,20 @@ async def create_item_form(
     await enforce_plugin_write_access(session, current_user, eff_plugin)
     if eff_plugin == "fasteners":
         attrs = {k: v for k, v in fastener_attrs.items() if v}
+    elif eff_plugin not in ("electronics", "filament", "literature"):
+        form_data = await request.form()
+        plugin_def = get_plugin_loader_service().get_plugin(eff_plugin)
+        attrs = {}
+        if plugin_def is not None:
+            for attr_def in plugin_def.attributes:
+                raw_v = str(form_data.get(f"attr_{attr_def.key}") or "").strip()
+                if raw_v:
+                    attrs[attr_def.key] = raw_v
+        for fk, fv in form_data.items():
+            if fk.startswith("attr_") and not fk.startswith("attr_component_") and str(fv or "").strip():
+                k_clean = fk.removeprefix("attr_").strip()
+                if k_clean and k_clean not in attrs:
+                    attrs[k_clean] = str(fv).strip()
     else:
         attrs = {
             "component_class": attr_component_class.strip(),
@@ -3667,6 +3733,14 @@ async def create_items_batch_form(
         await enforce_plugin_write_access(session, current_user, item_plugin)
         if item_plugin == "fasteners":
             attrs = {k: v for k, v in fastener_attrs.items() if v}
+        elif item_plugin not in ("electronics", "filament", "literature"):
+            plugin_def = get_plugin_loader_service().get_plugin(item_plugin)
+            attrs = {}
+            if plugin_def is not None:
+                for attr_def in plugin_def.attributes:
+                    raw_v = _fget(f"attr_{attr_def.key}", idx).strip()
+                    if raw_v:
+                        attrs[attr_def.key] = raw_v
         else:
             attrs = {
                 "component_class": _fget("attr_component_class", idx).strip(),
@@ -3931,6 +4005,12 @@ async def _render_item_drawer_response(
 
     distributor_cfg = await get_effective_distributor_config(session)
     item_delete_impact = await InventoryService.get_item_delete_impact(session, item_id)
+    t_drawer = get_i18n_service().make_translator(locale)
+    drawer_plugin = get_plugin_loader_service().get_plugin(summary.item.plugin_type)
+    drawer_form_fields = get_plugin_loader_service().get_form_fields(
+        summary.item.plugin_type,
+        t=t_drawer,
+    )
     ctx = await _base_context(
         request,
         session,
@@ -3938,6 +4018,8 @@ async def _render_item_drawer_response(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        item_plugin=drawer_plugin,
+        item_form_fields=drawer_form_fields,
         item_delete_impact=item_delete_impact,
         category_path=category_path,
         contextual_tools=contextual_tools,
@@ -4174,6 +4256,12 @@ async def item_detail_view(
 
     distributor_cfg = await get_effective_distributor_config(session)
     item_delete_impact = await InventoryService.get_item_delete_impact(session, item_id)
+    t_detail = get_i18n_service().make_translator(locale)
+    detail_plugin = get_plugin_loader_service().get_plugin(summary.item.plugin_type)
+    detail_form_fields = get_plugin_loader_service().get_form_fields(
+        summary.item.plugin_type,
+        t=t_detail,
+    )
     ctx = await _base_context(
         request,
         session,
@@ -4181,6 +4269,8 @@ async def item_detail_view(
         active_nav="inventory",
         summary=summary,
         item=summary.item,
+        item_plugin=detail_plugin,
+        item_form_fields=detail_form_fields,
         item_delete_impact=item_delete_impact,
         category_path=category_path,
         contextual_tools=contextual_tools,

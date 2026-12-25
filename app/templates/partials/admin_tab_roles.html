@@ -167,7 +167,8 @@
                       {{ t("admin.role_allowed_plugins_label") }}
                     </div>
                     <div class="admin-perm-chip-grid">
-                      {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                      {% set _role_plugin_names = (loaded_plugins | map(attribute='name') | list) if loaded_plugins is defined else ["electronics", "fasteners", "filament", "literature"] %}
+                      {% for dom in _role_plugin_names %}
                         <label class="admin-perm-chip mono">
                           <input
                             type="checkbox"
@@ -317,7 +318,8 @@
                 {{ t("admin.role_allowed_plugins_label") }}
               </span>
               <div class="admin-perm-chip-grid">
-                {% for dom in ["electronics", "fasteners", "filament", "literature"] %}
+                {% set _role_plugin_names = (loaded_plugins | map(attribute='name') | list) if loaded_plugins is defined else ["electronics", "fasteners", "filament", "literature"] %}
+                {% for dom in _role_plugin_names %}
                   <label class="admin-perm-chip mono">
                     <input type="checkbox" name="allowed_plugin_types" value="{{ dom }}">
                     <span>{{ dom }}</span>

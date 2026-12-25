@@ -130,7 +130,8 @@
 
     <td class="td-card-actions">
       <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: nowrap;">
-        {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
+        {% set _row_actions = selected_plugin.actions.item_row if (selected_plugin is defined and selected_plugin) else ("stock_adjust", "detail", "qr") %}
+      {% if 'stock_adjust' in _row_actions and can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
           {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
           <form
             method="POST"
@@ -273,7 +274,8 @@
         </form>
       {% endif %}
 
-      {% if can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
+      {% set _row_actions = selected_plugin.actions.item_row if (selected_plugin is defined and selected_plugin) else ("stock_adjust", "detail", "qr") %}
+      {% if 'stock_adjust' in _row_actions and can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
         {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
         <form
           method="POST"

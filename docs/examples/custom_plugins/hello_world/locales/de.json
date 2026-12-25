@@ -1,0 +1,14 @@
+{
+  "plugins": {
+    "hello_world": {
+      "display_name": "Hallo Welt",
+      "description": "Minimales deklaratives Custom-Domain-Plugin als Demo",
+      "attributes": {
+        "greeting": "Grußtext",
+        "status": "Status",
+        "priority": "Priorität",
+        "verified": "Geprüft"
+      }
+    }
+  }
+}

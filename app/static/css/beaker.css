@@ -4316,9 +4316,24 @@ progress.beaker-progress::-moz-progress-bar {
   min-inline-size: 0;
 }
 
+.capture-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 12px;
+}
+
+.capture-mode-bar-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .capture-mode-tabs {
-  display: inline-grid;
-  grid-template-columns: repeat(3, minmax(40px, auto));
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
   inline-size: auto;
   flex-shrink: 0;
   gap: 4px;
@@ -4334,8 +4349,14 @@ progress.beaker-progress::-moz-progress-bar {
 
 @media (max-width: 500px) {
   .capture-mode-tabs {
-    grid-template-columns: repeat(3, minmax(44px, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
     inline-size: 100%;
+  }
+
+  .capture-mode-tabs .segmented-pill {
+    flex: 1 1 0;
+    min-inline-size: 0;
   }
 }
 
@@ -6445,16 +6466,22 @@ details.inspector-accordion:not([open])::details-content {
     white-space: nowrap;
   }
 
+  .capture-step1-card .capture-mode-bar {
+    inline-size: 100%;
+    margin-block-end: 10px;
+  }
+
   .capture-step1-card .capture-mode-tabs {
-    display: grid !important;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
     inline-size: 100%;
     padding: 4px;
     gap: 6px;
   }
 
   .capture-step1-card .capture-mode-icon-pill {
-    inline-size: 100%;
+    flex: 1 1 0;
+    min-inline-size: 0;
     min-block-size: 44px;
     justify-content: center;
   }
@@ -10121,8 +10148,14 @@ body.kiosk-mode .theme-file-chip-delete {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   margin-block-end: 12px;
+}
+
+.capture-domain-switcher::-webkit-scrollbar {
+  display: none;
 }
 
 .capture-inspector-domain-switcher {

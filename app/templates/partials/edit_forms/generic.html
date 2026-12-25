@@ -1,0 +1,109 @@
+<div class="field-group">
+  <label for="detail-edit-name-{{ item.id }}">{{ t("capture.field_name") }} *</label>
+  <input
+    type="text"
+    x-ref="detailNameInput"
+    id="detail-edit-name-{{ item.id }}"
+    name="name"
+    required
+    value="{{ item.name }}"
+  >
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-desc-{{ item.id }}">{{ t("capture.field_description") }}</label>
+  <input
+    type="text"
+    id="detail-edit-desc-{{ item.id }}"
+    name="description"
+    value="{{ item.description or '' }}"
+  >
+</div>
+
+{% include "partials/edit_forms/_category_select.html" %}
+
+{% set _rendered_edit_keys = [] %}
+{% if item_form_fields is defined and item_form_fields %}
+  <div class="field-row-2">
+    {% for _f in item_form_fields %}
+      {% set _ = _rendered_edit_keys.append(_f.key) %}
+      {% set _cur_val = attrs.get(_f.key, '') %}
+      <div class="field-group">
+        <label for="detail-edit-attr-{{ _f.key }}-{{ item.id }}">
+          {{ _f.label }}{% if _f.unit %} <span class="mono" style="color: var(--text-muted); font-weight: 400;">({{ _f.unit }})</span>{% endif %}
+        </label>
+        {% if _f.type == 'enum' and _f.options %}
+          <select id="detail-edit-attr-{{ _f.key }}-{{ item.id }}" name="attr_{{ _f.key }}">
+            <option value="">—</option>
+            {% for _opt in _f.options %}
+              <option value="{{ _opt }}" {% if _cur_val == _opt %}selected{% endif %}>{{ _opt }}</option>
+            {% endfor %}
+          </select>
+        {% elif _f.type in ('boolean', 'bool') %}
+          <select id="detail-edit-attr-{{ _f.key }}-{{ item.id }}" name="attr_{{ _f.key }}">
+            <option value="">—</option>
+            <option value="true" {% if _cur_val in (true, 'true', 'True') %}selected{% endif %}>Yes / Ja</option>
+            <option value="false" {% if _cur_val in (false, 'false', 'False') %}selected{% endif %}>No / Nein</option>
+          </select>
+        {% else %}
+          <input
+            type="{{ 'number' if _f.type in ('number', 'float', 'integer', 'int') else ('url' if _f.type == 'url' else 'text') }}"
+            id="detail-edit-attr-{{ _f.key }}-{{ item.id }}"
+            name="attr_{{ _f.key }}"
+            value="{{ _cur_val }}"
+            placeholder="{{ _f.placeholder }}"
+          >
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% for _k, _v in attrs.items() %}
+  {% if _k not in _rendered_edit_keys and _v is not none %}
+    <div class="field-group">
+      <label for="detail-edit-extra-{{ _k }}-{{ item.id }}">{{ _k.replace('_', ' ') | title }}</label>
+      <input
+        type="text"
+        id="detail-edit-extra-{{ _k }}-{{ item.id }}"
+        name="attr_{{ _k }}"
+        value="{{ _v }}"
+      >
+    </div>
+  {% endif %}
+{% endfor %}
+
+<div class="field-row-2">
+  <div class="field-group">
+    <label for="detail-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
+    <input
+      type="text"
+      id="detail-edit-unit-{{ item.id }}"
+      name="unit"
+      value="{{ item.unit }}"
+      class="mono"
+    >
+  </div>
+  <div class="field-group">
+    <label for="detail-edit-minqty-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
+    <input
+      type="number"
+      step="any"
+      min="0"
+      id="detail-edit-minqty-{{ item.id }}"
+      name="min_quantity"
+      value="{{ item.min_quantity }}"
+      class="mono"
+    >
+  </div>
+</div>
+
+<div class="field-group">
+  <label for="detail-edit-photo-{{ item.id }}">{{ t("capture.field_photo") }}</label>
+  <input
+    type="file"
+    id="detail-edit-photo-{{ item.id }}"
+    name="photo"
+    accept="image/*"
+  >
+</div>

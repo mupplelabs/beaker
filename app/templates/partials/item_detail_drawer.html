@@ -492,6 +492,27 @@
               </div>
             </div>
           {% endfor %}
+        {% elif item.plugin_type not in ("electronics", "fasteners", "filament", "literature") %}
+          {% set _drawer_rendered = [] %}
+          {% if item_form_fields is defined and item_form_fields %}
+            {% for _f in item_form_fields %}
+              {% set _ = _drawer_rendered.append(_f.key) %}
+              <div class="drawer-spec-cell">
+                <div class="drawer-spec-label">{{ _f.label }}</div>
+                <div class="drawer-spec-value" title="{{ attrs.get(_f.key) or '—' }}">
+                  {{ attrs.get(_f.key) if (attrs.get(_f.key) is not none and (attrs.get(_f.key) | string) | trim != '') else "—" }}{% if attrs.get(_f.key) and _f.unit %} {{ _f.unit }}{% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          {% endif %}
+          {% for _k, _v in attrs.items() %}
+            {% if _k not in _drawer_rendered and _v is not none and (_v | string) | trim != "" %}
+              <div class="drawer-spec-cell">
+                <div class="drawer-spec-label">{{ _k.replace("_", " ") | title }}</div>
+                <div class="drawer-spec-value" title="{{ _v }}">{{ _v }}</div>
+              </div>
+            {% endif %}
+          {% endfor %}
         {% else %}
           <div class="drawer-spec-cell">
             <div class="drawer-spec-label">MPN</div>

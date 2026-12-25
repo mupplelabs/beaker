@@ -163,6 +163,7 @@
       "package": dattrs.get("package", ""),
       "manufacturer": dattrs.get("manufacturer", ""),
       "voltage": dattrs.get("voltage", ""),
+      "customAttrs": dattrs,
       "minQuantity": (0 if eff_init_domain == "fasteners" else 2),
       "unit": (ditem.suggested_unit or "pcs"),
       "datasheetUrl": dattrs.get("datasheet_url", ""),
@@ -198,6 +199,7 @@
     data-user-id="{{ current_user.id }}"
     data-capture-domain="{{ (draft.plugin_type if (draft and draft.plugin_type is defined and draft.plugin_type) else (capture_domain | default('electronics'))) }}"
     data-existing-categories="{{ sorted_cat_paths | tojson | forceescape }}"
+    data-domain-categories="{{ (domain_categories_map | default({})) | tojson | forceescape }}"
     data-inspector-items="{{ ns.fp_init | tojson | forceescape }}"
     data-detections="{{ ns.det_init | tojson | forceescape }}"
     data-staged-image="{{ eff_staged_url }}"
@@ -326,26 +328,47 @@
         aria-label="{{ t('capture.domain_switcher_label') }}"
       >
         {% set init_header_dom = (draft.plugin_type if (draft and draft.plugin_type is defined and draft.plugin_type) else (capture_domain | default('electronics'))) %}
-        {% for dom_key, dom_icon, dom_label in [
-          ("electronics", "cpu", t("nav.domain_electronics")),
-          ("fasteners", "wrench", t("capture.domain_fasteners_short")),
-          ("filament", "spool", t("nav.domain_filaments")),
-          ("literature", "book-open", t("nav.domain_literature"))
-        ] %}
-          <button
-            type="button"
-            role="radio"
-            data-testid="inspector-domain-btn-{{ dom_key }}"
-            class="capture-domain-pill {{ 'is-active' if init_header_dom == dom_key else '' }}"
-            :class="{ 'is-active': activeDomain === '{{ dom_key }}' }"
-            :aria-checked="(activeDomain === '{{ dom_key }}').toString()"
-            :disabled="aiJobRunning"
-            @click="setInspectorDomain('{{ dom_key }}')"
-          >
-            {{ icon(dom_icon, size=14) }}
-            <span>{{ dom_label }}</span>
-          </button>
-        {% endfor %}
+        {% if loaded_plugins is defined %}
+          {% for _pl in loaded_plugins %}
+            {% set dom_key = _pl.name %}
+            {% set dom_icon = _pl.icon %}
+            {% set dom_label = t("capture.domain_fasteners_short") if dom_key == "fasteners" else (plugin_display_label(_pl) if plugin_display_label is defined else _pl.display_name) %}
+            <button
+              type="button"
+              role="radio"
+              data-testid="inspector-domain-btn-{{ dom_key }}"
+              class="capture-domain-pill {{ 'is-active' if init_header_dom == dom_key else '' }}"
+              :class="{ 'is-active': activeDomain === '{{ dom_key }}' }"
+              :aria-checked="(activeDomain === '{{ dom_key }}').toString()"
+              :disabled="aiJobRunning"
+              @click="setInspectorDomain('{{ dom_key }}')"
+            >
+              {{ icon(dom_icon, size=14) }}
+              <span>{{ dom_label }}</span>
+            </button>
+          {% endfor %}
+        {% else %}
+          {% for dom_key, dom_icon, dom_label in [
+            ("electronics", "cpu", t("nav.domain_electronics")),
+            ("fasteners", "wrench", t("capture.domain_fasteners_short")),
+            ("filament", "spool", t("nav.domain_filaments")),
+            ("literature", "book-open", t("nav.domain_literature"))
+          ] %}
+            <button
+              type="button"
+              role="radio"
+              data-testid="inspector-domain-btn-{{ dom_key }}"
+              class="capture-domain-pill {{ 'is-active' if init_header_dom == dom_key else '' }}"
+              :class="{ 'is-active': activeDomain === '{{ dom_key }}' }"
+              :aria-checked="(activeDomain === '{{ dom_key }}').toString()"
+              :disabled="aiJobRunning"
+              @click="setInspectorDomain('{{ dom_key }}')"
+            >
+              {{ icon(dom_icon, size=14) }}
+              <span>{{ dom_label }}</span>
+            </button>
+          {% endfor %}
+        {% endif %}
       </div>
 
       <div class="capture-review-topbar-badges hide-on-mobile" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -806,14 +829,14 @@
                       x-show="!isFastenersItem({{ idx }})"
                       {% if ns.fp_init[idx].pluginType == 'fasteners' %}x-cloak{% endif %}
                     >
-                      <div class="field-group">
+                      <div class="field-group" x-show="effectivePluginType({{ idx }}) === 'electronics'">
                         <label for="inspector-mpn-{{ idx }}">{{ t("capture.field_mpn_short") }}</label>
                         <input
                           type="text"
                           id="inspector-mpn-{{ idx }}"
                           name="attr_mpn{{ sfx }}"
                           :name="fieldName('attr_mpn', {{ idx }})"
-                          :disabled="isFastenersItem({{ idx }})"
+                          :disabled="effectivePluginType({{ idx }}) !== 'electronics'"
                           class="mono"
                           value="{{ dattrs.get('mpn', '') }}"
                           x-model="items[{{ idx }}].mpn"
@@ -858,6 +881,66 @@
                         </div>
                       </div>
                     </div>
+
+                    <!-- Custom Domain Attributes (Declarative Plugins) -->
+                    {% if loaded_plugins is defined %}
+                      {% for _pl in loaded_plugins if _pl.name not in ('electronics', 'fasteners', 'filament', 'literature') and _pl.attributes %}
+                        <div
+                          class="inspector-custom-attrs-grid"
+                          data-testid="inspector-custom-attrs-{{ idx }}-{{ _pl.name }}"
+                          x-show="effectivePluginType({{ idx }}) === '{{ _pl.name }}'"
+                          {% if ns.fp_init[idx].pluginType != _pl.name %}x-cloak{% endif %}
+                          style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-block-end: 10px;"
+                        >
+                          {% for _attr in _pl.attributes %}
+                            {% set _lbl = t(_attr.label_key) if _attr.label_key else _attr.key %}
+                            {% set _lbl = _attr.key.replace('_', ' ').title() if (not _lbl or _lbl == _attr.label_key) else _lbl %}
+                            <div class="field-group">
+                              <label for="inspector-custom-{{ _pl.name }}-{{ _attr.key }}-{{ idx }}">
+                                {{ _lbl }}{% if _attr.unit %} <span class="mono" style="color: var(--text-muted); font-weight: 400;">({{ _attr.unit }})</span>{% endif %}
+                              </label>
+                              {% if _attr.attr_type == 'enum' and _attr.options %}
+                                <select
+                                  id="inspector-custom-{{ _pl.name }}-{{ _attr.key }}-{{ idx }}"
+                                  name="attr_{{ _attr.key }}{{ sfx }}"
+                                  :name="fieldName('attr_{{ _attr.key }}', {{ idx }})"
+                                  :disabled="effectivePluginType({{ idx }}) !== '{{ _pl.name }}'"
+                                  x-model="items[{{ idx }}].customAttrs['{{ _attr.key }}']"
+                                >
+                                  <option value="">—</option>
+                                  {% for _opt in _attr.options %}
+                                    <option value="{{ _opt }}" {% if dattrs.get(_attr.key) == _opt %}selected{% endif %}>{{ _opt }}</option>
+                                  {% endfor %}
+                                </select>
+                              {% elif _attr.attr_type in ('boolean', 'bool') %}
+                                <select
+                                  id="inspector-custom-{{ _pl.name }}-{{ _attr.key }}-{{ idx }}"
+                                  name="attr_{{ _attr.key }}{{ sfx }}"
+                                  :name="fieldName('attr_{{ _attr.key }}', {{ idx }})"
+                                  :disabled="effectivePluginType({{ idx }}) !== '{{ _pl.name }}'"
+                                  x-model="items[{{ idx }}].customAttrs['{{ _attr.key }}']"
+                                >
+                                  <option value="">—</option>
+                                  <option value="true" {% if dattrs.get(_attr.key) in (true, 'true', 'True') %}selected{% endif %}>Yes / Ja</option>
+                                  <option value="false" {% if dattrs.get(_attr.key) in (false, 'false', 'False') %}selected{% endif %}>No / Nein</option>
+                                </select>
+                              {% else %}
+                                <input
+                                  type="{{ 'number' if _attr.attr_type in ('number', 'float', 'integer', 'int') else ('url' if _attr.attr_type == 'url' else 'text') }}"
+                                  id="inspector-custom-{{ _pl.name }}-{{ _attr.key }}-{{ idx }}"
+                                  name="attr_{{ _attr.key }}{{ sfx }}"
+                                  :name="fieldName('attr_{{ _attr.key }}', {{ idx }})"
+                                  :disabled="effectivePluginType({{ idx }}) !== '{{ _pl.name }}'"
+                                  value="{{ dattrs.get(_attr.key, '') }}"
+                                  x-model="items[{{ idx }}].customAttrs['{{ _attr.key }}']"
+                                  placeholder="{{ _attr.placeholder or _attr.example }}"
+                                >
+                              {% endif %}
+                            </div>
+                          {% endfor %}
+                        </div>
+                      {% endfor %}
+                    {% endif %}
 
                     <!-- Domain-Specific Fasteners Mask (Issue #24): Fill-Level Quick Buttons + 2-Column Hardware Grid -->
                     <div

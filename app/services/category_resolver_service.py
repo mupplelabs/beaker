@@ -374,14 +374,26 @@ class CategoryResolverService:
         return None
 
     @classmethod
-    def load_plugin_seed_definitions(cls, repo_root: Path | None = None) -> list[SeedCategoryDef]:
-        root = repo_root or get_settings().repo_root
+    def load_plugin_seed_definitions(
+        cls,
+        repo_root: Path | None = None,
+        custom_plugins_dir: Path | None = None,
+    ) -> list[SeedCategoryDef]:
+        settings = get_settings()
+        root = repo_root or settings.repo_root
         plugins_dir = root / "plugins"
-        if not plugins_dir.exists():
+        custom_dir = custom_plugins_dir if custom_plugins_dir is not None else settings.custom_plugins_dir
+
+        yaml_files: list[Path] = []
+        if plugins_dir.exists():
+            yaml_files.extend(sorted(plugins_dir.glob("*/categories.yaml")))
+        if custom_dir.exists():
+            yaml_files.extend(sorted(custom_dir.glob("*/categories.yaml")))
+        if not yaml_files:
             return []
 
-        raw_defs: list[SeedCategoryDef] = []
-        for yaml_file in sorted(plugins_dir.glob("*/categories.yaml")):
+        raw_by_slug: dict[str, SeedCategoryDef] = {}
+        for yaml_file in yaml_files:
             domain_default = yaml_file.parent.name
             try:
                 doc = yaml.safe_load(yaml_file.read_text(encoding="utf-8")) or {}
@@ -408,19 +420,18 @@ class CategoryResolverService:
                 aliases = tuple(
                     str(a).strip() for a in raw_aliases if isinstance(a, (str, int, float)) and str(a).strip()
                 )
-                raw_defs.append(
-                    SeedCategoryDef(
-                        slug=slug,
-                        parent_slug=parent_slug,
-                        plugin_type=plugin_type,
-                        name_en=name_en,
-                        name_de=name_de,
-                        aliases=aliases,
-                    )
+                raw_by_slug[slug] = SeedCategoryDef(
+                    slug=slug,
+                    parent_slug=parent_slug,
+                    plugin_type=plugin_type,
+                    name_en=name_en,
+                    name_de=name_de,
+                    aliases=aliases,
                 )
 
         # Topological sort: parents before children
-        by_slug = {d.slug: d for d in raw_defs}
+        by_slug = raw_by_slug
+        raw_defs = list(raw_by_slug.values())
         ordered: list[SeedCategoryDef] = []
         emitted: set[str] = set()
 
@@ -437,9 +448,17 @@ class CategoryResolverService:
         return ordered
 
     @classmethod
-    async def seed_all_plugins(cls, session: AsyncSession, repo_root: Path | None = None) -> int:
-        """Idempotently load all `plugins/*/categories.yaml` entries into `categories` (`is_system=True`)."""
-        defs = cls.load_plugin_seed_definitions(repo_root=repo_root)
+    async def seed_all_plugins(
+        cls,
+        session: AsyncSession,
+        repo_root: Path | None = None,
+        custom_plugins_dir: Path | None = None,
+    ) -> int:
+        """Idempotently load all `plugins/*/categories.yaml` and `custom_plugins/*/categories.yaml` entries into `categories` (`is_system=True`)."""
+        defs = cls.load_plugin_seed_definitions(
+            repo_root=repo_root,
+            custom_plugins_dir=custom_plugins_dir,
+        )
         if not defs:
             return 0
 

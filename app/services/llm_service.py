@@ -730,6 +730,165 @@ def _build_openai_crop_schema() -> dict[str, Any]:
     }
 
 
+def _attr_to_gemini_prop(attr: Any) -> dict[str, Any]:
+    """Map a PluginAttributeDef to a Gemini OpenAPI schema property."""
+    atype = (getattr(attr, "attr_type", "string") or "string").strip().lower()
+    desc_parts: list[str] = []
+    if getattr(attr, "unit", ""):
+        desc_parts.append(f"Unit: {attr.unit}")
+    if getattr(attr, "example", ""):
+        desc_parts.append(f"Example: {attr.example}")
+    desc = "; ".join(desc_parts)
+
+    if atype in ("number", "float", "integer", "int"):
+        prop: dict[str, Any] = {"type": "INTEGER" if atype in ("integer", "int") else "NUMBER"}
+    elif atype in ("boolean", "bool"):
+        prop = {"type": "BOOLEAN"}
+    elif atype == "enum" and getattr(attr, "options", ()):
+        prop = {"type": "STRING", "enum": list(attr.options)}
+    else:
+        prop = {"type": "STRING"}
+    if desc:
+        prop["description"] = desc
+    return prop
+
+
+def _attr_to_openai_prop(attr: Any) -> dict[str, Any]:
+    """Map a PluginAttributeDef to an OpenAI JSON Schema property."""
+    atype = (getattr(attr, "attr_type", "string") or "string").strip().lower()
+    desc_parts: list[str] = []
+    if getattr(attr, "unit", ""):
+        desc_parts.append(f"Unit: {attr.unit}")
+    if getattr(attr, "example", ""):
+        desc_parts.append(f"Example: {attr.example}")
+    desc = "; ".join(desc_parts)
+
+    if atype in ("integer", "int"):
+        prop: dict[str, Any] = {"type": ["integer", "null"]}
+    elif atype in ("number", "float"):
+        prop = {"type": ["number", "null"]}
+    elif atype in ("boolean", "bool"):
+        prop = {"type": ["boolean", "null"]}
+    elif atype == "enum" and getattr(attr, "options", ()):
+        prop = {"type": ["string", "null"], "enum": list(attr.options) + [None]}
+    else:
+        prop = {"type": ["string", "null"]}
+    if desc:
+        prop["description"] = desc
+    return prop
+
+
+def _build_generic_plugin_gemini_schema(plugin: Any, *, is_crop: bool = False) -> dict[str, Any]:
+    """Build a Gemini OpenAPI schema dynamically from a custom plugin's manifest attributes."""
+    item_props: dict[str, Any] = {
+        "ocr_text": {"type": "STRING"},
+        "suggested_name": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "category_slug": {"type": "STRING"},
+        "category_path": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "suggested_category_en": {"type": "STRING"},
+        "suggested_category_de": {"type": "STRING"},
+        "quantity": {"type": "INTEGER"},
+        "confidence": {"type": "NUMBER"},
+    }
+    for attr in getattr(plugin, "attributes", ()):
+        item_props[attr.key] = _attr_to_gemini_prop(attr)
+
+    if is_crop:
+        return {
+            "type": "OBJECT",
+            "properties": item_props,
+            "required": ["ocr_text", "suggested_name", "category_path", "confidence"],
+        }
+
+    item_props.update(
+        {
+            "ymin": {"type": "NUMBER"},
+            "xmin": {"type": "NUMBER"},
+            "ymax": {"type": "NUMBER"},
+            "xmax": {"type": "NUMBER"},
+        }
+    )
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "components": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": item_props,
+                    "required": [
+                        "ocr_text",
+                        "suggested_name",
+                        "category_path",
+                        "ymin",
+                        "xmin",
+                        "ymax",
+                        "xmax",
+                        "confidence",
+                    ],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
+def _build_generic_plugin_openai_schema(plugin: Any, *, is_crop: bool = False) -> dict[str, Any]:
+    """Build an OpenAI-compatible JSON Schema dynamically from a custom plugin's manifest attributes."""
+    item_props: dict[str, Any] = {
+        "ocr_text": {"type": ["string", "null"]},
+        "suggested_name": {"type": "string"},
+        "description": {"type": "string"},
+        "category_slug": {"type": ["string", "null"]},
+        "category_path": {"type": "array", "items": {"type": "string"}},
+        "suggested_category_en": {"type": ["string", "null"]},
+        "suggested_category_de": {"type": ["string", "null"]},
+        "quantity": {"type": "integer"},
+        "confidence": {"type": "number"},
+    }
+    for attr in getattr(plugin, "attributes", ()):
+        item_props[attr.key] = _attr_to_openai_prop(attr)
+
+    if is_crop:
+        return {
+            "type": "object",
+            "properties": item_props,
+            "required": ["ocr_text", "suggested_name", "category_path"],
+        }
+
+    item_props.update(
+        {
+            "ymin": {"type": "number"},
+            "xmin": {"type": "number"},
+            "ymax": {"type": "number"},
+            "xmax": {"type": "number"},
+        }
+    )
+    return {
+        "type": "object",
+        "properties": {
+            "components": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": item_props,
+                    "required": [
+                        "ocr_text",
+                        "suggested_name",
+                        "category_path",
+                        "ymin",
+                        "xmin",
+                        "ymax",
+                        "xmax",
+                    ],
+                },
+            }
+        },
+        "required": ["components"],
+    }
+
+
 def _build_fasteners_gemini_multi_schema() -> dict[str, Any]:
     """Strictly typed Gemini OpenAPI schema for Fasteners & Assortment Box compartment capture."""
     return {
@@ -1011,6 +1170,33 @@ class LLMService:
     """Dual-mode Multimodal Multi-Component Vision-LLM & Text-LLM service."""
 
     @classmethod
+    def build_capture_schema(
+        cls,
+        domain: str,
+        *,
+        provider: str = "openai",
+        is_crop: bool = False,
+    ) -> dict[str, Any]:
+        """Return the structured JSON schema for a built-in or custom domain plugin."""
+        from app.services.plugin_service import get_plugin_loader_service
+
+        eff_domain = (domain or "electronics").strip().lower() or "electronics"
+        prov = (provider or "openai").strip().lower()
+        if eff_domain == "fasteners":
+            if prov == "gemini":
+                return _build_fasteners_gemini_crop_schema() if is_crop else _build_fasteners_gemini_multi_schema()
+            return _build_fasteners_openai_crop_schema() if is_crop else _build_fasteners_openai_multi_schema()
+        if eff_domain not in ("electronics", "filament", "literature"):
+            plugin = get_plugin_loader_service().get_plugin(eff_domain)
+            if plugin is not None:
+                if prov == "gemini":
+                    return _build_generic_plugin_gemini_schema(plugin, is_crop=is_crop)
+                return _build_generic_plugin_openai_schema(plugin, is_crop=is_crop)
+        if prov == "gemini":
+            return _build_gemini_crop_schema() if is_crop else _build_gemini_multi_schema()
+        return _build_openai_crop_schema() if is_crop else _build_openai_multi_schema()
+
+    @classmethod
     def _build_system_prompt(
         cls,
         target_language: Literal["en", "de"],
@@ -1023,14 +1209,20 @@ class LLMService:
         from app.services.plugin_service import get_plugin_loader_service
 
         eff_domain = (plugin_type or "electronics").strip().lower() or "electronics"
+        plugin_obj = get_plugin_loader_service().get_plugin(eff_domain)
         plugin_prompt = get_plugin_loader_service().load_prompt_template(eff_domain)
-        if not plugin_prompt and eff_domain != "electronics":
+        is_builtin = eff_domain in ("electronics", "fasteners", "filament", "literature")
+        if not plugin_prompt and is_builtin and eff_domain != "electronics":
             plugin_prompt = get_plugin_loader_service().load_prompt_template("electronics")
-        template = (
-            plugin_prompt
-            if plugin_prompt
-            else f"Extract structured {eff_domain} metadata as JSON in {{language_label}}."
-        )
+        if plugin_prompt:
+            template = plugin_prompt
+        else:
+            disp = plugin_obj.display_name if plugin_obj else eff_domain.title()
+            template = (
+                f"You are an expert inventory assistant for the '{disp}' domain.\n"
+                f"Extract structured metadata as JSON in {{language_label}}.\n"
+                f"Existing categories:\n{{existing_categories}}"
+            )
         language_label = "German (Deutsch)" if target_language == "de" else "English"
         if category_index_lines:
             formatted_paths = "\n".join(category_index_lines)
@@ -1039,6 +1231,37 @@ class LLMService:
                 "\n".join(f"- {' > '.join(p)}" for p in existing_paths)
                 if existing_paths
                 else "- (None yet)"
+            )
+        if not is_builtin and plugin_obj is not None:
+            rendered = (
+                template.replace("{target_language}", target_language)
+                .replace("{language_label}", language_label)
+                .replace("{existing_categories}", formatted_paths)
+            )
+            attr_example = {
+                a.key: (a.example or f"<{a.attr_type}>")
+                for a in plugin_obj.attributes
+            }
+            sample_obj: dict[str, Any] = {
+                "ocr_text": "",
+                "suggested_name": f"{plugin_obj.display_name} Item",
+                "description": "",
+                "category_path": [plugin_obj.display_name],
+                "suggested_category_en": plugin_obj.display_name,
+                "suggested_category_de": plugin_obj.display_name,
+                "quantity": 1,
+                **attr_example,
+                "confidence": 0.9,
+            }
+            if not is_crop:
+                sample_obj.update({"ymin": 0.1, "xmin": 0.1, "ymax": 0.8, "xmax": 0.8})
+                payload_hint = {"components": [sample_obj]}
+            else:
+                payload_hint = sample_obj
+            return (
+                rendered
+                + "\n\nReturn strictly valid JSON matching this structure:\n"
+                + json.dumps(payload_hint, ensure_ascii=False, indent=2)
             )
         if eff_domain == "fasteners":
             if is_crop:
@@ -1298,11 +1521,15 @@ class LLMService:
                 verify_ssl=llm_cfg.verify_ssl,
             )
 
+        from app.services.plugin_service import get_plugin_loader_service
+
         clean_prompt = (prompt_text or "").strip()
         req_plugin = (plugin_type or "electronics").strip().lower() or "electronics"
         if req_plugin == "electronics" and _looks_like_fasteners_text(clean_prompt):
             eff_plugin = "fasteners"
         elif req_plugin in ("electronics", "fasteners", "filament", "literature"):
+            eff_plugin = req_plugin
+        elif get_plugin_loader_service().get_plugin(req_plugin) is not None:
             eff_plugin = req_plugin
         else:
             eff_plugin = "electronics"
@@ -1344,6 +1571,7 @@ class LLMService:
         _provider_token_usage.set(None)
         crop_ctx_token = _crop_inference_mode.set(bool(is_crop))
         override_tok = None
+
         if eff_plugin == "fasteners":
             override_tok = _custom_schema_override.set(
                 {
@@ -1365,6 +1593,22 @@ class LLMService:
                     ),
                 }
             )
+        elif eff_plugin not in ("electronics", "filament", "literature"):
+            custom_plugin = get_plugin_loader_service().get_plugin(eff_plugin)
+            if custom_plugin is not None:
+                safe_name = re.sub(r"[^A-Za-z0-9_]", "", custom_plugin.name.title()) or "Custom"
+                override_tok = _custom_schema_override.set(
+                    {
+                        "name": f"Beaker{safe_name}{'Crop' if is_crop else ''}Capture",
+                        "openai": _build_generic_plugin_openai_schema(custom_plugin, is_crop=is_crop),
+                        "gemini": _build_generic_plugin_gemini_schema(custom_plugin, is_crop=is_crop),
+                        "tail_instruction": (
+                            f"Output strictly valid raw JSON with a single root object for this cropped {custom_plugin.display_name} item."
+                            if is_crop
+                            else f"Output strictly valid raw JSON with a single root object containing 'components' for {custom_plugin.display_name}."
+                        ),
+                    }
+                )
         t0 = time.perf_counter()
 
         try:
@@ -2371,6 +2615,104 @@ class LLMService:
                 ordered_keys.append(group_key)
                 continue
 
+            if item_plugin not in ("electronics", "fasteners", "filament", "literature"):
+                from app.services.plugin_service import get_plugin_loader_service
+
+                custom_plugin = get_plugin_loader_service().get_plugin(item_plugin)
+                ocr_raw = str(c.get("ocr_text") or c.get("part_marking") or "").strip() or None
+                raw_sugg_name = str(c.get("suggested_name") or "").strip()
+                raw_desc = str(c.get("description") or "").strip()
+                custom_attrs: dict[str, Any] = {}
+                if custom_plugin is not None:
+                    for attr_def in custom_plugin.attributes:
+                        raw_v = c.get(attr_def.key)
+                        if raw_v is None:
+                            raw_v = nested_attrs.get(attr_def.key)
+                        if raw_v is not None and str(raw_v).strip() != "":
+                            custom_attrs[attr_def.key] = (
+                                raw_v if isinstance(raw_v, (bool, int, float)) else str(raw_v).strip()
+                            )
+                for k_extra, v_extra in nested_attrs.items():
+                    if k_extra not in custom_attrs and v_extra is not None and str(v_extra).strip() != "":
+                        custom_attrs[k_extra] = (
+                            v_extra if isinstance(v_extra, (bool, int, float)) else str(v_extra).strip()
+                        )
+                sugg_name = raw_sugg_name or (
+                    custom_plugin.display_name if custom_plugin else item_plugin.title()
+                )
+                raw_qty = c.get("quantity") or c.get("detected_quantity") or 1
+                try:
+                    qty_int = max(1, int(raw_qty))
+                except (TypeError, ValueError):
+                    qty_int = 1
+                conf_raw = c.get("confidence", 0.9)
+                try:
+                    conf = max(0.0, min(1.0, float(conf_raw)))
+                except (TypeError, ValueError):
+                    conf = 0.9
+                box_coords = _parse_normalized_box(c) if has_image else None
+                default_cat = [custom_plugin.display_name] if custom_plugin else [item_plugin.title()]
+                cat_path_raw = c.get("category_path") or default_cat
+                raw_sugg_en = str(c.get("suggested_category_en") or "").strip() or None
+                raw_sugg_de = str(c.get("suggested_category_de") or "").strip() or None
+                norm_model = LLMCaptureResult(
+                    plugin_type=item_plugin,
+                    suggested_name=sugg_name,
+                    description=raw_desc,
+                    category_slug=raw_slug_hint or None,
+                    category_path=cat_path_raw,
+                    suggested_category_en=raw_sugg_en,
+                    suggested_category_de=raw_sugg_de,
+                    suggested_unit=str(
+                        c.get("suggested_unit")
+                        or (custom_plugin.default_unit if custom_plugin else "pcs")
+                    ).strip()
+                    or "pcs",
+                    detected_quantity=qty_int,
+                    attributes=custom_attrs,
+                    ocr_text=ocr_raw,
+                    confidence=conf,
+                )
+                if categories is not None and len(categories) > 0:
+                    domain_cats = [
+                        cat for cat in categories if (cat.plugin_type or "electronics") == item_plugin
+                    ] or categories
+                    resolved = CategoryResolverService.resolve_llm_category(
+                        domain_cats,
+                        category_slug=norm_model.category_slug,
+                        category_path=norm_model.category_path,
+                        suggested_category_en=raw_sugg_en,
+                        suggested_category_de=raw_sugg_de,
+                        target_language=target_language,
+                        plugin_type=item_plugin,
+                    )
+                    norm_model.category_slug = resolved.category_slug
+                    norm_model.category_path = resolved.category_path
+                    norm_model.suggested_category_en = resolved.suggested_category_en
+                    norm_model.suggested_category_de = resolved.suggested_category_de
+                    norm_model.is_new_category = resolved.is_new_category
+                else:
+                    target_tuple = tuple(p.lower() for p in norm_model.category_path)
+                    norm_model.is_new_category = target_tuple not in existing_tuples
+
+                group_key = (f"__custom_{item_plugin}_{idx}", sugg_name.lower(), "1")
+                groups[group_key] = {
+                    "item": norm_model,
+                    "raw_boxes": [
+                        {
+                            "coords": box_coords,
+                            "label": sugg_name,
+                            "ocr_text": ocr_raw,
+                            "package": None,
+                            "confidence": conf,
+                        }
+                    ]
+                    if box_coords
+                    else [],
+                }
+                ordered_keys.append(group_key)
+                continue
+
             merged_attrs = {
                 "component_class": c.get("component_class") or nested_attrs.get("component_class"),
                 "footprint": c.get("footprint") or nested_attrs.get("footprint"),
@@ -3002,6 +3344,30 @@ class LLMService:
         eff_plugin = (plugin_type or "electronics").strip().lower() or "electronics"
         if eff_plugin == "electronics" and _looks_like_fasteners_text(clean):
             eff_plugin = "fasteners"
+
+        if eff_plugin not in ("electronics", "fasteners", "filament", "literature"):
+            from app.services.plugin_service import get_plugin_loader_service
+
+            custom_plugin = get_plugin_loader_service().get_plugin(eff_plugin)
+            disp = custom_plugin.display_name if custom_plugin else eff_plugin.title()
+            return {
+                "components": [
+                    {
+                        "plugin_type": eff_plugin,
+                        "ocr_text": clean[:120],
+                        "suggested_name": clean[:80] or (f"{disp} Entwurf" if de else f"{disp} Draft"),
+                        "description": (
+                            f"{disp} (Offline-Entwurf)"
+                            if de
+                            else f"{disp} (offline draft)"
+                        ),
+                        "category_path": [disp],
+                        "quantity": 1,
+                        "attributes": {},
+                        "confidence": 0.6,
+                    }
+                ]
+            }
 
         if eff_plugin == "fasteners":
             if not clean and has_image:

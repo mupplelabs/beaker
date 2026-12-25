@@ -1,0 +1,3 @@
+Extract structured Hello World demo item metadata as JSON in {language_label}.
+Existing categories:
+{existing_categories}
