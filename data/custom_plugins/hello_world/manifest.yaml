@@ -13,7 +13,7 @@ views:
   default: grid
   card:
     subtitle: greeting
-    badges: [status, priority, rating]
+    badges: [status, priority, rating, accent_color, reviewed_on, badge]
 actions:
   item_row: [stock_adjust, detail, qr]
 capabilities:
@@ -50,6 +50,22 @@ attributes:
     max: 5
     label_key: plugins.hello_world.attributes.rating
     example: "4"
+    show_in_table: true
+  - key: accent_color
+    type: color
+    label_key: plugins.hello_world.attributes.accent_color
+    example: "#06b6d4"
+    show_in_table: true
+  - key: reviewed_on
+    type: date
+    label_key: plugins.hello_world.attributes.reviewed_on
+    example: "2026-12-26"
+    show_in_table: true
+  - key: badge
+    type: svg_badge
+    options: ["demo", "verified", "beta"]
+    label_key: plugins.hello_world.attributes.badge
+    example: "demo"
     show_in_table: true
   - key: verified
     type: boolean

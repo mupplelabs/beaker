@@ -8,6 +8,9 @@
         "status": "Status",
         "priority": "Priority",
         "rating": "Rating",
+        "accent_color": "Accent Color",
+        "reviewed_on": "Reviewed On",
+        "badge": "Badge",
         "verified": "Verified",
         "capacity": "Capacity",
         "remaining": "Remaining"
