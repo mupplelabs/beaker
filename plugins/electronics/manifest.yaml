@@ -51,3 +51,23 @@ tools:
   - rc_filter
   - pcb_inspector
   - smd_marking_lookup
+quick_filters:
+  all_label_key: inventory.class_all
+  label_key: inventory_filters.pills_label_electronics
+  pills:
+    - key: ic
+      label_key: inventory.class_ic
+    - key: mcu
+      label_key: inventory.class_mcu
+    - key: resistor
+      label_key: inventory.class_resistor
+    - key: capacitor
+      label_key: inventory.class_capacitor
+    - key: transistor
+      label_key: inventory.class_transistor
+    - key: diode
+      label_key: inventory.class_diode
+    - key: board
+      label_key: inventory.class_board
+    - key: connector
+      label_key: inventory.class_connector

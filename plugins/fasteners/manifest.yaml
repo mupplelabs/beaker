@@ -41,3 +41,27 @@ attributes:
     show_in_table: true
 tools:
   - metric_thread_chart
+quick_filters:
+  all_label_key: inventory_filters.pill_fasteners_all
+  label_key: inventory_filters.pills_label_fasteners
+  pills:
+    - key: screws_bolts
+      label_key: inventory_filters.pill_fasteners_screws
+    - key: nuts
+      label_key: inventory_filters.pill_fasteners_nuts
+    - key: washers
+      label_key: inventory_filters.pill_fasteners_washers
+    - key: standoffs_spacers
+      label_key: inventory_filters.pill_fasteners_spacers
+    - key: inserts_rivets
+      label_key: inventory_filters.pill_fasteners_inserts
+    - key: m2
+      label: M2
+    - key: m3
+      label: M3
+    - key: m4
+      label: M4
+    - key: m5
+      label: M5
+    - key: m6
+      label: M6
