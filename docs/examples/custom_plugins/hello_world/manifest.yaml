@@ -16,6 +16,13 @@ views:
     badges: [status, priority]
 actions:
   item_row: [stock_adjust, detail, qr]
+# Tracking modes: count (default) | fill_level | capacity
+tracking:
+  mode: capacity
+  capacity_attr: capacity
+  remaining_attr: remaining
+  consume_steps: [1, 5, 10]
+  unit: pcs
 attributes:
   - key: greeting
     type: string
@@ -39,4 +46,18 @@ attributes:
   - key: verified
     type: boolean
     label_key: plugins.hello_world.attributes.verified
+    show_in_table: false
+  - key: capacity
+    type: number
+    label_key: plugins.hello_world.attributes.capacity
+    example: "100"
+    placeholder: "100"
+    unit: "pcs"
+    show_in_table: false
+  - key: remaining
+    type: number
+    label_key: plugins.hello_world.attributes.remaining
+    example: "80"
+    placeholder: "80"
+    unit: "pcs"
     show_in_table: false

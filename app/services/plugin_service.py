@@ -20,6 +20,7 @@ VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
+VALID_TRACKING_MODES: tuple[str, ...] = ("count", "fill_level", "capacity")
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,15 @@ class PluginCaptureConfig:
     modes: tuple[str, ...] = DEFAULT_CAPTURE_MODES
     default: str = "photo"
     barcode_target: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginTrackingConfig:
+    mode: str = "count"
+    capacity_attr: str | None = None
+    remaining_attr: str | None = None
+    consume_steps: tuple[float, ...] = field(default_factory=tuple)
+    unit: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +118,7 @@ class PluginManifest:
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
+    tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
     is_custom: bool = False
 
@@ -264,6 +275,35 @@ class PluginLoaderService:
                 barcode_target=barcode_target,
             )
 
+            # Parse optional tracking configuration
+            tracking_raw = raw.get("tracking") if isinstance(raw.get("tracking"), dict) else {}
+            t_mode = str(tracking_raw.get("mode") or "count").strip().lower()
+            if t_mode not in VALID_TRACKING_MODES:
+                t_mode = "count"
+            cap_attr_raw = tracking_raw.get("capacity_attr")
+            cap_attr = str(cap_attr_raw).strip() if cap_attr_raw else None
+            rem_attr_raw = tracking_raw.get("remaining_attr")
+            rem_attr = str(rem_attr_raw).strip() if rem_attr_raw else None
+            steps_raw = tracking_raw.get("consume_steps") or []
+            steps_list: list[float] = []
+            if isinstance(steps_raw, list):
+                for s in steps_raw:
+                    try:
+                        val = float(s)
+                        if val > 0:
+                            steps_list.append(val)
+                    except (TypeError, ValueError):
+                        continue
+            t_unit_raw = tracking_raw.get("unit")
+            t_unit = str(t_unit_raw).strip() if t_unit_raw else None
+            tracking_cfg = PluginTrackingConfig(
+                mode=t_mode,
+                capacity_attr=cap_attr,
+                remaining_attr=rem_attr,
+                consume_steps=tuple(steps_list),
+                unit=t_unit,
+            )
+
             # Parse optional quick_filters configuration
             qf_raw = (
                 raw.get("quick_filters")
@@ -370,6 +410,7 @@ class PluginLoaderService:
                 views=views_cfg,
                 actions=actions_cfg,
                 capture=capture_cfg,
+                tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,
                 is_custom=is_custom,
             )
