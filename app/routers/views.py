@@ -2243,6 +2243,14 @@ def _resolve_saved_item_plugin(
     return "electronics"
 
 
+def _is_fill_level_domain(domain: str) -> bool:
+    norm = (domain or "").strip().lower()
+    if norm == "fasteners":
+        return True
+    plugin = get_plugin_loader_service().get_plugin(norm)
+    return plugin is not None and plugin.tracking.mode == "fill_level"
+
+
 def _parse_fill_level_opt(raw_val: str | None, *, default_for_fasteners: bool = False) -> FillLevel | None:
     clean = (raw_val or "").strip().upper()
     if clean in ("FULL", "MEDIUM", "LOW", "EMPTY"):
@@ -3394,7 +3402,7 @@ async def capture_analyze_crop_endpoint(
         "attributes": attrs,
         "confidence": draft.confidence,
         "plugin_type": resolved_plugin,
-        "fill_level": draft.fill_level or attrs.get("fill_level") or ("FULL" if resolved_plugin == "fasteners" else None),
+        "fill_level": draft.fill_level or attrs.get("fill_level") or ("FULL" if _is_fill_level_domain(resolved_plugin) else None),
         "footprint_resolved": {
             "id": resolved_fp_id,
             "image_url": fp_resolved.get("image_url", "") if fp_resolved else "",
@@ -3522,7 +3530,7 @@ async def create_item_form(
         }
     parsed_fill = _parse_fill_level_opt(
         fill_level,
-        default_for_fasteners=(eff_plugin == "fasteners"),
+        default_for_fasteners=_is_fill_level_domain(eff_plugin),
     )
 
     crop_url: str | None = None
@@ -3754,7 +3762,7 @@ async def create_items_batch_form(
             }
         parsed_fill = _parse_fill_level_opt(
             _fget("fill_level", idx),
-            default_for_fasteners=(item_plugin == "fasteners"),
+            default_for_fasteners=_is_fill_level_domain(item_plugin),
         )
         ocr_val = _fget("ocr_text", idx).strip()
         bbox_raw_str = _fget("bbox_json", idx).strip()
@@ -4378,6 +4386,7 @@ async def adjust_stock_htmx(
             return templates.TemplateResponse(request, "partials/dashboard_item_row.html", ctx)
         if view_mode == "inventory_row":
             row_domain = (summary.item.plugin_type or "electronics").strip().lower()
+            row_plugin = get_plugin_loader_service().get_plugin(row_domain)
             plugin_cols = get_plugin_loader_service().get_table_columns(
                 row_domain,
                 get_i18n_service().make_translator(locale),
@@ -4388,6 +4397,7 @@ async def adjust_stock_htmx(
                 current_user,
                 s=summary,
                 selected_domain=row_domain,
+                selected_plugin=row_plugin,
                 plugin_table_columns=plugin_cols,
                 printer_names=(
                     await SettingsService.get_bambu_printer_name_map(session)
@@ -4412,6 +4422,76 @@ async def adjust_stock_htmx(
         return HTMLResponse("")
     ctx = await _base_context(request, session, current_user, row=matched)
     return templates.TemplateResponse(request, "partials/location_stock_row.html", ctx)
+
+
+@router.post("/items/{item_id}/consume", response_class=HTMLResponse)
+async def consume_item_capacity(
+    item_id: int,
+    request: Request,
+    amount: float = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("stock:adjust")),
+) -> Response:
+    await _enforce_view_item_write(session, current_user, item_id)
+    if amount <= 0 or amount > 1_000_000:
+        raise HTTPException(status_code=422, detail="amount must be between 0 and 1000000")
+
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    stock_row = (
+        await session.execute(
+            select(ItemStock).where(ItemStock.item_id == item_id).order_by(ItemStock.id.asc())
+        )
+    ).scalars().first()
+
+    plugin = get_plugin_loader_service().get_plugin(item.plugin_type or "")
+    rem_attr = plugin.tracking.remaining_attr if (plugin and plugin.tracking) else None
+    attrs = dict(item.attributes or {})
+    old_rem: float | None = None
+    if rem_attr:
+        raw_rem = attrs.get(rem_attr)
+        if raw_rem is not None and raw_rem != "":
+            try:
+                old_rem = float(raw_rem)
+            except (TypeError, ValueError):
+                old_rem = None
+        if old_rem is None:
+            old_rem = float(stock_row.quantity if stock_row is not None else (item.unassigned_quantity or 0.0))
+
+    if stock_row is not None:
+        await InventoryService.adjust_stock(
+            session,
+            item_id=item_id,
+            storage_location_id=stock_row.storage_location_id,
+            user_id=current_user.id,
+            delta=-amount,
+            reason=TransactionReason.USAGE,
+        )
+    else:
+        await InventoryService.adjust_unassigned_stock(
+            session,
+            item_id=item_id,
+            delta=-amount,
+        )
+
+    if rem_attr and old_rem is not None:
+        item = await session.get(Item, item_id)
+        if item is not None:
+            attrs = dict(item.attributes or {})
+            new_rem = max(0.0, round(old_rem - amount, 4))
+            attrs[rem_attr] = int(new_rem) if new_rem.is_integer() else new_rem
+            item.attributes = attrs
+            await session.commit()
+
+    if request.headers.get("HX-Request") == "true":
+        resp = await _render_item_drawer_response(request, session, current_user, item_id)
+        resp.headers["HX-Trigger"] = "beakerItemUpdated"
+        return resp
+
+    referer = request.headers.get("referer") or f"/items/{item_id}"
+    return RedirectResponse(url=referer, status_code=303)
 
 
 @router.get("/labels/print", response_class=HTMLResponse)

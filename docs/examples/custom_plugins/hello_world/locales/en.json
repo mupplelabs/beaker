@@ -7,7 +7,9 @@
         "greeting": "Greeting",
         "status": "Status",
         "priority": "Priority",
-        "verified": "Verified"
+        "verified": "Verified",
+        "capacity": "Capacity",
+        "remaining": "Remaining"
       }
     }
   }

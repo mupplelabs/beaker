@@ -1,0 +1,45 @@
+{# Generic capacity & quick-consume controls driven by manifest tracking.mode == 'capacity'. Expects: item, summary, item_plugin, can(), t() #}
+{% set _tr = item_plugin.tracking if (item_plugin is defined and item_plugin) else none %}
+{% if _tr and _tr.mode == "capacity" %}
+  {% set _attrs = item.attributes or {} %}
+  {% set _cap_raw = _attrs.get(_tr.capacity_attr) if _tr.capacity_attr else none %}
+  {% set _cap = (_cap_raw | float) if (_cap_raw is not none and _cap_raw != "" and (_cap_raw | float) > 0) else 0.0 %}
+  {% set _rem_raw = _attrs.get(_tr.remaining_attr) if (_tr.remaining_attr and _attrs.get(_tr.remaining_attr) is not none and _attrs.get(_tr.remaining_attr) != "") else summary.total_quantity %}
+  {% set _rem = (_rem_raw | float) if (_rem_raw is not none) else 0.0 %}
+  {% set _unit = _tr.unit or item.unit %}
+  {% set _pct = ([0, ([100, ((_rem / _cap) * 100) | round(0) | int] | min)] | max) if _cap > 0 else 0 %}
+  {% set _bar_color = "var(--danger)" if _pct <= 15 else ("var(--warn)" if _pct <= 35 else "var(--ok)") %}
+
+  <div class="capacity-controls panel" data-capacity-controls="{{ item.id }}" style="margin-bottom: 12px; padding: 10px 12px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+      <strong class="mono" data-capacity-remaining>
+        {% if _cap > 0 %}
+          {{ _rem | qty }} / {{ _cap | qty }} {{ _unit }}
+        {% else %}
+          {{ _rem | qty }} {{ _unit }}
+        {% endif %}
+      </strong>
+      {% if _cap > 0 %}
+        <span class="mono" style="font-size: 0.78rem; color: var(--text-secondary);" data-capacity-pct>{{ _pct }}%</span>
+      {% endif %}
+    </div>
+
+    {% if _cap > 0 %}
+      <div class="ams-fill-track" aria-hidden="true" style="margin-bottom: 10px;">
+        <div class="ams-fill-bar" style="width: {{ _pct }}%; background: {{ _bar_color }};"></div>
+      </div>
+    {% endif %}
+
+    {% if can('stock:adjust') and _tr.consume_steps %}
+      <div style="font-size: 0.7rem; font-weight: 700; text-transform: uppercase; color: var(--cyan); margin-bottom: 4px;">{{ t("tracking.consume_title") }}</div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        {% for step in _tr.consume_steps %}
+          <form method="POST" action="/items/{{ item.id }}/consume" hx-post="/items/{{ item.id }}/consume" hx-target="#item-detail-drawer-body" hx-swap="innerHTML">
+            <input type="hidden" name="amount" value="{{ step }}">
+            <button type="submit" class="btn btn-stepper kiosk-touch-target" style="min-width: 56px; min-height: 44px;" data-consume-amount="{{ step }}">−{{ step | qty }} {{ _unit }}</button>
+          </form>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+{% endif %}

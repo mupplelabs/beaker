@@ -2153,5 +2153,9 @@
     "visual_empty": "No cabinets with photos configured.",
     "visual_hint": "Click a compartment in the photo",
     "already_assigned": "Already assigned"
+  },
+  "tracking": {
+    "consume_title": "Quick Consume",
+    "remaining_label": "Remaining"
   }
 }
