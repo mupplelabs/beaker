@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
+VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
+DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,13 @@ class PluginActionsConfig:
 
 
 @dataclass(frozen=True)
+class PluginCaptureConfig:
+    modes: tuple[str, ...] = DEFAULT_CAPTURE_MODES
+    default: str = "photo"
+    barcode_target: str | None = None
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     name: str
     version: str
@@ -67,6 +76,7 @@ class PluginManifest:
     categories_file: str = "categories.yaml"
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
+    capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
     is_custom: bool = False
 
     @property
@@ -200,6 +210,28 @@ class PluginLoaderService:
                 item_row_tuple = DEFAULT_ITEM_ROW_ACTIONS
             actions_cfg = PluginActionsConfig(item_row=item_row_tuple)
 
+            # Parse optional capture configuration
+            capture_raw = raw.get("capture") if isinstance(raw.get("capture"), dict) else {}
+            cap_modes_raw = capture_raw.get("modes")
+            cap_modes_list: list[str] = []
+            if isinstance(cap_modes_raw, list):
+                for mode in cap_modes_raw:
+                    m = str(mode).strip().lower()
+                    if m in VALID_CAPTURE_MODES and m not in cap_modes_list:
+                        cap_modes_list.append(m)
+            if not cap_modes_list:
+                cap_modes_list = list(DEFAULT_CAPTURE_MODES)
+            cap_default = str(capture_raw.get("default") or cap_modes_list[0]).strip().lower()
+            if cap_default not in cap_modes_list:
+                cap_default = cap_modes_list[0]
+            barcode_target_raw = capture_raw.get("barcode_target")
+            barcode_target = str(barcode_target_raw).strip() if barcode_target_raw else None
+            capture_cfg = PluginCaptureConfig(
+                modes=tuple(cap_modes_list),
+                default=cap_default,
+                barcode_target=barcode_target,
+            )
+
             return PluginManifest(
                 name=domain,
                 version=str(raw.get("version") or "0.1.0"),
@@ -224,6 +256,7 @@ class PluginLoaderService:
                 categories_file=str(raw.get("categories_file") or "categories.yaml"),
                 views=views_cfg,
                 actions=actions_cfg,
+                capture=capture_cfg,
                 is_custom=is_custom,
             )
         except Exception as exc:

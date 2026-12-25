@@ -379,3 +379,63 @@ async def test_deleted_or_unknown_plugin_item_renders_gracefully(
     assert drawer_resp.status_code == 200
     assert "Orphaned Item" in drawer_resp.text
     assert "custom_val" in drawer_resp.text
+
+
+async def test_capture_modes_and_central_barcode_scanner(
+    custom_plugin_client: AsyncClient,
+) -> None:
+    # Default vinyl plugin has photo/text/manual, no barcode
+    loader = get_plugin_loader_service()
+    vinyl = loader.get_plugin("vinyl")
+    assert vinyl is not None
+    assert vinyl.capture.modes == ("photo", "text", "manual")
+    assert vinyl.capture.default == "photo"
+    assert vinyl.capture.barcode_target is None
+
+    r_vinyl = await custom_plugin_client.get("/items/capture?domain=vinyl")
+    assert r_vinyl.status_code == 200
+    assert 'data-domain-section="vision-tabs"' in r_vinyl.text
+    assert 'data-initial-mode="photo"' in r_vinyl.text
+    assert 'id="capture-tab-barcode"' in r_vinyl.text
+
+    # Add a second custom plugin with opt-in barcode mode + barcode_target
+    tools_dir = loader.custom_plugins_dir / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    (tools_dir / "manifest.yaml").write_text(
+        """name: tools
+version: "0.1.0"
+display_name: Workshop Tools
+icon: wrench
+default_unit: pcs
+capture:
+  modes: [barcode, manual, invalid_mode, barcode]
+  default: barcode
+  barcode_target: serial_number
+attributes:
+  - key: serial_number
+    type: string
+    show_in_table: true
+  - key: brand
+    type: string
+""",
+        encoding="utf-8",
+    )
+    loader.reload_plugins()
+    tools_pl = loader.get_plugin("tools")
+    assert tools_pl is not None
+    assert tools_pl.capture.modes == ("barcode", "manual")
+    assert tools_pl.capture.default == "barcode"
+    assert tools_pl.capture.barcode_target == "serial_number"
+
+    r_tools = await custom_plugin_client.get("/items/capture?domain=tools")
+    assert r_tools.status_code == 200
+    html = r_tools.text
+    assert 'data-capture-domain="tools"' in html
+    assert 'data-initial-mode="barcode"' in html
+    assert 'data-testid="capture-barcode-section"' in html
+    assert 'id="capture-barcode-input"' in html
+    assert 'id="capture-barcode-reader"' in html
+    assert 'id="capture-barcode-apply-btn"' in html
+    assert 'name="attr_serial_number"' in html
+    assert "serial_number" in html
+
