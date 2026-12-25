@@ -1,0 +1,17 @@
+{
+  "plugins": {
+    "hello_world": {
+      "display_name": "Hello World",
+      "description": "Minimal declarative custom domain plugin demo",
+      "attributes": {
+        "greeting": "Greeting",
+        "status": "Status",
+        "priority": "Priority",
+        "rating": "Rating",
+        "verified": "Verified",
+        "capacity": "Capacity",
+        "remaining": "Remaining"
+      }
+    }
+  }
+}
