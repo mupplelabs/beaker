@@ -382,6 +382,7 @@ async def _base_context(
             and current_user.can_access_plugin(dom)
         ),
         "has_lending": lambda dom: get_plugin_loader_service().has_lending(dom),
+        "plugin_badge_url": lambda dom, val: get_plugin_loader_service().get_badge_url(dom, val),
         "loaded_plugins": [
             p
             for p in get_plugin_loader_service().list_plugins()

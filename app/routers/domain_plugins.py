@@ -18,6 +18,7 @@ from app.routers.views import _render_item_drawer_response
 from app.services import (
     CurrentUserContext,
     enforce_plugin_write_access,
+    get_current_user,
     require_permission,
 )
 from app.services.filament_service import FilamentService
@@ -690,3 +691,23 @@ async def literature_assign_or_move_location(
     await InventoryService.recalculate_restock_flag(session, item)
     await session.commit()
     return await _respond(request, session, current_user, item_id)
+
+
+@router.get("/api/plugins/{domain}/badges/{badge_name}")
+async def get_plugin_badge_svg(
+    domain: str,
+    badge_name: str,
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    """Serve a plugin-local SVG badge asset safely."""
+    badge_file = get_plugin_loader_service().resolve_badge_file(domain, badge_name)
+    if badge_file is None:
+        raise HTTPException(status_code=404, detail="Badge not found")
+    return Response(
+        content=badge_file.read_bytes(),
+        media_type="image/svg+xml",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )

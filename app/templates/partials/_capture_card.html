@@ -1,3 +1,4 @@
+{% from "partials/_attr_input.html" import render_attr_input %}
 {% if can('item:create') %}
 {% set eff_prompt = prompt_text if (prompt_text is defined and prompt_text) else "" %}
 {% set eff_prefill = prefill_value if (prefill_value is defined and prefill_value) else "" %}
@@ -519,36 +520,17 @@
                 <label for="manual-custom-{{ _pl.name }}-{{ _attr.key }}">
                   {{ _lbl }}{% if _attr.unit %} <span class="mono" style="color: var(--text-muted); font-weight: 400;">({{ _attr.unit }})</span>{% endif %}
                 </label>
-                {% if _attr.attr_type == 'enum' and _attr.options %}
-                  <select
-                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
-                    name="attr_{{ _attr.key }}"
-                    :disabled="captureDomain !== '{{ _pl.name }}'"
-                  >
-                    <option value="">—</option>
-                    {% for _opt in _attr.options %}
-                      <option value="{{ _opt }}">{{ _opt }}</option>
-                    {% endfor %}
-                  </select>
-                {% elif _attr.attr_type in ('boolean', 'bool') %}
-                  <select
-                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
-                    name="attr_{{ _attr.key }}"
-                    :disabled="captureDomain !== '{{ _pl.name }}'"
-                  >
-                    <option value="">—</option>
-                    <option value="true">Yes / Ja</option>
-                    <option value="false">No / Nein</option>
-                  </select>
-                {% else %}
-                  <input
-                    type="{{ 'number' if _attr.attr_type in ('number', 'float', 'integer', 'int') else ('url' if _attr.attr_type == 'url' else 'text') }}"
-                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
-                    name="attr_{{ _attr.key }}"
-                    :disabled="captureDomain !== '{{ _pl.name }}'"
-                    placeholder="{{ _attr.placeholder or _attr.example }}"
-                  >
-                {% endif %}
+                {{ render_attr_input(
+                  attr_type=_attr.attr_type,
+                  value="",
+                  id="manual-custom-" ~ _pl.name ~ "-" ~ _attr.key,
+                  name="attr_" ~ _attr.key,
+                  options=_attr.options,
+                  placeholder=_attr.placeholder or _attr.example,
+                  max_val=_attr.max_rating | default(5),
+                  label=_lbl,
+                  disabled_expr="captureDomain !== '" ~ _pl.name ~ "'"
+                ) }}
               </div>
             {% endfor %}
           </div>

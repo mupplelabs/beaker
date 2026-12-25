@@ -34,6 +34,7 @@ class PluginAttributeDef:
     options: tuple[str, ...] = field(default_factory=tuple)
     unit: str = ""
     placeholder: str = ""
+    max_rating: int = 5
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,10 @@ class PluginManifest:
     def tools_dir(self) -> Path:
         return self.plugin_dir / "tools"
 
+    @property
+    def badges_dir(self) -> Path:
+        return self.plugin_dir / "badges"
+
 
 class PluginLoaderService:
     """Discovers declarative domain plugins under plugins/<domain>/ and data/custom_plugins/<domain>/."""
@@ -196,10 +201,15 @@ class PluginLoaderService:
                         if isinstance(options_raw, list)
                         else ()
                     )
+                    try:
+                        raw_max = int(entry.get("max", 5) or 5)
+                    except (TypeError, ValueError):
+                        raw_max = 5
+                    max_rating = max(1, min(10, raw_max))
                     attrs.append(
                         PluginAttributeDef(
                             key=key,
-                            attr_type=str(entry.get("type") or "string").strip(),
+                            attr_type=str(entry.get("type") or "string").strip().lower(),
                             label_key=str(entry["label_key"]).strip()
                             if entry.get("label_key")
                             else f"plugins.{domain}.attributes.{key}",
@@ -209,6 +219,7 @@ class PluginLoaderService:
                             options=options_tuple,
                             unit=str(entry.get("unit") or "").strip(),
                             placeholder=str(entry.get("placeholder") or "").strip(),
+                            max_rating=max_rating,
                         )
                     )
 
@@ -584,6 +595,7 @@ class PluginLoaderService:
                     "options": list(attr.options),
                     "unit": attr.unit,
                     "placeholder": attr.placeholder or attr.example,
+                    "max": attr.max_rating,
                 }
             )
         return fields
@@ -608,11 +620,41 @@ class PluginLoaderService:
                     "label": lbl,
                     "type": attr.attr_type,
                     "unit": attr.unit,
+                    "max": attr.max_rating,
                     "is_footprint": attr.attr_type == "footprint"
                     or attr.key in ("package", "footprint"),
                 }
             )
         return cols
+
+    def resolve_badge_file(self, domain: str, badge_name: str) -> Path | None:
+        """Resolve a safe plugin-local SVG badge file under plugins/<domain>/badges/."""
+        plugin = self.get_plugin(domain)
+        if plugin is None or not badge_name:
+            return None
+        raw = str(badge_name).strip()
+        if raw.lower().endswith(".svg"):
+            raw = raw[:-4]
+        if not raw or "/" in raw or "\\" in raw or ".." in raw:
+            return None
+        safe_slug = "".join(ch for ch in raw if ch.isalnum() or ch in ("-", "_", "."))
+        if not safe_slug or safe_slug != raw:
+            return None
+        badges_root = plugin.badges_dir.resolve()
+        if not badges_root.is_dir():
+            return None
+        for candidate_name in (f"{safe_slug}.svg", f"{safe_slug.lower()}.svg"):
+            candidate = (badges_root / candidate_name).resolve()
+            if candidate.is_relative_to(badges_root) and candidate.is_file():
+                return candidate
+        return None
+
+    def get_badge_url(self, domain: str, badge_name: str) -> str | None:
+        """Return the API URL for a plugin-local SVG badge if it exists."""
+        resolved = self.resolve_badge_file(domain, badge_name)
+        if resolved is None:
+            return None
+        return f"/api/plugins/{domain}/badges/{resolved.stem}"
 
     def load_prompt_template(self, domain: str = "electronics") -> str | None:
         plugin = self.get_plugin(domain)

@@ -1,3 +1,4 @@
+{% from "partials/_attr_value.html" import render_attr_value with context %}
 {% macro generic_item_card(s, selected_plugin, card_context="generic-grid") %}
   {% set _attrs = s.item.attributes or {} %}
   {% set _card_cfg = selected_plugin.views.card if (selected_plugin is defined and selected_plugin) else none %}
@@ -30,10 +31,21 @@
     </a>
 
     {% if _card_cfg and _card_cfg.badges %}
+      {% set _attr_defs = {} %}
+      {% if selected_plugin and selected_plugin.attributes %}
+        {% for _pa in selected_plugin.attributes %}
+          {% set _ = _attr_defs.update({_pa.key: _pa}) %}
+        {% endfor %}
+      {% endif %}
       <div style="display: flex; gap: 4px; flex-wrap: wrap;">
         {% for _bk in _card_cfg.badges %}
           {% if _attrs.get(_bk) %}
-            <span class="badge mono" style="font-size: 0.72rem;">{{ _attrs.get(_bk) }}</span>
+            {% set _bdef = _attr_defs.get(_bk) %}
+            {% set _btype = _bdef.attr_type if _bdef else 'string' %}
+            {% set _bmax = _bdef.max_rating if _bdef else 5 %}
+            <span class="badge mono" style="font-size: 0.72rem;">
+              {{ render_attr_value(_attrs.get(_bk), _btype, unit=_bdef.unit if _bdef else '', domain=s.item.plugin_type, max_val=_bmax, compact=true) }}
+            </span>
           {% endif %}
         {% endfor %}
       </div>

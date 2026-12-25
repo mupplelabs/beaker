@@ -1,3 +1,4 @@
+{% from "partials/_attr_value.html" import render_attr_value with context %}
 {% set attrs = s.item.attributes or {} %}
 {% set active_cols = plugin_table_columns if (plugin_table_columns is defined and plugin_table_columns) else [
   {"key": "value", "is_footprint": false},
@@ -211,7 +212,15 @@
       {% for col in active_cols %}
         {% if attrs.get(col.key) %}
           {% set ns.rendered = ns.rendered + 1 %}
-          <span class="tech-chip {{ 'tech-chip-footprint' if col.is_footprint else '' }}" data-attr-key="{{ col.key }}">{% if col.key == "color_hex" %}<span class="color-dot" style="background: {{ attrs.get(col.key) }};"></span>{% endif %}{{ attrs.get(col.key) }}{% if col.key == "net_weight_g" %} g{% endif %}</span>
+          {% set _ctype = col.type | default('string') %}
+          <span class="tech-chip {{ 'tech-chip-footprint' if col.is_footprint else '' }}" data-attr-key="{{ col.key }}">
+            {%- if _ctype in ('color', 'rating', 'date', 'svg_badge') -%}
+              {{ render_attr_value(attrs.get(col.key), _ctype, unit=col.unit | default(''), domain=s.item.plugin_type, max_val=col.max | default(5), compact=true) }}
+            {%- else -%}
+              {%- if col.key == "color_hex" %}<span class="color-dot" style="background: {{ attrs.get(col.key) }};"></span>{% endif -%}
+              {{ attrs.get(col.key) }}{% if col.key == "net_weight_g" %} g{% elif col.unit %} {{ col.unit }}{% endif %}
+            {%- endif -%}
+          </span>
         {% endif %}
       {% endfor %}
       {% if ns.rendered == 0 %}
