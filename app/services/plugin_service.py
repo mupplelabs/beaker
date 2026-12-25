@@ -60,6 +60,11 @@ class PluginCaptureConfig:
 
 
 @dataclass(frozen=True)
+class PluginCapabilitiesConfig:
+    lending: bool = False
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     name: str
     version: str
@@ -77,6 +82,7 @@ class PluginManifest:
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
+    capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     is_custom: bool = False
 
     @property
@@ -232,6 +238,12 @@ class PluginLoaderService:
                 barcode_target=barcode_target,
             )
 
+            # Parse optional capabilities configuration
+            caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+            caps_cfg = PluginCapabilitiesConfig(
+                lending=bool(caps_raw.get("lending", False)),
+            )
+
             return PluginManifest(
                 name=domain,
                 version=str(raw.get("version") or "0.1.0"),
@@ -257,6 +269,7 @@ class PluginLoaderService:
                 views=views_cfg,
                 actions=actions_cfg,
                 capture=capture_cfg,
+                capabilities=caps_cfg,
                 is_custom=is_custom,
             )
         except Exception as exc:
@@ -286,6 +299,10 @@ class PluginLoaderService:
 
     def get_plugin(self, domain: str) -> PluginManifest | None:
         return self._plugins.get((domain or "").strip().lower())
+
+    def has_lending(self, domain: str) -> bool:
+        plugin = self.get_plugin(domain)
+        return bool(plugin and plugin.capabilities.lending)
 
     def get_attribute_label(
         self,

@@ -239,12 +239,13 @@
 
   <td class="num-col td-card-stock">
     <div class="qty-readout" style="font-size: 1.12rem;">{{ s.total_quantity | qty }} {{ s.item.unit }}</div>
-    {% if s.item.plugin_type == "literature" %}
+    {% if has_lending(s.item.plugin_type) %}
       {% set _lent = s.item.lent_to_user_id %}
+      {% set _is_lit = s.item.plugin_type == "literature" %}
       {% if _lent %}
-        <span class="badge badge-warn" data-lending-status="lent">{{ icon("user", size=13) }} <span>{{ t("plugins.literature.lent_to", name=(user_names.get(_lent, "#" ~ _lent) if user_names is defined else "#" ~ _lent)) }}</span></span>
+        <span class="badge badge-warn" data-lending-status="lent">{{ icon("user", size=13) }} <span>{{ t("plugins.literature.lent_to" if _is_lit else "lending.lent_to", name=(user_names.get(_lent, "#" ~ _lent) if user_names is defined else "#" ~ _lent)) }}</span></span>
       {% else %}
-        <span class="badge badge-ok" data-lending-status="shelf">{{ icon("check", size=13) }} <span>{{ t("plugins.literature.on_shelf") }}</span></span>
+        <span class="badge badge-ok" data-lending-status="shelf">{{ icon("check", size=13) }} <span>{{ t("plugins.literature.on_shelf" if _is_lit else "lending.status_available") }}</span></span>
       {% endif %}
     {% elif s.item.restock_status.value == "ORDERED" %}
       <span class="badge badge-info">{{ icon("shopping-cart", size=13) }} <span>{{ t("dashboard.ordered_badge") }}</span></span>
@@ -266,10 +267,12 @@
         {% include "partials/fill_level_buttons.html" %}
       {% endif %}
 
-      {% if s.item.plugin_type == "literature" and can('item:lend') %}
-        <form method="POST" action="/items/{{ s.item.id }}/literature/{{ 'return' if s.item.lent_to_user_id else 'lend' }}">
+      {% if has_lending(s.item.plugin_type) and can('item:lend') %}
+        {% set _is_lit = s.item.plugin_type == "literature" %}
+        {% set _lend_base = "/items/" ~ s.item.id ~ ("/literature" if _is_lit else "/lending") %}
+        <form method="POST" action="{{ _lend_base }}/{{ 'return' if s.item.lent_to_user_id else 'lend' }}">
           <button type="submit" class="btn btn-icon-compact" style="min-height: 40px;" data-lending-action="{{ 'return' if s.item.lent_to_user_id else 'borrow' }}">
-            {{ t("plugins.literature.return_btn") if s.item.lent_to_user_id else t("plugins.literature.lend_to_me") }}
+            {{ t("plugins.literature.return_btn" if _is_lit else "lending.return_btn") if s.item.lent_to_user_id else t("plugins.literature.lend_to_me" if _is_lit else "lending.borrow_btn") }}
           </button>
         </form>
       {% endif %}

@@ -93,11 +93,11 @@
       </div>
       <h1>
         {{ item.name }}
-        {% if is_lit %}
+        {% if is_lit or has_lending(item.plugin_type) %}
           {% if item.lent_to_user_id %}
-            <span class="badge badge-warn" style="vertical-align: middle;">{{ icon("user", size=14) }} <span>{{ t("plugins.literature.borrowed_by", name=_lit_user_names.get(item.lent_to_user_id, "#" ~ item.lent_to_user_id)) }}</span></span>
+            <span class="badge badge-warn" data-lending-status="lent" style="vertical-align: middle;">{{ icon("user", size=14) }} <span>{{ t("plugins.literature.borrowed_by" if is_lit else "lending.borrowed_by", name=_lit_user_names.get(item.lent_to_user_id, "#" ~ item.lent_to_user_id)) }}</span></span>
           {% else %}
-            <span class="badge badge-ok" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ t("plugins.literature.on_shelf") }}</span></span>
+            <span class="badge badge-ok" data-lending-status="shelf" style="vertical-align: middle;">{{ icon("check", size=14) }} <span>{{ t("plugins.literature.on_shelf" if is_lit else "lending.status_available") }}</span></span>
           {% endif %}
         {% else %}
           {% if summary.is_low_stock %}

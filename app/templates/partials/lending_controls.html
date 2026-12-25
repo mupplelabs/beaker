@@ -1,0 +1,40 @@
+{# Generic lending status + 1-click actions for plugins with capabilities.lending.
+   Expects: item, user_names (dict), current_user, can(), t() #}
+{% set _names = user_names if user_names is defined else {} %}
+{% set _lent_id = item.lent_to_user_id %}
+{% set _full_page = _lending_full_page | default(false) %}
+{% set _is_lit = item.plugin_type == "literature" %}
+{% set _ns = "plugins.literature" if _is_lit else "lending" %}
+{% set _avail_key = "plugins.literature.on_shelf" if _is_lit else "lending.status_available" %}
+{% set _borrow_key = "plugins.literature.lend_to_me" if _is_lit else "lending.borrow_btn" %}
+{% set _base_url = "/items/" ~ item.id ~ ("/literature" if _is_lit else "/lending") %}
+<div class="{{ 'literature-lending-inline' if _full_page else 'literature-lending panel' }}" data-lending-status="{{ 'lent' if _lent_id else 'shelf' }}" style="{{ '' if _full_page else 'margin-bottom: 12px; padding: 10px 12px;' }}">
+  <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+    {% if _lent_id %}
+      <span class="badge badge-warn">{{ icon("user", size=13) }} <span>{{ t(_ns ~ ".borrowed_by", name=_names.get(_lent_id, "#" ~ _lent_id)) if _full_page else t(_ns ~ ".lent_to", name=_names.get(_lent_id, "#" ~ _lent_id)) }}</span></span>
+    {% else %}
+      <span class="badge badge-ok">{{ icon("check", size=13) }} <span>{{ t(_avail_key) }}</span></span>
+    {% endif %}
+  </div>
+  {% if can('item:lend') %}
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: center;">
+      {% if _lent_id %}
+        <form method="POST" action="{{ _base_url }}/return" {% if not _full_page %}hx-post="{{ _base_url }}/return" hx-target="#item-detail-drawer-body" hx-swap="innerHTML"{% endif %}>
+          <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="return">{{ t(_ns ~ ".return_btn") }}</button>
+        </form>
+      {% else %}
+        <form method="POST" action="{{ _base_url }}/lend" {% if not _full_page %}hx-post="{{ _base_url }}/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML"{% endif %}>
+          <button type="submit" class="btn btn-primary" style="min-height: 44px;" data-lending-action="borrow">{{ t(_borrow_key) }}</button>
+        </form>
+        {% if _names %}
+          <form method="POST" action="{{ _base_url }}/lend" {% if not _full_page %}hx-post="{{ _base_url }}/lend" hx-target="#item-detail-drawer-body" hx-swap="innerHTML"{% endif %} style="display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <select name="borrower_id" aria-label="{{ t(_ns ~ '.lend_to_member') }}" style="min-height: 44px; width: auto; max-width: 100%;">
+              {% for uid, uname in _names.items() %}<option value="{{ uid }}">{{ uname }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn" style="min-height: 44px; flex-shrink: 0;" data-lending-action="lend">{{ t(_ns ~ ".lend_confirm") }}</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
