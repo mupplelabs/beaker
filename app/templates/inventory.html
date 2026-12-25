@@ -9,44 +9,56 @@
      ========================================================================= -->
 <div role="tablist" aria-label="{{ t('inventory.tablist_label') }}" class="admin-tablist inventory-domain-tablist"
   style="margin-bottom: 14px;">
-  {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
-  <a href="/inventory?domain=electronics" role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}" class="admin-tab-btn"
+  {% if loaded_plugins is defined %}
+  {% for _pl in loaded_plugins %}
+  <a href="/inventory?domain={{ _pl.name }}" role="tab"
+    aria-selected="{{ 'true' if selected_domain == _pl.name else 'false' }}" class="admin-tab-btn"
     style="text-decoration: none;">
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("cpu", size=16) }} <span>{{
-        t("nav.domain_electronics") }}</span></span>
-    <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
+    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon(_pl.icon, size=16) }} <span>{{
+        plugin_display_label(_pl) if plugin_display_label is defined else _pl.display_name }}</span></span>
+    <span class="badge {% if _pl.name == 'electronics' %}badge-ok {% endif %}mono">{{ domain_counts.get(_pl.name, 0) }}</span>
   </a>
-  {% endif %}
+  {% endfor %}
+  {% else %}
+    {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+    <a href="/inventory?domain=electronics" role="tab"
+      aria-selected="{{ 'true' if selected_domain == 'electronics' else 'false' }}" class="admin-tab-btn"
+      style="text-decoration: none;">
+      <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("cpu", size=16) }} <span>{{
+          t("nav.domain_electronics") }}</span></span>
+      <span class="badge badge-ok mono">{{ domain_counts.get("electronics", 0) }}</span>
+    </a>
+    {% endif %}
 
-  {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
-  <a href="/inventory?domain=filament" role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}" class="admin-tab-btn"
-    style="text-decoration: none;">
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("spool", size=16) }} <span>{{
-        t("nav.domain_filaments") }}</span></span>
-    <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
-  </a>
-  {% endif %}
+    {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
+    <a href="/inventory?domain=filament" role="tab"
+      aria-selected="{{ 'true' if selected_domain == 'filament' else 'false' }}" class="admin-tab-btn"
+      style="text-decoration: none;">
+      <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("spool", size=16) }} <span>{{
+          t("nav.domain_filaments") }}</span></span>
+      <span class="badge mono">{{ domain_counts.get("filament", 0) }}</span>
+    </a>
+    {% endif %}
 
-  {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
-  <a href="/inventory?domain=fasteners" role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}" class="admin-tab-btn"
-    style="text-decoration: none;">
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("wrench", size=16) }} <span>{{
-        t("nav.domain_fasteners") }}</span></span>
-    <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
-  </a>
-  {% endif %}
+    {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+    <a href="/inventory?domain=fasteners" role="tab"
+      aria-selected="{{ 'true' if selected_domain == 'fasteners' else 'false' }}" class="admin-tab-btn"
+      style="text-decoration: none;">
+      <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("wrench", size=16) }} <span>{{
+          t("nav.domain_fasteners") }}</span></span>
+      <span class="badge mono">{{ domain_counts.get("fasteners", 0) }}</span>
+    </a>
+    {% endif %}
 
-  {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
-  <a href="/inventory?domain=literature" role="tab"
-    aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}" class="admin-tab-btn"
-    style="text-decoration: none;">
-    <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("book-open", size=16) }} <span>{{
-        t("nav.domain_literature") }}</span></span>
-    <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
-  </a>
+    {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
+    <a href="/inventory?domain=literature" role="tab"
+      aria-selected="{{ 'true' if selected_domain == 'literature' else 'false' }}" class="admin-tab-btn"
+      style="text-decoration: none;">
+      <span style="display: inline-flex; align-items: center; gap: 6px;">{{ icon("book-open", size=16) }} <span>{{
+          t("nav.domain_literature") }}</span></span>
+      <span class="badge mono">{{ domain_counts.get("literature", 0) }}</span>
+    </a>
+    {% endif %}
   {% endif %}
 </div>
 
@@ -56,14 +68,11 @@
   class="inventory-mobile-domain-strip"
   data-testid="inventory-mobile-domain-strip"
 >
-  {% set mobile_domain_items = [
-    ("electronics", "cpu", t("nav.domain_electronics")),
-    ("filament", "spool", t("nav.domain_filaments")),
-    ("fasteners", "wrench", t("nav.domain_fasteners")),
-    ("literature", "book-open", t("nav.domain_literature")),
-  ] %}
-  {% for dom_key, dom_icon, dom_label in mobile_domain_items %}
-    {% if (plugin_states is not defined) or plugin_states.get(dom_key, true) %}
+  {% if loaded_plugins is defined %}
+    {% for _pl in loaded_plugins %}
+      {% set dom_key = _pl.name %}
+      {% set dom_icon = _pl.icon %}
+      {% set dom_label = plugin_display_label(_pl) if plugin_display_label is defined else _pl.display_name %}
       <a
         href="/inventory?domain={{ dom_key }}"
         class="inventory-mobile-domain-pill {% if selected_domain == dom_key %}is-active{% endif %}"
@@ -74,8 +83,29 @@
         <span>{{ dom_label }}</span>
         <span class="badge mono inventory-mobile-domain-count">{{ domain_counts.get(dom_key, 0) }}</span>
       </a>
-    {% endif %}
-  {% endfor %}
+    {% endfor %}
+  {% else %}
+    {% set mobile_domain_items = [
+      ("electronics", "cpu", t("nav.domain_electronics")),
+      ("filament", "spool", t("nav.domain_filaments")),
+      ("fasteners", "wrench", t("nav.domain_fasteners")),
+      ("literature", "book-open", t("nav.domain_literature")),
+    ] %}
+    {% for dom_key, dom_icon, dom_label in mobile_domain_items %}
+      {% if (plugin_states is not defined) or plugin_states.get(dom_key, true) %}
+        <a
+          href="/inventory?domain={{ dom_key }}"
+          class="inventory-mobile-domain-pill {% if selected_domain == dom_key %}is-active{% endif %}"
+          {% if selected_domain == dom_key %}aria-current="page"{% endif %}
+          data-domain="{{ dom_key }}"
+        >
+          {{ icon(dom_icon, size=15) }}
+          <span>{{ dom_label }}</span>
+          <span class="badge mono inventory-mobile-domain-count">{{ domain_counts.get(dom_key, 0) }}</span>
+        </a>
+      {% endif %}
+    {% endfor %}
+  {% endif %}
 </nav>
 
 {% if selected_domain == "filament" %}
@@ -150,7 +180,81 @@
   </div>
 {% endif %}
 
-{% if selected_domain == "literature" %}
+{% set _has_generic_views = (selected_domain != "literature" and selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
+{% if _has_generic_views %}
+<div
+  class="generic-domain-shell"
+  x-data="{
+    domainView: (function () {
+      var allowed = {{ selected_plugin.views.enabled | list | tojson | forceescape }};
+      var defView = {{ selected_plugin.views.default | tojson | forceescape }};
+      try {
+        var v = localStorage.getItem('beaker_view_{{ selected_domain }}');
+        return allowed.includes(v) ? v : defView;
+      } catch (e) { return defView; }
+    })(),
+    domainCardSize: (function () {
+      try {
+        var s = (localStorage.getItem('beaker_card_size_{{ selected_domain }}') || '').toUpperCase();
+        return (s === 'S' || s === 'M' || s === 'L') ? s : 'M';
+      } catch (e) { return 'M'; }
+    })(),
+    setDomainView(mode) {
+      var allowed = {{ selected_plugin.views.enabled | list | tojson | forceescape }};
+      this.domainView = allowed.includes(mode) ? mode : allowed[0];
+      try { localStorage.setItem('beaker_view_{{ selected_domain }}', this.domainView); } catch (e) {}
+    },
+    setDomainCardSize(size) {
+      var s = String(size || '').toUpperCase();
+      this.domainCardSize = (s === 'S' || s === 'L') ? s : 'M';
+      try { localStorage.setItem('beaker_card_size_{{ selected_domain }}', this.domainCardSize); } catch (e) {}
+    }
+  }"
+>
+  <div class="inventory-literature-toolbar" style="margin-bottom: 14px;">
+    {% set is_oob = false %}
+    {% include "partials/inventory_class_pills.html" %}
+    <div class="lit-toolbar-controls">
+      <div
+        class="lit-view-switch lit-size-switch"
+        role="group"
+        aria-label="{{ t('plugins.literature.card_size_label') }}"
+        data-testid="domain-size-switch"
+        x-show="domainView === 'grid' || domainView === 'shelf'"
+        x-cloak
+      >
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'S' }" @click="setDomainCardSize('S')">S</button>
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'M' }" @click="setDomainCardSize('M')">M</button>
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'L' }" @click="setDomainCardSize('L')">L</button>
+      </div>
+      <div
+        class="lit-view-switch"
+        role="group"
+        aria-label="{{ t('plugins.literature.view_switcher_label') }}"
+        data-testid="domain-view-switch"
+      >
+        {% if 'list' in selected_plugin.views.enabled %}
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'list' }" :aria-pressed="(domainView === 'list').toString()" @click="setDomainView('list')" data-testid="domain-view-list-btn">
+            {{ icon("list", size=14) }}
+            <span>{{ t("plugins.literature.view_list") }}</span>
+          </button>
+        {% endif %}
+        {% if 'grid' in selected_plugin.views.enabled %}
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'grid' }" :aria-pressed="(domainView === 'grid').toString()" @click="setDomainView('grid')" data-testid="domain-view-grid-btn">
+            {{ icon("layout-grid", size=14) }}
+            <span>{{ t("plugins.literature.view_grid") }}</span>
+          </button>
+        {% endif %}
+        {% if 'shelf' in selected_plugin.views.enabled %}
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'shelf' }" :aria-pressed="(domainView === 'shelf').toString()" @click="setDomainView('shelf')" data-testid="domain-view-shelf-btn">
+            {{ icon("layers", size=14) }}
+            <span>{{ t("plugins.literature.view_shelf") }}</span>
+          </button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% elif selected_domain == "literature" %}
 <div
   class="literature-domain-shell"
   x-data="{
@@ -263,8 +367,10 @@
 {% endif %}
 
 <!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Direct Top Search + Filter (X) Bottom-Sheet) -->
-{% set _search_label = t("inventory_filters.search_label_" ~ selected_domain) %}
-{% set _search_placeholder = t("inventory_filters.search_placeholder_" ~ selected_domain) %}
+{% set _raw_search_lbl = t("inventory_filters.search_label_" ~ selected_domain) %}
+{% set _search_label = _raw_search_lbl if _raw_search_lbl != ("inventory_filters.search_label_" ~ selected_domain) else t("inventory_filters.search_label_electronics") %}
+{% set _raw_search_ph = t("inventory_filters.search_placeholder_" ~ selected_domain) %}
+{% set _search_placeholder = _raw_search_ph if _raw_search_ph != ("inventory_filters.search_placeholder_" ~ selected_domain) else t("dashboard.search_placeholder") %}
 {% set init_filter_count = (1 if selected_location_id else 0) + (1 if selected_category_id else 0) + (1 if low_only else
 0) + (1 if selected_class else 0) %}
 <section class="panel inventory-search-panel"
@@ -428,6 +534,6 @@
     hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
     {% include "partials/inventory_table.html" %}
   </section>
-  {% if selected_domain == "literature" %}</div>{% endif %}
+  {% if selected_domain == "literature" or _has_generic_views %}</div>{% endif %}
 {% endif %}
 {% endblock %}

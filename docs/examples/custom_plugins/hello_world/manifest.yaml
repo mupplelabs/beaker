@@ -1,0 +1,42 @@
+name: hello_world
+version: "0.1.0"
+display_name: Hello World
+display_name_key: plugins.hello_world.display_name
+description: Minimal declarative custom domain plugin demo
+description_key: plugins.hello_world.description
+icon: sparkles
+default_unit: pcs
+prompt_file: prompt.txt
+categories_file: categories.yaml
+views:
+  enabled: [list, grid, shelf]
+  default: grid
+  card:
+    subtitle: greeting
+    badges: [status, priority]
+actions:
+  item_row: [stock_adjust, detail, qr]
+attributes:
+  - key: greeting
+    type: string
+    label_key: plugins.hello_world.attributes.greeting
+    example: "Hello, Beaker!"
+    placeholder: "Hello, Beaker!"
+    show_in_table: true
+    required: true
+  - key: status
+    type: enum
+    label_key: plugins.hello_world.attributes.status
+    options: ["Draft", "Active", "Archived"]
+    show_in_table: true
+  - key: priority
+    type: number
+    label_key: plugins.hello_world.attributes.priority
+    example: "1"
+    unit: "prio"
+    placeholder: "1"
+    show_in_table: true
+  - key: verified
+    type: boolean
+    label_key: plugins.hello_world.attributes.verified
+    show_in_table: false

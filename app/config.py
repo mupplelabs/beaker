@@ -156,6 +156,10 @@ class Settings(BaseSettings):
         return self.repo_root / "plugins"
 
     @property
+    def custom_plugins_dir(self) -> Path:
+        return self.data_dir / "custom_plugins"
+
+    @property
     def custom_tools_dir(self) -> Path:
         return self.data_dir / "custom_tools"
 

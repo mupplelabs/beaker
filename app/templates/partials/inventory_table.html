@@ -79,8 +79,9 @@
   </div>
 {% endif %}
 
+{% set _has_generic_views = (selected_domain != "literature" and selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
 {% if items %}
-  <div class="data-table-wrap"{% if selected_domain == "literature" %} x-show="literatureView === 'list'"{% endif %}>
+  <div class="data-table-wrap"{% if selected_domain == "literature" %} x-show="literatureView === 'list'"{% elif _has_generic_views %} x-show="domainView === 'list'"{% endif %}>
     <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
       <thead>
         <tr>
@@ -111,23 +112,19 @@
   {% if selected_domain == "literature" %}
     {% include "partials/literature_grid_view.html" %}
     {% include "partials/literature_shelf_view.html" %}
+  {% elif _has_generic_views %}
+    {% if 'grid' in selected_plugin.views.enabled %}
+      {% include "partials/inventory_generic_grid.html" %}
+    {% endif %}
+    {% if 'shelf' in selected_plugin.views.enabled %}
+      {% include "partials/inventory_generic_shelf.html" %}
+    {% endif %}
   {% endif %}
 {% elif q or selected_category_id or selected_location_id or low_only or (selected_class is defined and selected_class) or (selected_color_group is defined and selected_color_group) or (selected_match_hex is defined and selected_match_hex) %}
   <div class="empty-state">
     <h2>{{ t("dashboard.empty_no_results_title") }}</h2>
     <p>{{ t("dashboard.empty_no_results_body") }}</p>
     <a href="/inventory?domain={{ selected_domain }}" class="btn">{{ t("dashboard.clear_filters") }}</a>
-  </div>
-{% elif selected_domain not in ("electronics", "fasteners", "filament", "literature") %}
-  {% set phase_lbl = t("nav.phase3_badge") %}
-  {% set dom_lbl = (
-    t("nav.domain_filaments") if selected_domain == "filament"
-    else t("nav.domain_literature")
-  ) %}
-  <div class="empty-state">
-    <h2>{{ dom_lbl }} · {{ phase_lbl }}</h2>
-    <p>{{ t("inventory.domain_empty_phase2", domain=dom_lbl, phase=phase_lbl) }}</p>
-    <a href="/inventory?domain=electronics" class="btn btn-primary">{{ icon("cpu", size=16) }} <span>{{ t("nav.domain_electronics") }}</span></a>
   </div>
 {% else %}
   <div class="empty-state">
@@ -139,7 +136,7 @@
           <a href="/locations" class="btn">{{ t("dashboard.cta_create_bin") }}</a>
         {% endif %}
         {% if can('item:create') %}
-          <a href="/items/capture" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
+          <a href="/items/capture?domain={{ selected_domain }}" class="btn btn-primary">+ {{ t("dashboard.cta_capture") }}</a>
         {% endif %}
       </div>
     {% endif %}

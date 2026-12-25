@@ -1,0 +1,43 @@
+{% from "partials/_generic_item_card.html" import generic_item_card with context %}
+<div
+  class="lit-shelf-stage"
+  data-testid="inventory-generic-shelf"
+  x-show="domainView === 'shelf'"
+  x-cloak
+>
+  {% set _shelf_ns = namespace(order=[], groups={}) %}
+  {% for s in items %}
+    {% if s.stocks %}
+      {% set _loc_obj = s.stocks[0][1] %}
+      {% set _loc_label = loc_crumbs.get(_loc_obj.id, _loc_obj.name) if loc_crumbs is defined else _loc_obj.name %}
+    {% else %}
+      {% set _loc_label = t("dashboard.unassigned_bin") %}
+    {% endif %}
+    {% if _loc_label not in _shelf_ns.groups %}
+      {% set _ = _shelf_ns.order.append(_loc_label) %}
+      {% set _ = _shelf_ns.groups.update({_loc_label: []}) %}
+    {% endif %}
+    {% set _ = _shelf_ns.groups[_loc_label].append(s) %}
+  {% endfor %}
+
+  {% for loc_name in _shelf_ns.order %}
+    {% set shelf_items = _shelf_ns.groups[loc_name] %}
+    <section class="lit-shelf-section" data-testid="generic-shelf-section">
+      <header class="lit-shelf-header">
+        <h3 class="lit-shelf-title">{{ loc_name }}</h3>
+        <span class="badge mono">{{ shelf_items | length }}</span>
+      </header>
+
+      <div
+        class="lit-shelf-grid"
+        :class="'lit-size-' + domainCardSize.toLowerCase()"
+      >
+        {% for s in shelf_items %}
+          {{ generic_item_card(s, selected_plugin, "generic-shelf") }}
+        {% endfor %}
+      </div>
+
+      <div class="lit-shelf-ledge" aria-hidden="true"></div>
+    </section>
+  {% endfor %}
+</div>

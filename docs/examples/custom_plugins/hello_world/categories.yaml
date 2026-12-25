@@ -1,0 +1,9 @@
+plugin_type: hello_world
+categories:
+  - slug: hello_world
+    name_en: Hello World
+    name_de: Hallo Welt
+  - slug: hello_world.demos
+    parent_slug: hello_world
+    name_en: Demo Items
+    name_de: Demo-Einträge

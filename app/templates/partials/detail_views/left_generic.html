@@ -1,0 +1,22 @@
+{% set _pl_title = (plugin_display_label(item_plugin) if (item_plugin is defined and item_plugin and plugin_display_label is defined) else (item_plugin.display_name if (item_plugin is defined and item_plugin) else (item.plugin_type or "Item") | title)) %}
+<h2 style="margin-top: 0; font-size: 1.05rem;">{{ _pl_title }}</h2>
+
+{% set hero_photo = item.image_path or item.crop_image_path %}
+{% if hero_photo %}
+  <img
+    src="{{ hero_photo }}"
+    alt="{{ item.name }}"
+    style="width: 100%; max-height: 220px; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-editor); margin-bottom: 14px;"
+  >
+{% endif %}
+
+{% set _badge_keys = (item_plugin.views.card.badges if (item_plugin is defined and item_plugin and item_plugin.views.card.badges) else ()) %}
+{% if _badge_keys %}
+  <div class="fastener-quick-summary" data-testid="generic-quick-summary">
+    {% for _bk in _badge_keys %}
+      {% if attrs.get(_bk) %}
+        <span class="badge mono">{{ attrs.get(_bk) }}</span>
+      {% endif %}
+    {% endfor %}
+  </div>
+{% endif %}

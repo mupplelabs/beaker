@@ -3837,6 +3837,7 @@ document.addEventListener("alpine:init", () => {
     reanalyzeModelsLoading: false,
     _resistorFeedbackTimer: null,
     existingCategories: [],
+    domainCategories: {},
     categoryDropdownIdx: null,
     categoryFilterActive: false,
     categoryActiveOptionIdx: -1,
@@ -3876,7 +3877,7 @@ document.addEventListener("alpine:init", () => {
       const fromCat = this.inferPluginTypeFromCategory(it.categoryPath, it.categorySlug);
       if (fromCat === "fasteners") return "fasteners";
       const explicit = String(it.pluginType || "").trim().toLowerCase();
-      if (explicit === "fasteners" || explicit === "filament" || explicit === "literature" || explicit === "electronics") {
+      if (explicit) {
         return explicit;
       }
       if (fromCat) return fromCat;
@@ -3932,14 +3933,17 @@ document.addEventListener("alpine:init", () => {
       }
       if (dom === "filament") return "Filaments";
       if (dom === "literature") return "Literature";
+      if (dom && dom !== "electronics") {
+        const tr = window.beakerT(`plugins.${dom}.display_name`);
+        if (tr && tr !== `plugins.${dom}.display_name`) return tr;
+        return dom.charAt(0).toUpperCase() + dom.slice(1);
+      }
       const matchEl = (this.existingCategories || []).find((c) => this.inferPluginTypeFromCategory(c, "") === "electronics");
       return matchEl ? matchEl.split(">")[0].trim() : "Electronics";
     },
 
     setInspectorDomain(dom) {
-      const nextDom = ["electronics", "fasteners", "filament", "literature"].includes(dom)
-        ? dom
-        : "electronics";
+      const nextDom = String(dom || "").trim().toLowerCase() || "electronics";
       const prevDom = this.activeDomain || "electronics";
       this.activeDomain = nextDom;
       this.items.forEach((it, idx) => {
@@ -4132,10 +4136,21 @@ document.addEventListener("alpine:init", () => {
         .join(" > ");
     },
 
-    isExistingCategoryPath(val) {
+    categoriesForDomain(dom) {
+      const key = String(dom || this.activeDomain || "electronics").trim().toLowerCase();
+      if (this.domainCategories && Array.isArray(this.domainCategories[key])) {
+        return this.domainCategories[key];
+      }
+      if (this.domainCategories && Object.keys(this.domainCategories).length > 0) {
+        return [];
+      }
+      return Array.isArray(this.existingCategories) ? this.existingCategories : [];
+    },
+
+    isExistingCategoryPath(val, idx = this.currentIndex) {
       const norm = this.normalizeCategoryPathString(val);
       if (!norm) return false;
-      return (this.existingCategories || []).some(
+      return this.categoriesForDomain(this.effectivePluginType(idx)).some(
         (cat) => this.normalizeCategoryPathString(cat) === norm
       );
     },
@@ -4152,7 +4167,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     categoryOptionsFor(idx) {
-      const all = Array.isArray(this.existingCategories) ? this.existingCategories : [];
+      const all = this.categoriesForDomain(this.effectivePluginType(idx));
       if (!all.length) return [];
       if (!this.categoryFilterActive || this.categoryDropdownIdx !== idx) {
         return all;
@@ -4250,7 +4265,7 @@ document.addEventListener("alpine:init", () => {
       }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (!this.isCategoryDropdownOpen(idx)) {
-          const all = this.existingCategories || [];
+          const all = this.categoriesForDomain(this.effectivePluginType(idx));
           if (!all.length) return;
           event.preventDefault();
           this.openCategoryDropdown(idx, false);
@@ -4304,9 +4319,9 @@ document.addEventListener("alpine:init", () => {
           this.activeDomain = inferredDomain;
         }
       }
-      if (Array.isArray(this.existingCategories) && this.existingCategories.length > 0) {
+      if (this.categoriesForDomain(this.effectivePluginType(idx)).length > 0) {
         const trimmed = String(it.categoryPath || "").trim();
-        it.isNewCategory = Boolean(trimmed) && !this.isExistingCategoryPath(trimmed);
+        it.isNewCategory = Boolean(trimmed) && !this.isExistingCategoryPath(trimmed, idx);
       }
       if (this.isResistorItem(idx)) {
         this.ensureResistorAnalyzer(idx);
@@ -6895,9 +6910,7 @@ document.addEventListener("alpine:init", () => {
         this.defaultConfidence = rawConf;
       }
       const initDom = (this.$el.dataset.captureDomain || "electronics").trim().toLowerCase();
-      this.activeDomain = ["electronics", "fasteners", "filament", "literature"].includes(initDom)
-        ? initDom
-        : "electronics";
+      this.activeDomain = initDom || "electronics";
       this.preselectedLocationId = (this.$el.dataset.preselectedLocation || "").trim();
       this.collectionParentLocationId = this.preselectedLocationId;
       this.aiPromptHint = (this.$el.dataset.promptText || "").trim();
@@ -6921,6 +6934,17 @@ document.addEventListener("alpine:init", () => {
           this.isSubmitting = false;
           this.reanalyzeModelsLoading = false;
         });
+      }
+      try {
+        const rawDomainCats = this.$el.dataset.domainCategories;
+        if (rawDomainCats) {
+          const parsedDomainCats = JSON.parse(rawDomainCats);
+          if (parsedDomainCats && typeof parsedDomainCats === "object" && !Array.isArray(parsedDomainCats)) {
+            this.domainCategories = parsedDomainCats;
+          }
+        }
+      } catch (_dcErr) {
+        this.domainCategories = {};
       }
       try {
         const rawCats = this.$el.dataset.existingCategories;
@@ -7023,6 +7047,7 @@ document.addEventListener("alpine:init", () => {
                 package: it.package || "",
                 manufacturer: it.manufacturer || "",
                 voltage: it.voltage || "",
+                customAttrs: (it.customAttrs && typeof it.customAttrs === "object") ? { ...it.customAttrs } : {},
                 minQuantity:
                   typeof it.minQuantity === "number"
                     ? it.minQuantity
@@ -8101,7 +8126,7 @@ document.addEventListener("alpine:init", () => {
         window.beakerClearCaptureInspectorState(uid);
       }
       const initDom = String(ds.captureDomain || "electronics").trim().toLowerCase();
-      if (["electronics", "fasteners", "filament", "literature"].includes(initDom)) {
+      if (initDom) {
         this.captureDomain = initDom;
       }
       this.autoSubmitPhoto = ds.autoSubmitPhoto === "true";
@@ -8142,8 +8167,9 @@ document.addEventListener("alpine:init", () => {
     },
 
     setCaptureDomain(dom) {
-      if (!["electronics", "fasteners", "filament", "literature"].includes(dom)) return;
-      this.captureDomain = dom;
+      const clean = String(dom || "").trim().toLowerCase();
+      if (!clean) return;
+      this.captureDomain = clean;
       if (dom !== "electronics") {
         this.preScanResistors = [];
         this.preScanJson = "";

@@ -105,26 +105,47 @@
     role="radiogroup"
     aria-label="{{ t('capture.domain_switcher_label') }}"
   >
-    {% for dom_key, dom_icon, dom_label in [
-      ("electronics", "cpu", t("nav.domain_electronics")),
-      ("fasteners", "wrench", t("capture.domain_fasteners_short")),
-      ("filament", "spool", t("nav.domain_filaments")),
-      ("literature", "book-open", t("nav.domain_literature"))
-    ] %}
-      <button
-        type="button"
-        role="radio"
-        data-testid="capture-step1-domain-{{ dom_key }}"
-        class="capture-domain-pill {{ 'is-active' if (capture_domain | default('electronics')) == dom_key else '' }}"
-        :class="{ 'is-active': captureDomain === '{{ dom_key }}' }"
-        :aria-checked="(captureDomain === '{{ dom_key }}').toString()"
-        :disabled="aiJobRunning"
-        @click="setCaptureDomain('{{ dom_key }}')"
-      >
-        {{ icon(dom_icon, size=15) }}
-        <span>{{ dom_label }}</span>
-      </button>
-    {% endfor %}
+    {% if loaded_plugins is defined %}
+      {% for _pl in loaded_plugins %}
+        {% set dom_key = _pl.name %}
+        {% set dom_icon = _pl.icon %}
+        {% set dom_label = t("capture.domain_fasteners_short") if dom_key == "fasteners" else (plugin_display_label(_pl) if plugin_display_label is defined else _pl.display_name) %}
+        <button
+          type="button"
+          role="radio"
+          data-testid="capture-step1-domain-{{ dom_key }}"
+          class="capture-domain-pill {{ 'is-active' if (capture_domain | default('electronics')) == dom_key else '' }}"
+          :class="{ 'is-active': captureDomain === '{{ dom_key }}' }"
+          :aria-checked="(captureDomain === '{{ dom_key }}').toString()"
+          :disabled="aiJobRunning"
+          @click="setCaptureDomain('{{ dom_key }}')"
+        >
+          {{ icon(dom_icon, size=15) }}
+          <span>{{ dom_label }}</span>
+        </button>
+      {% endfor %}
+    {% else %}
+      {% for dom_key, dom_icon, dom_label in [
+        ("electronics", "cpu", t("nav.domain_electronics")),
+        ("fasteners", "wrench", t("capture.domain_fasteners_short")),
+        ("filament", "spool", t("nav.domain_filaments")),
+        ("literature", "book-open", t("nav.domain_literature"))
+      ] %}
+        <button
+          type="button"
+          role="radio"
+          data-testid="capture-step1-domain-{{ dom_key }}"
+          class="capture-domain-pill {{ 'is-active' if (capture_domain | default('electronics')) == dom_key else '' }}"
+          :class="{ 'is-active': captureDomain === '{{ dom_key }}' }"
+          :aria-checked="(captureDomain === '{{ dom_key }}').toString()"
+          :disabled="aiJobRunning"
+          @click="setCaptureDomain('{{ dom_key }}')"
+        >
+          {{ icon(dom_icon, size=15) }}
+          <span>{{ dom_label }}</span>
+        </button>
+      {% endfor %}
+    {% endif %}
   </div>
 
   {% if not in_capture_stage %}
@@ -149,8 +170,8 @@
   <div
     data-domain-section="vision"
     data-testid="capture-vision-section"
-    x-show="captureDomain === 'electronics' || captureDomain === 'fasteners'"
-    {% if not eff_is_vision %}style="display: none;"{% endif %}
+    x-show="captureDomain !== 'filament' && captureDomain !== 'literature'"
+    {% if eff_dom in ('filament', 'literature') %}style="display: none;"{% endif %}
   >
   <!-- =======================================================================
        Tabs 1 & 2: AI Capture (Photo / Webcam OR Text / MPN Lookup)
@@ -362,13 +383,14 @@
        Tab 3: Manual Entry (Direct Single-Item Creation without AI)
        ======================================================================= -->
   <div x-show="inputMode === 'manual'" x-cloak>
-    {% if eff_cats %}
-      <datalist id="capture-manual-categories-datalist">
-        {% for _cid, parts in eff_cats.items() %}
-          <option value="{{ parts | join(' > ') }}"></option>
-        {% endfor %}
-      </datalist>
-    {% endif %}
+    <datalist
+      id="capture-manual-categories-datalist"
+      x-data="{ domainCats: {{ (domain_categories_map | default({})) | tojson | forceescape }} }"
+    >
+      <template x-for="catPath in (domainCats[captureDomain] || [])" :key="catPath">
+        <option :value="catPath"></option>
+      </template>
+    </datalist>
 
     <datalist id="capture-manual-footprints-datalist">
       <template x-for="fp in manualFpOptions" :key="fp.id">
@@ -392,7 +414,7 @@
           id="manual-item-name"
           name="name"
           required
-          placeholder="e.g. 10kΩ 0805 SMD Resistor"
+          :placeholder="captureDomain === 'electronics' ? 'e.g. 10kΩ 0805 SMD Resistor' : ''"
         >
       </div>
 
@@ -402,13 +424,13 @@
           type="text"
           id="manual-item-category"
           name="category_path_str"
-          {% if eff_cats %}list="capture-manual-categories-datalist"{% endif %}
+          list="capture-manual-categories-datalist"
           class="mono"
-          placeholder="Electronics > Resistors"
+          :placeholder="captureDomain === 'electronics' ? 'Electronics > Resistors' : ''"
         >
       </div>
 
-      <div class="footprint-light-card" x-show="captureDomain !== 'fasteners'" style="margin-block-end: 12px;">
+      <div class="footprint-light-card" x-show="captureDomain === 'electronics'" style="margin-block-end: 12px;">
         <div class="footprint-light-box" title="{{ t('capture.field_footprint') }}">
           <img
             x-show="manualFpImg"
@@ -444,6 +466,58 @@
           >
         </div>
       </div>
+
+      {% if loaded_plugins is defined %}
+        {% for _pl in loaded_plugins if _pl.name not in ('electronics', 'fasteners', 'filament', 'literature') and _pl.attributes %}
+          <div
+            class="field-row-2"
+            data-testid="capture-manual-custom-attrs-{{ _pl.name }}"
+            x-show="captureDomain === '{{ _pl.name }}'"
+            x-cloak
+            style="margin-block-end: 12px;"
+          >
+            {% for _attr in _pl.attributes %}
+              {% set _lbl = t(_attr.label_key) if _attr.label_key else _attr.key %}
+              {% set _lbl = _attr.key.replace('_', ' ').title() if (not _lbl or _lbl == _attr.label_key) else _lbl %}
+              <div class="field-group">
+                <label for="manual-custom-{{ _pl.name }}-{{ _attr.key }}">
+                  {{ _lbl }}{% if _attr.unit %} <span class="mono" style="color: var(--text-muted); font-weight: 400;">({{ _attr.unit }})</span>{% endif %}
+                </label>
+                {% if _attr.attr_type == 'enum' and _attr.options %}
+                  <select
+                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
+                    name="attr_{{ _attr.key }}"
+                    :disabled="captureDomain !== '{{ _pl.name }}'"
+                  >
+                    <option value="">—</option>
+                    {% for _opt in _attr.options %}
+                      <option value="{{ _opt }}">{{ _opt }}</option>
+                    {% endfor %}
+                  </select>
+                {% elif _attr.attr_type in ('boolean', 'bool') %}
+                  <select
+                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
+                    name="attr_{{ _attr.key }}"
+                    :disabled="captureDomain !== '{{ _pl.name }}'"
+                  >
+                    <option value="">—</option>
+                    <option value="true">Yes / Ja</option>
+                    <option value="false">No / Nein</option>
+                  </select>
+                {% else %}
+                  <input
+                    type="{{ 'number' if _attr.attr_type in ('number', 'float', 'integer', 'int') else ('url' if _attr.attr_type == 'url' else 'text') }}"
+                    id="manual-custom-{{ _pl.name }}-{{ _attr.key }}"
+                    name="attr_{{ _attr.key }}"
+                    :disabled="captureDomain !== '{{ _pl.name }}'"
+                    placeholder="{{ _attr.placeholder or _attr.example }}"
+                  >
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endfor %}
+      {% endif %}
 
       <div class="field-row-2" style="margin-block-end: 12px;">
         <div class="field-group">

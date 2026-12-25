@@ -649,53 +649,68 @@
             </div>
 
             <div class="sidebar-submenu" x-show="inventoryMenuOpen">
-              {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+              {% if loaded_plugins is defined %}
+                {% for _pl in loaded_plugins %}
+                  <a
+                    href="/inventory?domain={{ _pl.name }}"
+                    class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == _pl.name %}is-active{% endif %}"
+                  >
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                      {{ icon(_pl.icon, size=15) }}
+                      <span>{{ plugin_display_label(_pl) if plugin_display_label is defined else _pl.display_name }}</span>
+                    </span>
+                    <span class="badge {% if _pl.name == 'electronics' %}badge-ok {% endif %}mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.get(_pl.name, 0) if domain_counts is defined else 0) }}</span>
+                  </a>
+                {% endfor %}
+              {% else %}
+                {% if (plugin_states is not defined) or plugin_states.get('electronics', true) %}
+                  <a
+                    href="/inventory?domain=electronics"
+                    class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
+                  >
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                      {{ icon("cpu", size=15) }}
+                      <span>{{ t("nav.domain_electronics") }}</span>
+                    </span>
+                    <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
+                  </a>
+                {% endif %}
+                {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
                 <a
-                  href="/inventory?domain=electronics"
-                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('electronics')) == 'electronics' %}is-active{% endif %}"
+                  href="/inventory?domain=filament"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
                 >
                   <span style="display: inline-flex; align-items: center; gap: 6px;">
-                    {{ icon("cpu", size=15) }}
-                    <span>{{ t("nav.domain_electronics") }}</span>
+                    {{ icon("spool", size=15) }}
+                    <span>{{ t("nav.domain_filaments") }}</span>
                   </span>
-                  <span class="badge badge-ok mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ electronics_item_count | default(0) }}</span>
+                  <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.filament if domain_counts is defined else 0) }}</span>
                 </a>
-              {% endif %}
-              {% if (plugin_states is not defined) or plugin_states.get('filament', true) %}
-              <a
-                href="/inventory?domain=filament"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'filament' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("spool", size=15) }}
-                  <span>{{ t("nav.domain_filaments") }}</span>
-                </span>
-                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.filament if domain_counts is defined else 0) }}</span>
-              </a>
-              {% endif %}
-              {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+                {% endif %}
+                {% if (plugin_states is not defined) or plugin_states.get('fasteners', true) %}
+                  <a
+                    href="/inventory?domain=fasteners"
+                    class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
+                  >
+                    <span style="display: inline-flex; align-items: center; gap: 6px;">
+                      {{ icon("wrench", size=15) }}
+                      <span>{{ t("nav.domain_fasteners") }}</span>
+                    </span>
+                    <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
+                  </a>
+                {% endif %}
+                {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
                 <a
-                  href="/inventory?domain=fasteners"
-                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'fasteners' %}is-active{% endif %}"
+                  href="/inventory?domain=literature"
+                  class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
                 >
                   <span style="display: inline-flex; align-items: center; gap: 6px;">
-                    {{ icon("wrench", size=15) }}
-                    <span>{{ t("nav.domain_fasteners") }}</span>
+                    {{ icon("book-open", size=15) }}
+                    <span>{{ t("nav.domain_literature") }}</span>
                   </span>
-                  <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.fasteners if domain_counts is defined else 0) }}</span>
+                  <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.literature if domain_counts is defined else 0) }}</span>
                 </a>
-              {% endif %}
-              {% if (plugin_states is not defined) or plugin_states.get('literature', true) %}
-              <a
-                href="/inventory?domain=literature"
-                class="sidebar-sublink {% if active_nav == 'inventory' and (selected_domain | default('')) == 'literature' %}is-active{% endif %}"
-              >
-                <span style="display: inline-flex; align-items: center; gap: 6px;">
-                  {{ icon("book-open", size=15) }}
-                  <span>{{ t("nav.domain_literature") }}</span>
-                </span>
-                <span class="badge mono" style="padding: 1px 6px; font-size: 0.7rem;">{{ (domain_counts.literature if domain_counts is defined else 0) }}</span>
-              </a>
+                {% endif %}
               {% endif %}
             </div>
           </div>
@@ -1226,11 +1241,17 @@
     </a>
 
     {% set mobile_inv_domains = [] %}
-    {% for _dom in ('electronics', 'filament', 'fasteners', 'literature') %}
-      {% if (plugin_states is not defined) or plugin_states.get(_dom, true) %}
-        {% set _ = mobile_inv_domains.append(_dom) %}
-      {% endif %}
-    {% endfor %}
+    {% if loaded_plugins is defined %}
+      {% for _pl in loaded_plugins %}
+        {% set _ = mobile_inv_domains.append(_pl.name) %}
+      {% endfor %}
+    {% else %}
+      {% for _dom in ('electronics', 'filament', 'fasteners', 'literature') %}
+        {% if (plugin_states is not defined) or plugin_states.get(_dom, true) %}
+          {% set _ = mobile_inv_domains.append(_dom) %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
     {% set default_mobile_inv_domain = mobile_inv_domains[0] if mobile_inv_domains else 'electronics' %}
     {% if selected_domain is defined and selected_domain in mobile_inv_domains %}
       {% set mobile_inv_domain = selected_domain %}
