@@ -21,11 +21,12 @@ from app.services import (
     require_permission,
 )
 from app.services.filament_service import FilamentService
+from app.services.lending_service import LendingError, LendingService
 from app.services.literature_service import (
-    LendingError,
     LiteratureLendingService,
     LiteratureLookupService,
 )
+from app.services.plugin_service import get_plugin_loader_service
 from app.services import InventoryService
 from app.services.image_service import ImageService
 from app.services.settings_service import SettingsService
@@ -519,6 +520,52 @@ async def capture_literature_book(
         preview_mode=ItemPreviewMode.UPLOAD if image_path else ItemPreviewMode.FOOTPRINT,
     )
     return _created_response(request, item.id)
+
+
+async def _item_for_lending(
+    session: AsyncSession, current_user: CurrentUserContext, item_id: int
+) -> Item:
+    item = await session.get(Item, item_id)
+    if item is None or not get_plugin_loader_service().has_lending(item.plugin_type):
+        raise HTTPException(status_code=404, detail="Lending is not enabled for this item")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+    return item
+
+
+@router.post("/items/{item_id}/lending/lend")
+async def generic_lend(
+    item_id: int,
+    request: Request,
+    borrower_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:lend")),
+) -> Response:
+    await _item_for_lending(session, current_user, item_id)
+    target = int(borrower_id) if borrower_id.strip().isdigit() else current_user.id
+    try:
+        await LendingService.lend(
+            session, item_id=item_id, borrower_id=target, actor_id=current_user.id
+        )
+    except LendingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/lending/return")
+async def generic_return(
+    item_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:lend")),
+) -> Response:
+    item = await _item_for_lending(session, current_user, item_id)
+    if item.lent_to_user_id not in (None, current_user.id) and not current_user.has_permission("location:manage"):
+        raise HTTPException(status_code=403, detail="Only the borrower or a maintainer can return this item")
+    try:
+        await LendingService.give_back(session, item_id=item_id, actor_id=current_user.id)
+    except LendingError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return await _respond(request, session, current_user, item_id)
 
 
 @router.post("/items/{item_id}/literature/lend")

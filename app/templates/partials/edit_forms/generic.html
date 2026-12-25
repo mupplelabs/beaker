@@ -98,6 +98,24 @@
   </div>
 </div>
 
+{% if has_lending(item.plugin_type) %}
+  <div class="field-group">
+    <label for="detail-edit-lent-{{ item.id }}">{{ t("lending.field_status") }}</label>
+    <select id="detail-edit-lent-{{ item.id }}" name="lent_to_user_id">
+      <option value="" {% if not item.lent_to_user_id %}selected{% endif %}>{{ t("lending.status_available") }}</option>
+      {% if user_names is defined and user_names %}
+        {% for uid, uname in user_names.items() %}
+          <option value="{{ uid }}" {% if item.lent_to_user_id == uid %}selected{% endif %}>
+            {{ t("lending.lent_to", name=uname) }}
+          </option>
+        {% endfor %}
+      {% elif item.lent_to_user_id %}
+        <option value="{{ item.lent_to_user_id }}" selected>{{ t("lending.lent_to", name="#" ~ item.lent_to_user_id) }}</option>
+      {% endif %}
+    </select>
+  </div>
+{% endif %}
+
 <div class="field-group">
   <label for="detail-edit-photo-{{ item.id }}">{{ t("capture.field_photo") }}</label>
   <input

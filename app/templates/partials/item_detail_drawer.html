@@ -226,10 +226,11 @@
 
       {% if item.plugin_type == "filament" %}
         {% include "partials/filament_controls.html" %}
-      {% elif item.plugin_type == "literature" %}
-        {% include "partials/literature_lending.html" %}
       {% elif item_plugin is defined and item_plugin and item_plugin.tracking.mode == "capacity" %}
         {% include "partials/capacity_controls.html" %}
+      {% endif %}
+      {% if has_lending(item.plugin_type) %}
+        {% include "partials/lending_controls.html" %}
       {% endif %}
 
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->

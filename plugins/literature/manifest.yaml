@@ -7,6 +7,8 @@ description_key: plugins.literature.description
 icon: book-open
 default_unit: pcs
 categories_file: categories.yaml
+capabilities:
+  lending: true
 attributes:
   - key: isbn
     type: string

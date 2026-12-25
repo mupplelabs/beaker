@@ -1230,60 +1230,8 @@ def _parse_dnb_marc21_xml(xml_text: str) -> dict[str, Any] | None:
 
 
 # --------------------------------------------------------------------------- Lending
-class LendingError(ValueError):
-    pass
+from app.services.lending_service import LendingError, LendingService
 
 
-class LiteratureLendingService:
-    @staticmethod
-    async def _log(session: AsyncSession, item: Item, user_id: int, reason: TransactionReason, note: str) -> None:
-        stock = (
-            await session.execute(
-                select(ItemStock).where(ItemStock.item_id == item.id).order_by(ItemStock.id)
-            )
-        ).scalars().first()
-        if stock is None:  # StockTransaction requires a location; items without a shelf have no audit row
-            return
-        session.add(
-            StockTransaction(
-                item_id=item.id,
-                storage_location_id=stock.storage_location_id,
-                user_id=user_id,
-                delta=0.0,
-                reason=reason,
-                note=note[:255],
-            )
-        )
-
-    @classmethod
-    async def lend(cls, session: AsyncSession, *, item_id: int, borrower_id: int, actor_id: int) -> Item:
-        item = await session.get(Item, item_id)
-        if item is None or item.plugin_type != "literature":
-            raise LendingError("Literature item not found")
-        borrower = await session.get(User, borrower_id)
-        if borrower is None or not borrower.is_active:
-            raise LendingError("Borrower not found")
-        if item.lent_to_user_id is not None:
-            raise LendingError("Item is already lent out")
-        item.lent_to_user_id = borrower_id
-        item.updated_at = utcnow()
-        await cls._log(session, item, actor_id, TransactionReason.USAGE, f"[lend] -> {borrower.display_name}")
-        await session.commit()
-        await session.refresh(item)
-        return item
-
-    @classmethod
-    async def give_back(cls, session: AsyncSession, *, item_id: int, actor_id: int) -> Item:
-        item = await session.get(Item, item_id)
-        if item is None or item.plugin_type != "literature":
-            raise LendingError("Literature item not found")
-        if item.lent_to_user_id is None:
-            raise LendingError("Item is not lent out")
-        borrower = await session.get(User, item.lent_to_user_id)
-        name = borrower.display_name if borrower else str(item.lent_to_user_id)
-        item.lent_to_user_id = None
-        item.updated_at = utcnow()
-        await cls._log(session, item, actor_id, TransactionReason.INVENTORY, f"[return] <- {name}")
-        await session.commit()
-        await session.refresh(item)
-        return item
+class LiteratureLendingService(LendingService):
+    """Backwards-compatible alias for literature lending."""

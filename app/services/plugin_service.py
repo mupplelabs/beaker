@@ -65,6 +65,11 @@ class PluginCaptureConfig:
 
 
 @dataclass(frozen=True)
+class PluginCapabilitiesConfig:
+    lending: bool = False
+
+
+@dataclass(frozen=True)
 class PluginTrackingConfig:
     mode: str = "count"
     capacity_attr: str | None = None
@@ -118,6 +123,7 @@ class PluginManifest:
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
+    capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
     is_custom: bool = False
@@ -275,6 +281,12 @@ class PluginLoaderService:
                 barcode_target=barcode_target,
             )
 
+            # Parse optional capabilities configuration
+            caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+            caps_cfg = PluginCapabilitiesConfig(
+                lending=bool(caps_raw.get("lending", False)),
+            )
+
             # Parse optional tracking configuration
             tracking_raw = raw.get("tracking") if isinstance(raw.get("tracking"), dict) else {}
             t_mode = str(tracking_raw.get("mode") or "count").strip().lower()
@@ -410,6 +422,7 @@ class PluginLoaderService:
                 views=views_cfg,
                 actions=actions_cfg,
                 capture=capture_cfg,
+                capabilities=caps_cfg,
                 tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,
                 is_custom=is_custom,
@@ -441,6 +454,10 @@ class PluginLoaderService:
 
     def get_plugin(self, domain: str) -> PluginManifest | None:
         return self._plugins.get((domain or "").strip().lower())
+
+    def has_lending(self, domain: str) -> bool:
+        plugin = self.get_plugin(domain)
+        return bool(plugin and plugin.capabilities.lending)
 
     @staticmethod
     def _translate_with_fallback(

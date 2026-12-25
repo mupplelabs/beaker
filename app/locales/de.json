@@ -1036,6 +1036,22 @@
     "no_history": "Noch keine Bestandsbuchungen vorhanden.",
     "print_label": "Bauteil-QR-Etikett drucken"
   },
+  "lending": {
+    "section_title": "Verleih",
+    "field_status": "Verleihstatus",
+    "status_available": "Verfügbar",
+    "lent_to": "Verliehen an {name}",
+    "borrowed_by": "Ausgeliehen von {name}",
+    "borrowed_badge": "Ausgeliehen",
+    "borrow_btn": "Ausleihen",
+    "lend_to_member": "Verleihen an…",
+    "lend_confirm": "Verleihen",
+    "return_btn": "Zurückgeben",
+    "history_title": "Verleihverlauf",
+    "no_history": "Noch keine Verleih-Ereignisse erfasst.",
+    "event_lent_to": "Verliehen an {name}",
+    "event_returned_from": "Zurückgegeben von {name}"
+  },
   "restock": {
     "heading": "Nachbestell- & Einkaufsliste",
     "subheading": "Bauteile am/unter dem Mindestbestand oder mit aktivem Bestellvermerk.",

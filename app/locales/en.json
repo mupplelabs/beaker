@@ -1036,6 +1036,22 @@
     "no_history": "No stock transactions recorded yet.",
     "print_label": "Print Item QR Label"
   },
+  "lending": {
+    "section_title": "Lending",
+    "field_status": "Lending Status",
+    "status_available": "Available",
+    "lent_to": "Lent to {name}",
+    "borrowed_by": "Borrowed by {name}",
+    "borrowed_badge": "Borrowed",
+    "borrow_btn": "Borrow",
+    "lend_to_member": "Lend to…",
+    "lend_confirm": "Lend",
+    "return_btn": "Return",
+    "history_title": "Lending History",
+    "no_history": "No lending events recorded yet.",
+    "event_lent_to": "Lent to {name}",
+    "event_returned_from": "Returned from {name}"
+  },
   "restock": {
     "heading": "Restock & Shopping List",
     "subheading": "Items at or below minimum stock threshold or marked for reorder.",

@@ -38,8 +38,57 @@
   </dl>
 </div>
 
-<!-- Card 2: Storage Location & Stock -->
+<!-- Card 2: Lending (when capabilities.lending is enabled) -->
+{% if has_lending(item.plugin_type) %}
+  <div class="panel" data-testid="generic-lending-card" style="margin-bottom: 20px;">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("lending.section_title") }}</h2>
+    {% set _lending_full_page = true %}
+    {% include "partials/lending_controls.html" %}
+  </div>
+{% endif %}
+
+<!-- Card 3: Storage Location & Stock -->
 {% include "partials/detail_views/_stock_locations_card.html" %}
 
-<!-- Card 3: Stock Transaction Audit Trail (collapsed by default) -->
+<!-- Card 4: Lending History (when capabilities.lending is enabled) -->
+{% if has_lending(item.plugin_type) %}
+  {% set _lending_events = namespace(rows=[]) %}
+  {% if recent_transactions %}
+    {% for tx, _it, _loc, usr in recent_transactions %}
+      {% set _note = tx.note or "" %}
+      {% if _note.startswith("[lend] -> ") %}
+        {% set _lending_events.rows = _lending_events.rows + [{"text": t("lending.event_lent_to", name=_note[10:]), "user": usr.display_name, "ts": tx.timestamp}] %}
+      {% elif _note.startswith("[return] <- ") %}
+        {% set _lending_events.rows = _lending_events.rows + [{"text": t("lending.event_returned_from", name=_note[12:]), "user": usr.display_name, "ts": tx.timestamp}] %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+  <details class="panel" data-testid="generic-lending-history" style="margin-bottom: 20px;">
+    <summary style="cursor: pointer; font-weight: 600; display: flex; align-items: center; justify-content: space-between;">
+      <span>{{ t("lending.history_title") }}</span>
+      <span class="badge mono">{{ _lending_events.rows | length }}</span>
+    </summary>
+    <div style="margin-top: 12px;">
+      {% if _lending_events.rows %}
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          {% for ev in _lending_events.rows %}
+            <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 0.86rem; border-bottom: 1px solid var(--border-subtle); padding-bottom: 6px; flex-wrap: wrap;">
+              <div>
+                <strong>{{ ev.text }}</strong>
+                <span style="color: var(--text-secondary);"> · {{ ev.user }}</span>
+              </div>
+              <div class="mono" style="font-size: 0.78rem; color: var(--text-secondary);">
+                {% if ev.ts %}<time data-utc="{{ ev.ts | utc_iso }}" datetime="{{ ev.ts | utc_iso }}">{{ ev.ts.strftime("%Y-%m-%d %H:%M") }}</time>{% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <p style="color: var(--text-secondary); margin: 0;">{{ t("lending.no_history") }}</p>
+      {% endif %}
+    </div>
+  </details>
+{% endif %}
+
+<!-- Card 5: Stock Transaction Audit Trail (collapsed by default) -->
 {% include "partials/detail_views/_audit_trail_details.html" %}

@@ -381,6 +381,7 @@ async def _base_context(
             lambda dom: plugin_states.get(normalize_plugin_domain(dom), True)
             and current_user.can_access_plugin(dom)
         ),
+        "has_lending": lambda dom: get_plugin_loader_service().has_lending(dom),
         "loaded_plugins": [
             p
             for p in get_plugin_loader_service().list_plugins()
@@ -1500,7 +1501,20 @@ async def inventory_master_view(
         active_filament_tab=active_filament_tab,
         selected_plugin=get_plugin_loader_service().get_plugin(clean_domain),
         plugin_table_columns=plugin_table_columns,
-        user_names=(await _active_user_names(session)) if clean_domain == "literature" else {},
+        user_names=(
+            await _active_user_names(session)
+            if (
+                get_plugin_loader_service().has_lending(clean_domain)
+                or (
+                    not clean_domain
+                    and any(
+                        p.capabilities.lending
+                        for p in get_plugin_loader_service().list_plugins()
+                    )
+                )
+            )
+            else {}
+        ),
         items=items,
         locations=locations,
         loc_crumbs=loc_crumbs,
@@ -4011,7 +4025,9 @@ async def _render_item_drawer_response(
         locations=all_locs,
         loc_crumbs=loc_crumbs,
         user_names=(
-            await _active_user_names(session) if summary.item.plugin_type == "literature" else {}
+            await _active_user_names(session)
+            if (drawer_plugin and drawer_plugin.capabilities.lending)
+            else {}
         ),
     )
     return templates.TemplateResponse(request, "partials/item_detail_drawer.html", ctx)
@@ -4263,7 +4279,9 @@ async def item_detail_view(
         stock_spotlights=stock_spotlights,
         primary_spotlight=primary_spotlight,
         user_names=(
-            await _active_user_names(session) if summary.item.plugin_type == "literature" else {}
+            await _active_user_names(session)
+            if (detail_plugin and detail_plugin.capabilities.lending)
+            else {}
         ),
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)
