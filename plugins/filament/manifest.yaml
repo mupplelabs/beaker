@@ -63,3 +63,18 @@ attributes:
     type: string
     label_key: plugins.filament.attributes.rfid_uid
     example: "04A1B2C3D4E5F6"
+quick_filters:
+  all_label_key: inventory_filters.pill_filament_all
+  label_key: inventory_filters.pills_label_filament
+  dynamic_attribute: material
+  pills:
+    - key: pla
+      label: PLA
+    - key: petg
+      label: PETG
+    - key: asa
+      label: ASA
+    - key: abs
+      label: ABS
+    - key: tpu
+      label: TPU

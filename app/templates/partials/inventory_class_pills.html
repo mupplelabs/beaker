@@ -1,9 +1,9 @@
-{% set _pills_aria = t("inventory_filters.pills_label_" ~ selected_domain) %}
+{% set _pills_aria = quick_filters_aria_label | default(t("nav.inventory")) %}
 <div id="inventory-class-pills"
   class="segmented-pills inventory-class-pills" role="group" aria-label="{{ _pills_aria }}"
   data-testid="inventory-quick-pills"
   {% if is_oob is defined and is_oob %}hx-swap-oob="outerHTML"{% endif %}
-  {% if selected_domain == "filament" %}x-show="filamentTab === 'library'" {% if active_filament_tab in ('ams', 'queue') %}x-cloak style="margin-bottom: 14px; display: none;"{% else %}style="margin-bottom: 14px;"{% endif %}{% else %}style="margin-bottom: 14px;"{% endif %}>
+  {% if not quick_filter_pills %}hidden style="display: none;"{% elif selected_domain == "filament" %}x-show="filamentTab === 'library'" {% if active_filament_tab in ('ams', 'queue') %}x-cloak style="margin-bottom: 14px; display: none;"{% else %}style="margin-bottom: 14px;"{% endif %}{% else %}style="margin-bottom: 14px;"{% endif %}>
   {% for cls_key, cls_lbl in quick_filter_pills %}
   <a href="{{ url_with_params(class_=cls_key) if url_with_params is defined else ('/inventory?domain=' ~ selected_domain ~ ('&class=' ~ cls_key if cls_key else '')) }}"
     class="segmented-pill {% if (selected_class | default('')) == cls_key %}is-active{% endif %}">
