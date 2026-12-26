@@ -17,7 +17,7 @@ views:
     subline_attrs: [greeting, status]
   card:
     subtitle: greeting
-    badges: [status, priority, rating, accent_color, reviewed_on, badge]
+    badges: [status, priority, quality, accent_color, reviewed_on, badge]
 actions:
   item_row: [rating, stock_adjust, detail, qr]
 capabilities:
@@ -51,10 +51,10 @@ attributes:
     unit: "prio"
     placeholder: "1"
     show_in_table: true
-  - key: rating
+  - key: quality
     type: rating
     max: 5
-    label_key: plugins.hello_world.attributes.rating
+    label_key: plugins.hello_world.attributes.quality
     example: "4"
     show_in_table: true
     table_column: true
