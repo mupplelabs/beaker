@@ -290,12 +290,16 @@ async def _build_wiki_sidebar_state(
     search_hits = []
     pages: list[WikiPage] = []
     guide_slug = "user_guide_de" if locale == "de" else "user_guide_en"
+    plugin_dev_slug = "plugin_dev_de" if locale == "de" else "plugin_dev_en"
     can_read_guides = (
         await WikiAccessService.can_read_guides(session, current_user)
         if current_user is not None
         else True
     )
     guide_sections = WikiIndexService.extract_guide_sections(guide_slug) if can_read_guides else []
+    plugin_dev_sections = (
+        WikiIndexService.extract_guide_sections(plugin_dev_slug) if can_read_guides else []
+    )
     guide_fallback = []
 
     if clean_q:
@@ -349,6 +353,8 @@ async def _build_wiki_sidebar_state(
         "wiki_page_types": tuple(c.slug for c in wiki_categories),
         "wiki_guide_slug": guide_slug,
         "wiki_guide_sections": guide_sections,
+        "wiki_plugin_dev_slug": plugin_dev_slug,
+        "wiki_plugin_dev_sections": plugin_dev_sections,
         "wiki_guide_fallback": guide_fallback,
         "wiki_stale_count": int(stale_count_row or 0),
     }

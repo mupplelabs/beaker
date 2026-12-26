@@ -184,5 +184,32 @@
         {% endfor %}
       </div>
     {% endif %}
+
+    {% set plugin_dev_slug = wiki_plugin_dev_slug if wiki_plugin_dev_slug is defined else ("plugin_dev_de" if locale == "de" else "plugin_dev_en") %}
+    {% set plugin_dev_active = is_static_guide and active_doc and active_doc.slug == plugin_dev_slug %}
+    <a
+      href="/wiki/guide/{{ plugin_dev_slug }}"
+      class="wiki-nav-item {% if plugin_dev_active %}is-active{% endif %}"
+      style="margin-top: 8px;"
+    >
+      <div class="wiki-nav-item-top">
+        <span class="wiki-nav-item-title">{{ t("wiki.open_plugin_dev_guide") }}</span>
+        <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_dev_guide_badge") }}</span>
+      </div>
+      <div class="wiki-nav-item-meta mono">docs/{{ plugin_dev_slug }}.md</div>
+    </a>
+
+    {% if plugin_dev_active and wiki_plugin_dev_sections %}
+      <div class="wiki-guide-sidebar-sections">
+        {% for sec in wiki_plugin_dev_sections %}
+          <a
+            href="#{{ sec.anchor }}"
+            class="wiki-guide-section-link"
+          >
+            <span>{{ sec.title }}</span>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
   </div>
 {% endif %}

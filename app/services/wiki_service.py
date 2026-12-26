@@ -70,6 +70,12 @@ _VALID_INTERNAL_WIKI_SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,138}[
 _RESERVED_WIKI_ROUTE_SLUGS: frozenset[str] = frozenset(
     {"new", "save", "preview", "import", "sync", "categories", "guide"}
 )
+STATIC_GUIDE_SLUGS: tuple[str, ...] = (
+    "user_guide_en",
+    "user_guide_de",
+    "plugin_dev_en",
+    "plugin_dev_de",
+)
 
 
 def validate_internal_wiki_slug(raw: str | None) -> str:
@@ -1763,7 +1769,7 @@ class WikiIndexService:
         }
         present = 0
         synced = 0
-        for guide_slug in ("user_guide_en", "user_guide_de"):
+        for guide_slug in STATIC_GUIDE_SLUGS:
             guide_path = docs_dir / f"{guide_slug}.md"
             path_key = str(guide_path.resolve())
             doc_id = f"guide:{guide_slug}"
@@ -2229,7 +2235,7 @@ class WikiIndexService:
 
     @classmethod
     def read_static_guide(cls, guide_slug: str) -> ParsedWikiDocument | None:
-        if guide_slug not in ("user_guide_en", "user_guide_de"):
+        if guide_slug not in STATIC_GUIDE_SLUGS:
             return None
         guide_path = cls.get_docs_dir() / f"{guide_slug}.md"
         if not guide_path.exists():
@@ -3366,7 +3372,7 @@ class WikiIndexService:
                     f'<span class="wiki-link-pill wiki-link-restricted mono" '
                     f'data-wiki-slug="{escape(parsed.target_id)}">{lbl}</span>'
                 )
-            if parsed.target_id in ("user_guide_en", "user_guide_de"):
+            if parsed.target_id in STATIC_GUIDE_SLUGS:
                 lbl = escape(parsed.label or parsed.target_id)
                 return f'<a href="/wiki/guide/{escape(parsed.target_id)}" class="wiki-link-pill">{lbl}</a>'
 

@@ -55,3 +55,7 @@ tags: [timer, analog]
 ---
 Aufbau mit [[item:1|NE555P]] aus [[loc:1]] für [[project:1]].
 ```
+
+## 6. Custom Plugins, Tools & Widgets
+
+Erweitere BEAKER um eigene Inventar-Domänen, Workbench-Tools und Dashboard-Widgets. Details findest du im [[plugin_dev_de|Entwicklerhandbuch: Custom Plugins, Tools & Widgets]] (`docs/plugin_dev_de.md`).

@@ -37,7 +37,7 @@ async def wiki_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data_dir = tmp_path / "data"
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
-    for guide_name in ("user_guide_en.md", "user_guide_de.md"):
+    for guide_name in ("user_guide_en.md", "user_guide_de.md", "plugin_dev_en.md", "plugin_dev_de.md"):
         src_guide = Path(__file__).resolve().parents[1] / "docs" / guide_name
         if src_guide.exists():
             (docs_dir / guide_name).write_text(src_guide.read_text(encoding="utf-8"), encoding="utf-8")
@@ -629,3 +629,31 @@ def test_wiki_markdown_keydown_autocomplete_helper() -> None:
     cmd = [osascript_bin, "-l", "JavaScript", "-e", js_test] if osascript_bin else [node_bin, "-e", js_test]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"JS test failed: {proc.stdout}\n{proc.stderr}"
+
+
+@pytest.mark.asyncio
+async def test_plugin_dev_guides_served_and_indexed(wiki_client: AsyncClient) -> None:
+    """
+    Both EN and DE Custom Plugins, Tools & Widgets developer guides must be served
+    under /wiki/guide/{slug}, linked in the Wiki sidebar, and indexed in FTS5.
+    """
+    wiki_home = await wiki_client.get("/wiki")
+    assert wiki_home.status_code == 200
+    assert "/wiki/guide/plugin_dev_de" in wiki_home.text
+
+    de_resp = await wiki_client.get("/wiki/guide/plugin_dev_de")
+    assert de_resp.status_code == 200
+    assert "Entwicklerhandbuch: Custom Plugins, Tools &amp; Widgets" in de_resp.text
+    assert "manifest.yaml" in de_resp.text
+    assert "tool.yaml" in de_resp.text
+    assert "widget.yaml" in de_resp.text
+
+    en_resp = await wiki_client.get("/wiki/guide/plugin_dev_en")
+    assert en_resp.status_code == 200
+    assert "Custom Plugins, Tools &amp; Widgets Developer Guide" in en_resp.text
+    assert "http_json" in en_resp.text
+    assert "provider.py" in en_resp.text
+
+    search_resp = await wiki_client.get("/wiki?q=http_json")
+    assert search_resp.status_code == 200
+    assert "/wiki/guide/plugin_dev_" in search_resp.text
