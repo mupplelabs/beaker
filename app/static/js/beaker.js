@@ -2015,12 +2015,31 @@ document.addEventListener("alpine:init", () => {
   // -----------------------------------------------------------------------
   // Mobile Inventory Filter Bottom-Sheet Controller (< 768px)
   // -----------------------------------------------------------------------
-  Alpine.data("inventoryFilterSheet", (initLoc = "", initCat = "", initLow = false, initClass = "") => ({
+  Alpine.data("inventoryFilterSheet", (initLoc = "", initCat = "", initLow = false, initClass = "", initRating = "", initQ = "") => ({
     mobileFiltersOpen: false,
     locVal: String(initLoc || ""),
     catVal: String(initCat || ""),
     lowVal: Boolean(initLow),
     clsVal: String(initClass || ""),
+    ratingVal: String(initRating || ""),
+    qVal: String(initQ || ""),
+
+    clearSearch() {
+      this.qVal = "";
+      const qEl = document.getElementById("inv-search-q");
+      if (qEl) {
+        qEl.value = "";
+        qEl.focus();
+      }
+      const formEl = this.$refs.filterForm;
+      if (formEl) {
+        if (window.htmx) {
+          window.htmx.trigger(formEl, "submit");
+        } else {
+          formEl.requestSubmit();
+        }
+      }
+    },
 
     activeFilterCount() {
       let c = 0;
@@ -2028,6 +2047,7 @@ document.addEventListener("alpine:init", () => {
       if (this.catVal) c += 1;
       if (this.lowVal) c += 1;
       if (this.clsVal) c += 1;
+      if (this.ratingVal) c += 1;
       return c;
     },
 
@@ -2060,14 +2080,17 @@ document.addEventListener("alpine:init", () => {
       this.catVal = "";
       this.lowVal = false;
       this.clsVal = "";
+      this.ratingVal = "";
       const locEl = document.getElementById("inv-filter-location");
       const catEl = document.getElementById("inv-filter-category");
       const lowEl = document.getElementById("inv-low-only");
       const clsEl = document.getElementById("inv-filter-class");
+      const ratEl = document.getElementById("inv-filter-rating");
       if (locEl) locEl.value = "";
       if (catEl) catEl.value = "";
       if (lowEl) lowEl.checked = false;
       if (clsEl) clsEl.value = "";
+      if (ratEl) ratEl.value = "";
       window.dispatchEvent(new CustomEvent("beaker-reset-selects"));
       const formEl = this.$refs.filterForm;
       if (formEl) {

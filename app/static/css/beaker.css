@@ -819,11 +819,169 @@ textarea:user-invalid {
   border-color: var(--rose);
 }
 
+.inventory-search-panel {
+  padding: 10px 14px;
+}
+
 .search-bar-grid {
-  display: grid;
-  grid-template-columns: 1fr minmax(170px, 220px) minmax(170px, 220px) auto;
-  gap: 10px;
-  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.search-bar-grid > .inventory-search-row {
+  flex: 1 1 240px;
+  min-inline-size: 200px;
+}
+
+.inventory-search-lead-icon {
+  position: absolute;
+  inset-inline-start: 11px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.inventory-search-input-wrap input[type="search"] {
+  min-block-size: 38px;
+  padding-inline-start: 33px;
+  padding-inline-end: 54px;
+  font-size: 0.86rem;
+}
+
+.inv-search-kbd {
+  position: absolute;
+  inset-inline-end: 9px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+.inv-search-clear-btn {
+  position: absolute;
+  inset-inline-end: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.inv-search-clear-btn:hover {
+  color: var(--text-bright);
+  background: var(--surface);
+}
+
+.inventory-facet-field {
+  flex: 0 1 165px;
+  min-inline-size: 135px;
+}
+
+.inventory-rating-field {
+  flex: 0 1 140px;
+  min-inline-size: 120px;
+}
+
+.inventory-sort-field {
+  flex: 0 1 175px;
+  min-inline-size: 145px;
+}
+
+.inv-ghost-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+}
+
+.inv-ghost-select-icon {
+  position: absolute;
+  inset-inline-start: 10px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  pointer-events: none;
+  z-index: 1;
+}
+
+select.inv-ghost-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+  inline-size: 100%;
+  min-block-size: 38px;
+  padding: 7px 26px 7px 30px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: var(--surface-elevated);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+select.inv-ghost-select::-ms-expand {
+  display: none;
+}
+
+select.inv-ghost-select:hover,
+select.inv-ghost-select:focus-visible {
+  border-color: var(--primary);
+  outline: none;
+}
+
+.inv-ghost-select-wrap.has-value select.inv-ghost-select {
+  border-color: var(--primary);
+  color: var(--text-bright);
+}
+
+.inv-ghost-select-chevron {
+  position: absolute;
+  inset-inline-end: 9px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.ss-trigger-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+.inventory-low-stock-actions {
+  flex: 0 0 auto;
+}
+
+.inventory-low-only-toggle {
+  min-block-size: 38px;
+  padding: 6px 11px;
+  font-size: 0.84rem;
+  white-space: nowrap;
 }
 
 .inventory-search-inline-bar {
@@ -879,12 +1037,8 @@ textarea:user-invalid {
 }
 
 @media (max-width: 1279px) {
-  .search-bar-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-
   .search-bar-grid > .inventory-search-row {
-    grid-column: 1 / -1;
+    flex: 1 1 100%;
   }
 }
 
@@ -6666,7 +6820,14 @@ details.inspector-accordion:not([open])::details-content {
     overscroll-behavior: contain;
   }
 
-  .inventory-sheet-body select {
+  .inventory-sheet-body .field-group {
+    width: 100%;
+    margin: 0;
+    gap: 0;
+  }
+
+  .inventory-sheet-body select,
+  .inventory-sheet-body .ss-trigger {
     min-block-size: 46px;
   }
 
@@ -21388,9 +21549,7 @@ body.kiosk-mode .assistant-chip {
 }
 
 .active-filter-bar.is-empty {
-  visibility: hidden;
-  border-top-color: transparent;
-  pointer-events: none;
+  display: none;
 }
 
 .active-filter-chips {

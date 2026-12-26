@@ -126,3 +126,16 @@ quick_filters:
       label_key: inventory_filters.pill_literature_on_shelf
     - key: lent_out
       label_key: inventory_filters.pill_literature_lent_out
+search:
+  label_key: inventory_filters.search_label_literature
+  placeholder_key: inventory_filters.search_placeholder_literature
+  status_filter:
+    mode: hidden
+  rating_filter: true
+  default_sort: updated_desc
+  sort_options:
+    - updated_desc
+    - name_asc
+    - name_desc
+    - rating_desc
+    - rating_asc

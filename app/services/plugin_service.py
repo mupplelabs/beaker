@@ -70,6 +70,8 @@ class PluginAttributeDef:
     max_rating: int = 5
     inline_edit: bool = False
     table_column: bool = False
+    searchable: bool = True
+    search_normalize: str | None = None
 
 
 @dataclass(frozen=True)
@@ -169,6 +171,58 @@ class PluginQuickFilterPill:
     match: PluginQuickFilterMatch | None = None
 
 
+VALID_SEARCH_STATUS_MODES: tuple[str, ...] = (
+    "low_stock",
+    "borrowed",
+    "attribute",
+    "hidden",
+)
+VALID_SEARCH_SORT_OPTIONS: tuple[str, ...] = (
+    "updated_desc",
+    "name_asc",
+    "name_desc",
+    "quantity_asc",
+    "quantity_desc",
+    "rating_desc",
+    "rating_asc",
+)
+DEFAULT_SEARCH_SORT_OPTIONS: tuple[str, ...] = (
+    "updated_desc",
+    "name_asc",
+    "quantity_asc",
+    "quantity_desc",
+)
+VALID_ATTRIBUTE_NORMALIZERS: tuple[str, ...] = (
+    "strip_hyphens",
+    "compact_whitespace",
+)
+
+
+@dataclass(frozen=True)
+class PluginSearchStatusFilterConfig:
+    mode: str = "low_stock"
+    label: str = ""
+    label_key: str | None = None
+    attribute: str | None = None
+    value: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginSearchConfig:
+    placeholder: str = ""
+    placeholder_key: str | None = None
+    label: str = ""
+    label_key: str | None = None
+    status_filter: PluginSearchStatusFilterConfig = field(
+        default_factory=PluginSearchStatusFilterConfig
+    )
+    rating_filter: bool | None = None
+    default_sort: str = "updated_desc"
+    sort_options: tuple[str, ...] = field(default_factory=tuple)
+    show_location: bool = True
+    show_category: bool = True
+
+
 @dataclass(frozen=True)
 class PluginQuickFiltersConfig:
     all_label: str = ""
@@ -202,6 +256,7 @@ class PluginManifest:
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
+    search: PluginSearchConfig = field(default_factory=PluginSearchConfig)
     settings: tuple[PluginSettingDef, ...] = field(default_factory=tuple)
     is_custom: bool = False
 
@@ -286,6 +341,10 @@ class PluginLoaderService:
                     except (TypeError, ValueError):
                         raw_max = 5
                     max_rating = max(1, min(10, raw_max))
+                    raw_norm = str(entry.get("search_normalize") or "").strip().lower()
+                    search_normalize = (
+                        raw_norm if raw_norm in VALID_ATTRIBUTE_NORMALIZERS else None
+                    )
                     attrs.append(
                         PluginAttributeDef(
                             key=key,
@@ -302,6 +361,8 @@ class PluginLoaderService:
                             max_rating=max_rating,
                             inline_edit=bool(entry.get("inline_edit", False)),
                             table_column=bool(entry.get("table_column", False)),
+                            searchable=bool(entry.get("searchable", True)),
+                            search_normalize=search_normalize,
                         )
                     )
 
@@ -600,6 +661,92 @@ class PluginLoaderService:
                 pills=tuple(qf_pills),
             )
 
+            # Parse optional search configuration
+            search_raw = raw.get("search") if isinstance(raw.get("search"), dict) else {}
+            sf_raw = search_raw.get("status_filter")
+            if isinstance(sf_raw, str):
+                sf_mode = sf_raw.strip().lower()
+                if sf_mode not in VALID_SEARCH_STATUS_MODES:
+                    sf_mode = "low_stock"
+                status_filter_cfg = PluginSearchStatusFilterConfig(mode=sf_mode)
+            elif isinstance(sf_raw, dict):
+                sf_mode = str(sf_raw.get("mode") or "low_stock").strip().lower()
+                if sf_mode not in VALID_SEARCH_STATUS_MODES:
+                    sf_mode = "low_stock"
+                sf_attr = (
+                    str(sf_raw["attribute"]).strip()
+                    if sf_raw.get("attribute")
+                    else None
+                )
+                sf_val = (
+                    str(sf_raw["value"]).strip()
+                    if sf_raw.get("value") is not None and str(sf_raw.get("value")).strip()
+                    else None
+                )
+                status_filter_cfg = PluginSearchStatusFilterConfig(
+                    mode=sf_mode,
+                    label=str(sf_raw.get("label") or "").strip(),
+                    label_key=(
+                        str(sf_raw["label_key"]).strip()
+                        if sf_raw.get("label_key")
+                        else None
+                    ),
+                    attribute=sf_attr,
+                    value=sf_val,
+                )
+            else:
+                status_filter_cfg = PluginSearchStatusFilterConfig()
+
+            rf_raw = search_raw.get("rating_filter")
+            rating_filter_cfg: bool | None = (
+                bool(rf_raw) if isinstance(rf_raw, bool) else None
+            )
+
+            sort_opts_raw = search_raw.get("sort_options")
+            sort_opts_list: list[str] = []
+            if isinstance(sort_opts_raw, list):
+                for s_opt in sort_opts_raw:
+                    s_key = str(s_opt).strip().lower()
+                    if s_key in VALID_SEARCH_SORT_OPTIONS and s_key not in sort_opts_list:
+                        sort_opts_list.append(s_key)
+
+            def_sort_raw = str(search_raw.get("default_sort") or "updated_desc").strip().lower()
+            if def_sort_raw not in VALID_SEARCH_SORT_OPTIONS:
+                def_sort_raw = "updated_desc"
+
+            facets_raw = (
+                search_raw.get("facets")
+                if isinstance(search_raw.get("facets"), dict)
+                else {}
+            )
+            show_loc = bool(
+                facets_raw.get("location", search_raw.get("show_location", True))
+            )
+            show_cat = bool(
+                facets_raw.get("category", search_raw.get("show_category", True))
+            )
+
+            search_cfg = PluginSearchConfig(
+                placeholder=str(search_raw.get("placeholder") or "").strip(),
+                placeholder_key=(
+                    str(search_raw["placeholder_key"]).strip()
+                    if search_raw.get("placeholder_key")
+                    else None
+                ),
+                label=str(search_raw.get("label") or "").strip(),
+                label_key=(
+                    str(search_raw["label_key"]).strip()
+                    if search_raw.get("label_key")
+                    else None
+                ),
+                status_filter=status_filter_cfg,
+                rating_filter=rating_filter_cfg,
+                default_sort=def_sort_raw,
+                sort_options=tuple(sort_opts_list),
+                show_location=show_loc,
+                show_category=show_cat,
+            )
+
             settings_defs: list[PluginSettingDef] = []
             seen_setting_keys: set[str] = set()
             for s_entry in raw.get("settings") or []:
@@ -685,6 +832,7 @@ class PluginLoaderService:
                 capabilities=caps_cfg,
                 tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,
+                search=search_cfg,
                 settings=tuple(settings_defs),
                 is_custom=is_custom,
             )
@@ -868,6 +1016,143 @@ class PluginLoaderService:
             if pill.key == tok:
                 return pill.match
         return None
+
+    def get_search_placeholder(self, domain: str, t: Any = None) -> str:
+        """Resolve the inventory search input placeholder for a domain."""
+        plugin = self.get_plugin(domain)
+        clean_dom = (domain or "").strip().lower()
+        if plugin is not None:
+            sc = plugin.search
+            val = self._translate_with_fallback(t, sc.placeholder_key, sc.placeholder)
+            if val:
+                return val
+        fallback = self._translate_with_fallback(
+            t,
+            f"inventory_filters.search_placeholder_{clean_dom}",
+            "",
+        )
+        if fallback:
+            return fallback
+        return self._translate_with_fallback(
+            t,
+            "dashboard.search_placeholder",
+            "Search...",
+        )
+
+    def get_search_label(self, domain: str, t: Any = None) -> str:
+        """Resolve the inventory search input label for a domain."""
+        plugin = self.get_plugin(domain)
+        clean_dom = (domain or "").strip().lower()
+        if plugin is not None:
+            sc = plugin.search
+            val = self._translate_with_fallback(t, sc.label_key, sc.label)
+            if val:
+                return val
+        fallback = self._translate_with_fallback(
+            t,
+            f"inventory_filters.search_label_{clean_dom}",
+            "",
+        )
+        if fallback:
+            return fallback
+        return self._translate_with_fallback(
+            t,
+            "inventory_filters.search_label_electronics",
+            "Search",
+        )
+
+    def get_status_filter_config(self, domain: str, t: Any = None) -> dict[str, Any]:
+        """Return resolved status toggle configuration (low_stock / borrowed / attribute / hidden)."""
+        plugin = self.get_plugin(domain)
+        sf = plugin.search.status_filter if plugin is not None else PluginSearchStatusFilterConfig()
+        mode = sf.mode
+        if mode == "hidden":
+            return {
+                "visible": False,
+                "mode": "hidden",
+                "label": "",
+                "attribute": None,
+                "value": None,
+            }
+        default_key = (
+            "inventory_filters.borrowed_only_label"
+            if mode == "borrowed"
+            else "inventory.low_only_label"
+        )
+        default_text = "Borrowed only" if mode == "borrowed" else "Low stock only"
+        lbl = self._translate_with_fallback(t, sf.label_key, sf.label)
+        if not lbl:
+            lbl = self._translate_with_fallback(t, default_key, default_text)
+        return {
+            "visible": True,
+            "mode": mode,
+            "label": lbl,
+            "attribute": sf.attribute,
+            "value": sf.value,
+        }
+
+    def is_rating_filter_enabled(self, domain: str) -> bool:
+        """Return True when the rating filter should be offered for this domain."""
+        if not self.has_rating(domain):
+            return False
+        plugin = self.get_plugin(domain)
+        if plugin is not None and plugin.search.rating_filter is False:
+            return False
+        return True
+
+    def get_sort_options(self, domain: str) -> tuple[str, ...]:
+        """Return allowed sort keys for this domain, gating rating sorts on capabilities.rating."""
+        plugin = self.get_plugin(domain)
+        rating_ok = self.has_rating(domain)
+        configured = plugin.search.sort_options if plugin is not None else ()
+        if configured:
+            filtered = tuple(
+                opt
+                for opt in configured
+                if rating_ok or not opt.startswith("rating_")
+            )
+            if filtered:
+                return filtered
+        opts = list(DEFAULT_SEARCH_SORT_OPTIONS)
+        if rating_ok:
+            opts.extend(["rating_desc", "rating_asc"])
+        return tuple(opts)
+
+    def get_default_sort(self, domain: str) -> str:
+        """Return the default sort key for this domain."""
+        plugin = self.get_plugin(domain)
+        allowed = self.get_sort_options(domain)
+        if plugin is not None and plugin.search.default_sort in allowed:
+            return plugin.search.default_sort
+        return allowed[0] if allowed else "updated_desc"
+
+    def get_search_facets_config(self, domain: str) -> dict[str, bool]:
+        """Return visibility flags for location and category facet dropdowns."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return {"location": True, "category": True}
+        return {
+            "location": plugin.search.show_location,
+            "category": plugin.search.show_category,
+        }
+
+    def get_non_searchable_attribute_keys(self, domain: str) -> set[str]:
+        """Return attribute keys explicitly marked searchable: false in manifest.yaml."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return set()
+        return {attr.key for attr in plugin.attributes if not attr.searchable}
+
+    def get_attribute_search_normalizers(self, domain: str) -> dict[str, str]:
+        """Return mapping of attribute key -> search_normalize mode from manifest.yaml."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return {}
+        return {
+            attr.key: attr.search_normalize
+            for attr in plugin.attributes
+            if attr.search_normalize
+        }
 
     def get_attribute_label(
         self,

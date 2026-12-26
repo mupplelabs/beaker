@@ -1178,6 +1178,8 @@ async def inventory_master_view(
     category_id: str = Query(default=""),
     location_id: str = Query(default=""),
     low_only: str = Query(default=""),
+    min_rating: str = Query(default=""),
+    sort: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(get_current_user),
 ) -> Response:
@@ -1212,6 +1214,35 @@ async def inventory_master_view(
         clean_domain = "electronics"
 
     locale = await _resolve_view_locale(request, session, current_user)
+    plugin_loader = get_plugin_loader_service()
+    t_domain = get_i18n_service().make_translator(locale)
+    status_filter_cfg = plugin_loader.get_status_filter_config(clean_domain, t_domain)
+    rating_filter_enabled = plugin_loader.is_rating_filter_enabled(clean_domain)
+    rating_max = plugin_loader.get_rating_max(clean_domain)
+    sort_options = plugin_loader.get_sort_options(clean_domain)
+    default_sort = plugin_loader.get_default_sort(clean_domain)
+    req_sort = (sort or "").strip().lower()
+    selected_sort = req_sort if req_sort in sort_options else default_sort
+    search_label = plugin_loader.get_search_label(clean_domain, t_domain)
+    search_placeholder = plugin_loader.get_search_placeholder(clean_domain, t_domain)
+    search_facets = plugin_loader.get_search_facets_config(clean_domain)
+
+    clean_min_rating = (min_rating or "").strip().lower()
+    if clean_min_rating and clean_min_rating != "unrated":
+        try:
+            r_num = float(clean_min_rating)
+            if r_num <= 0 or r_num > rating_max:
+                clean_min_rating = ""
+        except ValueError:
+            clean_min_rating = ""
+
+    effective_min_rating = clean_min_rating
+    if not effective_min_rating and plugin_loader.has_rating(clean_domain):
+        if parsed_q.rating_unrated:
+            effective_min_rating = "unrated"
+        elif parsed_q.rating_min is not None:
+            effective_min_rating = str(parsed_q.rating_min)
+
     items = await InventoryService.search_items(
         session,
         query=q,
@@ -1221,8 +1252,28 @@ async def inventory_master_view(
         class_filter=clean_class or None,
         locale=locale,
     )
-    if only_low:
-        items = [s for s in items if s.is_low_stock]
+    if only_low and status_filter_cfg.get("visible", True):
+        items = [
+            s for s in items
+            if InventoryService.matches_status_filter(s, status_filter_cfg)
+        ]
+
+    item_ratings_map = (
+        await RatingService.get_summaries_for_items(
+            session,
+            [s.item.id for s in items if s.item.id is not None],
+            user_id=current_user.id,
+            default_max=rating_max,
+        )
+        if plugin_loader.has_rating(clean_domain)
+        else {}
+    )
+    items = InventoryService.filter_and_sort_summaries(
+        items,
+        sort_by=selected_sort,
+        min_rating=effective_min_rating if plugin_loader.has_rating(clean_domain) else "",
+        ratings_map=item_ratings_map,
+    )
 
     locations = await InventoryService.list_locations(session)
     loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
@@ -1231,7 +1282,6 @@ async def inventory_master_view(
         locale=locale,
         plugin_type=clean_domain,
     )
-    t_domain = get_i18n_service().make_translator(locale)
     color_group_chips: list[dict[str, Any]] = []
     clean_match_hex = ""
     color_match_map: dict[int, dict[str, Any]] = {}
@@ -1296,7 +1346,6 @@ async def inventory_master_view(
     else:
         clean_color_group = ""
 
-    plugin_loader = get_plugin_loader_service()
     plugin_table_columns = plugin_loader.get_table_columns(
         clean_domain,
         t_domain,
@@ -1383,6 +1432,8 @@ async def inventory_master_view(
         cat_val: int | None = cat_int,
         cls_val: str = clean_class,
         low_val: bool = only_low,
+        rating_val: str = clean_min_rating,
+        sort_val: str = selected_sort,
         cg_val: str = clean_color_group,
         match_val: str = clean_match_hex,
     ) -> str:
@@ -1399,6 +1450,10 @@ async def inventory_master_view(
             params.append(("category_id", str(cat_val)))
         if low_val:
             params.append(("low_only", "1"))
+        if rating_val:
+            params.append(("min_rating", rating_val))
+        if sort_val and sort_val != default_sort:
+            params.append(("sort", sort_val))
         if q_val.strip():
             params.append(("q", q_val.strip()))
         return f"/inventory?{urlencode(params)}"
@@ -1462,13 +1517,27 @@ async def inventory_master_view(
                 "remove_url": _inv_url(match_val=""),
             }
         )
-    if only_low:
+    if only_low and status_filter_cfg.get("visible", True):
         active_filter_chips.append(
             {
                 "key": "low_stock",
                 "prefix": "",
-                "value": t_domain("inventory.low_only_label"),
+                "value": status_filter_cfg["label"],
                 "remove_url": _inv_url(low_val=False),
+            }
+        )
+    if clean_min_rating and rating_filter_enabled:
+        r_label = (
+            t_domain("inventory_filters.rating_unrated")
+            if clean_min_rating == "unrated"
+            else t_domain("inventory_filters.rating_at_least", score=clean_min_rating)
+        )
+        active_filter_chips.append(
+            {
+                "key": "min_rating",
+                "prefix": t_domain("inventory_filters.chip_rating"),
+                "value": r_label,
+                "remove_url": _inv_url(rating_val=""),
             }
         )
     if q.strip():
@@ -1559,6 +1628,16 @@ async def inventory_master_view(
         selected_category_id=cat_int,
         selected_location_id=loc_int,
         low_only=only_low,
+        search_label=search_label,
+        search_placeholder=search_placeholder,
+        status_filter_cfg=status_filter_cfg,
+        rating_filter_enabled=rating_filter_enabled,
+        rating_max=rating_max,
+        selected_min_rating=clean_min_rating,
+        sort_options=sort_options,
+        selected_sort=selected_sort,
+        default_sort=default_sort,
+        search_facets=search_facets,
         bambu_ams_enabled=bambu_ams_enabled,
         bambu_cfg=bambu_cfg,
         bambu_ams_snapshot=bambu_ams_snapshot,
@@ -1569,16 +1648,7 @@ async def inventory_master_view(
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
-        item_ratings_map=(
-            await RatingService.get_summaries_for_items(
-                session,
-                [s.item.id for s in items],
-                user_id=current_user.id,
-                default_max=get_plugin_loader_service().get_rating_max(clean_domain),
-            )
-            if get_plugin_loader_service().has_rating(clean_domain)
-            else {}
-        ),
+        item_ratings_map=item_ratings_map,
     )
     if is_htmx_swap:
         return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
