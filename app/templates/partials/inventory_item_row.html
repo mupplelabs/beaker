@@ -166,9 +166,21 @@
     </td>
   </tr>
 {% else %}
-<tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, a.bin-chip')) openItemDrawer({{ s.item.id }})">
+{% set _tbl_cfg = selected_plugin.views.table if (selected_plugin is defined and selected_plugin and selected_plugin.views.table is defined) else none %}
+{% set _swatch_key = _tbl_cfg.swatch_attr if _tbl_cfg else none %}
+{% set _swatch_val = attrs.get(_swatch_key) if _swatch_key else none %}
+<tr id="inv-item-row-{{ s.item.id }}" class="clickable-row" @click="if (!$event.target.closest('button, form, select, a.bin-chip')) openItemDrawer({{ s.item.id }})">
   <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+      {% if _swatch_val %}
+        <span
+          class="color-dot table-swatch-dot"
+          style="background: {{ _swatch_val }};"
+          title="{{ _swatch_val }}"
+          aria-hidden="true"
+          data-testid="table-swatch-{{ s.item.id }}"
+        ></span>
+      {% endif %}
       {% if thumb_url %}
         <div class="item-thumb-box {{ 'item-thumb-footprint' if s.thumb_is_footprint else '' }}">
           <img
@@ -191,6 +203,17 @@
           {% if attrs.get("mpn") %} · MPN: {{ attrs.get("mpn") }}{% endif %}
           {% if attrs.get("manufacturer") %} · {{ attrs.get("manufacturer") }}{% endif %}
         </div>
+        {% if _tbl_cfg and _tbl_cfg.subline_attrs %}
+          {% set _sub_parts = [] %}
+          {% for _sk in _tbl_cfg.subline_attrs %}
+            {% if attrs.get(_sk) is not none and (attrs.get(_sk) | string) | trim != '' %}
+              {% set _ = _sub_parts.append(attrs.get(_sk) | string) %}
+            {% endif %}
+          {% endfor %}
+          {% if _sub_parts %}
+            <div class="table-custom-subline" data-testid="table-subline-{{ s.item.id }}">{{ _sub_parts | join(" · ") }}</div>
+          {% endif %}
+        {% endif %}
         <div class="mobile-inline-specs">
           {% for col in active_cols %}
             {% if attrs.get(col.key) %}
@@ -210,15 +233,70 @@
     <div class="tech-chips">
       {% set ns = namespace(rendered=0) %}
       {% for col in active_cols %}
-        {% if attrs.get(col.key) %}
+        {% set _cval = attrs.get(col.key) %}
+        {% set _ctype = col.type | default('string') %}
+        {% set _can_inline = col.inline_edit and can('item:edit') and can_write_plugin(s.item.plugin_type) %}
+        {% if _can_inline and _ctype == 'rating' %}
           {% set ns.rendered = ns.rendered + 1 %}
-          {% set _ctype = col.type | default('string') %}
+          {% set _max_r = col.max | default(5) | int %}
+          {% set _cur_r = (_cval | float | round(0) | int) if (_cval is not none and (_cval | string) | trim != '') else 0 %}
+          <span class="tech-chip inline-rating-chip" data-attr-key="{{ col.key }}" data-inline-edit="rating" title="{{ col.label }}">
+            {% for _i in range(1, _max_r + 1) %}
+              <button
+                type="button"
+                class="inline-rating-btn {{ 'is-filled' if _i <= _cur_r else 'is-empty' }}"
+                hx-post="/items/{{ s.item.id }}/attributes/{{ col.key }}"
+                hx-vals='{"value": "{{ _i }}", "view_mode": "inventory_row"}'
+                hx-target="#inv-item-row-{{ s.item.id }}"
+                hx-swap="outerHTML"
+                @click.stop
+                aria-label="{{ col.label }}: {{ _i }}/{{ _max_r }}"
+              >{{ "★" if _i <= _cur_r else "☆" }}</button>
+            {% endfor %}
+          </span>
+        {% elif _can_inline and _ctype in ('enum', 'svg_badge') and col.options %}
+          {% set ns.rendered = ns.rendered + 1 %}
+          <select
+            class="inline-attr-select"
+            name="value"
+            data-attr-key="{{ col.key }}"
+            data-inline-edit="{{ _ctype }}"
+            aria-label="{{ col.label }}"
+            hx-post="/items/{{ s.item.id }}/attributes/{{ col.key }}"
+            hx-trigger="change"
+            hx-include="this"
+            hx-vals='{"view_mode": "inventory_row"}'
+            hx-target="#inv-item-row-{{ s.item.id }}"
+            hx-swap="outerHTML"
+            @click.stop
+          >
+            <option value="">—</option>
+            {% for _opt in col.options %}
+              <option value="{{ _opt }}" {% if (_cval | string) == (_opt | string) %}selected{% endif %}>{{ _opt }}</option>
+            {% endfor %}
+          </select>
+        {% elif _can_inline and _ctype in ('boolean', 'bool') %}
+          {% set ns.rendered = ns.rendered + 1 %}
+          {% set _cur_b = _cval in (true, 'true', 'True', 1, '1') %}
+          <button
+            type="button"
+            class="tech-chip inline-bool-btn {{ 'is-true' if _cur_b else '' }}"
+            data-attr-key="{{ col.key }}"
+            data-inline-edit="boolean"
+            hx-post="/items/{{ s.item.id }}/attributes/{{ col.key }}"
+            hx-vals='{"value": "{{ "false" if _cur_b else "true" }}", "view_mode": "inventory_row"}'
+            hx-target="#inv-item-row-{{ s.item.id }}"
+            hx-swap="outerHTML"
+            @click.stop
+          >{{ col.label }}: {{ "✓" if _cur_b else "—" }}</button>
+        {% elif _cval is not none and (_cval | string) | trim != '' %}
+          {% set ns.rendered = ns.rendered + 1 %}
           <span class="tech-chip {{ 'tech-chip-footprint' if col.is_footprint else '' }}" data-attr-key="{{ col.key }}">
             {%- if _ctype in ('color', 'rating', 'date', 'svg_badge') -%}
-              {{ render_attr_value(attrs.get(col.key), _ctype, unit=col.unit | default(''), domain=s.item.plugin_type, max_val=col.max | default(5), compact=true) }}
+              {{ render_attr_value(_cval, _ctype, unit=col.unit | default(''), domain=s.item.plugin_type, max_val=col.max | default(5), compact=true) }}
             {%- else -%}
-              {%- if col.key == "color_hex" %}<span class="color-dot" style="background: {{ attrs.get(col.key) }};"></span>{% endif -%}
-              {{ attrs.get(col.key) }}{% if col.key == "net_weight_g" %} g{% elif col.unit %} {{ col.unit }}{% endif %}
+              {%- if col.key == "color_hex" %}<span class="color-dot" style="background: {{ _cval }};"></span>{% endif -%}
+              {{ _cval }}{% if col.key == "net_weight_g" %} g{% elif col.unit %} {{ col.unit }}{% endif %}
             {%- endif -%}
           </span>
         {% endif %}

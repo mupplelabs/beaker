@@ -42,8 +42,12 @@ default_unit: pcs
 views:
   enabled: [list, grid]
   default: list
+  table:
+    swatch_attr: box_color
+    subline_attrs: [play_mode, release_date]
   card:
     subtitle: release_date
+    cover_aspect: portrait
     badges: [box_color, rating, play_mode]
 attributes:
   - key: box_color
@@ -55,6 +59,7 @@ attributes:
     max: 5
     label_key: plugins.boardgames.attributes.rating
     show_in_table: true
+    inline_edit: true
   - key: release_date
     type: date
     label_key: plugins.boardgames.attributes.release_date
@@ -64,6 +69,7 @@ attributes:
     options: ["coop", "competitive", "solo"]
     label_key: plugins.boardgames.attributes.play_mode
     show_in_table: true
+    inline_edit: true
 """,
         encoding="utf-8",
     )
@@ -256,26 +262,44 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     html_list = inv_list.text
     assert 'data-attr-type="color"' in html_list
     assert "#1e40af" in html_list
-    assert 'data-attr-type="rating"' in html_list
-    assert 'aria-label="4/5"' in html_list
-    assert html_list.count("attr-rating-star is-filled") >= 4
-    assert html_list.count("attr-rating-star is-empty") >= 1
+    assert f'data-testid="table-swatch-{item_id}"' in html_list
+    assert f'data-testid="table-subline-{item_id}"' in html_list
+    assert "coop · 2017-06-01" in html_list
+    assert 'data-inline-edit="rating"' in html_list
+    assert "inline-rating-btn is-filled" in html_list
+    assert 'data-inline-edit="svg_badge"' in html_list
     assert 'data-attr-type="date"' in html_list
     assert "2017-06-01" in html_list
-    assert 'data-attr-type="svg_badge"' in html_list
-    assert "/api/plugins/boardgames/badges/coop" in html_list
 
-    # Inventory grid view
+    # Inline attribute update via HTMX returns updated table row
+    upd_rating = await client.post(
+        f"/items/{item_id}/attributes/rating",
+        data={"value": "5", "view_mode": "inventory_row"},
+        headers={"HX-Request": "true"},
+    )
+    assert upd_rating.status_code == 200
+    assert f'id="inv-item-row-{item_id}"' in upd_rating.text
+    assert upd_rating.text.count("inline-rating-btn is-filled") == 5
+
+    # Invalid rating is rejected with 422
+    bad_rating = await client.post(
+        f"/items/{item_id}/attributes/rating",
+        data={"value": "99"},
+    )
+    assert bad_rating.status_code == 422
+
+    # Inventory grid view respects cover_aspect: portrait
     inv_grid = await client.get("/inventory?domain=boardgames&view=grid")
     assert inv_grid.status_code == 200
+    assert 'data-cover-aspect="portrait"' in inv_grid.text
     assert 'data-attr-type="rating"' in inv_grid.text
     assert 'data-attr-type="svg_badge"' in inv_grid.text
 
     # Item detail drawer
     drawer_resp = await client.get(f"/items/{item_id}/drawer")
     assert drawer_resp.status_code == 200
-    assert 'aria-label="4/5"' in drawer_resp.text
-    assert "(4/5)" in drawer_resp.text
+    assert 'aria-label="5/5"' in drawer_resp.text
+    assert "(5/5)" in drawer_resp.text
     assert "/api/plugins/boardgames/badges/coop" in drawer_resp.text
 
     # Full item detail view (specs + inline edit form)

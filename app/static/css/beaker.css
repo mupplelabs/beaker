@@ -21926,3 +21926,62 @@ body.kiosk-mode .assistant-chip {
   flex-shrink: 0;
   object-fit: contain;
 }
+
+/* Declarative views.table & inline_edit (#62) */
+.table-swatch-dot {
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  margin-inline-end: 0;
+  flex-shrink: 0;
+}
+
+.table-custom-subline {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.inline-rating-chip {
+  gap: 1px;
+}
+
+.inline-rating-btn {
+  background: none;
+  border: none;
+  padding: 0 1px;
+  margin: 0;
+  font-size: 0.95em;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--text-muted, #64748b);
+  transition: transform 0.1s ease;
+}
+
+.inline-rating-btn.is-filled {
+  color: var(--amber, #f59e0b);
+}
+
+.inline-rating-btn:hover {
+  transform: scale(1.18);
+  color: var(--amber, #f59e0b);
+}
+
+.inline-attr-select {
+  font-size: 0.75rem;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-bright);
+  cursor: pointer;
+}
+
+.inline-bool-btn {
+  cursor: pointer;
+}
+
+.inline-bool-btn.is-true {
+  border-color: var(--ok, #22c55e);
+  color: var(--ok, #22c55e);
+}

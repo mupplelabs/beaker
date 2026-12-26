@@ -11,6 +11,9 @@ categories_file: categories.yaml
 views:
   enabled: [list, grid, shelf]
   default: grid
+  table:
+    swatch_attr: accent_color
+    subline_attrs: [greeting, status]
   card:
     subtitle: greeting
     badges: [status, priority, rating, accent_color, reviewed_on, badge]
@@ -38,6 +41,7 @@ attributes:
     label_key: plugins.hello_world.attributes.status
     options: ["Draft", "Active", "Archived"]
     show_in_table: true
+    inline_edit: true
   - key: priority
     type: number
     label_key: plugins.hello_world.attributes.priority
@@ -51,6 +55,7 @@ attributes:
     label_key: plugins.hello_world.attributes.rating
     example: "4"
     show_in_table: true
+    inline_edit: true
   - key: accent_color
     type: color
     label_key: plugins.hello_world.attributes.accent_color

@@ -3914,6 +3914,40 @@ async def create_items_batch_form(
     return RedirectResponse(url="/items/capture", status_code=303)
 
 
+async def _render_inventory_row_response(
+    request: Request,
+    session: AsyncSession,
+    current_user: CurrentUserContext,
+    item_id: int,
+) -> HTMLResponse:
+    """Render a single inventory table row partial for HTMX updates."""
+    locale = await _resolve_view_locale(request, session, current_user)
+    summary = await InventoryService.get_item_summary(session, item_id, locale=locale)
+    if summary is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    row_domain = (summary.item.plugin_type or "electronics").strip().lower()
+    row_plugin = get_plugin_loader_service().get_plugin(row_domain)
+    plugin_cols = get_plugin_loader_service().get_table_columns(
+        row_domain,
+        get_i18n_service().make_translator(locale),
+    )
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        s=summary,
+        selected_domain=row_domain,
+        selected_plugin=row_plugin,
+        plugin_table_columns=plugin_cols,
+        printer_names=(
+            await SettingsService.get_bambu_printer_name_map(session)
+            if row_domain == "filament"
+            else {}
+        ),
+    )
+    return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
+
+
 async def _render_item_drawer_response(
     request: Request,
     session: AsyncSession,
@@ -4371,27 +4405,7 @@ async def adjust_stock_htmx(
             ctx = await _base_context(request, session, current_user, s=summary)
             return templates.TemplateResponse(request, "partials/dashboard_item_row.html", ctx)
         if view_mode == "inventory_row":
-            row_domain = (summary.item.plugin_type or "electronics").strip().lower()
-            row_plugin = get_plugin_loader_service().get_plugin(row_domain)
-            plugin_cols = get_plugin_loader_service().get_table_columns(
-                row_domain,
-                get_i18n_service().make_translator(locale),
-            )
-            ctx = await _base_context(
-                request,
-                session,
-                current_user,
-                s=summary,
-                selected_domain=row_domain,
-                selected_plugin=row_plugin,
-                plugin_table_columns=plugin_cols,
-                printer_names=(
-                    await SettingsService.get_bambu_printer_name_map(session)
-                    if row_domain == "filament"
-                    else {}
-                ),
-            )
-            return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
+            return await _render_inventory_row_response(request, session, current_user, item_id)
         if view_mode == "item_drawer":
             return await _render_item_drawer_response(
                 request,

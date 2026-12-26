@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
+VALID_COVER_ASPECTS: tuple[str, ...] = ("landscape", "portrait", "square")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
@@ -35,12 +36,20 @@ class PluginAttributeDef:
     unit: str = ""
     placeholder: str = ""
     max_rating: int = 5
+    inline_edit: bool = False
 
 
 @dataclass(frozen=True)
 class PluginCardConfig:
     subtitle: str | None = None
     badges: tuple[str, ...] = field(default_factory=tuple)
+    cover_aspect: str = "landscape"
+
+
+@dataclass(frozen=True)
+class PluginTableConfig:
+    swatch_attr: str | None = None
+    subline_attrs: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -48,6 +57,7 @@ class PluginViewsConfig:
     enabled: tuple[str, ...] = ("list",)
     default: str = "list"
     card: PluginCardConfig = field(default_factory=PluginCardConfig)
+    table: PluginTableConfig = field(default_factory=PluginTableConfig)
 
 
 @dataclass(frozen=True)
@@ -220,6 +230,7 @@ class PluginLoaderService:
                             unit=str(entry.get("unit") or "").strip(),
                             placeholder=str(entry.get("placeholder") or "").strip(),
                             max_rating=max_rating,
+                            inline_edit=bool(entry.get("inline_edit", False)),
                         )
                     )
 
@@ -254,10 +265,32 @@ class PluginLoaderService:
                 if isinstance(badges_raw, list)
                 else ()
             )
+            cover_aspect = str(card_raw.get("cover_aspect") or "landscape").strip().lower()
+            if cover_aspect not in VALID_COVER_ASPECTS:
+                cover_aspect = "landscape"
+
+            table_raw = views_raw.get("table") if isinstance(views_raw.get("table"), dict) else {}
+            swatch_raw = table_raw.get("swatch_attr")
+            swatch_attr = str(swatch_raw).strip() if swatch_raw else None
+            subline_raw = table_raw.get("subline_attrs") or []
+            subline_tuple = (
+                tuple(str(s).strip() for s in subline_raw if str(s).strip())
+                if isinstance(subline_raw, list)
+                else ()
+            )
+
             views_cfg = PluginViewsConfig(
                 enabled=tuple(enabled_list),
                 default=default_view,
-                card=PluginCardConfig(subtitle=subtitle, badges=badges_tuple),
+                card=PluginCardConfig(
+                    subtitle=subtitle,
+                    badges=badges_tuple,
+                    cover_aspect=cover_aspect,
+                ),
+                table=PluginTableConfig(
+                    swatch_attr=swatch_attr,
+                    subline_attrs=subline_tuple,
+                ),
             )
 
             # Parse optional actions configuration
@@ -621,6 +654,8 @@ class PluginLoaderService:
                     "type": attr.attr_type,
                     "unit": attr.unit,
                     "max": attr.max_rating,
+                    "inline_edit": attr.inline_edit,
+                    "options": list(attr.options),
                     "is_footprint": attr.attr_type == "footprint"
                     or attr.key in ("package", "footprint"),
                 }
