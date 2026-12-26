@@ -253,8 +253,9 @@
       {% if has_rating(item.plugin_type) %}
         <div class="drawer-rating-bar" style="margin-top: 8px;">
           {% set rating_widget_full = true %}
-          {% set rating_hx_mode = "rating_widget" %}
-          {% set rating_hx_target = "#community-rating-" ~ item.id %}
+          {% set rating_widget_id = "community-rating-drawer-" ~ item.id %}
+          {% set rating_hx_mode = "drawer_rating_widget" %}
+          {% set rating_hx_target = "#community-rating-drawer-" ~ item.id %}
           {% include "partials/community_rating.html" %}
         </div>
       {% endif %}

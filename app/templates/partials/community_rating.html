@@ -5,12 +5,13 @@
 {% set _r_cnt = _r_sum.count if _r_sum else 0 %}
 {% set _r_user = _r_sum.user_score if _r_sum else none %}
 {% set _r_full = rating_widget_full if (rating_widget_full is defined and rating_widget_full) else false %}
+{% set _r_id = rating_widget_id if (rating_widget_id is defined and rating_widget_id) else ('community-rating-' ~ _r_item.id) %}
 {% set _r_mode = rating_hx_mode if (rating_hx_mode is defined and rating_hx_mode) else ('rating_widget' if _r_full else 'inventory_row') %}
-{% set _r_target = rating_hx_target if (rating_hx_target is defined and rating_hx_target) else ('#community-rating-' ~ _r_item.id if _r_full else '#inv-item-row-' ~ _r_item.id) %}
+{% set _r_target = rating_hx_target if (rating_hx_target is defined and rating_hx_target) else ('#' ~ _r_id if _r_full else '#inv-item-row-' ~ _r_item.id) %}
 {% set _r_display = _r_user if _r_user is not none else ((_r_avg | round(0) | int) if _r_avg is not none else 0) %}
 
 <div
-  id="community-rating-{{ _r_item.id }}"
+  id="{{ _r_id }}"
   class="community-rating-widget {{ 'is-full' if _r_full else 'is-compact' }}"
   data-testid="community-rating-{{ _r_item.id }}"
   @click.stop

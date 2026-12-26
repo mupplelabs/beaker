@@ -205,3 +205,21 @@ async def test_multi_user_community_rating_flow(rating_client: AsyncClient) -> N
         assert resp.status_code == 200
         assert f'data-testid="community-rating-{item_id}"' in resp.text
         assert "3.0" in resp.text
+
+    # Drawer uses a distinct element ID so HTMX does not target the background table row
+    drawer_resp = await rating_client.get(f"/items/{item_id}/drawer")
+    assert f'id="community-rating-drawer-{item_id}"' in drawer_resp.text
+    assert f'hx-target="#community-rating-drawer-{item_id}"' in drawer_resp.text
+    assert "drawer_rating_widget" in drawer_resp.text
+
+    # Rating from the drawer preserves the drawer ID and triggers table refresh
+    r_drawer = await rating_client.post(
+        f"/items/{item_id}/rate",
+        data={"score": "4", "view_mode": "drawer_rating_widget"},
+        headers={"HX-Request": "true"},
+    )
+    assert r_drawer.status_code == 200
+    assert r_drawer.headers.get("HX-Trigger") == "beakerItemUpdated"
+    assert f'id="community-rating-drawer-{item_id}"' in r_drawer.text
+    assert f'hx-target="#community-rating-drawer-{item_id}"' in r_drawer.text
+    assert "Your rating: 4/5" in r_drawer.text

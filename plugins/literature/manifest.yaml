@@ -16,6 +16,8 @@ capture:
   barcode_target: isbn
   lookup:
     provider: isbn
+actions:
+  item_row: [rating]
 views:
   enabled: [list, grid, shelf]
   default: list
