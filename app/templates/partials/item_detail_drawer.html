@@ -233,6 +233,14 @@
       {% if has_lending(item.plugin_type) %}
         {% include "partials/lending_controls.html" %}
       {% endif %}
+      {% if has_rating(item.plugin_type) %}
+        <div class="drawer-rating-bar" style="margin-top: 8px;">
+          {% set rating_widget_full = true %}
+          {% set rating_hx_mode = "rating_widget" %}
+          {% set rating_hx_target = "#community-rating-" ~ item.id %}
+          {% include "partials/community_rating.html" %}
+        </div>
+      {% endif %}
 
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
       {% if item.plugin_type == "literature" %}

@@ -81,6 +81,8 @@ class PluginCaptureConfig:
 @dataclass(frozen=True)
 class PluginCapabilitiesConfig:
     lending: bool = False
+    rating: bool = False
+    rating_max: int = 5
 
 
 @dataclass(frozen=True)
@@ -335,8 +337,24 @@ class PluginLoaderService:
 
             # Parse optional capabilities configuration
             caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+            rating_raw = caps_raw.get("rating")
+            if isinstance(rating_raw, dict):
+                rating_enabled = bool(rating_raw.get("enabled", True))
+                try:
+                    raw_rmax = int(rating_raw.get("max", 5) or 5)
+                except (TypeError, ValueError):
+                    raw_rmax = 5
+            else:
+                rating_enabled = bool(rating_raw)
+                try:
+                    raw_rmax = int(caps_raw.get("rating_max", 5) or 5)
+                except (TypeError, ValueError):
+                    raw_rmax = 5
+            rating_max = max(1, min(10, raw_rmax))
             caps_cfg = PluginCapabilitiesConfig(
                 lending=bool(caps_raw.get("lending", False)),
+                rating=rating_enabled,
+                rating_max=rating_max,
             )
 
             # Parse optional tracking configuration
@@ -510,6 +528,18 @@ class PluginLoaderService:
     def has_lending(self, domain: str) -> bool:
         plugin = self.get_plugin(domain)
         return bool(plugin and plugin.capabilities.lending)
+
+    def has_rating(self, domain: str) -> bool:
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return False
+        return bool(plugin.capabilities.rating) or ("rating" in plugin.actions.item_row)
+
+    def get_rating_max(self, domain: str) -> int:
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return 5
+        return int(plugin.capabilities.rating_max)
 
     @staticmethod
     def _translate_with_fallback(

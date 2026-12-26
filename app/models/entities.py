@@ -651,3 +651,19 @@ class BambuPrinter(SQLModel, table=True):
     last_error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class ItemRating(SQLModel, table=True):
+    """Per-user community rating for an inventory item (#63)."""
+
+    __tablename__ = "item_ratings"
+    __table_args__ = (
+        UniqueConstraint("item_id", "user_id", name="uq_item_ratings_item_user"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    score: int = Field(ge=1, le=10)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)

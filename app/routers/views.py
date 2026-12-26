@@ -86,6 +86,7 @@ from app.services import (
     WikiAccessService,
     WikiIndexService,
 )
+from app.services.rating_service import RatingService
 from app.services.backup_service import IMPORTABLE_FIELDS
 from app.services.i18n_service import LOCALE_COOKIE_NAME
 
@@ -382,6 +383,8 @@ async def _base_context(
             and current_user.can_access_plugin(dom)
         ),
         "has_lending": lambda dom: get_plugin_loader_service().has_lending(dom),
+        "has_rating": lambda dom: get_plugin_loader_service().has_rating(dom),
+        "rating_max": lambda dom: get_plugin_loader_service().get_rating_max(dom),
         "plugin_badge_url": lambda dom, val: get_plugin_loader_service().get_badge_url(dom, val),
         "loaded_plugins": [
             p
@@ -1534,6 +1537,16 @@ async def inventory_master_view(
         ams_queue_rows=ams_queue_rows,
         ams_pending_events=ams_pending_events,
         ams_filament_spools=ams_filament_spools,
+        item_ratings_map=(
+            await RatingService.get_summaries_for_items(
+                session,
+                [s.item.id for s in items],
+                user_id=current_user.id,
+                default_max=get_plugin_loader_service().get_rating_max(clean_domain),
+            )
+            if get_plugin_loader_service().has_rating(clean_domain)
+            else {}
+        ),
     )
     if is_htmx_swap:
         return templates.TemplateResponse(request, "partials/inventory_table.html", ctx)
@@ -3944,6 +3957,16 @@ async def _render_inventory_row_response(
             if row_domain == "filament"
             else {}
         ),
+        item_ratings_map=(
+            await RatingService.get_summaries_for_items(
+                session,
+                [item_id],
+                user_id=current_user.id,
+                default_max=get_plugin_loader_service().get_rating_max(row_domain),
+            )
+            if get_plugin_loader_service().has_rating(row_domain)
+            else {}
+        ),
     )
     return templates.TemplateResponse(request, "partials/inventory_item_row.html", ctx)
 
@@ -4044,6 +4067,16 @@ async def _render_item_drawer_response(
         item=summary.item,
         item_plugin=drawer_plugin,
         item_form_fields=drawer_form_fields,
+        item_rating_summary=(
+            await RatingService.get_summary(
+                session,
+                item_id,
+                user_id=current_user.id,
+                max_score=get_plugin_loader_service().get_rating_max(summary.item.plugin_type),
+            )
+            if get_plugin_loader_service().has_rating(summary.item.plugin_type)
+            else None
+        ),
         item_delete_impact=item_delete_impact,
         category_path=category_path,
         contextual_tools=contextual_tools,
@@ -4317,6 +4350,16 @@ async def item_detail_view(
             await _active_user_names(session)
             if (detail_plugin and detail_plugin.capabilities.lending)
             else {}
+        ),
+        item_rating_summary=(
+            await RatingService.get_summary(
+                session,
+                item_id,
+                user_id=current_user.id,
+                max_score=get_plugin_loader_service().get_rating_max(summary.item.plugin_type),
+            )
+            if get_plugin_loader_service().has_rating(summary.item.plugin_type)
+            else None
         ),
     )
     return templates.TemplateResponse(request, "item_detail.html", ctx)

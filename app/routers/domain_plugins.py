@@ -23,6 +23,7 @@ from app.services import (
 )
 from app.services.filament_service import FilamentService
 from app.services.lending_service import LendingError, LendingService
+from app.services.rating_service import RatingError, RatingService
 from app.services.literature_service import (
     LiteratureLendingService,
     LiteratureLookupService,
@@ -766,6 +767,50 @@ async def update_item_attribute_inline(
 
     if request.headers.get("HX-Request") == "true" and view_mode == "inventory_row":
         return await _render_inventory_row_response(request, session, current_user, item_id)
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/rate")
+async def rate_item_endpoint(
+    item_id: int,
+    request: Request,
+    score: int = Form(...),
+    view_mode: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> Response:
+    """Submit, update, or clear (score=0) the current user's community rating."""
+    item = await session.get(Item, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(status_code=403, detail="Plugin access denied")
+    try:
+        summary = await RatingService.rate_item(
+            session,
+            item_id=item_id,
+            user_id=current_user.id,
+            score=score,
+        )
+    except RatingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await session.commit()
+
+    if request.headers.get("HX-Request") == "true" and view_mode == "inventory_row":
+        return await _render_inventory_row_response(request, session, current_user, item_id)
+    if request.headers.get("HX-Request") == "true" and view_mode == "rating_widget":
+        from app.routers.views import _base_context, _resolve_view_locale, templates
+
+        await _resolve_view_locale(request, session, current_user)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            item=item,
+            item_rating_summary=summary,
+            rating_widget_full=True,
+        )
+        return templates.TemplateResponse(request, "partials/community_rating.html", ctx)
     return await _respond(request, session, current_user, item_id)
 
 

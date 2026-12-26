@@ -19,9 +19,10 @@ views:
     subtitle: greeting
     badges: [status, priority, rating, accent_color, reviewed_on, badge]
 actions:
-  item_row: [stock_adjust, detail, qr]
+  item_row: [rating, stock_adjust, detail, qr]
 capabilities:
   lending: true
+  rating: true
 # Tracking modes: count (default) | fill_level | capacity
 tracking:
   mode: capacity

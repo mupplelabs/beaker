@@ -132,6 +132,12 @@
     <td class="td-card-actions">
       <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: nowrap;">
         {% set _row_actions = selected_plugin.actions.item_row if (selected_plugin is defined and selected_plugin) else ("stock_adjust", "detail", "qr") %}
+      {% if has_rating(s.item.plugin_type) and ('rating' in _row_actions or (selected_plugin is defined and selected_plugin and selected_plugin.capabilities.rating)) %}
+        {% set rating_widget_full = false %}
+        {% set rating_hx_mode = "inventory_row" %}
+        {% set rating_hx_target = "#inv-item-row-" ~ s.item.id %}
+        {% include "partials/community_rating.html" %}
+      {% endif %}
       {% if 'stock_adjust' in _row_actions and can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
           {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
           <form
@@ -400,6 +406,12 @@
       {% endif %}
 
       {% set _row_actions = selected_plugin.actions.item_row if (selected_plugin is defined and selected_plugin) else ("stock_adjust", "detail", "qr") %}
+      {% if has_rating(s.item.plugin_type) and ('rating' in _row_actions or (selected_plugin is defined and selected_plugin and selected_plugin.capabilities.rating)) %}
+        {% set rating_widget_full = false %}
+        {% set rating_hx_mode = "inventory_row" %}
+        {% set rating_hx_target = "#inv-item-row-" ~ s.item.id %}
+        {% include "partials/community_rating.html" %}
+      {% endif %}
       {% if 'stock_adjust' in _row_actions and can('stock:adjust') and (s.stocks or s.unassigned_quantity > 0) %}
         {% set primary_loc_id = s.stocks[0][1].id if s.stocks else "" %}
         <form

@@ -22002,3 +22002,32 @@ body.kiosk-mode .assistant-chip {
   border-color: var(--ok, #22c55e);
   color: var(--ok, #22c55e);
 }
+
+/* Multi-user community rating (#63) */
+.community-rating-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.community-rating-widget.is-full {
+  gap: 10px;
+}
+
+.community-rating-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.community-rating-meta {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-bright);
+}
+
+.community-rating-count {
+  font-weight: 400;
+  color: var(--text-secondary);
+}

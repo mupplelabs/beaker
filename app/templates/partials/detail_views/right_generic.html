@@ -44,6 +44,17 @@
   </div>
 {% endif %}
 
+<!-- Card 2b: Community Rating (when capabilities.rating is enabled) -->
+{% if has_rating(item.plugin_type) %}
+  <div class="panel" data-testid="generic-rating-card" style="margin-bottom: 20px;">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("rating.community_title") }}</h2>
+    {% set rating_widget_full = true %}
+    {% set rating_hx_mode = "rating_widget" %}
+    {% set rating_hx_target = "#community-rating-" ~ item.id %}
+    {% include "partials/community_rating.html" %}
+  </div>
+{% endif %}
+
 <!-- Card 3: Storage Location & Stock -->
 {% include "partials/detail_views/_stock_locations_card.html" %}
 

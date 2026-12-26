@@ -1,0 +1,45 @@
+{% set _r_item = item if (item is defined and item) else s.item %}
+{% set _r_sum = item_rating_summary if (item_rating_summary is defined and item_rating_summary) else (item_ratings_map.get(_r_item.id) if (item_ratings_map is defined and item_ratings_map) else none) %}
+{% set _r_max = (_r_sum.max if _r_sum else rating_max(_r_item.plugin_type)) | int %}
+{% set _r_avg = _r_sum.avg if _r_sum else none %}
+{% set _r_cnt = _r_sum.count if _r_sum else 0 %}
+{% set _r_user = _r_sum.user_score if _r_sum else none %}
+{% set _r_full = rating_widget_full if (rating_widget_full is defined and rating_widget_full) else false %}
+{% set _r_mode = rating_hx_mode if (rating_hx_mode is defined and rating_hx_mode) else ('rating_widget' if _r_full else 'inventory_row') %}
+{% set _r_target = rating_hx_target if (rating_hx_target is defined and rating_hx_target) else ('#community-rating-' ~ _r_item.id if _r_full else '#inv-item-row-' ~ _r_item.id) %}
+{% set _r_display = _r_user if _r_user is not none else ((_r_avg | round(0) | int) if _r_avg is not none else 0) %}
+
+<div
+  id="community-rating-{{ _r_item.id }}"
+  class="community-rating-widget {{ 'is-full' if _r_full else 'is-compact' }}"
+  data-testid="community-rating-{{ _r_item.id }}"
+  @click.stop
+>
+  <div class="community-rating-stars" role="group" aria-label="{{ t('rating.community_title') }}">
+    {% for _i in range(1, _r_max + 1) %}
+      <button
+        type="button"
+        class="inline-rating-btn {{ 'is-filled' if _i <= _r_display else 'is-empty' }} {{ 'is-user-vote' if (_r_user is not none and _i <= _r_user) else '' }}"
+        hx-post="/items/{{ _r_item.id }}/rate"
+        hx-vals='{"score": "{{ 0 if (_r_user == _i) else _i }}", "view_mode": "{{ _r_mode }}"}'
+        hx-target="{{ _r_target }}"
+        hx-swap="outerHTML"
+        @click.stop
+        title="{{ t('rating.clear_vote') if (_r_user == _i) else (_i ~ '/' ~ _r_max) }}"
+        aria-label="{{ _i }}/{{ _r_max }}"
+      >{{ "★" if _i <= _r_display else "☆" }}</button>
+    {% endfor %}
+  </div>
+  <span class="mono community-rating-meta" data-testid="community-rating-meta-{{ _r_item.id }}">
+    {% if _r_avg is not none %}
+      {{ "%.1f" | format(_r_avg) }} <span class="community-rating-count">({{ _r_cnt }})</span>
+    {% else %}
+      <span class="community-rating-count">— (0)</span>
+    {% endif %}
+  </span>
+  {% if _r_full and _r_user is not none %}
+    <span class="badge mono" style="font-size: 0.72rem;" data-testid="community-rating-user-{{ _r_item.id }}">
+      {{ t("rating.your_vote", score=_r_user, max=_r_max) }}
+    </span>
+  {% endif %}
+</div>
