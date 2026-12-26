@@ -1,3 +1,4 @@
+{% from "partials/_attr_value.html" import render_attr_value with context %}
 <!-- Card 1: Technical Specifications (Generic Plugin Fallback) -->
 <div class="panel" data-testid="item-specs-card" style="margin-bottom: 20px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("item.specs_title") }}</h2>
@@ -11,11 +12,7 @@
           <div class="specs-kv-item">
             <dt>{{ _f.label }}</dt>
             <dd class="{{ 'mono' if _f.type in ('number', 'float', 'integer', 'int') else '' }}">
-              {% if _f.type == 'url' %}
-                <a href="{{ _val }}" target="_blank" rel="noopener noreferrer">{{ _val }}</a>
-              {% else %}
-                {{ _val }}{% if _f.unit %} {{ _f.unit }}{% endif %}
-              {% endif %}
+              {{ render_attr_value(_val, _f.type, unit=_f.unit, domain=item.plugin_type, max_val=_f.max | default(5)) }}
             </dd>
           </div>
         {% endif %}
@@ -44,6 +41,17 @@
     <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("lending.section_title") }}</h2>
     {% set _lending_full_page = true %}
     {% include "partials/lending_controls.html" %}
+  </div>
+{% endif %}
+
+<!-- Card 2b: Community Rating (when capabilities.rating is enabled) -->
+{% if has_rating(item.plugin_type) %}
+  <div class="panel" data-testid="generic-rating-card" style="margin-bottom: 20px;">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">{{ t("rating.community_title") }}</h2>
+    {% set rating_widget_full = true %}
+    {% set rating_hx_mode = "rating_widget" %}
+    {% set rating_hx_target = "#community-rating-" ~ item.id %}
+    {% include "partials/community_rating.html" %}
   </div>
 {% endif %}
 

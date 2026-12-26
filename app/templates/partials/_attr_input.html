@@ -1,0 +1,84 @@
+{% macro render_attr_input(attr_type="string", value="", id="", name="", options=(), placeholder="", max_val=5, label="", disabled_expr="", x_name_expr="", x_model_expr="") -%}
+  {%- set _t = (attr_type or "string") | lower -%}
+  {%- set _cur = value if value is not none else "" -%}
+  {%- if _t in ("enum", "svg_badge") and options -%}
+    <select
+      id="{{ id }}"
+      name="{{ name }}"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      data-attr-type="{{ _t }}"
+    >
+      <option value="">—</option>
+      {% for _opt in options %}
+        <option value="{{ _opt }}" {% if (_cur | string) == (_opt | string) %}selected{% endif %}>{{ _opt }}</option>
+      {% endfor %}
+    </select>
+  {%- elif _t in ("boolean", "bool") -%}
+    <select
+      id="{{ id }}"
+      name="{{ name }}"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      data-attr-type="boolean"
+    >
+      <option value="">—</option>
+      <option value="true" {% if _cur in (true, "true", "True") %}selected{% endif %}>Yes / Ja</option>
+      <option value="false" {% if _cur in (false, "false", "False") %}selected{% endif %}>No / Nein</option>
+    </select>
+  {%- elif _t == "rating" -%}
+    {%- set _max_r = (max_val | int) if max_val else 5 -%}
+    {%- set _cur_s = (_cur | string) | trim -%}
+    <select
+      id="{{ id }}"
+      name="{{ name }}"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      data-attr-type="rating"
+    >
+      <option value="">—</option>
+      {% for _r in range(_max_r, 0, -1) %}
+        <option value="{{ _r }}" {% if _cur_s == (_r | string) %}selected{% endif %}>
+          {{ "★" * _r }}{{ "☆" * (_max_r - _r) }} ({{ _r }}/{{ _max_r }})
+        </option>
+      {% endfor %}
+    </select>
+  {%- elif _t == "color" -%}
+    {% set cp_mode = "input" %}
+    {% set cp_input_id = id %}
+    {% set cp_input_name = name %}
+    {% set cp_initial_hex = (_cur | string) | trim %}
+    {% set cp_x_model = x_model_expr %}
+    {% set cp_x_name = x_name_expr %}
+    {% set cp_disabled = disabled_expr %}
+    {% set cp_placeholder = placeholder or "#RRGGBB" %}
+    {% set cp_label = label %}
+    {% include "partials/_color_picker.html" %}
+  {%- elif _t == "date" -%}
+    <input
+      type="date"
+      id="{{ id }}"
+      name="{{ name }}"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      value="{{ _cur }}"
+      data-attr-type="date"
+    >
+  {%- else -%}
+    <input
+      type="{{ 'number' if _t in ('number', 'float', 'integer', 'int') else ('url' if _t == 'url' else 'text') }}"
+      id="{{ id }}"
+      name="{{ name }}"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      value="{{ _cur }}"
+      placeholder="{{ placeholder }}"
+      data-attr-type="{{ _t }}"
+    >
+  {%- endif -%}
+{%- endmacro %}

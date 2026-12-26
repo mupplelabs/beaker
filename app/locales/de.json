@@ -1052,6 +1052,13 @@
     "event_lent_to": "Verliehen an {name}",
     "event_returned_from": "Zurückgegeben von {name}"
   },
+  "rating": {
+    "community_title": "Bewertungen",
+    "your_vote": "Deine Bewertung: {score}/{max}",
+    "no_votes": "Noch keine Bewertungen",
+    "votes_count": "{count} Stimme(n)",
+    "clear_vote": "Bewertung zurücksetzen"
+  },
   "restock": {
     "heading": "Nachbestell- & Einkaufsliste",
     "subheading": "Bauteile am/unter dem Mindestbestand oder mit aktivem Bestellvermerk.",

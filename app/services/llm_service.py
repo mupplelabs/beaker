@@ -734,17 +734,24 @@ def _attr_to_gemini_prop(attr: Any) -> dict[str, Any]:
     """Map a PluginAttributeDef to a Gemini OpenAPI schema property."""
     atype = (getattr(attr, "attr_type", "string") or "string").strip().lower()
     desc_parts: list[str] = []
+    if atype == "rating":
+        max_r = getattr(attr, "max_rating", 5) or 5
+        desc_parts.append(f"Integer rating from 1 to {max_r}")
+    elif atype == "color":
+        desc_parts.append("Hex color code (e.g. #RRGGBB)")
+    elif atype == "date":
+        desc_parts.append("ISO-8601 date (YYYY-MM-DD)")
     if getattr(attr, "unit", ""):
         desc_parts.append(f"Unit: {attr.unit}")
     if getattr(attr, "example", ""):
         desc_parts.append(f"Example: {attr.example}")
     desc = "; ".join(desc_parts)
 
-    if atype in ("number", "float", "integer", "int"):
-        prop: dict[str, Any] = {"type": "INTEGER" if atype in ("integer", "int") else "NUMBER"}
+    if atype in ("number", "float", "integer", "int", "rating"):
+        prop: dict[str, Any] = {"type": "INTEGER" if atype in ("integer", "int", "rating") else "NUMBER"}
     elif atype in ("boolean", "bool"):
         prop = {"type": "BOOLEAN"}
-    elif atype == "enum" and getattr(attr, "options", ()):
+    elif atype in ("enum", "svg_badge") and getattr(attr, "options", ()):
         prop = {"type": "STRING", "enum": list(attr.options)}
     else:
         prop = {"type": "STRING"}
@@ -757,19 +764,26 @@ def _attr_to_openai_prop(attr: Any) -> dict[str, Any]:
     """Map a PluginAttributeDef to an OpenAI JSON Schema property."""
     atype = (getattr(attr, "attr_type", "string") or "string").strip().lower()
     desc_parts: list[str] = []
+    if atype == "rating":
+        max_r = getattr(attr, "max_rating", 5) or 5
+        desc_parts.append(f"Integer rating from 1 to {max_r}")
+    elif atype == "color":
+        desc_parts.append("Hex color code (e.g. #RRGGBB)")
+    elif atype == "date":
+        desc_parts.append("ISO-8601 date (YYYY-MM-DD)")
     if getattr(attr, "unit", ""):
         desc_parts.append(f"Unit: {attr.unit}")
     if getattr(attr, "example", ""):
         desc_parts.append(f"Example: {attr.example}")
     desc = "; ".join(desc_parts)
 
-    if atype in ("integer", "int"):
+    if atype in ("integer", "int", "rating"):
         prop: dict[str, Any] = {"type": ["integer", "null"]}
     elif atype in ("number", "float"):
         prop = {"type": ["number", "null"]}
     elif atype in ("boolean", "bool"):
         prop = {"type": ["boolean", "null"]}
-    elif atype == "enum" and getattr(attr, "options", ()):
+    elif atype in ("enum", "svg_badge") and getattr(attr, "options", ()):
         prop = {"type": ["string", "null"], "enum": list(attr.options) + [None]}
     else:
         prop = {"type": ["string", "null"]}

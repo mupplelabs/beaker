@@ -54,15 +54,18 @@
       type="text"
       id="{{ _cp_id }}"
       name="{{ _cp_name }}"
+      {% if cp_x_name is defined and cp_x_name %}:name="{{ cp_x_name }}"{% endif %}
+      {% if cp_disabled is defined and cp_disabled %}:disabled="{{ cp_disabled }}"{% endif %}
+      data-attr-type="color"
       class="mono fcp-hex-field"
       x-model="hexInput"
       @input="onHexInput($event.target.value)"
       @blur="onHexBlur()"
-      placeholder="#RRGGBB"
+      placeholder="{{ cp_placeholder | default('#RRGGBB') }}"
       maxlength="7"
       autocomplete="off"
       spellcheck="false"
-      aria-label="{{ t('plugins.filament.attributes.color_hex') }}"
+      aria-label="{{ (cp_label | default('')) or t('plugins.filament.attributes.color_hex') }}"
     >
   </div>
   {% endif %}

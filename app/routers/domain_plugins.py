@@ -14,14 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import Item, ItemPreviewMode, ItemStock, StockTransaction, StorageLocation, TransactionReason, utcnow
-from app.routers.views import _render_item_drawer_response
+from app.routers.views import _render_inventory_row_response, _render_item_drawer_response
 from app.services import (
     CurrentUserContext,
     enforce_plugin_write_access,
+    get_current_user,
     require_permission,
 )
 from app.services.filament_service import FilamentService
 from app.services.lending_service import LendingError, LendingService
+from app.services.rating_service import RatingError, RatingService
 from app.services.literature_service import (
     LiteratureLendingService,
     LiteratureLookupService,
@@ -690,3 +692,143 @@ async def literature_assign_or_move_location(
     await InventoryService.recalculate_restock_flag(session, item)
     await session.commit()
     return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/attributes/{attr_key}")
+async def update_item_attribute_inline(
+    item_id: int,
+    attr_key: str,
+    request: Request,
+    value: str = Form(default=""),
+    view_mode: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:edit")),
+) -> Response:
+    """Inline-update a single manifest-declared item attribute (e.g. rating, enum, boolean)."""
+    item = await session.get(Item, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+
+    plugin = get_plugin_loader_service().get_plugin(item.plugin_type)
+    attr_def = (
+        next((a for a in plugin.attributes if a.key == attr_key), None)
+        if plugin is not None
+        else None
+    )
+    if attr_def is None:
+        raise HTTPException(status_code=404, detail="Attribute not found")
+
+    raw_val = value.strip()
+    attrs = dict(item.attributes or {})
+    if raw_val == "":
+        attrs.pop(attr_key, None)
+    else:
+        atype = attr_def.attr_type
+        if atype == "rating":
+            try:
+                parsed = int(raw_val)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Rating must be an integer") from exc
+            if parsed < 1 or parsed > attr_def.max_rating:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Rating must be between 1 and {attr_def.max_rating}",
+                )
+            attrs[attr_key] = parsed
+        elif atype in ("enum", "svg_badge") and attr_def.options:
+            if raw_val not in attr_def.options:
+                raise HTTPException(status_code=422, detail="Invalid option")
+            attrs[attr_key] = raw_val
+        elif atype in ("boolean", "bool"):
+            low = raw_val.lower()
+            if low in ("true", "1", "yes", "ja"):
+                attrs[attr_key] = True
+            elif low in ("false", "0", "no", "nein"):
+                attrs[attr_key] = False
+            else:
+                raise HTTPException(status_code=422, detail="Invalid boolean value")
+        elif atype in ("integer", "int"):
+            try:
+                attrs[attr_key] = int(raw_val)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Value must be an integer") from exc
+        elif atype in ("number", "float"):
+            try:
+                attrs[attr_key] = float(raw_val)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="Value must be a number") from exc
+        else:
+            attrs[attr_key] = raw_val
+
+    item.attributes = attrs
+    item.updated_at = utcnow()
+    await session.commit()
+
+    if request.headers.get("HX-Request") == "true" and view_mode == "inventory_row":
+        return await _render_inventory_row_response(request, session, current_user, item_id)
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.post("/items/{item_id}/rate")
+async def rate_item_endpoint(
+    item_id: int,
+    request: Request,
+    score: int = Form(...),
+    view_mode: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> Response:
+    """Submit, update, or clear (score=0) the current user's community rating."""
+    item = await session.get(Item, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(status_code=403, detail="Plugin access denied")
+    try:
+        summary = await RatingService.rate_item(
+            session,
+            item_id=item_id,
+            user_id=current_user.id,
+            score=score,
+        )
+    except RatingError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await session.commit()
+
+    if request.headers.get("HX-Request") == "true" and view_mode == "inventory_row":
+        return await _render_inventory_row_response(request, session, current_user, item_id)
+    if request.headers.get("HX-Request") == "true" and view_mode == "rating_widget":
+        from app.routers.views import _base_context, _resolve_view_locale, templates
+
+        await _resolve_view_locale(request, session, current_user)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            item=item,
+            item_rating_summary=summary,
+            rating_widget_full=True,
+        )
+        return templates.TemplateResponse(request, "partials/community_rating.html", ctx)
+    return await _respond(request, session, current_user, item_id)
+
+
+@router.get("/api/plugins/{domain}/badges/{badge_name}")
+async def get_plugin_badge_svg(
+    domain: str,
+    badge_name: str,
+    _current_user: CurrentUserContext = Depends(get_current_user),
+) -> Response:
+    """Serve a plugin-local SVG badge asset safely."""
+    badge_file = get_plugin_loader_service().resolve_badge_file(domain, badge_name)
+    if badge_file is None:
+        raise HTTPException(status_code=404, detail="Badge not found")
+    return Response(
+        content=badge_file.read_bytes(),
+        media_type="image/svg+xml",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "public, max-age=3600",
+        },
+    )

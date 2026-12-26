@@ -1,0 +1,40 @@
+{% macro render_attr_value(val, attr_type="string", unit="", domain="", max_val=5, compact=false) -%}
+  {%- set _t = (attr_type or "string") | lower -%}
+  {%- set _s = (val | string) | trim -%}
+  {%- if _t == "color" -%}
+    <span class="attr-color-val" data-attr-type="color">
+      <span class="color-dot" style="background: {{ _s }};" aria-hidden="true"></span>
+      <span class="mono">{{ _s }}</span>
+    </span>
+  {%- elif _t == "rating" -%}
+    {%- set _max = (max_val | int) if max_val else 5 -%}
+    {%- set _num_raw = _s | float -%}
+    {%- set _num = _num_raw | round(0) | int -%}
+    {%- set _clamped = [0, [_max, _num] | min] | max -%}
+    <span class="attr-rating-stars" data-attr-type="rating" aria-label="{{ _clamped }}/{{ _max }}" title="{{ _clamped }}/{{ _max }}">
+      {%- for _i in range(1, _max + 1) -%}
+        <span class="attr-rating-star {{ 'is-filled' if _i <= _clamped else 'is-empty' }}" aria-hidden="true">{{ "★" if _i <= _clamped else "☆" }}</span>
+      {%- endfor -%}
+      {%- if not compact %} <span class="mono attr-rating-num">({{ _clamped }}/{{ _max }})</span>{% endif -%}
+    </span>
+  {%- elif _t == "date" -%}
+    <time datetime="{{ _s }}" class="mono attr-date-badge" data-attr-type="date">{{ _s }}</time>
+  {%- elif _t == "svg_badge" -%}
+    {%- set _badge_url = plugin_badge_url(domain, _s) if (domain and plugin_badge_url is defined) else none -%}
+    <span class="svg-badge-pill" data-attr-type="svg_badge">
+      {%- if _badge_url -%}
+        <img src="{{ _badge_url }}" alt="" class="svg-badge-img" loading="lazy">
+      {%- else -%}
+        <svg class="svg-badge-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="2" width="12" height="12" rx="2.5"></rect>
+          <path d="M5 8h6M8 5v6"></path>
+        </svg>
+      {%- endif -%}
+      <span class="mono">{{ _s }}</span>
+    </span>
+  {%- elif _t == "url" -%}
+    <a href="{{ _s }}" target="_blank" rel="noopener noreferrer">{{ _s }}</a>
+  {%- else -%}
+    {{ _s }}{% if unit %} {{ unit }}{% endif %}
+  {%- endif -%}
+{%- endmacro %}

@@ -1,3 +1,4 @@
+{% from "partials/_attr_value.html" import render_attr_value with context %}
 {% set attrs = item.attributes or {} %}
 {% set fp_img = fp_resolved.get("image_url", "") if (fp_resolved is defined and fp_resolved) else "" %}
 {% set fp_id_resolved = fp_resolved.get("id", "") if (fp_resolved is defined and fp_resolved) else "" %}
@@ -231,6 +232,14 @@
       {% endif %}
       {% if has_lending(item.plugin_type) %}
         {% include "partials/lending_controls.html" %}
+      {% endif %}
+      {% if has_rating(item.plugin_type) %}
+        <div class="drawer-rating-bar" style="margin-top: 8px;">
+          {% set rating_widget_full = true %}
+          {% set rating_hx_mode = "rating_widget" %}
+          {% set rating_hx_target = "#community-rating-" ~ item.id %}
+          {% include "partials/community_rating.html" %}
+        </div>
       {% endif %}
 
       <!-- 3. Highlighted Storage Location Card with Hierarchy Path & Pick-by-Light -->
@@ -503,7 +512,12 @@
               <div class="drawer-spec-cell">
                 <div class="drawer-spec-label">{{ _f.label }}</div>
                 <div class="drawer-spec-value" title="{{ attrs.get(_f.key) or '—' }}">
-                  {{ attrs.get(_f.key) if (attrs.get(_f.key) is not none and (attrs.get(_f.key) | string) | trim != '') else "—" }}{% if attrs.get(_f.key) and _f.unit %} {{ _f.unit }}{% endif %}
+                  {% set _dval = attrs.get(_f.key) %}
+                  {% if _dval is not none and (_dval | string) | trim != '' %}
+                    {{ render_attr_value(_dval, _f.type, unit=_f.unit, domain=item.plugin_type, max_val=_f.max | default(5)) }}
+                  {% else %}
+                    —
+                  {% endif %}
                 </div>
               </div>
             {% endfor %}

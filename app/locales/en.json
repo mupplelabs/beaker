@@ -1052,6 +1052,13 @@
     "event_lent_to": "Lent to {name}",
     "event_returned_from": "Returned from {name}"
   },
+  "rating": {
+    "community_title": "Community Rating",
+    "your_vote": "Your rating: {score}/{max}",
+    "no_votes": "No ratings yet",
+    "votes_count": "{count} vote(s)",
+    "clear_vote": "Clear my rating"
+  },
   "restock": {
     "heading": "Restock & Shopping List",
     "subheading": "Items at or below minimum stock threshold or marked for reorder.",

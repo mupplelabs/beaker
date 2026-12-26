@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
+VALID_COVER_ASPECTS: tuple[str, ...] = ("landscape", "portrait", "square")
+VALID_SWATCH_SIZES: tuple[str, ...] = ("sm", "md", "lg")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
@@ -34,12 +36,23 @@ class PluginAttributeDef:
     options: tuple[str, ...] = field(default_factory=tuple)
     unit: str = ""
     placeholder: str = ""
+    max_rating: int = 5
+    inline_edit: bool = False
+    table_column: bool = False
 
 
 @dataclass(frozen=True)
 class PluginCardConfig:
     subtitle: str | None = None
     badges: tuple[str, ...] = field(default_factory=tuple)
+    cover_aspect: str = "landscape"
+
+
+@dataclass(frozen=True)
+class PluginTableConfig:
+    swatch_attr: str | None = None
+    swatch_size: str = "md"
+    subline_attrs: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -47,6 +60,7 @@ class PluginViewsConfig:
     enabled: tuple[str, ...] = ("list",)
     default: str = "list"
     card: PluginCardConfig = field(default_factory=PluginCardConfig)
+    table: PluginTableConfig = field(default_factory=PluginTableConfig)
 
 
 @dataclass(frozen=True)
@@ -67,6 +81,8 @@ class PluginCaptureConfig:
 @dataclass(frozen=True)
 class PluginCapabilitiesConfig:
     lending: bool = False
+    rating: bool = False
+    rating_max: int = 5
 
 
 @dataclass(frozen=True)
@@ -144,6 +160,10 @@ class PluginManifest:
     def tools_dir(self) -> Path:
         return self.plugin_dir / "tools"
 
+    @property
+    def badges_dir(self) -> Path:
+        return self.plugin_dir / "badges"
+
 
 class PluginLoaderService:
     """Discovers declarative domain plugins under plugins/<domain>/ and data/custom_plugins/<domain>/."""
@@ -196,10 +216,15 @@ class PluginLoaderService:
                         if isinstance(options_raw, list)
                         else ()
                     )
+                    try:
+                        raw_max = int(entry.get("max", 5) or 5)
+                    except (TypeError, ValueError):
+                        raw_max = 5
+                    max_rating = max(1, min(10, raw_max))
                     attrs.append(
                         PluginAttributeDef(
                             key=key,
-                            attr_type=str(entry.get("type") or "string").strip(),
+                            attr_type=str(entry.get("type") or "string").strip().lower(),
                             label_key=str(entry["label_key"]).strip()
                             if entry.get("label_key")
                             else f"plugins.{domain}.attributes.{key}",
@@ -209,6 +234,9 @@ class PluginLoaderService:
                             options=options_tuple,
                             unit=str(entry.get("unit") or "").strip(),
                             placeholder=str(entry.get("placeholder") or "").strip(),
+                            max_rating=max_rating,
+                            inline_edit=bool(entry.get("inline_edit", False)),
+                            table_column=bool(entry.get("table_column", False)),
                         )
                     )
 
@@ -243,10 +271,36 @@ class PluginLoaderService:
                 if isinstance(badges_raw, list)
                 else ()
             )
+            cover_aspect = str(card_raw.get("cover_aspect") or "landscape").strip().lower()
+            if cover_aspect not in VALID_COVER_ASPECTS:
+                cover_aspect = "landscape"
+
+            table_raw = views_raw.get("table") if isinstance(views_raw.get("table"), dict) else {}
+            swatch_raw = table_raw.get("swatch_attr")
+            swatch_attr = str(swatch_raw).strip() if swatch_raw else None
+            swatch_size = str(table_raw.get("swatch_size") or "md").strip().lower()
+            if swatch_size not in VALID_SWATCH_SIZES:
+                swatch_size = "md"
+            subline_raw = table_raw.get("subline_attrs") or []
+            subline_tuple = (
+                tuple(str(s).strip() for s in subline_raw if str(s).strip())
+                if isinstance(subline_raw, list)
+                else ()
+            )
+
             views_cfg = PluginViewsConfig(
                 enabled=tuple(enabled_list),
                 default=default_view,
-                card=PluginCardConfig(subtitle=subtitle, badges=badges_tuple),
+                card=PluginCardConfig(
+                    subtitle=subtitle,
+                    badges=badges_tuple,
+                    cover_aspect=cover_aspect,
+                ),
+                table=PluginTableConfig(
+                    swatch_attr=swatch_attr,
+                    swatch_size=swatch_size,
+                    subline_attrs=subline_tuple,
+                ),
             )
 
             # Parse optional actions configuration
@@ -283,8 +337,24 @@ class PluginLoaderService:
 
             # Parse optional capabilities configuration
             caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+            rating_raw = caps_raw.get("rating")
+            if isinstance(rating_raw, dict):
+                rating_enabled = bool(rating_raw.get("enabled", True))
+                try:
+                    raw_rmax = int(rating_raw.get("max", 5) or 5)
+                except (TypeError, ValueError):
+                    raw_rmax = 5
+            else:
+                rating_enabled = bool(rating_raw)
+                try:
+                    raw_rmax = int(caps_raw.get("rating_max", 5) or 5)
+                except (TypeError, ValueError):
+                    raw_rmax = 5
+            rating_max = max(1, min(10, raw_rmax))
             caps_cfg = PluginCapabilitiesConfig(
                 lending=bool(caps_raw.get("lending", False)),
+                rating=rating_enabled,
+                rating_max=rating_max,
             )
 
             # Parse optional tracking configuration
@@ -459,6 +529,18 @@ class PluginLoaderService:
         plugin = self.get_plugin(domain)
         return bool(plugin and plugin.capabilities.lending)
 
+    def has_rating(self, domain: str) -> bool:
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return False
+        return bool(plugin.capabilities.rating) or ("rating" in plugin.actions.item_row)
+
+    def get_rating_max(self, domain: str) -> int:
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return 5
+        return int(plugin.capabilities.rating_max)
+
     @staticmethod
     def _translate_with_fallback(
         t: Any,
@@ -584,6 +666,7 @@ class PluginLoaderService:
                     "options": list(attr.options),
                     "unit": attr.unit,
                     "placeholder": attr.placeholder or attr.example,
+                    "max": attr.max_rating,
                 }
             )
         return fields
@@ -608,11 +691,44 @@ class PluginLoaderService:
                     "label": lbl,
                     "type": attr.attr_type,
                     "unit": attr.unit,
+                    "max": attr.max_rating,
+                    "inline_edit": attr.inline_edit,
+                    "table_column": attr.table_column,
+                    "options": list(attr.options),
                     "is_footprint": attr.attr_type == "footprint"
                     or attr.key in ("package", "footprint"),
                 }
             )
         return cols
+
+    def resolve_badge_file(self, domain: str, badge_name: str) -> Path | None:
+        """Resolve a safe plugin-local SVG badge file under plugins/<domain>/badges/."""
+        plugin = self.get_plugin(domain)
+        if plugin is None or not badge_name:
+            return None
+        raw = str(badge_name).strip()
+        if raw.lower().endswith(".svg"):
+            raw = raw[:-4]
+        if not raw or "/" in raw or "\\" in raw or ".." in raw:
+            return None
+        safe_slug = "".join(ch for ch in raw if ch.isalnum() or ch in ("-", "_", "."))
+        if not safe_slug or safe_slug != raw:
+            return None
+        badges_root = plugin.badges_dir.resolve()
+        if not badges_root.is_dir():
+            return None
+        for candidate_name in (f"{safe_slug}.svg", f"{safe_slug.lower()}.svg"):
+            candidate = (badges_root / candidate_name).resolve()
+            if candidate.is_relative_to(badges_root) and candidate.is_file():
+                return candidate
+        return None
+
+    def get_badge_url(self, domain: str, badge_name: str) -> str | None:
+        """Return the API URL for a plugin-local SVG badge if it exists."""
+        resolved = self.resolve_badge_file(domain, badge_name)
+        if resolved is None:
+            return None
+        return f"/api/plugins/{domain}/badges/{resolved.stem}"
 
     def load_prompt_template(self, domain: str = "electronics") -> str | None:
         plugin = self.get_plugin(domain)
