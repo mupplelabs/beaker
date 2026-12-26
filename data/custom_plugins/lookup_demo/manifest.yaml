@@ -25,13 +25,13 @@ lookup:
     timeout_s: 15.0
     result_path: "product"
     mapping:
-      name: "product_name"
-      description: "generic_name"
-      image_url: "image_front_url"
+      name: "product_name|product_name_en|product_name_de|abbreviated_product_name|brands"
+      description: "generic_name|generic_name_en|categories"
+      image_url: "image_front_url|image_url"
       category_slug: "=lookup_demo.pantry"
       suggested_unit: "=pcs"
       attributes:
-        ean: "code"
+        ean: "code|_id"
         brand: "brands"
         pack_size: "quantity"
         nutriscore: "nutriscore_grade"

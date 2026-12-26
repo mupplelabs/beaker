@@ -8352,6 +8352,14 @@ document.addEventListener("alpine:init", () => {
             nameEl.value = data.name || code;
             nameEl.dispatchEvent(new Event("input", { bubbles: true }));
           }
+          const catEl = document.getElementById("manual-item-category");
+          if (catEl) {
+            if (Array.isArray(data.category_path) && data.category_path.length > 0) {
+              catEl.value = data.category_path.join(" > ");
+            } else if (data.category_slug) {
+              catEl.value = String(data.category_slug).split(".").pop() || "";
+            }
+          }
           const qtyEl = document.getElementById("manual-item-qty");
           if (qtyEl && data.detected_quantity) {
             qtyEl.value = String(data.detected_quantity);
@@ -8366,12 +8374,13 @@ document.addEventListener("alpine:init", () => {
           }
           for (const [k, v] of Object.entries(attrs)) {
             if (v === null || v === undefined) continue;
-            const input = form.querySelector(`[name="attr_${CSS.escape(k)}"]`);
-            if (input) {
+            const inputs = form.querySelectorAll(`[name="attr_${CSS.escape(k)}"]`);
+            inputs.forEach((input) => {
+              if (input.disabled) return;
               input.value = String(v);
               input.dispatchEvent(new Event("input", { bubbles: true }));
               input.dispatchEvent(new Event("change", { bubbles: true }));
-            }
+            });
           }
         }
 

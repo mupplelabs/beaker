@@ -403,10 +403,20 @@ def _resolve_mapping_value(root: Any, expr: Any) -> Any:
         return expr
     if expr.startswith("="):
         return expr[1:]
-    val = _extract_dot_path(root, expr)
-    if isinstance(val, list):
-        return ", ".join(str(x) for x in val if x not in (None, ""))
-    return val
+    for candidate in expr.split("|"):
+        cand = candidate.strip()
+        if not cand:
+            continue
+        if cand.startswith("="):
+            return cand[1:]
+        val = _extract_dot_path(root, cand)
+        if isinstance(val, list):
+            joined = ", ".join(str(x) for x in val if x not in (None, ""))
+            if joined:
+                return joined
+        elif val not in (None, ""):
+            return val
+    return None
 
 
 async def _default_json_fetch(url: str, headers: dict[str, str], timeout_s: float) -> Any:
