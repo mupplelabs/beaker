@@ -443,3 +443,19 @@ PROVIDER = _ComicProvider()
     # Restore clean settings
     get_settings.cache_clear()
     get_plugin_loader_service().reload_plugins()
+
+
+def test_bundled_lookup_demo_plugin_loads_declaratively() -> None:
+    get_settings.cache_clear()
+    loader = get_plugin_loader_service()
+    loader.reload_plugins()
+    plugin = loader.get_plugin("lookup_demo")
+    assert plugin is not None
+    assert not (plugin.plugin_dir / "lookup.py").exists()
+    assert plugin.lookup.provider == "openfoodfacts_demo"
+    assert plugin.lookup.http_json is not None
+    assert "{query}" in plugin.lookup.http_json.url
+
+    provider = get_lookup_registry().get("openfoodfacts_demo")
+    assert provider is not None
+    assert provider.domains == ("lookup_demo",)
