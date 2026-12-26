@@ -96,6 +96,32 @@ _settings = get_settings()
 templates = Jinja2Templates(directory=str(_settings.repo_root / "app" / "templates"))
 
 
+def build_views_template_loader(plugins: list[Any] | None = None) -> jinja2.ChoiceLoader:
+    """Build a ChoiceLoader with core templates first and plugin_slots/<domain>/ overrides."""
+    core_loader = jinja2.FileSystemLoader(str(_settings.repo_root / "app" / "templates"))
+    if plugins is None:
+        plugins = get_plugin_loader_service().list_plugins()
+    slot_loaders: dict[str, jinja2.FileSystemLoader] = {}
+    for plugin in plugins:
+        t_dir = getattr(plugin, "templates_dir", None)
+        if t_dir is not None and t_dir.is_dir():
+            slot_loaders[plugin.name] = jinja2.FileSystemLoader(str(t_dir))
+    loaders: list[jinja2.BaseLoader] = [core_loader]
+    if slot_loaders:
+        loaders.append(jinja2.PrefixLoader({"plugin_slots": jinja2.PrefixLoader(slot_loaders)}))
+    return jinja2.ChoiceLoader(loaders)
+
+
+def refresh_plugin_template_loader(plugins: list[Any] | None = None) -> None:
+    """Refresh the Jinja2 ChoiceLoader for plugin template slots and clear template cache."""
+    templates.env.loader = build_views_template_loader(plugins)
+    if templates.env.cache is not None:
+        templates.env.cache.clear()
+
+
+refresh_plugin_template_loader()
+
+
 def _format_qty(val: float | int | None) -> str:
     if val is None:
         return "0"

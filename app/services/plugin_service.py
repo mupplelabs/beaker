@@ -219,6 +219,10 @@ class PluginManifest:
     def badges_dir(self) -> Path:
         return self.plugin_dir / "badges"
 
+    @property
+    def templates_dir(self) -> Path:
+        return self.plugin_dir / "templates"
+
 
 class PluginLoaderService:
     """Discovers declarative domain plugins under plugins/<domain>/ and data/custom_plugins/<domain>/."""
@@ -693,6 +697,13 @@ class PluginLoaderService:
             get_lookup_registry().sync_plugin_providers(self._plugins.values())
         except Exception as exc:
             logger.warning("Failed to sync plugin lookup providers: %s", exc)
+
+        try:
+            from app.routers.views import refresh_plugin_template_loader
+
+            refresh_plugin_template_loader(self.list_plugins())
+        except Exception as exc:
+            logger.debug("Skipped refreshing view template loader: %s", exc)
 
         return self.list_plugins()
 

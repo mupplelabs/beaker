@@ -3,6 +3,7 @@
 
 {% block content %}
 {% set attrs = item.attributes or {} %}
+{% set _slot_domain = (item.plugin_type or "generic") | lower %}
 {% set _detail_domain = item.plugin_type if item.plugin_type in ("electronics", "literature", "filament") else "generic" %}
 {% set _right_domain = item.plugin_type if item.plugin_type in ("literature", "filament") else "generic" %}
 {% set is_lit = (_detail_domain == "literature") %}
@@ -208,7 +209,7 @@
   <div class="split-layout">
     <!-- Left Column: Permanently visible domain visual anchor, tools & QR code -->
     <aside class="panel" id="item-detail-specs-card">
-      {% include "partials/detail_views/left_" ~ _detail_domain ~ ".html" %}
+      {% include ["plugin_slots/" ~ _slot_domain ~ "/left.html", "partials/detail_views/left_" ~ _detail_domain ~ ".html"] %}
 
       {% if contextual_tools is defined and contextual_tools %}
         <div class="wb-contextual-box" style="margin-bottom: 14px;" aria-label="{{ t('workbench.contextual_heading') }}">
@@ -275,7 +276,7 @@
             method="POST"
             enctype="multipart/form-data"
           >
-            {% include "partials/edit_forms/" ~ _edit_domain ~ ".html" %}
+            {% include ["plugin_slots/" ~ _slot_domain ~ "/edit.html", "partials/edit_forms/" ~ _edit_domain ~ ".html"] %}
 
             <div style="display: flex; justify-content: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap;">
               <button type="button" class="btn" @click="cancelDetailEdit()">
@@ -295,7 +296,7 @@
         x-show="!isEditing"
         {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
       >
-        {% include "partials/detail_views/right_" ~ _right_domain ~ ".html" %}
+        {% include ["plugin_slots/" ~ _slot_domain ~ "/right.html", "partials/detail_views/right_" ~ _right_domain ~ ".html"] %}
 
         <div class="panel">
           {% set new_wiki_query = "item_id=" ~ item.id %}

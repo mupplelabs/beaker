@@ -446,7 +446,32 @@ PROVIDER = _ComicProvider()
     get_plugin_loader_service().reload_plugins()
 
 
-def test_bundled_lookup_demo_plugin_loads_declaratively() -> None:
+def test_bundled_lookup_demo_plugin_loads_declaratively(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    demo_dir = data_dir / "custom_plugins" / "lookup_demo"
+    demo_dir.mkdir(parents=True, exist_ok=True)
+    (demo_dir / "manifest.yaml").write_text(
+        """name: lookup_demo
+version: "0.1.0"
+display_name: Lookup Demo
+icon: package
+default_unit: pcs
+lookup:
+  provider: openfoodfacts_demo
+  mode: barcode
+  http_json:
+    url: "https://world.openfoodfacts.org/api/v2/product/{query}.json"
+    timeout_seconds: 5
+    headers:
+      User-Agent: "BEAKER-Test/1.0"
+    mapping:
+      title: "product.product_name"
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
     get_settings.cache_clear()
     loader = get_plugin_loader_service()
     loader.reload_plugins()
@@ -460,6 +485,9 @@ def test_bundled_lookup_demo_plugin_loads_declaratively() -> None:
     provider = get_lookup_registry().get("openfoodfacts_demo")
     assert provider is not None
     assert provider.domains == ("lookup_demo",)
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    get_settings.cache_clear()
+    loader.reload_plugins()
 
 
 @pytest.mark.asyncio
