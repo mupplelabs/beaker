@@ -1,4 +1,4 @@
-{% if saved in ("hardware", "bambu", "bambu_synced", "ha", "ha_tested") %}
+{% if saved in ("hardware", "bambu", "bambu_synced", "bambu_profile_cache", "ha", "ha_tested") %}
   <div class="alert-banner alert-banner-emerald" role="status">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
       {{ icon("check", size=16) }}
@@ -7,6 +7,8 @@
           Bambu Lab AMS settings saved.
         {% elif saved == "bambu_synced" %}
           Bambu Lab AMS synchronized.
+        {% elif saved == "bambu_profile_cache" %}
+          BBL Filament Profile Cache updated.
         {% elif saved == "ha" %}
           Home Assistant integration settings saved.
         {% elif saved == "ha_tested" %}
@@ -217,6 +219,34 @@
             auto_create (Opt-in · Unverified Spool)
           </option>
         </select>
+      </div>
+    </div>
+
+    <div class="settings-row">
+      <div class="settings-row-info">
+        <span class="settings-row-title">BBL Filament Profile Cache</span>
+        {% if bambu_profile_cache_status is defined and bambu_profile_cache_status.exists %}
+          <p class="settings-row-desc mono" data-testid="bambu-profile-cache-status">
+            {{ bambu_profile_cache_status.count }} Profile · letzter Sync:
+            <time data-utc="{{ bambu_profile_cache_status.last_synced_at | utc_iso }}" datetime="{{ bambu_profile_cache_status.last_synced_at | utc_iso }}">{{ bambu_profile_cache_status.last_synced_at[:19] }} UTC</time>
+          </p>
+        {% else %}
+          <p class="settings-row-desc" data-testid="bambu-profile-cache-status">Noch nicht synchronisiert</p>
+        {% endif %}
+      </div>
+      <div class="settings-row-control">
+        <button
+          type="button"
+          id="bambu-profile-cache-update-btn"
+          class="btn btn-sm"
+          hx-post="/admin/integrations/bambu/profile-cache/update"
+          hx-target="#admin-pane-hardware"
+          hx-swap="innerHTML"
+          hx-disabled-elt="this"
+        >
+          {{ icon("refresh", size=15) }}
+          <span>Update</span>
+        </button>
       </div>
     </div>
 
