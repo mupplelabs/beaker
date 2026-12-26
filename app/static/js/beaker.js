@@ -8139,6 +8139,14 @@ document.addEventListener("alpine:init", () => {
       return this.currentCaptureConfig.barcode_target || "";
     },
 
+    get currentLookupProvider() {
+      return this.currentCaptureConfig.lookup_provider || "";
+    },
+
+    get currentLookupAuto() {
+      return Boolean(this.currentCaptureConfig.lookup_auto);
+    },
+
     isModeEnabled(mode) {
       const modes = this.currentCaptureConfig.modes;
       return Array.isArray(modes) ? modes.includes(mode) : mode !== "barcode";
@@ -8285,10 +8293,30 @@ document.addEventListener("alpine:init", () => {
     submitBarcodeCode() {
       const code = String(this.barcodeCode || "").trim();
       if (!code) return;
-      if (this.currentBarcodeTarget && this.isModeEnabled("manual")) {
+      if (this.currentLookupProvider && this.currentLookupAuto) {
+        this.submitBarcodeLookup();
+      } else if (this.currentBarcodeTarget && this.isModeEnabled("manual")) {
         this.applyBarcodeToTarget();
       } else {
         this.submitBarcodeToAi();
+      }
+    },
+
+    submitBarcodeLookup() {
+      const code = String(this.barcodeCode || "").trim();
+      if (!code || !this.currentLookupProvider) return;
+      const form = document.getElementById("capture-lookup-form");
+      if (!form) return;
+      const qInput = form.querySelector('input[name="query"]');
+      const pInput = form.querySelector('input[name="provider"]');
+      const dInput = form.querySelector('input[name="plugin_type"]');
+      if (qInput) qInput.value = code;
+      if (pInput) pInput.value = this.currentLookupProvider;
+      if (dInput) dInput.value = this.captureDomain;
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        form.submit();
       }
     },
 

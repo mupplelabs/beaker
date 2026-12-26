@@ -20,7 +20,9 @@
       _pl.name: {
         "modes": (_pl.capture.modes | list) if _pl.capture is defined else ["photo", "text", "manual"],
         "default": _pl.capture.default if _pl.capture is defined else "photo",
-        "barcode_target": _pl.capture.barcode_target if _pl.capture is defined else none
+        "barcode_target": _pl.capture.barcode_target if _pl.capture is defined else none,
+        "lookup_provider": _pl.lookup.provider if (_pl.lookup is defined and _pl.lookup) else none,
+        "lookup_auto": (_pl.lookup.auto_on_barcode | default(false)) if (_pl.lookup is defined and _pl.lookup) else false
       }
     }) %}
   {% endfor %}
@@ -672,8 +674,22 @@
         <div class="capture-inline-row" style="margin-top: 4px;">
           <button
             type="button"
-            id="capture-barcode-apply-btn"
+            id="capture-barcode-lookup-btn"
             class="btn btn-primary"
+            style="flex: 1;"
+            x-show="currentLookupProvider"
+            x-cloak
+            :disabled="!barcodeCode.trim() || aiJobRunning"
+            @click="submitBarcodeLookup()"
+          >
+            {{ icon("search", size=16) }}
+            <span>{{ t("capture.barcode_lookup_btn") }}</span>
+          </button>
+          <button
+            type="button"
+            id="capture-barcode-apply-btn"
+            class="btn"
+            :class="currentLookupProvider ? '' : 'btn-primary'"
             style="flex: 1;"
             x-show="currentBarcodeTarget && isModeEnabled('manual')"
             x-cloak
@@ -687,7 +703,7 @@
             type="button"
             id="capture-barcode-submit-btn"
             class="btn"
-            :class="(currentBarcodeTarget && isModeEnabled('manual')) ? '' : 'btn-primary'"
+            :class="(currentLookupProvider || (currentBarcodeTarget && isModeEnabled('manual'))) ? '' : 'btn-primary'"
             style="flex: 1;"
             x-show="!currentBarcodeTarget || isModeEnabled('text') || isModeEnabled('photo')"
             :disabled="!barcodeCode.trim() || aiJobRunning"
@@ -697,6 +713,22 @@
             <span>{{ t("capture.barcode_ai_btn") }}</span>
           </button>
         </div>
+        <form
+          id="capture-lookup-form"
+          action="/items/capture/lookup"
+          method="POST"
+          {% if in_capture_stage %}
+          hx-post="/items/capture/lookup"
+          hx-target="#capture-review-stage"
+          hx-swap="innerHTML"
+          {% endif %}
+          style="display: none;"
+        >
+          <input type="hidden" name="plugin_type" :value="captureDomain">
+          <input type="hidden" name="provider" :value="currentLookupProvider">
+          <input type="hidden" name="query" :value="barcodeCode">
+          <input type="hidden" name="storage_location_id" value="{{ eff_preselected_loc if eff_preselected_loc is not none else '' }}">
+        </form>
       </div>
     </div>
   </div>

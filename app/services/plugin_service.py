@@ -72,6 +72,16 @@ VALID_QUICK_FILTER_MATCH_MODES: tuple[str, ...] = ("token", "exact", "contains",
 
 
 @dataclass(frozen=True)
+class PluginLookupConfig:
+    provider: str | None = None
+    input_label: str = ""
+    input_label_key: str | None = None
+    placeholder: str = ""
+    placeholder_key: str | None = None
+    auto_on_barcode: bool = False
+
+
+@dataclass(frozen=True)
 class PluginCaptureConfig:
     modes: tuple[str, ...] = DEFAULT_CAPTURE_MODES
     default: str = "photo"
@@ -139,6 +149,7 @@ class PluginManifest:
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
+    lookup: PluginLookupConfig = field(default_factory=PluginLookupConfig)
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
@@ -335,6 +346,35 @@ class PluginLoaderService:
                 barcode_target=barcode_target,
             )
 
+            # Parse optional lookup configuration (top-level `lookup:` or `capture.lookup`)
+            lookup_raw_obj = raw.get("lookup")
+            if lookup_raw_obj is None:
+                lookup_raw_obj = capture_raw.get("lookup")
+            if isinstance(lookup_raw_obj, str):
+                lookup_provider_name = lookup_raw_obj.strip().lower() or None
+                lookup_cfg = PluginLookupConfig(provider=lookup_provider_name)
+            elif isinstance(lookup_raw_obj, dict):
+                l_prov_raw = lookup_raw_obj.get("provider")
+                l_prov = str(l_prov_raw).strip().lower() if l_prov_raw else None
+                lookup_cfg = PluginLookupConfig(
+                    provider=l_prov,
+                    input_label=str(lookup_raw_obj.get("input_label") or "").strip(),
+                    input_label_key=(
+                        str(lookup_raw_obj["input_label_key"]).strip()
+                        if lookup_raw_obj.get("input_label_key")
+                        else None
+                    ),
+                    placeholder=str(lookup_raw_obj.get("placeholder") or "").strip(),
+                    placeholder_key=(
+                        str(lookup_raw_obj["placeholder_key"]).strip()
+                        if lookup_raw_obj.get("placeholder_key")
+                        else None
+                    ),
+                    auto_on_barcode=bool(lookup_raw_obj.get("auto_on_barcode", False)),
+                )
+            else:
+                lookup_cfg = PluginLookupConfig()
+
             # Parse optional capabilities configuration
             caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
             rating_raw = caps_raw.get("rating")
@@ -492,6 +532,7 @@ class PluginLoaderService:
                 views=views_cfg,
                 actions=actions_cfg,
                 capture=capture_cfg,
+                lookup=lookup_cfg,
                 capabilities=caps_cfg,
                 tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,

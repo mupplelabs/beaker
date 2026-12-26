@@ -3138,6 +3138,99 @@ async def reanalyze_capture_with_ai_route(
     return RedirectResponse(url=f"/items/capture?job_id={job.job_id}", status_code=303)
 
 
+@router.post("/items/capture/lookup", response_class=HTMLResponse)
+async def capture_lookup_route(
+    request: Request,
+    query: str = Form(default=""),
+    provider: str = Form(default=""),
+    plugin_type: str = Form(default="electronics"),
+    storage_location_id: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> Response:
+    """Resolve a code/query via the unified LookupRegistry and render capture_review."""
+    from app.services.lookup_service import LookupProviderNotFoundError, get_lookup_registry
+
+    eff_plugin = _normalize_capture_domain(plugin_type)
+    await enforce_plugin_write_access(session, current_user, eff_plugin)
+    locale = await _resolve_view_locale(request, session, current_user)
+    t_fn = get_i18n_service().make_translator(locale)
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    loc_int = int(storage_location_id) if storage_location_id.strip().isdigit() else None
+    locations = await InventoryService.list_locations(session)
+    loc_crumbs = await InventoryService.build_location_breadcrumbs(session)
+    cat_paths = await InventoryService.build_category_paths(session, locale=locale)
+
+    plugin = get_plugin_loader_service().get_plugin(eff_plugin)
+    eff_provider = provider.strip().lower() or (
+        plugin.lookup.provider if plugin and plugin.lookup and plugin.lookup.provider else ""
+    )
+    clean_query = query.strip()
+
+    async def _render_error(msg: str) -> Response:
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            active_nav="capture",
+            capture_domain=eff_plugin,
+            capture_error=msg,
+            locations=locations,
+            loc_crumbs=loc_crumbs,
+            cat_paths=cat_paths,
+            preselected_location_id=loc_int,
+        )
+        tpl = "partials/capture_review.html" if is_htmx else "capture.html"
+        return templates.TemplateResponse(request, tpl, ctx)
+
+    if not clean_query:
+        return await _render_error(t_fn("capture.error_empty_input"))
+    if not eff_provider:
+        return await _render_error(t_fn("capture.lookup_no_provider"))
+
+    registry = get_lookup_registry()
+    try:
+        result = await registry.lookup(session, eff_provider, clean_query, domain=eff_plugin)
+    except LookupProviderNotFoundError:
+        return await _render_error(t_fn("capture.lookup_no_provider"))
+
+    if not result.found:
+        return await _render_error(result.error or t_fn("capture.lookup_not_found"))
+
+    default_unit = plugin.default_unit if plugin else "pcs"
+    default_cat = [plugin.display_name] if plugin else [eff_plugin.title()]
+    draft = result.to_capture_result(
+        eff_plugin,
+        default_unit=default_unit,
+        default_category_path=default_cat,
+    )
+    if plugin and plugin.capture.barcode_target:
+        target_key = plugin.capture.barcode_target
+        if not draft.attributes.get(target_key):
+            draft.attributes[target_key] = result.query or clean_query
+
+    ctx = await _base_context(
+        request,
+        session,
+        current_user,
+        active_nav="capture",
+        capture_domain=eff_plugin,
+        draft=draft,
+        draft_items=[draft],
+        detections=[],
+        staged_image_url=result.staged_image_url or "",
+        prompt_text=result.query or clean_query,
+        locations=locations,
+        loc_crumbs=loc_crumbs,
+        cat_paths=cat_paths,
+        preselected_location_id=loc_int,
+        lookup_result=result.to_dict(),
+    )
+    tpl = "partials/capture_review.html" if is_htmx else "capture.html"
+    return templates.TemplateResponse(request, tpl, ctx)
+
+
 @router.post("/items/capture/jobs/dismiss")
 async def dismiss_capture_review_route(
     request: Request,

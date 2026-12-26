@@ -832,3 +832,45 @@ async def get_plugin_badge_svg(
             "Cache-Control": "public, max-age=3600",
         },
     )
+
+
+# ------------------------------------------------------------------ Unified Lookup Registry
+@router.get("/api/v1/lookup/providers")
+async def list_lookup_providers_api(
+    domain: str | None = None,
+    _user: CurrentUserContext = Depends(get_current_user),
+) -> JSONResponse:
+    """List registered LookupProvider definitions (optionally filtered by domain)."""
+    from app.services.lookup_service import get_lookup_registry
+
+    providers = get_lookup_registry().list_providers(domain=domain)
+    return JSONResponse({"providers": providers}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/v1/lookup/{provider}")
+async def run_lookup_provider_api(
+    provider: str,
+    q: str = "",
+    domain: str | None = None,
+    refresh: bool = False,
+    session: AsyncSession = Depends(get_session),
+    _user: CurrentUserContext = Depends(require_permission("item:create")),
+) -> JSONResponse:
+    """Execute a registered LookupProvider and return normalized metadata + image."""
+    from app.services.lookup_service import LookupProviderNotFoundError, get_lookup_registry
+
+    query = (q or "").strip()
+    if not query:
+        raise HTTPException(status_code=422, detail="Query parameter 'q' is required")
+    registry = get_lookup_registry()
+    try:
+        result = await registry.lookup(
+            session,
+            provider,
+            query,
+            domain=domain,
+            options={"refresh": refresh},
+        )
+    except LookupProviderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse(result.to_dict(), headers={"Cache-Control": "no-store"})
