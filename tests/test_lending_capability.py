@@ -189,11 +189,11 @@ async def test_generic_lending_workflow_ui_and_audit(lending_env) -> None:
     assert (await c.post(f"/items/{elec_id}/lending/lend", data={})).status_code == 404
     assert (await c.post(f"/items/{elec_id}/lending/return")).status_code == 404
 
-    # Inventory shows available status
+    # Inventory omits normal "Available/On Shelf" badge noise and offers borrow action
     inv = await c.get("/inventory?domain=tools")
     assert inv.status_code == 200
-    assert 'data-lending-status="shelf"' in inv.text
-    assert "Available" in inv.text
+    assert 'data-lending-status="lent"' not in inv.text
+    assert 'data-lending-action="borrow"' in inv.text
 
     # Lend to Bob via HTMX drawer
     r = await c.post(
