@@ -1,5 +1,7 @@
-{% set _step_val = 50 if _detail_domain == "filament" else 1 %}
-{% set _step_label = "50 g" if _detail_domain == "filament" else "1" %}
+{% set _tr_steps = item_plugin.tracking.consume_steps if (item_plugin is defined and item_plugin and item_plugin.tracking and item_plugin.tracking.consume_steps) else () %}
+{% set _step_val = (_tr_steps[-1] | qty) if _tr_steps else 1 %}
+{% set _step_unit = (item_plugin.tracking.unit or item.unit) if (item_plugin is defined and item_plugin and item_plugin.tracking) else item.unit %}
+{% set _step_label = (_step_val ~ " " ~ _step_unit) if (_tr_steps and _step_unit) else (_step_val | string) %}
 
 <div class="panel" data-testid="item-stock-locations-card" style="margin-bottom: 20px;">
   <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.stock_locations_title") }}</h2>

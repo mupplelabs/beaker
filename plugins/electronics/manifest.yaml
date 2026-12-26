@@ -8,6 +8,19 @@ icon: cpu
 default_unit: pcs
 prompt_file: prompt.txt
 categories_file: categories.yaml
+views:
+  enabled: [list]
+  default: list
+tracking:
+  mode: count
+capture:
+  modes: [photo, text, manual]
+  default: photo
+lookup:
+  provider: datasheet
+  target: form
+  input_label_key: capture.field_mpn
+  placeholder: "NE555P"
 attributes:
   - key: value
     type: string

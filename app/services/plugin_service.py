@@ -735,7 +735,7 @@ class PluginLoaderService:
         plugin = self.get_plugin(domain)
         if plugin is None:
             return True
-        if domain == "filament" or plugin.tracking.mode == "fill_level":
+        if plugin.tracking.mode in ("fill_level", "capacity"):
             return True
         if plugin.capabilities.lending and can_lend:
             return True

@@ -8,6 +8,24 @@ icon: package
 default_unit: g
 prompt_file: prompt.txt
 categories_file: categories.yaml
+views:
+  enabled: [list]
+  default: list
+tracking:
+  mode: capacity
+  remaining_attr: net_weight_g
+  consume_steps: [10, 25, 50]
+  unit: g
+capture:
+  modes: [barcode, photo, text, manual]
+  default: barcode
+  barcode_target: ean
+lookup:
+  provider: filament_ean
+  target: form
+  input_label_key: plugins.filament.capture.ean_label
+  placeholder: "4260558180012"
+  auto_on_barcode: true
 attributes:
   - key: material
     type: string
@@ -31,28 +49,34 @@ attributes:
     show_in_table: true
   - key: diameter_mm
     type: number
+    unit: "mm"
     label_key: plugins.filament.attributes.diameter_mm
     example: "1.75"
     show_in_table: true
   - key: tare_weight_g
     type: number
+    unit: "g"
     label_key: plugins.filament.attributes.tare_weight_g
     example: "230"
   - key: gross_weight_g
     type: number
+    unit: "g"
     label_key: plugins.filament.attributes.gross_weight_g
     example: "1230"
   - key: net_weight_g
     type: number
+    unit: "g"
     label_key: plugins.filament.attributes.net_weight_g
     example: "1000"
     show_in_table: true
   - key: temp_nozzle
     type: string
+    unit: "°C"
     label_key: plugins.filament.attributes.temp_nozzle
     example: "230-250"
   - key: temp_bed
     type: string
+    unit: "°C"
     label_key: plugins.filament.attributes.temp_bed
     example: "80-90"
   - key: ean

@@ -4,6 +4,7 @@
 {% block content %}
 {% set attrs = item.attributes or {} %}
 {% set _detail_domain = item.plugin_type if item.plugin_type in ("electronics", "literature", "filament") else "generic" %}
+{% set _right_domain = item.plugin_type if item.plugin_type in ("literature", "filament") else "generic" %}
 {% set is_lit = (_detail_domain == "literature") %}
 {% set _lit_user_names = user_names if (user_names is defined and user_names) else {} %}
 {% set ns_locs = namespace(assigned_ids=[], unassigned=[]) %}
@@ -256,14 +257,16 @@
     <!-- Right Column: Stock + Audit Trail in read mode, replaced by Edit Component card when isEditing=true -->
     <section id="item-detail-right-col">
       {% if can_update_items %}
-        {% set _edit_domain = item.plugin_type if item.plugin_type in ("electronics", "filament") else "generic" %}
+        {% set _edit_domain = "electronics" if item.plugin_type == "electronics" else "generic" %}
+        {% set _edit_title_key = "item.edit_title_" ~ (item.plugin_type or "generic") %}
+        {% set _edit_title_tr = t(_edit_title_key) %}
         <div
           class="panel"
           id="item-detail-edit-card"
           x-show="isEditing"
           {% if not (edit_mode is defined and edit_mode) %}x-cloak{% endif %}
         >
-          <h2 style="margin-top: 0; font-size: 1.1rem;">{{ t("item.edit_title_" ~ _edit_domain) if _edit_domain != "generic" else t("item.edit_btn") }}</h2>
+          <h2 style="margin-top: 0; font-size: 1.1rem;">{{ _edit_title_tr if _edit_title_tr != _edit_title_key else t("item.edit_btn") }}</h2>
 
           <form
             x-ref="detailEditForm"
@@ -292,7 +295,7 @@
         x-show="!isEditing"
         {% if edit_mode is defined and edit_mode %}x-cloak{% endif %}
       >
-        {% include "partials/detail_views/right_" ~ _detail_domain ~ ".html" %}
+        {% include "partials/detail_views/right_" ~ _right_domain ~ ".html" %}
 
         <div class="panel">
           {% set new_wiki_query = "item_id=" ~ item.id %}
