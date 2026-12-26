@@ -183,8 +183,8 @@ async def test_views_emoji_free_svg_icons_and_three_way_theme_switcher(client: A
         resp = await client.get(route)
         assert resp.status_code == 200, f"Failed GET {route}"
         html = resp.text
-        # Zero emojis across rendered HTML (⌘ in ⌘K shortcut is allowed)
-        stripped = html.replace("⌘K", "")
+        # Zero emojis across rendered HTML (⌘ in ⌘K / ⌘F shortcut is allowed)
+        stripped = html.replace("⌘K", "").replace("⌘F", "")
         found_emojis = EMOJI_RE.findall(stripped)
         assert not found_emojis, f"Found unexpected emoji/glyph {set(found_emojis)} on {route}"
         assert 'stroke="currentColor"' in html
@@ -478,7 +478,7 @@ async def test_decluttered_four_zone_header_account_dropdown_and_icon_only_actio
     assert ">Search</button>" not in main_html
 
     inv_html = (await client.get("/inventory")).text
-    assert 'id="inventory-search-submit-btn"' in inv_html
+    assert 'id="inventory-search-submit-btn"' not in inv_html
     assert ">Search</button>" not in inv_html
 
     # 5. Minimum 44x44 px touch target CSS rule on < 1024px

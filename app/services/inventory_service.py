@@ -31,6 +31,7 @@ from app.models import (
 from app.schemas.llm import ElectronicsAttributes
 from app.services.category_resolver_service import CategoryResolverService
 from app.services.item_event_service import ItemEventService
+from app.services.plugin_service import get_plugin_loader_service
 from app.services.qr_service import QrService
 
 
@@ -71,6 +72,8 @@ class ParsedSearchQuery:
     type_filters: list[str] = field(default_factory=list)
     loc_ids: list[int] = field(default_factory=list)
     loc_terms: list[str] = field(default_factory=list)
+    rating_min: float | None = None
+    rating_unrated: bool = False
 
 
 _DOMAIN_TYPE_ALIASES: dict[str, str] = {
@@ -2712,6 +2715,19 @@ class InventoryService:
                     else:
                         parsed.loc_terms.append(v_low)
                     continue
+                if p_low == "rating":
+                    if v_low in ("unrated", "none", "0"):
+                        parsed.rating_unrated = True
+                        parsed.rating_min = None
+                        continue
+                    m_rat = re.fullmatch(r"(?:>=)?(\d+(?:[.,]\d+)?)\+?", v_low)
+                    if m_rat:
+                        try:
+                            parsed.rating_min = float(m_rat.group(1).replace(",", "."))
+                            parsed.rating_unrated = False
+                            continue
+                        except ValueError:
+                            pass
             parsed.free_terms.append(token.lower())
         return parsed
 
@@ -3023,11 +3039,26 @@ class InventoryService:
                 continue
 
             if parsed_q.free_terms:
-                attrs_blob = " ".join(
-                    " ".join(str(x) for x in v) if isinstance(v, (list, tuple)) else str(v)
-                    for v in attrs.values()
-                )
+                plugin_loader = get_plugin_loader_service()
+                non_searchable_keys = plugin_loader.get_non_searchable_attribute_keys(item_plugin)
+                attr_normalizers = plugin_loader.get_attribute_search_normalizers(item_plugin)
+                searchable_parts: list[str] = []
                 extra_terms: list[str] = []
+                for k, v in attrs.items():
+                    if k in non_searchable_keys:
+                        continue
+                    v_str = (
+                        " ".join(str(x) for x in v)
+                        if isinstance(v, (list, tuple))
+                        else str(v)
+                    )
+                    searchable_parts.append(v_str)
+                    norm_mode = attr_normalizers.get(k)
+                    if norm_mode == "strip_hyphens" and v_str.strip():
+                        extra_terms.append(re.sub(r"[-\s]", "", v_str.strip()))
+                    elif norm_mode == "compact_whitespace" and v_str.strip():
+                        extra_terms.append(re.sub(r"\s+", "", v_str.strip()))
+                attrs_blob = " ".join(searchable_parts)
                 if item_plugin == "filament":
                     ams_slot_val = attrs.get("ams_slot")
                     if ams_slot_val is not None and str(ams_slot_val).strip():
@@ -3093,6 +3124,93 @@ class InventoryService:
                 )
             )
         return results
+
+    @staticmethod
+    def matches_status_filter(
+        summary: ItemSummaryView,
+        status_cfg: dict[str, Any],
+    ) -> bool:
+        """Evaluate the domain-configured status toggle against an ItemSummaryView."""
+        mode = str(status_cfg.get("mode") or "low_stock").strip().lower()
+        if mode == "hidden":
+            return True
+        if mode == "borrowed":
+            return summary.item.lent_to_user_id is not None
+        if mode == "attribute":
+            attr_key = str(status_cfg.get("attribute") or "").strip()
+            if not attr_key:
+                return True
+            raw_val = (summary.item.attributes or {}).get(attr_key)
+            expected = status_cfg.get("value")
+            if expected is not None:
+                return str(raw_val or "").strip().lower() == str(expected).strip().lower()
+            if isinstance(raw_val, bool):
+                return raw_val
+            return bool(raw_val is not None and str(raw_val).strip())
+        return summary.is_low_stock
+
+    @staticmethod
+    def filter_and_sort_summaries(
+        items: list[ItemSummaryView],
+        *,
+        sort_by: str = "updated_desc",
+        min_rating: str = "",
+        ratings_map: dict[int, dict[str, Any]] | None = None,
+    ) -> list[ItemSummaryView]:
+        """Apply optional rating filtering and domain-aware sorting to item summaries."""
+        filtered = list(items)
+        rmap = ratings_map or {}
+        clean_rating = (min_rating or "").strip().lower()
+        if clean_rating == "unrated":
+            filtered = [
+                s for s in filtered
+                if (rmap.get(s.item.id or -1, {}).get("count") or 0) == 0
+            ]
+        elif clean_rating:
+            try:
+                threshold = float(clean_rating)
+            except ValueError:
+                threshold = None
+            if threshold is not None:
+                filtered = [
+                    s for s in filtered
+                    if (
+                        (rmap.get(s.item.id or -1, {}).get("avg") is not None)
+                        and float(rmap[s.item.id]["avg"]) >= threshold
+                    )
+                ]
+
+        clean_sort = (sort_by or "updated_desc").strip().lower()
+        if clean_sort == "name_asc":
+            filtered.sort(key=lambda s: (s.item.name or "").lower())
+        elif clean_sort == "name_desc":
+            filtered.sort(key=lambda s: (s.item.name or "").lower(), reverse=True)
+        elif clean_sort == "quantity_asc":
+            filtered.sort(key=lambda s: (s.total_quantity, (s.item.name or "").lower()))
+        elif clean_sort == "quantity_desc":
+            filtered.sort(key=lambda s: (-s.total_quantity, (s.item.name or "").lower()))
+        elif clean_sort == "rating_desc":
+            def _rat_desc_key(s: ItemSummaryView) -> tuple[int, float, int]:
+                info = rmap.get(s.item.id or -1, {})
+                avg = info.get("avg")
+                cnt = int(info.get("count") or 0)
+                if avg is None or cnt <= 0:
+                    return (1, 0.0, 0)
+                return (0, -float(avg), -cnt)
+
+            filtered.sort(key=_rat_desc_key)
+        elif clean_sort == "rating_asc":
+            def _rat_asc_key(s: ItemSummaryView) -> tuple[int, float, int]:
+                info = rmap.get(s.item.id or -1, {})
+                avg = info.get("avg")
+                cnt = int(info.get("count") or 0)
+                if avg is None or cnt <= 0:
+                    return (1, 0.0, 0)
+                return (0, float(avg), -cnt)
+
+            filtered.sort(key=_rat_asc_key)
+
+        return filtered
 
     @classmethod
     async def get_location_stocks(

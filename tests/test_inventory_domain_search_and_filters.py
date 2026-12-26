@@ -150,7 +150,7 @@ async def test_domain_specific_search_labels_placeholders_and_queries(inv_env) -
     r_lit = await client.get("/inventory?domain=literature")
     assert r_lit.status_code == 200
     assert "Search literature" in r_lit.text
-    assert "ISBN (978...)" in r_lit.text
+    assert "Search title, author, ISBN…" in r_lit.text
     assert "The Art of Electronics" in (await client.get("/inventory?domain=literature&q=Horowitz")).text
     assert "The Art of Electronics" in (await client.get("/inventory?domain=literature&q=9780521809269")).text
     assert "The Art of Electronics" in (await client.get("/inventory?domain=literature&q=circuits")).text

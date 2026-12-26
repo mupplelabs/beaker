@@ -49,6 +49,9 @@
       @keydown.enter.prevent="toggle()"
       @keydown.escape.prevent="close(true)"
     >
+      {% if ss_icon is defined and ss_icon %}
+        <span class="ss-trigger-icon" aria-hidden="true">{{ icon(ss_icon, size=14) }}</span>
+      {% endif %}
       <span class="ss-trigger-label" x-text="selectedLabel"></span>
       <span class="ss-trigger-chevron" aria-hidden="true">{{ icon("chevron-down", size=14) }}</span>
     </button>

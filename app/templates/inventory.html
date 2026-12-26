@@ -263,20 +263,25 @@
 {% endif %}
 
 <!-- Search & Facet Filter Panel (Desktop Inline Grid / Mobile Direct Top Search + Filter (X) Bottom-Sheet) -->
-{% set _raw_search_lbl = t("inventory_filters.search_label_" ~ selected_domain) %}
-{% set _search_label = _raw_search_lbl if _raw_search_lbl != ("inventory_filters.search_label_" ~ selected_domain) else t("inventory_filters.search_label_electronics") %}
-{% set _raw_search_ph = t("inventory_filters.search_placeholder_" ~ selected_domain) %}
-{% set _search_placeholder = _raw_search_ph if _raw_search_ph != ("inventory_filters.search_placeholder_" ~ selected_domain) else t("dashboard.search_placeholder") %}
-{% set init_filter_count = (1 if selected_location_id else 0) + (1 if selected_category_id else 0) + (1 if low_only else
-0) + (1 if selected_class else 0) %}
+{% set _search_label = search_label if search_label is defined else t("inventory_filters.search_label_electronics") %}
+{% set _search_placeholder = search_placeholder if search_placeholder is defined else t("dashboard.search_placeholder") %}
+{% set _status_cfg = status_filter_cfg if status_filter_cfg is defined else {"visible": true, "mode": "low_stock", "label": t("inventory.low_only_label")} %}
+{% set _facets = search_facets if search_facets is defined else {"location": true, "category": true} %}
+{% set _rating_enabled = rating_filter_enabled if rating_filter_enabled is defined else false %}
+{% set _rating_max = rating_max if rating_max is defined else 5 %}
+{% set _selected_rating = selected_min_rating | default('') %}
+{% set _sort_opts = sort_options if sort_options is defined else [] %}
+{% set _selected_sort = selected_sort | default('updated_desc') %}
+{% set init_filter_count = (1 if (_facets.location and selected_location_id) else 0) + (1 if (_facets.category and selected_category_id) else 0) + (1 if (_status_cfg.visible and low_only) else 0) + (1 if (_rating_enabled and _selected_rating) else 0) + (1 if selected_class else 0) %}
 <section class="panel inventory-search-panel"
   {% if selected_domain == "filament" %}x-show="filamentTab === 'library'" {% if active_filament_tab in ('ams', 'queue') %}x-cloak style="margin-bottom: 18px; display: none;"{% else %}style="margin-bottom: 18px;"{% endif %}{% else %}style="margin-bottom: 18px;"{% endif %}
   aria-label="{{ _search_label }}"
-  x-data="inventoryFilterSheet('{{ selected_location_id or '' }}', '{{ selected_category_id or '' }}', {{ 'true' if low_only else 'false' }}, '{{ selected_class | default('') }}')"
-  @keydown.escape.window="closeMobileFilters()">
+  x-data="inventoryFilterSheet('{{ selected_location_id or '' }}', '{{ selected_category_id or '' }}', {{ 'true' if (low_only and _status_cfg.visible) else 'false' }}, '{{ selected_class | default('') }}', '{{ _selected_rating }}', {{ q | tojson | forceescape }})"
+  @keydown.escape.window="closeMobileFilters()"
+  @keydown.window="if (($event.metaKey || $event.ctrlKey) && $event.key.toLowerCase() === 'f') { $event.preventDefault(); const el = document.getElementById('inv-search-q'); if (el) { el.focus(); el.select(); } }">
   <form x-ref="filterForm" action="/inventory" method="GET" hx-get="/inventory" hx-target="#inventory-table-stage"
     hx-push-url="true"
-    hx-trigger="submit, change from:#inv-low-only, input changed delay:240ms from:#inv-search-q"
+    hx-trigger="submit, change from:#inv-low-only, change from:#inv-filter-rating, change from:#inv-sort, input changed delay:240ms from:#inv-search-q"
     class="search-bar-grid">
     <input type="hidden" name="domain" value="{{ selected_domain }}">
     <input type="hidden" id="inv-filter-class" name="class" value="{{ selected_class | default('') }}" :value="clsVal">
@@ -286,13 +291,19 @@
     {% endif %}
 
     <div class="field-group inventory-search-row" style="margin-block-end: 0;">
-      <label for="inv-search-q" class="hide-on-mobile">{{ _search_label }}</label>
+      <label for="inv-search-q" class="sr-only">{{ _search_label }}</label>
       <div class="inventory-search-inline-bar">
         <div class="inventory-search-input-wrap">
-          <span class="inventory-search-lead-icon show-on-mobile-only" aria-hidden="true">{{ icon("search", size=16)
-            }}</span>
+          <span class="inventory-search-lead-icon" aria-hidden="true">{{ icon("search", size=15) }}</span>
           <input type="search" id="inv-search-q" name="q" value="{{ q }}" aria-label="{{ _search_label }}"
-            placeholder="{{ _search_placeholder }}" autocorrect="off" spellcheck="false">
+            placeholder="{{ _search_placeholder }}" autocorrect="off" spellcheck="false"
+            @input="qVal = $event.target.value">
+          <button type="button" class="inv-search-clear-btn" x-show="qVal.length > 0" x-cloak
+            @click="clearSearch()" aria-label="{{ t('inventory_filters.clear_filter') }}"
+            title="{{ t('inventory_filters.clear_filter') }}">
+            {{ icon("x", size=13) }}
+          </button>
+          <kbd class="inv-search-kbd hide-on-mobile" x-show="qVal.length === 0" aria-hidden="true">⌘F</kbd>
         </div>
         <button type="button" id="inventory-mobile-filter-btn" data-testid="inventory-mobile-filter-btn"
           class="btn inventory-mobile-filter-btn show-on-mobile-only"
@@ -340,8 +351,9 @@
         </div>
         {% endif %}
 
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="inv-filter-location">{{ t("dashboard.filter_location") }}</label>
+        {% if _facets.location %}
+        <div class="field-group inventory-facet-field" style="margin-block-end: 0;">
+          <label for="inv-filter-location" class="sr-only">{{ t("dashboard.filter_location") }}</label>
           {% set _loc_opts = [] %}
           {% for loc in locations %}
             {% set _ = _loc_opts.append({"value": (loc.id | string), "label": (loc_crumbs.get(loc.id, loc.name) ~ " (" ~ loc.code ~ ")")}) %}
@@ -355,11 +367,14 @@
           {% set ss_options = _loc_opts %}
           {% set ss_change_expr = "locVal = $event.detail.value" %}
           {% set ss_testid = "inv-filter-location-combobox" %}
+          {% set ss_icon = "map-pin" %}
           {% include "partials/searchable_select.html" %}
         </div>
+        {% endif %}
 
-        <div class="field-group" style="margin-block-end: 0;">
-          <label for="inv-filter-category">{{ t("dashboard.filter_category") }}</label>
+        {% if _facets.category %}
+        <div class="field-group inventory-facet-field" style="margin-block-end: 0;">
+          <label for="inv-filter-category" class="sr-only">{{ t("dashboard.filter_category") }}</label>
           {% set _cat_opts = [] %}
           {% for cid, parts in cat_paths.items() %}
             {% set _ = _cat_opts.append({"value": (cid | string), "label": (parts | join(" › "))}) %}
@@ -373,20 +388,55 @@
           {% set ss_options = _cat_opts %}
           {% set ss_change_expr = "catVal = $event.detail.value" %}
           {% set ss_testid = "inv-filter-category-combobox" %}
+          {% set ss_icon = "tag" %}
           {% include "partials/searchable_select.html" %}
         </div>
+        {% endif %}
 
-        <div class="inventory-low-stock-actions" style="display: flex; align-items: center; gap: 10px;">
-          <label for="inv-low-only" class="btn inventory-low-only-toggle" style="cursor: pointer; gap: 8px;">
-            <input type="checkbox" id="inv-low-only" name="low_only" value="1" {% if low_only %}checked{% endif %}
-              @change="lowVal = $event.target.checked" style="width: 18px; height: 18px;">
-            <span>{{ t("inventory.low_only_label") }}</span>
-          </label>
-          <button type="submit" id="inventory-search-submit-btn" class="btn btn-primary btn-icon-compact hide-on-mobile"
-            title="{{ t('dashboard.search_btn') }}" aria-label="{{ t('dashboard.search_btn') }}">
-            {{ icon("search", size=18) }}
-          </button>
+        {% if _rating_enabled %}
+        <div class="field-group inventory-facet-field inventory-rating-field" style="margin-block-end: 0;">
+          <label for="inv-filter-rating" class="sr-only">{{ t("inventory_filters.rating_filter_label") }}</label>
+          <div class="inv-ghost-select-wrap" :class="{ 'has-value': ratingVal !== '' }">
+            <span class="inv-ghost-select-icon" aria-hidden="true">{{ icon("star", size=14) }}</span>
+            <select id="inv-filter-rating" name="min_rating" data-testid="inv-filter-rating"
+              class="inv-ghost-select" aria-label="{{ t('inventory_filters.rating_filter_label') }}"
+              @change="ratingVal = $event.target.value">
+              <option value="" {% if not _selected_rating %}selected{% endif %}>{{ t("inventory_filters.rating_all") }}</option>
+              {% for score in range(_rating_max, 0, -1) %}
+              <option value="{{ score }}" {% if _selected_rating == (score | string) %}selected{% endif %}>{{ t("inventory_filters.rating_at_least", score=score) }}</option>
+              {% endfor %}
+              <option value="unrated" {% if _selected_rating == "unrated" %}selected{% endif %}>{{ t("inventory_filters.rating_unrated") }}</option>
+            </select>
+            <span class="inv-ghost-select-chevron" aria-hidden="true">{{ icon("chevron-down", size=14) }}</span>
+          </div>
         </div>
+        {% endif %}
+
+        {% if _sort_opts | length > 1 %}
+        <div class="field-group inventory-facet-field inventory-sort-field" style="margin-block-end: 0;">
+          <label for="inv-sort" class="sr-only">{{ t("inventory_filters.sort_label") }}</label>
+          <div class="inv-ghost-select-wrap">
+            <span class="inv-ghost-select-icon" aria-hidden="true">{{ icon("arrow-up-down", size=14) }}</span>
+            <select id="inv-sort" name="sort" data-testid="inv-sort"
+              class="inv-ghost-select" aria-label="{{ t('inventory_filters.sort_label') }}">
+              {% for s_opt in _sort_opts %}
+              <option value="{{ s_opt }}" {% if _selected_sort == s_opt %}selected{% endif %}>{{ t("inventory_filters.sort_" ~ s_opt) }}</option>
+              {% endfor %}
+            </select>
+            <span class="inv-ghost-select-chevron" aria-hidden="true">{{ icon("chevron-down", size=14) }}</span>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if _status_cfg.visible %}
+        <div class="inventory-low-stock-actions" style="display: flex; align-items: center; gap: 10px;">
+          <label for="inv-low-only" class="btn inventory-low-only-toggle" style="cursor: pointer; gap: 8px;" data-testid="inv-status-filter-label">
+            <input type="checkbox" id="inv-low-only" name="low_only" value="1" {% if low_only %}checked{% endif %}
+              @change="lowVal = $event.target.checked" style="width: 16px; height: 16px;">
+            <span>{{ _status_cfg.label }}</span>
+          </label>
+        </div>
+        {% endif %}
       </div>
 
       <div class="drawer-sticky-footer inventory-sheet-footer show-on-mobile-only">
