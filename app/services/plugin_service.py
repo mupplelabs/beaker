@@ -23,6 +23,7 @@ DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
 VALID_TRACKING_MODES: tuple[str, ...] = ("count", "fill_level", "capacity")
+VALID_LOOKUP_TARGETS: tuple[str, ...] = ("form", "review")
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class PluginHttpJsonLookupConfig:
 @dataclass(frozen=True)
 class PluginLookupConfig:
     provider: str | None = None
+    target: str = "form"
     input_label: str = ""
     input_label_key: str | None = None
     placeholder: str = ""
@@ -389,8 +391,12 @@ class PluginLoaderService:
                     )
                     if not l_prov:
                         l_prov = f"{domain}_http"
+                l_target = str(lookup_raw_obj.get("target") or "form").strip().lower()
+                if l_target not in VALID_LOOKUP_TARGETS:
+                    l_target = "form"
                 lookup_cfg = PluginLookupConfig(
                     provider=l_prov,
+                    target=l_target,
                     input_label=str(lookup_raw_obj.get("input_label") or "").strip(),
                     input_label_key=(
                         str(lookup_raw_obj["input_label_key"]).strip()

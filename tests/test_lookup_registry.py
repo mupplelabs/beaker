@@ -250,6 +250,7 @@ async def test_manifest_lookup_config_and_http_routes(app_env) -> None:
     plugin = get_plugin_loader_service().get_plugin("vinyl")
     assert plugin is not None
     assert plugin.lookup.provider == "discogs_mock"
+    assert plugin.lookup.target == "form"
     assert plugin.lookup.auto_on_barcode is True
     assert plugin.capture.barcode_target == "catalog_no"
 

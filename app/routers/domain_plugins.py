@@ -853,11 +853,16 @@ async def run_lookup_provider_api(
     q: str = "",
     domain: str | None = None,
     refresh: bool = False,
+    stage_image: bool = False,
     session: AsyncSession = Depends(get_session),
     _user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> JSONResponse:
     """Execute a registered LookupProvider and return normalized metadata + image."""
-    from app.services.lookup_service import LookupProviderNotFoundError, get_lookup_registry
+    from app.services.lookup_service import (
+        LookupProviderNotFoundError,
+        get_lookup_registry,
+        stage_remote_image,
+    )
 
     query = (q or "").strip()
     if not query:
@@ -873,4 +878,9 @@ async def run_lookup_provider_api(
         )
     except LookupProviderNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return JSONResponse(result.to_dict(), headers={"Cache-Control": "no-store"})
+    payload = result.to_dict()
+    if stage_image and result.found and not result.local_image_path and result.image_url:
+        local_staged = await stage_remote_image(result.image_url)
+        if local_staged:
+            payload["staged_image_url"] = local_staged
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})

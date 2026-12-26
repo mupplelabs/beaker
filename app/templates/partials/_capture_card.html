@@ -22,6 +22,7 @@
         "default": _pl.capture.default if _pl.capture is defined else "photo",
         "barcode_target": _pl.capture.barcode_target if _pl.capture is defined else none,
         "lookup_provider": _pl.lookup.provider if (_pl.lookup is defined and _pl.lookup) else none,
+        "lookup_target": _pl.lookup.target if (_pl.lookup is defined and _pl.lookup) else "form",
         "lookup_auto": (_pl.lookup.auto_on_barcode | default(false)) if (_pl.lookup is defined and _pl.lookup) else false
       }
     }) %}
@@ -445,6 +446,10 @@
     >
       <input type="hidden" name="approve_new_category" value="true">
       <input type="hidden" name="plugin_type" value="{{ capture_domain | default('electronics') }}" :value="captureDomain">
+      <input type="hidden" name="staged_image_url" :value="manualStagedImageUrl">
+      <input type="hidden" name="category_slug" :value="manualCategorySlug">
+      <input type="hidden" name="description" :value="manualDescription">
+      <input type="hidden" name="unit" :value="manualUnit">
 
       <div class="field-group" style="margin-block-end: 12px;">
         <label for="manual-item-name">{{ t("capture.field_name") }} *</label>
