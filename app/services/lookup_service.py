@@ -537,10 +537,16 @@ class LookupRegistry:
                 self._plugin_registered_names.add(prov_name)
 
             plugin_dir = getattr(plugin, "plugin_dir", None)
-            if allow_scripts and isinstance(plugin_dir, Path):
+            if isinstance(plugin_dir, Path):
                 script_path = plugin_dir / "lookup.py"
                 if script_path.is_file():
-                    self._load_plugin_lookup_script(plugin.name, script_path)
+                    if allow_scripts:
+                        self._load_plugin_lookup_script(plugin.name, script_path)
+                    else:
+                        logger.info(
+                            "Skipping plugin lookup script %s (ALLOW_PLUGIN_LOOKUP_SCRIPTS=false)",
+                            script_path,
+                        )
 
     def _load_plugin_lookup_script(self, domain: str, script_path: Path) -> None:
         mod_name = f"beaker_plugin_lookup_{domain}"
@@ -550,19 +556,28 @@ class LookupRegistry:
                 return
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            added: set[str] = set()
             if callable(getattr(module, "register_lookup_providers", None)):
                 before = set(self._providers.keys())
                 module.register_lookup_providers(self)
-                self._plugin_registered_names.update(set(self._providers.keys()) - before)
+                added = set(self._providers.keys()) - before
             elif callable(getattr(module, "get_provider", None)):
                 prov = module.get_provider()
                 if prov is not None:
                     self.register(prov)
-                    self._plugin_registered_names.add(str(prov.name).strip().lower())
+                    added.add(str(prov.name).strip().lower())
             elif getattr(module, "PROVIDER", None) is not None:
                 prov = module.PROVIDER
                 self.register(prov)
-                self._plugin_registered_names.add(str(prov.name).strip().lower())
+                added.add(str(prov.name).strip().lower())
+            if added:
+                self._plugin_registered_names.update(added)
+                logger.info(
+                    "Loaded plugin lookup script %s (domain=%s, providers=%s)",
+                    script_path,
+                    domain,
+                    sorted(added),
+                )
         except Exception as exc:
             logger.warning("Failed to load plugin lookup script %s: %s", script_path, exc)
 
