@@ -1186,27 +1186,43 @@ class SettingsService:
         env = get_settings()
         rows = await cls.get_all_db_rows(session)
         api_key = cls._pick_setting_str(
-            rows, ("literature.google_books_api_key", "GOOGLE_BOOKS_API_KEY"), env.google_books_api_key
+            rows,
+            ("plugin.literature.settings.google_books_api_key", "literature.google_books_api_key", "GOOGLE_BOOKS_API_KEY"),
+            env.google_books_api_key,
         )
         has_key = bool(api_key)
-        raw_pref = cls._pick_setting_str(rows, ("literature.preferred_provider",), "").strip().lower()
+        raw_pref = cls._pick_setting_str(
+            rows,
+            ("plugin.literature.settings.preferred_provider", "literature.preferred_provider"),
+            "",
+        ).strip().lower()
         if raw_pref in ("openlibrary", "google_books", "dnb"):
             preferred_provider: Literal["openlibrary", "google_books", "dnb"] = raw_pref  # type: ignore[assignment]
         else:
             preferred_provider = "google_books" if has_key else "openlibrary"
 
-        if "literature.merge_fallback" in rows:
+        if "plugin.literature.settings.merge_fallback" in rows:
+            merge_fallback = cls._coerce_bool(rows["plugin.literature.settings.merge_fallback"].value_json, default=True)
+        elif "literature.merge_fallback" in rows:
             merge_fallback = cls._coerce_bool(rows["literature.merge_fallback"].value_json, default=True)
         else:
             merge_fallback = True
 
-        raw_web_fb = cls._pick_setting_str(rows, ("literature.web_fallback",), "auto").strip().lower()
+        raw_web_fb = cls._pick_setting_str(
+            rows,
+            ("plugin.literature.settings.web_fallback", "literature.web_fallback"),
+            "auto",
+        ).strip().lower()
         if raw_web_fb in ("auto", "always", "disabled"):
             web_fallback: Literal["auto", "always", "disabled"] = raw_web_fb  # type: ignore[assignment]
         else:
             web_fallback = "auto"
 
-        raw_order = rows["literature.web_fallback_order"].value_json if "literature.web_fallback_order" in rows else None
+        raw_order = (
+            rows["plugin.literature.settings.web_fallback_order"].value_json
+            if "plugin.literature.settings.web_fallback_order" in rows
+            else (rows["literature.web_fallback_order"].value_json if "literature.web_fallback_order" in rows else None)
+        )
         web_fallback_order = cls._normalize_web_fallback_order(raw_order)
 
         return EffectiveLiteratureConfig(
@@ -1286,6 +1302,13 @@ class SettingsService:
         if pref not in ("openlibrary", "google_books", "dnb"):
             pref = "google_books" if new_key else "openlibrary"
         updates["literature.preferred_provider"] = pref
+        updates["plugin.literature.settings.merge_fallback"] = updates["literature.merge_fallback"]
+        if "literature.web_fallback" in updates:
+            updates["plugin.literature.settings.web_fallback"] = updates["literature.web_fallback"]
+        if "literature.web_fallback_order" in updates:
+            updates["plugin.literature.settings.web_fallback_order"] = ", ".join(updates["literature.web_fallback_order"])
+        updates["plugin.literature.settings.google_books_api_key"] = new_key
+        updates["plugin.literature.settings.preferred_provider"] = pref
 
         await cls.update_many(session, updates, user_id=user_id)
         return await cls.get_effective_literature_config(session)

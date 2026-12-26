@@ -3,7 +3,7 @@
 
 {% block content %}
 {% set attrs = item.attributes or {} %}
-{% set _detail_domain = item.plugin_type if item.plugin_type in ("electronics", "literature", "filament", "fasteners") else "generic" %}
+{% set _detail_domain = item.plugin_type if item.plugin_type in ("electronics", "literature", "filament") else "generic" %}
 {% set is_lit = (_detail_domain == "literature") %}
 {% set _lit_user_names = user_names if (user_names is defined and user_names) else {} %}
 {% set ns_locs = namespace(assigned_ids=[], unassigned=[]) %}
@@ -256,7 +256,7 @@
     <!-- Right Column: Stock + Audit Trail in read mode, replaced by Edit Component card when isEditing=true -->
     <section id="item-detail-right-col">
       {% if can_update_items %}
-        {% set _edit_domain = item.plugin_type if item.plugin_type in ("electronics", "literature", "filament", "fasteners") else "generic" %}
+        {% set _edit_domain = item.plugin_type if item.plugin_type in ("electronics", "filament") else "generic" %}
         <div
           class="panel"
           id="item-detail-edit-card"

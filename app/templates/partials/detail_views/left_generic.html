@@ -11,12 +11,17 @@
 {% endif %}
 
 {% set _badge_keys = (item_plugin.views.card.badges if (item_plugin is defined and item_plugin and item_plugin.views.card.badges) else ()) %}
-{% if _badge_keys %}
+{% set _is_fill_tracking = (item_plugin is defined and item_plugin and item_plugin.tracking.mode == "fill_level") %}
+{% set _gen_fill = (summary.primary_fill_level.value if (summary.primary_fill_level and summary.primary_fill_level.value is defined) else (summary.primary_fill_level or attrs.get("fill_level", ""))) if _is_fill_tracking else "" %}
+{% if _badge_keys or _gen_fill %}
   <div class="fastener-quick-summary" data-testid="generic-quick-summary">
     {% for _bk in _badge_keys %}
       {% if attrs.get(_bk) %}
         <span class="badge mono">{{ attrs.get(_bk) }}</span>
       {% endif %}
     {% endfor %}
+    {% if _gen_fill %}
+      <span class="badge mono">{{ t("fill_level." ~ _gen_fill ~ "_short") }}</span>
+    {% endif %}
   </div>
 {% endif %}

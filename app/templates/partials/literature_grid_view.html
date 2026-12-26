@@ -2,12 +2,12 @@
 <div
   class="lit-grid-stage"
   data-testid="literature-grid-view"
-  x-show="literatureView === 'grid'"
+  x-show="domainView === 'grid'"
   x-cloak
 >
   <div
     class="lit-shelf-grid"
-    :class="'lit-size-' + literatureCardSize.toLowerCase()"
+    :class="'lit-size-' + domainCardSize.toLowerCase()"
     data-testid="literature-grid-container"
   >
     {% for s in items %}

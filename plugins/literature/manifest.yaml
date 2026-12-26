@@ -10,6 +10,49 @@ categories_file: categories.yaml
 capabilities:
   lending: true
   pick_by_light: false
+capture:
+  modes: [barcode, manual]
+  default: barcode
+  barcode_target: isbn
+  lookup:
+    provider: isbn
+views:
+  enabled: [list, grid, shelf]
+  default: list
+  card:
+    subtitle: author
+    cover_aspect: portrait
+    badges: [year, pages, language]
+settings:
+  - key: preferred_provider
+    type: enum
+    default: openlibrary
+    options: [openlibrary, google_books, dnb]
+    label_key: admin.literature_preferred_provider_label
+    description_key: admin.literature_preferred_provider_desc
+  - key: merge_fallback
+    type: boolean
+    default: true
+    label_key: admin.literature_merge_fallback_label
+    description_key: admin.literature_merge_fallback_desc
+  - key: web_fallback
+    type: enum
+    default: auto
+    options: [auto, always, disabled]
+    label_key: admin.literature_web_fallback_label
+    description_key: admin.literature_web_fallback_desc
+  - key: web_fallback_order
+    type: string
+    default: ""
+    label_key: admin.literature_web_fallback_order_label
+    description_key: admin.literature_web_fallback_order_desc
+    placeholder: "isbn_de, dnb_web, booklooker"
+  - key: google_books_api_key
+    type: secret
+    default: ""
+    label_key: admin.literature_key_label
+    description_key: admin.literature_key_desc
+    placeholder: "AIza..."
 attributes:
   - key: isbn
     type: string
@@ -30,6 +73,10 @@ attributes:
     label_key: plugins.literature.attributes.year
     example: "2015"
     show_in_table: true
+  - key: edition
+    type: string
+    label_key: plugins.literature.attributes.edition
+    example: "3rd Edition"
   - key: pages
     type: number
     label_key: plugins.literature.attributes.pages
@@ -38,14 +85,23 @@ attributes:
     type: string
     label_key: plugins.literature.attributes.language
     example: "en"
+  - key: tags
+    type: string
+    label_key: plugins.literature.attributes.tags
+    example: "electronics, analog"
+    placeholder: "electronics, reference"
   - key: short_description
     type: string
     label_key: plugins.literature.attributes.short_description
     example: "Comprehensive guide to analog and digital circuit design."
   - key: summary
-    type: string
+    type: multiline
     label_key: plugins.literature.attributes.summary
     example: "The third edition of The Art of Electronics..."
+  - key: toc_url
+    type: url
+    label_key: plugins.literature.attributes.toc_url
+    example: "https://d-nb.info/123456789/04"
 quick_filters:
   all_label_key: inventory_filters.pill_literature_all
   label_key: inventory_filters.pills_label_literature

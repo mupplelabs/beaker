@@ -68,6 +68,17 @@
       value="{{ _cur }}"
       data-attr-type="date"
     >
+  {%- elif _t == "multiline" -%}
+    <textarea
+      id="{{ id }}"
+      name="{{ name }}"
+      rows="4"
+      {% if x_name_expr %}:name="{{ x_name_expr }}"{% endif %}
+      {% if disabled_expr %}:disabled="{{ disabled_expr }}"{% endif %}
+      {% if x_model_expr %}x-model="{{ x_model_expr }}"{% endif %}
+      placeholder="{{ placeholder }}"
+      data-attr-type="multiline"
+    >{{ _cur }}</textarea>
   {%- else -%}
     <input
       type="{{ 'number' if _t in ('number', 'float', 'integer', 'int') else ('url' if _t == 'url' else 'text') }}"

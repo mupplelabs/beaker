@@ -38,7 +38,7 @@
               {% if can('stock:adjust') %}
                 <td class="td-card-actions">
                   <div style="display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap;">
-                    {% if _detail_domain == "fasteners" or st.fill_level %}
+                    {% if (item_plugin is defined and item_plugin and item_plugin.tracking.mode == "fill_level") or st.fill_level %}
                       {% set _fill_item_id = item.id %}
                       {% set _fill_loc_id = loc.id %}
                       {% set _fill_val = st.fill_level %}

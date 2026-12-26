@@ -2246,8 +2246,6 @@ def _resolve_saved_item_plugin(
 
 def _is_fill_level_domain(domain: str) -> bool:
     norm = (domain or "").strip().lower()
-    if norm == "fasteners":
-        return True
     plugin = get_plugin_loader_service().get_plugin(norm)
     return plugin is not None and plugin.tracking.mode == "fill_level"
 
@@ -4294,7 +4292,7 @@ async def update_item_form(
             elif raw_lent.isdigit():
                 existing_item.lent_to_user_id = int(raw_lent)
 
-    if eff_domain == "fasteners" and "fill_level" in form_data:
+    if _is_fill_level_domain(eff_domain) and "fill_level" in form_data:
         raw_fill = str(form_data.get("fill_level") or "").strip().upper()
         if raw_fill in ("FULL", "MEDIUM", "LOW", "EMPTY"):
             stock_row = (

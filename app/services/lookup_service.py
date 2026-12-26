@@ -131,92 +131,7 @@ class LookupProvider(Protocol):
     ) -> LookupResult: ...
 
 
-class IsbnLookupProvider:
-    """Adapter wrapping ``LiteratureLookupService`` for ISBN -> book metadata + cover."""
-
-    name: str = "isbn"
-    domains: tuple[str, ...] = ("literature",)
-    description: str = "ISBN lookup via OpenLibrary, Google Books, DNB, and local cache."
-
-    def __init__(self, service: Any | None = None) -> None:
-        self._service = service
-
-    def _get_service(self) -> Any:
-        if self._service is not None:
-            return self._service
-        from app.services.literature_service import LiteratureLookupService
-
-        self._service = LiteratureLookupService()
-        return self._service
-
-    async def lookup(
-        self,
-        session: AsyncSession,
-        query: str,
-        *,
-        domain: str | None = None,
-        options: dict[str, Any] | None = None,
-    ) -> LookupResult:
-        from app.services.inventory_service import InventoryService
-        from app.services.literature_service import LiteratureLookupService, normalize_isbn
-        from app.services.settings_service import SettingsService
-
-        raw_query = (query or "").strip()
-        norm = normalize_isbn(raw_query)
-        if norm is None:
-            return LookupResult(
-                found=False,
-                provider=self.name,
-                query=raw_query,
-                error="Invalid ISBN",
-            )
-
-        lit_cfg = await SettingsService.get_effective_literature_config(session)
-        refresh = bool((options or {}).get("refresh", False))
-        svc = self._get_service()
-        meta = await svc.lookup(
-            norm,
-            use_cache=not refresh,
-            google_books_api_key=lit_cfg.google_books_api_key,
-            preferred_provider=lit_cfg.preferred_provider,
-            merge_fallback=lit_cfg.merge_fallback,
-            web_fallback=lit_cfg.web_fallback,
-            web_fallback_order=lit_cfg.web_fallback_order,
-            session=session,
-        )
-        if not meta:
-            return LookupResult(
-                found=False,
-                provider=self.name,
-                query=norm,
-                error="ISBN not found",
-            )
-
-        lit_categories = await InventoryService.list_categories(session, plugin_type="literature")
-        suggested_cat = LiteratureLookupService.resolve_category(lit_categories, meta)
-        attrs = LiteratureLookupService.to_item_attributes(meta)
-        title = str(meta.get("title") or norm).strip()
-        summary = str(meta.get("summary") or meta.get("subtitle") or "").strip()
-        cover_path = str(meta.get("cover_path") or "").strip() or None
-        cover_url = str(meta.get("cover_url") or "").strip() or None
-
-        return LookupResult(
-            found=True,
-            provider=self.name,
-            query=norm,
-            name=title,
-            description=summary,
-            category_slug=suggested_cat.slug if suggested_cat is not None else "literature",
-            category_path=[suggested_cat.name] if suggested_cat is not None else ["Literature"],
-            suggested_unit="pcs",
-            detected_quantity=1.0,
-            attributes=attrs,
-            image_url=cover_url,
-            local_image_path=cover_path,
-            source_url=str(meta.get("info_url") or "").strip() or None,
-            confidence=1.0,
-            raw=dict(meta),
-        )
+from plugins.literature.lookup import IsbnLookupProvider
 
 
 class FilamentEanLookupProvider:
@@ -629,7 +544,8 @@ class LookupRegistry:
             if isinstance(plugin_dir, Path):
                 script_path = plugin_dir / "lookup.py"
                 if script_path.is_file():
-                    if allow_scripts:
+                    is_builtin = not bool(getattr(plugin, "is_custom", False))
+                    if is_builtin or allow_scripts:
                         self._load_plugin_lookup_script(plugin.name, script_path)
                     else:
                         logger.info(

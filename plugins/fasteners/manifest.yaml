@@ -8,6 +8,13 @@ icon: wrench
 default_unit: pcs
 prompt_file: prompt.txt
 categories_file: categories.yaml
+tracking:
+  mode: fill_level
+views:
+  enabled: [list]
+  default: list
+  card:
+    badges: [standard, thread, length]
 attributes:
   - key: thread
     type: string
