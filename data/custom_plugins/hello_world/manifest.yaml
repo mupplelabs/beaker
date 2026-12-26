@@ -93,3 +93,26 @@ attributes:
     placeholder: "80"
     unit: "pcs"
     show_in_table: false
+settings:
+  - key: default_greeting
+    type: string
+    default: "Hello, Beaker!"
+    label: Default Greeting
+    description: Default greeting text used by the Hello World demo plugin.
+  - key: api_token
+    type: secret
+    label: Demo API Token
+    description: Optional secret token (masked in Admin UI).
+  - key: region
+    type: enum
+    options: [eu, us, jp]
+    default: eu
+    label: Region
+  - key: auto_greet
+    type: boolean
+    default: true
+    label: Auto-Greeting
+  - key: max_items
+    type: number
+    default: 50
+    label: Max Items

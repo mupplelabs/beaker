@@ -371,10 +371,32 @@ def _validate_public_http_url(url: str) -> str:
     return clean
 
 
-def _expand_env_headers(headers: dict[str, str]) -> dict[str, str]:
+_SETTING_PLACEHOLDER_RE = re.compile(r"\{(?:settings\.|setting:)([A-Za-z0-9_]+)\}")
+
+
+def _expand_settings_placeholders(
+    text: str,
+    plugin_settings: dict[str, Any] | None,
+    *,
+    url_encode: bool = False,
+) -> str:
+    if not text or not plugin_settings:
+        return text
+    def _repl(match: re.Match[str]) -> str:
+        val = plugin_settings.get(match.group(1), "")
+        s = "" if val is None else str(val)
+        return quote(s, safe="") if url_encode else s
+    return _SETTING_PLACEHOLDER_RE.sub(_repl, text)
+
+
+def _expand_env_headers(
+    headers: dict[str, str],
+    plugin_settings: dict[str, Any] | None = None,
+) -> dict[str, str]:
     resolved: dict[str, str] = {}
     for k, v in headers.items():
-        resolved[k] = _ENV_PLACEHOLDER_RE.sub(lambda m: os.environ.get(m.group(1), ""), v)
+        expanded = _ENV_PLACEHOLDER_RE.sub(lambda m: os.environ.get(m.group(1), ""), v)
+        resolved[k] = _expand_settings_placeholders(expanded, plugin_settings, url_encode=False)
     return resolved
 
 
@@ -489,13 +511,19 @@ class HttpJsonLookupProvider:
         if not raw_query:
             return LookupResult(found=False, provider=self.name, query="", error="Empty query")
 
-        target_url = str(self._config.url).replace("{query}", quote(raw_query, safe=""))
+        plugin_settings = dict((options or {}).get("plugin_settings") or {})
+        target_url = _expand_settings_placeholders(
+            str(self._config.url), plugin_settings, url_encode=True
+        ).replace("{query}", quote(raw_query, safe=""))
         try:
             safe_url = _validate_public_http_url(target_url)
         except LookupError as exc:
             return LookupResult(found=False, provider=self.name, query=raw_query, error=str(exc))
 
-        headers = _expand_env_headers(dict(getattr(self._config, "headers", {}) or {}))
+        headers = _expand_env_headers(
+            dict(getattr(self._config, "headers", {}) or {}),
+            plugin_settings=plugin_settings,
+        )
         timeout_s = float(getattr(self._config, "timeout_s", 8.0) or 8.0)
         try:
             payload = await self._fetch_json(safe_url, headers, timeout_s)
@@ -685,7 +713,26 @@ class LookupRegistry:
         provider = self.get(provider_name)
         if provider is None:
             raise LookupProviderNotFoundError(f"Unknown lookup provider: {provider_name}")
-        return await provider.lookup(session, query, domain=domain, options=options)
+        merged_options = dict(options or {})
+        if "plugin_settings" not in merged_options and session is not None:
+            prov_domains = tuple(getattr(provider, "domains", ()) or ())
+            target_domain = (domain or "").strip().lower() or (
+                str(prov_domains[0]).strip().lower() if len(prov_domains) == 1 else ""
+            )
+            if target_domain:
+                try:
+                    from app.services.settings_service import SettingsService
+
+                    merged_options["plugin_settings"] = (
+                        await SettingsService.get_effective_plugin_settings(
+                            session, target_domain
+                        )
+                    )
+                except Exception as exc:
+                    logger.debug(
+                        "Could not load plugin settings for '%s': %s", target_domain, exc
+                    )
+        return await provider.lookup(session, query, domain=domain, options=merged_options)
 
 
 @lru_cache

@@ -461,6 +461,8 @@ class SettingsService:
         if clean not in ALLOWED_RUNTIME_KEYS:
             if re.fullmatch(r"plugin\.[a-z0-9_-]+\.enabled", clean):
                 return clean
+            if re.fullmatch(r"plugin\.[a-z0-9_-]+\.settings\.[a-zA-Z0-9_.-]+", clean):
+                return clean
             if re.fullmatch(r"distributor\.[a-z0-9_-]+\.enabled", clean):
                 return clean
             if re.fullmatch(r"distributors\.[a-z0-9_-]+", clean):
@@ -2178,6 +2180,162 @@ class SettingsService:
             user_id=user_id,
         )
         return await cls.get_plugin_states(session)
+
+    @classmethod
+    async def get_effective_plugin_settings(
+        cls,
+        session: AsyncSession,
+        domain: str,
+    ) -> dict[str, Any]:
+        """Return effective settings for a domain plugin, merging manifest defaults with DB overrides."""
+        norm = (domain or "").strip().lower()
+        plugin = get_plugin_loader_service().get_plugin(norm)
+        if plugin is None or not plugin.settings:
+            return {}
+
+        prefix = f"plugin.{norm}.settings."
+        rows = await cls.get_all_db_rows(session)
+        result: dict[str, Any] = {}
+        for s in plugin.settings:
+            val = s.default
+            row = rows.get(f"{prefix}{s.key}")
+            if row is not None and row.value_json is not None:
+                raw_val = row.value_json
+                if s.setting_type == "boolean":
+                    val = (
+                        raw_val
+                        if isinstance(raw_val, bool)
+                        else str(raw_val).strip().lower() in ("1", "true", "yes", "on")
+                    )
+                elif s.setting_type == "number":
+                    if raw_val != "":
+                        try:
+                            num_f = float(raw_val)
+                            val = int(num_f) if num_f.is_integer() else num_f
+                        except (TypeError, ValueError):
+                            pass
+                else:
+                    val = str(raw_val)
+            result[s.key] = val
+        return result
+
+    @classmethod
+    async def get_plugin_settings_for_ui(
+        cls,
+        session: AsyncSession,
+        domain: str,
+        *,
+        t_fn: Any = None,
+    ) -> list[dict[str, Any]]:
+        """Return manifest settings with UI labels and masked secrets for admin rendering."""
+        norm = (domain or "").strip().lower()
+        plugin = get_plugin_loader_service().get_plugin(norm)
+        if plugin is None or not plugin.settings:
+            return []
+
+        effective = await cls.get_effective_plugin_settings(session, norm)
+        translator = t_fn if callable(t_fn) else (lambda k, **_kw: k)
+        items: list[dict[str, Any]] = []
+        for s in plugin.settings:
+            lbl = (
+                translator(s.label_key)
+                if s.label_key and translator(s.label_key) != s.label_key
+                else (s.label or s.key.replace("_", " ").title())
+            )
+            desc = (
+                translator(s.description_key)
+                if s.description_key and translator(s.description_key) != s.description_key
+                else s.description
+            )
+            val = effective.get(s.key, s.default)
+            is_secret = s.setting_type == "secret"
+            str_val = "" if val is None else str(val)
+            has_value = bool(str_val) if is_secret else (val is not None and val != "")
+            items.append(
+                {
+                    "key": s.key,
+                    "type": s.setting_type,
+                    "label": lbl,
+                    "description": desc,
+                    "placeholder": s.placeholder,
+                    "options": list(s.options),
+                    "default": s.default,
+                    "value": "" if is_secret else val,
+                    "has_value": has_value,
+                    "masked_value": SECRET_MASK if (is_secret and str_val) else "",
+                }
+            )
+        return items
+
+    @classmethod
+    async def save_plugin_settings(
+        cls,
+        session: AsyncSession,
+        *,
+        domain: str,
+        values: dict[str, Any],
+        clear_keys: set[str] | None = None,
+        user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Validate and persist generic plugin settings under ``plugin.<domain>.settings.<key>``."""
+        norm = (domain or "").strip().lower()
+        plugin = get_plugin_loader_service().get_plugin(norm)
+        if plugin is None:
+            raise ValueError(f"Unknown domain plugin '{norm}'.")
+
+        prefix = f"plugin.{norm}.settings."
+        updates: dict[str, Any] = {}
+        clears = clear_keys or set()
+        secret_keys: set[str] = set()
+        for s in plugin.settings:
+            db_key = f"{prefix}{s.key}"
+            if s.setting_type == "secret":
+                secret_keys.add(db_key)
+            if s.key in clears:
+                updates[db_key] = ""
+                continue
+            if s.key not in values:
+                continue
+            raw_val = values[s.key]
+            if s.setting_type == "secret":
+                secret_str = str(raw_val or "").strip()
+                if not secret_str:
+                    continue
+                updates[db_key] = secret_str
+            elif s.setting_type == "boolean":
+                updates[db_key] = (
+                    raw_val
+                    if isinstance(raw_val, bool)
+                    else str(raw_val).strip().lower() in ("1", "true", "yes", "on")
+                )
+            elif s.setting_type == "number":
+                if raw_val is None or str(raw_val).strip() == "":
+                    updates[db_key] = s.default
+                else:
+                    try:
+                        num_f = float(raw_val)
+                        updates[db_key] = int(num_f) if num_f.is_integer() else num_f
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"Invalid number for setting '{s.key}': {raw_val}") from exc
+            elif s.setting_type == "enum":
+                choice = str(raw_val or "").strip()
+                if s.options and choice and choice not in s.options:
+                    raise ValueError(f"Invalid option '{choice}' for setting '{s.key}'.")
+                updates[db_key] = choice
+            else:
+                updates[db_key] = "" if raw_val is None else str(raw_val)
+
+        if updates:
+            for db_key, db_val in updates.items():
+                await cls.set_setting(
+                    session,
+                    key=db_key,
+                    value=db_val,
+                    user_id=user_id,
+                    is_secret=(db_key in secret_keys),
+                )
+            await session.commit()
+        return await cls.get_effective_plugin_settings(session, norm)
 
     @classmethod
     async def get_public_admin_snapshot(cls, session: AsyncSession) -> dict[str, Any]:

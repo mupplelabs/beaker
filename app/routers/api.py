@@ -1833,8 +1833,11 @@ async def execute_workbench_tool_api(
 async def reload_plugins_and_tools_api(
     _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
 ) -> dict[str, object]:
+    from app.services.dashboard_widget_service import get_dashboard_widget_loader_service
+
     plugins = get_plugin_loader_service().reload_plugins()
     tools = get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
     fp_srv = get_footprint_service()
     fp_srv.reload()
     get_i18n_service().reload()
@@ -1847,6 +1850,163 @@ async def reload_plugins_and_tools_api(
         "plugins": [p.name for p in plugins],
         "tools": [f"{t.domain}/{t.id}" for t in tools],
     }
+
+
+@router.post("/admin/plugins/import")
+async def import_custom_plugin_api(
+    file: UploadFile = File(...),
+    overwrite: bool = Form(default=True),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    """Import a custom domain plugin from an uploaded ZIP archive."""
+    from app.services.category_resolver_service import CategoryResolverService
+    from app.services.dashboard_widget_service import get_dashboard_widget_loader_service
+    from app.services.plugin_service import PluginImportError
+
+    raw_bytes = await file.read()
+    loader = get_plugin_loader_service()
+    try:
+        manifest = loader.import_plugin_zip(raw_bytes, overwrite=overwrite)
+    except PluginImportError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    seeded = await CategoryResolverService.seed_all_plugins(
+        session,
+        repo_root=get_settings().repo_root,
+        custom_plugins_dir=loader.custom_plugins_dir,
+    )
+    get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
+    get_footprint_service().reload()
+    get_i18n_service().reload()
+    return {
+        "ok": True,
+        "seeded_categories": seeded,
+        "plugin": {
+            "name": manifest.name,
+            "version": manifest.version,
+            "display_name": manifest.display_name,
+            "is_custom": manifest.is_custom,
+        },
+    }
+
+
+@router.get("/admin/plugins/{domain}/export")
+async def export_custom_plugin_api(
+    domain: str,
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    """Download an installed custom plugin as a ZIP archive."""
+    from app.services.plugin_service import PluginImportError
+
+    try:
+        filename, zip_bytes = get_plugin_loader_service().export_plugin_zip(domain)
+    except PluginImportError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.delete("/admin/plugins/{domain}")
+async def delete_custom_plugin_api(
+    domain: str,
+    purge_data: bool = Query(default=False),
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    """Delete an installed custom plugin directory and optionally purge its DB data."""
+    from app.services.dashboard_widget_service import get_dashboard_widget_loader_service
+    from app.services.plugin_service import PluginImportError
+
+    loader = get_plugin_loader_service()
+    try:
+        loader.delete_custom_plugin(domain)
+        purged = (
+            await loader.purge_domain_data(session, domain, allow_active=True)
+            if purge_data
+            else {"items_deleted": 0, "categories_deleted": 0}
+        )
+    except PluginImportError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    get_tool_loader_service().reload_tools()
+    get_dashboard_widget_loader_service().reload_widgets()
+    get_footprint_service().reload()
+    get_i18n_service().reload()
+    return {
+        "ok": True,
+        "domain": domain.strip().lower(),
+        "purge_data": purge_data,
+        "purged": purged,
+    }
+
+
+@router.post("/admin/plugins/{domain}/purge")
+async def purge_orphaned_plugin_data_api(
+    domain: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    """Permanently purge orphaned DB items and categories for a removed custom plugin."""
+    from app.services.plugin_service import PluginImportError
+
+    try:
+        purged = await get_plugin_loader_service().purge_domain_data(session, domain)
+    except PluginImportError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "domain": domain.strip().lower(),
+        "purged": purged,
+    }
+
+
+@router.get("/admin/plugins/{domain}/settings")
+async def get_plugin_settings_api(
+    domain: str,
+    session: AsyncSession = Depends(get_session),
+    _current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    """Return UI-safe generic settings for a domain plugin (secrets masked)."""
+    norm = (domain or "").strip().lower()
+    if get_plugin_loader_service().get_plugin(norm) is None:
+        raise HTTPException(status_code=404, detail=f"Unknown plugin '{norm}'.")
+    fields = await SettingsService.get_plugin_settings_for_ui(session, norm)
+    return {"ok": True, "domain": norm, "settings": fields}
+
+
+@router.put("/admin/plugins/{domain}/settings")
+async def update_plugin_settings_api(
+    domain: str,
+    payload: dict[str, Any],
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> dict[str, Any]:
+    """Update generic manifest-declared settings for a domain plugin."""
+    norm = (domain or "").strip().lower()
+    values = payload.get("values") if isinstance(payload.get("values"), dict) else payload
+    clear_keys_raw = payload.get("clear_keys") if isinstance(payload.get("clear_keys"), list) else []
+    clear_keys = {str(k).strip() for k in clear_keys_raw if str(k).strip()}
+    try:
+        await SettingsService.save_plugin_settings(
+            session,
+            domain=norm,
+            values=values,
+            clear_keys=clear_keys,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        status_code = 404 if "Unknown domain plugin" in str(exc) else 400
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    fields = await SettingsService.get_plugin_settings_for_ui(session, norm)
+    return {"ok": True, "domain": norm, "settings": fields}
 
 
 @router.get("/stats", response_model=WorkshopStatisticsResponse)

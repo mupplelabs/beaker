@@ -12,6 +12,34 @@
       <span>{{ t("admin.saved_plugins_reloaded") }}</span>
     </strong>
   </div>
+{% elif saved == "plugin_imported" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-plugin-imported">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_plugin_imported") }}</span>
+    </strong>
+  </div>
+{% elif saved == "plugin_deleted" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-plugin-deleted">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_plugin_deleted") }}</span>
+    </strong>
+  </div>
+{% elif saved == "plugin_purged" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-plugin-purged">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_plugin_purged") }}</span>
+    </strong>
+  </div>
+{% elif saved == "plugin_settings_updated" %}
+  <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-plugin-settings-saved">
+    <strong style="display: inline-flex; align-items: center; gap: 6px;">
+      {{ icon("check", size=16) }}
+      <span>{{ t("admin.saved_plugin_settings_updated") }}</span>
+    </strong>
+  </div>
 {% elif saved == "kicad_updated" %}
   <div class="alert-banner alert-banner-emerald" role="status" data-testid="admin-kicad-saved">
     <strong style="display: inline-flex; align-items: center; gap: 6px;">
@@ -78,49 +106,343 @@
     </div>
   </div>
 
-  {% for plug in admin_plugins %}
-    <div class="settings-row" data-plugin-row="{{ plug.name }}" data-plugin-enabled="{{ 'true' if plug.enabled else 'false' }}">
-      <div class="settings-row-info">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          {{ icon(plug.icon, size=17) }}
-          <span class="settings-row-title">{{ plug.display_name }}</span>
-          <span class="badge mono">{{ plug.name }}</span>
-          {% if plug.enabled %}
-            <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
-          {% else %}
-            <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
-          {% endif %}
-        </div>
-        {% if plug.description %}
-          <p class="settings-row-desc">{{ plug.description }}</p>
-        {% endif %}
-        <p class="settings-row-desc mono" style="margin-block-start: 2px;">
-          {{ t("admin.plugin_stats_line", version=plug.version, attrs=plug.attributes_count, tools=plug.tools_count, items=plug.items_count) }}
-        </p>
-      </div>
-
-      <div class="settings-row-control">
-        <form
-          action="/admin/plugins/{{ plug.name }}/toggle"
-          method="POST"
-          hx-post="/admin/plugins/{{ plug.name }}/toggle"
-          hx-target="#admin-pane-plugins"
-          hx-swap="innerHTML"
+  {% if is_sys_admin %}
+    <div
+      class="settings-row"
+      x-data="{ dragging: false, fileName: '', openDeleteDomain: '' }"
+      style="flex-direction: column; align-items: stretch; gap: 10px;"
+    >
+      <form
+        id="admin-plugin-import-form"
+        action="/admin/plugins/import"
+        method="POST"
+        enctype="multipart/form-data"
+        hx-post="/admin/plugins/import"
+        hx-target="#admin-pane-plugins"
+        hx-swap="innerHTML"
+        hx-encoding="multipart/form-data"
+        hx-indicator="#plugin-import-spinner"
+        style="display: flex; flex-direction: column; gap: 10px;"
+      >
+        <label
+          for="plugin-zip-input"
+          @dragover.prevent="dragging = true"
+          @dragleave.prevent="dragging = false"
+          @drop.prevent="dragging = false; if ($event.dataTransfer.files.length) { $refs.zipInput.files = $event.dataTransfer.files; fileName = $event.dataTransfer.files[0].name; }"
+          :style="dragging ? 'border-color: var(--accent-primary); background: var(--bg-elevated);' : ''"
+          style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); cursor: pointer;"
         >
-          <input type="hidden" name="enabled" value="{{ 'false' if plug.enabled else 'true' }}">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            {{ icon("upload", size=18) }}
+            <div>
+              <div class="settings-row-title">{{ t("admin.plugin_import_title") }}</div>
+              <div class="settings-row-desc" x-text="fileName || '{{ t('admin.plugin_import_hint') | e }}'"></div>
+            </div>
+          </div>
+          <input
+            x-ref="zipInput"
+            id="plugin-zip-input"
+            type="file"
+            name="file"
+            accept=".zip,application/zip"
+            required
+            @change="fileName = $event.target.files[0] ? $event.target.files[0].name : ''"
+            style="max-inline-size: 260px;"
+          >
+        </label>
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; cursor: pointer;">
+            <input type="checkbox" name="overwrite" value="true" checked>
+            <span>{{ t("admin.plugin_import_overwrite") }}</span>
+          </label>
           <button
             type="submit"
-            class="btn {{ '' if plug.enabled else 'btn-primary' }}"
-            data-testid="toggle-plugin-{{ plug.name }}"
+            id="admin-import-plugin-btn"
+            class="btn btn-primary"
             style="min-block-size: var(--touch-min);"
             hx-disabled-elt="this"
           >
-            <span>{{ t("admin.plugin_disable_btn") if plug.enabled else t("admin.plugin_enable_btn") }}</span>
+            <span id="plugin-import-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+            {{ icon("upload", size=14) }}
+            <span>{{ t("admin.plugin_import_btn") }}</span>
           </button>
-        </form>
+        </div>
+      </form>
+    </div>
+  {% endif %}
+
+  {% for plug in admin_plugins %}
+    <div
+      class="settings-row"
+      data-plugin-row="{{ plug.name }}" data-plugin-enabled="{{ 'true' if plug.enabled else 'false' }}"
+      data-plugin-custom="{{ 'true' if plug.is_custom else 'false' }}"
+      x-data="{ showDeleteModal: false, purgeChecked: false }"
+      style="flex-direction: column; align-items: stretch; gap: 10px;"
+    >
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div class="settings-row-info">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            {{ icon(plug.icon, size=17) }}
+            <span class="settings-row-title">{{ plug.display_name }}</span>
+            <span class="badge mono">{{ plug.name }}</span>
+            {% if plug.is_custom %}
+              <span class="badge badge-info" data-testid="plugin-origin-{{ plug.name }}">{{ t("admin.plugin_badge_custom") }}</span>
+            {% else %}
+              <span class="badge" data-testid="plugin-origin-{{ plug.name }}">{{ t("admin.plugin_badge_builtin") }}</span>
+            {% endif %}
+            {% if plug.enabled %}
+              <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
+            {% else %}
+              <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
+            {% endif %}
+          </div>
+          {% if plug.description %}
+            <p class="settings-row-desc">{{ plug.description }}</p>
+          {% endif %}
+          <p class="settings-row-desc mono" style="margin-block-start: 2px;">
+            {{ t("admin.plugin_stats_line", version=plug.version, attrs=plug.attributes_count, tools=plug.tools_count, items=plug.items_count) }}
+          </p>
+        </div>
+
+        <div class="settings-row-control" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          {% if is_sys_admin and plug.is_custom %}
+            <a
+              href="/api/admin/plugins/{{ plug.name }}/export"
+              class="btn"
+              data-testid="export-plugin-{{ plug.name }}"
+              style="min-block-size: var(--touch-min); text-decoration: none;"
+            >
+              {{ icon("download", size=14) }}
+              <span>{{ t("admin.plugin_export_btn") }}</span>
+            </a>
+            <button
+              type="button"
+              class="btn btn-danger"
+              data-testid="delete-plugin-{{ plug.name }}"
+              style="min-block-size: var(--touch-min);"
+              @click="showDeleteModal = true; purgeChecked = false"
+            >
+              {{ icon("trash-2", size=14) }}
+              <span>{{ t("admin.plugin_delete_btn") }}</span>
+            </button>
+          {% endif %}
+
+          <form
+            action="/admin/plugins/{{ plug.name }}/toggle"
+            method="POST"
+            hx-post="/admin/plugins/{{ plug.name }}/toggle"
+            hx-target="#admin-pane-plugins"
+            hx-swap="innerHTML"
+            style="margin: 0;"
+          >
+            <input type="hidden" name="enabled" value="{{ 'false' if plug.enabled else 'true' }}">
+            <button
+              type="submit"
+              class="btn {{ '' if plug.enabled else 'btn-primary' }}"
+              data-testid="toggle-plugin-{{ plug.name }}"
+              style="min-block-size: var(--touch-min);"
+              hx-disabled-elt="this"
+            >
+              <span>{{ t("admin.plugin_disable_btn") if plug.enabled else t("admin.plugin_enable_btn") }}</span>
+            </button>
+          </form>
+        </div>
       </div>
+
+      {% if is_sys_admin and plug.is_custom %}
+        <div
+          x-show="showDeleteModal"
+          x-cloak
+          class="modal-backdrop"
+          style="position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex; align-items: center; justify-content: center; z-index: 9999; padding: 16px;"
+          @keydown.escape.window="showDeleteModal = false"
+        >
+          <div class="settings-card" style="max-inline-size: 480px; inline-size: 100%; padding: 20px;" @click.stop>
+            <h3 class="settings-card-title" style="margin-block-end: 8px;">
+              {{ icon("trash-2", size=17) }}
+              <span>{{ t("admin.plugin_delete_modal_title") }}</span>
+            </h3>
+            <p class="settings-row-desc" style="margin-block-end: 14px;">
+              {{ t("admin.plugin_delete_modal_desc", name=plug.name, items=plug.items_count, cats=plug.categories_count) }}
+            </p>
+            <form
+              action="/admin/plugins/{{ plug.name }}/delete"
+              method="POST"
+              hx-post="/admin/plugins/{{ plug.name }}/delete"
+              hx-target="#admin-pane-plugins"
+              hx-swap="innerHTML"
+            >
+              <label style="display: flex; align-items: flex-start; gap: 8px; margin-block-end: 16px; cursor: pointer;">
+                <input type="checkbox" name="purge_data" value="true" x-model="purgeChecked" style="margin-block-start: 3px;">
+                <span style="font-size: 0.9rem;">{{ t("admin.plugin_delete_purge_label") }}</span>
+              </label>
+              <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                <button type="button" class="btn" @click="showDeleteModal = false">
+                  {{ t("admin.plugin_cancel_btn") }}
+                </button>
+                <button
+                  type="submit"
+                  class="btn btn-danger"
+                  data-testid="confirm-delete-plugin-{{ plug.name }}"
+                  @click="showDeleteModal = false"
+                >
+                  {{ t("admin.plugin_delete_confirm_btn") }}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if is_sys_admin and plug.settings %}
+        <details style="margin-block-start: 4px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md);">
+          <summary style="cursor: pointer; font-weight: 600; font-size: 0.9rem;">
+            {{ t("admin.plugin_settings_toggle", count=plug.settings | length) }}
+          </summary>
+          <form
+            action="/admin/plugins/{{ plug.name }}/settings"
+            method="POST"
+            hx-post="/admin/plugins/{{ plug.name }}/settings"
+            hx-target="#admin-pane-plugins"
+            hx-swap="innerHTML"
+            data-testid="plugin-settings-form-{{ plug.name }}"
+            style="margin-block-start: 12px; display: flex; flex-direction: column; gap: 12px;"
+          >
+            {% for sf in plug.settings %}
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                <div style="flex: 1 1 240px;">
+                  <label for="plug-{{ plug.name }}-{{ sf.key }}" class="settings-row-title" style="font-size: 0.9rem;">
+                    {{ sf.label }}
+                  </label>
+                  {% if sf.description %}
+                    <p class="settings-row-desc" style="margin: 2px 0 0;">{{ sf.description }}</p>
+                  {% endif %}
+                </div>
+                <div style="flex: 1 1 240px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end;">
+                  {% if sf.type == "boolean" %}
+                    <input type="hidden" name="present__{{ sf.key }}" value="1">
+                    <label class="settings-switch" for="plug-{{ plug.name }}-{{ sf.key }}">
+                      <input
+                        type="checkbox"
+                        id="plug-{{ plug.name }}-{{ sf.key }}"
+                        name="setting__{{ sf.key }}"
+                        value="true"
+                        {% if sf.value %}checked{% endif %}
+                      >
+                      <span class="settings-switch-track"></span>
+                    </label>
+                  {% elif sf.type == "enum" %}
+                    <select
+                      id="plug-{{ plug.name }}-{{ sf.key }}"
+                      name="setting__{{ sf.key }}"
+                      class="input"
+                      style="inline-size: 100%; max-inline-size: 320px;"
+                    >
+                      {% for opt in sf.options %}
+                        <option value="{{ opt }}" {% if sf.value == opt %}selected{% endif %}>{{ opt }}</option>
+                      {% endfor %}
+                    </select>
+                  {% elif sf.type == "number" %}
+                    <input
+                      type="number"
+                      step="any"
+                      id="plug-{{ plug.name }}-{{ sf.key }}"
+                      name="setting__{{ sf.key }}"
+                      class="input mono"
+                      value="{{ '' if sf.value is none else sf.value }}"
+                      placeholder="{{ sf.placeholder }}"
+                      style="inline-size: 100%; max-inline-size: 320px;"
+                    >
+                  {% elif sf.type == "secret" %}
+                    <input
+                      type="password"
+                      id="plug-{{ plug.name }}-{{ sf.key }}"
+                      name="setting__{{ sf.key }}"
+                      class="input mono"
+                      value=""
+                      autocomplete="new-password"
+                      placeholder="{{ sf.masked_value if sf.has_value else (sf.placeholder or '••••••••') }}"
+                      style="inline-size: 100%; max-inline-size: 320px;"
+                    >
+                    {% if sf.has_value %}
+                      <div style="display: flex; align-items: center; gap: 10px; font-size: 0.8rem;">
+                        <span class="settings-row-desc">{{ t("admin.plugin_secret_keep_hint") }}</span>
+                        <label style="display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+                          <input type="checkbox" name="clear__{{ sf.key }}" value="true">
+                          <span>{{ t("admin.plugin_secret_clear") }}</span>
+                        </label>
+                      </div>
+                    {% endif %}
+                  {% else %}
+                    <input
+                      type="text"
+                      id="plug-{{ plug.name }}-{{ sf.key }}"
+                      name="setting__{{ sf.key }}"
+                      class="input"
+                      value="{{ '' if sf.value is none else sf.value }}"
+                      placeholder="{{ sf.placeholder }}"
+                      style="inline-size: 100%; max-inline-size: 320px;"
+                    >
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+            <div style="display: flex; justify-content: flex-end;">
+              <button type="submit" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+                {{ icon("save", size=14) }}
+                <span>{{ t("admin.plugin_settings_save_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </details>
+      {% endif %}
     </div>
   {% endfor %}
+
+  {% if is_sys_admin and orphaned_plugins %}
+    <div class="settings-row" data-testid="admin-orphaned-plugins" style="flex-direction: column; align-items: stretch; gap: 10px; border-top: 1px solid var(--border-default);">
+      <div>
+        <h3 class="settings-row-title" style="display: inline-flex; align-items: center; gap: 6px;">
+          {{ icon("alert-triangle", size=15) }}
+          <span>{{ t("admin.plugin_orphaned_heading") }}</span>
+        </h3>
+        <p class="settings-row-desc">{{ t("admin.plugin_orphaned_desc") }}</p>
+      </div>
+      {% for orph in orphaned_plugins %}
+        <div
+          data-testid="orphaned-plugin-{{ orph.domain }}"
+          style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--radius-md);"
+        >
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="badge badge-warn mono">{{ orph.domain }}</span>
+            <span class="settings-row-desc mono">
+              {{ t("admin.plugin_orphaned_stats", items=orph.items_count, cats=orph.categories_count) }}
+            </span>
+          </div>
+          <form
+            action="/admin/plugins/{{ orph.domain }}/purge"
+            method="POST"
+            hx-post="/admin/plugins/{{ orph.domain }}/purge"
+            hx-target="#admin-pane-plugins"
+            hx-swap="innerHTML"
+            hx-confirm="{{ t('admin.plugin_purge_confirm', domain=orph.domain, items=orph.items_count, cats=orph.categories_count) }}"
+            style="margin: 0;"
+          >
+            <button
+              type="submit"
+              class="btn btn-danger"
+              data-testid="purge-orphaned-{{ orph.domain }}"
+              style="min-block-size: var(--touch-min);"
+            >
+              {{ icon("trash-2", size=14) }}
+              <span>{{ t("admin.plugin_purge_btn") }}</span>
+            </button>
+          </form>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
 </section>
 
 {% if is_sys_admin and kicad_cfg is defined %}

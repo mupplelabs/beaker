@@ -107,6 +107,8 @@ class Settings(BaseSettings):
 
     # Local plugin & asset paths
     allow_plugin_lookup_scripts: bool = Field(default=False, alias="ALLOW_PLUGIN_LOOKUP_SCRIPTS")
+    allow_unsafe_plugin_upload: bool = Field(default=False, alias="ALLOW_UNSAFE_PLUGIN_UPLOAD")
+    max_plugin_upload_mb: int = Field(default=10, alias="MAX_PLUGIN_UPLOAD_MB")
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
 
     @model_validator(mode="after")

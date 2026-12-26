@@ -3,10 +3,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+import io
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import tempfile
 from typing import Any
+import zipfile
 
 import yaml
 
@@ -24,6 +29,31 @@ VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
 VALID_TRACKING_MODES: tuple[str, ...] = ("count", "fill_level", "capacity")
 VALID_LOOKUP_TARGETS: tuple[str, ...] = ("form", "review")
+VALID_PLUGIN_SETTING_TYPES: tuple[str, ...] = ("string", "secret", "boolean", "enum", "number")
+BUILTIN_PLUGIN_DOMAINS: frozenset[str] = frozenset({"electronics", "fasteners", "filament", "literature"})
+UNSAFE_PLUGIN_UPLOAD_EXTENSIONS: frozenset[str] = frozenset({".py", ".html", ".htm", ".js", ".mjs", ".cjs"})
+_DOMAIN_SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+
+
+class PluginImportError(ValueError):
+    """Raised when a plugin ZIP import, export, or deletion fails validation."""
+
+    def __init__(self, message: str, *, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@dataclass(frozen=True)
+class PluginSettingDef:
+    key: str
+    setting_type: str = "string"
+    default: Any = None
+    options: tuple[str, ...] = field(default_factory=tuple)
+    label: str = ""
+    label_key: str | None = None
+    description: str = ""
+    description_key: str | None = None
+    placeholder: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,6 +196,7 @@ class PluginManifest:
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
+    settings: tuple[PluginSettingDef, ...] = field(default_factory=tuple)
     is_custom: bool = False
 
     @property
@@ -549,6 +580,61 @@ class PluginLoaderService:
                 pills=tuple(qf_pills),
             )
 
+            settings_defs: list[PluginSettingDef] = []
+            seen_setting_keys: set[str] = set()
+            for s_entry in raw.get("settings") or []:
+                if not isinstance(s_entry, dict):
+                    continue
+                s_key = str(s_entry.get("key") or "").strip()
+                if not s_key or s_key in seen_setting_keys:
+                    continue
+                seen_setting_keys.add(s_key)
+                s_type = str(s_entry.get("type") or "string").strip().lower()
+                if s_type not in VALID_PLUGIN_SETTING_TYPES:
+                    s_type = "string"
+                s_opts = tuple(
+                    str(opt).strip()
+                    for opt in (s_entry.get("options") or [])
+                    if str(opt).strip()
+                )
+                s_default = s_entry.get("default")
+                if s_type == "boolean":
+                    if s_default is None:
+                        s_default = False
+                    elif not isinstance(s_default, bool):
+                        s_default = str(s_default).strip().lower() in ("1", "true", "yes", "on")
+                elif s_type == "number":
+                    if s_default is not None and s_default != "":
+                        try:
+                            num_f = float(s_default)
+                            s_default = int(num_f) if num_f.is_integer() else num_f
+                        except (TypeError, ValueError):
+                            s_default = None
+                elif s_default is not None:
+                    s_default = str(s_default)
+
+                settings_defs.append(
+                    PluginSettingDef(
+                        key=s_key,
+                        setting_type=s_type,
+                        default=s_default,
+                        options=s_opts,
+                        label=str(s_entry.get("label") or "").strip(),
+                        label_key=(
+                            str(s_entry["label_key"]).strip()
+                            if s_entry.get("label_key")
+                            else None
+                        ),
+                        description=str(s_entry.get("description") or "").strip(),
+                        description_key=(
+                            str(s_entry["description_key"]).strip()
+                            if s_entry.get("description_key")
+                            else None
+                        ),
+                        placeholder=str(s_entry.get("placeholder") or "").strip(),
+                    )
+                )
+
             return PluginManifest(
                 name=domain,
                 version=str(raw.get("version") or "0.1.0"),
@@ -578,6 +664,7 @@ class PluginLoaderService:
                 capabilities=caps_cfg,
                 tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,
+                settings=tuple(settings_defs),
                 is_custom=is_custom,
             )
         except Exception as exc:
@@ -871,6 +958,363 @@ class PluginLoaderService:
             except Exception as exc:
                 logger.warning("Failed to parse plugin locale %s: %s", loc_file, exc)
         return fragments
+
+    # ------------------------------------------------------------------ ZIP Import, Export & Lifecycle (#69)
+
+    def _is_builtin_domain(self, domain: str) -> bool:
+        norm = (domain or "").strip().lower()
+        if norm in BUILTIN_PLUGIN_DOMAINS:
+            return True
+        if self.plugins_dir.exists() and (self.plugins_dir / norm).exists():
+            return True
+        existing = self._plugins.get(norm)
+        return existing is not None and not existing.is_custom
+
+    @staticmethod
+    def _validate_zip_member_path(raw_name: str) -> PurePosixPath | None:
+        if "\x00" in raw_name:
+            raise PluginImportError("ZIP archive contains invalid null byte in path.")
+        norm_str = raw_name.replace("\\", "/")
+        if norm_str.startswith("/") or re.match(r"^[A-Za-z]:", norm_str):
+            raise PluginImportError(f"ZIP archive contains unsafe absolute path: {raw_name}")
+        parts = [p for p in norm_str.split("/") if p and p != "."]
+        if not parts:
+            return None
+        if any(p == ".." for p in parts):
+            raise PluginImportError(f"ZIP archive contains path traversal: {raw_name}")
+        if parts[0] == "__MACOSX" or parts[-1] == ".DS_Store":
+            return None
+        return PurePosixPath(*parts)
+
+    def import_plugin_zip(
+        self,
+        raw_bytes: bytes,
+        *,
+        overwrite: bool = True,
+        allow_unsafe: bool | None = None,
+        max_bytes: int | None = None,
+    ) -> PluginManifest:
+        """Validate and extract a custom domain plugin ZIP into ``data/custom_plugins/<domain>/``."""
+        cfg = get_settings()
+        limit_bytes = (
+            max_bytes
+            if max_bytes is not None
+            else max(1, int(cfg.max_plugin_upload_mb)) * 1024 * 1024
+        )
+        if not raw_bytes:
+            raise PluginImportError("Uploaded ZIP file is empty.")
+        if len(raw_bytes) > limit_bytes:
+            raise PluginImportError(
+                f"Plugin ZIP exceeds size limit ({len(raw_bytes)} > {limit_bytes} bytes).",
+                status_code=413,
+            )
+
+        unsafe_allowed = (
+            bool(allow_unsafe)
+            if allow_unsafe is not None
+            else bool(cfg.allow_unsafe_plugin_upload)
+        )
+
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw_bytes), "r")
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise PluginImportError(f"Invalid ZIP archive: {exc}") from exc
+
+        files_to_extract: list[tuple[zipfile.ZipInfo, PurePosixPath]] = []
+        total_uncompressed = 0
+        max_uncompressed = limit_bytes * 5
+
+        with zf:
+            for info in zf.infolist():
+                # Reject symlinks
+                unix_mode = (info.external_attr >> 16) & 0o170000
+                if unix_mode == 0o120000:
+                    raise PluginImportError(f"ZIP archive contains disallowed symlink: {info.filename}")
+                rel_path = self._validate_zip_member_path(info.filename)
+                if rel_path is None or info.is_dir():
+                    continue
+                total_uncompressed += int(info.file_size or 0)
+                if total_uncompressed > max_uncompressed:
+                    raise PluginImportError(
+                        "ZIP archive uncompressed size exceeds safety limit.",
+                        status_code=413,
+                    )
+                files_to_extract.append((info, rel_path))
+
+            if not files_to_extract:
+                raise PluginImportError("ZIP archive contains no files.")
+
+            # Support both root-level manifest.yaml and single top-level wrapper folder
+            has_root_manifest = any(p.as_posix() == "manifest.yaml" for _, p in files_to_extract)
+            wrapper_prefix: str | None = None
+            if not has_root_manifest:
+                top_dirs = {p.parts[0] for _, p in files_to_extract if len(p.parts) > 1}
+                if len(top_dirs) == 1 and all(len(p.parts) > 1 for _, p in files_to_extract):
+                    candidate_prefix = next(iter(top_dirs))
+                    if any(
+                        p.as_posix() == f"{candidate_prefix}/manifest.yaml"
+                        for _, p in files_to_extract
+                    ):
+                        wrapper_prefix = candidate_prefix
+
+            normalized_entries: list[tuple[zipfile.ZipInfo, PurePosixPath]] = []
+            for info, rel_path in files_to_extract:
+                stripped = (
+                    PurePosixPath(*rel_path.parts[1:])
+                    if wrapper_prefix is not None
+                    else rel_path
+                )
+                if not stripped.parts:
+                    continue
+                normalized_entries.append((info, stripped))
+
+            manifest_entry = next(
+                (info for info, p in normalized_entries if p.as_posix() == "manifest.yaml"),
+                None,
+            )
+            if manifest_entry is None:
+                raise PluginImportError("Plugin ZIP must contain a 'manifest.yaml' file.")
+
+            if not unsafe_allowed:
+                blocked_files = [
+                    p.as_posix()
+                    for _, p in normalized_entries
+                    if p.suffix.lower() in UNSAFE_PLUGIN_UPLOAD_EXTENSIONS
+                ]
+                if blocked_files:
+                    raise PluginImportError(
+                        "Unsafe code files are blocked in plugin uploads "
+                        f"(ALLOW_UNSAFE_PLUGIN_UPLOAD=false): {', '.join(blocked_files[:5])}"
+                    )
+
+            try:
+                manifest_raw = yaml.safe_load(zf.read(manifest_entry).decode("utf-8"))
+            except Exception as exc:
+                raise PluginImportError(f"Failed to parse manifest.yaml: {exc}") from exc
+
+            if not isinstance(manifest_raw, dict):
+                raise PluginImportError("manifest.yaml must be a YAML mapping.")
+
+            domain = str(manifest_raw.get("name") or wrapper_prefix or "").strip().lower()
+            if not domain or not _DOMAIN_SLUG_RE.match(domain):
+                raise PluginImportError(
+                    "manifest.yaml 'name' must match ^[a-z][a-z0-9_-]{0,63}$."
+                )
+
+            if self._is_builtin_domain(domain):
+                raise PluginImportError(
+                    f"Cannot overwrite built-in plugin '{domain}'.",
+                    status_code=409,
+                )
+
+            target_dir = self.custom_plugins_dir / domain
+            if target_dir.exists() and not overwrite:
+                raise PluginImportError(
+                    f"Custom plugin '{domain}' already exists.",
+                    status_code=409,
+                )
+
+            self.custom_plugins_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.custom_plugins_dir) as tmp_dir_str:
+                staging_dir = Path(tmp_dir_str) / domain
+                staging_dir.mkdir(parents=True, exist_ok=True)
+                staging_resolved = staging_dir.resolve()
+                for info, rel_path in normalized_entries:
+                    dest = (staging_dir / Path(*rel_path.parts)).resolve()
+                    if not dest.is_relative_to(staging_resolved):
+                        raise PluginImportError(f"Unsafe extraction path: {rel_path}")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(zf.read(info))
+
+                parsed = self._parse_manifest_dir(staging_dir, is_custom=True)
+                if parsed is None:
+                    raise PluginImportError("Invalid plugin manifest.yaml structure.")
+
+                if target_dir.exists():
+                    shutil.rmtree(target_dir)
+                shutil.move(str(staging_dir), str(target_dir))
+
+        self.reload_plugins()
+        loaded = self.get_plugin(domain)
+        if loaded is None:
+            raise PluginImportError(f"Failed to load imported plugin '{domain}'.")
+        return loaded
+
+    def export_plugin_zip(self, domain: str) -> tuple[str, bytes]:
+        """Package an installed custom plugin directory into a downloadable ZIP archive."""
+        norm = (domain or "").strip().lower()
+        plugin = self.get_plugin(norm)
+        if plugin is None:
+            raise PluginImportError(f"Unknown plugin '{norm}'.", status_code=404)
+        if not plugin.is_custom:
+            raise PluginImportError(
+                f"Built-in plugin '{norm}' cannot be exported as a custom plugin.",
+                status_code=400,
+            )
+        if not plugin.plugin_dir.is_dir():
+            raise PluginImportError(f"Plugin directory for '{norm}' not found.", status_code=404)
+
+        buf = io.BytesIO()
+        root_dir = plugin.plugin_dir.resolve()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for file_path in sorted(root_dir.rglob("*")):
+                if not file_path.is_file():
+                    continue
+                if "__pycache__" in file_path.parts or file_path.name == ".DS_Store":
+                    continue
+                rel = file_path.relative_to(root_dir)
+                arcname = (PurePosixPath(norm) / PurePosixPath(*rel.parts)).as_posix()
+                zf.write(file_path, arcname=arcname)
+        return f"{norm}.zip", buf.getvalue()
+
+    def delete_custom_plugin(self, domain: str) -> None:
+        """Remove an installed custom plugin directory and reload the plugin registry."""
+        norm = (domain or "").strip().lower()
+        if not norm:
+            raise PluginImportError("Plugin domain must not be empty.")
+        if self._is_builtin_domain(norm):
+            raise PluginImportError(
+                f"Built-in plugin '{norm}' cannot be deleted.",
+                status_code=400,
+            )
+        plugin = self.get_plugin(norm)
+        target_dir = plugin.plugin_dir if (plugin and plugin.is_custom) else (self.custom_plugins_dir / norm)
+        if not target_dir.exists():
+            raise PluginImportError(f"Custom plugin '{norm}' not found.", status_code=404)
+        shutil.rmtree(target_dir)
+        self.reload_plugins()
+
+    async def get_orphaned_domains(self, session: Any) -> list[dict[str, Any]]:
+        """Return DB domains (items/categories) whose plugin is no longer registered."""
+        from sqlalchemy import func, select
+        from app.models.entities import Category, Item
+
+        registered = {p.name for p in self.list_plugins()}
+        item_rows = (
+            await session.execute(
+                select(func.lower(Item.plugin_type), func.count(Item.id))
+                .group_by(func.lower(Item.plugin_type))
+            )
+        ).all()
+        cat_rows = (
+            await session.execute(
+                select(func.lower(Category.plugin_type), func.count(Category.id))
+                .group_by(func.lower(Category.plugin_type))
+            )
+        ).all()
+
+        items_map = {str(k or "").strip().lower(): int(v or 0) for k, v in item_rows if k}
+        cats_map = {str(k or "").strip().lower(): int(v or 0) for k, v in cat_rows if k}
+        orphaned_names = sorted((set(items_map) | set(cats_map)) - registered)
+        return [
+            {
+                "domain": dom,
+                "items_count": items_map.get(dom, 0),
+                "categories_count": cats_map.get(dom, 0),
+            }
+            for dom in orphaned_names
+            if dom
+        ]
+
+    async def purge_domain_data(
+        self,
+        session: Any,
+        domain: str,
+        *,
+        allow_active: bool = False,
+    ) -> dict[str, int]:
+        """Permanently delete all items, stock/transactions, events, categories, and settings for a domain."""
+        from sqlalchemy import delete, func, select, update
+        from app.models.entities import (
+            AmsEventQueue,
+            Category,
+            Item,
+            ItemEvent,
+            ItemRating,
+            ItemStock,
+            PartLensExportQueue,
+            PcbAnalysis,
+            ProjectBomItem,
+            StockTransaction,
+            SystemSetting,
+        )
+
+        norm = (domain or "").strip().lower()
+        if not norm:
+            raise PluginImportError("Plugin domain must not be empty.")
+        if self._is_builtin_domain(norm):
+            raise PluginImportError(
+                f"Cannot purge data for built-in plugin '{norm}'.",
+                status_code=400,
+            )
+        if not allow_active and self.get_plugin(norm) is not None:
+            raise PluginImportError(
+                f"Plugin '{norm}' is still installed; delete the plugin first or pass purge_data=true.",
+                status_code=409,
+            )
+
+        item_ids = list(
+            (
+                await session.execute(
+                    select(Item.id).where(func.lower(Item.plugin_type) == norm)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        cat_ids = list(
+            (
+                await session.execute(
+                    select(Category.id).where(func.lower(Category.plugin_type) == norm)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        if item_ids:
+            await session.execute(
+                update(AmsEventQueue)
+                .where(AmsEventQueue.matched_item_id.in_(item_ids))
+                .values(matched_item_id=None)
+            )
+            await session.execute(
+                update(PcbAnalysis)
+                .where(PcbAnalysis.item_id.in_(item_ids))
+                .values(item_id=None)
+            )
+            await session.execute(delete(ItemEvent).where(ItemEvent.item_id.in_(item_ids)))
+            await session.execute(delete(ItemRating).where(ItemRating.item_id.in_(item_ids)))
+            await session.execute(delete(StockTransaction).where(StockTransaction.item_id.in_(item_ids)))
+            await session.execute(delete(ItemStock).where(ItemStock.item_id.in_(item_ids)))
+            await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id.in_(item_ids)))
+            await session.execute(delete(PartLensExportQueue).where(PartLensExportQueue.item_id.in_(item_ids)))
+            await session.execute(delete(Item).where(Item.id.in_(item_ids)))
+
+        if cat_ids:
+            await session.execute(
+                update(Item)
+                .where(Item.category_id.in_(cat_ids))
+                .values(category_id=None)
+            )
+            await session.execute(
+                update(Category)
+                .where(Category.parent_id.in_(cat_ids))
+                .values(parent_id=None)
+            )
+            await session.execute(delete(Category).where(Category.id.in_(cat_ids)))
+
+        await session.execute(
+            delete(SystemSetting).where(
+                (SystemSetting.key == f"plugin.{norm}.enabled")
+                | (SystemSetting.key.like(f"plugin.{norm}.settings.%"))
+            )
+        )
+        await session.commit()
+        return {
+            "items_deleted": len(item_ids),
+            "categories_deleted": len(cat_ids),
+        }
 
 
 @lru_cache

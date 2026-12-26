@@ -5006,8 +5006,10 @@ async def _admin_context(
     )
 
     plugin_states = await SettingsService.get_plugin_states(session)
-    all_plugins = get_plugin_loader_service().list_plugins()
+    plugin_loader = get_plugin_loader_service()
+    all_plugins = plugin_loader.list_plugins()
     admin_plugins: list[dict[str, Any]] = []
+    orphaned_plugins: list[dict[str, Any]] = []
     if is_sys_admin or can_manage_roles:
         item_counts_raw = (
             await session.execute(
@@ -5016,7 +5018,14 @@ async def _admin_context(
                 .group_by(func.lower(Item.plugin_type))
             )
         ).all()
+        cat_counts_raw = (
+            await session.execute(
+                select(func.lower(Category.plugin_type), func.count(Category.id))
+                .group_by(func.lower(Category.plugin_type))
+            )
+        ).all()
         p_counts = {str(k or "").lower(): int(v or 0) for k, v in item_counts_raw}
+        c_counts = {str(k or "").lower(): int(v or 0) for k, v in cat_counts_raw}
         for p in all_plugins:
             disp = (
                 t_fn(p.display_name_key)
@@ -5027,6 +5036,9 @@ async def _admin_context(
                 t_fn(p.description_key)
                 if p.description_key and t_fn(p.description_key) != p.description_key
                 else p.description
+            )
+            plugin_settings_ui = await SettingsService.get_plugin_settings_for_ui(
+                session, p.name, t_fn=t_fn
             )
             admin_plugins.append(
                 {
@@ -5039,9 +5051,13 @@ async def _admin_context(
                     "attributes_count": len(p.attributes),
                     "tools_count": len(p.tools),
                     "items_count": p_counts.get(p.name, 0),
+                    "categories_count": c_counts.get(p.name, 0),
                     "enabled": plugin_states.get(p.name, True),
+                    "is_custom": p.is_custom,
+                    "settings": plugin_settings_ui,
                 }
             )
+        orphaned_plugins = await plugin_loader.get_orphaned_domains(session)
 
     from app.services.distributors.config import get_effective_distributor_config
     from app.services.distributors.loader import get_distributor_loader_service
@@ -5184,6 +5200,7 @@ async def _admin_context(
         all_permissions=ALL_PERMISSIONS,
         permission_groups=_build_admin_permission_groups(ALL_PERMISSIONS),
         admin_plugins=admin_plugins,
+        orphaned_plugins=orphaned_plugins,
         distributor_cfg=distributor_cfg,
         distributor_plugins=distributor_plugins,
         partlens_cfg=partlens_cfg,
@@ -7184,6 +7201,169 @@ async def reload_admin_plugins_form(
         )
         return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
     return RedirectResponse(url="/admin?tab=plugins&saved=plugins_reloaded", status_code=303)
+
+
+@router.post("/admin/plugins/import")
+async def import_admin_plugin_form(
+    request: Request,
+    file: UploadFile = File(...),
+    overwrite: str = Form(default="true"),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+    from app.services.category_resolver_service import CategoryResolverService
+    from app.services.plugin_service import PluginImportError
+
+    raw_bytes = await file.read()
+    loader = get_plugin_loader_service()
+    overwrite_flag = overwrite.strip().lower() in ("1", "true", "on", "yes")
+    try:
+        loader.import_plugin_zip(raw_bytes, overwrite=overwrite_flag)
+        await CategoryResolverService.seed_all_plugins(
+            session,
+            repo_root=get_settings().repo_root,
+            custom_plugins_dir=loader.custom_plugins_dir,
+        )
+        get_tool_loader_service().reload_tools()
+        get_dashboard_widget_loader_service().reload_widgets()
+        get_footprint_service().reload()
+        get_i18n_service().reload()
+    except PluginImportError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="plugin_imported"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_imported", status_code=303)
+
+
+@router.post("/admin/plugins/{domain}/delete")
+async def delete_admin_plugin_form(
+    domain: str,
+    request: Request,
+    purge_data: str = Form(default=""),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+    from app.services.plugin_service import PluginImportError
+
+    do_purge = purge_data.strip().lower() in ("1", "true", "on", "yes")
+    loader = get_plugin_loader_service()
+    try:
+        loader.delete_custom_plugin(domain)
+        if do_purge:
+            await loader.purge_domain_data(session, domain, allow_active=True)
+        get_tool_loader_service().reload_tools()
+        get_dashboard_widget_loader_service().reload_widgets()
+        get_footprint_service().reload()
+        get_i18n_service().reload()
+    except PluginImportError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="plugin_deleted"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_deleted", status_code=303)
+
+
+@router.post("/admin/plugins/{domain}/purge")
+async def purge_admin_plugin_data_form(
+    domain: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+    from app.services.plugin_service import PluginImportError
+
+    try:
+        await get_plugin_loader_service().purge_domain_data(session, domain)
+    except PluginImportError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="plugin_purged"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_purged", status_code=303)
+
+
+@router.post("/admin/plugins/{domain}/settings")
+async def update_admin_plugin_settings_form(
+    domain: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("system:admin")),
+) -> Response:
+    from urllib.parse import quote
+
+    form = await request.form()
+    plugin = get_plugin_loader_service().get_plugin((domain or "").strip().lower())
+    if plugin is None:
+        err = f"Unknown domain plugin '{domain}'."
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=err)
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(err)}", status_code=303)
+
+    values: dict[str, Any] = {}
+    clear_keys: set[str] = set()
+    for s in plugin.settings:
+        if f"clear__{s.key}" in form and str(form.get(f"clear__{s.key}") or "").strip().lower() in (
+            "1",
+            "true",
+            "on",
+            "yes",
+        ):
+            clear_keys.add(s.key)
+            continue
+        if s.setting_type == "boolean":
+            if f"present__{s.key}" in form:
+                values[s.key] = str(form.get(f"setting__{s.key}") or "").strip().lower() in (
+                    "1",
+                    "true",
+                    "on",
+                    "yes",
+                )
+        elif f"setting__{s.key}" in form:
+            values[s.key] = form.get(f"setting__{s.key}")
+
+    try:
+        await SettingsService.save_plugin_settings(
+            session,
+            domain=plugin.name,
+            values=values,
+            clear_keys=clear_keys,
+            user_id=current_user.id,
+        )
+    except ValueError as exc:
+        if request.headers.get("HX-Request") == "true":
+            ctx = await _admin_context(request, session, current_user, tab="plugins", error=str(exc))
+            return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+        return RedirectResponse(url=f"/admin?tab=plugins&error={quote(str(exc))}", status_code=303)
+
+    if request.headers.get("HX-Request") == "true":
+        ctx = await _admin_context(
+            request, session, current_user, tab="plugins", saved="plugin_settings_updated"
+        )
+        return templates.TemplateResponse(request, "partials/admin_tab_plugins.html", ctx)
+    return RedirectResponse(url="/admin?tab=plugins&saved=plugin_settings_updated", status_code=303)
 
 
 # --- /admin Tab: PartLens Sync & Export Queue ---
