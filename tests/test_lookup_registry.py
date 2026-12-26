@@ -424,20 +424,21 @@ PROVIDER = _ComicProvider()
 
     monkeypatch.setenv("DATA_DIR", str(data_dir))
     monkeypatch.setenv("CUSTOM_PLUGINS_DIR", str(custom_plugins_dir))
-    monkeypatch.setenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", "true")
+    monkeypatch.delenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", raising=False)
     get_settings.cache_clear()
     get_plugin_loader_service().reload_plugins()
 
     reg = get_lookup_registry()
+    # Default (ALLOW_PLUGIN_LOOKUP_SCRIPTS=false): http_json loads, lookup.py is skipped
     assert reg.get("records_http") is not None
-    assert reg.get("comicvine_custom") is not None
+    assert reg.get("comicvine_custom") is None
 
-    # Disabling ALLOW_PLUGIN_LOOKUP_SCRIPTS skips lookup.py while keeping http_json
-    monkeypatch.setenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", "false")
+    # Explicit opt-in (ALLOW_PLUGIN_LOOKUP_SCRIPTS=true) loads lookup.py
+    monkeypatch.setenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", "true")
     get_settings.cache_clear()
     get_plugin_loader_service().reload_plugins()
     assert reg.get("records_http") is not None
-    assert reg.get("comicvine_custom") is None
+    assert reg.get("comicvine_custom") is not None
 
     # Restore clean settings
     get_settings.cache_clear()

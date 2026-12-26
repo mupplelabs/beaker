@@ -106,7 +106,7 @@ class Settings(BaseSettings):
     google_books_api_key: str = Field(default="", alias="GOOGLE_BOOKS_API_KEY")
 
     # Local plugin & asset paths
-    allow_plugin_lookup_scripts: bool = Field(default=True, alias="ALLOW_PLUGIN_LOOKUP_SCRIPTS")
+    allow_plugin_lookup_scripts: bool = Field(default=False, alias="ALLOW_PLUGIN_LOOKUP_SCRIPTS")
     repo_root: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
 
     @model_validator(mode="after")
