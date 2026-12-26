@@ -56,6 +56,7 @@ attributes:
     label_key: plugins.hello_world.attributes.rating
     example: "4"
     show_in_table: true
+    table_column: true
     inline_edit: true
   - key: accent_color
     type: color

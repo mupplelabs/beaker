@@ -60,6 +60,7 @@ attributes:
     max: 5
     label_key: plugins.boardgames.attributes.rating
     show_in_table: true
+    table_column: true
     inline_edit: true
   - key: release_date
     type: date
@@ -268,6 +269,8 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert f'data-testid="table-subline-{item_id}"' in html_list
     assert "coop · 2017-06-01" in html_list
     assert 'data-inline-edit="rating"' in html_list
+    assert 'class="th-plugin-extra" data-col-key="rating">Rating</th>' in html_list
+    assert 'class="td-plugin-extra" data-col-key="rating"' in html_list
     assert "inline-rating-btn is-filled" in html_list
     assert 'data-inline-edit="svg_badge"' in html_list
     assert 'data-attr-type="date"' in html_list

@@ -38,6 +38,7 @@ class PluginAttributeDef:
     placeholder: str = ""
     max_rating: int = 5
     inline_edit: bool = False
+    table_column: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,6 +234,7 @@ class PluginLoaderService:
                             placeholder=str(entry.get("placeholder") or "").strip(),
                             max_rating=max_rating,
                             inline_edit=bool(entry.get("inline_edit", False)),
+                            table_column=bool(entry.get("table_column", False)),
                         )
                     )
 
@@ -661,6 +663,7 @@ class PluginLoaderService:
                     "unit": attr.unit,
                     "max": attr.max_rating,
                     "inline_edit": attr.inline_edit,
+                    "table_column": attr.table_column,
                     "options": list(attr.options),
                     "is_footprint": attr.attr_type == "footprint"
                     or attr.key in ("package", "footprint"),
