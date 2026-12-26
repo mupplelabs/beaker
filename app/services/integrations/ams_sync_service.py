@@ -1045,6 +1045,7 @@ class AmsSyncService:
             item=item,
             rfid_uid=entry.rfid_uid,
             printer_id=printer_id,
+            ams_id=int(meta.get("ams_id", 0) or 0),
             actor_user_id=user_id,
         )
         await session.commit()

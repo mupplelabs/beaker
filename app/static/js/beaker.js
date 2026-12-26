@@ -2437,10 +2437,11 @@ document.addEventListener("alpine:init", () => {
     catalogLoading: false,
     catalogSearched: false,
     f: {
-      brand: "", material: "PLA", color_name: "", color_hex: "#888888", diameter_mm: "1.75",
+      name: "", brand: "", material: "PLA", color_name: "", color_hex: "#888888", diameter_mm: "1.75",
       tare_weight_g: "", gross_weight_g: "", net_weight_g: "", nominal_weight_g: "",
       temp_nozzle: "", temp_bed: "", ean: "", rfid_uid: "",
       catalog_id: "", finish: "", pattern: "", translucent: "", glow: "",
+      ams_printer_id: "", ams_slot_index: "", ams_ams_id: "", ams_queue_id: "",
     },
 
     get hasScaleWeights() {
@@ -2452,6 +2453,14 @@ document.addEventListener("alpine:init", () => {
       this.$watch("f.gross_weight_g", () => this.recalcNet());
       this.$watch("f.tare_weight_g", () => this.recalcNet());
       this.catalogEnabled = !!(this.$el && this.$el.dataset && this.$el.dataset.catalogEnabled === "true");
+      if (this.$el && this.$el.dataset && this.$el.dataset.prefill) {
+        try {
+          const prefill = JSON.parse(this.$el.dataset.prefill);
+          if (prefill && typeof prefill === "object") {
+            this.applyAttributes(prefill);
+          }
+        } catch (_err) {}
+      }
       if (this.catalogEnabled) {
         this.loadCatalogManufacturers();
       }

@@ -323,6 +323,10 @@ async def capture_filament_spool(
     translucent: str = Form(default=""),
     glow: str = Form(default=""),
     storage_location_id: str = Form(default=""),
+    ams_printer_id: str = Form(default=""),
+    ams_slot_index: str = Form(default=""),
+    ams_ams_id: str = Form(default="0"),
+    ams_queue_id: str = Form(default=""),
     photo: UploadFile | None = File(default=None),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
@@ -380,6 +384,50 @@ async def capture_filament_spool(
         image_path=(img := await _read_photo(photo)),
         preview_mode=ItemPreviewMode.UPLOAD if img else ItemPreviewMode.FOOTPRINT,
     )
+    q_id = int(ams_queue_id.strip()) if ams_queue_id.strip().isdigit() else None
+    slot_idx = int(ams_slot_index.strip()) if ams_slot_index.strip().isdigit() else None
+    ams_id_int = int(ams_ams_id.strip()) if ams_ams_id.strip().isdigit() else 0
+    printer_id_clean = ams_printer_id.strip() or "default"
+    if q_id is not None or (slot_idx is not None and 1 <= slot_idx <= 4):
+        from sqlalchemy import select
+        from app.models import AmsEventQueue
+        from app.services.integrations.ams_sync_service import AmsSyncService
+
+        if q_id is not None:
+            try:
+                await AmsSyncService.link_spool_to_event(
+                    session,
+                    event_id=q_id,
+                    item_id=int(item.id),  # type: ignore[arg-type]
+                    user_id=current_user.id,
+                )
+            except ValueError:
+                pass
+        elif slot_idx is not None and 1 <= slot_idx <= 4:
+            await AmsSyncService.link_slot_to_item(
+                session,
+                printer_id=printer_id_clean,
+                slot_index=slot_idx,
+                item_id=int(item.id),  # type: ignore[arg-type]
+                user_id=current_user.id,
+                ams_id=ams_id_int,
+            )
+            pending_evts = (
+                await session.execute(
+                    select(AmsEventQueue).where(
+                        AmsEventQueue.status == "pending",
+                        AmsEventQueue.rfid_uid.is_(None),
+                    )
+                )
+            ).scalars().all()
+            for evt in pending_evts:
+                evt_pid = evt.last_printer_id or evt.printer_id or "default"
+                evt_slot = int(evt.last_slot_index or evt.slot_index or 0)
+                if evt_slot == slot_idx and (evt_pid == printer_id_clean or printer_id_clean == "default"):
+                    evt.status = "processed"
+                    evt.matched_item_id = item.id
+                    session.add(evt)
+            await session.commit()
     return _created_response(request, item.id)
 
 

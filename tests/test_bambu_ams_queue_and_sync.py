@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,13 @@ async def _setup_app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "disabled")
     monkeypatch.setenv("BAMBU_ENABLED", "true")
     monkeypatch.setenv("BAMBU_SERIAL", "01P00A123456")
+    from plugins.filament import bambu_profiles as _bp
+
+    monkeypatch.setattr(
+        _bp,
+        "default_bambu_profile_cache_path",
+        lambda: tmp_path / "bambu_tray_info_idx.json",
+    )
     get_settings.cache_clear()
     await dispose_engine()
     await configure_engine(db_url)
@@ -2825,6 +2833,7 @@ async def test_bambu_ams_slot_import_updates_snapshot_prevents_double_import_and
                                 "tray": [
                                     {
                                         "id": "1",
+                                        "tag_uid": "AA22BB33CC44",
                                         "tray_type": "PLA",
                                         "tray_sub_brands": "Bambu PLA Basic",
                                         "tray_color": "00AE42FF",
@@ -3304,6 +3313,301 @@ async def test_bambu_ams_queue_view_polish(
             html2 = resp2.text
             assert "X1C-Werkbank · AMS-A · A4" in html2
             assert 'title="X1C-Werkbank · 00M09A3B0500378"' in html2
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_ams_and_queue_resolve_tray_info_and_honest_manual_unknowns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(a) AMS & Queue resolve tray_info_idx via BBL cache (GFSNL07 -> SUNLU) and show Unknown / ? for unknown Manual spools."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        cache_file = tmp_path / "bambu_tray_info_idx.json"
+        cache_file.write_text(
+            json.dumps(
+                {
+                    "profiles": {
+                        "GFSNL07": {
+                            "vendor": "SUNLU",
+                            "profile_name": "SUNLU PLA+ 2.0",
+                            "material": "PLA",
+                        },
+                        "GFG01": {
+                            "vendor": "Bambu Lab",
+                            "profile_name": "Bambu Lab PETG Matte",
+                            "material": "PETG",
+                        },
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.50",
+                    "bambu.serial": "01P00A123456",
+                },
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "0",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFSNL07",
+                                        "tray_type": "PLA",
+                                        "tray_color": "AF7933FF",
+                                        "remain": 100,
+                                    },
+                                    {
+                                        "id": "1",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFUNKNOWN",
+                                        "tray_type": "PETG",
+                                        "tray_color": "112233FF",
+                                        "remain": 100,
+                                    },
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            snapshot = await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            assert snapshot.slots[0].estimated_remaining_g is None
+            assert snapshot.slots[1].estimated_remaining_g is None
+            assert snapshot.slots[1].suggested_vendor == ""
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/inventory?domain=filament")
+            assert resp.status_code == 200
+            html = resp.text
+
+            # Slot A1: GFSNL07 resolved via cache -> SUNLU PLA+ 2.0 + SUNLU + ?
+            assert "SUNLU PLA+ 2.0" in html
+            assert '<div class="ams-slot-brand">SUNLU</div>' in html
+
+            # Slot A2: unknown Manual spool -> PETG + Unknown (not Bambu Lab) + ?
+            assert '<div class="ams-slot-brand">Unknown</div>' in html
+            assert "1000 g" not in html
+
+            # Queue tab also resolves SUNLU & Unknown
+            q_resp = await client.get("/inventory?domain=filament&tab=queue")
+            assert q_resp.status_code == 200
+            q_html = q_resp.text
+            assert "SUNLU PLA+ 2.0" in q_html
+            assert "· SUNLU" in q_html
+            assert "· Unknown" in q_html
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_manual_spool_import_redirects_to_prefilled_capture_without_db_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(b) Manual spool Import creates NO DB item directly, and redirects/links to prefilled capture mask."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        cache_file = tmp_path / "bambu_tray_info_idx.json"
+        cache_file.write_text(
+            json.dumps(
+                {
+                    "profiles": {
+                        "GFSNL07": {
+                            "vendor": "SUNLU",
+                            "profile_name": "SUNLU PLA+ 2.0",
+                            "material": "PLA",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.50",
+                    "bambu.serial": "01P00A123456",
+                },
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "1",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFSNL07",
+                                        "tray_type": "PLA",
+                                        "tray_color": "AF7933FF",
+                                        "remain": 100,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            evt = (await session.execute(select(AmsEventQueue))).scalar_one()
+            evt_id = evt.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            # 1. UI renders an <a href="/items/capture?domain=filament&..."> link for Manual slot
+            inv = await client.get("/inventory?domain=filament")
+            assert inv.status_code == 200
+            assert "/items/capture?domain=filament" in inv.text
+            assert "brand=SUNLU" in inv.text
+            assert "material=PLA" in inv.text
+            assert "color_hex=%23AF7933" in inv.text
+
+            # 2. Direct POST to slot/create for Manual spool creates NO item and redirects
+            slot_post = await client.post(
+                "/admin/integrations/bambu/slots/2/create?source=inventory&printer_id=01P00A123456",
+                headers={"HX-Request": "true"},
+            )
+            assert slot_post.status_code == 200
+            hx_redir = slot_post.headers.get("HX-Redirect", "")
+            assert hx_redir.startswith("/items/capture?domain=filament")
+            assert "brand=SUNLU" in hx_redir
+            assert "material=PLA" in hx_redir
+            assert "color_hex=%23AF7933" in hx_redir
+            assert f"ams_queue_id={evt_id}" in hx_redir
+
+            # 3. Direct POST to queue/create for Manual spool creates NO item and redirects
+            q_post = await client.post(
+                f"/admin/integrations/bambu/queue/{evt_id}/create",
+                follow_redirects=False,
+            )
+            assert q_post.status_code == 303
+            loc = q_post.headers.get("location", "")
+            assert loc.startswith("/items/capture?domain=filament")
+            assert "brand=SUNLU" in loc
+
+            # 4. Opening the prefilled capture URL renders the prefilled fields
+            cap = await client.get(hx_redir)
+            assert cap.status_code == 200
+            assert 'value="SUNLU"' in cap.text
+            assert 'value="SUNLU PLA+ 2.0"' in cap.text
+            assert '<option value="PLA" selected>' in cap.text
+            assert 'data-initial-hex="#AF7933"' in cap.text
+            assert f'name="ams_queue_id" :value="f.ams_queue_id" value="{evt_id}"' in cap.text
+
+        async with factory() as session:
+            items = (
+                await session.execute(select(Item).where(Item.plugin_type == "filament"))
+            ).scalars().all()
+            assert len(items) == 0
+    finally:
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_manual_capture_save_links_ams_slot_and_processes_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """(c) Saving from prefilled capture form links the spool to the AMS slot and marks queue processed."""
+    app, factory = await _setup_app(tmp_path, monkeypatch)
+    try:
+        async with factory() as session:
+            await SettingsService.update_many(
+                session,
+                {
+                    "bambu.enabled": True,
+                    "bambu.host": "192.168.1.50",
+                    "bambu.serial": "01P00A123456",
+                },
+                user_id=1,
+            )
+            payload = {
+                "print": {
+                    "gcode_state": "IDLE",
+                    "ams": {
+                        "ams": [
+                            {
+                                "id": "0",
+                                "tray": [
+                                    {
+                                        "id": "1",
+                                        "tag_uid": "0000000000000000",
+                                        "tray_info_idx": "GFSNL07",
+                                        "tray_type": "PLA",
+                                        "tray_color": "AF7933FF",
+                                        "remain": 100,
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            }
+            await BambuService.process_event(session, payload, debounce_seconds=0.0)
+            evt = (await session.execute(select(AmsEventQueue))).scalar_one()
+            evt_id = evt.id
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            save_resp = await client.post(
+                "/items/capture/filament",
+                data={
+                    "name": "SUNLU PLA+ 2.0",
+                    "brand": "SUNLU",
+                    "material": "PLA",
+                    "color_hex": "#AF7933",
+                    "net_weight_g": "850",
+                    "ams_printer_id": "01P00A123456",
+                    "ams_slot_index": "2",
+                    "ams_ams_id": "0",
+                    "ams_queue_id": str(evt_id),
+                },
+                follow_redirects=False,
+            )
+            assert save_resp.status_code in (200, 303)
+
+        async with factory() as session:
+            items = (
+                await session.execute(select(Item).where(Item.plugin_type == "filament"))
+            ).scalars().all()
+            assert len(items) == 1
+            created = items[0]
+            assert created.name == "SUNLU PLA+ 2.0"
+            assert (created.attributes or {}).get("brand") == "SUNLU"
+            assert (created.attributes or {}).get("color_hex") == "#AF7933"
+
+            updated_evt = await session.get(AmsEventQueue, evt_id)
+            assert updated_evt is not None
+            assert updated_evt.status == "processed"
+            assert updated_evt.matched_item_id == created.id
+
+            snap = await BambuService.get_last_ams_snapshot(session, include_when_disabled=True)
+            assert snap is not None
+            slot2 = next(s for s in snap.slots if s.slot == 2)
+            assert slot2.matched_item_id == created.id
+            assert slot2.matched_item_name == "SUNLU PLA+ 2.0"
+            assert (created.attributes or {}).get("net_weight_g") == 850.0
     finally:
         await dispose_engine()
         get_settings.cache_clear()

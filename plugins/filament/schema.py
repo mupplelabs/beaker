@@ -317,14 +317,18 @@ def suggest_third_party_metadata(
     suggested_brand = ""
     suggested_label = sub
     if idx:
-        if idx.startswith("GF") and idx.endswith("99"):
-            suggested_brand = "Generic"
-            if not suggested_label and mat:
-                suggested_label = mat
-        elif idx.startswith("GF"):
-            suggested_brand = "Bambu Lab"
-            if not suggested_label and mat:
-                suggested_label = mat
+        from plugins.filament.bambu_profiles import resolve_tray_info
+
+        cached = resolve_tray_info(idx)
+        if cached:
+            suggested_brand = cached.get("vendor") or ""
+            if not suggested_label:
+                suggested_label = cached.get("profile_name") or mat
+        if not suggested_brand:
+            if idx.startswith("GF") and idx.endswith("99"):
+                suggested_brand = "Generic"
+                if not suggested_label and mat:
+                    suggested_label = mat
 
     hx = normalize_hex(color_hex)
     suggested_color = resolve_color_name(hx) if hx else ""

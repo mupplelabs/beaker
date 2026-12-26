@@ -31,7 +31,8 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
     </div>
   {% endif %}
 
-  <div x-data="filamentCapture()" data-catalog-enabled="{{ 'true' if filament_catalog_enabled else 'false' }}" class="capture-domain-flow">
+  {% set fp = filament_prefill if (filament_prefill is defined and filament_prefill) else {} %}
+  <div x-data="filamentCapture()" data-catalog-enabled="{{ 'true' if filament_catalog_enabled else 'false' }}" data-prefill="{{ fp | tojson | forceescape if fp else '' }}" class="capture-domain-flow">
     {% if filament_catalog_enabled %}
     <div class="capture-domain-flow-step" data-testid="filament-catalog-search-box">
       <div class="capture-domain-flow-label">{{ t("plugins.filament.capture.catalog_title") }}</div>
@@ -128,15 +129,19 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
     <form id="capture-filament-form" class="capture-domain-flow-step" action="/items/capture/filament" method="POST"
       enctype="multipart/form-data">
       <div class="capture-domain-flow-label">2 · {{ t("plugins.filament.capture.form_title") }}</div>
+      <div class="field-group">
+        <label for="filament-name">{{ t("items.name") if t is defined else "Name" }}</label>
+        <input type="text" id="filament-name" name="name" x-model="f.name" value="{{ fp.get('name', '') }}" placeholder="SUNLU PLA+ 2.0">
+      </div>
       <div class="field-row-2">
         <div class="field-group">
           <label for="filament-brand">{{ t("plugins.filament.attributes.brand") }}</label>
-          <input type="text" id="filament-brand" name="brand" x-model="f.brand" placeholder="Prusament">
+          <input type="text" id="filament-brand" name="brand" x-model="f.brand" value="{{ fp.get('brand', '') }}" placeholder="Prusament">
         </div>
         <div class="field-group">
           <label for="filament-material">{{ t("plugins.filament.attributes.material") }}</label>
           <select id="filament-material" name="material" x-model="f.material">
-            {% for m in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}<option value="{{ m }}">{{ m }}</option>{%
+            {% for m in ["PLA", "PETG", "ASA", "ABS", "TPU", "PA", "PC"] %}<option value="{{ m }}" {% if fp.get('material') == m %}selected{% endif %}>{{ m }}</option>{%
             endfor %}
           </select>
         </div>
@@ -144,14 +149,14 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       <div class="field-row-2">
         <div class="field-group">
           <label for="filament-color-name">{{ t("plugins.filament.attributes.color_name") }}</label>
-          <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name"
+          <input type="text" id="filament-color-name" name="color_name" x-model="f.color_name" value="{{ fp.get('color_name', '') }}"
             placeholder="Galaxy Black">
         </div>
         <div class="field-group">
           <label for="filament-color-hex">{{ t("plugins.filament.attributes.color_hex") }}</label>
           {% set cp_input_id = "filament-color-hex" %}
           {% set cp_input_name = "color_hex" %}
-          {% set cp_initial_hex = "#888888" %}
+          {% set cp_initial_hex = fp.get('color_hex') or "#888888" %}
           {% set cp_x_model = "f.color_hex" %}
           {% include "partials/_color_picker.html" %}
         </div>
@@ -204,6 +209,10 @@ Expects from _capture_card.html: eff_dom, eff_locs, eff_crumbs, eff_preselected_
       <input type="hidden" name="pattern" :value="f.pattern">
       <input type="hidden" name="translucent" :value="f.translucent">
       <input type="hidden" name="glow" :value="f.glow">
+      <input type="hidden" name="ams_printer_id" :value="f.ams_printer_id" value="{{ fp.get('ams_printer_id', '') }}">
+      <input type="hidden" name="ams_slot_index" :value="f.ams_slot_index" value="{{ fp.get('ams_slot_index', '') }}">
+      <input type="hidden" name="ams_ams_id" :value="f.ams_ams_id" value="{{ fp.get('ams_ams_id', '') }}">
+      <input type="hidden" name="ams_queue_id" :value="f.ams_queue_id" value="{{ fp.get('ams_queue_id', '') }}">
       <div class="field-group">
         <label for="filament-location">{{ t("capture.target_bin_label") }}</label>
         {{ loc_select("filament-location") }}

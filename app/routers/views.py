@@ -1856,6 +1856,15 @@ async def capture_item_view(
     plugin_type: str = Query(default=""),
     tab: str = Query(default=""),
     prefill_value: str = Query(default=""),
+    brand: str = Query(default=""),
+    name: str = Query(default=""),
+    material: str = Query(default=""),
+    color_hex: str = Query(default=""),
+    color_name: str = Query(default=""),
+    ams_printer_id: str = Query(default=""),
+    ams_slot_index: str = Query(default=""),
+    ams_ams_id: str = Query(default=""),
+    ams_queue_id: str = Query(default=""),
     job_id: str = Query(default=""),
     error: str = Query(default=""),
     session: AsyncSession = Depends(get_session),
@@ -1943,6 +1952,32 @@ async def capture_item_view(
         "capture_domain": capture_domain,
         "capture_tab": req_tab,
     }
+    filament_prefill: dict[str, str] = {}
+    if any(
+        (v or "").strip()
+        for v in (brand, name, material, color_hex, color_name, ams_printer_id, ams_slot_index, ams_ams_id, ams_queue_id)
+    ):
+        from plugins.filament.schema import normalize_hex as _norm_hex, normalize_material as _norm_mat
+
+        if brand.strip():
+            filament_prefill["brand"] = brand.strip()
+        if name.strip():
+            filament_prefill["name"] = name.strip()
+        if material.strip():
+            filament_prefill["material"] = _norm_mat(material.strip()) or material.strip().upper()
+        if color_hex.strip():
+            filament_prefill["color_hex"] = _norm_hex(color_hex.strip()) or color_hex.strip()
+        if color_name.strip():
+            filament_prefill["color_name"] = color_name.strip()
+        if ams_printer_id.strip():
+            filament_prefill["ams_printer_id"] = ams_printer_id.strip()
+        if ams_slot_index.strip():
+            filament_prefill["ams_slot_index"] = ams_slot_index.strip()
+        if ams_ams_id.strip():
+            filament_prefill["ams_ams_id"] = ams_ams_id.strip()
+        if ams_queue_id.strip():
+            filament_prefill["ams_queue_id"] = ams_queue_id.strip()
+    extra_review_ctx["filament_prefill"] = filament_prefill
     if await SettingsService.is_plugin_enabled(session, "filament") and current_user.can_access_plugin("filament"):
         from app.services.integrations.ams_sync_service import AmsSyncService
 
@@ -5108,11 +5143,13 @@ async def _admin_context(
     kicad_cfg = await SettingsService.get_effective_kicad_config(session)
     literature_cfg = await SettingsService.get_effective_literature_config(session)
     filament_cfg = await SettingsService.get_effective_filament_config(session)
+    from plugins.filament.bambu_profiles import BambuProfileCacheService
     from plugins.filament.ofd_sqlite import FilamentLookupService
     from plugins.filament.spoolman_community import SpoolmanCommunitySyncService
 
     ofd_status = FilamentLookupService().get_status()
     spoolman_community_status = SpoolmanCommunitySyncService().get_status()
+    bambu_profile_cache_status = BambuProfileCacheService().get_status()
     bambu_cfg = await SettingsService.get_effective_bambu_config(session)
     bambu_printers = await SettingsService.list_bambu_printer_views(session)
     from app.services.integrations.ams_sync_service import AmsSyncService
@@ -5235,6 +5272,7 @@ async def _admin_context(
         filament_cfg=filament_cfg,
         ofd_status=ofd_status,
         spoolman_community_status=spoolman_community_status,
+        bambu_profile_cache_status=bambu_profile_cache_status,
         kicad_root_url=kicad_root_url,
         kicad_httplib_preview=kicad_httplib_preview,
         bambu_cfg=bambu_cfg,

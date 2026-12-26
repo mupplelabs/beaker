@@ -21,6 +21,7 @@ import logging
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +34,7 @@ from app.services.integrations._mqtt import MqttTransportError, mqtt_poll_single
 from app.services.integrations.home_assistant_service import HomeAssistantService
 from app.services.inventory_service import InventoryService
 from app.services.settings_service import SettingsService
+from plugins.filament.bambu_profiles import resolve_tray_info
 from plugins.filament.schema import (
     _strip_bambu_brand_prefix,
     apply_consumption,
@@ -508,7 +510,7 @@ class BambuService:
 
                 est_rem_g = (
                     max(0.0, float(round(capacity_g * (remain_pct / 100.0))))
-                    if remain_pct is not None
+                    if (remain_pct is not None and (has_rfid or nominal_weight_g is not None))
                     else None
                 )
 
@@ -1069,6 +1071,95 @@ class BambuService:
             return clean
         return f"{clean[:4]}…{clean[-4:]}"
 
+    @staticmethod
+    def resolve_tray_display_fields(
+        *,
+        matched_item_name: str = "",
+        tray_info_idx: str = "",
+        material_label: str = "",
+        material: str = "",
+        vendor: str = "",
+        suggested_vendor: str = "",
+        has_rfid: bool = False,
+    ) -> dict[str, str]:
+        """Resolve display name & vendor using BBL profile cache and strict Manual fallback."""
+        cached = resolve_tray_info(tray_info_idx) if tray_info_idx else None
+        cached_profile = str((cached or {}).get("profile_name") or "").strip()
+        cached_vendor = str((cached or {}).get("vendor") or "").strip()
+
+        clean_vendor = (vendor or "").strip()
+        clean_sug_vendor = (suggested_vendor or "").strip()
+        if has_rfid:
+            display_vendor = cached_vendor or clean_vendor or "Bambu Lab"
+        else:
+            if cached_vendor:
+                display_vendor = cached_vendor
+            elif clean_vendor:
+                display_vendor = clean_vendor
+            elif clean_sug_vendor and clean_sug_vendor.lower() != "bambu lab":
+                display_vendor = clean_sug_vendor
+            else:
+                display_vendor = "Unknown"
+
+        clean_matched = (matched_item_name or "").strip()
+        clean_sub = (material_label or "").strip()
+        clean_mat = (material or "").strip()
+        fallback_name = (
+            format_ams_material_display(
+                vendor=clean_vendor,
+                material_label=clean_sub,
+                material=clean_mat,
+            )
+            if (clean_sub or clean_mat)
+            else "Unknown"
+        )
+        display_name = clean_matched or cached_profile or fallback_name
+
+        return {
+            "display_name": display_name,
+            "display_vendor": display_vendor,
+            "cached_vendor": cached_vendor,
+            "cached_profile_name": cached_profile,
+        }
+
+    @classmethod
+    def build_manual_capture_url(
+        cls,
+        *,
+        tray_info_idx: str = "",
+        material: str = "",
+        color_hex: str = "",
+        printer_id: str = "",
+        slot_index: int | None = None,
+        ams_id: int = 0,
+        queue_id: int | None = None,
+    ) -> str:
+        """Build prefilled `/items/capture?domain=filament&...` URL for a Manual AMS spool."""
+        cached = resolve_tray_info(tray_info_idx) if tray_info_idx else None
+        brand = str((cached or {}).get("vendor") or "").strip()
+        name = str((cached or {}).get("profile_name") or "").strip()
+        mat = normalize_material(material) or (material or "").strip().upper()
+        hx = normalize_hex(color_hex) or ""
+
+        params: list[tuple[str, str]] = [("domain", "filament")]
+        if brand:
+            params.append(("brand", brand))
+        if name:
+            params.append(("name", name))
+        if mat:
+            params.append(("material", mat))
+        if hx:
+            params.append(("color_hex", hx))
+        if (printer_id or "").strip():
+            params.append(("ams_printer_id", printer_id.strip()))
+        if slot_index is not None:
+            params.append(("ams_slot_index", str(int(slot_index))))
+        if ams_id:
+            params.append(("ams_ams_id", str(int(ams_id))))
+        if queue_id is not None:
+            params.append(("ams_queue_id", str(int(queue_id))))
+        return f"/items/capture?{urlencode(params)}"
+
     @classmethod
     def build_ams_units_view(
         cls,
@@ -1099,18 +1190,29 @@ class BambuService:
                 unit_key = f"{safe_pid}_ams_{ams_id}"
 
                 slot_event_map: dict[int, Any] = {}
+                slot_display_map: dict[int, dict[str, str]] = {}
                 unknown_count = 0
                 mini_dots: list[dict[str, Any]] = []
 
                 for slot in unit_slots:
+                    resolved = cls.resolve_tray_display_fields(
+                        matched_item_name=slot.matched_item_name if slot.matched_item_id else "",
+                        tray_info_idx=slot.tray_info_idx,
+                        material_label=slot.material_label,
+                        material=slot.material,
+                        vendor=slot.vendor,
+                        suggested_vendor=slot.suggested_vendor,
+                        has_rfid=bool(slot.rfid_uid),
+                    )
                     mini_dots.append(
                         {
                             "slot": slot.slot,
                             "empty": slot.empty,
                             "color_hex": slot.color_hex or "",
-                            "label": slot.color_name or slot.display_material or f"Slot {slot.slot}",
+                            "label": slot.color_name or resolved["display_name"] or f"Slot {slot.slot}",
                         }
                     )
+                    matched_evt = None
                     if not slot.empty and not slot.matched_item_id:
                         unknown_count += 1
                         for evt in pending_events:
@@ -1126,7 +1228,19 @@ class BambuService:
                             )
                             if rfid_match or no_rfid_match:
                                 slot_event_map[slot.slot] = evt
+                                matched_evt = evt
                                 break
+                    if not slot.empty and not slot.rfid_uid:
+                        resolved["manual_capture_url"] = cls.build_manual_capture_url(
+                            tray_info_idx=slot.tray_info_idx,
+                            material=slot.material,
+                            color_hex=slot.color_hex,
+                            printer_id=printer_id,
+                            slot_index=slot.slot,
+                            ams_id=ams_id,
+                            queue_id=matched_evt.id if matched_evt is not None else None,
+                        )
+                    slot_display_map[slot.slot] = resolved
 
                 raw_serial = (snap.serial or "").strip()
                 friendly_name = (
@@ -1159,6 +1273,7 @@ class BambuService:
                         "unknown_count": unknown_count,
                         "mini_dots": mini_dots,
                         "slot_event_map": slot_event_map,
+                        "slot_display": slot_display_map,
                     }
                 )
 
@@ -1219,6 +1334,28 @@ class BambuService:
                 else (raw_serial or friendly_name or "Printer")
             )
 
+            resolved = cls.resolve_tray_display_fields(
+                matched_item_name="",
+                tray_info_idx=str(meta.get("tray_info_idx") or ""),
+                material_label=evt.material_label or "",
+                material=evt.material or "",
+                vendor=evt.vendor or "",
+                suggested_vendor=str(meta.get("suggested_vendor") or ""),
+                has_rfid=bool(evt.rfid_uid),
+            )
+            manual_capture_url = (
+                ""
+                if evt.rfid_uid
+                else cls.build_manual_capture_url(
+                    tray_info_idx=str(meta.get("tray_info_idx") or ""),
+                    material=evt.material or "",
+                    color_hex=evt.color_hex or "",
+                    printer_id=evt_pid,
+                    slot_index=slot_num,
+                    ams_id=evt_ams_id,
+                    queue_id=evt.id,
+                )
+            )
             rows.append(
                 {
                     "event": evt,
@@ -1232,6 +1369,9 @@ class BambuService:
                     "is_inserted": is_inserted,
                     "status_label": "eingelegt" if is_inserted else "entnommen",
                     "detail_key": matched_detail_key if is_inserted else f"queue:{evt.id}",
+                    "display_name": resolved["display_name"],
+                    "display_vendor": resolved["display_vendor"],
+                    "manual_capture_url": manual_capture_url,
                 }
             )
         return rows

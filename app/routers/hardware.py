@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Item
+from app.models import AmsEventQueue, Item
 from app.services import (
     CurrentUserContext,
     HardwareTriggerResult,
@@ -31,6 +32,12 @@ router = APIRouter(tags=["hardware"])
 
 def _wants_html(request: Request) -> bool:
     return request.headers.get("HX-Request") == "true"
+
+
+def _redirect_to_manual_capture(request: Request, capture_url: str) -> Response:
+    if request.headers.get("HX-Request") == "true":
+        return Response(status_code=200, headers={"HX-Redirect": capture_url})
+    return RedirectResponse(url=capture_url, status_code=303)
 
 
 def _result_json(result: HardwareTriggerResult) -> dict[str, object]:
@@ -233,6 +240,53 @@ async def save_bambu_polling_settings(
     if "application/json" in (request.headers.get("accept") or "").lower():
         return JSONResponse(content={"ok": True, "poll_interval_seconds": saved_interval})
     return RedirectResponse(url="/admin?tab=hardware&saved=bambu", status_code=303)
+
+
+@router.post("/admin/integrations/bambu/profile-cache/update")
+async def update_bambu_profile_cache_route(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("hardware:configure")),
+) -> Response:
+    from plugins.filament.bambu_profiles import BambuProfileCacheService
+
+    rows = await SettingsService.get_all_db_rows(session)
+    custom_url = ""
+    if "bambu.profile_cache_url" in rows and rows["bambu.profile_cache_url"].value_json:
+        custom_url = str(rows["bambu.profile_cache_url"].value_json).strip()
+
+    res = await BambuProfileCacheService().sync_profiles(url=custom_url or None)
+    if res.ok:
+        await SettingsService.update_many(
+            session,
+            {
+                "bambu.profile_cache_count": res.count,
+                "bambu.profile_cache_last_synced_at": res.synced_at,
+            },
+            user_id=current_user.id,
+        )
+        if _wants_html(request):
+            ctx = await _admin_context(
+                request, session, current_user, tab="hardware", saved="bambu_profile_cache"
+            )
+            return templates.TemplateResponse(request, "partials/admin_tab_hardware.html", ctx)
+        if "application/json" in (request.headers.get("accept") or "").lower():
+            return JSONResponse(
+                content={"ok": True, "count": res.count, "last_synced_at": res.synced_at}
+            )
+        return RedirectResponse(url="/admin?tab=hardware&saved=bambu_profile_cache", status_code=303)
+
+    err_msg = res.error or "BBL Filament Profile Cache update failed"
+    if _wants_html(request):
+        ctx = await _admin_context(
+            request, session, current_user, tab="hardware", error=err_msg
+        )
+        return templates.TemplateResponse(
+            request, "partials/admin_tab_hardware.html", ctx, status_code=502
+        )
+    if "application/json" in (request.headers.get("accept") or "").lower():
+        return JSONResponse(status_code=502, content={"ok": False, "detail": err_msg})
+    return RedirectResponse(url=f"/admin?tab=hardware&error={quote(err_msg)}", status_code=303)
 
 
 @router.post("/admin/integrations/bambu/printers")
@@ -640,6 +694,22 @@ async def create_spool_from_ams_queue(
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
+    entry = await session.get(AmsEventQueue, event_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="AMS queue event not found")
+    if not entry.rfid_uid:
+        meta = entry.metadata_json or {}
+        capture_url = BambuService.build_manual_capture_url(
+            tray_info_idx=str(meta.get("tray_info_idx") or ""),
+            material=entry.material or "",
+            color_hex=entry.color_hex or "",
+            printer_id=entry.last_printer_id or entry.printer_id or "default",
+            slot_index=int(entry.last_slot_index or entry.slot_index or 1),
+            ams_id=int(meta.get("ams_id", 0) or 0),
+            queue_id=entry.id,
+        )
+        return _redirect_to_manual_capture(request, capture_url)
+
     try:
         item = await AmsSyncService.create_spool_from_event(
             session,
@@ -678,6 +748,22 @@ async def link_spool_to_ams_queue(
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
 
+    entry = await session.get(AmsEventQueue, event_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="AMS queue event not found")
+    if not entry.rfid_uid:
+        meta = entry.metadata_json or {}
+        capture_url = BambuService.build_manual_capture_url(
+            tray_info_idx=str(meta.get("tray_info_idx") or ""),
+            material=entry.material or "",
+            color_hex=entry.color_hex or "",
+            printer_id=entry.last_printer_id or entry.printer_id or "default",
+            slot_index=int(entry.last_slot_index or entry.slot_index or 1),
+            ams_id=int(meta.get("ams_id", 0) or 0),
+            queue_id=entry.id,
+        )
+        return _redirect_to_manual_capture(request, capture_url)
+
     try:
         item = await AmsSyncService.link_spool_to_event(
             session,
@@ -709,6 +795,22 @@ async def ignore_ams_queue_event(
     ),
 ) -> Response:
     from app.services.integrations.ams_sync_service import AmsSyncService
+
+    entry = await session.get(AmsEventQueue, event_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="AMS queue event not found")
+    if not entry.rfid_uid:
+        meta = entry.metadata_json or {}
+        capture_url = BambuService.build_manual_capture_url(
+            tray_info_idx=str(meta.get("tray_info_idx") or ""),
+            material=entry.material or "",
+            color_hex=entry.color_hex or "",
+            printer_id=entry.last_printer_id or entry.printer_id or "default",
+            slot_index=int(entry.last_slot_index or entry.slot_index or 1),
+            ams_id=int(meta.get("ams_id", 0) or 0),
+            queue_id=entry.id,
+        )
+        return _redirect_to_manual_capture(request, capture_url)
 
     try:
         await AmsSyncService.ignore_event(session, event_id=event_id)
@@ -848,6 +950,30 @@ async def create_spool_from_ams_slot(
         ),
         None,
     )
+    if slot_obj and not slot_obj.rfid_uid:
+        capture_url = BambuService.build_manual_capture_url(
+            tray_info_idx=slot_obj.tray_info_idx,
+            material=slot_obj.material,
+            color_hex=slot_obj.color_hex,
+            printer_id=resolved_pid,
+            slot_index=slot_index,
+            ams_id=int(slot_obj.ams_id or ams_id),
+            queue_id=matching_evt.id if (matching_evt and not matching_evt.rfid_uid) else None,
+        )
+        return _redirect_to_manual_capture(request, capture_url)
+    if slot_obj is None and matching_evt is not None and not matching_evt.rfid_uid:
+        meta = matching_evt.metadata_json or {}
+        capture_url = BambuService.build_manual_capture_url(
+            tray_info_idx=str(meta.get("tray_info_idx") or ""),
+            material=matching_evt.material or "",
+            color_hex=matching_evt.color_hex or "",
+            printer_id=matching_evt.last_printer_id or matching_evt.printer_id or resolved_pid,
+            slot_index=slot_index,
+            ams_id=int(meta.get("ams_id", ams_id) or ams_id),
+            queue_id=matching_evt.id,
+        )
+        return _redirect_to_manual_capture(request, capture_url)
+
     if matching_evt is not None and matching_evt.id is not None:
         item = await AmsSyncService.create_spool_from_event(
             session,
