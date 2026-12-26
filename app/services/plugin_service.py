@@ -23,6 +23,7 @@ DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
 VALID_TRACKING_MODES: tuple[str, ...] = ("count", "fill_level", "capacity")
+VALID_LOOKUP_TARGETS: tuple[str, ...] = ("form", "review")
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,27 @@ class PluginActionsConfig:
 
 
 VALID_QUICK_FILTER_MATCH_MODES: tuple[str, ...] = ("token", "exact", "contains", "regex")
+
+
+@dataclass(frozen=True)
+class PluginHttpJsonLookupConfig:
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)
+    timeout_s: float = 8.0
+    result_path: str = ""
+    mapping: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PluginLookupConfig:
+    provider: str | None = None
+    target: str = "form"
+    input_label: str = ""
+    input_label_key: str | None = None
+    placeholder: str = ""
+    placeholder_key: str | None = None
+    auto_on_barcode: bool = False
+    http_json: PluginHttpJsonLookupConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +161,7 @@ class PluginManifest:
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
+    lookup: PluginLookupConfig = field(default_factory=PluginLookupConfig)
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
     tracking: PluginTrackingConfig = field(default_factory=PluginTrackingConfig)
     quick_filters: PluginQuickFiltersConfig = field(default_factory=PluginQuickFiltersConfig)
@@ -335,6 +358,63 @@ class PluginLoaderService:
                 barcode_target=barcode_target,
             )
 
+            # Parse optional lookup configuration (top-level `lookup:` or `capture.lookup`)
+            lookup_raw_obj = raw.get("lookup")
+            if lookup_raw_obj is None:
+                lookup_raw_obj = capture_raw.get("lookup")
+            if isinstance(lookup_raw_obj, str):
+                lookup_provider_name = lookup_raw_obj.strip().lower() or None
+                lookup_cfg = PluginLookupConfig(provider=lookup_provider_name)
+            elif isinstance(lookup_raw_obj, dict):
+                l_prov_raw = lookup_raw_obj.get("provider")
+                l_prov = str(l_prov_raw).strip().lower() if l_prov_raw else None
+                http_cfg: PluginHttpJsonLookupConfig | None = None
+                http_raw = lookup_raw_obj.get("http_json")
+                if isinstance(http_raw, dict) and str(http_raw.get("url") or "").strip():
+                    raw_headers = http_raw.get("headers") if isinstance(http_raw.get("headers"), dict) else {}
+                    headers_dict = {
+                        str(k).strip(): str(v)
+                        for k, v in raw_headers.items()
+                        if str(k).strip()
+                    }
+                    try:
+                        timeout_s = max(1.0, min(30.0, float(http_raw.get("timeout_s", 8.0) or 8.0)))
+                    except (TypeError, ValueError):
+                        timeout_s = 8.0
+                    raw_mapping = http_raw.get("mapping") if isinstance(http_raw.get("mapping"), dict) else {}
+                    http_cfg = PluginHttpJsonLookupConfig(
+                        url=str(http_raw.get("url") or "").strip(),
+                        headers=headers_dict,
+                        timeout_s=timeout_s,
+                        result_path=str(http_raw.get("result_path") or "").strip(),
+                        mapping=dict(raw_mapping),
+                    )
+                    if not l_prov:
+                        l_prov = f"{domain}_http"
+                l_target = str(lookup_raw_obj.get("target") or "form").strip().lower()
+                if l_target not in VALID_LOOKUP_TARGETS:
+                    l_target = "form"
+                lookup_cfg = PluginLookupConfig(
+                    provider=l_prov,
+                    target=l_target,
+                    input_label=str(lookup_raw_obj.get("input_label") or "").strip(),
+                    input_label_key=(
+                        str(lookup_raw_obj["input_label_key"]).strip()
+                        if lookup_raw_obj.get("input_label_key")
+                        else None
+                    ),
+                    placeholder=str(lookup_raw_obj.get("placeholder") or "").strip(),
+                    placeholder_key=(
+                        str(lookup_raw_obj["placeholder_key"]).strip()
+                        if lookup_raw_obj.get("placeholder_key")
+                        else None
+                    ),
+                    auto_on_barcode=bool(lookup_raw_obj.get("auto_on_barcode", False)),
+                    http_json=http_cfg,
+                )
+            else:
+                lookup_cfg = PluginLookupConfig()
+
             # Parse optional capabilities configuration
             caps_raw = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
             rating_raw = caps_raw.get("rating")
@@ -492,6 +572,7 @@ class PluginLoaderService:
                 views=views_cfg,
                 actions=actions_cfg,
                 capture=capture_cfg,
+                lookup=lookup_cfg,
                 capabilities=caps_cfg,
                 tracking=tracking_cfg,
                 quick_filters=quick_filters_cfg,
@@ -516,6 +597,13 @@ class PluginLoaderService:
                 manifest = self._parse_manifest_dir(sub, is_custom=is_custom)
                 if manifest is not None:
                     self._plugins[manifest.name] = manifest
+
+        try:
+            from app.services.lookup_service import get_lookup_registry
+
+            get_lookup_registry().sync_plugin_providers(self._plugins.values())
+        except Exception as exc:
+            logger.warning("Failed to sync plugin lookup providers: %s", exc)
 
         return self.list_plugins()
 

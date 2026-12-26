@@ -8118,6 +8118,10 @@ document.addEventListener("alpine:init", () => {
     manualPreviewUrl: "",
     manualPreviewLabel: "",
     manualObjectUrl: null,
+    manualStagedImageUrl: "",
+    manualCategorySlug: "",
+    manualDescription: "",
+    manualUnit: "pcs",
     domainCaptureConfig: {},
     barcodeCode: "",
     barcodeStatus: "",
@@ -8137,6 +8141,18 @@ document.addEventListener("alpine:init", () => {
 
     get currentBarcodeTarget() {
       return this.currentCaptureConfig.barcode_target || "";
+    },
+
+    get currentLookupProvider() {
+      return this.currentCaptureConfig.lookup_provider || "";
+    },
+
+    get currentLookupTarget() {
+      return this.currentCaptureConfig.lookup_target || "form";
+    },
+
+    get currentLookupAuto() {
+      return Boolean(this.currentCaptureConfig.lookup_auto);
     },
 
     isModeEnabled(mode) {
@@ -8285,10 +8301,102 @@ document.addEventListener("alpine:init", () => {
     submitBarcodeCode() {
       const code = String(this.barcodeCode || "").trim();
       if (!code) return;
-      if (this.currentBarcodeTarget && this.isModeEnabled("manual")) {
+      if (this.currentLookupProvider && this.currentLookupAuto) {
+        this.submitBarcodeLookup();
+      } else if (this.currentBarcodeTarget && this.isModeEnabled("manual")) {
         this.applyBarcodeToTarget();
       } else {
         this.submitBarcodeToAi();
+      }
+    },
+
+    async submitBarcodeLookup() {
+      const code = String(this.barcodeCode || "").trim();
+      const provider = this.currentLookupProvider;
+      if (!code || !provider) return;
+
+      if (this.currentLookupTarget === "review") {
+        const form = document.getElementById("capture-lookup-form");
+        if (!form) return;
+        const qInput = form.querySelector('input[name="query"]');
+        const pInput = form.querySelector('input[name="provider"]');
+        const dInput = form.querySelector('input[name="plugin_type"]');
+        if (qInput) qInput.value = code;
+        if (pInput) pInput.value = provider;
+        if (dInput) dInput.value = this.captureDomain;
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          form.submit();
+        }
+        return;
+      }
+
+      // Default ("form"): gather metadata + staged image and pre-fill the clean manual form
+      this.barcodeError = false;
+      this.barcodeStatus = window.beakerT("capture.analyzing_status") || "Looking up...";
+      try {
+        const url = `/api/v1/lookup/${encodeURIComponent(provider)}?q=${encodeURIComponent(code)}&domain=${encodeURIComponent(this.captureDomain)}&stage_image=true`;
+        const resp = await fetch(url, { headers: { Accept: "application/json" } });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.found) {
+          this.barcodeError = true;
+          this.barcodeStatus = data.error || window.beakerT("capture.lookup_not_found");
+          return;
+        }
+
+        const form = document.getElementById("capture-manual-form");
+        if (form) {
+          const nameEl = document.getElementById("manual-item-name");
+          if (nameEl) {
+            nameEl.value = data.name || code;
+            nameEl.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          const catEl = document.getElementById("manual-item-category");
+          if (catEl) {
+            if (Array.isArray(data.category_path) && data.category_path.length > 0) {
+              catEl.value = data.category_path.join(" > ");
+            } else if (data.category_slug) {
+              catEl.value = String(data.category_slug).split(".").pop() || "";
+            }
+          }
+          const qtyEl = document.getElementById("manual-item-qty");
+          if (qtyEl && data.detected_quantity) {
+            qtyEl.value = String(data.detected_quantity);
+          }
+          this.manualCategorySlug = data.category_slug || "";
+          this.manualDescription = data.description || "";
+          this.manualUnit = data.suggested_unit || "pcs";
+
+          const attrs = (data.attributes && typeof data.attributes === "object") ? { ...data.attributes } : {};
+          if (this.currentBarcodeTarget && !attrs[this.currentBarcodeTarget]) {
+            attrs[this.currentBarcodeTarget] = data.query || code;
+          }
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v === null || v === undefined) continue;
+            const inputs = form.querySelectorAll(`[name="attr_${CSS.escape(k)}"]`);
+            inputs.forEach((input) => {
+              if (input.disabled) return;
+              input.value = String(v);
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              input.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+          }
+        }
+
+        if (data.staged_image_url) {
+          this.revokeManualObjectUrl();
+          this.manualStagedImageUrl = data.staged_image_url;
+          this.manualPreviewUrl = data.staged_image_url;
+          this.manualPreviewLabel = data.name || code;
+        }
+
+        this.barcodeError = false;
+        this.barcodeStatus = "";
+        this.setInputMode("manual");
+      } catch (_err) {
+        this.barcodeError = true;
+        this.barcodeStatus = window.beakerT("capture.lookup_not_found");
       }
     },
 
@@ -8858,6 +8966,7 @@ document.addEventListener("alpine:init", () => {
 
     clearManualPhoto() {
       this.revokeManualObjectUrl();
+      this.manualStagedImageUrl = "";
       this.manualPreviewUrl = "";
       this.manualPreviewLabel = "";
       if (this.$refs.manualPhotoInput) {
