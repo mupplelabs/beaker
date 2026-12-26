@@ -7849,16 +7849,49 @@ details.inspector-accordion:not([open])::details-content {
     inline-size: 100%;
   }
 
-  /* Restock List Table -> Stacked Mobile Cards */
-  .data-table-restock tbody tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px 12px;
-    padding: 12px;
-    margin-block-end: 10px;
+  /* Restock List Table -> Compact 2-Row Mobile Cards with Expandable Detail */
+  .data-table-restock tbody.restock-item-group {
+    display: block;
+    width: 100%;
+    margin-block-end: 8px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .data-table-restock tbody.restock-item-group:last-child {
+    margin-block-end: 0;
+  }
+
+  .data-table-restock tbody.restock-item-group tr.restock-summary-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main   stock"
+      "status actions";
+    gap: 4px 10px;
+    padding: 10px 12px;
+    align-items: center;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    margin: 0;
+  }
+
+  .data-table-restock tbody.restock-item-group tr.restock-detail-row:not([style*="display: none"]) {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .data-table-restock tbody.restock-item-group tr.restock-summary-row:hover td {
+    background: transparent;
   }
 
   .data-table-restock td {
@@ -7866,11 +7899,45 @@ details.inspector-accordion:not([open])::details-content {
     border: 0;
   }
 
-  .data-table-restock .td-restock-status,
-  .data-table-restock .td-restock-receive {
-    grid-column: 1 / -1;
-    padding-top: 8px;
-    border-top: 1px solid var(--border-subtle);
+  .data-table-restock .td-restock-main {
+    grid-area: main;
+    min-inline-size: 0;
+  }
+
+  .data-table-restock .td-restock-stock {
+    grid-area: stock;
+    text-align: right;
+    align-self: start;
+  }
+
+  .data-table-restock .td-restock-status-inline {
+    grid-area: status;
+    align-self: center;
+  }
+
+  .data-table-restock .td-restock-actions {
+    grid-area: actions;
+    justify-self: end;
+    align-self: center;
+  }
+
+  .data-table-restock .td-restock-detail {
+    display: block;
+    width: 100%;
+  }
+
+  .data-table-restock .restock-detail-panel {
+    padding: 10px 12px 12px;
+  }
+
+  .data-table-restock .restock-detail-forms {
+    grid-template-columns: 1fr;
+  }
+
+  .data-table-restock .restock-note-input,
+  .data-table-restock .restock-loc-select {
+    max-inline-size: 100%;
+    flex: 1 1 160px;
   }
 }
 
@@ -22652,4 +22719,225 @@ body.kiosk-mode .assistant-chip {
 .lit-book-rating-row .inv-rating-popover {
   inset-inline-start: 0;
   inset-inline-end: auto;
+}
+
+/* =========================================================================
+   Calm Restock List (/restock) — Compact Rows + Expandable Detail Drawer
+   ========================================================================= */
+.data-table-restock tbody.restock-item-group tr.restock-summary-row {
+  cursor: pointer;
+}
+
+@media (min-width: 769px) {
+  .data-table-restock tbody.restock-item-group tr.restock-summary-row {
+    height: 54px;
+  }
+
+  .data-table-restock tbody.restock-item-group tr.restock-summary-row td {
+    padding: 7px 12px;
+    vertical-align: middle;
+  }
+
+  .data-table-restock .td-restock-main {
+    max-inline-size: 380px;
+  }
+}
+
+.restock-item-title {
+  display: block;
+  font-weight: 500;
+  color: var(--text-bright);
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.restock-item-title:hover,
+.restock-item-title:focus-visible {
+  color: var(--cyan, var(--accent));
+  text-decoration: underline;
+}
+
+.restock-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.restock-meta-sep {
+  opacity: 0.45;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.restock-meta-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}
+
+.td-restock-stock {
+  white-space: nowrap;
+}
+
+.td-restock-stock .qty-readout {
+  font-size: 0.96rem;
+}
+
+.restock-stock-min {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.td-restock-status-inline {
+  white-space: nowrap;
+}
+
+.td-restock-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.restock-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.restock-quick-receive-btn {
+  min-block-size: 30px;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.restock-expand-btn {
+  min-block-size: 30px;
+  min-inline-size: 30px;
+  padding: 3px 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.restock-expand-btn:hover,
+.restock-expand-btn:focus-visible {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.1));
+  color: var(--text-bright);
+}
+
+.restock-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease;
+}
+
+.restock-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+body.kiosk-mode .restock-quick-receive-btn,
+body.kiosk-mode .restock-expand-btn {
+  min-block-size: var(--touch-min);
+  min-inline-size: var(--touch-min);
+}
+
+.data-table-restock tbody.restock-item-group tr.restock-detail-row:hover {
+  background: transparent;
+}
+
+.td-restock-detail {
+  padding: 0 !important;
+  border-top: 0 !important;
+  background: var(--bg-elevated, rgba(128, 128, 128, 0.04));
+}
+
+.restock-detail-panel {
+  padding: 12px 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.restock-detail-procurement {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.restock-detail-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.restock-shop-links {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.restock-shop-links-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.restock-shop-badge {
+  text-decoration: none;
+}
+
+.restock-detail-forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 16px;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.restock-detail-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.restock-qty-input {
+  width: 84px;
+  inline-size: 84px;
+  flex: 0 0 84px;
+}
+
+.restock-loc-select {
+  width: auto;
+  flex: 1 1 150px;
+  max-inline-size: 200px;
+}
+
+.restock-note-input {
+  width: auto;
+  flex: 1 1 180px;
+  max-inline-size: 260px;
+}
+
+.restock-detail-note {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
 }
