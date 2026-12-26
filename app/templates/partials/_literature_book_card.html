@@ -4,6 +4,7 @@
   {% set _cover = s.item.image_path or s.item.crop_image_path or attrs.get("cover_url") %}
   {% set _author = attrs.get("author") or "" %}
   {% set _doc_type = (attrs.get("format") or attrs.get("file_type") or attrs.get("media_type") or ("BOOK" if attrs.get("isbn") else "DOC")) | upper %}
+  <div class="lit-book-card-shell">
   <a
     href="/items/{{ s.item.id }}"
     class="lit-book-card"
@@ -40,4 +41,14 @@
       {% endif %}
     </div>
   </a>
+  {% if has_rating(s.item.plugin_type) %}
+    <div class="lit-book-rating-row">
+      {% set rating_widget_full = false %}
+      {% set rating_widget_id = "community-rating-card-" ~ card_testid_prefix ~ "-" ~ s.item.id %}
+      {% set rating_hx_mode = "rating_widget_compact" %}
+      {% set rating_hx_target = "#" ~ rating_widget_id %}
+      {% include "partials/community_rating.html" %}
+    </div>
+  {% endif %}
+  </div>
 {%- endmacro -%}
