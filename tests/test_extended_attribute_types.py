@@ -50,6 +50,8 @@ views:
     subtitle: release_date
     cover_aspect: portrait
     badges: [box_color, rating, play_mode]
+capabilities:
+  pick_by_light: false
 attributes:
   - key: box_color
     type: color
@@ -181,6 +183,7 @@ def test_manifest_parsing_and_badge_resolution(tmp_path: Path) -> None:
     assert by_key["play_mode"].options == ("coop", "competitive", "solo")
 
     assert loader.resolve_badge_file("boardgames", "coop") is not None
+    assert loader.has_pick_by_light("boardgames") is False
     assert loader.get_badge_url("boardgames", "coop") == "/api/plugins/boardgames/badges/coop"
     assert loader.resolve_badge_file("boardgames", "nonexistent") is None
     assert loader.resolve_badge_file("boardgames", "../manifest") is None
@@ -273,6 +276,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert 'class="td-plugin-extra" data-col-key="rating"' in html_list
     assert "inline-rating-btn is-filled" in html_list
     assert 'data-inline-edit="svg_badge"' in html_list
+    assert "/illuminate" not in html_list
     assert 'data-attr-type="date"' in html_list
     assert "2017-06-01" in html_list
 
@@ -285,6 +289,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert upd_rating.status_code == 200
     assert f'id="inv-item-row-{item_id}"' in upd_rating.text
     assert upd_rating.text.count("inline-rating-btn is-filled") == 5
+    assert "lightbulb" not in upd_rating.text
 
     # Invalid rating is rejected with 422
     bad_rating = await client.post(
@@ -306,6 +311,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert 'aria-label="5/5"' in drawer_resp.text
     assert "(5/5)" in drawer_resp.text
     assert "/api/plugins/boardgames/badges/coop" in drawer_resp.text
+    assert "lightbulb" not in drawer_resp.text
 
     # Full item detail view (specs + inline edit form)
     detail_resp = await client.get(f"/items/{item_id}")

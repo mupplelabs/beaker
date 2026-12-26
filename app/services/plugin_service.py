@@ -105,6 +105,7 @@ class PluginCapabilitiesConfig:
     lending: bool = False
     rating: bool = False
     rating_max: int = 5
+    pick_by_light: bool = True
 
 
 @dataclass(frozen=True)
@@ -435,6 +436,7 @@ class PluginLoaderService:
                 lending=bool(caps_raw.get("lending", False)),
                 rating=rating_enabled,
                 rating_max=rating_max,
+                pick_by_light=bool(caps_raw.get("pick_by_light", True)),
             )
 
             # Parse optional tracking configuration
@@ -628,6 +630,12 @@ class PluginLoaderService:
         if plugin is None:
             return 5
         return int(plugin.capabilities.rating_max)
+
+    def has_pick_by_light(self, domain: str) -> bool:
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return True
+        return bool(plugin.capabilities.pick_by_light)
 
     @staticmethod
     def _translate_with_fallback(

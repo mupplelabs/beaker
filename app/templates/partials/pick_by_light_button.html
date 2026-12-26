@@ -3,7 +3,8 @@
 {% set _pbl_scope = _pbl_scope | default("pbl") %}
 {% set _hw = _pbl_loc.hardware_config if (_pbl_loc and _pbl_loc.hardware_config) else {} %}
 {% set _pbl_mapped = _hw and (_hw.get("box") or _hw.get("leds")) %}
-{% if can_trigger_hardware %}
+{% set _pbl_allowed = has_pick_by_light(item.plugin_type) if (item is defined and item and has_pick_by_light is defined) else true %}
+{% if can_trigger_hardware and _pbl_allowed %}
   <span class="pbl-trigger" style="display: inline-flex; flex-direction: column; gap: 4px; align-items: flex-start; flex-shrink: 0;">
     {% if _pbl_mapped %}
       <button

@@ -447,7 +447,7 @@
                 {% endif %}
               </span>
 
-              {% if can_trigger_hardware %}
+              {% if can_trigger_hardware and has_pick_by_light(item.plugin_type) %}
                 <button
                   type="button"
                   class="btn"

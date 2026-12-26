@@ -9,6 +9,7 @@ default_unit: pcs
 categories_file: categories.yaml
 capabilities:
   lending: true
+  pick_by_light: false
 attributes:
   - key: isbn
     type: string
