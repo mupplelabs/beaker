@@ -416,6 +416,40 @@ async def _default_json_fetch(url: str, headers: dict[str, str], timeout_s: floa
         return resp.json()
 
 
+async def stage_remote_image(
+    url: str,
+    *,
+    timeout_s: float = 10.0,
+    max_bytes: int = 5 * 1024 * 1024,
+    fetch_bytes: Callable[[str, float], Awaitable[bytes]] | None = None,
+) -> str | None:
+    """Download a public remote image URL and stage it under ``/uploads/staged_*``."""
+    from app.services.image_service import ImageService
+
+    try:
+        safe_url = _validate_public_http_url(url)
+    except LookupError as exc:
+        logger.warning("Skipping unsafe lookup image URL %s: %s", url, exc)
+        return None
+
+    try:
+        if fetch_bytes is not None:
+            raw_bytes = await fetch_bytes(safe_url, timeout_s)
+        else:
+            async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=True) as client:
+                resp = await client.get(safe_url, headers={"User-Agent": "Beaker/1.0"})
+                resp.raise_for_status()
+                raw_bytes = resp.content
+        if not raw_bytes or len(raw_bytes) > max_bytes:
+            return None
+        processed = ImageService.normalize_and_compress(raw_bytes)
+        return ImageService.save_staged_capture(processed, raw_bytes=raw_bytes)
+    except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        logger.warning("Failed to stage remote lookup image %s: %s", safe_url, err_msg)
+        return None
+
+
 class HttpJsonLookupProvider:
     """Declarative REST/JSON lookup provider configured via ``manifest.yaml``."""
 

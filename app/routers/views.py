@@ -3149,7 +3149,11 @@ async def capture_lookup_route(
     current_user: CurrentUserContext = Depends(require_permission("item:create")),
 ) -> Response:
     """Resolve a code/query via the unified LookupRegistry and render capture_review."""
-    from app.services.lookup_service import LookupProviderNotFoundError, get_lookup_registry
+    from app.services.lookup_service import (
+        LookupProviderNotFoundError,
+        get_lookup_registry,
+        stage_remote_image,
+    )
 
     eff_plugin = _normalize_capture_domain(plugin_type)
     await enforce_plugin_write_access(session, current_user, eff_plugin)
@@ -3210,6 +3214,12 @@ async def capture_lookup_route(
         if not draft.attributes.get(target_key):
             draft.attributes[target_key] = result.query or clean_query
 
+    eff_staged_url = result.staged_image_url or ""
+    if not result.local_image_path and result.image_url:
+        local_staged = await stage_remote_image(result.image_url)
+        if local_staged:
+            eff_staged_url = local_staged
+
     ctx = await _base_context(
         request,
         session,
@@ -3219,7 +3229,7 @@ async def capture_lookup_route(
         draft=draft,
         draft_items=[draft],
         detections=[],
-        staged_image_url=result.staged_image_url or "",
+        staged_image_url=eff_staged_url,
         prompt_text=result.query or clean_query,
         locations=locations,
         loc_crumbs=loc_crumbs,

@@ -459,3 +459,39 @@ def test_bundled_lookup_demo_plugin_loads_declaratively() -> None:
     provider = get_lookup_registry().get("openfoodfacts_demo")
     assert provider is not None
     assert provider.domains == ("lookup_demo",)
+
+
+@pytest.mark.asyncio
+async def test_stage_remote_image_downloads_and_finalizes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import BytesIO
+    from PIL import Image
+    from app.services.image_service import ImageService
+    from app.services.lookup_service import stage_remote_image
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    get_settings.cache_clear()
+
+    buf = BytesIO()
+    Image.new("RGB", (8, 8), color=(200, 100, 50)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    async def _fake_fetch(_url: str, _timeout: float) -> bytes:
+        return png_bytes
+
+    staged = await stage_remote_image(
+        "https://images.openfoodfacts.org/images/products/301/762/042/2003/front.jpg",
+        fetch_bytes=_fake_fetch,
+    )
+    assert staged is not None
+    assert staged.startswith("/uploads/staged_")
+
+    final_url = ImageService.finalize_item_image(staged_url=staged)
+    assert final_url is not None
+    assert final_url.startswith("/uploads/item_")
+    assert ImageService.resolve_upload_url(final_url) is not None
+
+    # Unsafe local URL is rejected
+    assert await stage_remote_image("http://127.0.0.1/test.png", fetch_bytes=_fake_fetch) is None
+    get_settings.cache_clear()
