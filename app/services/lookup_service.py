@@ -455,13 +455,30 @@ class HttpJsonLookupProvider:
         timeout_s = float(getattr(self._config, "timeout_s", 8.0) or 8.0)
         try:
             payload = await self._fetch_json(safe_url, headers, timeout_s)
-        except Exception as exc:
-            logger.warning("HTTP/JSON lookup '%s' failed: %s", self.name, exc)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return LookupResult(
+                    found=False,
+                    provider=self.name,
+                    query=raw_query,
+                    error="No matching result found",
+                )
+            err_msg = f"HTTP {exc.response.status_code}"
+            logger.warning("HTTP/JSON lookup '%s' failed: %s", self.name, err_msg)
             return LookupResult(
                 found=False,
                 provider=self.name,
                 query=raw_query,
-                error=f"Lookup request failed: {exc}",
+                error=f"Lookup request failed: {err_msg}",
+            )
+        except Exception as exc:
+            err_msg = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            logger.warning("HTTP/JSON lookup '%s' failed: %s", self.name, err_msg)
+            return LookupResult(
+                found=False,
+                provider=self.name,
+                query=raw_query,
+                error=f"Lookup request failed: {err_msg}",
             )
 
         root = _extract_dot_path(payload, str(getattr(self._config, "result_path", "") or ""))

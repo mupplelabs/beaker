@@ -22,7 +22,7 @@ lookup:
     url: "https://world.openfoodfacts.org/api/v2/product/{query}.json"
     headers:
       User-Agent: "Beaker-Demo/1.0"
-    timeout_s: 8.0
+    timeout_s: 15.0
     result_path: "product"
     mapping:
       name: "product_name"
