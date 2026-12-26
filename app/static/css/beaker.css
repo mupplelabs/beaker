@@ -21929,10 +21929,27 @@ body.kiosk-mode .assistant-chip {
 
 /* Declarative views.table & inline_edit (#62) */
 .table-swatch-dot {
-  inline-size: 1.15em;
-  block-size: 1.15em;
+  inline-size: 24px;
+  block-size: 24px;
   margin-inline-end: 0;
   flex-shrink: 0;
+}
+
+.table-swatch-sm {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+.table-swatch-md {
+  inline-size: 24px;
+  block-size: 24px;
+}
+
+.table-swatch-lg {
+  inline-size: 34px;
+  block-size: 34px;
+  border: 2px solid rgba(148, 163, 184, 0.35);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
 .table-custom-subline {

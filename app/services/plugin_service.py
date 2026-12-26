@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 VALID_VIEW_MODES: tuple[str, ...] = ("list", "grid", "shelf")
 VALID_COVER_ASPECTS: tuple[str, ...] = ("landscape", "portrait", "square")
+VALID_SWATCH_SIZES: tuple[str, ...] = ("sm", "md", "lg")
 DEFAULT_ITEM_ROW_ACTIONS: tuple[str, ...] = ("stock_adjust", "detail", "qr")
 VALID_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual", "barcode")
 DEFAULT_CAPTURE_MODES: tuple[str, ...] = ("photo", "text", "manual")
@@ -49,6 +50,7 @@ class PluginCardConfig:
 @dataclass(frozen=True)
 class PluginTableConfig:
     swatch_attr: str | None = None
+    swatch_size: str = "md"
     subline_attrs: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -272,6 +274,9 @@ class PluginLoaderService:
             table_raw = views_raw.get("table") if isinstance(views_raw.get("table"), dict) else {}
             swatch_raw = table_raw.get("swatch_attr")
             swatch_attr = str(swatch_raw).strip() if swatch_raw else None
+            swatch_size = str(table_raw.get("swatch_size") or "md").strip().lower()
+            if swatch_size not in VALID_SWATCH_SIZES:
+                swatch_size = "md"
             subline_raw = table_raw.get("subline_attrs") or []
             subline_tuple = (
                 tuple(str(s).strip() for s in subline_raw if str(s).strip())
@@ -289,6 +294,7 @@ class PluginLoaderService:
                 ),
                 table=PluginTableConfig(
                     swatch_attr=swatch_attr,
+                    swatch_size=swatch_size,
                     subline_attrs=subline_tuple,
                 ),
             )

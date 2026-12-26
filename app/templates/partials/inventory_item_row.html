@@ -173,11 +173,13 @@
   <td class="td-card-main">
     <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
       {% if _swatch_val %}
+        {% set _swatch_sz = _tbl_cfg.swatch_size | default('md') %}
         <span
-          class="color-dot table-swatch-dot"
+          class="color-dot table-swatch-dot table-swatch-{{ _swatch_sz }}"
           style="background: {{ _swatch_val }};"
           title="{{ _swatch_val }}"
           aria-hidden="true"
+          data-swatch-size="{{ _swatch_sz }}"
           data-testid="table-swatch-{{ s.item.id }}"
         ></span>
       {% endif %}

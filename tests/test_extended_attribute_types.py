@@ -44,6 +44,7 @@ views:
   default: list
   table:
     swatch_attr: box_color
+    swatch_size: lg
     subline_attrs: [play_mode, release_date]
   card:
     subtitle: release_date
@@ -263,6 +264,7 @@ async def test_extended_attribute_types_render_and_serve_badges(ext_attr_client)
     assert 'data-attr-type="color"' in html_list
     assert "#1e40af" in html_list
     assert f'data-testid="table-swatch-{item_id}"' in html_list
+    assert 'data-swatch-size="lg"' in html_list
     assert f'data-testid="table-subline-{item_id}"' in html_list
     assert "coop · 2017-06-01" in html_list
     assert 'data-inline-edit="rating"' in html_list

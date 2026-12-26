@@ -13,6 +13,7 @@ views:
   default: grid
   table:
     swatch_attr: accent_color
+    swatch_size: lg
     subline_attrs: [greeting, status]
   card:
     subtitle: greeting
