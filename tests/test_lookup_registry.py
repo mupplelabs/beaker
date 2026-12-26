@@ -305,3 +305,140 @@ async def test_manifest_lookup_config_and_http_routes(app_env) -> None:
             assert "Release not found" in miss_resp.text
     finally:
         registry.unregister("discogs_mock")
+
+
+@pytest.mark.asyncio
+async def test_declarative_http_json_provider_and_ssrf_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.lookup_service import HttpJsonLookupProvider
+    from app.services.plugin_service import PluginHttpJsonLookupConfig
+
+    monkeypatch.setenv("DISCOGS_TEST_TOKEN", "secret-123")
+    cfg = PluginHttpJsonLookupConfig(
+        url="https://api.discogs.com/database/search?barcode={query}",
+        headers={"User-Agent": "Beaker/1.0", "Authorization": "Discogs token=${DISCOGS_TEST_TOKEN}"},
+        result_path="results.0",
+        mapping={
+            "name": "title",
+            "description": "format",
+            "image_url": "cover_image",
+            "category_slug": "=vinyl.jazz",
+            "attributes": {"artist": "artist", "year": "year"},
+        },
+    )
+
+    seen_headers: dict[str, str] = {}
+
+    async def _fake_fetch(url: str, headers: dict[str, str], _timeout: float) -> Any:
+        seen_headers.update(headers)
+        assert "081227971234" in url
+        return {
+            "results": [
+                {
+                    "title": "A Love Supreme",
+                    "format": ["LP", "Album"],
+                    "cover_image": "https://img.example.com/als.jpg",
+                    "artist": "John Coltrane",
+                    "year": "1965",
+                }
+            ]
+        }
+
+    provider = HttpJsonLookupProvider(
+        name="discogs_http",
+        domain="vinyl",
+        config=cfg,
+        fetch_json=_fake_fetch,
+    )
+    res = await provider.lookup(None, "081227971234")  # type: ignore[arg-type]
+    assert res.found is True
+    assert res.name == "A Love Supreme"
+    assert res.description == "LP, Album"
+    assert res.category_slug == "vinyl.jazz"
+    assert res.image_url == "https://img.example.com/als.jpg"
+    assert res.attributes == {"artist": "John Coltrane", "year": "1965"}
+    assert seen_headers["Authorization"] == "Discogs token=secret-123"
+
+    # SSRF guard blocks localhost/private URLs
+    bad_cfg = PluginHttpJsonLookupConfig(url="http://127.0.0.1:8080/api?q={query}")
+    bad_provider = HttpJsonLookupProvider(
+        name="bad_http",
+        domain="vinyl",
+        config=bad_cfg,
+        fetch_json=_fake_fetch,
+    )
+    bad_res = await bad_provider.lookup(None, "123")  # type: ignore[arg-type]
+    assert bad_res.found is False
+    assert "not allowed" in (bad_res.error or "").lower()
+
+
+def test_plugin_http_json_and_lookup_py_autodiscovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    custom_plugins_dir = data_dir / "custom_plugins"
+    p_http = custom_plugins_dir / "records"
+    p_http.mkdir(parents=True, exist_ok=True)
+    (p_http / "manifest.yaml").write_text(
+        """name: records
+version: "0.1.0"
+display_name: Records
+lookup:
+  auto_on_barcode: true
+  http_json:
+    url: "https://api.example.com/lookup?q={query}"
+    result_path: "item"
+    mapping:
+      name: "title"
+""",
+        encoding="utf-8",
+    )
+
+    p_py = custom_plugins_dir / "comics"
+    p_py.mkdir(parents=True, exist_ok=True)
+    (p_py / "manifest.yaml").write_text(
+        """name: comics
+version: "0.1.0"
+display_name: Comics
+lookup:
+  provider: comicvine_custom
+""",
+        encoding="utf-8",
+    )
+    (p_py / "lookup.py").write_text(
+        """from app.services.lookup_service import LookupResult
+
+class _ComicProvider:
+    name = "comicvine_custom"
+    domains = ("comics",)
+    description = "Custom plugin lookup.py provider"
+
+    async def lookup(self, session, query, *, domain=None, options=None):
+        return LookupResult(found=True, provider=self.name, query=query, name=f"Issue {query}")
+
+PROVIDER = _ComicProvider()
+""",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
+    monkeypatch.setenv("CUSTOM_PLUGINS_DIR", str(custom_plugins_dir))
+    monkeypatch.setenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", "true")
+    get_settings.cache_clear()
+    get_plugin_loader_service().reload_plugins()
+
+    reg = get_lookup_registry()
+    assert reg.get("records_http") is not None
+    assert reg.get("comicvine_custom") is not None
+
+    # Disabling ALLOW_PLUGIN_LOOKUP_SCRIPTS skips lookup.py while keeping http_json
+    monkeypatch.setenv("ALLOW_PLUGIN_LOOKUP_SCRIPTS", "false")
+    get_settings.cache_clear()
+    get_plugin_loader_service().reload_plugins()
+    assert reg.get("records_http") is not None
+    assert reg.get("comicvine_custom") is None
+
+    # Restore clean settings
+    get_settings.cache_clear()
+    get_plugin_loader_service().reload_plugins()

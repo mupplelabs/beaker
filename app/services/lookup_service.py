@@ -7,13 +7,22 @@ into pre-filled ``capture_review`` drafts without duplicating flow logic.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
+import importlib.util
+import ipaddress
 import logging
+import os
+from pathlib import Path
+import re
 from typing import Any, Protocol, runtime_checkable
+from urllib.parse import quote, urlsplit
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.schemas.llm import LLMCaptureResult
 
 logger = logging.getLogger(__name__)
@@ -340,15 +349,222 @@ class DatasheetLookupProvider:
         )
 
 
+_ENV_PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+JsonHttpFetcher = Callable[[str, dict[str, str], float], Awaitable[Any]]
+
+
+def _validate_public_http_url(url: str) -> str:
+    clean = (url or "").strip()
+    parts = urlsplit(clean)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise LookupError("Only http(s) lookup URLs are allowed.")
+    host = parts.hostname.lower()
+    if host in ("localhost",) or host.endswith(".local") or host.endswith(".internal"):
+        raise LookupError("Local/private lookup hosts are not allowed.")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return clean
+    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        raise LookupError("Local/private lookup hosts are not allowed.")
+    return clean
+
+
+def _expand_env_headers(headers: dict[str, str]) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    for k, v in headers.items():
+        resolved[k] = _ENV_PLACEHOLDER_RE.sub(lambda m: os.environ.get(m.group(1), ""), v)
+    return resolved
+
+
+def _extract_dot_path(data: Any, path: str) -> Any:
+    if not path:
+        return data
+    cur = data
+    for part in path.split("."):
+        if cur is None:
+            return None
+        if isinstance(cur, list):
+            if part.isdigit():
+                idx = int(part)
+                cur = cur[idx] if 0 <= idx < len(cur) else None
+            else:
+                return None
+        elif isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
+    return cur
+
+
+def _resolve_mapping_value(root: Any, expr: Any) -> Any:
+    if not isinstance(expr, str):
+        return expr
+    if expr.startswith("="):
+        return expr[1:]
+    val = _extract_dot_path(root, expr)
+    if isinstance(val, list):
+        return ", ".join(str(x) for x in val if x not in (None, ""))
+    return val
+
+
+async def _default_json_fetch(url: str, headers: dict[str, str], timeout_s: float) -> Any:
+    async with httpx.AsyncClient(timeout=timeout_s, follow_redirects=False) as client:
+        resp = await client.get(url, headers=headers)
+        resp.raise_for_status()
+        return resp.json()
+
+
+class HttpJsonLookupProvider:
+    """Declarative REST/JSON lookup provider configured via ``manifest.yaml``."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        domain: str,
+        config: Any,
+        fetch_json: JsonHttpFetcher | None = None,
+    ) -> None:
+        self.name = str(name).strip().lower()
+        self.domains = (str(domain).strip().lower(),) if domain else ()
+        self.description = f"Declarative HTTP/JSON lookup for {domain or self.name}."
+        self._config = config
+        self._fetch_json = fetch_json or _default_json_fetch
+
+    async def lookup(
+        self,
+        session: AsyncSession,
+        query: str,
+        *,
+        domain: str | None = None,
+        options: dict[str, Any] | None = None,
+    ) -> LookupResult:
+        raw_query = (query or "").strip()
+        if not raw_query:
+            return LookupResult(found=False, provider=self.name, query="", error="Empty query")
+
+        target_url = str(self._config.url).replace("{query}", quote(raw_query, safe=""))
+        try:
+            safe_url = _validate_public_http_url(target_url)
+        except LookupError as exc:
+            return LookupResult(found=False, provider=self.name, query=raw_query, error=str(exc))
+
+        headers = _expand_env_headers(dict(getattr(self._config, "headers", {}) or {}))
+        timeout_s = float(getattr(self._config, "timeout_s", 8.0) or 8.0)
+        try:
+            payload = await self._fetch_json(safe_url, headers, timeout_s)
+        except Exception as exc:
+            logger.warning("HTTP/JSON lookup '%s' failed: %s", self.name, exc)
+            return LookupResult(
+                found=False,
+                provider=self.name,
+                query=raw_query,
+                error=f"Lookup request failed: {exc}",
+            )
+
+        root = _extract_dot_path(payload, str(getattr(self._config, "result_path", "") or ""))
+        if not root or not isinstance(root, dict):
+            return LookupResult(
+                found=False,
+                provider=self.name,
+                query=raw_query,
+                error="No matching result found",
+            )
+
+        mapping = dict(getattr(self._config, "mapping", {}) or {})
+        name_val = _resolve_mapping_value(root, mapping.get("name", "title"))
+        desc_val = _resolve_mapping_value(root, mapping.get("description", "description"))
+        img_val = _resolve_mapping_value(root, mapping.get("image_url", "image_url"))
+        src_val = _resolve_mapping_value(root, mapping.get("source_url", "url"))
+        cat_val = _resolve_mapping_value(root, mapping.get("category_slug")) if "category_slug" in mapping else None
+        unit_val = _resolve_mapping_value(root, mapping.get("suggested_unit")) if "suggested_unit" in mapping else None
+
+        attrs: dict[str, Any] = {}
+        attr_map = mapping.get("attributes")
+        if isinstance(attr_map, dict):
+            for attr_key, expr in attr_map.items():
+                val = _resolve_mapping_value(root, expr)
+                if val not in (None, ""):
+                    attrs[str(attr_key)] = val
+
+        return LookupResult(
+            found=bool(name_val or attrs),
+            provider=self.name,
+            query=raw_query,
+            name=str(name_val or raw_query).strip(),
+            description=str(desc_val or "").strip(),
+            category_slug=str(cat_val).strip() if cat_val else None,
+            suggested_unit=str(unit_val).strip() if unit_val else None,
+            attributes=attrs,
+            image_url=str(img_val).strip() if img_val else None,
+            source_url=str(src_val).strip() if src_val else None,
+            confidence=0.9,
+            raw=root,
+        )
+
+
 class LookupRegistry:
     """Central registry of ``LookupProvider`` instances."""
 
     def __init__(self, *, register_builtins: bool = True) -> None:
         self._providers: dict[str, LookupProvider] = {}
+        self._plugin_registered_names: set[str] = set()
         if register_builtins:
             self.register(IsbnLookupProvider())
             self.register(FilamentEanLookupProvider())
             self.register(DatasheetLookupProvider())
+
+    def sync_plugin_providers(self, plugins: Iterable[Any]) -> None:
+        """Synchronize declarative ``http_json`` and optional ``lookup.py`` plugin providers."""
+        for old_name in list(self._plugin_registered_names):
+            self._providers.pop(old_name, None)
+        self._plugin_registered_names.clear()
+
+        allow_scripts = bool(get_settings().allow_plugin_lookup_scripts)
+        for plugin in plugins:
+            lookup_cfg = getattr(plugin, "lookup", None)
+            if lookup_cfg is not None and getattr(lookup_cfg, "http_json", None) is not None:
+                prov_name = (lookup_cfg.provider or f"{plugin.name}_http").strip().lower()
+                self.register(
+                    HttpJsonLookupProvider(
+                        name=prov_name,
+                        domain=plugin.name,
+                        config=lookup_cfg.http_json,
+                    )
+                )
+                self._plugin_registered_names.add(prov_name)
+
+            plugin_dir = getattr(plugin, "plugin_dir", None)
+            if allow_scripts and isinstance(plugin_dir, Path):
+                script_path = plugin_dir / "lookup.py"
+                if script_path.is_file():
+                    self._load_plugin_lookup_script(plugin.name, script_path)
+
+    def _load_plugin_lookup_script(self, domain: str, script_path: Path) -> None:
+        mod_name = f"beaker_plugin_lookup_{domain}"
+        try:
+            spec = importlib.util.spec_from_file_location(mod_name, script_path)
+            if spec is None or spec.loader is None:
+                return
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            if callable(getattr(module, "register_lookup_providers", None)):
+                before = set(self._providers.keys())
+                module.register_lookup_providers(self)
+                self._plugin_registered_names.update(set(self._providers.keys()) - before)
+            elif callable(getattr(module, "get_provider", None)):
+                prov = module.get_provider()
+                if prov is not None:
+                    self.register(prov)
+                    self._plugin_registered_names.add(str(prov.name).strip().lower())
+            elif getattr(module, "PROVIDER", None) is not None:
+                prov = module.PROVIDER
+                self.register(prov)
+                self._plugin_registered_names.add(str(prov.name).strip().lower())
+        except Exception as exc:
+            logger.warning("Failed to load plugin lookup script %s: %s", script_path, exc)
 
     def register(self, provider: LookupProvider, *, replace: bool = True) -> None:
         key = str(provider.name).strip().lower()

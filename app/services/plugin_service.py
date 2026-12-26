@@ -72,6 +72,15 @@ VALID_QUICK_FILTER_MATCH_MODES: tuple[str, ...] = ("token", "exact", "contains",
 
 
 @dataclass(frozen=True)
+class PluginHttpJsonLookupConfig:
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)
+    timeout_s: float = 8.0
+    result_path: str = ""
+    mapping: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class PluginLookupConfig:
     provider: str | None = None
     input_label: str = ""
@@ -79,6 +88,7 @@ class PluginLookupConfig:
     placeholder: str = ""
     placeholder_key: str | None = None
     auto_on_barcode: bool = False
+    http_json: PluginHttpJsonLookupConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -356,6 +366,29 @@ class PluginLoaderService:
             elif isinstance(lookup_raw_obj, dict):
                 l_prov_raw = lookup_raw_obj.get("provider")
                 l_prov = str(l_prov_raw).strip().lower() if l_prov_raw else None
+                http_cfg: PluginHttpJsonLookupConfig | None = None
+                http_raw = lookup_raw_obj.get("http_json")
+                if isinstance(http_raw, dict) and str(http_raw.get("url") or "").strip():
+                    raw_headers = http_raw.get("headers") if isinstance(http_raw.get("headers"), dict) else {}
+                    headers_dict = {
+                        str(k).strip(): str(v)
+                        for k, v in raw_headers.items()
+                        if str(k).strip()
+                    }
+                    try:
+                        timeout_s = max(1.0, min(30.0, float(http_raw.get("timeout_s", 8.0) or 8.0)))
+                    except (TypeError, ValueError):
+                        timeout_s = 8.0
+                    raw_mapping = http_raw.get("mapping") if isinstance(http_raw.get("mapping"), dict) else {}
+                    http_cfg = PluginHttpJsonLookupConfig(
+                        url=str(http_raw.get("url") or "").strip(),
+                        headers=headers_dict,
+                        timeout_s=timeout_s,
+                        result_path=str(http_raw.get("result_path") or "").strip(),
+                        mapping=dict(raw_mapping),
+                    )
+                    if not l_prov:
+                        l_prov = f"{domain}_http"
                 lookup_cfg = PluginLookupConfig(
                     provider=l_prov,
                     input_label=str(lookup_raw_obj.get("input_label") or "").strip(),
@@ -371,6 +404,7 @@ class PluginLoaderService:
                         else None
                     ),
                     auto_on_barcode=bool(lookup_raw_obj.get("auto_on_barcode", False)),
+                    http_json=http_cfg,
                 )
             else:
                 lookup_cfg = PluginLookupConfig()
@@ -557,6 +591,13 @@ class PluginLoaderService:
                 manifest = self._parse_manifest_dir(sub, is_custom=is_custom)
                 if manifest is not None:
                     self._plugins[manifest.name] = manifest
+
+        try:
+            from app.services.lookup_service import get_lookup_registry
+
+            get_lookup_registry().sync_plugin_providers(self._plugins.values())
+        except Exception as exc:
+            logger.warning("Failed to sync plugin lookup providers: %s", exc)
 
         return self.list_plugins()
 
