@@ -19,9 +19,11 @@ from app.services import (
     CurrentUserContext,
     enforce_plugin_write_access,
     get_current_user,
+    require_any_permission,
     require_permission,
 )
 from app.services.filament_service import FilamentService
+from app.services.item_event_service import ItemEventError, ItemEventService
 from app.services.lending_service import LendingError, LendingService
 from app.services.rating_service import RatingError, RatingService
 from app.services.literature_service import (
@@ -689,6 +691,14 @@ async def literature_assign_or_move_location(
     item.unassigned_quantity = 0.0
     item.updated_at = utcnow()
     await session.flush()
+    await ItemEventService.record_event(
+        session,
+        item_id=item.id,
+        event_type="location",
+        summary=f"Moved to {target_loc.name} ({target_loc.code})",
+        actor_user_id=current_user.id,
+        details={"location_id": target_loc.id, "location_name": target_loc.name, "from_locations": prev_names},
+    )
     await InventoryService.recalculate_restock_flag(session, item)
     await session.commit()
     return await _respond(request, session, current_user, item_id)
@@ -884,3 +894,105 @@ async def run_lookup_provider_api(
         if local_staged:
             payload["staged_image_url"] = local_staged
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------------ Item Lifecycle / Event Log (#67)
+@router.get("/items/{item_id}/events")
+async def list_item_events_endpoint(
+    item_id: int,
+    request: Request,
+    event_type: str | None = None,
+    limit: int = 30,
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(require_permission("item:read")),
+) -> Response:
+    """List lifecycle events for an item as JSON or HTMX timeline partial."""
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    if not current_user.can_access_plugin(item.plugin_type):
+        raise HTTPException(status_code=403, detail="Plugin access denied")
+
+    timeline = await ItemEventService.list_timeline(
+        session, item_id=item_id, event_type=event_type, limit=min(max(1, limit), 100)
+    )
+    if request.headers.get("HX-Request") == "true":
+        from app.routers.views import _base_context, _resolve_view_locale, templates
+
+        await _resolve_view_locale(request, session, current_user)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            item=item,
+            item_timeline=timeline,
+            item_event_types=ItemEventService.MANUAL_EVENT_TYPES,
+        )
+        return templates.TemplateResponse(request, "partials/_item_timeline.html", ctx)
+    serialized = [
+        {k: v for k, v in ev.items() if k != "created_at"}
+        for ev in timeline
+    ]
+    return JSONResponse({"item_id": item_id, "events": serialized}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/items/{item_id}/events")
+async def create_item_event_endpoint(
+    item_id: int,
+    request: Request,
+    event_type: str = Form(...),
+    summary: str = Form(...),
+    session: AsyncSession = Depends(get_session),
+    current_user: CurrentUserContext = Depends(
+        require_any_permission("item:update", "stock:adjust")
+    ),
+) -> Response:
+    """Record a manual lifecycle event (maintenance, calibration, status, note) for an item."""
+    item = await session.get(Item, item_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    await enforce_plugin_write_access(session, current_user, item.plugin_type)
+
+    clean_type = (event_type or "").strip().lower()
+    if clean_type not in ItemEventService.MANUAL_EVENT_TYPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Manual event_type must be one of: {', '.join(ItemEventService.MANUAL_EVENT_TYPES)}",
+        )
+    try:
+        ev = await ItemEventService.record_event(
+            session,
+            item_id=item_id,
+            event_type=clean_type,
+            summary=summary,
+            actor_user_id=current_user.id,
+            commit=True,
+        )
+    except ItemEventError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if request.headers.get("HX-Request") == "true":
+        from app.routers.views import _base_context, _resolve_view_locale, templates
+
+        await _resolve_view_locale(request, session, current_user)
+        timeline = await ItemEventService.list_timeline(session, item_id=item_id, limit=30)
+        ctx = await _base_context(
+            request,
+            session,
+            current_user,
+            item=item,
+            item_timeline=timeline,
+            item_event_types=ItemEventService.MANUAL_EVENT_TYPES,
+        )
+        return templates.TemplateResponse(request, "partials/_item_timeline.html", ctx)
+
+    return JSONResponse(
+        {
+            "id": ev.id,
+            "item_id": ev.item_id,
+            "event_type": ev.event_type,
+            "summary": ev.summary,
+            "actor_user_id": ev.actor_user_id,
+        },
+        status_code=201,
+    )

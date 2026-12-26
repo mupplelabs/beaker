@@ -120,6 +120,19 @@
         type="button"
         role="tab"
         class="drawer-tab-btn"
+        :class="drawerTab === 'timeline' ? 'is-active' : ''"
+        :aria-selected="(drawerTab === 'timeline').toString()"
+        @click="drawerTab = 'timeline'"
+        data-testid="drawer-tab-timeline"
+      >
+        {{ icon("clock", size=14) }}
+        <span>{{ t("events.drawer_tab_timeline") }}</span>
+        <span class="badge mono" style="padding: 1px 5px; font-size: 0.68rem;">{{ (item_timeline | default([])) | length }}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="drawer-tab-btn"
         :class="drawerTab === 'wiki' ? 'is-active' : ''"
         :aria-selected="(drawerTab === 'wiki').toString()"
         @click="drawerTab = 'wiki'"
@@ -129,6 +142,10 @@
         <span>{{ t("wiki.contextual_heading") }}</span>
         <span class="badge mono" style="padding: 1px 5px; font-size: 0.68rem;">{{ (linked_wiki_pages | default([])) | length }}</span>
       </button>
+    </div>
+
+    <div x-show="drawerTab === 'timeline'" x-cloak>
+      {% include "partials/_item_timeline.html" %}
     </div>
 
     <div x-show="drawerTab === 'wiki'" x-cloak>

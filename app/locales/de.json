@@ -2183,5 +2183,23 @@
   "tracking": {
     "consume_title": "Schnellverbrauch",
     "remaining_label": "Restmenge"
+  },
+  "events": {
+    "drawer_tab_timeline": "Timeline",
+    "heading": "Lifecycle- & Event-Log",
+    "empty": "Noch keine Lifecycle-Ereignisse protokolliert.",
+    "filter_all": "Alle",
+    "add_heading": "Ereignis erfassen",
+    "summary_placeholder": "z. B. Düse gereinigt, kalibriert, als defekt markiert...",
+    "add_btn": "Speichern",
+    "type_created": "Erstellt",
+    "type_updated": "Aktualisiert",
+    "type_stock": "Bestand",
+    "type_location": "Lagerort",
+    "type_lending": "Ausleihe",
+    "type_maintenance": "Wartung",
+    "type_calibration": "Kalibrierung",
+    "type_status": "Status",
+    "type_note": "Notiz"
   }
 }

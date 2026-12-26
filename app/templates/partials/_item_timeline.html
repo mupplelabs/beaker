@@ -1,0 +1,103 @@
+<div
+  id="item-timeline-panel-{{ item.id }}"
+  class="drawer-timeline-panel"
+  x-data="{ eventFilter: 'all' }"
+  data-testid="item-timeline-panel"
+>
+  {% if can_update_items or can('stock:adjust') %}
+    <form
+      method="POST"
+      action="/items/{{ item.id }}/events"
+      hx-post="/items/{{ item.id }}/events"
+      hx-target="#item-timeline-panel-{{ item.id }}"
+      hx-swap="outerHTML"
+      class="panel"
+      style="padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px;"
+      data-testid="item-event-form"
+    >
+      <div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">
+        {{ t("events.add_heading") }}
+      </div>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <select
+          name="event_type"
+          aria-label="{{ t('events.add_heading') }}"
+          style="min-width: 130px; flex: 0 0 auto;"
+        >
+          {% for ev_t in (item_event_types | default(["maintenance", "calibration", "status", "note"])) %}
+            <option value="{{ ev_t }}">{{ t("events.type_" ~ ev_t) }}</option>
+          {% endfor %}
+        </select>
+        <input
+          type="text"
+          name="summary"
+          required
+          maxlength="255"
+          placeholder="{{ t('events.summary_placeholder') }}"
+          style="flex: 1 1 180px; min-width: 0;"
+        >
+        <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink: 0;">
+          {{ icon("plus", size=14) }}
+          <span>{{ t("events.add_btn") }}</span>
+        </button>
+      </div>
+    </form>
+  {% endif %}
+
+  {% if item_timeline %}
+    <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+      <button
+        type="button"
+        class="btn btn-sm"
+        :class="eventFilter === 'all' ? 'btn-primary' : ''"
+        @click="eventFilter = 'all'"
+      >{{ t("events.filter_all") }}</button>
+      {% set seen_types = namespace(items=[]) %}
+      {% for ev in item_timeline %}
+        {% if ev.event_type not in seen_types.items %}
+          {% set seen_types.items = seen_types.items + [ev.event_type] %}
+          <button
+            type="button"
+            class="btn btn-sm"
+            :class="eventFilter === '{{ ev.event_type }}' ? 'btn-primary' : ''"
+            @click="eventFilter = '{{ ev.event_type }}'"
+          >{{ t("events.type_" ~ ev.event_type) }}</button>
+        {% endif %}
+      {% endfor %}
+    </div>
+
+    <div class="timeline-list" style="display: flex; flex-direction: column; gap: 8px;">
+      {% for ev in item_timeline %}
+        <div
+          class="panel"
+          style="padding: 9px 12px; display: flex; flex-direction: column; gap: 4px;"
+          x-show="eventFilter === 'all' || eventFilter === '{{ ev.event_type }}'"
+          data-testid="timeline-event-{{ ev.event_type }}"
+        >
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span class="badge" style="font-size: 0.7rem;">
+              {{ t("events.type_" ~ ev.event_type) }}
+            </span>
+            <span class="mono" style="font-size: 0.72rem; color: var(--text-secondary);">
+              {% if ev.created_at_iso %}
+                <time data-utc="{{ ev.created_at_iso }}" datetime="{{ ev.created_at_iso }}">{{ ev.created_at.strftime("%Y-%m-%d %H:%M") }}</time>
+              {% endif %}
+            </span>
+          </div>
+          <div style="font-size: 0.84rem; color: var(--text-bright); word-break: break-word;">
+            {{ ev.summary }}
+          </div>
+          {% if ev.actor_name %}
+            <div style="font-size: 0.74rem; color: var(--text-secondary);">
+              {{ ev.actor_name }}
+            </div>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <p style="margin: 0; font-size: 0.84rem; color: var(--text-secondary); padding: 12px 0;">
+      {{ t("events.empty") }}
+    </p>
+  {% endif %}
+</div>
