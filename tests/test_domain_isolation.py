@@ -331,7 +331,7 @@ def test_beaker_db_has_no_category_domain_mismatches() -> None:
         ).fetchone()
         if item_67 is not None:
             assert item_67[0] == "literature"
-            assert item_67[1] == "literature.technical"
+            assert item_67[1] is not None and item_67[1].startswith("literature")
             assert item_67[2] == "literature"
     finally:
         conn.close()

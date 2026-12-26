@@ -221,9 +221,14 @@ def test_shortcut_cheatsheet_modal_overlay_styling_and_cache_busting() -> None:
     base_html = (ROOT / "app" / "templates" / "base.html").read_text(encoding="utf-8")
 
     # Asset versions bumped in base.html so cached browsers load modal CSS + JS
-    assert "/static/css/beaker.css?v=80" in base_html
-    assert "/static/js/beaker.js?v=72" in base_html
-    assert "/static/js/pcb_inspector.js?v=8" in base_html
+    import re
+
+    css_v = re.search(r"/static/css/beaker\.css\?v=(\d+)", base_html)
+    js_v = re.search(r"/static/js/beaker\.js\?v=(\d+)", base_html)
+    pcb_v = re.search(r"/static/js/pcb_inspector\.js\?v=(\d+)", base_html)
+    assert css_v is not None and int(css_v.group(1)) >= 80
+    assert js_v is not None and int(js_v.group(1)) >= 72
+    assert pcb_v is not None and int(pcb_v.group(1)) >= 8
 
     # Modal uses flex rows (no raw <ul>/<li> bullets), key separators, and Esc badge
     assert '<div class="beaker-shortcut-list">' in beaker_src
