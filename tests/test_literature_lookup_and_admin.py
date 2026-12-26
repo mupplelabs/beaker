@@ -804,8 +804,8 @@ async def test_admin_literature_web_fallback_settings_persistence(lit_env) -> No
         headers={"HX-Request": "true"},
     )
     assert r.status_code == 200
-    assert 'data-testid="literature-web-fallback"' in r.text
-    assert 'data-testid="literature-web-fallback-order"' in r.text
+    assert 'id="plug-literature-web_fallback"' in r.text
+    assert 'id="plug-literature-web_fallback_order"' in r.text
 
     async with factory() as s:
         cfg = await SettingsService.get_effective_literature_config(s)
