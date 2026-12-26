@@ -522,7 +522,7 @@ async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: As
     assert builtins["light"]["name"] == "Clean Studio Light"
     assert builtins["dark"]["name"] == "Deep Charcoal Dark"
 
-    # 4. Package chips (TO-92, DIP-14, DIP-8) render with tech-chip-footprint (--footprint-bg / --footprint-fg)
+    # 4. Package specs (TO-92, DIP-14, DIP-8) render with calm inv-spec-footprint inline text
     loc_resp = await client.post("/api/locations", json={"name": "Drawer IC-1"})
     loc_id = loc_resp.json()["id"]
     for name, pkg in (("2N2222 Transistor", "TO-92"), ("CD4011BE Gate", "DIP-14"), ("TL072CP OpAmp", "DIP-8")):
@@ -541,9 +541,9 @@ async def test_omlx_light_dark_token_calibration_and_footprint_tokens(client: As
         assert create_resp.status_code == 201
 
     inv_html = (await client.get("/inventory?domain=electronics")).text
-    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">TO-92</span>' in inv_html
-    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">DIP-14</span>' in inv_html
-    assert 'class="tech-chip tech-chip-footprint" data-attr-key="package">DIP-8</span>' in inv_html
+    assert 'class="inv-spec-item inv-spec-footprint" data-attr-key="package">TO-92</span>' in inv_html
+    assert 'class="inv-spec-item inv-spec-footprint" data-attr-key="package">DIP-14</span>' in inv_html
+    assert 'class="inv-spec-item inv-spec-footprint" data-attr-key="package">DIP-8</span>' in inv_html
 
     dash_html = (await client.get("/")).text
 

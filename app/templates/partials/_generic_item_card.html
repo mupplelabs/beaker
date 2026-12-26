@@ -84,7 +84,7 @@
 
     {% if has_rating(s.item.plugin_type) %}
       {% set rating_widget_full = false %}
-      {% set rating_hx_mode = "rating_widget" %}
+      {% set rating_hx_mode = "rating_widget_compact" %}
       {% set rating_hx_target = "#community-rating-" ~ s.item.id %}
       {% include "partials/community_rating.html" %}
     {% endif %}

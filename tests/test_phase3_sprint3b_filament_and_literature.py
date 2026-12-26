@@ -303,7 +303,8 @@ async def test_isbn_endpoint_with_mock(disabled_env, tmp_path: Path, monkeypatch
 async def test_lend_return_workflow_and_audit(disabled_env) -> None:
     c, ids, factory = disabled_env
     inv = await c.get("/inventory?domain=literature")
-    assert "data-lending-status=\"shelf\"" in inv.text
+    assert 'data-lending-status="lent"' not in inv.text
+    assert 'data-lending-action="borrow"' in inv.text
 
     r = await c.post(f"/items/{ids['book']}/literature/lend", data={"borrower_id": str(ids["bob"])}, headers={"HX-Request": "true"})
     assert r.status_code == 200 and "Lent to Bob" in r.text

@@ -18,6 +18,8 @@ capture:
     provider: isbn
 actions:
   item_row: [rating]
+list_view:
+  inline_actions: [lending, rating]
 views:
   enabled: [list, grid, shelf]
   default: list

@@ -9,10 +9,12 @@
 {% set _r_mode = rating_hx_mode if (rating_hx_mode is defined and rating_hx_mode) else ('rating_widget' if _r_full else 'inventory_row') %}
 {% set _r_target = rating_hx_target if (rating_hx_target is defined and rating_hx_target) else ('#' ~ _r_id if _r_full else '#inv-item-row-' ~ _r_item.id) %}
 {% set _r_display = _r_user if _r_user is not none else ((_r_avg | round(0) | int) if _r_avg is not none else 0) %}
+{% set _r_fill_pct = (((_r_avg / _r_max) * 100) | round(1)) if (_r_avg is not none and _r_max > 0) else 0 %}
 
+{% if _r_full %}
 <div
   id="{{ _r_id }}"
-  class="community-rating-widget {{ 'is-full' if _r_full else 'is-compact' }}"
+  class="community-rating-widget is-full"
   data-testid="community-rating-{{ _r_item.id }}"
   @click.stop
 >
@@ -38,9 +40,112 @@
       <span class="community-rating-count">— (0)</span>
     {% endif %}
   </span>
-  {% if _r_full and _r_user is not none %}
+  {% if _r_user is not none %}
     <span class="badge mono" style="font-size: 0.72rem;" data-testid="community-rating-user-{{ _r_item.id }}">
       {{ t("rating.your_vote", score=_r_user, max=_r_max) }}
     </span>
   {% endif %}
 </div>
+{% else %}
+<div
+  id="{{ _r_id }}"
+  class="community-rating-widget is-compact inv-rating-popover-wrap"
+  :class="{ 'is-open': open }"
+  data-testid="community-rating-{{ _r_item.id }}"
+  x-data="{ open: false, hoverScore: 0 }"
+  @click.outside="open = false; hoverScore = 0"
+  @keydown.escape.window="open = false; hoverScore = 0"
+  @click.stop
+>
+  <button
+    type="button"
+    class="btn inv-btn-compact inv-rating-trigger {{ 'has-rating' if _r_avg is not none else 'no-rating' }}"
+    data-testid="community-rating-trigger-{{ _r_item.id }}"
+    @click.stop="open = !open"
+    :aria-expanded="open.toString()"
+    aria-haspopup="true"
+    title="{{ t('rating.community_title') }}"
+    aria-label="{{ t('rating.community_title') }}: {{ ('%.1f' | format(_r_avg)) if _r_avg is not none else '–' }}"
+  >
+    <span class="inv-rating-star" aria-hidden="true">{{ "★" if _r_avg is not none else "☆" }}</span>
+    <span class="mono inv-rating-val" data-testid="community-rating-meta-{{ _r_item.id }}">
+      {%- if _r_avg is not none -%}{{ "%.1f" | format(_r_avg) }}{%- else -%}–{%- endif -%}
+    </span>
+  </button>
+
+  <div
+    class="inv-rating-popover"
+    data-testid="community-rating-popover-{{ _r_item.id }}"
+    x-show="open"
+    x-cloak
+    @click.stop
+  >
+    <div class="inv-rating-pop-summary">
+      <div class="inv-rating-pop-stars-ro" aria-hidden="true">
+        <span class="inv-rating-ro-bg">{% for _i in range(_r_max) %}☆{% endfor %}</span>
+        <span class="inv-rating-ro-fg" style="width: {{ _r_fill_pct }}%;">{% for _i in range(_r_max) %}★{% endfor %}</span>
+      </div>
+      <div class="inv-rating-pop-meta mono">
+        {% if _r_avg is not none %}
+          <span>{{ "%.1f" | format(_r_avg) }} Ø</span>
+          <span class="inv-rating-pop-sep" aria-hidden="true">·</span>
+          <span>{{ t("rating.votes_count", count=_r_cnt) }}</span>
+        {% else %}
+          <span>{{ t("rating.no_votes") }}</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="inv-rating-pop-divider" aria-hidden="true"></div>
+
+    <div class="inv-rating-pop-vote">
+      <div class="inv-rating-pop-vote-head">
+        <span class="inv-rating-pop-label">{{ t("rating.your_vote", score=_r_user, max=_r_max) if _r_user is not none else t("rating.community_title") }}</span>
+        {% if _r_user is not none %}
+          <button
+            type="button"
+            class="inv-rating-clear-btn"
+            hx-post="/items/{{ _r_item.id }}/rate"
+            hx-vals='{"score": "0", "view_mode": "{{ _r_mode }}", "widget_id": "{{ _r_id }}"}'
+            hx-target="{{ _r_target }}"
+            hx-swap="outerHTML"
+            @click.stop="open = false"
+            title="{{ t('rating.clear_vote') }}"
+          >×</button>
+        {% endif %}
+      </div>
+      <div
+        class="inv-rating-pop-stars-rw"
+        role="group"
+        aria-label="{{ t('rating.community_title') }}"
+        @mouseleave="hoverScore = 0"
+      >
+        {% set _user_val = _r_user if _r_user is not none else 0 %}
+        {% for _i in range(1, _r_max + 1) %}
+          <button
+            type="button"
+            class="inline-rating-btn"
+            :class="{
+              'is-filled': (hoverScore > 0 ? {{ _i }} <= hoverScore : {{ _i }} <= {{ _user_val }}),
+              'is-empty': !(hoverScore > 0 ? {{ _i }} <= hoverScore : {{ _i }} <= {{ _user_val }}),
+              'is-user-vote': {{ 'true' if (_r_user is not none and _i <= _r_user) else 'false' }}
+            }"
+            @mouseenter="hoverScore = {{ _i }}"
+            @focus="hoverScore = {{ _i }}"
+            @blur="hoverScore = 0"
+            hx-post="/items/{{ _r_item.id }}/rate"
+            hx-vals='{"score": "{{ 0 if (_r_user == _i) else _i }}", "view_mode": "{{ _r_mode }}", "widget_id": "{{ _r_id }}"}'
+            hx-target="{{ _r_target }}"
+            hx-swap="outerHTML"
+            @click.stop="open = false"
+            title="{{ t('rating.clear_vote') if (_r_user == _i) else (_i ~ '/' ~ _r_max) }}"
+            aria-label="{{ _i }}/{{ _r_max }}"
+          >
+            <span x-text="(hoverScore > 0 ? {{ _i }} <= hoverScore : {{ _i }} <= {{ _user_val }}) ? '★' : '☆'">{{ "★" if (_r_user is not none and _i <= _r_user) else "☆" }}</span>
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}

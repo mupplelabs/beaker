@@ -391,19 +391,15 @@ async def test_filament_library_stock_pills_only_for_exceptions(
             assert "990 / 1000 g" in normal_row
             assert "99%" in normal_row
             assert "badge-in-stock-normal" not in normal_row
-            assert "badge-ok" not in normal_row
-            assert "badge-warn" not in normal_row
-            assert "badge-danger" not in normal_row
+            assert "inv-status-inline" not in normal_row
 
             low_row = _row_slice(low_id)
-            assert "badge-warn" in low_row
-            assert "badge-danger" not in low_row
-            assert "badge-ok" not in low_row
+            assert "inv-status-inline is-warn" in low_row
+            assert "is-danger" not in low_row
 
             empty_row = _row_slice(empty_id)
-            assert "badge-danger" in empty_row
-            assert "badge-warn" not in empty_row
-            assert "badge-ok" not in empty_row
+            assert "inv-status-inline is-danger" in empty_row
+            assert "is-warn" not in empty_row
     finally:
         await dispose_engine()
         get_settings.cache_clear()

@@ -834,6 +834,7 @@ async def rate_item_endpoint(
     request: Request,
     score: int = Form(...),
     view_mode: str = Form(default=""),
+    widget_id: str = Form(default=""),
     session: AsyncSession = Depends(get_session),
     current_user: CurrentUserContext = Depends(require_permission("item:read")),
 ) -> Response:
@@ -856,20 +857,29 @@ async def rate_item_endpoint(
 
     if request.headers.get("HX-Request") == "true" and view_mode == "inventory_row":
         return await _render_inventory_row_response(request, session, current_user, item_id)
-    if request.headers.get("HX-Request") == "true" and view_mode in ("rating_widget", "drawer_rating_widget"):
+    if request.headers.get("HX-Request") == "true" and view_mode in (
+        "rating_widget",
+        "rating_widget_compact",
+        "drawer_rating_widget",
+    ):
         from app.routers.views import _base_context, _resolve_view_locale, templates
 
         await _resolve_view_locale(request, session, current_user)
+        is_compact = view_mode == "rating_widget_compact"
         extra_ctx: dict[str, object] = {
             "item": item,
             "item_rating_summary": summary,
-            "rating_widget_full": True,
+            "rating_widget_full": not is_compact,
             "rating_hx_mode": view_mode,
         }
         if view_mode == "drawer_rating_widget":
-            widget_id = f"community-rating-drawer-{item_id}"
-            extra_ctx["rating_widget_id"] = widget_id
-            extra_ctx["rating_hx_target"] = f"#{widget_id}"
+            eff_widget_id = f"community-rating-drawer-{item_id}"
+            extra_ctx["rating_widget_id"] = eff_widget_id
+            extra_ctx["rating_hx_target"] = f"#{eff_widget_id}"
+        elif widget_id.strip():
+            eff_widget_id = widget_id.strip()
+            extra_ctx["rating_widget_id"] = eff_widget_id
+            extra_ctx["rating_hx_target"] = f"#{eff_widget_id}"
         ctx = await _base_context(request, session, current_user, **extra_ctx)
         resp = templates.TemplateResponse(request, "partials/community_rating.html", ctx)
         resp.headers["HX-Trigger"] = "beakerItemUpdated"

@@ -11,6 +11,8 @@ categories_file: categories.yaml
 views:
   enabled: [list]
   default: list
+list_view:
+  inline_actions: [stock_adjust]
 tracking:
   mode: count
 capture:
