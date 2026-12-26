@@ -29,7 +29,8 @@
   <div class="field-row-2">
     {% for _f in item_form_fields %}
       {% set _ = _rendered_edit_keys.append(_f.key) %}
-      {% set _cur_val = attrs.get(_f.key, '') %}
+      {% set _raw_val = attrs.get(_f.key, '') %}
+      {% set _cur_val = (_raw_val | join(', ')) if (_raw_val is iterable and _raw_val is not string and _raw_val is not mapping) else _raw_val %}
       {% from "partials/_attr_input.html" import render_attr_input with context %}
 <div class="field-group">
         <label for="detail-edit-attr-{{ _f.key }}-{{ item.id }}">
@@ -66,8 +67,7 @@
 {% endfor %}
 
 <div class="field-row-2">
-  {% from "partials/_attr_input.html" import render_attr_input with context %}
-<div class="field-group">
+  <div class="field-group">
     <label for="detail-edit-unit-{{ item.id }}">{{ t("capture.field_unit") }}</label>
     <input
       type="text"
@@ -77,8 +77,7 @@
       class="mono"
     >
   </div>
-  {% from "partials/_attr_input.html" import render_attr_input with context %}
-<div class="field-group">
+  <div class="field-group">
     <label for="detail-edit-minqty-{{ item.id }}">{{ t("capture.field_min_qty") }}</label>
     <input
       type="number"
@@ -91,6 +90,21 @@
     >
   </div>
 </div>
+
+{% if item_plugin is defined and item_plugin and item_plugin.tracking.mode == "fill_level" %}
+  {% set _cur_fill = (summary.primary_fill_level.value if (summary.primary_fill_level and summary.primary_fill_level.value is defined) else (summary.primary_fill_level or attrs.get('fill_level', ''))) %}
+  <div class="field-group">
+    <label for="detail-edit-fill-{{ item.id }}">{{ t("fill_level.label") }}</label>
+    <select id="detail-edit-fill-{{ item.id }}" name="fill_level">
+      <option value="">{{ t("fill_level.unset") }}</option>
+      {% for lvl_key in ["FULL", "MEDIUM", "LOW", "EMPTY"] %}
+        <option value="{{ lvl_key }}" {% if _cur_fill == lvl_key %}selected{% endif %}>
+          {{ t("fill_level." ~ lvl_key) }}
+        </option>
+      {% endfor %}
+    </select>
+  </div>
+{% endif %}
 
 {% if has_lending(item.plugin_type) %}
   {% from "partials/_attr_input.html" import render_attr_input with context %}

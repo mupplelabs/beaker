@@ -79,9 +79,9 @@
   </div>
 {% endif %}
 
-{% set _has_generic_views = (selected_domain != "literature" and selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
+{% set _has_generic_views = (selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
 {% if items %}
-  <div class="data-table-wrap"{% if selected_domain == "literature" %} x-show="literatureView === 'list'"{% elif _has_generic_views %} x-show="domainView === 'list'"{% endif %}>
+  <div class="data-table-wrap"{% if _has_generic_views %} x-show="domainView === 'list'"{% endif %}>
     <table class="data-table data-table-cards" data-plugin-domain="{{ selected_domain }}" data-plugin-columns="{{ (plugin_table_columns | map(attribute='key') | join(',')) if has_plugin_cols else '' }}">
       <thead>
         <tr>

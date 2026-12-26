@@ -2,7 +2,7 @@
 <div
   class="lit-shelf-stage"
   data-testid="literature-shelf-view"
-  x-show="literatureView === 'shelf'"
+  x-show="domainView === 'shelf'"
   x-cloak
 >
   {% set _shelf_ns = namespace(order=[], groups={}) %}
@@ -26,7 +26,7 @@
 
       <div
         class="lit-shelf-grid"
-        :class="'lit-size-' + literatureCardSize.toLowerCase()"
+        :class="'lit-size-' + domainCardSize.toLowerCase()"
       >
         {% for s in shelf_items %}
           {{ literature_book_card(s, cat_name, "literature-shelf") }}

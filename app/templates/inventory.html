@@ -180,34 +180,36 @@
   </div>
 {% endif %}
 
-{% set _has_generic_views = (selected_domain != "literature" and selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
+{% set _has_generic_views = (selected_plugin is defined and selected_plugin and (selected_plugin.views.enabled | length > 1)) %}
+{% set _view_storage_key = 'beaker_literature_view' if selected_domain == 'literature' else ('beaker_view_' ~ selected_domain) %}
+{% set _size_storage_key = 'beaker_literature_card_size' if selected_domain == 'literature' else ('beaker_card_size_' ~ selected_domain) %}
 {% if _has_generic_views %}
 <div
-  class="generic-domain-shell"
+  class="{{ 'literature-domain-shell' if selected_domain == 'literature' else 'generic-domain-shell' }}"
   x-data="{
     domainView: (function () {
       var allowed = {{ selected_plugin.views.enabled | list | tojson | forceescape }};
       var defView = {{ selected_plugin.views.default | tojson | forceescape }};
       try {
-        var v = localStorage.getItem('beaker_view_{{ selected_domain }}');
+        var v = localStorage.getItem('{{ _view_storage_key }}');
         return allowed.includes(v) ? v : defView;
       } catch (e) { return defView; }
     })(),
     domainCardSize: (function () {
       try {
-        var s = (localStorage.getItem('beaker_card_size_{{ selected_domain }}') || '').toUpperCase();
+        var s = (localStorage.getItem('{{ _size_storage_key }}') || '').toUpperCase();
         return (s === 'S' || s === 'M' || s === 'L') ? s : 'M';
       } catch (e) { return 'M'; }
     })(),
     setDomainView(mode) {
       var allowed = {{ selected_plugin.views.enabled | list | tojson | forceescape }};
       this.domainView = allowed.includes(mode) ? mode : allowed[0];
-      try { localStorage.setItem('beaker_view_{{ selected_domain }}', this.domainView); } catch (e) {}
+      try { localStorage.setItem('{{ _view_storage_key }}', this.domainView); } catch (e) {}
     },
     setDomainCardSize(size) {
       var s = String(size || '').toUpperCase();
       this.domainCardSize = (s === 'S' || s === 'L') ? s : 'M';
-      try { localStorage.setItem('beaker_card_size_{{ selected_domain }}', this.domainCardSize); } catch (e) {}
+      try { localStorage.setItem('{{ _size_storage_key }}', this.domainCardSize); } catch (e) {}
     }
   }"
 >
@@ -219,144 +221,38 @@
         class="lit-view-switch lit-size-switch"
         role="group"
         aria-label="{{ t('plugins.literature.card_size_label') }}"
-        data-testid="domain-size-switch"
+        data-testid="{{ 'literature-size-switch' if selected_domain == 'literature' else 'domain-size-switch' }}"
         x-show="domainView === 'grid' || domainView === 'shelf'"
         x-cloak
       >
-        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'S' }" @click="setDomainCardSize('S')">S</button>
-        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'M' }" @click="setDomainCardSize('M')">M</button>
-        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'L' }" @click="setDomainCardSize('L')">L</button>
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'S' }" :aria-pressed="(domainCardSize === 'S').toString()" @click="setDomainCardSize('S')" data-testid="{{ 'literature-size-s-btn' if selected_domain == 'literature' else 'domain-size-s-btn' }}">S</button>
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'M' }" :aria-pressed="(domainCardSize === 'M').toString()" @click="setDomainCardSize('M')" data-testid="{{ 'literature-size-m-btn' if selected_domain == 'literature' else 'domain-size-m-btn' }}">M</button>
+        <button type="button" class="lit-view-switch-btn lit-size-switch-btn" :class="{ 'is-active': domainCardSize === 'L' }" :aria-pressed="(domainCardSize === 'L').toString()" @click="setDomainCardSize('L')" data-testid="{{ 'literature-size-l-btn' if selected_domain == 'literature' else 'domain-size-l-btn' }}">L</button>
       </div>
       <div
         class="lit-view-switch"
         role="group"
         aria-label="{{ t('plugins.literature.view_switcher_label') }}"
-        data-testid="domain-view-switch"
+        data-testid="{{ 'literature-view-switch' if selected_domain == 'literature' else 'domain-view-switch' }}"
       >
         {% if 'list' in selected_plugin.views.enabled %}
-          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'list' }" :aria-pressed="(domainView === 'list').toString()" @click="setDomainView('list')" data-testid="domain-view-list-btn">
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'list' }" :aria-pressed="(domainView === 'list').toString()" @click="setDomainView('list')" data-testid="{{ 'literature-view-list-btn' if selected_domain == 'literature' else 'domain-view-list-btn' }}">
             {{ icon("list", size=14) }}
             <span>{{ t("plugins.literature.view_list") }}</span>
           </button>
         {% endif %}
         {% if 'grid' in selected_plugin.views.enabled %}
-          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'grid' }" :aria-pressed="(domainView === 'grid').toString()" @click="setDomainView('grid')" data-testid="domain-view-grid-btn">
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'grid' }" :aria-pressed="(domainView === 'grid').toString()" @click="setDomainView('grid')" data-testid="{{ 'literature-view-grid-btn' if selected_domain == 'literature' else 'domain-view-grid-btn' }}">
             {{ icon("layout-grid", size=14) }}
             <span>{{ t("plugins.literature.view_grid") }}</span>
           </button>
         {% endif %}
         {% if 'shelf' in selected_plugin.views.enabled %}
-          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'shelf' }" :aria-pressed="(domainView === 'shelf').toString()" @click="setDomainView('shelf')" data-testid="domain-view-shelf-btn">
+          <button type="button" class="lit-view-switch-btn" :class="{ 'is-active': domainView === 'shelf' }" :aria-pressed="(domainView === 'shelf').toString()" @click="setDomainView('shelf')" data-testid="{{ 'literature-view-shelf-btn' if selected_domain == 'literature' else 'domain-view-shelf-btn' }}">
             {{ icon("layers", size=14) }}
             <span>{{ t("plugins.literature.view_shelf") }}</span>
           </button>
         {% endif %}
-      </div>
-    </div>
-  </div>
-{% elif selected_domain == "literature" %}
-<div
-  class="literature-domain-shell"
-  x-data="{
-    literatureView: (function () {
-      try {
-        var v = localStorage.getItem('beaker_literature_view');
-        return (v === 'grid' || v === 'shelf') ? v : 'list';
-      } catch (e) { return 'list'; }
-    })(),
-    literatureCardSize: (function () {
-      try {
-        var s = (localStorage.getItem('beaker_literature_card_size') || '').toUpperCase();
-        return (s === 'S' || s === 'M' || s === 'L') ? s : 'M';
-      } catch (e) { return 'M'; }
-    })(),
-    setLiteratureView(mode) {
-      this.literatureView = (mode === 'grid' || mode === 'shelf') ? mode : 'list';
-      try { localStorage.setItem('beaker_literature_view', this.literatureView); } catch (e) {}
-    },
-    setLiteratureCardSize(size) {
-      var s = String(size || '').toUpperCase();
-      this.literatureCardSize = (s === 'S' || s === 'L') ? s : 'M';
-      try { localStorage.setItem('beaker_literature_card_size', this.literatureCardSize); } catch (e) {}
-    }
-  }"
->
-  <div class="inventory-literature-toolbar" style="margin-bottom: 14px;">
-    {% set is_oob = false %}
-    {% include "partials/inventory_class_pills.html" %}
-    <div class="lit-toolbar-controls">
-      <div
-        class="lit-view-switch lit-size-switch"
-        role="group"
-        aria-label="{{ t('plugins.literature.card_size_label') }}"
-        data-testid="literature-size-switch"
-        x-show="literatureView === 'grid' || literatureView === 'shelf'"
-        x-cloak
-      >
-        <button
-          type="button"
-          class="lit-view-switch-btn lit-size-switch-btn"
-          :class="{ 'is-active': literatureCardSize === 'S' }"
-          :aria-pressed="(literatureCardSize === 'S').toString()"
-          @click="setLiteratureCardSize('S')"
-          data-testid="literature-size-s-btn"
-        >S</button>
-        <button
-          type="button"
-          class="lit-view-switch-btn lit-size-switch-btn"
-          :class="{ 'is-active': literatureCardSize === 'M' }"
-          :aria-pressed="(literatureCardSize === 'M').toString()"
-          @click="setLiteratureCardSize('M')"
-          data-testid="literature-size-m-btn"
-        >M</button>
-        <button
-          type="button"
-          class="lit-view-switch-btn lit-size-switch-btn"
-          :class="{ 'is-active': literatureCardSize === 'L' }"
-          :aria-pressed="(literatureCardSize === 'L').toString()"
-          @click="setLiteratureCardSize('L')"
-          data-testid="literature-size-l-btn"
-        >L</button>
-      </div>
-      <div
-        class="lit-view-switch"
-        role="group"
-        aria-label="{{ t('plugins.literature.view_switcher_label') }}"
-        data-testid="literature-view-switch"
-      >
-        <button
-          type="button"
-          class="lit-view-switch-btn"
-          :class="{ 'is-active': literatureView === 'list' }"
-          :aria-pressed="(literatureView === 'list').toString()"
-          @click="setLiteratureView('list')"
-          data-testid="literature-view-list-btn"
-        >
-          {{ icon("list", size=14) }}
-          <span>{{ t("plugins.literature.view_list") }}</span>
-        </button>
-        <button
-          type="button"
-          class="lit-view-switch-btn"
-          :class="{ 'is-active': literatureView === 'grid' }"
-          :aria-pressed="(literatureView === 'grid').toString()"
-          @click="setLiteratureView('grid')"
-          data-testid="literature-view-grid-btn"
-        >
-          {{ icon("layout-grid", size=14) }}
-          <span>{{ t("plugins.literature.view_grid") }}</span>
-        </button>
-        <button
-          type="button"
-          class="lit-view-switch-btn"
-          :class="{ 'is-active': literatureView === 'shelf' }"
-          :aria-pressed="(literatureView === 'shelf').toString()"
-          @click="setLiteratureView('shelf')"
-          data-testid="literature-view-shelf-btn"
-        >
-          {{ icon("layers", size=14) }}
-          <span>{{ t("plugins.literature.view_shelf") }}</span>
-        </button>
       </div>
     </div>
   </div>
@@ -536,6 +432,6 @@
     hx-trigger="beakerItemUpdated from:body" hx-target="#inventory-table-stage" hx-swap="innerHTML">
     {% include "partials/inventory_table.html" %}
   </section>
-  {% if selected_domain == "literature" or _has_generic_views %}</div>{% endif %}
+  {% if _has_generic_views %}</div>{% endif %}
 {% endif %}
 {% endblock %}

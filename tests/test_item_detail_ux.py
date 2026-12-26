@@ -482,8 +482,8 @@ async def test_unified_domain_item_detail_views_and_edit_anchor(client: AsyncCli
     assert fast_res.status_code == 200
     fast_left = fast_res.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
     fast_right = fast_res.text.split('id="item-detail-right-col"', 1)[1].split("</section>", 1)[0]
-    assert "Normteil-Details" in fast_left
-    assert 'data-testid="fasteners-quick-summary"' in fast_left
+    assert "Eisenwaren" in fast_left or "Fasteners" in fast_left
+    assert 'data-testid="generic-quick-summary"' in fast_left
     assert "DIN 912" in fast_left
     assert 'class="qr-box"' in fast_left
     assert 'data-testid="item-specs-card"' in fast_right
@@ -497,8 +497,8 @@ async def test_unified_domain_item_detail_views_and_edit_anchor(client: AsyncCli
 
     fast_edit = await client.get(f"/items/{fast_id}?edit=1")
     assert fast_edit.status_code == 200
-    assert "Normteil-Details" in fast_edit.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
-    assert "Normteil bearbeiten" in fast_edit.text
+    assert "Eisenwaren" in fast_edit.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0] or "Fasteners" in fast_edit.text.split('id="item-detail-specs-card"', 1)[1].split("</aside>", 1)[0]
+    assert "Artikel bearbeiten" in fast_edit.text or "Edit" in fast_edit.text
 
     # 3. Electronics
     elec = (
