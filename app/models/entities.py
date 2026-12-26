@@ -667,3 +667,20 @@ class ItemRating(SQLModel, table=True):
     score: int = Field(ge=1, le=10)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class ItemEvent(SQLModel, table=True):
+    """Generic lifecycle / timeline event for an inventory item (#67)."""
+
+    __tablename__ = "item_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    actor_user_id: int | None = Field(default=None, foreign_key="users.id", index=True)
+    event_type: str = Field(max_length=32, index=True)
+    summary: str = Field(max_length=255)
+    details: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSON, nullable=False),
+    )
+    created_at: datetime = Field(default_factory=utcnow, index=True)

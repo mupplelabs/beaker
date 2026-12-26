@@ -4107,7 +4107,10 @@ async def _render_item_drawer_response(
         user=current_user,
         t=get_i18n_service().make_translator(locale),
     )
+    from app.services.item_event_service import ItemEventService
+
     recent_tx = await InventoryService.list_recent_transactions(session, limit=6, item_id=item_id)
+    item_timeline = await ItemEventService.list_timeline(session, item_id=item_id, limit=30)
     all_locs = await InventoryService.list_locations(session)
     by_loc_id = {loc.id: loc for loc in all_locs if loc.id is not None}
     stock_spotlights: dict[int, dict[str, Any]] = {}
@@ -4189,6 +4192,8 @@ async def _render_item_drawer_response(
         item_saved=item_saved,
         is_on_item_detail_page=is_on_item_detail_page,
         recent_transactions=recent_tx,
+        item_timeline=item_timeline,
+        item_event_types=ItemEventService.MANUAL_EVENT_TYPES,
         linked_wiki_pages=linked_wiki_pages,
         can_write_wiki=can_write_wiki,
         stock_spotlights=stock_spotlights,

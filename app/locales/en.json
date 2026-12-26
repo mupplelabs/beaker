@@ -2183,5 +2183,23 @@
   "tracking": {
     "consume_title": "Quick Consume",
     "remaining_label": "Remaining"
+  },
+  "events": {
+    "drawer_tab_timeline": "Timeline",
+    "heading": "Lifecycle & Event Log",
+    "empty": "No lifecycle events recorded yet.",
+    "filter_all": "All",
+    "add_heading": "Log Event",
+    "summary_placeholder": "e.g. Nozzle cleaned, calibrated, marked defective...",
+    "add_btn": "Add Event",
+    "type_created": "Created",
+    "type_updated": "Updated",
+    "type_stock": "Stock",
+    "type_location": "Location",
+    "type_lending": "Lending",
+    "type_maintenance": "Maintenance",
+    "type_calibration": "Calibration",
+    "type_status": "Status",
+    "type_note": "Note"
   }
 }

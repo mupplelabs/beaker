@@ -13,6 +13,7 @@ from app.models import (
     Category,
     FillLevel,
     Item,
+    ItemEvent,
     ItemPreviewMode,
     ItemStock,
     LocationHierarchyType,
@@ -29,6 +30,7 @@ from app.models import (
 )
 from app.schemas.llm import ElectronicsAttributes
 from app.services.category_resolver_service import CategoryResolverService
+from app.services.item_event_service import ItemEventService
 from app.services.qr_service import QrService
 
 
@@ -1779,6 +1781,7 @@ class InventoryService:
         assert item.id is not None
         item.code = QrService.format_item_code(item.id)
 
+        initial_tx: StockTransaction | None = None
         if storage_location_id is not None:
             stock = ItemStock(
                 item_id=item.id,
@@ -1788,7 +1791,7 @@ class InventoryService:
             )
             session.add(stock)
             if qty != 0.0:
-                tx = StockTransaction(
+                initial_tx = StockTransaction(
                     item_id=item.id,
                     storage_location_id=storage_location_id,
                     user_id=user_id,
@@ -1796,9 +1799,21 @@ class InventoryService:
                     reason=TransactionReason.INVENTORY,
                     note="Initial stock",
                 )
-                session.add(tx)
+                session.add(initial_tx)
 
         await session.flush()
+        created_details: dict[str, Any] = {"code": item.code, "plugin_type": plugin_type}
+        if initial_tx is not None and initial_tx.id is not None:
+            created_details["tx_id"] = initial_tx.id
+            created_details["initial_quantity"] = qty
+        await ItemEventService.record_event(
+            session,
+            item_id=item.id,
+            event_type="created",
+            summary=f"Created {item.name} ({item.code})",
+            actor_user_id=user_id if user_id > 0 else None,
+            details=created_details,
+        )
         await cls.recalculate_restock_flag(session, item)
         await session.commit()
         await session.refresh(item)
@@ -1889,6 +1904,13 @@ class InventoryService:
         item.updated_at = utcnow()
 
         await session.flush()
+        await ItemEventService.record_event(
+            session,
+            item_id=item.id,
+            event_type="updated",
+            summary=f"Updated {item.name}",
+            details={"name": item.name},
+        )
         await cls.recalculate_restock_flag(session, item)
         await session.commit()
         await session.refresh(item)
@@ -2155,6 +2177,7 @@ class InventoryService:
     @classmethod
     async def _delete_item_dependents(cls, session: AsyncSession, item_id: int) -> None:
         """Delete or unlink all dependent rows referencing `items.id` before hard-deleting an item."""
+        await session.execute(delete(ItemEvent).where(ItemEvent.item_id == item_id))
         await session.execute(delete(StockTransaction).where(StockTransaction.item_id == item_id))
         await session.execute(delete(ItemStock).where(ItemStock.item_id == item_id))
         await session.execute(delete(ProjectBomItem).where(ProjectBomItem.item_id == item_id))
@@ -2509,6 +2532,7 @@ class InventoryService:
         stock.updated_at = utcnow()
         item.updated_at = utcnow()
 
+        tx: StockTransaction | None = None
         if effective_delta != 0.0 or fill_level is not None:
             tx = StockTransaction(
                 item_id=item_id,
@@ -2521,6 +2545,26 @@ class InventoryService:
             session.add(tx)
 
         await session.flush()
+        if tx is not None:
+            delta_str = f"{'+' if effective_delta > 0 else ''}{effective_delta:g}"
+            ev_summary = f"{location.name} · {reason.value} ({delta_str} {item.unit})"
+            if note:
+                ev_summary = f"{ev_summary} — {note}"
+            await ItemEventService.record_event(
+                session,
+                item_id=item_id,
+                event_type="stock",
+                summary=ev_summary,
+                actor_user_id=user_id,
+                details={
+                    "tx_id": tx.id,
+                    "location": location.name,
+                    "delta": effective_delta,
+                    "unit": item.unit,
+                    "reason": reason.value,
+                    "note": note,
+                },
+            )
         await cls.recalculate_restock_flag(session, item)
         await session.commit()
         await session.refresh(stock)
