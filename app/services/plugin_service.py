@@ -99,6 +99,11 @@ class PluginActionsConfig:
     item_row: tuple[str, ...] = DEFAULT_ITEM_ROW_ACTIONS
 
 
+@dataclass(frozen=True)
+class PluginListViewConfig:
+    inline_actions: tuple[str, ...] = field(default_factory=tuple)
+
+
 VALID_QUICK_FILTER_MATCH_MODES: tuple[str, ...] = ("token", "exact", "contains", "regex")
 
 
@@ -191,6 +196,7 @@ class PluginManifest:
     categories_file: str = "categories.yaml"
     views: PluginViewsConfig = field(default_factory=PluginViewsConfig)
     actions: PluginActionsConfig = field(default_factory=PluginActionsConfig)
+    list_view: PluginListViewConfig = field(default_factory=PluginListViewConfig)
     capture: PluginCaptureConfig = field(default_factory=PluginCaptureConfig)
     lookup: PluginLookupConfig = field(default_factory=PluginLookupConfig)
     capabilities: PluginCapabilitiesConfig = field(default_factory=PluginCapabilitiesConfig)
@@ -371,6 +377,16 @@ class PluginLoaderService:
             else:
                 item_row_tuple = DEFAULT_ITEM_ROW_ACTIONS
             actions_cfg = PluginActionsConfig(item_row=item_row_tuple)
+
+            # Parse optional list_view configuration
+            list_view_raw = raw.get("list_view") if isinstance(raw.get("list_view"), dict) else {}
+            inline_raw = list_view_raw.get("inline_actions")
+            inline_actions_tuple = (
+                tuple(str(a).strip().lower() for a in inline_raw if str(a).strip())
+                if isinstance(inline_raw, list)
+                else ()
+            )
+            list_view_cfg = PluginListViewConfig(inline_actions=inline_actions_tuple)
 
             # Parse optional capture configuration
             capture_raw = raw.get("capture") if isinstance(raw.get("capture"), dict) else {}
@@ -663,6 +679,7 @@ class PluginLoaderService:
                 categories_file=str(raw.get("categories_file") or "categories.yaml"),
                 views=views_cfg,
                 actions=actions_cfg,
+                list_view=list_view_cfg,
                 capture=capture_cfg,
                 lookup=lookup_cfg,
                 capabilities=caps_cfg,

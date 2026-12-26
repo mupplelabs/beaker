@@ -22210,31 +22210,83 @@ body.kiosk-mode .assistant-chip {
 }
 
 .inv-btn-compact {
-  min-block-size: 28px;
-  min-inline-size: 28px;
+  min-block-size: 26px;
+  min-inline-size: 26px;
   padding: 2px 7px;
   font-size: 0.76rem;
+  font-weight: 500;
   background: transparent;
-  border-color: var(--border-subtle, var(--border));
+  border-color: transparent;
   color: var(--text-secondary);
+  box-shadow: none;
 }
 
 .inv-btn-compact:hover:not(:disabled) {
   background: var(--surface-elevated, var(--bg-editor));
   color: var(--text-bright);
-  border-color: var(--border);
+  border-color: var(--border-subtle, var(--border));
+}
+
+.inv-action-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.inv-action-hover {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
 }
 
 @media (hover: hover) and (min-width: 769px) {
-  body:not(.kiosk-mode) tr.inv-calm-row .inv-row-actions {
+  body:not(.kiosk-mode) tr.inv-calm-row .inv-action-hover {
     opacity: 0;
     transition: opacity 0.15s ease;
   }
 
-  body:not(.kiosk-mode) tr.inv-calm-row:hover .inv-row-actions,
-  body:not(.kiosk-mode) tr.inv-calm-row:focus-within .inv-row-actions {
+  body:not(.kiosk-mode) tr.inv-calm-row:hover .inv-action-hover,
+  body:not(.kiosk-mode) tr.inv-calm-row:focus-within .inv-action-hover {
     opacity: 1;
   }
+}
+
+.inv-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.inv-status-dot {
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.inv-status-inline.is-warn .inv-status-dot {
+  background: var(--warn, #eab308);
+  opacity: 0.85;
+}
+
+.inv-status-inline.is-warn {
+  color: var(--text-secondary);
+}
+
+.inv-status-inline.is-danger .inv-status-dot {
+  background: var(--danger, #ef4444);
+  opacity: 0.85;
+}
+
+.inv-status-inline.is-info .inv-status-dot {
+  background: var(--cyan, #06b6d4);
+  opacity: 0.85;
 }
 
 .inv-fill-popover-wrap {
