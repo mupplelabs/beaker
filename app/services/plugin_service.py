@@ -637,6 +637,29 @@ class PluginLoaderService:
             return True
         return bool(plugin.capabilities.pick_by_light)
 
+    def has_table_actions(
+        self,
+        domain: str,
+        *,
+        can_adjust: bool = True,
+        can_lend: bool = True,
+    ) -> bool:
+        """Return True if the inventory table's Actions column can render at least one control."""
+        plugin = self.get_plugin(domain)
+        if plugin is None:
+            return True
+        if domain in ("filament", "fasteners") or plugin.tracking.mode == "fill_level":
+            return True
+        if plugin.capabilities.lending and can_lend:
+            return True
+        if plugin.capabilities.rating or ("rating" in plugin.actions.item_row):
+            return True
+        if "stock_adjust" in plugin.actions.item_row and can_adjust:
+            return True
+        if plugin.capabilities.pick_by_light:
+            return True
+        return False
+
     @staticmethod
     def _translate_with_fallback(
         t: Any,

@@ -386,6 +386,11 @@ async def _base_context(
         "has_rating": lambda dom: get_plugin_loader_service().has_rating(dom),
         "rating_max": lambda dom: get_plugin_loader_service().get_rating_max(dom),
         "has_pick_by_light": lambda dom: get_plugin_loader_service().has_pick_by_light(dom),
+        "has_table_actions": lambda dom: get_plugin_loader_service().has_table_actions(
+            dom,
+            can_adjust=current_user.has_permission("stock:adjust"),
+            can_lend=current_user.has_permission("item:lend"),
+        ),
         "plugin_badge_url": lambda dom, val: get_plugin_loader_service().get_badge_url(dom, val),
         "loaded_plugins": [
             p

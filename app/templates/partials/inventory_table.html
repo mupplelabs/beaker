@@ -103,7 +103,9 @@
             {% endif %}
             <th scope="col">{{ t("inventory.col_location") }}</th>
             <th scope="col" class="num-col">{{ t("inventory.col_stock") }}</th>
-            <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+            {% if has_table_actions(selected_domain) %}
+              <th scope="col" style="text-align: right;">{{ t("inventory.col_actions") }}</th>
+            {% endif %}
           {% endif %}
         </tr>
       </thead>

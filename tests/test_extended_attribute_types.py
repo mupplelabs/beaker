@@ -184,6 +184,17 @@ def test_manifest_parsing_and_badge_resolution(tmp_path: Path) -> None:
 
     assert loader.resolve_badge_file("boardgames", "coop") is not None
     assert loader.has_pick_by_light("boardgames") is False
+    assert loader.has_table_actions("boardgames") is True
+
+    # Plugin without stock_adjust, rating, lending, fill_level, or pick_by_light hides Actions column
+    no_actions_dir = custom_dir / "stamps"
+    no_actions_dir.mkdir(parents=True, exist_ok=True)
+    (no_actions_dir / "manifest.yaml").write_text(
+        "name: stamps\nversion: '0.1.0'\ndisplay_name: Stamps\nactions:\n  item_row: [detail, qr]\ncapabilities:\n  pick_by_light: false\n",
+        encoding="utf-8",
+    )
+    loader.reload_plugins()
+    assert loader.has_table_actions("stamps") is False
     assert loader.get_badge_url("boardgames", "coop") == "/api/plugins/boardgames/badges/coop"
     assert loader.resolve_badge_file("boardgames", "nonexistent") is None
     assert loader.resolve_badge_file("boardgames", "../manifest") is None
