@@ -397,6 +397,326 @@
           </form>
         </details>
       {% endif %}
+
+      {% if is_sys_admin and plug.name == "electronics" and plug.enabled and kicad_cfg is defined %}
+        <details
+          id="admin-kicad-httplib-card"
+          data-testid="admin-kicad-httplib-card"
+          style="margin-block-start: 4px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md);"
+        >
+          <summary style="cursor: pointer; font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <span style="display: inline-flex; align-items: center; gap: 6px;">
+              {{ icon("cpu", size=15) }}
+              <span>{{ t("admin.kicad_heading") }}</span>
+            </span>
+            {% if kicad_cfg.enabled %}
+              <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
+            {% else %}
+              <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
+            {% endif %}
+          </summary>
+
+          <p class="settings-row-desc" style="margin-block: 10px 12px;">{{ t("admin.kicad_subheading") }}</p>
+
+          <form
+            action="/admin/settings/kicad"
+            method="POST"
+            hx-post="/admin/settings/kicad"
+            hx-target="#admin-pane-plugins"
+            hx-swap="innerHTML"
+            hx-indicator="#kicad-save-spinner"
+          >
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <label for="kicad-enabled-toggle" class="settings-row-title">{{ t("admin.kicad_enable_label") }}</label>
+                <p class="settings-row-desc">{{ t("admin.kicad_enable_desc") }}</p>
+              </div>
+              <div class="settings-row-control">
+                <input type="hidden" name="enabled_present" value="1">
+                <label class="settings-switch" for="kicad-enabled-toggle" aria-label="{{ t('admin.kicad_enable_label') }}">
+                  <input
+                    type="checkbox"
+                    id="kicad-enabled-toggle"
+                    name="enabled"
+                    value="true"
+                    {% if kicad_cfg.enabled %}checked{% endif %}
+                  >
+                  <span class="settings-switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <label for="kicad-library-name" class="settings-row-title">{{ t("admin.kicad_lib_name_label") }}</label>
+                <p class="settings-row-desc">{{ t("admin.kicad_lib_name_desc") }}</p>
+              </div>
+              <div class="settings-row-control" style="flex: 1 1 280px; max-inline-size: 400px;">
+                <input
+                  type="text"
+                  id="kicad-library-name"
+                  name="library_name"
+                  value="{{ kicad_cfg.library_name }}"
+                  maxlength="120"
+                  style="width: 100%; min-block-size: var(--touch-min);"
+                >
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <label for="kicad-api-token" class="settings-row-title">{{ t("admin.kicad_token_label") }}</label>
+                <p class="settings-row-desc">{{ t("admin.kicad_token_desc") }}</p>
+              </div>
+              <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;">
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <input
+                    type="password"
+                    id="kicad-api-token"
+                    name="api_token"
+                    class="mono"
+                    value="{{ kicad_cfg.masked_api_token }}"
+                    autocomplete="new-password"
+                    placeholder="{{ t('admin.kicad_token_placeholder') }}"
+                    style="flex: 1 1 200px; min-block-size: var(--touch-min);"
+                  >
+                  <button
+                    type="submit"
+                    name="generate_new_token"
+                    value="true"
+                    class="btn"
+                    data-testid="kicad-generate-token-btn"
+                    style="min-block-size: var(--touch-min);"
+                  >
+                    {{ icon("key", size=14) }}
+                    <span>{{ t("admin.kicad_generate_token_btn") }}</span>
+                  </button>
+                </div>
+                {% if kicad_cfg.has_api_token %}
+                  <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary);">
+                    <input type="checkbox" name="clear_api_token" value="true">
+                    <span>{{ t("admin.kicad_clear_token_label") }}</span>
+                  </label>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="settings-row" style="align-items: flex-start;">
+              <div class="settings-row-info">
+                <label for="kicad-httplib-preview" class="settings-row-title mono">beaker.kicad_httplib</label>
+                <p class="settings-row-desc">{{ t("admin.kicad_preview_desc") }}</p>
+              </div>
+              <div
+                class="settings-row-control"
+                x-data="{ copied: false }"
+                style="flex: 1 1 360px; max-inline-size: 520px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;"
+              >
+                <textarea
+                  id="kicad-httplib-preview"
+                  data-testid="kicad-httplib-preview"
+                  x-ref="kicadJson"
+                  class="mono"
+                  rows="10"
+                  readonly
+                  style="width: 100%; font-size: 0.76rem;"
+                >{{ kicad_httplib_preview }}</textarea>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                  <a
+                    href="/admin/kicad/beaker.kicad_httplib"
+                    class="btn"
+                    id="download-kicad-httplib-btn"
+                    data-testid="download-kicad-httplib-btn"
+                    style="min-block-size: var(--touch-min); text-decoration: none;"
+                  >
+                    {{ icon("download", size=15) }}
+                    <span>{{ t("admin.kicad_download_btn") }}</span>
+                  </a>
+                  <button
+                    type="button"
+                    class="btn"
+                    data-testid="copy-kicad-httplib-btn"
+                    style="min-block-size: var(--touch-min);"
+                    @click="navigator.clipboard && navigator.clipboard.writeText($refs.kicadJson.value); copied = true; setTimeout(() => copied = false, 2000);"
+                  >
+                    {{ icon("code", size=14) }}
+                    <span x-text="copied ? '{{ t('admin.kicad_copied_label') }}' : '{{ t('admin.kicad_copy_btn') }}'">{{ t("admin.kicad_copy_btn") }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card-footer">
+              <button type="submit" id="save-kicad-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+                <span id="kicad-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+                {{ icon("check", size=16) }}
+                <span>{{ t("admin.kicad_save_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </details>
+      {% endif %}
+
+      {% if is_sys_admin and plug.name == "filament" and plug.enabled and filament_cfg is defined %}
+        <details
+          id="admin-filament-settings-card"
+          data-testid="admin-filament-settings-card"
+          style="margin-block-start: 4px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: var(--radius-md);"
+        >
+          <summary style="cursor: pointer; font-weight: 600; font-size: 0.9rem; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+            <span style="display: inline-flex; align-items: center; gap: 6px;">
+              {{ icon("disc", size=15) }}
+              <span>{{ t("admin.filament_heading") }}</span>
+            </span>
+            <span style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              {% if ofd_status is defined and ofd_status.exists %}
+                <span class="badge badge-ok" data-testid="ofd-sqlite-status-badge">
+                  {{ icon("database", size=12) }}
+                  <span>{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></span>
+                </span>
+              {% else %}
+                <span class="badge" data-testid="ofd-sqlite-status-badge">
+                  {{ icon("database", size=12) }}
+                  <span>{{ t("admin.filament_not_synced") }}</span>
+                </span>
+              {% endif %}
+              {% if spoolman_community_status is defined and spoolman_community_status.exists %}
+                <span class="badge badge-ok" data-testid="spoolman-community-status-badge">
+                  {{ icon("database", size=12) }}
+                  <span>SpoolmanDB: {{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></span>
+                </span>
+              {% else %}
+                <span class="badge" data-testid="spoolman-community-status-badge">
+                  {{ icon("database", size=12) }}
+                  <span>SpoolmanDB: {{ t("admin.filament_not_synced") }}</span>
+                </span>
+              {% endif %}
+            </span>
+          </summary>
+
+          <p class="settings-row-desc" style="margin-block: 10px 12px;">{{ t("admin.filament_subheading") }}</p>
+
+          <form
+            action="/admin/settings/filament"
+            method="POST"
+            hx-post="/admin/settings/filament"
+            hx-target="#admin-pane-plugins"
+            hx-swap="innerHTML"
+            hx-indicator="#filament-save-spinner"
+          >
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <label for="filament-openfilamentdb-toggle" class="settings-row-title">{{ t("admin.filament_openfilamentdb_enabled_label") }}</label>
+                <p class="settings-row-desc">{{ t("admin.filament_openfilamentdb_enabled_desc") }}</p>
+              </div>
+              <div class="settings-row-control">
+                <input type="hidden" name="openfilamentdb_enabled_present" value="1">
+                <label class="settings-switch" for="filament-openfilamentdb-toggle" aria-label="{{ t('admin.filament_openfilamentdb_enabled_label') }}">
+                  <input
+                    type="checkbox"
+                    id="filament-openfilamentdb-toggle"
+                    name="openfilamentdb_enabled"
+                    value="true"
+                    data-testid="filament-openfilamentdb-toggle"
+                    {% if filament_cfg.openfilamentdb_enabled %}checked{% endif %}
+                  >
+                  <span class="settings-switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-row-info">
+                <label for="filament-spoolman-community-toggle" class="settings-row-title">{{ t("admin.filament_spoolman_community_enabled_label") }}</label>
+                <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_enabled_desc") }}</p>
+              </div>
+              <div class="settings-row-control">
+                <input type="hidden" name="spoolman_community_enabled_present" value="1">
+                <label class="settings-switch" for="filament-spoolman-community-toggle" aria-label="{{ t('admin.filament_spoolman_community_enabled_label') }}">
+                  <input
+                    type="checkbox"
+                    id="filament-spoolman-community-toggle"
+                    name="spoolman_community_enabled"
+                    value="true"
+                    data-testid="filament-spoolman-community-toggle"
+                    {% if filament_cfg.spoolman_community_enabled %}checked{% endif %}
+                  >
+                  <span class="settings-switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+
+            {% if ofd_status is defined and ofd_status.exists %}
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
+                  <p class="settings-row-desc mono">{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></p>
+                </div>
+              </div>
+            {% else %}
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
+                  <p class="settings-row-desc">{{ t("admin.filament_ofd_sqlite_missing") }}</p>
+                </div>
+              </div>
+            {% endif %}
+
+            {% if spoolman_community_status is defined and spoolman_community_status.exists %}
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
+                  <p class="settings-row-desc mono">{{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ (spoolman_community_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></p>
+                </div>
+              </div>
+            {% else %}
+              <div class="settings-row">
+                <div class="settings-row-info">
+                  <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
+                  <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_missing") }}</p>
+                </div>
+              </div>
+            {% endif %}
+
+            <div class="settings-card-footer" style="display: flex; gap: 10px; flex-wrap: wrap;">
+              <button type="submit" id="save-filament-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
+                <span id="filament-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+                {{ icon("check", size=16) }}
+                <span>{{ t("admin.filament_save_btn") }}</span>
+              </button>
+              <button
+                type="button"
+                id="sync-ofd-sqlite-btn"
+                class="btn"
+                data-testid="sync-ofd-sqlite-btn"
+                hx-post="/admin/filament/ofd/sync"
+                hx-target="#admin-pane-plugins"
+                hx-swap="innerHTML"
+                hx-indicator="#ofd-sqlite-sync-spinner"
+                style="min-block-size: var(--touch-min);"
+              >
+                <span id="ofd-sqlite-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+                {{ icon("database", size=16) }}
+                <span>{{ t("admin.filament_ofd_sync_btn") }}</span>
+              </button>
+              <button
+                type="button"
+                id="sync-spoolman-community-btn"
+                class="btn"
+                data-testid="sync-spoolman-community-btn"
+                hx-post="/admin/filament/spoolman-community/sync"
+                hx-target="#admin-pane-plugins"
+                hx-swap="innerHTML"
+                hx-indicator="#spoolman-community-sync-spinner"
+                style="min-block-size: var(--touch-min);"
+              >
+                <span id="spoolman-community-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
+                {{ icon("database", size=16) }}
+                <span>{{ t("admin.filament_spoolman_community_sync_btn") }}</span>
+              </button>
+            </div>
+          </form>
+        </details>
+      {% endif %}
     </div>
   {% endfor %}
 
@@ -444,326 +764,3 @@
     </div>
   {% endif %}
 </section>
-
-{% if is_sys_admin and kicad_cfg is defined %}
-  <!-- KiCad v8 / v9 HTTP Library Integration (.kicad_httplib) -->
-  <section
-    class="settings-card"
-    id="admin-kicad-httplib-card"
-    data-testid="admin-kicad-httplib-card"
-    aria-labelledby="admin-kicad-heading"
-    style="margin-block-start: 18px;"
-  >
-    <div class="settings-card-header">
-      <div>
-        <h2 id="admin-kicad-heading" class="settings-card-title">
-          {{ icon("cpu", size=17) }}
-          <span>{{ t("admin.kicad_heading") }}</span>
-        </h2>
-        <p class="settings-card-subtitle">{{ t("admin.kicad_subheading") }}</p>
-      </div>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        {% if kicad_cfg.enabled %}
-          <span class="badge badge-ok">{{ icon("check", size=12) }} <span>{{ t("admin.plugin_enabled_badge") }}</span></span>
-        {% else %}
-          <span class="badge badge-warn">{{ icon("x", size=12) }} <span>{{ t("admin.plugin_disabled_badge") }}</span></span>
-        {% endif %}
-        <a
-          href="/admin/kicad/beaker.kicad_httplib"
-          class="btn"
-          id="download-kicad-httplib-btn"
-          data-testid="download-kicad-httplib-btn"
-          style="min-block-size: var(--touch-min); text-decoration: none;"
-        >
-          {{ icon("download", size=15) }}
-          <span>{{ t("admin.kicad_download_btn") }}</span>
-        </a>
-      </div>
-    </div>
-
-    <form
-      action="/admin/settings/kicad"
-      method="POST"
-      hx-post="/admin/settings/kicad"
-      hx-target="#admin-pane-plugins"
-      hx-swap="innerHTML"
-      hx-indicator="#kicad-save-spinner"
-    >
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="kicad-enabled-toggle" class="settings-row-title">{{ t("admin.kicad_enable_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.kicad_enable_desc") }}</p>
-        </div>
-        <div class="settings-row-control">
-          <input type="hidden" name="enabled_present" value="1">
-          <label class="settings-switch" for="kicad-enabled-toggle" aria-label="{{ t('admin.kicad_enable_label') }}">
-            <input
-              type="checkbox"
-              id="kicad-enabled-toggle"
-              name="enabled"
-              value="true"
-              {% if kicad_cfg.enabled %}checked{% endif %}
-            >
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="kicad-library-name" class="settings-row-title">{{ t("admin.kicad_lib_name_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.kicad_lib_name_desc") }}</p>
-        </div>
-        <div class="settings-row-control" style="flex: 1 1 280px; max-inline-size: 400px;">
-          <input
-            type="text"
-            id="kicad-library-name"
-            name="library_name"
-            value="{{ kicad_cfg.library_name }}"
-            maxlength="120"
-            style="width: 100%; min-block-size: var(--touch-min);"
-          >
-        </div>
-      </div>
-
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="kicad-api-token" class="settings-row-title">{{ t("admin.kicad_token_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.kicad_token_desc") }}</p>
-        </div>
-        <div class="settings-row-control" style="flex: 1 1 320px; max-inline-size: 440px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;">
-          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <input
-              type="password"
-              id="kicad-api-token"
-              name="api_token"
-              class="mono"
-              value="{{ kicad_cfg.masked_api_token }}"
-              autocomplete="new-password"
-              placeholder="{{ t('admin.kicad_token_placeholder') }}"
-              style="flex: 1 1 200px; min-block-size: var(--touch-min);"
-            >
-            <button
-              type="submit"
-              name="generate_new_token"
-              value="true"
-              class="btn"
-              data-testid="kicad-generate-token-btn"
-              style="min-block-size: var(--touch-min);"
-            >
-              {{ icon("key", size=14) }}
-              <span>{{ t("admin.kicad_generate_token_btn") }}</span>
-            </button>
-          </div>
-          {% if kicad_cfg.has_api_token %}
-            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--text-secondary);">
-              <input type="checkbox" name="clear_api_token" value="true">
-              <span>{{ t("admin.kicad_clear_token_label") }}</span>
-            </label>
-          {% endif %}
-        </div>
-      </div>
-
-      <div class="settings-row" style="align-items: flex-start;">
-        <div class="settings-row-info">
-          <label for="kicad-httplib-preview" class="settings-row-title mono">beaker.kicad_httplib</label>
-          <p class="settings-row-desc">{{ t("admin.kicad_preview_desc") }}</p>
-        </div>
-        <div
-          class="settings-row-control"
-          x-data="{ copied: false }"
-          style="flex: 1 1 360px; max-inline-size: 520px; display: flex; flex-direction: column; align-items: stretch; gap: 8px;"
-        >
-          <textarea
-            id="kicad-httplib-preview"
-            data-testid="kicad-httplib-preview"
-            x-ref="kicadJson"
-            class="mono"
-            rows="10"
-            readonly
-            style="width: 100%; font-size: 0.76rem;"
-          >{{ kicad_httplib_preview }}</textarea>
-          <div style="display: flex; justify-content: flex-end;">
-            <button
-              type="button"
-              class="btn"
-              data-testid="copy-kicad-httplib-btn"
-              style="min-block-size: var(--touch-min);"
-              @click="navigator.clipboard && navigator.clipboard.writeText($refs.kicadJson.value); copied = true; setTimeout(() => copied = false, 2000);"
-            >
-              {{ icon("code", size=14) }}
-              <span x-text="copied ? '{{ t('admin.kicad_copied_label') }}' : '{{ t('admin.kicad_copy_btn') }}'">{{ t("admin.kicad_copy_btn") }}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="settings-card-footer">
-        <button type="submit" id="save-kicad-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
-          <span id="kicad-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("check", size=16) }}
-          <span>{{ t("admin.kicad_save_btn") }}</span>
-        </button>
-      </div>
-    </form>
-  </section>
-{% endif %}
-
-{% if is_sys_admin and filament_cfg is defined %}
-  <section class="settings-card" aria-labelledby="admin-filament-heading">
-    <div class="settings-card-header">
-      <div>
-        <h2 id="admin-filament-heading" class="settings-card-title">
-          {{ icon("disc", size=17) }}
-          <span>{{ t("admin.filament_heading") }}</span>
-        </h2>
-        <p class="settings-card-subtitle">{{ t("admin.filament_subheading") }}</p>
-      </div>
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        {% if ofd_status is defined and ofd_status.exists %}
-          <span class="badge badge-ok" data-testid="ofd-sqlite-status-badge">
-            {{ icon("database", size=12) }}
-            <span>{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></span>
-          </span>
-        {% else %}
-          <span class="badge" data-testid="ofd-sqlite-status-badge">
-            {{ icon("database", size=12) }}
-            <span>{{ t("admin.filament_not_synced") }}</span>
-          </span>
-        {% endif %}
-        {% if spoolman_community_status is defined and spoolman_community_status.exists %}
-          <span class="badge badge-ok" data-testid="spoolman-community-status-badge">
-            {{ icon("database", size=12) }}
-            <span>SpoolmanDB: {{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></span>
-          </span>
-        {% else %}
-          <span class="badge" data-testid="spoolman-community-status-badge">
-            {{ icon("database", size=12) }}
-            <span>SpoolmanDB: {{ t("admin.filament_not_synced") }}</span>
-          </span>
-        {% endif %}
-      </div>
-    </div>
-
-    <form
-      action="/admin/settings/filament"
-      method="POST"
-      hx-post="/admin/settings/filament"
-      hx-target="#admin-pane-plugins"
-      hx-swap="innerHTML"
-      hx-indicator="#filament-save-spinner"
-    >
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="filament-openfilamentdb-toggle" class="settings-row-title">{{ t("admin.filament_openfilamentdb_enabled_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.filament_openfilamentdb_enabled_desc") }}</p>
-        </div>
-        <div class="settings-row-control">
-          <input type="hidden" name="openfilamentdb_enabled_present" value="1">
-          <label class="settings-switch" for="filament-openfilamentdb-toggle" aria-label="{{ t('admin.filament_openfilamentdb_enabled_label') }}">
-            <input
-              type="checkbox"
-              id="filament-openfilamentdb-toggle"
-              name="openfilamentdb_enabled"
-              value="true"
-              data-testid="filament-openfilamentdb-toggle"
-              {% if filament_cfg.openfilamentdb_enabled %}checked{% endif %}
-            >
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </label>
-        </div>
-      </div>
-
-      <div class="settings-row">
-        <div class="settings-row-info">
-          <label for="filament-spoolman-community-toggle" class="settings-row-title">{{ t("admin.filament_spoolman_community_enabled_label") }}</label>
-          <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_enabled_desc") }}</p>
-        </div>
-        <div class="settings-row-control">
-          <input type="hidden" name="spoolman_community_enabled_present" value="1">
-          <label class="settings-switch" for="filament-spoolman-community-toggle" aria-label="{{ t('admin.filament_spoolman_community_enabled_label') }}">
-            <input
-              type="checkbox"
-              id="filament-spoolman-community-toggle"
-              name="spoolman_community_enabled"
-              value="true"
-              data-testid="filament-spoolman-community-toggle"
-              {% if filament_cfg.spoolman_community_enabled %}checked{% endif %}
-            >
-            <span class="settings-switch-track" aria-hidden="true"></span>
-          </label>
-        </div>
-      </div>
-
-      {% if ofd_status is defined and ofd_status.exists %}
-        <div class="settings-row">
-          <div class="settings-row-info">
-            <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
-            <p class="settings-row-desc mono">{{ ofd_status.size_count }} GTINs · {{ (ofd_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ ofd_status.updated_at | utc_iso }}" datetime="{{ ofd_status.updated_at | utc_iso }}">{{ ofd_status.updated_at[:19] }} UTC</time></p>
-          </div>
-        </div>
-      {% else %}
-        <div class="settings-row">
-          <div class="settings-row-info">
-            <span class="settings-row-title">{{ t("admin.filament_ofd_sqlite_label") }}</span>
-            <p class="settings-row-desc">{{ t("admin.filament_ofd_sqlite_missing") }}</p>
-          </div>
-        </div>
-      {% endif %}
-
-      {% if spoolman_community_status is defined and spoolman_community_status.exists %}
-        <div class="settings-row">
-          <div class="settings-row-info">
-            <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
-            <p class="settings-row-desc mono">{{ spoolman_community_status.spool_count }} {{ t("admin.filament_spoolman_community_spools") }} · {{ (spoolman_community_status.size_bytes / 1048576) | round(2) }} MB · <time data-utc="{{ spoolman_community_status.updated_at | utc_iso }}" datetime="{{ spoolman_community_status.updated_at | utc_iso }}">{{ spoolman_community_status.updated_at[:19] }} UTC</time></p>
-          </div>
-        </div>
-      {% else %}
-        <div class="settings-row">
-          <div class="settings-row-info">
-            <span class="settings-row-title">{{ t("admin.filament_spoolman_community_label") }}</span>
-            <p class="settings-row-desc">{{ t("admin.filament_spoolman_community_missing") }}</p>
-          </div>
-        </div>
-      {% endif %}
-
-      <div class="settings-card-footer" style="display: flex; gap: 10px; flex-wrap: wrap;">
-        <button type="submit" id="save-filament-settings-btn" class="btn btn-primary" style="min-block-size: var(--touch-min);">
-          <span id="filament-save-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("check", size=16) }}
-          <span>{{ t("admin.filament_save_btn") }}</span>
-        </button>
-        <button
-          type="button"
-          id="sync-ofd-sqlite-btn"
-          class="btn"
-          data-testid="sync-ofd-sqlite-btn"
-          hx-post="/admin/filament/ofd/sync"
-          hx-target="#admin-pane-plugins"
-          hx-swap="innerHTML"
-          hx-indicator="#ofd-sqlite-sync-spinner"
-          style="min-block-size: var(--touch-min);"
-        >
-          <span id="ofd-sqlite-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("database", size=16) }}
-          <span>{{ t("admin.filament_ofd_sync_btn") }}</span>
-        </button>
-        <button
-          type="button"
-          id="sync-spoolman-community-btn"
-          class="btn"
-          data-testid="sync-spoolman-community-btn"
-          hx-post="/admin/filament/spoolman-community/sync"
-          hx-target="#admin-pane-plugins"
-          hx-swap="innerHTML"
-          hx-indicator="#spoolman-community-sync-spinner"
-          style="min-block-size: var(--touch-min);"
-        >
-          <span id="spoolman-community-sync-spinner" class="spinner htmx-indicator" aria-hidden="true"></span>
-          {{ icon("database", size=16) }}
-          <span>{{ t("admin.filament_spoolman_community_sync_btn") }}</span>
-        </button>
-      </div>
-    </form>
-  </section>
-{% endif %}

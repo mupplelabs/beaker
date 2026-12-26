@@ -160,7 +160,7 @@
 </section>
 
 <!-- Bambu Lab AMS / RFID Spool Sync (#17, #28 Multi-Printer) -->
-{% if bambu_cfg is defined %}
+{% if bambu_cfg is defined and ((plugin_states is not defined) or plugin_states.get("filament", true)) %}
 <div class="settings-card" x-data="{ showAddPrinter: false, editingPrinterId: '' }" data-testid="bambu-multi-printer-card">
   <div class="settings-card-header">
     <div>

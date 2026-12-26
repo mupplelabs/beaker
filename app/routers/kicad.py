@@ -14,12 +14,18 @@ from app.services.settings_service import SettingsService
 router = APIRouter(prefix="/api/integrations/kicad", tags=["kicad"])
 
 
+async def _ensure_electronics_enabled(session: AsyncSession) -> None:
+    if not await SettingsService.is_plugin_enabled(session, "electronics"):
+        raise HTTPException(status_code=403, detail="Electronics plugin is disabled.")
+
+
 @router.get("/v1")
 @router.get("/v1/")
 async def kicad_httplib_root(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, str]:
+    await _ensure_electronics_enabled(session)
     cfg = await SettingsService.get_effective_kicad_config(session)
     KiCadHttpLibService.enforce_access(request, cfg)
     return {"categories": "", "parts": ""}
@@ -30,6 +36,7 @@ async def kicad_httplib_categories(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, str]]:
+    await _ensure_electronics_enabled(session)
     cfg = await SettingsService.get_effective_kicad_config(session)
     KiCadHttpLibService.enforce_access(request, cfg)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
@@ -45,6 +52,7 @@ async def kicad_httplib_parts_by_category(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> list[dict[str, str]]:
+    await _ensure_electronics_enabled(session)
     cfg = await SettingsService.get_effective_kicad_config(session)
     KiCadHttpLibService.enforce_access(request, cfg)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
@@ -61,6 +69,7 @@ async def kicad_httplib_part_detail(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
+    await _ensure_electronics_enabled(session)
     cfg = await SettingsService.get_effective_kicad_config(session)
     KiCadHttpLibService.enforce_access(request, cfg)
     kiosk_cfg = await SettingsService.get_effective_kiosk_config(session)
