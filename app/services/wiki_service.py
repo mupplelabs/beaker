@@ -410,7 +410,7 @@ class WikiSearchHit:
     def __post_init__(self) -> None:
         if not self.url:
             if self.source_type == "user_guide":
-                self.url = f"/wiki/guide/{self.slug}"
+                self.url = f"/help/{self.slug}"
             elif self.source_type == "datasheet":
                 clean = self.slug.lstrip("/")
                 self.url = f"/attachments/{clean}"
@@ -1756,63 +1756,17 @@ class WikiIndexService:
         *,
         force: bool = False,
     ) -> tuple[int, int]:
-        """Incrementally index `docs/user_guide_{en,de}.md` into SQLite FTS5 using `(mtime_ns, st_size)`."""
-        await cls._ensure_fts_table(session)
-        docs_dir = cls.get_docs_dir()
-        existing_guide_ids = {
-            str(r[0])
-            for r in (
-                await session.execute(
-                    text("SELECT doc_id FROM document_index WHERE source_type = 'user_guide'")
-                )
-            ).all()
-        }
-        present = 0
-        synced = 0
-        for guide_slug in STATIC_GUIDE_SLUGS:
-            guide_path = docs_dir / f"{guide_slug}.md"
-            path_key = str(guide_path.resolve())
-            doc_id = f"guide:{guide_slug}"
-            if not guide_path.exists():
-                cls._guide_file_signatures.pop(path_key, None)
-                if doc_id in existing_guide_ids:
-                    await session.execute(
-                        text("DELETE FROM document_index WHERE doc_id = :doc_id"),
-                        {"doc_id": doc_id},
-                    )
-                    synced += 1
-                continue
+        """Incrementally index `docs/{user_guide,plugin_dev}_{en,de}.md` via HelpService."""
+        from app.services.help_service import HelpService
 
-            present += 1
-            stat = guide_path.stat()
-            sig = (int(stat.st_mtime_ns), int(stat.st_size))
-            if (
-                not force
-                and doc_id in existing_guide_ids
-                and cls._guide_file_signatures.get(path_key) == sig
-            ):
-                continue
-
-            raw_md = guide_path.read_text(encoding="utf-8")
-            parsed = cls.parse_markdown_document(raw_md, fallback_slug=guide_slug)
-            await cls._upsert_fts_entry(
-                session,
-                doc_id=doc_id,
-                source_type="user_guide",
-                slug=guide_slug,
-                title=parsed.title,
-                body=parsed.body,
-                tags=parsed.tags,
-            )
-            cls._guide_file_signatures[path_key] = sig
-            synced += 1
-        return present, synced
+        return await HelpService.sync_static_guides_incremental(session, force=force)
 
     @classmethod
     async def sync_static_guides(cls, session: AsyncSession, *, force: bool = True) -> int:
-        """Index static app help guides (`docs/user_guide_{en,de}.md`) into SQLite FTS5."""
-        present, _synced = await cls._sync_static_guides_incremental(session, force=force)
-        return present
+        """Index static app help guides (`docs/{user_guide,plugin_dev}_{en,de}.md`) into SQLite FTS5."""
+        from app.services.help_service import HelpService
+
+        return await HelpService.sync_static_guides(session, force=force)
 
     @classmethod
     async def _sync_datasheets_incremental(
@@ -2111,8 +2065,11 @@ class WikiIndexService:
         `WikiLink`, and SQLite FTS5 `document_index`.
         """
         if force:
+            from app.services.help_service import HelpService
+
             cls._wiki_file_signatures.clear()
             cls._guide_file_signatures.clear()
+            HelpService.clear_cache()
             cls._datasheet_file_signatures.clear()
             cls._book_file_signatures.clear()
         valid_cats = {c.slug for c in await cls.seed_system_categories(session, commit=False)}
@@ -2235,17 +2192,9 @@ class WikiIndexService:
 
     @classmethod
     def read_static_guide(cls, guide_slug: str) -> ParsedWikiDocument | None:
-        if guide_slug not in STATIC_GUIDE_SLUGS:
-            return None
-        guide_path = cls.get_docs_dir() / f"{guide_slug}.md"
-        if not guide_path.exists():
-            return None
-        doc = cls.parse_markdown_document(
-            guide_path.read_text(encoding="utf-8"),
-            fallback_slug=guide_slug,
-        )
-        doc.slug = guide_slug
-        return doc
+        from app.services.help_service import HelpService
+
+        return HelpService.read_static_guide(guide_slug)
 
     @classmethod
     async def save_page(
@@ -2675,48 +2624,9 @@ class WikiIndexService:
     @classmethod
     def extract_guide_sections(cls, guide_slug: str) -> list[GuideSectionSummary]:
         """Parse `##` sections of a static user guide for quick jumps and 0-hit fallbacks."""
-        doc = cls.read_static_guide(guide_slug)
-        if doc is None:
-            return []
-        lines = (doc.body or "").replace("\r\n", "\n").split("\n")
-        sections: list[GuideSectionSummary] = []
-        curr_title: str | None = None
-        curr_anchor: str = ""
-        curr_excerpt_lines: list[str] = []
+        from app.services.help_service import HelpService
 
-        def _flush() -> None:
-            if not curr_title:
-                return
-            excerpt = " ".join(curr_excerpt_lines).strip()
-            if len(excerpt) > 130:
-                excerpt = excerpt[:127].rstrip() + "…"
-            sections.append(
-                GuideSectionSummary(
-                    guide_slug=guide_slug,
-                    guide_title=doc.title,
-                    title=curr_title,
-                    anchor=curr_anchor,
-                    excerpt=excerpt,
-                )
-            )
-
-        for idx, ln in enumerate(lines):
-            s = ln.strip()
-            hm = re.match(r"^##\s+(.+?)\s*$", s)
-            if hm:
-                _flush()
-                curr_title = hm.group(1).strip()
-                curr_anchor = slugify_wiki_id(curr_title, fallback=f"sec-{idx}")
-                curr_excerpt_lines = []
-                continue
-            if curr_title and s and not s.startswith(("#", "```")):
-                clean_s = re.sub(r"^[-*+]\s+|^\d+\.\s+", "", s)
-                clean_s = clean_s.replace("**", "").replace("`", "")
-                if len(" ".join(curr_excerpt_lines)) < 140:
-                    curr_excerpt_lines.append(clean_s)
-
-        _flush()
-        return sections
+        return HelpService.extract_guide_sections(guide_slug)
 
     @classmethod
     async def list_pages(
@@ -2805,6 +2715,8 @@ class WikiIndexService:
         if norm_source in ("wiki", "user_guide", "datasheet", "book"):
             where_clauses.append("source_type = :source_type")
             params["source_type"] = norm_source
+        else:
+            where_clauses.append("source_type != 'user_guide'")
 
         sql = f"""
             SELECT
@@ -3018,60 +2930,12 @@ class WikiIndexService:
         locale: str = "en",
         limit: int = 3,
     ) -> list[GuideSectionSummary]:
-        """
-        Return direct User Guide hits / sections when a wiki search or filter yields 0 matches.
-        """
-        preferred_slug = "user_guide_de" if locale == "de" else "user_guide_en"
-        clean_q = (query or "").strip()
+        """Return direct User Guide hits / sections via HelpService."""
+        from app.services.help_service import HelpService
 
-        if clean_q:
-            await cls._ensure_fts_table(session)
-            for op in ("AND", "OR"):
-                fts_expr = cls.build_fts5_match_query(clean_q, operator=op)
-                if not fts_expr:
-                    break
-                rows = (
-                    await session.execute(
-                        text(
-                            """
-                            SELECT slug, title, body
-                            FROM document_index
-                            WHERE source_type = 'user_guide' AND document_index MATCH :fts_query
-                            ORDER BY CASE WHEN slug = :pref THEN 0 ELSE 1 END, bm25(document_index) ASC
-                            LIMIT :lim
-                            """
-                        ),
-                        {"fts_query": fts_expr, "pref": preferred_slug, "lim": limit},
-                    )
-                ).all()
-                if rows:
-                    matched_suggestions: list[GuideSectionSummary] = []
-                    for g_slug, g_title, g_body in rows:
-                        sec_title, sec_anchor, ctx_snips = cls._extract_context_for_query(
-                            str(g_body or ""),
-                            clean_q,
-                            max_snippets=2,
-                        )
-                        snip = ctx_snips[0] if ctx_snips else cls.highlight_query_terms(str(g_title), clean_q)
-                        matched_suggestions.append(
-                            GuideSectionSummary(
-                                guide_slug=str(g_slug),
-                                guide_title=str(g_title),
-                                title=sec_title or str(g_title),
-                                anchor=sec_anchor or "",
-                                excerpt="",
-                                snippet_html=snip,
-                            )
-                        )
-                        if len(matched_suggestions) >= limit:
-                            break
-                    if matched_suggestions:
-                        return matched_suggestions
-
-        sections = cls.extract_guide_sections(preferred_slug)
-        if not sections and preferred_slug != "user_guide_en":
-            sections = cls.extract_guide_sections("user_guide_en")
-        return sections[:limit]
+        return await HelpService.get_guide_fallback_suggestions(
+            session, query=query, locale=locale, limit=limit
+        )
 
     @classmethod
     async def toggle_checklist_item(
@@ -3374,7 +3238,7 @@ class WikiIndexService:
                 )
             if parsed.target_id in STATIC_GUIDE_SLUGS:
                 lbl = escape(parsed.label or parsed.target_id)
-                return f'<a href="/wiki/guide/{escape(parsed.target_id)}" class="wiki-link-pill">{lbl}</a>'
+                return f'<a href="/help/{escape(parsed.target_id)}" class="wiki-link-pill">{lbl}</a>'
 
             lbl_raw = parsed.label or parsed.target_id.replace("-", " ").title()
             lbl = escape(lbl_raw)

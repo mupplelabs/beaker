@@ -231,7 +231,7 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
     # 0. Startansicht WITHOUT custom notes (0 files in ./data/wiki/*.md):
     #    - Strictly ONE "+ Neue Notiz" button on the entire /wiki view (top-right header only)
     #    - Calm two-line sidebar hint without redundant button
-    #    - BEAKER User Guide rendered directly on the right (TOC chapter jumps + prose + code block), no empty welcome box
+    #    - Clean empty Wiki home state linking to /help (User Guide is decoupled from /wiki)
     empty_home_resp = await wiki_client.get("/wiki")
     assert empty_home_resp.status_code == 200
     ehtml = empty_home_resp.text
@@ -242,15 +242,11 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
         "Noch keine eigenen Notizen. Lege oben rechts eine Notiz an oder ziehe eine .md-Datei hierher."
         in ehtml
     )
-    assert 'data-testid="wiki-home-empty"' not in ehtml
-    assert 'class="wiki-welcome-empty"' not in ehtml
-    assert "<h2>LMWiki Werkstatt-Wissensbasis</h2>" not in ehtml
+    assert 'data-testid="wiki-home-empty"' in ehtml
+    assert 'data-testid="wiki-home-help-link"' in ehtml
+    assert 'href="/help"' in ehtml
     assert 'data-testid="wiki-home-recent"' not in ehtml
-    assert 'data-testid="wiki-home-user-guide"' in ehtml
-    assert 'data-testid="wiki-guide-toc"' in ehtml
-    assert 'href="#1-workflow-dashboard-anpassung"' in ehtml
-    assert 'id="1-workflow-dashboard-anpassung"' in ehtml
-    assert 'data-testid="wiki-copy-code-btn"' in ehtml
+    assert 'data-testid="wiki-home-user-guide"' not in ehtml
 
     # Create two cross-linked notes with Callouts, Syntax Code Block, Interactive Checklist & Entities
     resp1 = await wiki_client.post(
@@ -315,17 +311,14 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
     for pill_label in ("Alle", "Schaltungsnotiz", "Reparaturprotokoll", "Anleitung", "Referenz"):
         assert pill_label in hhtml
 
-    # Home View right panel (with notes): compact "Zuletzt bearbeitet" cards + directly readable User Guide below
+    # Home View right panel (with notes): compact "Zuletzt bearbeitet" cards, NO embedded User Guide
     assert 'data-testid="wiki-home-recent"' in hhtml
     assert "Zuletzt bearbeitet" in hhtml
     assert 'data-recent-slug="lm358-messverstaerker-schaltung"' in hhtml
     assert "LM358 Dual Op-Amp" in hhtml
     assert 'data-testid="wiki-home-all-notes"' not in hhtml
-    assert 'data-testid="wiki-home-user-guide"' in hhtml
-    assert 'data-testid="wiki-guide-toc"' in hhtml
-    assert 'id="1-workflow-dashboard-anpassung"' in hhtml
-    assert hhtml.index('data-testid="wiki-home-recent"') < hhtml.index('data-testid="wiki-home-user-guide"')
-    assert "BEAKER Benutzerhandbuch" in hhtml
+    assert 'data-testid="wiki-home-user-guide"' not in hhtml
+    assert 'data-testid="wiki-guide-toc"' not in hhtml
 
     # 2. Contextual Search Snippets with <mark> highlighting (Obsidian-style)
     search_resp = await wiki_client.get("/wiki?q=Restwelligkeit")
@@ -334,22 +327,21 @@ async def test_lmwiki_obsidian_sidebar_snippets_zero_hit_fallback_home_and_reade
     assert 'data-wiki-hit="netzteil-reparatur"' in shtml
     assert "<mark>Restwelligkeit</mark>" in shtml
 
-    # 3. 0-Hit Search & 0-Hit Filter Fallbacks: 1-click Reset + Direct User Guide matches
+    # 3. 0-Hit Search & 0-Hit Filter Fallbacks: 1-click Reset + Link to /help search
     zero_search = await wiki_client.get("/wiki?q=UnbekannterQuantenFluxKompensator99")
     assert zero_search.status_code == 200
     zhtml = zero_search.text
     assert 'data-testid="wiki-no-results"' in zhtml
     assert 'data-testid="wiki-reset-filters-btn"' in zhtml
     assert "Filter zurücksetzen" in zhtml
-    assert 'data-testid="wiki-guide-fallback"' in zhtml
-    assert 'data-guide-fallback="user_guide_de"' in zhtml
+    assert 'data-testid="wiki-search-help-link"' in zhtml
+    assert '/help?q=UnbekannterQuantenFluxKompensator99' in zhtml
 
     zero_filter = await wiki_client.get("/wiki?type=reference")
     assert zero_filter.status_code == 200
     zfhtml = zero_filter.text
     assert 'data-testid="wiki-no-filter-results"' in zfhtml
     assert 'data-testid="wiki-reset-filters-btn"' in zfhtml
-    assert 'data-testid="wiki-guide-fallback"' in zfhtml
 
     # 4. Opened Wiki Page (780px Reader + Split/Edit Toggle + Callouts + Syntax Code Copy + Interactive Checklists + Entity Cards + Backlinks + ⋯ Menu)
     reader_resp = await wiki_client.get("/wiki/lm358-messverstaerker-schaltung")
@@ -635,30 +627,107 @@ def test_wiki_markdown_keydown_autocomplete_helper() -> None:
 async def test_plugin_dev_guides_served_and_indexed(wiki_client: AsyncClient) -> None:
     """
     Both EN and DE Custom Plugins, Tools & Widgets developer guides must be served
-    under /wiki/guide/{slug}, linked in the Wiki sidebar, and indexed in FTS5.
+    under /help/{slug} (with legacy redirect from /wiki/guide/{slug}), linked in /help,
+    and indexed in FTS5 without cluttering /wiki.
     """
-    wiki_home = await wiki_client.get("/wiki")
-    assert wiki_home.status_code == 200
-    assert "/wiki/guide/plugin_dev_de" in wiki_home.text
+    help_home = await wiki_client.get("/help")
+    assert help_home.status_code == 200
+    assert "/help/plugin_dev_de" in help_home.text
+    assert 'data-testid="help-guide-toc"' in help_home.text
 
-    de_resp = await wiki_client.get("/wiki/guide/plugin_dev_de")
+    legacy_redir = await wiki_client.get("/wiki/guide/plugin_dev_de", follow_redirects=False)
+    assert legacy_redir.status_code == 302
+    assert legacy_redir.headers["location"] == "/help/plugin_dev_de"
+
+    de_resp = await wiki_client.get("/help/plugin_dev_de")
     assert de_resp.status_code == 200
     assert "Entwicklerhandbuch: Custom Plugins, Tools &amp; Widgets" in de_resp.text
     assert "manifest.yaml" in de_resp.text
     assert "tool.yaml" in de_resp.text
     assert "widget.yaml" in de_resp.text
 
-    en_resp = await wiki_client.get("/wiki/guide/plugin_dev_en")
+    en_resp = await wiki_client.get("/help/plugin_dev_en")
     assert en_resp.status_code == 200
     assert "Custom Plugins, Tools &amp; Widgets Developer Guide" in en_resp.text
     assert "http_json" in en_resp.text
     assert "provider.py" in en_resp.text
-    toc_start = en_resp.text.index('data-testid="wiki-guide-toc"')
+    toc_start = en_resp.text.index('data-testid="help-guide-toc"')
     toc_end = en_resp.text.index("</nav>", toc_start)
     toc_html = en_resp.text[toc_start:toc_end]
     assert "1. Custom Domain Plugins" in toc_html
     assert "Workflow Dashboard" not in toc_html
 
-    search_resp = await wiki_client.get("/wiki?q=http_json")
+    search_resp = await wiki_client.get("/help?q=http_json")
     assert search_resp.status_code == 200
-    assert "/wiki/guide/plugin_dev_" in search_resp.text
+    assert "/help/plugin_dev_" in search_resp.text
+
+
+@pytest.mark.asyncio
+async def test_help_and_ask_beaker_decoupled_from_wiki_rbac(
+    wiki_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    App documentation (/help & get_beaker_help) must be accessible without wiki:read,
+    while Ask Beaker's search_knowledge still enforces wiki:read & visibility RBAC on Wiki notes.
+    """
+    from app.models import Role, User
+    from app.services.assistant_service import AssistantService
+    from app.services.auth_service import CurrentUserContext
+    from app.services.wiki_service import WikiIndexService
+
+    monkeypatch.setattr(get_settings(), "auth_mode", "local")
+    session_factory = get_session_factory()
+    async with session_factory() as session:
+        admin_user = (await session.execute(select(User).order_by(User.id.asc()))).scalars().first()
+        assert admin_user is not None and admin_user.id is not None
+        await WikiIndexService.save_page(
+            session,
+            title="Secret Lab Calibration",
+            slug="secret-lab-calibration",
+            page_type="general",
+            visibility="private",
+            owner_user_id=admin_user.id,
+            body="Secret calibration procedure for bench DMM.",
+        )
+        no_wiki_role = Role(
+            name="no_wiki_viewer",
+            permissions=["item:read", "assistant:use"],
+            allowed_plugins=["electronics"],
+        )
+        session.add(no_wiki_role)
+        await session.flush()
+        limited_user = User(
+            username="limited_help_user",
+            display_name="Limited Help User",
+            role_id=no_wiki_role.id,
+            is_active=True,
+        )
+        session.add(limited_user)
+        await session.commit()
+        await session.refresh(limited_user)
+
+        limited_ctx = CurrentUserContext(user=limited_user, role=no_wiki_role)
+        cites: list = []
+        help_res = await AssistantService.execute_tool(
+            session,
+            limited_ctx,
+            "get_beaker_help",
+            {"topic": "inventory"},
+            locale="en",
+            citations_sink=cites,
+        )
+        assert help_res["ok"] is True
+        assert any(c.url.startswith("/help/") for c in cites)
+
+        wiki_res = await AssistantService.execute_tool(
+            session,
+            limited_ctx,
+            "search_knowledge",
+            {"query": "Secret calibration", "source_type": "wiki"},
+            locale="en",
+            citations_sink=[],
+        )
+        assert wiki_res["ok"] is True
+        assert wiki_res["count"] == 0
+

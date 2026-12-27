@@ -328,6 +328,16 @@
         {{ icon("calculator", size=18) }}
       </button>
 
+      <a
+        href="/help"
+        id="topbar-help-btn"
+        class="btn btn-icon-compact topbar-icon-btn"
+        aria-label="{{ t('wiki.open_user_guide') }}"
+        title="{{ t('wiki.open_user_guide') }}"
+      >
+        {{ icon("help-circle", size=18) }}
+      </a>
+
       {% if settings.auth_mode != "disabled" %}
         <button
           type="button"
@@ -555,6 +565,14 @@
     >
       {{ icon("book-open", size=18) }}
       <span>{{ t("nav.wiki") }}</span>
+    </a>
+    <a
+      href="/help"
+      id="kiosk-nav-help"
+      class="btn {% if active_nav == 'help' %}btn-primary{% endif %}"
+    >
+      {{ icon("help-circle", size=18) }}
+      <span>{{ t("nav.help") }}</span>
     </a>
     {% if can('item:read') and ((plugin_states is not defined) or plugin_states.get('electronics', true)) %}
       <a
@@ -799,7 +817,7 @@
             {% endif %}
           </a>
 
-          <!-- LMWiki & Workshop Notes -->
+          <!-- Notebook / Workshop Notes -->
           <a
             href="/wiki"
             id="sidebar-nav-wiki"
@@ -815,6 +833,20 @@
             {% if (wiki_page_count | default(0)) > 0 %}
               <span class="badge mono sidebar-badge">{{ wiki_page_count }}</span>
             {% endif %}
+          </a>
+
+          <!-- Help & Documentation -->
+          <a
+            href="/help"
+            id="sidebar-nav-help"
+            class="sidebar-link {% if active_nav == 'help' %}is-active{% endif %}"
+            {% if active_nav == "help" %}aria-current="page"{% endif %}
+            title="{{ t('nav.help') }}"
+          >
+            <span class="sidebar-link-main">
+              {{ icon("help-circle", size=18) }}
+              <span class="sidebar-text">{{ t("nav.help") }}</span>
+            </span>
           </a>
         </div>
       </div>

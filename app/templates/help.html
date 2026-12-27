@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% block title %}{% if active_doc %}{{ active_doc.title }} | {% endif %}{{ t("nav.help") }} | {{ t("app.title") }}{% endblock %}
+
+{% block content %}
+<div class="wiki-workspace-root" data-testid="help-workspace-root">
+  <div class="page-header wiki-slim-header">
+    <div>
+      <h1>{{ t("nav.help") }}</h1>
+      <p class="page-subtitle hide-on-mobile">{{ t("wiki.open_user_guide") }} &amp; {{ t("wiki.open_plugin_dev_guide") }}</p>
+    </div>
+  </div>
+
+  <div class="wiki-master-detail">
+    <aside class="panel wiki-sidebar" aria-label="{{ t('wiki.app_guides_heading') }}">
+      <div class="wiki-sidebar-controls">
+        <form action="/help" method="get" class="wiki-search-box" role="search">
+          <input
+            type="search"
+            name="q"
+            value="{{ help_q }}"
+            class="wiki-search-input"
+            placeholder="{{ t('wiki.search_placeholder') }}"
+            aria-label="{{ t('wiki.search_placeholder') }}"
+            data-testid="help-search-input"
+          />
+          {% if help_q %}
+            <a href="/help/{{ active_doc.slug if active_doc else help_user_guide_slug }}" class="wiki-search-clear" title="{{ t('wiki.clear_filters_btn') }}" aria-label="{{ t('wiki.clear_filters_btn') }}">
+              {{ icon("x", size=13) }}
+            </a>
+          {% endif %}
+        </form>
+      </div>
+
+      {% if help_q %}
+        <div class="wiki-guides-box" data-testid="help-search-results">
+          <div class="wiki-guides-label">{{ t("wiki.search_results_heading") }} ({{ help_search_hits | length }})</div>
+          {% if help_search_hits %}
+            <div class="wiki-nav-list">
+              {% for hit in help_search_hits %}
+                <a
+                  href="{{ hit.url }}{% if hit.section_anchor %}#{{ hit.section_anchor }}{% endif %}"
+                  class="wiki-nav-item"
+                >
+                  <div class="wiki-nav-item-top">
+                    <span class="wiki-nav-item-title">{{ hit.title_html | safe if hit.title_html else hit.title }}</span>
+                    <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_guide_badge") }}</span>
+                  </div>
+                  {% if hit.section_title %}
+                    <div class="wiki-nav-item-meta mono">§ {{ hit.section_title }}</div>
+                  {% endif %}
+                  {% if hit.snippet_html %}
+                    <div class="wiki-fts-snippet">{{ hit.snippet_html | safe }}</div>
+                  {% endif %}
+                </a>
+              {% endfor %}
+            </div>
+          {% else %}
+            <div class="wiki-empty-list">
+              <p style="margin: 0 0 8px; color: var(--text-secondary);">{{ t("wiki.no_search_results", q=help_q) }}</p>
+              <a href="/help" class="btn" style="font-size: 0.8rem;">{{ t("wiki.clear_filters_btn") }}</a>
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+
+      <div class="wiki-guides-box">
+        <div class="wiki-guides-label">{{ t("wiki.app_guides_heading") }}</div>
+
+        {% set ug_active = active_doc and active_doc.slug == help_user_guide_slug %}
+        <a
+          href="/help/{{ help_user_guide_slug }}"
+          class="wiki-nav-item {% if ug_active %}is-active{% endif %}"
+          data-testid="help-nav-user-guide"
+        >
+          <div class="wiki-nav-item-top">
+            <span class="wiki-nav-item-title">{{ t("wiki.open_user_guide") }}</span>
+            <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_guide_badge") }}</span>
+          </div>
+          <div class="wiki-nav-item-meta mono">docs/{{ help_user_guide_slug }}.md</div>
+        </a>
+
+        {% if ug_active and help_user_guide_sections %}
+          <div class="wiki-guide-sidebar-sections">
+            {% for sec in help_user_guide_sections %}
+              <a href="#{{ sec.anchor }}" class="wiki-guide-section-link">
+                <span>{{ sec.title }}</span>
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+
+        {% set pd_active = active_doc and active_doc.slug == help_plugin_dev_slug %}
+        <a
+          href="/help/{{ help_plugin_dev_slug }}"
+          class="wiki-nav-item {% if pd_active %}is-active{% endif %}"
+          style="margin-top: 8px;"
+          data-testid="help-nav-plugin-dev"
+        >
+          <div class="wiki-nav-item-top">
+            <span class="wiki-nav-item-title">{{ t("wiki.open_plugin_dev_guide") }}</span>
+            <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_dev_guide_badge") }}</span>
+          </div>
+          <div class="wiki-nav-item-meta mono">docs/{{ help_plugin_dev_slug }}.md</div>
+        </a>
+
+        {% if pd_active and help_plugin_dev_sections %}
+          <div class="wiki-guide-sidebar-sections">
+            {% for sec in help_plugin_dev_sections %}
+              <a href="#{{ sec.anchor }}" class="wiki-guide-section-link">
+                <span>{{ sec.title }}</span>
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </aside>
+
+    <article class="panel wiki-reader-panel" aria-live="polite">
+      <div class="wiki-reader-column" data-testid="help-reader-column">
+        <header class="wiki-reader-header">
+          <div style="min-inline-size: 0; flex: 1;">
+            <div class="wiki-reader-badges">
+              <span class="badge badge-info mono">{{ t("wiki.app_guides_heading") }}</span>
+              <span class="badge mono">{{ t("wiki.source_guide_badge") }}</span>
+              <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ active_doc.slug }}.md</span>
+            </div>
+            <h2 class="wiki-reader-title">{{ active_doc.title }}</h2>
+          </div>
+        </header>
+
+        {% if help_active_sections %}
+          <nav class="wiki-guide-toc" aria-label="{{ t('wiki.toc_heading') }}" data-testid="help-guide-toc">
+            <div class="wiki-guide-toc-label mono">{{ t("wiki.toc_heading") }}</div>
+            <div class="wiki-guide-toc-links">
+              {% for sec in help_active_sections %}
+                <a href="#{{ sec.anchor }}" class="wiki-guide-chapter-pill">
+                  <span>{{ sec.title }}</span>
+                </a>
+              {% endfor %}
+            </div>
+          </nav>
+        {% endif %}
+
+        <div class="wiki-rendered-stage" data-testid="help-rendered-stage">
+          <div class="wiki-prose">
+            {{ rendered_html | safe }}
+          </div>
+        </div>
+      </div>
+    </article>
+  </div>
+</div>
+{% endblock %}

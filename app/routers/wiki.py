@@ -289,18 +289,6 @@ async def _build_wiki_sidebar_state(
     all_tags = await WikiIndexService.list_all_tags(session, current_user=current_user)
     search_hits = []
     pages: list[WikiPage] = []
-    guide_slug = "user_guide_de" if locale == "de" else "user_guide_en"
-    plugin_dev_slug = "plugin_dev_de" if locale == "de" else "plugin_dev_en"
-    can_read_guides = (
-        await WikiAccessService.can_read_guides(session, current_user)
-        if current_user is not None
-        else True
-    )
-    guide_sections = WikiIndexService.extract_guide_sections(guide_slug) if can_read_guides else []
-    plugin_dev_sections = (
-        WikiIndexService.extract_guide_sections(plugin_dev_slug) if can_read_guides else []
-    )
-    guide_fallback = []
 
     if clean_q:
         search_hits = await WikiIndexService.search_knowledge(
@@ -312,13 +300,6 @@ async def _build_wiki_sidebar_state(
             limit=40,
             current_user=current_user,
         )
-        if not search_hits and can_read_guides:
-            guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
-                session,
-                query=clean_q,
-                locale=locale,
-                limit=3,
-            )
     else:
         if norm_source != "user_guide":
             pages = await WikiIndexService.list_pages(
@@ -326,13 +307,6 @@ async def _build_wiki_sidebar_state(
                 page_type=norm_type or None,
                 tag=clean_tag or None,
                 current_user=current_user,
-            )
-        if (norm_type or clean_tag) and not pages and can_read_guides:
-            guide_fallback = await WikiIndexService.get_guide_fallback_suggestions(
-                session,
-                query="",
-                locale=locale,
-                limit=3,
             )
 
     stale_count_row = (
@@ -351,11 +325,6 @@ async def _build_wiki_sidebar_state(
         "wiki_all_tags": all_tags,
         "wiki_categories": wiki_categories,
         "wiki_page_types": tuple(c.slug for c in wiki_categories),
-        "wiki_guide_slug": guide_slug,
-        "wiki_guide_sections": guide_sections,
-        "wiki_plugin_dev_slug": plugin_dev_slug,
-        "wiki_plugin_dev_sections": plugin_dev_sections,
-        "wiki_guide_fallback": guide_fallback,
         "wiki_stale_count": int(stale_count_row or 0),
     }
 
@@ -438,8 +407,8 @@ async def wiki_index_view(
         return templates.TemplateResponse(request, "partials/wiki_index_list.html", ctx)
 
     # Knowledge Hub Start View when opening /wiki without a note slug:
-    # Show compact "Zuletzt bearbeitet" (when custom notes exist) and render the BEAKER User Guide directly.
-    recent_pages = all_pages_unfiltered[:4]
+    # Show compact "Recently Edited" notes without embedding the static app user guide.
+    recent_pages = all_pages_unfiltered[:6]
     linked_items_by_id = await _resolve_linked_items_map(session, recent_pages)
     recent_owner_ids = {int(pg.owner_user_id) for pg in recent_pages if pg.owner_user_id}
     wiki_owners_by_id: dict[int, User] = {}
@@ -448,26 +417,6 @@ async def wiki_index_view(
             await session.execute(select(User).where(User.id.in_(recent_owner_ids)))
         ).scalars().all()
         wiki_owners_by_id = {int(u.id): u for u in owner_rows if u.id is not None}
-
-    t_fn = get_i18n_service().make_translator(locale)
-    guide_doc = (
-        WikiIndexService.read_static_guide(sidebar_state["wiki_guide_slug"])
-        if can_read_guides
-        else None
-    )
-    if can_read_guides and guide_doc is None and sidebar_state["wiki_guide_slug"] != "user_guide_en":
-        guide_doc = WikiIndexService.read_static_guide("user_guide_en")
-
-    home_guide_html = None
-    if guide_doc is not None:
-        clean_guide_body = _strip_duplicate_leading_h1(guide_doc.body, guide_doc.title)
-        home_guide_html, _ = await WikiIndexService.render_markdown_with_entities(
-            session,
-            clean_guide_body,
-            locale=locale,
-            t=t_fn,
-            current_user=current_user,
-        )
 
     ctx = await _base_context(
         request,
@@ -485,8 +434,6 @@ async def wiki_index_view(
         wiki_owners_by_id=wiki_owners_by_id,
         all_wiki_pages_count=len(all_pages_unfiltered),
         wiki_linked_items_by_id=linked_items_by_id,
-        home_guide_doc=guide_doc,
-        home_guide_html=home_guide_html,
         wiki_saved=bool(saved),
         wiki_imported=imported,
         wiki_deleted=bool(deleted),
@@ -664,87 +611,16 @@ async def wiki_create_category_endpoint(
     )
 
 
-@router.get("/wiki/guide/{guide_slug}", response_class=HTMLResponse)
-async def wiki_static_guide_view(
+@router.get("/wiki/guide/{guide_slug}")
+async def wiki_static_guide_redirect(
     guide_slug: str,
-    request: Request,
     q: str = Query(default=""),
-    session: AsyncSession = Depends(get_session),
-    current_user: CurrentUserContext = Depends(get_current_user),
-) -> HTMLResponse:
-    if not await WikiAccessService.can_read_guides(session, current_user):
-        return await _render_forbidden_view(
-            request,
-            session,
-            current_user,
-            required_permission="wiki:read",
-            detail="Missing required permission: wiki:read",
-            active_nav="wiki",
-        )
-
-    await WikiIndexService.sync_all(session)
-    doc = WikiIndexService.read_static_guide(guide_slug)
-    locale = await _resolve_view_locale(request, session, current_user)
-    t_fn = get_i18n_service().make_translator(locale)
-    stale_page: WikiPage | None = None
-    is_stale_missing = doc is None
-    if doc is None:
-        safe_guide_slug = slugify_wiki_id(guide_slug, fallback="")
-        if safe_guide_slug:
-            stale_page = await session.get(WikiPage, safe_guide_slug)
-            if stale_page is not None and not stale_page.is_stale:
-                stale_page.is_stale = True
-                await session.commit()
-        doc = ParsedWikiDocument(
-            slug=guide_slug,
-            title=stale_page.title if stale_page is not None else guide_slug,
-            page_type="guide",
-            body="",
-        )
-        rendered_html, entity_cards = "", []
-    else:
-        clean_guide_body = _strip_duplicate_leading_h1(doc.body, doc.title)
-        rendered_html, entity_cards = await WikiIndexService.render_markdown_with_entities(
-            session,
-            clean_guide_body,
-            locale=locale,
-            t=t_fn,
-            current_user=current_user,
-        )
-    sidebar_state = await _build_wiki_sidebar_state(
-        session, current_user=current_user, q=q, locale=locale
-    )
-    active_guide_sections = (
-        [] if is_stale_missing else WikiIndexService.extract_guide_sections(doc.slug)
-    )
-
-    ctx = await _base_context(
-        request,
-        session,
-        current_user,
-        active_nav="wiki",
-        can_write_wiki=_can_write_wiki(current_user),
-        can_delete_wiki_page=(
-            await WikiAccessService.can_delete(session, stale_page, current_user)
-            if stale_page is not None
-            else False
-        ),
-        active_page=stale_page,
-        active_doc=doc,
-        is_static_guide=True,
-        is_stale_missing=is_stale_missing,
-        active_guide_sections=active_guide_sections,
-        rendered_html=rendered_html,
-        entity_cards=entity_cards,
-        backlinks=[],
-        wiki_saved=False,
-        wiki_imported=0,
-        wiki_deleted=False,
-        wiki_synced=False,
-        wiki_error="",
-        **sidebar_state,
-    )
-    return templates.TemplateResponse(request, "wiki.html", ctx)
+) -> RedirectResponse:
+    """Legacy redirect: static app guides now live under `/help/{guide_slug}`."""
+    target = f"/help/{quote(guide_slug, safe='')}"
+    if q.strip():
+        target = f"{target}?q={quote(q.strip(), safe='')}"
+    return RedirectResponse(url=target, status_code=302)
 
 
 @router.post("/wiki/preview", response_class=HTMLResponse)

@@ -205,15 +205,15 @@ async def test_lmwiki_frontmatter_fts5_backlinks_entity_cards_and_import_export(
     assert "id: ne555-astable-oscillator" in exp_resp.text
     assert "TI NE555 Datasheet" in exp_resp.text
 
-    # 5. SQLite FTS5 Search across Wiki notes AND static docs/user_guide_{en,de}.md
+    # 5. SQLite FTS5 Search: Wiki notes under /wiki, static docs under /help
     fts_note = await client.get("/wiki?q=Breadboard+oscillator")
     assert fts_note.status_code == 200
     assert 'data-wiki-hit="ne555-astable-oscillator"' in fts_note.text
     assert "<mark>" in fts_note.text
 
-    fts_guide = await client.get("/wiki?q=Pick-by-Light+Customize")
+    fts_guide = await client.get("/help?q=Pick-by-Light+Customize")
     assert fts_guide.status_code == 200
-    assert "user_guide_en" in fts_guide.text
+    assert "/help/user_guide_" in fts_guide.text
 
     # Hyphenated / punctuated query must not raise SQLite FTS5 syntax error
     fts_punct = await client.get("/wiki?q=NE555-Astable+[1kHz]:test*")

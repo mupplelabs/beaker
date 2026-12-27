@@ -74,42 +74,26 @@
         {% endfor %}
       </div>
     </section>
-  {% endif %}
-
-  <!-- 2. Directly Readable BEAKER User Guide (Active Start Content) -->
-  <section class="wiki-home-section wiki-home-guide-reader" aria-labelledby="wiki-home-guide-title" data-testid="wiki-home-user-guide">
-    <header class="wiki-reader-header wiki-home-guide-header">
-      <div style="min-inline-size: 0; flex: 1;">
-        <div class="wiki-reader-badges">
-          <span class="badge badge-info mono">{{ t("wiki.app_guides_heading") }}</span>
-          <span class="badge mono">{{ t("wiki.source_guide_badge") }}</span>
-          <span class="mono" style="font-size: 0.75rem; color: var(--text-secondary);">docs/{{ wiki_guide_slug }}.md</span>
+  {% else %}
+    <!-- Calm Empty Wiki Home State -->
+    <section class="wiki-home-section wiki-home-empty-state" data-testid="wiki-home-empty">
+      <div class="wiki-empty-list" style="padding: 28px 20px; text-align: center;">
+        <div style="margin-bottom: 10px; color: var(--text-secondary);">
+          {{ icon("book-open", size=28) }}
         </div>
-        <h2 id="wiki-home-guide-title" class="wiki-reader-title">
-          {{ home_guide_doc.title if home_guide_doc else t("wiki.open_user_guide") }}
+        <h2 style="margin: 0 0 6px; font-size: 1.05rem; color: var(--text-bright);">
+          {{ t("wiki.heading") }}
         </h2>
-      </div>
-    </header>
-
-    {% if wiki_guide_sections %}
-      <nav class="wiki-guide-toc" aria-label="{{ t('wiki.toc_heading') }}" data-testid="wiki-guide-toc">
-        <div class="wiki-guide-toc-label mono">{{ t("wiki.toc_heading") }}</div>
-        <div class="wiki-guide-toc-links">
-          {% for sec in wiki_guide_sections %}
-            <a href="#{{ sec.anchor }}" class="wiki-guide-chapter-pill">
-              <span>{{ sec.title }}</span>
-            </a>
-          {% endfor %}
-        </div>
-      </nav>
-    {% endif %}
-
-    {% if home_guide_html %}
-      <div class="wiki-rendered-stage" data-testid="wiki-rendered-stage">
-        <div class="wiki-prose">
-          {{ home_guide_html | safe }}
+        <p style="margin: 0 0 16px; color: var(--text-secondary); font-size: 0.9rem;">
+          {{ t("wiki.empty_index_hint") }}
+        </p>
+        <div style="display: inline-flex; flex-wrap: wrap; gap: 10px; justify-content: center;">
+          <a href="/help" class="btn" data-testid="wiki-home-help-link">
+            {{ icon("help-circle", size=15) }}
+            <span>{{ t("wiki.open_user_guide") }}</span>
+          </a>
         </div>
       </div>
-    {% endif %}
-  </section>
+    </section>
+  {% endif %}
 </div>

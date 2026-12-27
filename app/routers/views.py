@@ -918,8 +918,17 @@ async def omni_search_htmx(
             limit=5,
             current_user=current_user,
         )
+        from app.services.help_service import HelpService
+
+        matched_help = await HelpService.search_guides(
+            session,
+            clean_q,
+            locale=locale,
+            limit=3,
+        )
     else:
         matched_wiki = []
+        matched_help = []
 
     ctx = await _base_context(
         request,
@@ -930,6 +939,7 @@ async def omni_search_htmx(
         matched_locations=matched_locations,
         matched_items=matched_items,
         matched_wiki=matched_wiki,
+        matched_help=matched_help,
         loc_crumbs=loc_crumbs,
         loc_spotlights=loc_spotlights,
         item_spotlights=item_spotlights,

@@ -58,33 +58,11 @@
   {% else %}
     <div class="wiki-empty-list" data-testid="wiki-no-results">
       <p style="margin: 0 0 8px; font-weight: 600; color: var(--text-bright);">{{ t("wiki.no_search_results", q=wiki_q) }}</p>
-      <a href="/wiki" class="btn" data-testid="wiki-reset-filters-btn" style="font-size: 0.8rem;">{{ t("wiki.clear_filters_btn") }}</a>
-    </div>
-
-    {% if wiki_guide_fallback %}
-      <div class="wiki-guides-box wiki-guide-fallback-box" data-testid="wiki-guide-fallback">
-        <div class="wiki-guides-label">{{ t("wiki.guide_fallback_heading") }}</div>
-        <div class="wiki-nav-list">
-          {% for fb in wiki_guide_fallback %}
-            <a
-              href="/wiki/guide/{{ fb.guide_slug }}{% if fb.anchor %}#{{ fb.anchor }}{% endif %}"
-              class="wiki-nav-item"
-              data-guide-fallback="{{ fb.guide_slug }}"
-            >
-              <div class="wiki-nav-item-top">
-                <span class="wiki-nav-item-title">{{ fb.title }}</span>
-                <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_guide_badge") }}</span>
-              </div>
-              {% if fb.snippet_html %}
-                <div class="wiki-fts-snippet">{{ fb.snippet_html | safe }}</div>
-              {% elif fb.excerpt %}
-                <div class="wiki-fts-snippet">{{ fb.excerpt }}</div>
-              {% endif %}
-            </a>
-          {% endfor %}
-        </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+        <a href="/wiki" class="btn" data-testid="wiki-reset-filters-btn" style="font-size: 0.8rem;">{{ t("wiki.clear_filters_btn") }}</a>
+        <a href="/help?q={{ wiki_q | urlencode }}" class="btn" data-testid="wiki-search-help-link" style="font-size: 0.8rem;">{{ t("wiki.open_user_guide") }}</a>
       </div>
-    {% endif %}
+    </div>
   {% endif %}
 {% else %}
   {% if wiki_pages %}
@@ -127,89 +105,9 @@
       <p style="margin: 0 0 8px; color: var(--text-secondary);">{{ t("wiki.no_filter_results") }}</p>
       <a href="/wiki" class="btn" data-testid="wiki-reset-filters-btn" style="font-size: 0.8rem;">{{ t("wiki.clear_filters_btn") }}</a>
     </div>
-
-    {% if wiki_guide_fallback %}
-      <div class="wiki-guides-box wiki-guide-fallback-box" data-testid="wiki-guide-fallback">
-        <div class="wiki-guides-label">{{ t("wiki.guide_fallback_heading") }}</div>
-        <div class="wiki-nav-list">
-          {% for fb in wiki_guide_fallback %}
-            <a
-              href="/wiki/guide/{{ fb.guide_slug }}{% if fb.anchor %}#{{ fb.anchor }}{% endif %}"
-              class="wiki-nav-item"
-              data-guide-fallback="{{ fb.guide_slug }}"
-            >
-              <div class="wiki-nav-item-top">
-                <span class="wiki-nav-item-title">{{ fb.title }}</span>
-                <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_guide_badge") }}</span>
-              </div>
-              {% if fb.excerpt %}
-                <div class="wiki-fts-snippet">{{ fb.excerpt }}</div>
-              {% endif %}
-            </a>
-          {% endfor %}
-        </div>
-      </div>
-    {% endif %}
   {% else %}
     <div class="wiki-empty-list wiki-empty-calm-hint" data-testid="wiki-empty-first-use">
       <p>{{ t("wiki.empty_index_hint") }}</p>
     </div>
   {% endif %}
-
-  <!-- Static App User Guide & Structured Sections -->
-  {% set guide_slug = wiki_guide_slug if wiki_guide_slug is defined else ("user_guide_de" if locale == "de" else "user_guide_en") %}
-  {% set guide_is_inline_active = (is_static_guide and active_doc and active_doc.slug == guide_slug) or (not active_doc and home_guide_doc is defined and home_guide_doc and home_guide_doc.slug == guide_slug) %}
-  <div class="wiki-guides-box {% if not active_doc %}is-home-guide-active{% endif %}">
-    <div class="wiki-guides-label">{{ t("wiki.app_guides_heading") }}</div>
-    <a
-      href="{{ '/wiki' if (not active_doc and not recent_wiki_pages) else ('/wiki/guide/' ~ guide_slug) }}"
-      class="wiki-nav-item {% if (is_static_guide and active_doc and active_doc.slug == guide_slug) or (not active_doc and not recent_wiki_pages) %}is-active{% endif %}"
-    >
-      <div class="wiki-nav-item-top">
-        <span class="wiki-nav-item-title">{{ t("wiki.open_user_guide") }}</span>
-        <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_guide_badge") }}</span>
-      </div>
-      <div class="wiki-nav-item-meta mono">docs/{{ guide_slug }}.md</div>
-    </a>
-
-    {% if wiki_guide_sections %}
-      <div class="wiki-guide-sidebar-sections">
-        {% for sec in wiki_guide_sections %}
-          <a
-            href="{{ ('#' ~ sec.anchor) if guide_is_inline_active else ('/wiki/guide/' ~ sec.guide_slug ~ '#' ~ sec.anchor) }}"
-            class="wiki-guide-section-link"
-          >
-            <span>{{ sec.title }}</span>
-          </a>
-        {% endfor %}
-      </div>
-    {% endif %}
-
-    {% set plugin_dev_slug = wiki_plugin_dev_slug if wiki_plugin_dev_slug is defined else ("plugin_dev_de" if locale == "de" else "plugin_dev_en") %}
-    {% set plugin_dev_active = is_static_guide and active_doc and active_doc.slug == plugin_dev_slug %}
-    <a
-      href="/wiki/guide/{{ plugin_dev_slug }}"
-      class="wiki-nav-item {% if plugin_dev_active %}is-active{% endif %}"
-      style="margin-top: 8px;"
-    >
-      <div class="wiki-nav-item-top">
-        <span class="wiki-nav-item-title">{{ t("wiki.open_plugin_dev_guide") }}</span>
-        <span class="badge badge-info mono wiki-type-pill">{{ t("wiki.source_dev_guide_badge") }}</span>
-      </div>
-      <div class="wiki-nav-item-meta mono">docs/{{ plugin_dev_slug }}.md</div>
-    </a>
-
-    {% if plugin_dev_active and wiki_plugin_dev_sections %}
-      <div class="wiki-guide-sidebar-sections">
-        {% for sec in wiki_plugin_dev_sections %}
-          <a
-            href="#{{ sec.anchor }}"
-            class="wiki-guide-section-link"
-          >
-            <span>{{ sec.title }}</span>
-          </a>
-        {% endfor %}
-      </div>
-    {% endif %}
-  </div>
 {% endif %}

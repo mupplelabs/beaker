@@ -12652,7 +12652,6 @@ document.addEventListener("alpine:init", () => {
     const pathOnly = trimmed.split("?")[0].split("#")[0];
     if (RESERVED_WIKI_SUBPATHS.has(pathOnly.toLowerCase())) return false;
     if (pathOnly === "/wiki/new") return true;
-    if (/^\/wiki\/guide\/[a-z0-9][a-z0-9_-]*$/i.test(pathOnly)) return true;
     if (/^\/wiki\/[a-z0-9][a-z0-9_-]*(?:\/edit)?$/i.test(pathOnly)) return true;
     return false;
   };

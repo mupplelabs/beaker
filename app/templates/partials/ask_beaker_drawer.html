@@ -33,6 +33,15 @@
       </p>
     </div>
     <div style="display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;" x-data="beakerAssistant()">
+      <a
+        href="/help"
+        class="btn btn-icon-compact wb-touch-btn-icon"
+        title="{{ t('wiki.open_user_guide') }}"
+        aria-label="{{ t('wiki.open_user_guide') }}"
+        data-testid="assistant-open-help-btn"
+      >
+        {{ icon("help-circle", size=16) }}
+      </a>
       <button
         type="button"
         class="btn btn-sm wb-touch-btn"

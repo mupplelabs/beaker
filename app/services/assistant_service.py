@@ -799,21 +799,21 @@ class AssistantService:
 
         # ---- 5. get_beaker_help
         if tool_name == "get_beaker_help":
-            if not await WikiAccessService.can_read_guides(session, current_user):
-                return {"ok": False, "error": "permission_denied", "required_permission": "wiki:read"}
+            from app.services.help_service import HelpService
+
             topic = str(args.get("topic") or "").strip()
-            await WikiIndexService.sync_static_guides(session, force=False)
-            guide_slug = "user_guide_de" if str(locale).lower().startswith("de") else "user_guide_en"
-            suggestions = await WikiIndexService.get_guide_fallback_suggestions(
+            await HelpService.sync_static_guides_incremental(session, force=False)
+            guide_slug = HelpService.default_guide_slug(locale)
+            suggestions = await HelpService.get_guide_fallback_suggestions(
                 session, query=topic, locale=locale, limit=4
             )
-            doc = WikiIndexService.read_static_guide(guide_slug) or WikiIndexService.read_static_guide(
+            doc = HelpService.read_static_guide(guide_slug) or HelpService.read_static_guide(
                 "user_guide_en"
             )
             sections_out = []
             for sug in suggestions:
                 plain = re.sub(r"<[^>]+>", "", str(sug.snippet_html or sug.excerpt or "")).strip()
-                url = f"/wiki/guide/{sug.guide_slug}" + (f"#{sug.anchor}" if sug.anchor else "")
+                url = f"/help/{sug.guide_slug}" + (f"#{sug.anchor}" if sug.anchor else "")
                 sections_out.append(
                     {
                         "guide_slug": sug.guide_slug,
